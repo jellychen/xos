@@ -490,8 +490,7 @@ void Run(int argc, char** argv) {
     const auto windowSize = profileWideLines ? XOS::Nerion::sample::kWideLineWorkloadSize
                                             : XOS::Nerion::PixelSize{960, 640};
     if (profileWideLines) {
-        // Keep the physical raster identical to the offscreen workload on Retina displays.
-        glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_FALSE);
+        // Keep the measurement extent fixed once the window has been fitted to the display.
         glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
     }
     // Window owner that outlives the attached renderer.
@@ -500,6 +499,19 @@ void Run(int argc, char** argv) {
         glfwDestroyWindow);
     if (!window) {
         throw std::runtime_error("Could not create the test window");
+    }
+    if (profileWideLines) {
+        // Cocoa reports the backing pixel extent even when GLFW owns no graphics context.
+        // Adjust the window's size in points so the drawable matches the offscreen fixture.
+        XOS::Nerion::PixelSize points;
+        XOS::Nerion::PixelSize pixels;
+        glfwGetWindowSize(window.get(), &points.width_, &points.height_);
+        glfwGetFramebufferSize(window.get(), &pixels.width_, &pixels.height_);
+        if (pixels.width_ > 0 && pixels.height_ > 0 && pixels != windowSize) {
+            glfwSetWindowSize(window.get(),
+                (windowSize.width_ * points.width_ + pixels.width_ / 2) / pixels.width_,
+                (windowSize.height_ * points.height_ + pixels.height_ / 2) / pixels.height_);
+        }
     }
 
     // Native view provided by GLFW's Cocoa window.
@@ -944,7 +956,8 @@ void Run(int argc, char** argv) {
             float scaleX, scaleY;
             glfwGetWindowContentScale(window.get(), &scaleX, &scaleY);
             if (profileWideLines && size != XOS::Nerion::sample::kWideLineWorkloadSize) {
-                throw std::runtime_error("Wide line profiling requires a 768x512 physical framebuffer");
+                throw std::runtime_error("Wide line profiling requires a 768x512 framebuffer. Got " +
+                    std::to_string(size.width_) + 'x' + std::to_string(size.height_));
             }
             renderer.Resize(size, profileWideLines ? 1.0f : scaleX);
             if (orbitProfileScale) {

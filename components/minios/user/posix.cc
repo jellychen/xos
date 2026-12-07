@@ -773,8 +773,8 @@ extern "C" int openat(int dirfd, const char* path, int flags, ...) noexcept {
         mode = va_arg(arguments, mode_t);
         va_end(arguments);
     }
-    return static_cast<int>(
-        PosixResult(Invoke(Syscall::OPENAT, dirfd, reinterpret_cast<uintptr_t>(path), flags, mode)));
+    return static_cast<int>(PosixResult(
+        Invoke(Syscall::OPENAT, dirfd, reinterpret_cast<uintptr_t>(path), flags, mode)));
 }
 
 /**
@@ -802,7 +802,8 @@ extern "C" int fchdir(int fd) noexcept {
  * @return Supplied buffer or null with errno set.
  */
 extern "C" char* getcwd(char* buffer, size_t size) noexcept {
-    const auto status = PosixResult(Invoke(Syscall::GETCWD, reinterpret_cast<uintptr_t>(buffer), size));
+    const auto status =
+        PosixResult(Invoke(Syscall::GETCWD, reinterpret_cast<uintptr_t>(buffer), size));
     return status == 0 ? buffer : nullptr;
 }
 
@@ -827,8 +828,12 @@ extern "C" int mkdirat(int dirfd, const char* path, mode_t mode) noexcept {
  * @return Zero or -1 with errno set.
  */
 extern "C" int fstatat(int dirfd, const char* path, struct stat* output, int flags) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::FSTATAT, dirfd,
-        reinterpret_cast<uintptr_t>(path), reinterpret_cast<uintptr_t>(output), flags)));
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::FSTATAT,
+        dirfd,
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(output),
+        flags)));
 }
 
 /**
@@ -861,8 +866,12 @@ extern "C" int rename(const char* old_path, const char* new_path) noexcept {
  * @param new_path Replacement name.
  * @return Zero or -1 with errno set.
  */
-extern "C" int renameat(
-    int old_dirfd, const char* old_path, int new_dirfd, const char* new_path) noexcept {
-    return static_cast<int>(PosixResult(Invoke(Syscall::RENAMEAT, old_dirfd,
-        reinterpret_cast<uintptr_t>(old_path), new_dirfd, reinterpret_cast<uintptr_t>(new_path))));
+extern "C" int
+renameat(int old_dirfd, const char* old_path, int new_dirfd, const char* new_path) noexcept {
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::RENAMEAT,
+        old_dirfd,
+        reinterpret_cast<uintptr_t>(old_path),
+        new_dirfd,
+        reinterpret_cast<uintptr_t>(new_path))));
 }

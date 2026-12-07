@@ -46,8 +46,7 @@ MINIOS_POSIX_EXTERN int open(const char* path, int flags, ...) MINIOS_POSIX_NOEX
  * @param flags Open flags. O_CREAT accepts an additional mode_t argument.
  * @return New descriptor or -1 with errno set.
  */
-MINIOS_POSIX_EXTERN int openat(int dirfd, const char* path, int flags, ...)
-    MINIOS_POSIX_NOEXCEPT;
+MINIOS_POSIX_EXTERN int openat(int dirfd, const char* path, int flags, ...) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Applies a supported descriptor flag or duplication command.

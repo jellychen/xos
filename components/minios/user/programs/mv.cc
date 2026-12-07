@@ -69,7 +69,7 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
         return 2;
     }
 
-    char joined[256];
+    char        joined[256];
     struct stat info;
     const char* destination = argv[2];
     if (stat(destination, &info) == 0 && S_ISDIR(info.st_mode)) {

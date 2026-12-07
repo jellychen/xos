@@ -273,7 +273,12 @@ void ReleaseFile(OpenDescription& description) noexcept {
  * @param mode Permissions used for O_CREAT.
  * @return Open descriptor or a negated error.
  */
-int Open(Process& process, unsigned origin, const char* path, unsigned flags, unsigned mode) noexcept {
+int Open(
+    Process&    process,
+    unsigned    origin,
+    const char* path,
+    unsigned    flags,
+    unsigned    mode) noexcept {
     constexpr unsigned allowed = kAccessMask | kCreate | kExclusive | kTruncate | kAppend |
                                  kOpenDirectory | kOpenCloseOnExec;
     const unsigned access = flags & kAccessMask;
@@ -398,7 +403,11 @@ int Remove(unsigned origin, const char* path, bool directory) noexcept {
  * @param newPath Destination name, optionally replacing an existing compatible object.
  * @return Zero or a negated error. Validation failures leave the namespace unchanged.
  */
-int Rename(unsigned oldOrigin, const char* oldPath, unsigned newOrigin, const char* newPath) noexcept {
+int Rename(
+    unsigned    oldOrigin,
+    const char* oldPath,
+    unsigned    newOrigin,
+    const char* newPath) noexcept {
     const int inode = Resolve(oldOrigin, oldPath);
     if (inode < 0) {
         return inode;
@@ -412,16 +421,16 @@ int Rename(unsigned oldOrigin, const char* oldPath, unsigned newOrigin, const ch
         return -kReadOnlyFs;
     }
 
-    char newName[kNameBytes];
+    char      newName[kNameBytes];
     const int newParent = Resolve(newOrigin, newPath, newName);
     if (newParent < 0) {
-        return newParent;
+        return newParent == -kExists ? -kInvalid : newParent;
     }
     if (static_cast<unsigned>(newParent) >= kInodeCount) {
         return -kCrossDevice;
     }
 
-    Inode& node = g_nodes[inode];
+    Inode&     node      = g_nodes[inode];
     const bool directory = node.kind_ == kDirectory;
     if (directory) {
         // Root is its own parent. No source directory can become one of its descendants.
@@ -552,8 +561,8 @@ int PathOrigin(const Process& process, uint64_t fd, const char* path) noexcept {
         return 0;
     }
     return fd == static_cast<uint64_t>(kAtCurrentDirectory)
-        ? static_cast<int>(process.working_directory_)
-        : DirectoryFromDescriptor(process, fd);
+               ? static_cast<int>(process.working_directory_)
+               : DirectoryFromDescriptor(process, fd);
 }
 
 /**
@@ -581,10 +590,10 @@ int SetWorkingDirectory(Process& process, int inode) noexcept {
  * @return Zero or a negative error. An undersized buffer is left unchanged.
  */
 int GetWorkingDirectory(Process& process, uintptr_t output, size_t capacity) noexcept {
-    char path[kInodeCount * kNameBytes + 1];
-    char* const end = path + sizeof(path);
-    char* next = end - 1;
-    *next = '\0';
+    char        path[kInodeCount * kNameBytes + 1];
+    char* const end  = path + sizeof(path);
+    char*       next = end - 1;
+    *next            = '\0';
 
     // A renamed ancestor changes the displayed path without changing the process's inode.
     for (unsigned inode = process.working_directory_; inode != 0; inode = Parent(inode)) {
@@ -620,7 +629,7 @@ int GetWorkingDirectory(Process& process, uintptr_t output, size_t capacity) noe
 int DispatchRename(Process& process, const uint64_t* args) noexcept {
     char oldPath[kPathBytes];
     char newPath[kPathBytes];
-    int status = ReadPath(process.space_, args[1], oldPath);
+    int  status = ReadPath(process.space_, args[1], oldPath);
     if (status == 0) {
         status = ReadPath(process.space_, args[3], newPath);
     }
@@ -646,8 +655,8 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
     const bool at = call == Syscall::OPENAT || call == Syscall::MKDIRAT ||
                     call == Syscall::UNLINKAT || call == Syscall::FSTATAT;
     const uint64_t dir = at ? *args++ : static_cast<uint64_t>(kAtCurrentDirectory);
-    char path[kPathBytes];
-    const int status = ReadPath(process.space_, args[0], path);
+    char           path[kPathBytes];
+    const int      status = ReadPath(process.space_, args[0], path);
     if (status != 0) {
         return status;
     }
@@ -658,14 +667,14 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
 
     switch (call) {
     case Syscall::OPEN:
-    case Syscall::OPENAT: return Open(process, origin, path, args[1], args[2]);
+    case Syscall::OPENAT:  return Open(process, origin, path, args[1], args[2]);
     case Syscall::MKDIR:
     case Syscall::MKDIRAT: {
         const int result = Create(origin, path, kDirectory, args[1]);
         return result < 0 ? result : 0;
     }
     case Syscall::UNLINK: return Remove(origin, path, false);
-    case Syscall::RMDIR: return Remove(origin, path, true);
+    case Syscall::RMDIR:  return Remove(origin, path, true);
     case Syscall::UNLINKAT:
         if (args[1] != 0 && args[1] != kAtRemoveDirectory) {
             return -kInvalid;
@@ -680,7 +689,7 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
         return inode < 0 ? inode : Stat(process.space_, inode, args[1]);
     }
     case Syscall::CHDIR: return SetWorkingDirectory(process, Resolve(origin, path));
-    default: return -kNotImplemented;
+    default:             return -kNotImplemented;
     }
 }
 
@@ -892,11 +901,12 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::MKDIRAT:
     case Syscall::UNLINKAT:
     case Syscall::FSTATAT:
-    case Syscall::CHDIR: return DispatchPath(process, call, args);
-    case Syscall::FCHDIR: return SetWorkingDirectory(process, DirectoryFromDescriptor(process, args[0]));
-    case Syscall::GETCWD: return GetWorkingDirectory(process, args[0], args[1]);
+    case Syscall::CHDIR:    return DispatchPath(process, call, args);
+    case Syscall::FCHDIR:
+        return SetWorkingDirectory(process, DirectoryFromDescriptor(process, args[0]));
+    case Syscall::GETCWD:   return GetWorkingDirectory(process, args[0], args[1]);
     case Syscall::RENAMEAT: return DispatchRename(process, args);
-    default:              break;
+    default:                break;
     }
 
     if (GetDescriptor(process, args[0]) != DescriptorKind::FILE) {

@@ -32,9 +32,9 @@ constexpr unsigned kModeDirectory = 0040000;
 constexpr unsigned kModeRegular   = 0100000;
 
 // Directory-relative syscall flags in the public ABI.
-constexpr int kAtCurrentDirectory = -100;
-constexpr unsigned kAtNoFollow = 0x100;
-constexpr unsigned kAtRemoveDirectory = 0x200;
+constexpr int      kAtCurrentDirectory = -100;
+constexpr unsigned kAtNoFollow         = 0x100;
+constexpr unsigned kAtRemoveDirectory  = 0x200;
 
 /**
  * @brief Fixed-width metadata copied by stat and fstat.

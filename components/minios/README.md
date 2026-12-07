@@ -17,8 +17,8 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 - **进程与线程**。装载静态 AArch64 ELF，进程分别拥有页表和描述符表。启动子进程及复制描述符时，共享底层打开对象和文件偏移。线程共享进程地址空间，各有自己的寄存器、带保护页的栈及 `errno`。同一个 CPU 以一次性定时器作抢占式轮转调度。
 - **虚拟内存**。用户页拥有独立访问权限，EL0 无权读写内核页。ELF 映射执行页与写入页分离。匿名映射使用分配时清零的页，解除映射后回收。非法访问终止对应进程，系统调用先检查用户指针。
-- **文件系统**。用户态支持目录、普通文件、顺序读写、定位、追加、打开后删除与 `fsync`。挂载 256 KiB 数据盘时，以两个带 CRC 的快照交替提交，重启后选择最新完整快照。最多 15 个根目录之外的条目，每个可写普通文件最多 4 KiB。只读 `/bin` 独立挂载于根目录，可枚举、读取和执行其中的 ELF。
-- **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls` 与 `env` 随启动镜像提供。Shell 支持引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。
+- **文件系统**。用户态支持目录、普通文件、顺序读写、定位、追加、打开后删除、原子重命名与 `fsync`。重命名可以替换现有文件，已打开的旧文件描述符仍保留原 inode。挂载 256 KiB 数据盘时，以两个带 CRC 的快照交替提交，重启后选择最新完整快照。最多 15 个根目录之外的条目，每个可写普通文件最多 4 KiB。只读 `/bin` 独立挂载于根目录，可枚举、读取和执行其中的 ELF。
+- **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls`、`env`、`pwd`、`mkdir` 与 `mv` 随启动镜像提供。Shell 支持 `cd [DIRECTORY]`、引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。
 - **网络**。VirtIO 网卡支持以太网、ARP、IPv4、ICMP Echo、UDP 和 TCP。UDP 和 TCP 均支持回环及阻塞收发。TCP 支持主动和被动连接、独立关闭读写方向、窗口流控、超时重传与 TIME-WAIT。当前采用单段在途发送和固定容量接收环。QEMU user 网络使用静态地址 `10.0.2.15/24`、网关 `10.0.2.2`。演示端口只在宿主机 `127.0.0.1` 上监听。
 
 ## POSIX 运行库范围
@@ -28,7 +28,7 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 - 进程和线程提供 `posix_spawn`、`execve`、`waitpid`、`getpid`、`_exit`、`sched_yield`、`pthread_create`、`pthread_join` 和 `pthread_exit`。程序启动使用明确的 `argv` 与 `envp`。Spawn 文件动作支持 `addclose`、`adddup2` 和 `addopen`，进程创建属性使用默认值。
 - 描述符提供 `dup`、`dup2`、`FD_CLOEXEC`，以及相关的 `fcntl` 获取、设置和复制操作。匿名 `pipe`／`pipe2` 支持阻塞、非阻塞、最后写端关闭后的 EOF、以及 512 字节的原子写入范围。
 - 虚拟内存提供只读和读写的匿名私有 `mmap` 以及 `munmap`。
-- 文件提供 `open`、`read`、`write`、`lseek`、`close`、`mkdir`、`rmdir`、`unlink`、`stat`、`fstat`、`fsync`、`opendir`、`readdir` 和 `closedir`。当前工作目录固定在根目录，文件权限位用于记录元数据。
+- 文件提供 `open`、`read`、`write`、`lseek`、`close`、`mkdir`、`rmdir`、`unlink`、`stat`、`fstat`、`fsync`、`opendir`、`readdir` 和 `closedir`。每个进程有自己的工作目录，子进程继承它，`execve` 保留它。支持 `chdir`、`fchdir`、`getcwd`、`openat`、`mkdirat`、`fstatat`、`unlinkat`、`rename` 和 `renameat`。工作目录及目录描述符以 inode 为基准，重命名父目录后仍可使用。文件权限位用于记录元数据。
 - Socket 提供 IPv4 的 `socket`、`bind` 和 `close`。UDP 使用 `sendto`、`recvfrom`。TCP 使用 `connect`、`listen`、`accept`、`send`、`recv`、`read`、`write` 和 `shutdown`，支持 `setsockopt(SO_REUSEADDR)`。收发支持 `MSG_DONTWAIT`。
 
 完整 POSIX 兼容和 Python 移植是后续验收目标。Python 所需的完整 libc、扩展模块装载及工具链仍需接入，后续网络范围包括 IPv6、TCP 拥塞控制和乱序重组。
@@ -53,6 +53,11 @@ sh$ echo hello | wc -c
 sh$ echo hello > /message
 sh$ cat < /message
 hello
+sh$ mkdir work
+sh$ cd work
+sh$ mv /message greeting
+sh$ pwd
+/work
 sh$ exit
 ```
 
@@ -64,4 +69,4 @@ make -C components/minios run-disk ARCH=arm64
 make -C components/minios size-check ARCH=arm64
 ```
 
-产物位于 `components/minios/build/`。AArch64 的 `minios.elf` 已包含独立用户 ELF，单独的 ELF 也可在 `components/minios/build/arm64/user/` 检查。`size-check` 按启动镜像加原始数据盘的逻辑字节数执行 **10,000,000 字节**上限。测试会检查完整启动矩阵、CPU 密集线程的中断抢占、进程隔离、共享文件偏移、管道背压、失败的 `execve` 保留原进程、用户态 Shell 以及磁盘快照损坏后的回退。`--network` 额外使用本地 UDP 与 TCP 端口验证真实 VirtIO 网卡，覆盖 TCP 主动连接、被动监听、多段传输、半关闭和连续重新监听。交互模式下按 Ctrl+C 退出 QEMU。
+产物位于 `components/minios/build/`。AArch64 的 `minios.elf` 已包含独立用户 ELF，单独的 ELF 也可在 `components/minios/build/arm64/user/` 检查。`size-check` 按启动镜像加原始数据盘的逻辑字节数执行 **10,000,000 字节**上限。测试会检查完整启动矩阵、CPU 密集线程的中断抢占、进程隔离、共享文件偏移、管道背压、失败的 `execve` 保留原进程、用户态 Shell、工作目录继承、目录描述符相对路径、原子重命名以及磁盘快照损坏后的回退。`--network` 额外使用本地 UDP 与 TCP 端口验证真实 VirtIO 网卡，覆盖 TCP 主动连接、被动监听、多段传输、半关闭和连续重新监听。交互模式下按 Ctrl+C 退出 QEMU。

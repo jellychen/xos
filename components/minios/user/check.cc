@@ -160,8 +160,8 @@ bool CheckWorkingDirectory() noexcept {
     if (directory < 0 || fchdir(directory) != 0 || mkdir("inner", 0755) != 0) {
         return false;
     }
-    const int inner = open("inner", O_RDONLY | O_DIRECTORY);
-    const int source = openat(inner, "input", O_CREAT | O_RDWR, 0644);
+    const int inner    = open("inner", O_RDONLY | O_DIRECTORY);
+    const int source   = openat(inner, "input", O_CREAT | O_RDWR, 0644);
     const int previous = openat(AT_FDCWD, "output", O_CREAT | O_RDWR, 0644);
     if (inner < 0 || source < 0 || previous < 0 || write(source, "new", 3) != 3 ||
         write(previous, "old", 3) != 3 || renameat(inner, "input", directory, "output") != 0) {
@@ -170,24 +170,24 @@ bool CheckWorkingDirectory() noexcept {
 
     struct stat current{};
     struct stat original{};
-    char text[4]{};
-    const int selected = openat(directory, "output", O_RDONLY);
+    char        text[4]{};
+    const int   selected = openat(directory, "output", O_RDONLY);
     if (selected < 0 || fstat(source, &original) != 0 ||
         fstatat(directory, "output", &current, AT_SYMLINK_NOFOLLOW) != 0 ||
         current.st_ino != original.st_ino || fstat(previous, &original) != 0 ||
-        original.st_nlink != 0 || lseek(previous, 0, SEEK_SET) != 0 || read(previous, text, 3) != 3 ||
-        !MatchesText(text, "old") || read(selected, text, 3) != 3 || !MatchesText(text, "new") ||
-        fstatat(inner, "input", &current, 0) != -1 || errno != ENOENT) {
+        original.st_nlink != 0 || lseek(previous, 0, SEEK_SET) != 0 ||
+        read(previous, text, 3) != 3 || !MatchesText(text, "old") || read(selected, text, 3) != 3 ||
+        !MatchesText(text, "new") || fstatat(inner, "input", &current, 0) != -1 ||
+        errno != ENOENT) {
         return false;
     }
 
     char path[64];
     char small[2] = {'x', '\0'};
-    if (rename("/path-check", "/moved-check") != 0 ||
-        getcwd(path, sizeof(path)) != path || !MatchesText(path, "/moved-check") ||
-        getcwd(small, sizeof(small)) != nullptr || errno != ERANGE || small[0] != 'x' ||
-        rename("/moved-check", "inner/cycle") != -1 || errno != EINVAL ||
-        rename("output", "/bin/output") != -1 || errno != EXDEV ||
+    if (rename("/path-check", "/moved-check") != 0 || getcwd(path, sizeof(path)) != path ||
+        !MatchesText(path, "/moved-check") || getcwd(small, sizeof(small)) != nullptr ||
+        errno != ERANGE || small[0] != 'x' || rename("/moved-check", "inner/cycle") != -1 ||
+        errno != EINVAL || rename("output", "/bin/output") != -1 || errno != EXDEV ||
         fstatat(-1, "output", &current, 0) != -1 || errno != EBADF ||
         fstatat(-1, "/moved-check/output", &current, 0) != 0 ||
         openat(selected, "output", O_RDONLY) != -1 || errno != ENOTDIR) {
@@ -214,8 +214,8 @@ int SaveSnapshot(bool second) noexcept {
     if (mkdir("/data", 0755) != 0 && errno != EEXIST) {
         return 12;
     }
-    const char* target = second ? "/data/pending" : "/data/version";
-    const int fd = open(target, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    const char* target  = second ? "/data/pending" : "/data/version";
+    const int   fd      = open(target, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     const char* payload = second ? "snapshot-two" : "snapshot-one";
     if (fd < 0 || write(fd, payload, 12) != 12 ||
         (second && rename(target, "/data/version") != 0) || fsync(fd) != 0 || close(fd) != 0) {
