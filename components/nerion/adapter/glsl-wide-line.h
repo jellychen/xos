@@ -206,25 +206,6 @@ float LineWorldDistance(bool ortho) {
     return length(point - ray * max(0.0, dot(point, ray)));
 }
 
-// Area of the pixel square on one side of an edge. The projected X and Y extents give
-// a triangular distribution at a diagonal and a uniform one for an axis-aligned edge.
-float LinePixelArea(float offset, float major, float minor) {
-    float halfSpan = 0.5 * (major + minor);
-    float t = max(halfSpan - abs(offset), 0.0);
-    float corner = min(t, minor);
-    float area = (t - corner + 0.5 * corner * corner / max(minor, 1e-6)) / major;
-    return offset < 0.0 ? area : 1.0 - area;
-}
-
-float LineBandCoverage(float distance, float halfWidth, vec2 gradient) {
-    vec2 extent = abs(gradient);
-    float major = max(max(extent.x, extent.y), 1e-6);
-    float minor = min(extent.x, extent.y);
-    // A thin stroke can cross both sides of the same pixel. Subtract the clipped areas.
-    return clamp(LinePixelArea(halfWidth - distance, major, minor) -
-                 LinePixelArea(-halfWidth - distance, major, minor), 0.0, 1.0);
-}
-
 // The prefix integral handles a footprint that crosses a gap or spans several small dashes.
 float LineDashIntegral(float distance) {
     float period = lineDash.z + lineDash.w;
@@ -233,31 +214,47 @@ float LineDashIntegral(float distance) {
 }
 
 // Sample the phase over the part of the footprint inside the stroke's longitudinal extent.
-float LineDashCoverage(vec2 span) {
-    float distance = lineDistance * lineDash.x + lineDash.y;
-    float footprint = fwidth(distance);
+float LineDashCoverage(float phase, float footprint, vec2 span) {
     float period = lineDash.z + lineDash.w;
-    distance = mod(distance, period);
     if (lineDash.w == 0.0 || footprint <= period * 1e-5) {
-        return distance <= lineDash.z ? span.y - span.x : 0.0;
+        return phase <= lineDash.z ? span.y - span.x : 0.0;
     }
-    vec2 phase = distance + span * (lineDash.x < 0.0 ? -footprint : footprint);
-    return clamp(abs(LineDashIntegral(phase.y) - LineDashIntegral(phase.x)) / footprint, 0.0, 1.0);
+    vec2 bounds = phase + span * (lineDash.x < 0.0 ? -footprint : footprint);
+    return clamp(abs(LineDashIntegral(bounds.y) - LineDashIntegral(bounds.x)) / footprint, 0.0, 1.0);
 }
 
 float LineAnalyticCoverage(int flags) {
     float halfWidth = 0.5 * lineRaster.z;
     bool dashed = (flags & 1) != 0;
+    bool ortho = (flags & 16) != 0;
+    float phase = lineDistance * lineDash.x + lineDash.y;
+    vec2 phaseGradient = vec2(dFdx(phase), dFdy(phase));
+    float period = lineDash.z + lineDash.w;
+    float footprint = abs(phaseGradient.x) + abs(phaseGradient.y);
+    phase = dashed ? mod(phase, period) : 0.0;
     if ((flags & 2) != 0) {
-        float distance = dashed ? shape.x : LineWorldDistance((flags & 16) != 0);
+        if (ortho && !dashed) {
+            // An isotropic orthographic projection preserves the cap's circle in pixel space.
+            vec2 scale = abs(lineProjection.xy) * 0.5 / lineRaster.xy;
+            if (abs(scale.x - scale.y) <= 1e-4 * scale.x) {
+                return NxrSolidLineCoverage((strokeStart.xy - eyePosition.xy) * scale,
+                                            (strokeEnd.xy - eyePosition.xy) * scale,
+                                            halfWidth * scale.x);
+            }
+        }
+        float distance = dashed ? shape.x : LineWorldDistance(ortho);
         vec2 gradient = vec2(dFdx(distance), dFdy(distance));
-        float body = LineBandCoverage(distance, halfWidth, gradient);
-        return body * (dashed ? LineDashCoverage(vec2(-0.5, 0.5)) : 1.0);
+        float body = NxrLineBandCoverage(distance, halfWidth, gradient);
+        return body * (dashed ? LineDashCoverage(phase, footprint, vec2(-0.5, 0.5)) : 1.0);
     }
     vec2 pixel = gl_FragCoord.xy;
     #ifdef NXR_VULKAN
     pixel.y = 1.0 / lineRaster.y - pixel.y;
+    phaseGradient.y = -phaseGradient.y;
     #endif
+    if (!dashed) {
+        return NxrSolidLineCoverage(strokeStart.xy - pixel, strokeEnd.xy - pixel, halfWidth);
+    }
     vec2 fromStart = pixel - strokeStart.xy;
     vec2 delta = strokeEnd.xy - strokeStart.xy;
     float segmentLength = length(delta);
@@ -265,19 +262,17 @@ float LineAnalyticCoverage(int flags) {
     vec2 normal = vec2(direction.y, -direction.x);
     float side = dot(fromStart, normal);
     float along = dot(fromStart, direction);
-    if (dashed) {
-        // The flat cap and dash phase use the same longitudinal axis. Integrate their
-        // intersection or a dash touching the cap will be attenuated twice.
-        float extent = abs(direction.x) + abs(direction.y);
-        vec2 span = clamp(vec2(-along, segmentLength - along) / extent, -0.5, 0.5);
-        return LineBandCoverage(side, halfWidth, normal) * LineDashCoverage(span);
+    float extent = abs(direction.x) + abs(direction.y);
+    vec2 span = vec2(-along, segmentLength - along);
+    float slope = dot(phaseGradient, direction);
+    if (lineDash.w == 0.0 || abs(slope) * extent < period) {
+        return NxrScreenDashCoverage(direction, side, halfWidth, span,
+                                    phase, slope, lineDash.z, lineDash.w);
     }
-    // Far from either end, use the exact and cheaper intersection with a straight strip.
-    float extent = 0.5 * (abs(direction.x) + abs(direction.y));
-    if (along >= extent && along <= segmentLength - extent) {
-        return LineBandCoverage(side, halfWidth, normal);
-    }
-    return NxrCapsuleCoverage(pixel, strokeStart.xy, strokeEnd.xy, halfWidth);
+    // Many short dashes can fit into one pixel. Integrate their phase without a loop over repeats.
+    vec2 normalizedSpan = clamp(span / extent, -0.5, 0.5);
+    return NxrLineBandCoverage(side, halfWidth, normal) *
+           LineDashCoverage(phase, footprint, normalizedSpan);
 }
 
 void main() {

@@ -736,7 +736,8 @@ bool TextField::Replace(
     } else if (edit_.caret_ > 0 && edit_.caret_ < edit_.text_.size()) {
         // Insertion or deletion can join characters on both sides of the edit.
         const auto& breaks = GetGraphemeBreaks();
-        edit_.anchor_ = edit_.caret_ = *std::lower_bound(breaks.begin(), breaks.end(), edit_.caret_);
+        edit_.anchor_      = edit_.caret_ =
+            *std::lower_bound(breaks.begin(), breaks.end(), edit_.caret_);
     }
     InvalidateText();
     if (changed) {
@@ -789,10 +790,10 @@ bool TextField::Execute(TextCommand command, bool extend) {
     case TextCommand::BACKSPACE:
     case TextCommand::DELETE_FORWARD: {
         const auto& breaks = GetGraphemeBreaks();
-        const auto prev   = std::lower_bound(breaks.begin(), breaks.end(), caret);
-        const auto next   = std::upper_bound(breaks.begin(), breaks.end(), caret);
-        const auto left   = prev == breaks.begin() ? 0 : *std::prev(prev);
-        const auto right  = next == breaks.end() ? edit_.text_.size() : *next;
+        const auto  prev   = std::lower_bound(breaks.begin(), breaks.end(), caret);
+        const auto  next   = std::upper_bound(breaks.begin(), breaks.end(), caret);
+        const auto  left   = prev == breaks.begin() ? 0 : *std::prev(prev);
+        const auto  right  = next == breaks.end() ? edit_.text_.size() : *next;
         if (command == TextCommand::BACKSPACE || command == TextCommand::DELETE_FORWARD) {
             if (first != last) {
                 return Replace(first, last, {});
@@ -1070,7 +1071,7 @@ std::size_t TextField::HitIndex(float x, float y) const {
     }
     const auto glyph = paragraph_->getGlyphPositionAtCoordinate(
         x - kInset - alignment_x_ + scroll_.x(), y - GetTextOriginY(scroll_.y()));
-    const auto index = static_cast<std::size_t>(std::max(0, glyph.position));
+    const auto  index  = static_cast<std::size_t>(std::max(0, glyph.position));
     const auto& breaks = GetGraphemeBreaks();
     if (input_type_ == InputType::PASSWORD) {
         return breaks[std::min(index, breaks.size() - 1)];

@@ -1,6 +1,6 @@
 /**
  * @file wide-line-cap-shading.h
- * @brief Integrate the geometric coverage of rounded screen-space line ends.
+ * @brief Integrate geometric coverage for pixel-space strokes.
  */
 
 #ifndef NXR_ADAPTER_WIDE_LINE_CAP_SHADING_H
@@ -9,11 +9,30 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Portable fragment functions used by the three native line shaders near an endpoint.
+ * @brief Portable fragment functions shared by the three native line shaders.
  */
 inline constexpr auto kWideLineCapShading = R"shader(
-// The capsule is convex, so the rectangle and two circles form one interval on each slice.
-float NxrCapsuleSlice(float x, float2 a, float2 b, float2 direction, float length, float radius) {
+// Area of the pixel square on one side of an edge. The two projected extents give a
+// triangular distribution at a diagonal and a uniform one for an axis-aligned edge.
+float NxrLinePixelArea(float offset, float major, float minor) {
+    float halfSpan = 0.5 * (major + minor);
+    float t = max(halfSpan - abs(offset), 0.0);
+    float corner = min(t, minor);
+    float area = (t - corner + 0.5 * corner * corner / max(minor, 1e-6)) / major;
+    return offset < 0.0 ? area : 1.0 - area;
+}
+
+float NxrLineBandCoverage(float distance, float halfWidth, float2 gradient) {
+    float2 extent = abs(gradient);
+    float major = max(max(extent.x, extent.y), 1e-6);
+    float minor = min(extent.x, extent.y);
+    // A thin stroke can cross both sides of the same pixel. Subtract the clipped areas.
+    return clamp(NxrLinePixelArea(halfWidth - distance, major, minor) -
+                 NxrLinePixelArea(-halfWidth - distance, major, minor), 0.0, 1.0);
+}
+
+// Find the Y interval inside the stroke body at a fixed X in pixel coordinates.
+float2 NxrLineBodySlice(float x, float2 a, float2 b, float2 direction, float length, float radius) {
     float fromStart = x - a.x;
     float center = a.y + fromStart * direction.y / direction.x;
     float halfBand = radius / direction.x;
@@ -24,7 +43,12 @@ float NxrCapsuleSlice(float x, float2 a, float2 b, float2 direction, float lengt
     } else if (x < a.x || x > b.x) {
         body = float2(1.0, -1.0);
     }
-    float2 interval = body.x < body.y ? body : float2(1.0, -1.0);
+    return body.x < body.y ? body : float2(1.0, -1.0);
+}
+
+// The capsule is convex, so the rectangle and two circles form one interval on each slice.
+float NxrCapsuleSlice(float x, float2 a, float2 b, float2 direction, float length, float radius) {
+    float2 interval = NxrLineBodySlice(x, a, b, direction, length, radius);
     for (int endpoint = 0; endpoint < 2; ++endpoint) {
         float2 cap = endpoint == 0 ? a : b;
         float offset = x - cap.x;
@@ -39,9 +63,7 @@ float NxrCapsuleSlice(float x, float2 a, float2 b, float2 direction, float lengt
 
 // Integrate only over the pixel and stroke's common extent. This preserves very thin caps
 // whose visible chord could fall between evenly spaced samples across a whole pixel.
-float NxrCapsuleCoverage(float2 pixel, float2 start, float2 end, float radius) {
-    float2 a = start - pixel;
-    float2 b = end - pixel;
+float NxrCapsuleCoverage(float2 a, float2 b, float radius) {
     float2 delta = b - a;
     if (abs(delta.y) > abs(delta.x)) {
         a = a.yx;
@@ -64,6 +86,96 @@ float NxrCapsuleCoverage(float2 pixel, float2 start, float2 end, float radius) {
             a, b, direction, segmentLength, radius);
     }
     return clamp(area * step, 0.0, 1.0);
+}
+
+float NxrSolidLineCoverage(float2 a, float2 b, float radius) {
+    float2 axis = b - a;
+    float segmentLength = length(axis);
+    if (segmentLength > 1e-6) {
+        float2 direction = axis / segmentLength;
+        float along = dot(-a, direction);
+        float extent = 0.5 * (abs(direction.x) + abs(direction.y));
+        // A pixel entirely between the ends only needs the closed-form strip coverage.
+        if (along >= extent && along <= segmentLength - extent) {
+            float2 normal = float2(direction.y, -direction.x);
+            return NxrLineBandCoverage(dot(-a, normal), radius, normal);
+        }
+    }
+    return NxrCapsuleCoverage(a, b, radius);
+}
+
+// Intersect the flat-ended dash with the pixel square. When the footprint crosses a side
+// and a cap together, multiplying separate coverages gives the wrong corner area.
+float NxrFlatLineCoverage(float2 direction, float side, float radius, float2 span) {
+    float2 normal = float2(direction.y, -direction.x);
+    float extent = 0.5 * (abs(direction.x) + abs(direction.y));
+    if (span.y <= -extent || span.x >= extent || span.y <= span.x || abs(side) >= radius + extent) {
+        return 0.0;
+    }
+    if (span.x <= -extent && span.y >= extent) {
+        return NxrLineBandCoverage(side, radius, normal);
+    }
+    if (abs(side) + extent <= radius) {
+        return NxrLineBandCoverage(-0.5 * (span.x + span.y), 0.5 * (span.y - span.x), direction);
+    }
+    float2 a = direction * span.x - normal * side;
+    float2 b = direction * span.y - normal * side;
+    if (abs(direction.y) > abs(direction.x)) {
+        a = a.yx;
+        b = b.yx;
+        direction = direction.yx;
+    }
+    if (direction.x < 0.0) {
+        float2 swap = a;
+        a = b;
+        b = swap;
+        direction = -direction;
+    }
+    // Clip the X range before integrating so narrow dashes are sampled even at subpixel widths.
+    float spread = radius * abs(direction.y);
+    float first = max(-0.5, a.x - spread);
+    float last = min(0.5, b.x + spread);
+    float step = max(0.0, last - first) / 8.0;
+    float area = 0.0;
+    for (int slice = 0; slice < 8; ++slice) {
+        float2 interval = NxrLineBodySlice(first + (float(slice) + 0.5) * step,
+            a, b, direction, span.y - span.x, radius);
+        area += max(0.0, min(0.5, interval.y) - max(-0.5, interval.x));
+    }
+    return clamp(area * step, 0.0, 1.0);
+}
+
+// Anchor the local phase at this pixel and clip each visible dash to the geometric segment.
+// The caller uses a phase integral for dense patterns that can cross many repeats per pixel.
+float NxrScreenDashCoverage(float2 direction, float side, float radius, float2 span,
+                            float phase, float slope, float dashSize, float gapSize) {
+    if (gapSize == 0.0 || abs(slope) < 1e-7) {
+        return phase <= dashSize || gapSize == 0.0 ?
+            NxrFlatLineCoverage(direction, side, radius, span) : 0.0;
+    }
+    float period = dashSize + gapSize;
+    float extent = 0.5 * (abs(direction.x) + abs(direction.y));
+    float first = max(span.x, -extent);
+    float last = min(span.y, extent);
+    if (first >= last) {
+        return 0.0;
+    }
+    // Only the first two periods can contribute when the pixel phase range is below one period.
+    float phaseMin = phase + min(first * slope, last * slope);
+    float phaseMax = phase + max(first * slope, last * slope);
+    float cycle = period * floor(phaseMin / period);
+    if (phaseMax <= cycle + dashSize) {
+        return NxrFlatLineCoverage(direction, side, radius, span);
+    }
+    float area = 0.0;
+    for (int i = 0; i < 2 && cycle < phaseMax; ++i) {
+        float2 ends = (float2(cycle, cycle + dashSize) - phase) / slope;
+        float2 clipped = float2(max(span.x, min(ends.x, ends.y)),
+                                min(span.y, max(ends.x, ends.y)));
+        area += NxrFlatLineCoverage(direction, side, radius, clipped);
+        cycle += period;
+    }
+    return clamp(area, 0.0, 1.0);
 }
 )shader";
 

@@ -3123,10 +3123,10 @@ void CheckEditorSelectionBenchmark(std::ostream& output) {
         using TextField::GetTextInputState;
     };
 
-    constexpr int kRepeats = 8000;
-    constexpr int kSamples = 1024;
+    constexpr int  kRepeats = 8000;
+    constexpr int  kSamples = 1024;
     SelectionProbe field;
-    std::string text;
+    std::string    text;
     for (int index = 0; index < kRepeats; ++index) {
         text += "👩‍💻é漢";
     }
@@ -3137,8 +3137,8 @@ void CheckEditorSelectionBenchmark(std::ostream& output) {
         const auto offset = static_cast<std::size_t>((sample * 7919) % kRepeats * 7);
         const auto start  = Window::Clock::now();
         field.SetSelection(offset + 3, offset + 5);
-        samples[sample] = std::chrono::duration<double, std::micro>(Window::Clock::now() - start)
-                              .count();
+        samples[sample] =
+            std::chrono::duration<double, std::micro>(Window::Clock::now() - start).count();
         const auto state = field.GetTextInputState();
         Require(state.anchor_ == offset && state.caret_ == offset + 5, "align selection to emoji");
     }
@@ -3152,9 +3152,9 @@ void CheckEditorSelectionBenchmark(std::ostream& output) {
  * @brief Check native candidate coordinates at the boundaries of shaped emoji clusters.
  */
 void CheckEmojiCaret() {
-    auto window = std::make_shared<TestWindow>();
-    auto field = std::make_shared<TextField>();
-    auto host = ElementHost::Attach(window, field);
+    auto window  = std::make_shared<TestWindow>();
+    auto field   = std::make_shared<TextField>();
+    auto host    = ElementHost::Attach(window, field);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
     Require(host && surface && field->RequestFocus(), "attach and focus the emoji editor");
     const auto sample = [&] {
@@ -3192,13 +3192,15 @@ void CheckEmojiCaret() {
     Require(marked.marked_start_ == 0 && marked.marked_end_ == 4,
             "align native preedit endpoints to complete UTF-16 scalars");
     input.replacement_ = std::pair<std::size_t, std::size_t>{1, 2};
-    input.text_ = u"candidate";
-    Require(host->OnTextInput(input) && host->GetTextInputState().marked_ == marked.marked_,
-            "preserve composition when a mark would replace half a surrogate pair");
+    input.text_        = u"candidate";
+    Require(
+        host->OnTextInput(input) && host->GetTextInputState().marked_ == marked.marked_,
+        "preserve composition when a mark would replace half a surrogate pair");
     input.replacement_.reset();
     input.text_ = std::u16string(1, static_cast<char16_t>(0xd800));
-    Require(host->OnTextInput(input) && host->GetTextInputState().marked_ == marked.marked_,
-            "reject malformed UTF-16 preedit without changing the current composition");
+    Require(
+        host->OnTextInput(input) && host->GetTextInputState().marked_ == marked.marked_,
+        "reject malformed UTF-16 preedit without changing the current composition");
 
     Require(field->SetText("👩💻!"), "place separate emoji on each side of a selection");
     field->SetSelection(2, 2);
@@ -3217,8 +3219,9 @@ void CheckEmojiCaret() {
 
     Require(field->SetText("abc"), "prepare ordinary scalar boundaries");
     field->SetSelection(1, 1);
-    Require(sample().caret_ == 1 && field->SetText("e\u0301x"),
-            "replace the document with different boundaries at the same UTF-16 length");
+    Require(
+        sample().caret_ == 1 && field->SetText("e\u0301x"),
+        "replace the document with different boundaries at the same UTF-16 length");
     field->SetSelection(1, 1);
     Require(sample().caret_ == 0, "invalidate cached boundaries even for same-length text");
 }

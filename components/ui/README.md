@@ -607,6 +607,8 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 
 `TextField` 支持单行、多行、十进制数字和密码模式。使用 SkParagraph 和 ICU 进行文本 shaping、字体回退和字素分段。输入法接入 NSTextInputClient、Win32 IMM、XIM 和 Wayland text-input-v3。Wayland 的输入法协议由合成器提供。密码模式遮盖字符并从平台输入状态中省略周边文本。当前编辑器支持光标、选区、撤销和系统纯文本剪贴板。复制、剪切和粘贴使用平台快捷键。密码字段允许粘贴，复制和剪切不会公开密码。异步粘贴在输入目标、选区或内容发生变化时会作废。辅助技术文本服务仍待接入。
 
+同一份已提交文本的选区移动、点击定位和密码掩码共用字素边界。输入或删除连接符使相邻字符合并时，光标移到新字素之后，退格和撤销按完整字素恢复。`xmake run ui_tests --benchmark-editor-selection` 测量长文本上重复对齐选区的耗时。同机 macOS ARM64 Release 基准使用 56,000 个 UTF-16 代码单元和 1,024 次查询，选区对齐的 p95 从 436.21 µs 降到 0.125 µs。计时范围是已预热的 `SetSelection()` 调用。
+
 AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输入时结束当前转换。焦点切换后，同一按键触发的旧会话回调作废。Cocoa 请求确认候选文本时，编辑器将整段替换计为一次撤销。可用 `xmake run ui_tests --native-appkit-ime-sessions` 验证切换、晚到回调和撤销。 [Cocoa 转换取消接口](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext%28%29) · [Cocoa 候选确认接口](https://developer.apple.com/documentation/appkit/nstextinputclient/unmarktext%28%29)
 
 AppKit 的原生键盘基准会在开始编辑采样前取得键盘焦点，并在基准窗口内限定采样按键的来源。两张各 5 万条数据的列表同时滚动、更新和处理输入时，本轮 Metal 和 CPU 分别每秒提交 59.98 和 60.23 帧，按键分发到提交的 p95 分别为 1.18 和 2.63 ms。

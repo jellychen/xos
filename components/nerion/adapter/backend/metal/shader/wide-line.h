@@ -172,24 +172,6 @@ float WideLineWorldDistance(WideLineVarying in, bool ortho) {
     return length(point - ray * max(0.0, dot(point, ray)));
 }
 
-// Area of the pixel square on one side of a straight edge, including oblique normals.
-float WideLinePixelArea(float offset, float major, float minor) {
-    float halfSpan = 0.5 * (major + minor);
-    float t = max(halfSpan - abs(offset), 0.0);
-    float corner = min(t, minor);
-    float area = (t - corner + 0.5 * corner * corner / max(minor, 1e-6)) / major;
-    return offset < 0.0 ? area : 1.0 - area;
-}
-
-float WideLineBandCoverage(float distance, float halfWidth, float2 gradient) {
-    float2 extent = abs(gradient);
-    float major = max(max(extent.x, extent.y), 1e-6);
-    float minor = min(extent.x, extent.y);
-    // A thin stroke can cross both sides of the same pixel. Subtract the clipped areas.
-    return clamp(WideLinePixelArea(halfWidth - distance, major, minor) -
-                 WideLinePixelArea(-halfWidth - distance, major, minor), 0.0, 1.0);
-}
-
 // The prefix integral handles a footprint that crosses a gap or spans several small dashes.
 float WideLineDashIntegral(float distance, float dash, float period) {
     float cycles = floor(distance / period);
@@ -197,31 +179,46 @@ float WideLineDashIntegral(float distance, float dash, float period) {
 }
 
 // Sample the phase over the part of the footprint inside the stroke's longitudinal extent.
-float WideLineDashCoverage(float lineDistance, float4 dash, float2 span) {
-    float distance = lineDistance * dash.x + dash.y;
-    float footprint = fwidth(distance);
+float WideLineDashCoverage(float phase, float footprint, float4 dash, float2 span) {
     float period = dash.z + dash.w;
-    distance -= period * floor(distance / period);
     if (dash.w == 0.0 || footprint <= period * 1e-5) {
-        return distance <= dash.z ? span.y - span.x : 0.0;
+        return phase <= dash.z ? span.y - span.x : 0.0;
     }
-    float2 phase = distance + span * (dash.x < 0.0 ? -footprint : footprint);
-    return clamp(abs(WideLineDashIntegral(phase.y, dash.z, period) -
-                     WideLineDashIntegral(phase.x, dash.z, period)) / footprint, 0.0, 1.0);
+    float2 bounds = phase + span * (dash.x < 0.0 ? -footprint : footprint);
+    return clamp(abs(WideLineDashIntegral(bounds.y, dash.z, period) -
+                     WideLineDashIntegral(bounds.x, dash.z, period)) / footprint, 0.0, 1.0);
 }
 
 float WideLineAnalyticCoverage(WideLineVarying in, constant WideLineControls& controls, int flags) {
     float halfWidth = 0.5 * controls.raster.z;
     bool dashed = (flags & 1) != 0;
+    bool ortho = (flags & 16) != 0;
+    float phase = in.lineDistance * controls.dash.x + controls.dash.y;
+    float2 phaseGradient = float2(dfdx(phase), -dfdy(phase));
+    float period = controls.dash.z + controls.dash.w;
+    float footprint = abs(phaseGradient.x) + abs(phaseGradient.y);
+    phase = dashed ? phase - period * floor(phase / period) : 0.0;
     if ((flags & 2) != 0) {
-        float distance = dashed ? in.shape.x : WideLineWorldDistance(in, (flags & 16) != 0);
+        if (ortho && !dashed) {
+            // An isotropic orthographic projection preserves the cap's circle in pixel space.
+            float2 scale = abs(controls.projection.xy) * 0.5 / controls.raster.xy;
+            if (abs(scale.x - scale.y) <= 1e-4 * scale.x) {
+                return NxrSolidLineCoverage((in.strokeStart.xy - in.eyePosition.xy) * scale,
+                                            (in.strokeEnd.xy - in.eyePosition.xy) * scale,
+                                            halfWidth * scale.x);
+            }
+        }
+        float distance = dashed ? in.shape.x : WideLineWorldDistance(in, ortho);
         float2 gradient = float2(dfdx(distance), dfdy(distance));
-        float body = WideLineBandCoverage(distance, halfWidth, gradient);
-        return body * (dashed ? WideLineDashCoverage(in.lineDistance, controls.dash, float2(-0.5, 0.5))
+        float body = NxrLineBandCoverage(distance, halfWidth, gradient);
+        return body * (dashed ? WideLineDashCoverage(phase, footprint, controls.dash, float2(-0.5, 0.5))
                               : 1.0);
     }
     // Convert Metal's top-left fragment position to the centerline's bottom-left pixel space.
     float2 pixel = float2(in.position.x, 1.0 / controls.raster.y - in.position.y);
+    if (!dashed) {
+        return NxrSolidLineCoverage(in.strokeStart.xy - pixel, in.strokeEnd.xy - pixel, halfWidth);
+    }
     float2 fromStart = pixel - in.strokeStart.xy;
     float2 delta = in.strokeEnd.xy - in.strokeStart.xy;
     float segmentLength = length(delta);
@@ -229,19 +226,17 @@ float WideLineAnalyticCoverage(WideLineVarying in, constant WideLineControls& co
     float2 normal = float2(direction.y, -direction.x);
     float side = dot(fromStart, normal);
     float along = dot(fromStart, direction);
-    if (dashed) {
-        // Integrate the overlap of the phase and the flat cap along their shared axis.
-        float extent = abs(direction.x) + abs(direction.y);
-        float2 span = clamp(float2(-along, segmentLength - along) / extent, -0.5, 0.5);
-        return WideLineBandCoverage(side, halfWidth, normal) *
-               WideLineDashCoverage(in.lineDistance, controls.dash, span);
+    float extent = abs(direction.x) + abs(direction.y);
+    float2 span = float2(-along, segmentLength - along);
+    float slope = dot(phaseGradient, direction);
+    if (controls.dash.w == 0.0 || abs(slope) * extent < period) {
+        return NxrScreenDashCoverage(direction, side, halfWidth, span,
+                                    phase, slope, controls.dash.z, controls.dash.w);
     }
-    // Far from either end, use the exact and cheaper intersection with a straight strip.
-    float extent = 0.5 * (abs(direction.x) + abs(direction.y));
-    if (along >= extent && along <= segmentLength - extent) {
-        return WideLineBandCoverage(side, halfWidth, normal);
-    }
-    return NxrCapsuleCoverage(pixel, in.strokeStart.xy, in.strokeEnd.xy, halfWidth);
+    // Many short dashes can fit into one pixel. Integrate their phase without a loop over repeats.
+    float2 normalizedSpan = clamp(span / extent, -0.5, 0.5);
+    return NxrLineBandCoverage(side, halfWidth, normal) *
+           WideLineDashCoverage(phase, footprint, controls.dash, normalizedSpan);
 }
 
 float4 SampleWideLine(WideLineVarying in, constant WideLineControls& controls, NxrFogData sceneFog) {
