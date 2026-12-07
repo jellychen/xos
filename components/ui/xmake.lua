@@ -86,6 +86,6 @@ target("ui")
         add_defines("SK_GL")
         add_syslinks("X11-xcb", "X11", "xcb", "xcb-randr", "xcb-present", "xcb-render",
             "wayland-client", "wayland-cursor", "wayland-egl", "xkbcommon", "fontconfig",
-            "freetype", "EGL", "pthread", "rt", {public = true})
+            "freetype", "EGL", "GLESv2", "pthread", "rt", {public = true})
     end
 target_end()

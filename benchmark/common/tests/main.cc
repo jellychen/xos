@@ -206,6 +206,10 @@ void TestWaitableEventMany();
  */
 void TestWaitableEventWatcher();
 /**
+ * @brief Check stop callback reference semantics before and after a stop request.
+ */
+void TestStopCallbacks();
+/**
  * @brief Run the Queue regression group.
  */
 void TestQueue();
@@ -361,6 +365,7 @@ void RunCommonTests(char* executable) {
     XOS::Common::Tests::TestEvents();
     XOS::Common::Tests::TestWaitableEventMany();
     XOS::Common::Tests::TestWaitableEventWatcher();
+    XOS::Common::Tests::TestStopCallbacks();
     XOS::Common::Tests::TestQueue();
     XOS::Common::Tests::TestParallel();
     XOS::Common::Tests::TestRunner();

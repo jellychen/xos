@@ -40,6 +40,13 @@ struct WideLineVarying {
     float3 strokeEnd [[flat]];
 };
 
+struct WideLineQuadVarying {
+    float4 position [[position]];
+    float3 strokeAxis [[flat]];
+    float3 strokeStart [[flat]];
+    float3 strokeEnd [[flat]];
+};
+
 float3 WideLineEyePosition(float4 clip, bool ortho, constant WideLineControls& controls) {
     if (ortho) {
         return float3(clip.xy / controls.projection.xy, clip.z * controls.projection.z);
@@ -91,7 +98,7 @@ vertex WideLineVarying WideLineVertex(
     device const WideLineInstance* lines [[buffer(0)]],
     constant WideLineControls& controls [[buffer(1)]]) {
     int flags = int(controls.raster.w);
-    // A flat, single-tint solid can use the two outer cap rows as one quad.
+    // Flat, single-tint screen strokes interpolate coverage and dash phase across one quad.
     uint corner = (flags & 128) != 0 && id >= 2 ? id + 4 : id;
     uint row = corner / 2;
     bool start = row < 2;
@@ -101,6 +108,7 @@ vertex WideLineVarying WideLineVertex(
     bool world = (flags & 2) != 0;
     bool ortho = (flags & 16) != 0;
     bool antialias = (flags & 32) != 0;
+    bool independent = (flags & 256) != 0;
     device const auto& segment = lines[instance];
     float4 a = controls.transform * float4(float3(segment.start), 1.0);
     float4 b = controls.transform * float4(float3(segment.end), 1.0);
@@ -156,7 +164,7 @@ vertex WideLineVarying WideLineVertex(
         float extent = halfWidth + (antialias ? pixel * (ortho ? 1.0 : clip.w) : 0.0);
         float3 joinA(0.0);
         float3 joinB(0.0);
-        if (antialias && !trimA && !trimB) {
+        if (antialias && !independent && !trimA && !trimB) {
             if (segment.previous.w != 0.0) {
                 float4 prev = controls.transform * float4(float3(segment.previous.xyz), 1.0);
                 if (prev.z >= 0.0) {
@@ -206,7 +214,7 @@ vertex WideLineVarying WideLineVertex(
             out.strokeEnd.xy = out.strokeStart.xy + 0.5 * delta;
             float3 joinA(0.0);
             float3 joinB(0.0);
-            if (!trimA && !trimB) {
+            if (!independent && !trimA && !trimB) {
                 if (segment.previous.w != 0.0) {
                     float4 prev = controls.transform * float4(float3(segment.previous.xyz), 1.0);
                     if (prev.z >= 0.0) {
@@ -225,8 +233,11 @@ vertex WideLineVarying WideLineVertex(
             out.strokeStart.z = joinA.z;
             out.strokeEnd.z = joinB.z;
             float3 join = start ? joinA : joinB;
-            float sideWidth = controls.raster.z + 2.0;
-            float capWidth = dashed ? 2.0 : sideWidth;
+            // Use the center pixel's projected extent, plus a conservative raster snap margin.
+            // MSAA and connected strips retain the original shared border.
+            float padding = independent && (flags & 512) != 0 ? abs(dir.x) + abs(dir.y) + 0.125 : 2.0;
+            float sideWidth = controls.raster.z + padding;
+            float capWidth = dashed ? padding : sideWidth;
             // Adjacent strips share an interior miter. The flat caps keep their coverage margin.
             float2 offset = join.z != 0.0 ? side * join.xy * sideWidth
                                           : side * normal * sideWidth + capSign * dir * capWidth;
@@ -247,6 +258,61 @@ vertex WideLineVarying WideLineVertex(
     }
     out.lineDistance = dashDistance;
     out.position = clip;
+    return out;
+}
+
+vertex WideLineQuadVarying WideLineQuadVertex(
+    uint id [[vertex_id]], uint instance [[instance_id]],
+    device const WideLineInstance* lines [[buffer(0)]],
+    constant WideLineControls& controls [[buffer(1)]]) {
+    device const auto& segment = lines[instance];
+    float4 a = controls.transform * float4(float3(segment.start), 1.0);
+    WideLineQuadVarying out{float4(2, 2, 2, 1), float3(0), float3(0), float3(0)};
+    // Constant clip Z and W mean both endpoints lie on the same side of the near plane.
+    if (a.z < 0.0) {
+        return out;
+    }
+    // Subtract before the shared perspective divide to avoid projecting both endpoints separately.
+    float2 b = (controls.transform * float4(float3(segment.end), 1.0)).xy;
+    float halfInverseW = 0.5 / a.w;
+    float2 delta = (b - a.xy) * halfInverseW / controls.raster.xy;
+    float lengthSquared = dot(delta, delta);
+    if (!(lengthSquared > 2.5e-13)) {
+        return out;
+    }
+    float inverseLength = rsqrt(lengthSquared);
+    float2 direction = delta * inverseLength;
+    float2 normal = float2(direction.y, -direction.x);
+    float padding = (int(controls.raster.w) & 512) != 0 ? abs(direction.x) + abs(direction.y) + 0.125 : 2.0;
+    float width = controls.raster.z + padding;
+    float side = (id & 1) == 0 ? -1.0 : 1.0;
+    bool start = id < 2;
+    float cap = start ? -1.0 : 1.0;
+    float2 offset = side * normal * width + cap * direction * width;
+    float4 clip = float4(start ? a.xy : b, a.zw);
+    clip.xy += offset * controls.raster.xy * clip.w;
+    out.position = clip;
+
+    // Use the dominant axis for cap integration. Store the swap in the sign of the length.
+    float2 first = (a.xy * halfInverseW + 0.5) / controls.raster.xy;
+    float2 last = first + delta;
+    float signedLength = lengthSquared * inverseLength;
+    if (abs(direction.y) > abs(direction.x)) {
+        first = first.yx;
+        last = last.yx;
+        direction = direction.yx;
+        signedLength = -signedLength;
+    }
+    // Keep the dominant axis increasing so the integrator can clamp to an ordered interval.
+    if (direction.x < 0.0) {
+        float2 swap = first;
+        first = last;
+        last = swap;
+        direction = -direction;
+    }
+    out.strokeAxis = float3(direction, signedLength);
+    out.strokeStart = float3(first, 1.0 / direction.x);
+    out.strokeEnd = float3(last, 1.0 / max(abs(direction.y), 1e-6));
     return out;
 }
 
@@ -380,6 +446,26 @@ fragment float4 WideLineFragment(
     WideLineVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
     constant NxrFogData& sceneFog [[buffer(4)]]) {
     return SampleWideLine(in, controls, sceneFog);
+}
+
+fragment float4 WideLineQuadFragment(
+    WideLineQuadVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
+    constant NxrFogData& sceneFog [[buffer(4)]]) {
+    // This path has neither per-end vertex colors nor dash, world-width, or join varyings.
+    float2 pixel = float2(in.position.x, 1.0 / controls.raster.y - in.position.y);
+    if (in.strokeAxis.z < 0.0) {
+        pixel = pixel.yx;
+    }
+    float coverage = NxrQuadLineCoverage(in.strokeStart.xy - pixel, in.strokeEnd.xy - pixel,
+                                         0.5 * controls.raster.z, in.strokeAxis.xy, abs(in.strokeAxis.z),
+                                         float2(in.strokeStart.z, in.strokeEnd.z));
+    if (coverage <= 0.0) {
+        discard_fragment();
+    }
+    int flags = int(controls.raster.w);
+    float alpha = coverage * ((flags & 8) != 0 ? clamp(controls.tint.a, 0.0, 1.0) : 1.0);
+    float visibility = NxrFogVisibility(in.position, sceneFog, (flags & 64) != 0);
+    return NxrFogged(float4(controls.tint.rgb * alpha, alpha), sceneFog, visibility);
 }
 
 // A wide line writes color and depth, without a shaded surface for screen-space lighting.

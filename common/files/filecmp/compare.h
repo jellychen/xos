@@ -24,8 +24,10 @@ struct FileGroups {
  * @brief Compare regular files by metadata or content.
  * @param first Borrowed path to check.
  * @param second Borrowed path to compare against.
- * @param shallow Allow matching size and modification time to imply equality.
+ * @param shallow Allow equality by metadata and reuse cached results of byte comparisons.
  * @return Comparison or a system error. Non-regular entries compare unequal.
+ * @details Set shallow to false to read the current bytes of equal-sized files on each call.
+ *          Coordinate with writers when a consistent snapshot is required.
  */
 [[nodiscard]] Path::PathResult<bool>
 Cmp(Path::PathView first, Path::PathView second, bool shallow = true);
@@ -35,7 +37,7 @@ Cmp(Path::PathView first, Path::PathView second, bool shallow = true);
  * @param left Left directory.
  * @param right Right directory.
  * @param names Borrowed names in result order.
- * @param shallow Allow metadata to imply equality.
+ * @param shallow Allow metadata and cached comparisons to imply equality.
  * @return Groups of copied names or an invalid directory argument.
  */
 [[nodiscard]] Path::PathResult<FileGroups> CmpFiles(
@@ -49,7 +51,7 @@ Cmp(Path::PathView first, Path::PathView second, bool shallow = true);
  * @param left Left directory.
  * @param right Right directory.
  * @param names Borrowed names in result order.
- * @param shallow Allow metadata to imply equality.
+ * @param shallow Allow metadata and cached comparisons to imply equality.
  * @return Grouped outcomes or an invalid directory argument.
  */
 [[nodiscard]] inline Path::PathResult<FileGroups> CmpFiles(
@@ -62,7 +64,7 @@ Cmp(Path::PathView first, Path::PathView second, bool shallow = true);
 }
 
 /**
- * @brief Remove cached content comparison results.
+ * @brief Remove cached comparison results used by shallow comparisons.
  */
 void ClearCache();
 

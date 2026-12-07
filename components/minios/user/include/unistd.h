@@ -1,0 +1,161 @@
+/**
+ * @file unistd.h
+ * @brief Standard descriptor I/O and process operations.
+ */
+
+#ifndef MINIOS_USER_UNISTD_H
+#define MINIOS_USER_UNISTD_H
+
+#include "user/include/features.h"
+
+#include "user/include/sys/types.h"
+
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+
+MINIOS_POSIX_BEGIN
+
+/**
+ * @brief Writes bytes from a user buffer to a descriptor.
+ * @param fd Open output descriptor.
+ * @param buffer Borrowed readable bytes.
+ * @param count Number of requested bytes.
+ * @return Bytes written, or -1 with errno set.
+ */
+ssize_t write(int fd, const void* buffer, size_t count) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads from a regular file descriptor.
+ * @param fd Open descriptor.
+ * @param buffer Writable byte destination.
+ * @param count Requested length.
+ * @return Byte count, zero at EOF, or -1 with errno set.
+ */
+ssize_t read(int fd, void* buffer, size_t count) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the current byte position of a regular file description.
+ * @param fd Open descriptor.
+ * @param offset Signed offset in bytes.
+ * @param whence SEEK_SET, SEEK_CUR, or SEEK_END.
+ * @return New position or -1 with errno set.
+ */
+off_t lseek(int fd, off_t offset, int whence) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Commits dirty data for the descriptor's filesystem.
+ * @param fd Open filesystem descriptor.
+ * @return Zero or -1 with errno set.
+ */
+int fsync(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Removes a regular-file name without disturbing existing open descriptions.
+ * @param path NUL-terminated name.
+ * @return Zero or -1 with errno set.
+ */
+int unlink(const char* path) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Removes an empty directory.
+ * @param path NUL-terminated name.
+ * @return Zero or -1 with errno set.
+ */
+int rmdir(const char* path) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Creates an anonymous pipe.
+ * @param fds Writable array receiving the read end and then the write end.
+ * @return Zero or -1 with errno set.
+ */
+int pipe(int fds[2]) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Creates a pipe with optional nonblocking or close-on-exec descriptors.
+ * @param fds Writable array receiving the read end and then the write end.
+ * @param flags Zero or O_NONBLOCK and O_CLOEXEC.
+ * @return Zero or -1 with errno set.
+ */
+int pipe2(int fds[2], int flags) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Aliases the descriptor at the lowest available number.
+ * @param fd Open file descriptor.
+ * @return New descriptor or -1 with errno set.
+ */
+int dup(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Aliases a descriptor at a specified number.
+ * @param fd Open file descriptor.
+ * @param target Destination descriptor number.
+ * @return Target descriptor or -1 with errno set.
+ */
+int dup2(int fd, int target) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Replaces the process image with a filesystem executable.
+ * @param path Executable path.
+ * @param argv Null-terminated argument vector.
+ * @param envp Null-terminated environment vector.
+ * @return -1 with errno set on error. A successful call enters the new program.
+ */
+int execve(const char* path, char* const argv[], char* const envp[]) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Returns the caller's process ID.
+ * @return Positive process ID.
+ */
+pid_t getpid() MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Closes a descriptor belonging to the calling process.
+ * @param fd Open descriptor.
+ * @return Zero or -1 with errno set.
+ */
+int close(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Terminates the process and all its threads.
+ * @param status Exit value returned in the wait status.
+ */
+MINIOS_POSIX_NORETURN void _exit(int status) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the process working directory to a pathname.
+ * @param path NUL-terminated directory path.
+ * @return Zero or -1 with errno set.
+ */
+int chdir(const char* path) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the working directory to the inode held by an open descriptor.
+ * @param fd Open directory descriptor.
+ * @return Zero or -1 with errno set.
+ */
+int fchdir(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Writes the current physical absolute pathname.
+ * @param buffer Caller-owned writable buffer.
+ * @param size Buffer capacity including the NUL terminator.
+ * @return Buffer on success, or null with errno set.
+ */
+char* getcwd(char* buffer, size_t size) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Unlinks a file or removes a directory relative to a directory descriptor.
+ * @param dirfd Directory descriptor or AT_FDCWD.
+ * @param path Pathname to remove.
+ * @param flags Zero to unlink or AT_REMOVEDIR to remove an empty directory.
+ * @return Zero or -1 with errno set.
+ */
+int unlinkat(int dirfd, const char* path, int flags) MINIOS_POSIX_NOEXCEPT;
+
+MINIOS_POSIX_END
+
+#endif

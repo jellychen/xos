@@ -88,11 +88,17 @@ public:
     OnceCallback(OnceCallback&& other) noexcept = default;
 
     /**
-     * @brief Replace the callable with one transferred from another instance.
+     * @brief Install a transferred callable before releasing the previous target.
      * @param other Callback to move from.
      * @return This instance.
      */
-    OnceCallback& operator=(OnceCallback&& other) noexcept = default;
+    OnceCallback& operator=(OnceCallback&& other) noexcept {
+        OnceCallback replacement(std::move(other));
+        // A retired capture can invoke or replace this callback during its destruction.
+        target_.swap(replacement.target_);
+        std::swap(invoke_, replacement.invoke_);
+        return *this;
+    }
 
     /**
      * @brief Check whether an invocation target is present.

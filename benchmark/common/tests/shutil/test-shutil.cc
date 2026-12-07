@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <sstream>
+#include <stdexcept>
+#include <streambuf>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -17,6 +19,29 @@
 
 namespace XOS::Common::Tests {
 namespace {
+
+/**
+ * @brief Models an application stream whose device reports errors with exceptions.
+ */
+class FailingStream final : public std::streambuf {
+protected:
+
+    /**
+     * @brief Fail a read while the stream is transferring bytes.
+     * @return This operation always throws.
+     */
+    std::streamsize xsgetn(char*, std::streamsize) override {
+        throw std::runtime_error("input device failed");
+    }
+
+    /**
+     * @brief Fail a write while the stream is transferring bytes.
+     * @return This operation always throws.
+     */
+    std::streamsize xsputn(const char*, std::streamsize) override {
+        throw std::runtime_error("output device failed");
+    }
+};
 
 /**
  * @brief Verify bounded stream copying, file contents, aliases and native metadata.
@@ -32,6 +57,15 @@ void CheckCopy(const std::filesystem::path& root) {
     throwsOnEof.exceptions(std::ios::failbit);
     std::ostringstream thrownOutput;
     CHECK(!CopyFileObj(throwsOnEof, thrownOutput) && thrownOutput.str() == "value");
+
+    FailingStream device;
+    std::istream  failedRead(&device);
+    failedRead.exceptions(std::ios::badbit);
+    CHECK(CopyFileObj(failedRead, output) == std::errc::io_error);
+    std::ostream failedWrite(&device);
+    failedWrite.exceptions(std::ios::badbit);
+    std::istringstream readable("value");
+    CHECK(CopyFileObj(readable, failedWrite) == std::errc::io_error);
 
     const std::array<std::uint8_t, 5> original{1, 0, 3, 4, 5};
     const auto                        source = root / "source";
@@ -53,6 +87,53 @@ void CheckCopy(const std::filesystem::path& root) {
     CHECK(Copy2(source, second) && sourceTime.GetValue() == Path::GetMTime(second).GetValue());
     const auto regular = File::Open(source);
     CHECK(regular);
+}
+
+/**
+ * @brief Match Unicode ranges, single-character globs and individual malformed filename bytes.
+ */
+void CheckIgnorePatterns() {
+    using XOS::Common::Shutil::IgnorePatterns;
+    using Path = std::filesystem::path;
+    const Path       root(".");
+    const std::array names{
+        Path(u8"é.txt"), Path(u8"ê.txt"), Path(u8"漢.txt"), Path(u8"é漢.txt"), Path(u8"📄.txt")};
+    const auto range = IgnorePatterns({"[é-ê].txt"})(root, names);
+    CHECK(range.size() == 2 && range[0] == names[0] && range[1] == names[1]);
+    const auto negated = IgnorePatterns({"[!éê].txt"})(root, names);
+    CHECK(negated.size() == 2 && negated[0] == names[2] && negated[1] == names[4]);
+    const auto star = IgnorePatterns({"*[漢].txt"})(root, names);
+    CHECK(star.size() == 2 && star[0] == names[2] && star[1] == names[3]);
+    const auto single = IgnorePatterns({"?.txt"})(root, names);
+    CHECK(single.size() == 4 && single.back() == names[4]);
+#ifndef _WIN32
+    const std::array malformed{Path("x\x80.txt")};
+    CHECK(IgnorePatterns({"?.txt"})(root, malformed).empty());
+    CHECK(IgnorePatterns({"??.txt"})(root, malformed).size() == 1);
+    const auto rawRange = IgnorePatterns({"[x-\x80].txt"})(root, names);
+    CHECK(rawRange.size() == 3 && rawRange.back() == names[2]);
+#endif
+}
+
+/**
+ * @brief Copy the listed entries even if the callback creates another file.
+ * @param root Private scratch directory.
+ */
+void CheckCopyTreeListing(const std::filesystem::path& root) {
+    using namespace XOS::Common::Shutil;
+    const auto source = root / "snapshot-source";
+    const auto target = root / "snapshot-target";
+    std::filesystem::create_directory(source);
+    CHECK(WriteFileAtomically(source / "early", {}));
+    TreeOptions options;
+    options.ignore_ = [](const auto& directory, auto names) {
+        CHECK(names.size() == 1 && names.front() == "early");
+        CHECK(WriteFileAtomically(directory / "late", {}));
+        return std::vector<std::filesystem::path>{};
+    };
+    CHECK(CopyTree(source, target, options));
+    CHECK(Path::IsFile(source / "late"));
+    CHECK(Path::IsFile(target / "early") && !Path::Exists(target / "late"));
 }
 
 /**
@@ -105,12 +186,11 @@ void CheckArchives(const std::filesystem::path& root) {
     const std::array<std::uint8_t, 3> payload{13, 0, 19};
     std::filesystem::create_directory(source);
     CHECK(WriteFileAtomically(source / "data", payload));
-    CHECK(
-        !RegisterArchiveFormat(custom, [](const auto& name, const auto& base, const auto& item) {
-            auto target = name;
-            target += ".nxrfixture";
-            return CopyFileContents(base / item / "data", target);
-        }));
+    CHECK(!RegisterArchiveFormat(custom, [](const auto& name, const auto& base, const auto& item) {
+        auto target = name;
+        target += ".nxrfixture";
+        return CopyFileContents(base / item / "data", target);
+    }));
     CHECK(!RegisterUnpackFormat(custom, [](const auto& name, const auto& target) {
         std::filesystem::create_directories(target);
         const auto copied = CopyFileContents(name, target / "data");
@@ -143,6 +223,20 @@ void CheckArchives(const std::filesystem::path& root) {
             std::equal(
                 read.GetValue().begin(), read.GetValue().end(), payload.begin(), payload.end()));
     }
+
+    // An existing output under the input tree must not become a member of the new archive.
+    // Both a same-named nested file and a file that matches the name as a glob must survive.
+    std::filesystem::create_directory(source / "nested");
+    CHECK(WriteFileAtomically(source / "nested" / "report[1].tar", payload));
+    CHECK(WriteFileAtomically(source / "report1.tar", payload));
+    const auto report = source / "report[1]";
+    CHECK(MakeArchive(report, "tar", source));
+    const auto replaced  = MakeArchive(report, "tar", source);
+    const auto extracted = root / "replaced-report";
+    CHECK(replaced && !UnpackArchive(replaced.GetValue(), extracted));
+    CHECK(!Path::Exists(extracted / "report[1].tar"));
+    CHECK(Path::IsFile(extracted / "nested" / "report[1].tar"));
+    CHECK(Path::IsFile(extracted / "report1.tar"));
 }
 
 /**
@@ -173,6 +267,8 @@ void TestShutil() {
     CHECK(temporary);
     const auto& root = temporary.GetValue().Path();
     CheckCopy(root);
+    CheckIgnorePatterns();
+    CheckCopyTreeListing(root);
     CheckTree(root);
     CheckArchives(root);
     CheckSystem(root);

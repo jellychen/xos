@@ -1,6 +1,6 @@
 /**
  * @file geometry-bounds.h
- * @brief Axis-aligned bound of immutable triangle positions in geometry-local space.
+ * @brief Axis-aligned bound of immutable positions in geometry-local space.
  */
 
 #ifndef NXR_SCENE_GEOMETRY_BOUNDS_H
@@ -11,7 +11,7 @@
 namespace XOS::Nerion {
 
 /**
- * @brief Conservative local extent shared by every rigid instance of a triangle geometry.
+ * @brief Conservative local extent shared by every rigid instance of a geometry range.
  */
 struct GeometryBounds {
     /**

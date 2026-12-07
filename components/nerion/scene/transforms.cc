@@ -23,6 +23,7 @@
 #include "mesh.h"
 #include "object-transform.h"
 #include "scene-bounds.h"
+#include "wide-line-culling.h"
 #include "camera/frustum.h"
 #include "camera/reflected.h"
 #include "light/point.h"
@@ -508,6 +509,7 @@ std::optional<Matrix> SpriteModel(
  * @param lighting Lighting inputs used for the current pass.
  * @param shadows Shadow resources or configuration for the scene.
  * @param frustum Conservative camera culling planes, when offscreen geometry can be skipped.
+ * @param lineCulling Conservative lateral coverage of thick screen-space strokes.
  * @param targetSize Full physical raster extent for projecting Gaussian covariance.
  * @param groupOrder Priority inherited from the closest Group on one of the camera's layers.
  * @param coverageOnly Whether to collect drawable silhouettes independently of opacity.
@@ -515,21 +517,22 @@ std::optional<Matrix> SpriteModel(
  * @param selectedLevel Whether a multi-level LOD selected this subtree's root for the camera.
  */
 void Collect(
-    const Object3D&      node,
-    const Matrix&        parent,
-    float                parentOpacity,
-    const Camera&        camera,
-    const LodHistory&    previousLods,
-    LodHistory&          nextLods,
-    std::vector<Draw>&   draws,
-    SceneLighting&       lighting,
-    ShadowPlan*          shadows,
-    const CameraFrustum* frustum,
-    PixelSize            targetSize,
-    float                groupOrder,
-    bool                 coverageOnly,
-    bool                 reflected,
-    bool                 selectedLevel = false) {
+    const Object3D&        node,
+    const Matrix&          parent,
+    float                  parentOpacity,
+    const Camera&          camera,
+    const LodHistory&      previousLods,
+    LodHistory&            nextLods,
+    std::vector<Draw>&     draws,
+    SceneLighting&         lighting,
+    ShadowPlan*            shadows,
+    const CameraFrustum*   frustum,
+    const WideLineCulling& lineCulling,
+    PixelSize              targetSize,
+    float                  groupOrder,
+    bool                   coverageOnly,
+    bool                   reflected,
+    bool                   selectedLevel = false) {
     if (!node.visible_ && !selectedLevel) {
         return;
     }
@@ -583,6 +586,7 @@ void Collect(
                     draw.material_.opacity_ = opacity;
                     draw.material_.transparent_ = transparent;
                     draw.material_.blending_ = mesh->material_.blending_;
+                    draw.material_.custom_blend_ = mesh->material_.custom_blend_;
                     draw.material_.depth_test_ = mesh->material_.depth_test_;
                     draw.material_.depth_func_ = mesh->material_.depth_func_;
                     draw.material_.depth_write_override_ = mesh->material_.depth_write_override_;
@@ -649,6 +653,7 @@ void Collect(
         // Fractional edge coverage needs the color of opaque objects behind the stroke.
         material.transparent_ = style.transparent_ || style.antialias_;
         material.blending_    = style.blending_;
+        material.custom_blend_ = style.custom_blend_;
         if ((coverageOnly || material.opacity_ > 0) && style.width_ > 0 &&
             std::isfinite(style.width_)) {
             // A zero-length period cannot be reduced modulo the cumulative path distance.
@@ -658,8 +663,19 @@ void Collect(
                  !std::isfinite(style.dash_scale_) || !std::isfinite(style.dash_offset_))) {
                 throw std::invalid_argument("Invalid wide line dash pattern");
             }
-            draws.push_back({wide->GetGeometry(), std::move(material), world, world});
-            draws.back().wide_line_ = style;
+            const auto& geometry = wide->GetGeometry();
+            // Screen-space expansion is bounded in pixels. World widths keep the full draw
+            // because the shader expands them in eye space before projection.
+            auto ranges = wide->frustum_culled_ && !style.world_units_
+                ? lineCulling.Select(*geometry, lighting.world_to_clip_ * world, style.width_)
+                : std::nullopt;
+            if (!ranges || !ranges->empty()) {
+                draws.push_back({geometry, std::move(material), world, world});
+                draws.back().wide_line_ = style;
+                if (ranges) {
+                    draws.back().wide_line_ranges_ = std::move(*ranges);
+                }
+            }
         }
     } else if (const auto* line = dynamic_cast<const Line*>(&node); line && match) {
         MeshMaterial material{line->material_};
@@ -689,6 +705,7 @@ void Collect(
         material.opacity_     = authored.opacity_;
         material.transparent_ = authored.transparent_;
         material.blending_    = authored.blending_;
+        material.custom_blend_ = authored.custom_blend_;
         material.opacity_ = material.Opacity() * nodeOpacity;
         // A cloud is one sortable draw. Point instances preserve their input order within it.
         if ((coverageOnly || material.opacity_ > 0) && authored.size_ > 0 &&
@@ -730,6 +747,7 @@ void Collect(
                     lighting,
                     shadows,
                     frustum,
+                    lineCulling,
                     targetSize,
                     groupOrder,
                     coverageOnly,
@@ -752,6 +770,7 @@ void Collect(
                             lighting,
                             shadows,
                             frustum,
+                            lineCulling,
                             targetSize,
                             groupOrder,
                             coverageOnly,
@@ -787,6 +806,7 @@ void Collect(
             lighting,
             shadows,
             frustum,
+            lineCulling,
             targetSize,
             groupOrder,
             coverageOnly,
@@ -908,6 +928,11 @@ std::optional<std::size_t> AppendSceneDraws(
             scene, camera.IsOrthographic(), viewportAdjust * rasterProjection, targetSize);
     }
     const CameraFrustum frustum{viewProjection, raster};
+    // A sampled pass can rasterize into a smaller scratch target. Bound each axis by the
+    // smaller extent so these retained instance ranges stay valid for every sample.
+    const WideLineCulling lineCulling{
+        {std::min(raster.width_, targetSize.width_), std::min(raster.height_, targetSize.height_)},
+        pixelRatio};
     Collect(
         scene,
         identity,
@@ -919,6 +944,7 @@ std::optional<std::size_t> AppendSceneDraws(
         lighting,
         shadowPlan.get(),
         preserveOffscreen ? nullptr : &frustum,
+        lineCulling,
         targetSize,
         0.0f,
         coverageOnly,

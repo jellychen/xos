@@ -43,6 +43,44 @@ std::error_code Run(const NativePath& tool, std::span<const std::string_view> ar
 }
 
 /**
+ * @brief Build an exact BSD tar exclusion for an output entry under the archive root.
+ * @param output Absolute destination whose parent already exists.
+ * @param source Absolute directory used as the archiver's working directory.
+ * @return Anchored pattern, an empty pattern for an external output, or a path error.
+ */
+Path::PathResult<std::string> ArchiveOutputPattern(
+    const NativePath& output,
+    const NativePath& source) {
+    using Pattern = Path::PathResult<std::string>;
+    std::error_code error;
+    // Resolve the parent rather than the leaf: rename replaces the output entry itself.
+    auto relative = Fs::relative(output.parent_path(), source, error);
+    if (error) {
+        return Pattern::Failure(error);
+    }
+    if (relative.empty() || *relative.begin() == "..") {
+        return Pattern::Success(std::string{});
+    }
+    relative /= output.filename();
+    const auto  spelling = Path::Detail::EncodeNative(relative.lexically_normal());
+    std::string pattern("^");
+    for (char byte : spelling) {
+#ifdef _WIN32
+        if (byte == '\\') {
+            byte = '/';
+        }
+#endif
+        // Archive patterns are globs. Escape filename bytes and anchor both ends.
+        if (std::string_view("\\*?[]$").find(byte) != std::string_view::npos) {
+            pattern.push_back('\\');
+        }
+        pattern.push_back(byte);
+    }
+    pattern.push_back('$');
+    return Pattern::Success(std::move(pattern));
+}
+
+/**
  * @brief Validate extracted entry types and refuse existing link components in the destination.
  * @param stage Private root containing the extracted files.
  * @param target Trusted output root.
@@ -156,6 +194,10 @@ FileResult WriteBuiltinArchive(
     if (error) {
         return FileResult::Failure(error);
     }
+    const auto omitOutput = ArchiveOutputPattern(output, source);
+    if (!omitOutput) {
+        return FileResult::Failure(omitOutput.GetError());
+    }
     const auto stage = TemporaryDirectory::Create(output.parent_path());
     if (!stage) {
         return FileResult::Failure(stage.GetError());
@@ -173,7 +215,11 @@ FileResult WriteBuiltinArchive(
     if (!format.flag_.empty()) {
         args.push_back(format.flag_);
     }
-    args.insert(args.end(), {"-f", targetText, "--exclude", exclude, "-C", rootText, "--", item});
+    args.insert(args.end(), {"-f", targetText, "--exclude", exclude});
+    if (!omitOutput.GetValue().empty()) {
+        args.insert(args.end(), {"--exclude", omitOutput.GetValue()});
+    }
+    args.insert(args.end(), {"-C", rootText, "--", item});
     if ((error = Run(tool, args))) {
         return FileResult::Failure(error);
     }

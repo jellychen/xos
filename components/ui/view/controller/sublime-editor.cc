@@ -1,6 +1,6 @@
 /**
  * @file sublime-editor.cc
- * @brief Implements the source editor's commands, gutter and JSON text runs.
+ * @brief Implements the source editor's commands, gutter and source highlighting.
  */
 
 #include "sublime-editor.h"
@@ -92,10 +92,13 @@ SublimeEditor::SublimeEditor() {
     TextField::SetAttribute("max-length", "8388608");
     TextField::SetAttribute("font-family", kMonospace);
     TextField::SetAttribute("font-size", "14");
-    TextField::SetAttribute("text-color", "#E7EEF8");
-    TextField::SetAttribute("accent-color", "#9FB4FA");
-    TextField::SetAttribute("outline-color", "#3D4A60");
-    SetBackground(0xff1b2535);
+    TextField::SetAttribute("text-color", "#F8F8F2");
+    TextField::SetAttribute("accent-color", "#B8B687");
+    TextField::SetAttribute("outline-color", "#3B3E35");
+    TextField::SetAttribute("vertical-scrollbar", "true");
+    TextField::SetAttribute("scrollbar-thumb-color", "#77786C");
+    TextField::SetAttribute("scrollbar-track-color", "#272822");
+    SetBackground(0xff272822);
 }
 
 /**
@@ -106,10 +109,12 @@ SublimeEditor::SublimeEditor() {
  */
 bool SublimeEditor::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "language") {
-        if (value != "plain" && value != "json") {
+        if (value != "plain" && value != "json" && value != "cpp") {
             return false;
         }
-        highlight_json_ = value == "json";
+        language_ = value == "cpp"    ? Language::CPP
+                    : value == "json" ? Language::JSON
+                                      : Language::PLAIN;
         InvalidateTextPresentation();
         return true;
     }
@@ -135,8 +140,7 @@ bool SublimeEditor::SetAttribute(std::string_view name, std::string_view value) 
             return *enabled && SetMultiline(true);
         }
         if (name == "line-numbers") {
-            show_line_numbers_ = *enabled;
-            InvalidateTextPresentation();
+            SetLineNumbersVisible(*enabled);
         } else {
             tab_indents_ = *enabled;
         }
@@ -154,22 +158,46 @@ bool SublimeEditor::SetAttribute(std::string_view name, std::string_view value) 
         Invalidate();
         return true;
     }
-    if (name == "string-color" || name == "number-color" || name == "literal-color") {
-        const auto color = Detail::ParseColor(value);
-        if (!color) {
-            return false;
+    constexpr std::pair<std::string_view, SkColor SublimeEditor::*> kTokenColors[]{
+        {  "string-color",   &SublimeEditor::string_color_},
+        {  "number-color",   &SublimeEditor::number_color_},
+        { "literal-color",  &SublimeEditor::literal_color_},
+        { "keyword-color",  &SublimeEditor::keyword_color_},
+        {    "type-color",     &SublimeEditor::type_color_},
+        {"function-color", &SublimeEditor::function_color_},
+        { "comment-color",  &SublimeEditor::comment_color_},
+    };
+    for (const auto& [attribute, target] : kTokenColors) {
+        if (name == attribute) {
+            const auto color = Detail::ParseColor(value);
+            if (!color) {
+                return false;
+            }
+            this->*target = *color;
+            InvalidateTextPresentation();
+            return true;
         }
-        if (name == "string-color") {
-            string_color_ = *color;
-        } else if (name == "number-color") {
-            number_color_ = *color;
-        } else {
-            literal_color_ = *color;
-        }
-        InvalidateTextPresentation();
-        return true;
     }
     return TextField::SetAttribute(name, value);
+}
+
+/**
+ * @brief Show or hide the gutter while retaining the current scroll position.
+ * @param visible True to reserve space for the gutter.
+ */
+void SublimeEditor::SetLineNumbersVisible(bool visible) noexcept {
+    if (show_line_numbers_ != visible) {
+        show_line_numbers_ = visible;
+        Invalidate();
+    }
+}
+
+/**
+ * @brief Query the visibility of logical line numbers.
+ * @return True when the gutter is visible.
+ */
+bool SublimeEditor::AreLineNumbersVisible() const noexcept {
+    return show_line_numbers_;
 }
 
 /**
@@ -307,41 +335,24 @@ void SublimeEditor::PaintTextGutter(SkCanvas& canvas, const SkRect& viewport, fl
 }
 
 /**
- * @brief Apply visible JSON token colors without altering the shaped text's offsets.
+ * @brief Apply syntax colors without changing the source text's offsets.
  * @param builder Borrowed Skia paragraph builder.
  * @param text UTF-16 paragraph or block.
  * @param style Base appearance shared with the rest of the field.
+ * @param context Borrowed lexical state from the preceding C++ block.
  */
 void SublimeEditor::AppendParagraphText(
     skia::textlayout::ParagraphBuilder& builder,
     const std::u16string&               text,
-    const skia::textlayout::TextStyle&  style) const {
-    if (!highlight_json_) {
-        TextField::AppendParagraphText(builder, text, style);
+    const skia::textlayout::TextStyle&  style,
+    std::u16string_view                 context) const {
+    if (language_ == Language::PLAIN) {
+        TextField::AppendParagraphText(builder, text, style, context);
         return;
     }
+
     auto plainStart = std::size_t{0};
-    for (auto start = std::size_t{0}; start < text.size();) {
-        const auto codeUnit = text[start];
-        auto       end      = start;
-        auto       color    = literal_color_;
-        if (codeUnit == u'"') {
-            end   = ScanString(text, start);
-            color = string_color_;
-        } else if (
-            IsDigit(codeUnit) ||
-            (codeUnit == u'-' && start + 1 < text.size() && IsDigit(text[start + 1]))) {
-            end   = ScanNumber(text, start);
-            color = number_color_;
-        } else if (text.compare(start, 4, u"true") == 0 || text.compare(start, 4, u"null") == 0) {
-            end = start + 4;
-        } else if (text.compare(start, 5, u"false") == 0) {
-            end = start + 5;
-        }
-        if (start == end) {
-            ++start;
-            continue;
-        }
+    const auto append     = [&](std::size_t start, std::size_t end, SkColor color) {
         if (plainStart < start) {
             builder.addText(text.substr(plainStart, start - plainStart));
         }
@@ -351,11 +362,72 @@ void SublimeEditor::AppendParagraphText(
         builder.addText(text.substr(start, end - start));
         builder.pop();
         plainStart = end;
-        start      = end;
+    };
+    if (language_ == Language::CPP) {
+        const SkColor colors[]{
+            keyword_color_,
+            type_color_,
+            function_color_,
+            string_color_,
+            number_color_,
+            comment_color_};
+        Detail::VisitCppTokens(
+            text, context, [&](std::size_t start, std::size_t end, Detail::CppToken token) {
+                append(start, end, colors[static_cast<std::size_t>(token)]);
+            });
+    } else {
+        for (auto start = std::size_t{0}; start < text.size();) {
+            const auto codeUnit = text[start];
+            auto       end      = start;
+            auto       color    = literal_color_;
+            if (codeUnit == u'"') {
+                end   = ScanString(text, start);
+                color = string_color_;
+            } else if (
+                IsDigit(codeUnit) ||
+                (codeUnit == u'-' && start + 1 < text.size() && IsDigit(text[start + 1]))) {
+                end   = ScanNumber(text, start);
+                color = number_color_;
+            } else if (
+                text.compare(start, 4, u"true") == 0 || text.compare(start, 4, u"null") == 0) {
+                end = start + 4;
+            } else if (text.compare(start, 5, u"false") == 0) {
+                end = start + 5;
+            }
+            if (start == end) {
+                ++start;
+            } else {
+                append(start, end, color);
+                start = end;
+            }
+        }
     }
     if (plainStart < text.size()) {
         builder.addText(text.substr(plainStart));
     }
+}
+
+/**
+ * @brief Look up the delimiter still open before an independently shaped C++ block.
+ * @param offset Committed UTF-16 start of the block.
+ * @return Borrowed delimiter or empty when the block starts in ordinary source.
+ */
+std::u16string_view SublimeEditor::GetParagraphContext(std::size_t offset) const {
+    if (language_ != Language::CPP || offset == 0) {
+        return {};
+    }
+    const auto state    = QueryTextInputState(TextInputQuery::SUMMARY);
+    const auto revision = state.document_revision_.value_or(state.revision_);
+    if (syntax_revision_ != revision) {
+        Detail::IndexCppContinuations(GetCommittedTextView(), cpp_continuations_);
+        syntax_revision_ = revision;
+    }
+    const auto next =
+        std::ranges::lower_bound(cpp_continuations_, offset, {}, &Detail::CppContinuation::first_);
+    if (next == cpp_continuations_.begin() || offset >= std::prev(next)->last_) {
+        return {};
+    }
+    return std::prev(next)->delimiter_;
 }
 
 /**

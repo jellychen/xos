@@ -365,8 +365,12 @@ private:
      * @brief Dispatch capture, target and bubble with a retained path.
      * @param event Dispatch-local event.
      * @param host Optional host used to localize a pointer payload.
+     * @param hitPath Complete root-to-target path retained by native hit testing, when available.
      */
-    static void DispatchEvent(ViewEvent& event, const ElementHost* host = nullptr);
+    static void DispatchEvent(
+        ViewEvent&                                event,
+        const ElementHost*                        host    = nullptr,
+        std::span<const std::shared_ptr<Element>> hitPath = {});
 
     /**
      * @brief Change the keyboard recipient and update native IME.

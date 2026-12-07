@@ -238,25 +238,25 @@ Scalar Generator::VonMisesVariate(double mean, double concentration) noexcept {
     }
     const auto center = Wrap(mean);
     const auto scaled = 0.5 / concentration;
-    const auto r      = scaled + std::hypot(1.0, scaled);
-    if (r == 1) {
-        return Scalar::Success(center);
-    }
+    // Preserve r - 1 even when r itself would round to 1.
+    const auto delta = scaled + scaled * scaled / (1 + std::hypot(1.0, scaled));
     for (;;) {
-        const auto z = std::cos(std::numbers::pi * Random());
-        const auto d = z / (r + z);
-        const auto u = Random();
-        if (u < 1 - d * d || u <= (1 - d) * std::exp(d)) {
-            const auto q      = 1 / r;
-            const auto cosine = std::clamp((q + z) / (1 + q * z), -1.0, 1.0);
-            const auto angle  = std::acos(cosine);
+        const auto z           = std::cos(std::numbers::pi * Random());
+        const auto denominator = (1 + z) + delta;
+        const auto d           = z / denominator;
+        const auto u           = Random();
+        if (u < 1 - d * d || (std::isfinite(d) && u <= (1 - d) * std::exp(d))) {
+            // sin²(angle / 2) = (r - 1)(1 - z) / (2(r + z)). Computing it directly
+            // avoids rounding the cosine to 1 and losing a representable angle.
+            const auto halfSineSquared = (delta / denominator) * ((1 - z) / 2);
+            const auto angle           = 2 * std::asin(std::sqrt(std::min(halfSineSquared, 1.0)));
             return Scalar::Success(Wrap(center + (Random() >= 0.5 ? angle : -angle)));
         }
     }
 }
 
 /**
- * @brief Sample a binomial count, using exact constants for degenerate inputs.
+ * @brief Sample a binomial count with bounded trial reductions.
  * @param trials Number of trials.
  * @param probability Probability of a success.
  * @return Success count or a domain or numeric precision error.
@@ -277,8 +277,37 @@ SampleResult<std::uint64_t> Generator::BinomialVariate(
     if (trials > (std::uint64_t{1} << 53)) {
         return Return::Failure(std::errc::result_out_of_range);
     }
-    std::binomial_distribution<std::uint64_t> distribution(trials, probability);
-    return Return::Success(distribution(*this));
+
+    // Some standard libraries enumerate probabilities from the mode and compute that
+    // probability by subtracting large log-gamma values. Keep both operations small.
+    constexpr std::uint64_t kDirectTrials = 1024;
+    const bool              reflect       = trials > kDirectTrials && probability > 0.5;
+    auto                    remaining     = trials;
+    auto                    chance        = reflect ? 1 - probability : probability;
+    std::uint64_t           selected      = 0;
+    while (remaining > kDirectTrials && chance > 0 && chance < 1) {
+        // Condition on the median of the remaining independent uniforms. Its beta
+        // distribution gives an exact split into two smaller uniform intervals.
+        // See Devroye, Non-Uniform Random Variate Generation, section X.4.5.
+        const auto rank = remaining / 2 + 1;
+        const auto pivot =
+            BetaVariate(static_cast<double>(rank), static_cast<double>(remaining - rank + 1));
+        if (!pivot || pivot.GetValue() <= 0 || pivot.GetValue() >= 1) {
+            return Return::Failure(std::errc::result_out_of_range);
+        }
+        const auto middle = pivot.GetValue();
+        if (chance < middle) {
+            remaining = rank - 1;
+            chance /= middle;
+        } else {
+            selected += rank;
+            remaining -= rank;
+            chance = (chance - middle) / (1 - middle);
+        }
+    }
+    std::binomial_distribution<std::uint64_t> distribution(remaining, chance);
+    selected += distribution(*this);
+    return Return::Success(reflect ? trials - selected : selected);
 }
 
 }  // namespace XOS::Common::Random

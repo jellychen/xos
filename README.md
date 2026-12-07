@@ -292,7 +292,7 @@ const auto line = XOS::Common::Replace(text, value, "debug");
 
 `<common/files/tempfile/tempfile.h>` 的 `XOS::Common::TempFile` 接受目录、前缀和后缀。`MkSTemp()` 和 `MkDTemp()` 独占创建，由调用方删除。`NamedTemporaryFile()` 支持关闭时删除、析构时删除及保留三种模式。`TemporaryFile()` 在 POSIX 上立即取消链接，在 Windows 上由系统关闭最后一个句柄时删除。`SpooledTemporaryFile()` 在超过指定大小或借出底层文件时保留内容及当前位置并转存磁盘。临时文件接口使用二进制数据，废弃的 `MkTemp()` 返回 `operation_not_supported`。[Python `tempfile`](https://docs.python.org/zh-cn/3/library/tempfile.html)
 
-`<common/files/filecmp/filecmp.h>` 的 `XOS::Common::FileCmp` 提供 `Cmp()`、`CmpFiles()`、`ClearCache()` 和 `DirCmp`。浅比较使用类型、大小和修改时间，深比较按块读取。缓存有固定上限，文件身份、大小或时间改变后会重新比较。`DirCmp` 提供目录名分类、文件比较、公共子目录和三种报告范围。可用 `DirOptions::shallow_` 启用逐字节文件比较。[Python `filecmp`](https://docs.python.org/zh-cn/3/library/filecmp.html)
+`<common/files/filecmp/filecmp.h>` 的 `XOS::Common::FileCmp` 提供 `Cmp()`、`CmpFiles()`、`ClearCache()` 和 `DirCmp`。浅比较使用类型、大小和修改时间，并可复用有上限的比较缓存。深比较每次按块读取当前内容，可识别时间戳未变化的写入。`DirCmp` 提供目录名分类、文件比较、公共子目录和三种报告范围。可用 `DirOptions::shallow_` 启用逐字节文件比较。[Python `filecmp`](https://docs.python.org/zh-cn/3/library/filecmp.html)
 
 ### 跨平台验证
 
@@ -302,6 +302,15 @@ const auto line = XOS::Common::Replace(text, value, "debug");
 
 ```sh
 python3 benchmark/run-clean.py --common_only=y -m release -- xmake test common_tests/common
+```
+
+发行验收可用 `python3 benchmark/common/release-check.py`。它运行 Release 回归，安装并移动 SDK，再单独编译每个公开头文件，最后从独立 CMake 工程运行链接测试。
+
+用 `xmake install -o <SDK目录> common` 安装后，把 SDK 目录加入消费工程的 `CMAKE_PREFIX_PATH`。使用交叉工具链时，也可将 `XOSCommon_DIR` 指向目标 SDK 中的 `lib/cmake/XOSCommon`。导入目标提供 C++20、公开头文件、平台宏和系统链接依赖。启用 oneTBB 构建的 SDK 还会查找目标平台的 oneTBB CMake 包。
+
+```cmake
+find_package(XOSCommon CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE XOS::Common)
 ```
 
 Common 回归对每种可运行的循环模式同时注册 32,768 个定时器，并由四个线程共投递 4,096 个任务。用 `xmake run event_looper_window_tests` 在有桌面会话的 macOS 或 Windows 运行窗口测试。macOS 进入 AppKit 的事件跟踪模式并打印投递延迟和定时器到期偏差。Windows 通过 `SC_MOVE` 和 `SC_SIZE` 进入系统模态循环，要求投递和定时器均在循环退出前执行。Linux 构建同名目标后，使用 [run-window-tracking.sh](benchmark/common/tests/thread/linux/run-window-tracking.sh) 指定测试二进制。脚本在独立 Xvfb 会话中用窗口管理器拖动 X11 窗口，统计鼠标按住期间执行的任务和定时器回调。
@@ -1153,6 +1162,10 @@ view.SetFilters({XOS::Nerion::ViewFilter::Opacity(0.5f)}); // 合成时调节整
 
 用 `render_tests --material-blending --output=blend.ppm` 采集不透明和半透明底色上的混合对照，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --material-blending blend.ppm` 核对 RGB。原生测试同时检查 Alpha 和在同一设备上切换材质混合模式。
 
+选择 `material_.blending_ = XOS::Nerion::MaterialBlendMode::CUSTOM` 后，通过 `custom_blend_` 分别设置 RGB 和 Alpha 的混合因子与运算。省略的 Alpha 项继承对应的 RGB 项。`constant_` 提供线性 RGBA 常量，修改它可复用现有管线。自定义混合进入 Nerion 的透明队列，片元 RGB 使用预乘 Alpha，与 Three.js 的 `premultipliedAlpha: true` 对照。RGB 的源和目标因子遵循 WebGL 的常量颜色及常量 Alpha 组合规则。 [Three.js r187 自定义混合](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLState.js#L682-L715)
+
+用 `render_tests --custom-blending --output=custom.ppm` 采集，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --custom-blending custom.ppm` 对照。测试覆盖加减、反向减、最小值、最大值、动态常量及饱和 Alpha 因子。
+
 每个相机按不透明、透射、混合透明的顺序提交。设置 `object->render_order_` 可控制它在所属阶段的优先级，值越小越早。设置 `group->render_order_` 会给后代提供优先于对象自身的排序键。最近一个属于相机可见层的 Group 生效，嵌套 Group 可以用自己的优先级覆盖父级。[Three.js r187 渲染列表](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLRenderLists.js)
 
 透射或混合透明对象的优先级相同时，按几何包围中心的相机空间深度从远到近绘制，精灵使用锚点，深度相同时按对象创建顺序。不透明对象在优先级相同时保留提交顺序，便于相邻实例批合。共面物体采用允许相等深度的测试。用 `render_tests --render-order --output=order.ppm` 采集对象、Group、共面物体及混合玻璃场景。
@@ -1170,6 +1183,10 @@ view.SetFilters({XOS::Nerion::ViewFilter::Opacity(0.5f)}); // 合成时调节整
 设置 `mesh->material_.color_write_ = false` 可保留目标原有的 RGB 和 Alpha。保留深度测试与深度写入，并让该网格在同一队列中先于被挡对象绘制，就能创建不可见遮挡物。镂空贴图仍决定哪些片元写深度，模型的阴影投射仍由场景、灯光和对象控制。精灵、点、细线和粗线也支持 `color_write_`。 [Three.js r187 的 `colorWrite`](https://github.com/mrdoob/three.js/blob/r187/src/materials/Material.js)
 
 用 `render_tests --color-write --output=color-write.ppm` 采集，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --color-write color-write.ppm` 对照。八格包含深度测试和写入、透明底色上的叠加、常规颜色输出及镂空材质。在 macOS Apple M4 上，三个后端的 256×128 RGB 与 Three.js r187 的 ANGLE Metal 和 SwiftShader 参考逐字节一致。原生测试另外检查目标 Alpha、MSAA、实例批次与灯光阴影。
+
+对共面的贴花或标记，可设置 `material_.polygon_offset_ = true` 和 `material_.polygon_offset_units_ = -4`，让其片元深度略向相机移动。`polygon_offset_factor_` 按屏幕空间深度斜率追加偏移，适合倾斜面。偏移在相机深度测试和写入前生效，适用于填充网格、精灵和粗线。常量项使用原生深度精度单位，实际距离随后端和深度格式而变化。 [Three.js r187 多边形深度偏移](https://github.com/mrdoob/three.js/blob/r187/src/materials/Material.js#L335-L362)
+
+用 `render_tests --polygon-offset --output=polygon-offset.ppm` 采集，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --polygon-offset polygon-offset.ppm` 对照。macOS Apple M4 上三个后端的 256×192 RGB 测试图与 Three.js r187 的 ANGLE Metal 和 SwiftShader 参考逐字节一致。原生测试还验证 MSAA、实例批次、精灵、粗线以及原生细线的深度行为。
 
 双面透明网格在自己的排序位置先画背面，再画正面。两个绘制命令共享几何、材质、深度缓冲和 View 目标。草片等平面网格可设置 `material_.force_single_pass_ = true` 来节省一次绘制。用 `render_tests --transparent-faces --output=faces.ppm` 采集，再用 `three-reference.mjs /path/to/three-r187 --transparent-faces faces.ppm` 对照索引和非索引几何、镜像缩放、遮挡、透明叠加以及背面法线。 [Three.js r187 双面透明渲染](https://github.com/mrdoob/three.js/blob/r187/src/renderers/WebGLRenderer.js)
 
@@ -2041,6 +2058,10 @@ scene.Add(std::make_shared<XOS::Nerion::Line2>(XOS::Nerion::Line2::CreateGeometr
 
 设置 `antialias_` 后，单采样 View 也能绘制平滑边缘。着色器计算线身的像素覆盖，积分圆端帽与平头虚线的边缘，随后使用预乘 Alpha 混合。像素线宽和世界线宽的连续路径在相邻线段间共享接边，避免内部端帽在实线和虚线上留下黑纹。该模式复用同一个 View 渲染目标，遵循 `depth_write_`，并与其他半透明对象一起排序。默认关闭，以保留 Three.js r187 单采样默认材质的像素覆盖。粗线投影和硬件 Alpha-to-Coverage 待验收。
 
+独立的单采样屏幕粗线只扩张到像素方形在粗线轴向和法向上的投影范围，并留出光栅取整余量。圆帽和平头虚线仍使用八片积分，片元内各积分片复用斜率和半宽。连续路径和 MSAA 保留共享边缘的覆盖范围。
+
+`Line2` 会为单色、沿线深度恒定的独立屏幕实线自动复用四顶点着色管线。两端共用一次透视除法，顶点阶段计算投影长度、主轴和覆盖公式用到的倒数，供整条线段的片元复用。片元阶段直接求出每个积分片与圆帽轮廓相交的上下边界，沿用八个采样位置计算覆盖。满足同样条件的抗锯齿虚线也只提交四个顶点，通过通用管线插值虚线相位。
+
 启用桌面 viewer 后运行 `xmake run viewer --fatline --backend=metal`。在透视场景里拖动鼠标环绕观察，按 W 切换像素线宽与世界线宽，按 D 切换实线与虚线。可用 `--fatline-overhead --fatline-world --fatline-dashed` 直接查看俯视虚线，或用 `--fatline-flat` 对照原始覆盖和单采样抗锯齿。 [Three.js Fat Lines 示例](https://threejs.org/examples/webgl_lines_fat.html)
 
 下面的采集命令可以对 `metal`、`gles`、`vulkan` 分别执行。基础夹具覆盖端帽、遮挡、双倍 DPR、虚线相位、透明叠加、透视与正交世界线宽，以及跨近裁剪面的线段。DPR 场景允许两行互换采样规则，同时验证线宽和边缘颜色。单采样抗锯齿夹具将每个像素与原版 Three.js r187 的 16 × 16 子像素积分比较，并独立检查 0.25 像素线宽、遮挡和透明 View 的 alpha。
@@ -2055,7 +2076,26 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" --w
 ```
 
 性能基准用 `xmake run render_tests --backend=metal --wide-lines-bench=1000000` 提交一百万条独立线段。
-它在 768 × 512 单采样目标上测量像素线宽实线、像素线宽虚线和世界线宽虚线，输出首次渲染与读回以及预热后的 p50 / p90。使用 `--wide-lines-bench` 可采集 32,768 条较长粗线的像素覆盖负载。
+它在 768 × 512 单采样目标上测量像素线宽实线、像素线宽虚线和世界线宽虚线，输出首次渲染与读回以及预热后的 p50 / p90。然后关闭抗锯齿测量一次，再用原来的着色器把全部线段移到屏幕外，最后测量空目标。三组测量保持读回尺寸一致，便于估计光栅化和片元处理、线段提交和顶点处理、固定读回各自的开销。使用 `--wide-lines-bench` 可采集 32,768 条较长粗线的像素覆盖负载。
+
+在同一台 Mac 上，用 `NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 --wide-lines-bench=1000000` 测量 Three.js 的屏幕空间实线。浏览器与原生用相同的端点、相机、分辨率和 1.75 像素线宽，预热后各测 13 帧。比较时以 `screen solid` 项为准，包含各自的单采样着色和同步读回耗时。Three.js 使用原版 `alphaToCoverage`，Nerion 使用几何覆盖。像素误差由单采样抗锯齿夹具单独验收。
+
+交互呈现直接由 GPU 合成并交给窗口系统。桌面样例可以用相同的百万线段、相机和 768 × 512 物理尺寸测量上屏路径，分别报告 `Render` 调用耗时和后端的 GPU 时间戳。该基准不读取像素，窗口呈现的等待时间计入 `Render` 调用耗时。把 `--profile-wide-lines` 换成 `--profile-wide-lines-dashed` 可测屏幕空间虚线。
+
+```sh
+xmake run viewer --backend=metal --profile-wide-lines --frames=120 \
+    --fps=0 --cpu-budget=0 --gpu-budget=0
+```
+
+屏幕线宽的 `Line2` 自动跳过确定在 View 外的实例范围。几何构建时每 2,048 条保存一组端点边界，渲染时根据线宽和采样偏移保守地扩展裁剪范围。相邻的可见范围合成一个提交，所有范围按原来的顺序读取同一份 GPU 缓冲，保留透明混合和虚线相位。设置 `line->frustum_culled_ = false` 可关闭实例裁剪。世界线宽仍在 GPU 中做裁剪。
+
+局部可见基准将一百万条线段放进同一个 `Line2` 或 `LineSegments2`，分布在 16 个横向区域。相机只看到其中一段，两边用相同的 768 × 512 画面和同步 RGBA8 读回。原生基准要求裁剪开关前后的图像逐字节一致，然后分别报告耗时。输入按空间相邻顺序组织时，整组边界更容易被裁掉。
+
+```sh
+xmake run render_tests --backend=metal --wide-lines-cull-bench
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
+    --wide-lines-cull-bench
+```
 
 ### 真实无光照贴图模型
 

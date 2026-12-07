@@ -32,6 +32,10 @@ enum class MaterialBlendMode {
      * @brief Multiply destination RGB by the source color through its coverage.
      */
     MULTIPLY,
+    /**
+     * @brief Apply the factors and equations in the material's custom_blend_ settings.
+     */
+    CUSTOM,
 };
 
 }  // namespace XOS::Nerion

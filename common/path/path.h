@@ -264,6 +264,8 @@ template <class... Paths>
  * @brief Find the longest common text prefix.
  * @param paths Borrowed path strings.
  * @return Common text prefix, which may end inside a path component.
+ * @details Complete UTF-8 scalars are kept intact. Malformed filesystem bytes
+ *          are compared individually.
  * @warning This function cannot establish filesystem containment.
  */
 [[nodiscard]] std::string CommonPrefix(std::span<const PathView> paths);
@@ -345,6 +347,9 @@ template <class Range>
  * @param path Borrowed path.
  * @param mode Determines which filesystem errors may be ignored.
  * @return Absolute resolved path or an error.
+ * @details A resolution cycle or exhausted link expansion budget returns
+ *          std::errc::too_many_symbolic_link_levels in strict modes. Best effort
+ *          preserves the unresolved spelling when it cannot follow another link.
  */
 [[nodiscard]] PathResult<std::string> RealPath(
     PathView     path,
@@ -411,7 +416,8 @@ template <class Range>
 
 /**
  * @brief Test whether a native file handle is open.
- * @param handle POSIX descriptor or Win32 handle as returned by XOS::Common::File::GetNativeHandle().
+ * @param handle POSIX descriptor or Win32 handle as returned by
+ * XOS::Common::File::GetNativeHandle().
  * @return True if the handle can be queried.
  */
 [[nodiscard]] bool Exists(std::intptr_t handle);

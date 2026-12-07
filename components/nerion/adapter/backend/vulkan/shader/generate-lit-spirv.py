@@ -291,6 +291,7 @@ def main():
     )
     wide = (backend.parents[2] / "glsl-wide-line.h").read_text()
     wide_prefix = "#version 450\n#define NXR_VULKAN\n" + literal(wide, "glslWideLineControls")
+    quad_prefix = wide_prefix.replace("\n", "\n#define NXR_WIDE_LINE_QUAD\n", 1)
     wide_caps = "#define float2 vec2\n" + literal(
         (backend.parents[2] / "wide-line-cap-shading.h").read_text(), "kWideLineCapShading"
     ) + "#undef float2\n"
@@ -300,6 +301,10 @@ def main():
         ("wideLineFragment", "frag", wide_prefix + unlit_fog + wide_caps +
          literal(wide, "glslWideLineFragment"),
          "wide-line-fragment-spirv.h"),
+        ("wideLineQuadVertex", "vert", quad_prefix + literal(wide, "glslWideLineQuadVertex"),
+         "wide-line-quad-vertex-spirv.h"),
+        ("wideLineQuadFragment", "frag", quad_prefix + unlit_fog + wide_caps +
+         literal(wide, "glslWideLineFragment"), "wide-line-quad-fragment-spirv.h"),
     )
     gaussian = (backend.parents[2] / "glsl-gaussian.h").read_text()
     gaussian_variants = tuple(

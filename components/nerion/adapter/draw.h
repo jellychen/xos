@@ -12,6 +12,7 @@
 #include "../scene/material/surface.h"
 #include "point-draw.h"
 #include "raster-depth-bias.h"
+#include "wide-line-range.h"
 
 #include <glm/vec4.hpp>
 
@@ -86,6 +87,11 @@ struct Draw {
     LineMaterial wide_line_{};
 
     /**
+     * @brief Ordered surviving instance ranges. Empty selects the complete wide-line buffer.
+     */
+    std::vector<WideLineRange> wide_line_ranges_;
+
+    /**
      * @brief Mesh identity borrowed during frame planning to match outline selections.
      */
     const Object3D* object_{};
@@ -130,6 +136,22 @@ struct Draw {
      * @brief Stable object creation identifier used at equivalent depths and priorities.
      */
     std::uint64_t sort_id_{};
+
+    /**
+     * @brief Encode surviving wide lines without changing the source order or allocation.
+     * @param submit Receives the first instance and the count of each contiguous range.
+     */
+    template <typename Submit>
+    void ForEachWideLineRange(const Submit& submit) const {
+        if (wide_line_ranges_.empty()) {
+            submit(0u, static_cast<std::uint32_t>(geometry_->WideLineSegments().size()));
+            return;
+        }
+        // The compositor has already removed empty ranges and merged adjacent ones.
+        for (const auto& range : wide_line_ranges_) {
+            submit(range.first_, range.count_);
+        }
+    }
 
     /**
      * @brief Resolve whether the draw updates the camera depth buffer.

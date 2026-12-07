@@ -22,6 +22,7 @@
 #include "model-orbit.h"
 #include "point-showcase.h"
 #include "morph-showcase.h"
+#include "wide-line-workload.h"
 
 #if defined(NXR_HAS_BULLET)
 #include "physics-scene.h"
@@ -163,6 +164,7 @@ void OnContentScale(GLFWwindow* window, float, float) {
 /**
  * @brief Report steady-state frame timing and a GPU execution estimate for the tested window.
  * @param samples Completed native GPU command durations in milliseconds.
+ * @param submissions Wall time spent in successful Render calls, in milliseconds.
  * @param frames Successfully submitted frames during the measurement interval.
  * @param seconds Wall time of the measurement interval.
  * @param cpuSeconds Process CPU time of the same interval, across all threads.
@@ -170,6 +172,7 @@ void OnContentScale(GLFWwindow* window, float, float) {
  */
 void ReportGpuProfile(
     std::vector<float>& samples,
+    std::vector<double>& submissions,
     unsigned            frames,
     double              seconds,
     double              cpuSeconds,
@@ -178,6 +181,11 @@ void ReportGpuProfile(
     std::cout << "Framebuffer " << size.width_ << 'x' << size.height_ << ", " << fps
               << " frames/s\n";
     std::cout << "Process CPU " << 100 * cpuSeconds / seconds << "% (one core = 100%)\n";
+    if (!submissions.empty()) {
+        std::ranges::sort(submissions);
+        std::cout << "Render submission including present wait, p50 "
+                  << submissions[submissions.size() / 2] << " ms\n";
+    }
     if (samples.empty()) {
         std::cout << "GPU timestamp samples unavailable\n";
         return;
@@ -185,7 +193,8 @@ void ReportGpuProfile(
     std::ranges::sort(samples);
     const auto mean = std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
     const auto p95  = samples[(samples.size() - 1) * 95 / 100];
-    std::cout << "GPU " << samples.size() << " samples, mean " << mean << " ms, p95 " << p95
+    std::cout << "GPU " << samples.size() << " samples, mean " << mean << " ms, p50 "
+              << samples[samples.size() / 2] << " ms, p95 " << p95
               << " ms, estimated frame GPU duty " << mean * fps / 10 << "%\n";
 }
 
@@ -236,6 +245,9 @@ void Run(int argc, char** argv) {
     // Replay moving camera poses for native presentation profiling.
     std::optional<float> orbitProfileScale;
     bool     profile   = false;
+    // Present the same million-segment fixture used by the synchronous comparison.
+    bool profileWideLines = false;
+    bool profileWideLineDashes = false;
     // Deterministic sprite count for the point cloud sample, zero for other scenes.
     unsigned pointCount{};
     // Optional local model and animation name supplied by the test host.
@@ -409,6 +421,9 @@ void Run(int argc, char** argv) {
             checkSurfaceSize = true;
         } else if (argument == "--profile") {
             profile = true;
+        } else if (argument == "--profile-wide-lines" || argument == "--profile-wide-lines-dashed") {
+            profile = profileWideLines = true;
+            profileWideLineDashes = argument.ends_with("-dashed");
         } else if (argument == "--profile-orbit=full" || argument == "--profile-orbit=half") {
             orbitProfileScale = argument.ends_with("half") ? 0.5f : 1.0f;
             profile = true;
@@ -472,9 +487,17 @@ void Run(int argc, char** argv) {
     // Opens the test window system and outlives the native window.
     GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    const auto windowSize = profileWideLines ? XOS::Nerion::sample::kWideLineWorkloadSize
+                                            : XOS::Nerion::PixelSize{960, 640};
+    if (profileWideLines) {
+        // Keep the physical raster identical to the offscreen workload on Retina displays.
+        glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_FALSE);
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    }
     // Window owner that outlives the attached renderer.
     std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-        glfwCreateWindow(960, 640, "Nerion", nullptr, nullptr), glfwDestroyWindow);
+        glfwCreateWindow(windowSize.width_, windowSize.height_, "Nerion", nullptr, nullptr),
+        glfwDestroyWindow);
     if (!window) {
         throw std::runtime_error("Could not create the test window");
     }
@@ -522,13 +545,19 @@ void Run(int argc, char** argv) {
     }
     // Default camera aimed at the cube's center.
     XOS::Nerion::PerspectiveCamera                    camera;
+    auto wideLineCamera = XOS::Nerion::sample::WideLineWorkloadCamera();
     XOS::Nerion::AnimationMixer                       mixer;
     std::optional<XOS::Nerion::sample::MorphShowcase> face;
     std::optional<XOS::Nerion::sample::FatlineSpatialShowcase> fatline;
     // Shared textured mesh animated by the sample.
     std::shared_ptr<XOS::Nerion::Mesh> mesh;
     std::shared_ptr<XOS::Nerion::Points> points;
-    if (fatlineShowcase) {
+    if (profileWideLines) {
+        const auto lines = XOS::Nerion::sample::AddWideLineWorkload(
+            scene, XOS::Nerion::sample::kWideLineWorkloadCount, false);
+        lines->material_.dashed_ = profileWideLineDashes;
+        glfwSetWindowTitle(window.get(), "Nerion · 1,000,000 wide lines");
+    } else if (fatlineShowcase) {
         fatline.emplace(scene);
         camera = XOS::Nerion::PerspectiveCamera{40};
         fatline->Orbit(camera, fatlineOverhead ? -36 : 0, fatlineOverhead ? 66 : 0);
@@ -712,7 +741,9 @@ void Run(int argc, char** argv) {
     // The opaque Skia stage is under the 3D layer and has its own retained texture.
     auto* sambaStage = sambaShowcase ? &renderer.CreateView<XOS::Nerion::SkiaView>() : nullptr;
 #endif
-    [[maybe_unused]] auto& sceneView = renderer.CreateView<XOS::Nerion::SceneView>(scene, camera);
+    const XOS::Nerion::Camera& sceneCamera =
+        profileWideLines ? static_cast<const XOS::Nerion::Camera&>(wideLineCamera) : camera;
+    [[maybe_unused]] auto& sceneView = renderer.CreateView<XOS::Nerion::SceneView>(scene, sceneCamera);
     if (orbitProfileScale && !input.orbit_) {
         throw std::invalid_argument("Orbit profiling requires a directly loaded --model");
     }
@@ -844,6 +875,7 @@ void Run(int argc, char** argv) {
     unsigned           frames = 0;
     const unsigned     warmup = std::min(30u, frameLimit / 4);
     std::vector<float> gpuSamples;
+    std::vector<double> submitSamples;
     XOS::Nerion::PixelSize     measuredSize;
     // Diagnostic mode checks both the initial drawable and a non-square runtime resize.
     XOS::Nerion::PixelSize checkedSize;
@@ -911,7 +943,10 @@ void Run(int argc, char** argv) {
             // GLFW content scales. Logical coordinates use the horizontal scale.
             float scaleX, scaleY;
             glfwGetWindowContentScale(window.get(), &scaleX, &scaleY);
-            renderer.Resize(size, scaleX);
+            if (profileWideLines && size != XOS::Nerion::sample::kWideLineWorkloadSize) {
+                throw std::runtime_error("Wide line profiling requires a 768x512 physical framebuffer");
+            }
+            renderer.Resize(size, profileWideLines ? 1.0f : scaleX);
             if (orbitProfileScale) {
                 input.orbit_->BeginDrag({0, 0});
                 static_cast<void>(input.orbit_->Drag({4, 0}));
@@ -1030,8 +1065,12 @@ void Run(int argc, char** argv) {
 #endif
                 return renderer.Render();
             };
+            const double submitStart = profile ? glfwGetTime() : 0.0;
             if (submit() == XOS::Nerion::FrameStatus::RENDERED) {
                 ++frames;
+                if (profile && frames > warmup) {
+                    submitSamples.push_back((glfwGetTime() - submitStart) * 1000);
+                }
                 if (checkSurfaceSize && checkedSize != size) {
                     int width, height;
                     glfwGetWindowSize(window.get(), &width, &height);
@@ -1090,6 +1129,7 @@ void Run(int argc, char** argv) {
         gpuSamples.insert(gpuSamples.end(), completed.begin(), completed.end());
         ReportGpuProfile(
             gpuSamples,
+            submitSamples,
             frames - warmup,
             lastPresent - profileStart,
             double(lastCpu - profileCpuStart) / CLOCKS_PER_SEC,

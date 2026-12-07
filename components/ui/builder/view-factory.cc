@@ -50,6 +50,8 @@ ViewFactory::ViewFactory() {
         {.after_children_      = {"selected-index"},
          .after_configuration_ = {"on-selection-changed"},
          .accepts_children_    = false});
+    Register<ConsoleView>("ConsoleView", {.accepts_children_ = false});
+    Register<ConsoleView>("Console", {.accepts_children_ = false});
     Register<DatePicker>(
         "DatePicker",
         {

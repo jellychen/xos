@@ -1,0 +1,203 @@
+/**
+ * @file shell.cc
+ * @brief Serial line editing and commands for the MiniOS console.
+ */
+
+#include "kernel/shell.h"
+
+#include "kernel/console.h"
+#include "kernel/page-pool.h"
+#include "kernel/ram-fs.h"
+#include "kernel/text.h"
+#include "arch/platform.h"
+#if defined(MINIOS_HAS_POSIX)
+#include "process/process.h"
+#endif
+
+namespace XOS::MiniOS::Detail {
+namespace {
+
+// The buffer includes space for the final NUL. Input beyond it is discarded as one line.
+constexpr size_t kLineCapacity = 256;
+
+/**
+ * @brief Skips command delimiters without consuming any printable text.
+ * @param text Writable NUL-terminated command text.
+ * @return Borrowed pointer to the first non-space byte or the terminator.
+ */
+char* SkipSpaces(char* text) noexcept {
+    while (*text == ' ' || *text == '\t') {
+        ++text;
+    }
+    return text;
+}
+
+/**
+ * @brief Splits the next space-delimited token in place.
+ * @param remainder Borrowed cursor updated to the rest of the input.
+ * @return Start of the token, or the NUL terminator if there is none.
+ */
+char* TakeWord(char*& remainder) noexcept {
+    // Replace only the delimiter at the end of the token with a NUL.
+    char* word = SkipSpaces(remainder);
+    remainder  = word;
+    while (*remainder != '\0' && *remainder != ' ' && *remainder != '\t') {
+        ++remainder;
+    }
+    if (*remainder != '\0') {
+        *remainder++ = '\0';
+    }
+    remainder = SkipSpaces(remainder);
+    return word;
+}
+
+/**
+ * @brief Prints the file write result after parsing its name.
+ * @param arguments Writable command arguments containing a name and optional text.
+ */
+void RunWrite(char* arguments) noexcept {
+    const char* name = TakeWord(arguments);
+    if (*name == '\0') {
+        WriteText("usage: write NAME [TEXT]\n");
+        return;
+    }
+
+    switch (WriteFile(name, arguments)) {
+    case FileWriteResult::WRITTEN:      WriteText("ok\n"); break;
+    case FileWriteResult::INVALID_NAME: WriteText("invalid name\n"); break;
+    case FileWriteResult::TOO_LARGE:    WriteText("file too large\n"); break;
+    case FileWriteResult::FULL:         WriteText("filesystem full\n"); break;
+    }
+}
+
+/**
+ * @brief Looks up a filename for reading or deletion.
+ * @param arguments Writable command arguments containing exactly one name.
+ * @param remove True for deletion, false for displaying content.
+ */
+void RunFileCommand(char* arguments, bool remove) noexcept {
+    const char* name = TakeWord(arguments);
+    if (*name == '\0' || *arguments != '\0') {
+        WriteText(remove ? "usage: rm NAME\n" : "usage: cat NAME\n");
+        return;
+    }
+
+    if (remove) {
+        WriteText(RemoveFile(name) ? "ok\n" : "file not found\n");
+        return;
+    }
+
+    // Both file data and its terminator are borrowed until the next mutation of this file.
+    const char* content = FindFile(name);
+    WriteText(content != nullptr ? content : "file not found");
+    WriteCharacter('\n');
+}
+
+/**
+ * @brief Dispatches a complete, bounded command line.
+ * @param line Writable, NUL-terminated serial input.
+ */
+void RunCommand(char* line) noexcept {
+    const char* command = TakeWord(line);
+    if (*command == '\0') {
+        return;
+    }
+    if (MatchesText(command, "help")) {
+        WriteText("help, info, mem, echo [TEXT], ls, write NAME [TEXT], cat NAME, rm NAME, halt\n");
+#if defined(MINIOS_HAS_POSIX)
+        WriteText("posix, sh, net, tcp, tcp-connect PORT, disk-save, disk-update, disk-read\n");
+    } else if (MatchesText(command, "posix") && *line == '\0') {
+        RunPosixProgram("/bin/check");
+    } else if (MatchesText(command, "sh") && *line == '\0') {
+        RunPosixProgram("/bin/sh");
+    } else if (MatchesText(command, "net") && *line == '\0') {
+        RunPosixProgram("/bin/udp-echo");
+    } else if (MatchesText(command, "tcp") && *line == '\0') {
+        RunPosixProgram("/bin/tcp-echo");
+    } else if (MatchesText(command, "tcp-connect")) {
+        RunPosixProgram("/bin/tcp-connect", line);
+    } else if (MatchesText(command, "disk-save") && *line == '\0') {
+        RunPosixProgram("/bin/disk-save");
+    } else if (MatchesText(command, "disk-update") && *line == '\0') {
+        RunPosixProgram("/bin/disk-update");
+    } else if (MatchesText(command, "disk-read") && *line == '\0') {
+        RunPosixProgram("/bin/disk-read");
+#endif
+    } else if (MatchesText(command, "info")) {
+        WriteText("arch " MINIOS_ARCH_NAME "\n");
+    } else if (MatchesText(command, "mem")) {
+        WriteText("free pages ");
+        WriteNumber(CountFreePages());
+        WriteCharacter('/');
+        WriteNumber(kPageCount);
+        WriteCharacter('\n');
+    } else if (MatchesText(command, "echo")) {
+        WriteText(line);
+        WriteCharacter('\n');
+    } else if (MatchesText(command, "ls")) {
+        ListFiles();
+    } else if (MatchesText(command, "write")) {
+        RunWrite(line);
+    } else if (MatchesText(command, "cat") || MatchesText(command, "rm")) {
+        RunFileCommand(line, MatchesText(command, "rm"));
+    } else if (MatchesText(command, "halt") && *line == '\0') {
+        WriteText("halted\n");
+        HaltCpu();
+    } else {
+        WriteText("unknown command\n");
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Tracks a serial input line and executes it when the user presses Enter.
+ */
+[[noreturn]] void RunShell() noexcept {
+    // Only bytes below length are initialized. CRLF counts as one line ending.
+    char   line[kLineCapacity];
+    size_t length     = 0;
+    bool   overflow   = false;
+    bool   previousCr = false;
+
+    WriteText("mini> ");
+    for (;;) {
+        const uint8_t byte = ReadByte();
+        if (byte == '\n' && previousCr) {
+            previousCr = false;
+            continue;
+        }
+        previousCr = byte == '\r';
+
+        if (byte == '\r' || byte == '\n') {
+            WriteCharacter('\n');
+            if (overflow) {
+                WriteText("line too long\n");
+            } else {
+                line[length] = '\0';
+                RunCommand(line);
+            }
+            length   = 0;
+            overflow = false;
+            WriteText("mini> ");
+        } else if (overflow) {
+            // Never execute a truncated prefix, even if more input arrives before Enter.
+            continue;
+        } else if (byte == '\b' || byte == 127) {
+            if (length > 0) {
+                --length;
+                WriteText("\b \b");
+            }
+        } else if ((byte >= ' ' && byte <= '~') || byte == '\t') {
+            if (length == kLineCapacity - 1) {
+                overflow = true;
+                WriteCharacter('\a');
+                continue;
+            }
+            line[length++] = static_cast<char>(byte);
+            WriteCharacter(static_cast<char>(byte));
+        }
+    }
+}
+
+}  // namespace XOS::MiniOS::Detail

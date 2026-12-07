@@ -9,6 +9,7 @@
 #include "../../core/color.h"
 #include "basic-options.h"
 #include "blend-mode.h"
+#include "custom-blend.h"
 #include "depth-function.h"
 #include "side.h"
 #include "../texture.h"
@@ -127,6 +128,11 @@ struct MeshBasicMaterial {
      * @brief Constant offset in native depth-resolution units when polygon_offset_ is enabled.
      */
     float polygon_offset_units_{};
+
+    /**
+     * @brief Blend state used when blending_ is MaterialBlendMode::CUSTOM.
+     */
+    MaterialCustomBlend custom_blend_{};
 };
 
 }  // namespace XOS::Nerion

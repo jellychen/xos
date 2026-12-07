@@ -8,9 +8,18 @@
 #include "../../../../common/functional/scope-exit.h"
 #include "../../../../common/path/path.h"
 
+#include <array>
 #include <cstdlib>
 #include <optional>
 #include <string>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
+#include <signal.h>
+#include <sys/resource.h>
+#endif
 
 namespace XOS::Common::Tests {
 namespace {
@@ -148,6 +157,46 @@ void CheckSpool(const std::filesystem::path& root) {
     CHECK(unavailable.Seek(File::Origin::CURRENT, 0).GetValue() == 4);
 }
 
+#if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
+/**
+ * @brief Verify that a disk write reports the accepted prefix when a later write fails.
+ * @param root Private parent provided by the test.
+ */
+void CheckShortSpoolWrite(const std::filesystem::path& root) {
+    auto spool = TempFile::SpooledTemporaryFile(0, {root});
+    CHECK(!spool.Rollover());
+    constexpr std::array<std::uint8_t, 4> data{7, 9, 3, 2};
+
+    {
+        struct rlimit original{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &original) == 0);
+        struct sigaction ignore{};
+        struct sigaction previous{};
+        ignore.sa_handler = SIG_IGN;
+        CHECK(sigemptyset(&ignore.sa_mask) == 0);
+        CHECK(sigaction(SIGXFSZ, &ignore, &previous) == 0);
+        const ScopeExit restore([&]() noexcept {
+            CHECK(setrlimit(RLIMIT_FSIZE, &original) == 0);
+            CHECK(sigaction(SIGXFSZ, &previous, nullptr) == 0);
+        });
+        auto            limited = original;
+        limited.rlim_cur        = 2;
+        CHECK(setrlimit(RLIMIT_FSIZE, &limited) == 0);
+
+        const auto written = spool.Write(data);
+        CHECK(written && written.GetValue() == 2);
+        const auto failed = spool.Write(std::span(data).subspan(written.GetValue()));
+        CHECK(!failed && failed.GetError() == std::errc::file_too_large);
+        CHECK(spool.Seek(File::Origin::CURRENT, 0).GetValue() == 2);
+    }
+
+    CHECK(spool.Write(std::span(data).last(2)).GetValue() == 2);
+    CHECK(spool.Seek(File::Origin::BEGIN, 0).GetValue() == 0);
+    std::array<std::uint8_t, 4> read{};
+    CHECK(spool.Read(read).GetValue() == read.size() && read == data);
+}
+#endif
+
 }  // namespace
 
 /**
@@ -163,6 +212,9 @@ void TestTempFile() {
 #endif
     CheckLifetimes(parent.GetValue().Path());
     CheckSpool(parent.GetValue().Path());
+#if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
+    CheckShortSpoolWrite(parent.GetValue().Path());
+#endif
 }
 
 }  // namespace XOS::Common::Tests

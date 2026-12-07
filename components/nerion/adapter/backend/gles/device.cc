@@ -438,8 +438,9 @@ private:
      * @param draw Recorded wide line with its geometry and depth policy.
      * @param controls Native shader data packed for the current view.
      * @param ambientGuides Whether surviving fragments should clear the guides.
+     * @return Program left active in the EGL context.
      */
-    void DrawWideLines(
+    GLuint DrawWideLines(
         const XOS::Nerion::Detail::Draw& draw,
         const WideLineUniforms&          controls,
         bool                             ambientGuides);
@@ -816,7 +817,7 @@ private:
     /**
      * @brief Wide line programs with ordinary color or color and empty AO guides.
      */
-    std::array<GlesWideLineProgram, 2> wide_line_programs_{};
+    std::array<GlesWideLineProgram, 3> wide_line_programs_{};
 
     /**
      * @brief Lazily linked Gaussian program, quad attributes and its clip-shift uniform.
@@ -2036,8 +2037,9 @@ void GlesDevice::BindMeshInstances(
  * @param draw Recorded wide line and its depth-write state.
  * @param controls Camera, stroke and dash values for the active pass.
  * @param ambientGuides Whether to clear the guides for surviving unlit fragments.
+ * @return Program left active in the EGL context.
  */
-void GlesDevice::DrawWideLines(
+GLuint GlesDevice::DrawWideLines(
     const XOS::Nerion::Detail::Draw& draw,
     const WideLineUniforms&  controls,
     bool                     ambientGuides) {
@@ -2047,10 +2049,12 @@ void GlesDevice::DrawWideLines(
         offsetof(LineSegment, start_color_), offsetof(LineSegment, end_color_),
         offsetof(LineSegment, start_distance_),
         offsetof(LineSegment, previous_), offsetof(LineSegment, next_)};
-    auto& program = wide_line_programs_[ambientGuides];
+    const bool quad = !ambientGuides && WideLineUsesIndependentQuad(draw);
+    const auto attributes = quad ? 2u : unsigned(widths.size());
+    auto& program = wide_line_programs_[quad ? 2u : unsigned(ambientGuides)];
     if (!program.name_) {
-        const auto vertex   = GlesWideLineSource(glslWideLineVertex);
-        auto       fragment = GlesFogFragment(GlesWideLineSource(glslWideLineFragment));
+        const auto vertex = GlesWideLineSource(quad ? glslWideLineQuadVertex : glslWideLineVertex, quad);
+        auto       fragment = GlesFogFragment(GlesWideLineSource(glslWideLineFragment, quad));
         if (ambientGuides) {
             // Keep the analytic stroke coverage while removing any occluded surface's guides.
             fragment = GlesUnlitGuides(std::move(fragment));
@@ -2065,7 +2069,7 @@ void GlesDevice::DrawWideLines(
         program.projection_ = api_.gl_get_uniform_location_(program.name_, "lineProjection");
         api_.gl_gen_vertex_arrays_(1, &program.vao_);
         api_.gl_bind_vertex_array_(program.vao_);
-        for (GLuint attribute = 0; attribute < widths.size(); ++attribute) {
+        for (GLuint attribute = 0; attribute < attributes; ++attribute) {
             api_.gl_enable_vertex_attrib_array_(attribute);
             api_.gl_vertex_attrib_divisor_(attribute, 1);
         }
@@ -2073,21 +2077,26 @@ void GlesDevice::DrawWideLines(
     api_.gl_use_program_(program.name_);
     api_.gl_bind_vertex_array_(program.vao_);
     api_.gl_bind_buffer_(GL_ARRAY_BUFFER, Buffer(draw.geometry_));
-    // One divisor advances the entire segment after all eight corners have read it.
-    for (GLuint attribute = 0; attribute < widths.size(); ++attribute) {
-        api_.gl_vertex_attrib_pointer_(
-            attribute, widths[attribute], GL_FLOAT, GL_FALSE, sizeof(LineSegment),
-            reinterpret_cast<const void*>(offsets[attribute]));
-    }
     api_.gl_uniform_matrix4fv_(program.transform_, 1, GL_FALSE, glm::value_ptr(controls.transform_));
     api_.gl_uniform4fv_(program.tint_, 1, &controls.tint_.r_);
     api_.gl_uniform4fv_(program.raster_, 1, glm::value_ptr(controls.raster_));
-    api_.gl_uniform4fv_(program.dash_, 1, glm::value_ptr(controls.dash_));
-    api_.gl_uniform4fv_(program.projection_, 1, glm::value_ptr(controls.projection_));
-    api_.gl_draw_arrays_instanced_(
-        GL_TRIANGLE_STRIP, 0, static_cast<GLsizei>(WideLineVertexCount(controls)),
-        static_cast<GLsizei>(draw.geometry_->WideLineSegments().size()));
+    if (!quad) {
+        api_.gl_uniform4fv_(program.dash_, 1, glm::value_ptr(controls.dash_));
+        api_.gl_uniform4fv_(program.projection_, 1, glm::value_ptr(controls.projection_));
+    }
+    const auto vertices = static_cast<GLsizei>(WideLineVertexCount(controls));
+    draw.ForEachWideLineRange([&](std::uint32_t first, std::uint32_t count) {
+        // ES 3.0 offsets the instanced attribute pointers to start a draw at a later page.
+        const auto base = std::size_t(first) * sizeof(LineSegment);
+        for (GLuint attribute = 0; attribute < attributes; ++attribute) {
+            api_.gl_vertex_attrib_pointer_(
+                attribute, widths[attribute], GL_FLOAT, GL_FALSE, sizeof(LineSegment),
+                reinterpret_cast<const void*>(base + offsets[attribute]));
+        }
+        api_.gl_draw_arrays_instanced_(GL_TRIANGLE_STRIP, 0, vertices, static_cast<GLsizei>(count));
+    });
     api_.gl_bind_vertex_array_(vao_);
+    return program.name_;
 }
 
 /**
@@ -2625,7 +2634,6 @@ void GlesDevice::DrawScene(
     api_.gl_enable_(GL_DEPTH_TEST);
     api_.gl_depth_func_(GL_LEQUAL);
     api_.gl_depth_mask_(GL_TRUE);
-    api_.gl_disable_(GL_POLYGON_OFFSET_FILL);
     if (!resume) {
         api_.gl_clear_depthf_(1.0f);
         const auto clear = pass.clear_color_;
@@ -2673,6 +2681,9 @@ void GlesDevice::DrawScene(
     GLenum culledFace    = GL_NONE;
     GLenum cullSelection = GL_BACK;
     auto   blending      = MaterialBlendMode::NONE;
+    std::uint32_t blendKey{};
+    std::array<GLenum, 2> blendEquations{GL_FUNC_ADD, GL_FUNC_ADD};
+    std::optional<std::array<float, 4>> blendConstant;
     bool   depthTesting  = true;
     bool   depthWritable = true;
     GLenum depthFunction = GL_LEQUAL;
@@ -2792,22 +2803,45 @@ void GlesDevice::DrawScene(
         setColorWrite(item.material_.color_write_);
         setDepthBias(item.DepthBias());
         const auto mode = item.material_.RasterBlendMode();
-        if (blending != mode) {
-            // Keep the sorted draw order when adjacent materials use different native factors.
+        const bool custom = mode == MaterialBlendMode::CUSTOM;
+        if (blending != mode || custom) {
+            // Adjacent custom materials can change their equations and factors independently.
             if (mode != MaterialBlendMode::NONE) {
                 if (blending == MaterialBlendMode::NONE) {
                     api_.gl_enable_(GL_BLEND);
                 }
-                constexpr std::array<GLenum, 5> kFactors{
-                    GL_ZERO, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR};
-                const auto factors = MaterialBlendFactors(mode);
-                api_.gl_blend_func_separate_(
-                    kFactors[std::size_t(factors.source_rgb_)], kFactors[std::size_t(factors.destination_rgb_)],
-                    kFactors[std::size_t(factors.source_alpha_)], kFactors[std::size_t(factors.destination_alpha_)]);
+                constexpr std::array<GLenum, kMaterialBlendFactors> kFactors{
+                    GL_ZERO, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR,
+                    GL_SRC_COLOR, GL_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA,
+                    GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA_SATURATE, GL_CONSTANT_COLOR,
+                    GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA};
+                constexpr std::array<GLenum, kMaterialBlendEquations> kEquations{
+                    GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX};
+                const auto state = MaterialBlendFactors(mode, &item.material_.custom_blend_);
+                const auto key   = state.Key();
+                const std::array equations{kEquations[unsigned(state.rgb_equation_)],
+                                           kEquations[unsigned(state.alpha_equation_)]};
+                if (equations != blendEquations) {
+                    api_.gl_blend_equation_separate_(equations[0], equations[1]);
+                    blendEquations = equations;
+                }
+                if (blending != mode || key != blendKey) {
+                    api_.gl_blend_func_separate_(
+                        kFactors[unsigned(state.source_rgb_)], kFactors[unsigned(state.destination_rgb_)],
+                        kFactors[unsigned(state.source_alpha_)], kFactors[unsigned(state.destination_alpha_)]);
+                    blendKey = key;
+                }
             } else {
                 api_.gl_disable_(GL_BLEND);
             }
             blending = mode;
+        }
+        if (custom) {
+            const auto constant = MaterialBlendConstant(item.material_.custom_blend_.constant_);
+            if (blendConstant != constant) {
+                api_.gl_blend_color_(constant[0], constant[1], constant[2], constant[3]);
+                blendConstant = constant;
+            }
         }
         if (!item.geometry_->GaussianInstances().empty()) {
             setCull(GL_NONE);
@@ -2818,10 +2852,9 @@ void GlesDevice::DrawScene(
         if (!item.geometry_->WideLineSegments().empty()) {
             // Stroke quads are visible from either side and own their depth policy.
             setCull(GL_NONE);
-            DrawWideLines(
-                item, MakeWideLineUniforms(item, pass, size, frame.lighting_[pass.lighting_]),
+            currentProgram = DrawWideLines(
+                item, MakeWideLineUniforms(item, pass, size, frame.lighting_[pass.lighting_], samples == 1),
                 ambientGuides);
-            currentProgram = wide_line_programs_[ambientGuides].name_;
             continue;
         }
         const auto points = item.geometry_->PointVertices();
@@ -3067,6 +3100,9 @@ void GlesDevice::DrawScene(
     setDepthBias({});
     if (blending != MaterialBlendMode::NONE) {
         api_.gl_disable_(GL_BLEND);
+    }
+    if (blendEquations != std::array<GLenum, 2>{GL_FUNC_ADD, GL_FUNC_ADD}) {
+        api_.gl_blend_equation_(GL_FUNC_ADD);
     }
     if (samples > 1) {
         // Resolve this stage into its sampleable destination. The source samples are no longer
@@ -3447,6 +3483,9 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) {
     api_.gl_disable_(GL_CULL_FACE);
     api_.gl_cull_face_(GL_BACK);
     api_.gl_disable_(GL_STENCIL_TEST);
+    // Establish an unbiased raster state after sharing the context with Skia.
+    api_.gl_disable_(GL_POLYGON_OFFSET_FILL);
+    api_.gl_blend_equation_(GL_FUNC_ADD);
     // Track the atlas contents only for the current ordered command stream.
     const ShadowPlan* residentShadow = nullptr;
     for (const auto& pass : frame.passes_) {

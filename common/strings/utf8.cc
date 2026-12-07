@@ -4,6 +4,7 @@
  */
 
 #include "utf8.h"
+#include "ascii.h"
 #include "../numerics/checked-math.h"
 
 #include <algorithm>
@@ -138,13 +139,37 @@ std::optional<std::size_t> CountUtf8(std::string_view text) noexcept {
  */
 std::optional<std::string_view>
 SliceUtf8(std::string_view text, std::ptrdiff_t start, std::ptrdiff_t end) noexcept {
+    if (IsAscii(text)) {
+        // Every ASCII byte is a complete scalar, including embedded NUL.
+        return Slice(text, start, end);
+    }
+    if (start >= 0 && end >= 0) {
+        // Forward indices can be resolved while validating. Continue past the slice to
+        // reject a malformed suffix without decoding any scalar twice.
+        auto           remainder = text;
+        std::ptrdiff_t index     = 0;
+        const auto     advance   = [&](std::ptrdiff_t limit) noexcept {
+            while (index < limit && !remainder.empty()) {
+                if (!ConsumeUtf8(remainder)) {
+                    return false;
+                }
+                ++index;
+            }
+            return true;
+        };
+        if (!advance(start)) {
+            return std::nullopt;
+        }
+        const auto first = text.size() - remainder.size();
+        if (!advance(end) || !IsValidUtf8(remainder)) {
+            return std::nullopt;
+        }
+        return text.substr(first, text.size() - remainder.size() - first);
+    }
+
     const auto count = CountUtf8(text);
     if (!count) {
         return std::nullopt;
-    }
-    if (*count == text.size()) {
-        // ASCII byte and scalar offsets coincide.
-        return Slice(text, start, end);
     }
     const auto first = Detail::ClampStringIndex(start, *count);
     const auto last  = std::max(first, Detail::ClampStringIndex(end, *count));

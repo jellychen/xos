@@ -66,6 +66,12 @@ void CheckLexicalPaths() {
     CHECK(NormPath("") == "." && NormPath("a/..") == ".");
     CHECK(CommonPrefix({"extra", "extract", "ex"}) == "ex");
     CHECK(CommonPrefix({"test-é", "test-ê"}) == "test-");
+    CHECK(CommonPrefix({"test-🖌", "test-🖋"}) == "test-");
+    const std::string_view malformed = "test-\xc3x";
+    CHECK(CommonPrefix({"test-é", malformed}) == "test-");
+    CHECK(CommonPrefix({malformed, "test-é"}) == "test-");
+    CHECK(CommonPrefix({"test-é\x80x", "test-ê\x80y"}) == "test-");
+    CHECK(CommonPrefix({malformed, "test-\xc3y"}) == "test-\xc3");
     CHECK(CommonPrefix({}).empty() && !CommonPath({}));
     CHECK(!CommonPath({"/absolute", "relative"}) && !RelPath(""));
     const std::array nativePaths{std::filesystem::path("dir/a"), std::filesystem::path("dir/b")};
@@ -88,9 +94,7 @@ void CheckExpansion() {
     const ScopeExit restore([]() noexcept { unsetenv("COMMON_PATH_TEST_VALUE"); });
     CHECK(ExpandVars("'$COMMON_PATH_TEST_VALUE'") == "'known'");
 #endif
-    CHECK(
-        ExpandVars("a/${COMMON_PATH_TEST_VALUE}/$COMMON_PATH_TEST_VALUE") ==
-        "a/known/known");
+    CHECK(ExpandVars("a/${COMMON_PATH_TEST_VALUE}/$COMMON_PATH_TEST_VALUE") == "a/known/known");
     CHECK(ExpandVars("${COMMON_PATH_TEST_VALUE") == "${COMMON_PATH_TEST_VALUE");
     CHECK(ExpandVars("$COMMON_PATH_TEST_MISSING") == "$COMMON_PATH_TEST_MISSING");
     CHECK(ExpandUser("a/~") == "a/~");
@@ -121,7 +125,7 @@ void CheckNativePaths() {
     const auto second = File::Open(file);
     CHECK(owner && second && Exists(owner.GetValue().GetNativeHandle()));
     CHECK(SameOpenFile(owner.GetValue().GetNativeHandle(), second.GetValue().GetNativeHandle())
-                  .GetValue());
+              .GetValue());
     CHECK(!Exists(File::invalid_handle_));
     CHECK(
         RealPath(file, RealPathMode::REQUIRE_EXISTING) &&
@@ -148,6 +152,20 @@ void CheckNativePaths() {
     const auto cycle = RealPath(loop, RealPathMode::REQUIRE_EXISTING);
     CHECK(!cycle && cycle.GetError() == std::errc::too_many_symbolic_link_levels);
     CHECK(RealPath(loop).GetValue() == (canonical / "loop").native());
+
+    // Bound long acyclic chains as well as direct cycles.
+    std::filesystem::path target("outer/inner");
+    for (int index = 0; index < 272; ++index) {
+        auto name = "chain-" + std::to_string(index);
+        std::filesystem::create_symlink(target, root / name);
+        target = std::move(name);
+    }
+    CHECK(RealPath(root / "chain-15", true).GetValue() == (canonical / "outer" / "inner").native());
+    for (const auto mode : {RealPathMode::REQUIRE_EXISTING, RealPathMode::ALLOW_MISSING}) {
+        const auto excessive = RealPath(root / target, mode);
+        CHECK(!excessive && excessive.GetError() == std::errc::too_many_symbolic_link_levels);
+    }
+    CHECK(RealPath(root / target));
 #endif
 }
 

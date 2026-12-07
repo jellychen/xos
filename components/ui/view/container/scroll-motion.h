@@ -49,7 +49,10 @@ public:
      * @return True when the step changed the destination.
      */
     [[nodiscard]] bool Queue(
-        double offset, double delta, double limit, std::chrono::steady_clock::time_point now) noexcept;
+        double                                offset,
+        double                                delta,
+        double                                limit,
+        std::chrono::steady_clock::time_point now) noexcept;
 
     /**
      * @brief Advance motion from the native frame time.
@@ -58,7 +61,8 @@ public:
      * @return Updated logical position, or no value while idle.
      */
     [[nodiscard]] std::optional<double> Advance(
-        std::chrono::steady_clock::time_point now, double limit) noexcept;
+        std::chrono::steady_clock::time_point now,
+        double                                limit) noexcept;
 
     /**
      * @brief Report whether another native frame is needed.
@@ -67,6 +71,28 @@ public:
     [[nodiscard]] bool IsActive() const noexcept;
 
 private:
+
+    /**
+     * @brief Convert elapsed time to a bounded interpolation parameter.
+     * @param now Sample time in the UI clock.
+     * @return Fraction of the active segment elapsed.
+     * @pre A wheel segment is active.
+     */
+    [[nodiscard]] double GetProgress(std::chrono::steady_clock::time_point now) const noexcept;
+
+    /**
+     * @brief Sample the position of the current segment.
+     * @param progress Bounded fraction of the segment elapsed.
+     * @return Position in logical pixels.
+     */
+    [[nodiscard]] double SamplePosition(double progress) const noexcept;
+
+    /**
+     * @brief Sample the derivative of the interpolation with respect to normalized time.
+     * @param progress Bounded fraction of the segment elapsed.
+     * @return Signed logical pixels per segment at the sample.
+     */
+    [[nodiscard]] double SampleSlope(double progress) const noexcept;
 
     /**
      * @brief Whether damped wheel input and native momentum are enabled.
@@ -82,6 +108,11 @@ private:
      * @brief Displayed offset when the current segment started.
      */
     double origin_ = 0;
+
+    /**
+     * @brief Initial signed velocity expressed as logical pixels per segment duration.
+     */
+    double initial_slope_ = 0;
 
     /**
      * @brief Destination after all accepted wheel steps.

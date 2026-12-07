@@ -9,6 +9,8 @@
 
 #include "x11-window.h"
 #include "../backends.h"
+// Xlib's Success macro collides with Common::Result::Success.
+#undef Success
 #include "../../../../../../common/thread/event-looper.h"
 
 #include <EGL/eglext.h>

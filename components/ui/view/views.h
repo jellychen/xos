@@ -20,6 +20,7 @@
 #include "controller/calendar-view.h"
 #include "controller/check-box.h"
 #include "controller/combo-box.h"
+#include "controller/console-view.h"
 #include "controller/date-picker.h"
 #include "controller/double-spin-box.h"
 #include "controller/message-box.h"

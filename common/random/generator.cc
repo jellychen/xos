@@ -17,6 +17,11 @@ namespace XOS::Common::Random {
 namespace {
 
 /**
+ * @brief High bit retained from the oldest word when advancing the MT19937 state.
+ */
+constexpr std::uint32_t kUpperWordMask = 0x80000000U;
+
+/**
  * @brief Seed the thread-local engine even on hosts without a secure entropy source.
  * @return Noncryptographic default generator.
  */
@@ -100,7 +105,7 @@ void Generator::Seed(std::span<const std::uint32_t> words) noexcept {
             index    = 1;
         }
     }
-    state[0]      = 0x80000000U;
+    state[0]      = kUpperWordMask;
     state_.index_ = state.size();
     state_.gaussian_.reset();
 }
@@ -152,15 +157,17 @@ const State& Generator::GetState() const noexcept {
 }
 
 /**
- * @brief Reject unusable snapshots before replacing state.
+ * @brief Reject snapshots that cannot produce a nonzero MT19937 sequence after twisting.
  * @param state Input state.
  * @return Empty code on success or a validation error.
  */
 std::error_code Generator::SetState(const State& state) noexcept {
+    // The first word's lower 31 bits do not contribute to the next twist.
     if (state.index_ > state.words_.size() ||
         (state.gaussian_ && !std::isfinite(*state.gaussian_)) ||
-        std::all_of(
-            state.words_.begin(), state.words_.end(), [](auto word) { return word == 0; })) {
+        ((state.words_.front() & kUpperWordMask) == 0 &&
+         std::all_of(
+             state.words_.begin() + 1, state.words_.end(), [](auto word) { return word == 0; }))) {
         return std::make_error_code(std::errc::invalid_argument);
     }
     state_ = state;
@@ -176,7 +183,7 @@ Generator::result_type Generator::operator()() noexcept {
     if (state_.index_ == words.size()) {
         for (std::size_t index = 0; index < words.size(); ++index) {
             const auto next     = (index + 1) % words.size();
-            const auto combined = (words[index] & 0x80000000U) | (words[next] & 0x7fffffffU);
+            const auto combined = (words[index] & kUpperWordMask) | (words[next] & ~kUpperWordMask);
             words[index]        = words[(index + 397) % words.size()] ^ (combined >> 1) ^
                            ((combined & 1U) ? 0x9908b0dfU : 0U);
         }
@@ -295,9 +302,10 @@ SampleResult<std::int64_t>
 Generator::RandRange(std::int64_t start, std::int64_t stop, std::int64_t step) noexcept {
     using Return     = SampleResult<std::int64_t>;
     const auto range = Detail::DescribeRange(start, stop, step);
-    return range.count_ ? Return::Success(Detail::WithOffset(
-                              start, Below(range.count_) * range.stride_, step > 0))
-                        : Return::Failure(std::errc::invalid_argument);
+    return range.count_
+               ? Return::Success(
+                     Detail::WithOffset(start, Below(range.count_) * range.stride_, step > 0))
+               : Return::Failure(std::errc::invalid_argument);
 }
 
 /**

@@ -608,6 +608,12 @@ private:
     void RequestFrameAt(Clock::time_point due) noexcept;
 
     /**
+     * @brief Turn an elapsed view deadline into damage for the current eligible frame.
+     * @param now Monotonic time at frame preparation or after the display callbacks.
+     */
+    void PromoteFrameDeadline(Clock::time_point now) noexcept;
+
+    /**
      * @brief Reconcile native input and cancel any primary gesture when becoming blocked.
      */
     void UpdateModalInput();

@@ -590,6 +590,16 @@ protected:
     [[nodiscard]] virtual CursorKind GetDefaultCursorKind() const noexcept;
 
     /**
+     * @brief Resolve a default cursor over a component region or during pointer capture.
+     * @param position Pointer in element-local logical coordinates.
+     * @param captured True when querying for a captured gesture before normal hover.
+     * @return Preferred cursor, or AUTO to fall back to the normal hover path.
+     * @see GetDefaultCursorKind An element with region-aware hover must supply a base cursor.
+     */
+    [[nodiscard]] virtual CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept;
+
+    /**
      * @brief Notice a hosted keyboard focus transition.
      * @param focused True when focused.
      */

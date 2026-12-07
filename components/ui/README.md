@@ -22,7 +22,9 @@ xmake run ui_tests
 xmake run ui_tests --native
 ```
 
-Linux 链接 Xlib、Xlib-xcb、XCB、XCB RandR、XCB Present、XCB Render、EGL、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
+UI 链接的 Common JSON 模块需要 `nlohmann/json.hpp`。可安装 nlohmann/json 开发头文件，或在 `common/json/nlohmann/` 提供单头文件版本。
+
+Linux 链接 Xlib、Xlib-xcb、XCB、XCB RandR、XCB Present、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
 
 ## 组件调试台
 
@@ -193,7 +195,7 @@ xmake run ui_demo --borderless
 
 输入框支持 `text-vertical-align="top|center|bottom"`。单行默认以主字体字高居中，多行默认靠上。占位文字和录入值使用同一套基线计算。居中的单行输入框将可见光标放在文本区中央。输入法查询会用当前布局、输入状态和待应用的滚动位置计算光标矩形，与下一帧绘制共用几何结果。内容超过可视区时仍可滚动查看。`placeholder-color` 可覆盖占位文字颜色，`inherit` 恢复默认颜色。
 
-多行源码编辑器使用 `<sublime-editor>`。它提供行号、自动换行、粘贴、原生输入法、撤销和重做。Tab 缩进选区或插入空格，Shift+Tab 减少缩进，Enter 沿用当前行的前导空白。可用 `line-numbers`、`tab-indents`、`tab-width` 和色彩属性配置样式。高亮模式可选 `language="plain|json"`。在 C++ 中通过 `SublimeEditor::Find()` 循环查找，或用 `GoToLine()` 定位到指定行。
+多行源码编辑器使用 `<sublime-editor>`。它提供行号、自动换行、粘贴、原生输入法、撤销和重做。Tab 缩进选区或插入空格，Shift+Tab 减少缩进，Enter 沿用当前行的前导空白。可用 `line-numbers`、`tab-indents`、`tab-width` 和色彩属性配置样式。高亮模式可选 `language="plain|json|cpp"`。在 C++ 中通过 `SublimeEditor::Find()` 循环查找，或用 `GoToLine()` 定位到指定行。
 
 ```xml
 <sublime-editor id="source" language="json" tab-width="4"
@@ -201,7 +203,21 @@ xmake run ui_demo --borderless
                 gutter-background="#151D2A" string-color="#AEE3C1" />
 ```
 
-桌面样例可用 `xmake run ui_sublime_editor` 打开。性能基准使用 `xmake run ui_tests --benchmark-sublime-editor`。
+行号和垂直滚动条默认打开。可用 `line-numbers="false"` 或 `SetLineNumbersVisible(false)` 隐藏行号。滚动条随视口和文档高度更新，可拖动滑块或点击轨道。可用 `vertical-scrollbar="false"` 关闭，颜色由 `scrollbar-track-color` 和 `scrollbar-thumb-color` 配置。普通滚轮默认随原生显示节拍减速，触控板使用系统提供的精细滚动和惯性。可用 `smooth-scrolling="false"` 或 `SetSmoothScrolling(false)` 关闭缓动与惯性。
+
+桌面样例用 `xmake run ui_sublime_editor` 打开，默认打开独立的 C++ 编辑器。启动时可追加 `--no-line-numbers` 隐藏行号。默认样式来自样例的 `sublime-editor-theme.xml`，配色参考 VS Code 自带的 Monokai 主题。复制该 XML 并替换资源值后，可通过 `xmake run ui_sublime_editor --theme /path/to/theme.xml` 加载。性能基准使用 `xmake run ui_tests --benchmark-sublime-editor`，追加 `--cpp` 可测量带 C++ 高亮的长文档。 大文档的原生滚轮回归使用 `xmake run ui_tests --native-editor-scroll`，验证惯性、精细位移及禁用惯性，并报告重复滚动时的提交率和绘制耗时。在 30 Hz 的 AppKit Metal 输出上，611,831 字符的 C++ 样例每秒提交 30.04 帧，提交间隔 p95 为 33.63 ms，绘制 p95 为 0.59 ms。
+
+调试控制台使用 `<ConsoleView>` 或 `<Console>`。回车提交命令，上下方向键浏览历史并可回到未提交的草稿。输入区支持原生输入法、文本选择、剪贴板和撤销。用 `on-command` 绑定 XML 事件，事件值是 UTF-8 命令。C++ 可用 `SetOnCommand` 接收提交，并用 `AppendOutput`、`AppendLine` 或 `ClearOutput` 更新输出。命令由应用解释，后台日志先投递到 UI 线程再追加。
+
+```xml
+<ConsoleView id="debug" prompt="debug&gt;" placeholder="输入命令"
+             max-lines="20000" history-limit="100" on-command="dispatchDebug"
+             flex-grow="1" min-height="0" output-color="#D8E1DA" />
+```
+
+输出区按帧合并追加，复用视口附近的行。向上滚动查看历史时，新日志保留当前阅读位置。通过 `follow-tail` 控制自动跟随，`ScrollToBottom()` 跳到最新一行。超宽行只绘制开头，`GetOutputLine()` 可以读取完整内容。主题可调整 `background`、`font-family`、`font-size`、`output-color`、`input-color`、`prompt-color` 和滚动条颜色。
+
+桌面样例用 `xmake run ui_console` 打开，可输入 `help`、`echo`、`clear` 或 `burst`。用 `xmake run ui_console --snapshot console.ppm` 导出示例的客户区画面。
 
 `SvgView` 默认按固有宽高比居中显示，可用 `content-fit="stretch"` 让走势曲线等矢量资源随布局区域分别缩放两轴。
 
@@ -448,6 +464,10 @@ python3 benchmark/ui/tests/chat-native-keys.py /path/to/ui_chat_demo wayland
 
 基准记录每次提交的间隔，报告 p50、p95、最大值及长帧数量。批量更新另外记录行高更新、可见行刷新、绘制目标获取、Skia 绘制和后端提交各阶段的耗时。`--verify-performance` 要求输出报告刷新率，并核对实际使用的 Skia 渲染模式。纯滚动、边滚动边更新及三项并发各阶段都要求平均提交率至少达到刷新率的 95%，间隔 p95 不超过 1.5 个刷新周期，最长间隔不超过 3 个周期。批量更新阶段的实际工作 p95 上限为 1 个周期，键盘分发和连续缩放各自到提交的 p95 上限为 2 个周期。超出任一边界时进程返回非零。可用 `--benchmark-native --verify-performance` 单独验收滚动和窗口几何，并通过宿主接口检查文本提交和退格。原生键盘与滚动并发的验收使用 `--benchmark-native-input --verify-performance`。没有刷新率的 Xvfb 输出仍可用默认模式记录完整测量。
 
+三项并发也验收实际工作 p95，计入列表更新、编辑处理和绘制提交，预算为一个刷新周期。最长间隔会同时列出列表工作、绘制目标获取、Skia 绘制、提交和可用的原生节拍时间，便于定位应用工作与显示等待各自占用的时间。
+
+AppKit CPU 在 1960×1340 物理像素、2×、30 Hz 下通过 `xmake run ui_chat_demo --renderer cpu --benchmark-native-input --verify-performance`。双列表各有 5 万条逻辑数据，每帧批量更新 512 行并同时滚动和验证键盘输入，平均每秒提交 30.15 帧，提交间隔 p95 为 42.04 ms，实际工作 p95 为 11.84 ms。键盘分发到提交 p95 为 2.89 ms，80 次连续缩放均在对应节拍提交，p95 为 3.22 ms。两张列表共最多实例化 33 行，恢复窗口大小后进程峰值常驻内存为 252.50 MiB。最慢帧的后端提交耗时 9.03 ms，原生节拍间隔为 33.33 ms。
+
 Linux ARM64 虚拟机用 Mesa 软件驱动运行 Skia GPU 路径，分别以 X11、Wayland、Wayland、X11 的顺序在独立桌面运行。两轮 Wayland 在滚动、更新与打字同时进行时每秒提交 59.07–59.09 帧，按键分发到提交的 p95 为 13.72–14.16 ms，峰值常驻内存为 217.04–217.57 MiB。X11 两轮分别每秒提交 55.73 和 59.39 帧，p95 为 23.50–30.60 ms，峰值常驻内存为 206.51–211.70 MiB。两个后端的编辑处理 p95 均不超过 0.05 ms。X11 的延迟变化发生在等待绘制与绘制到提交阶段，物理 X11 输出仍待复核。
 
 AppKit Metal 在 1960 × 1340、2×、60 Hz 的严格原生键盘轮次通过。批量阶段的行高更新与可见行刷新 p95 均为 0.02 ms，Skia 绘制 p95 为 1.11 ms，整帧工作 p95 为 1.78 ms。更新、滚动和按键同时发生时每秒提交 59.99 帧，按键分发到提交 p95 为 1.28 ms，连续缩放 p95 为 2.50 ms，峰值常驻内存为 137.62 MiB。同一轮的 AppKit CPU 通过独立滚动和缩放验收，原生键盘在混合负载期间未能将按键入队。
@@ -459,6 +479,10 @@ AppKit 在临时的 60 Hz 系统显示输出上走 Metal，物理客户区为 19
 AppKit 上，同一基准还会在最大化之前按原生显示节拍执行 80 次客户区尺寸变化，从 980×670 逻辑像素缩到 900×630，再回到原尺寸。每一步核对提交尺寸与布局，并分别报告尺寸请求到提交、表面获取、绘制和原生提交的时间。显示回调发出的尺寸变更纳入当前帧的几何快照。绘制期间发生的新变更仍会作废旧尺寸的帧。修复前，80 次更新都在后续帧才提交，尺寸请求到提交的 p95 为 5.95–6.63 ms。修复后，80 次更新均在本次显示节拍内提交，p95 为 4.30 ms。回归同时覆盖绘制途中改变尺寸的情况。
 
 `xmake run ui_tests --native-frame-coalescing` 用原生窗口和 5 万条虚拟列表回归重绘合并。显示回调修改列表并请求重绘时，AppKit 的节拍内提交次数由两次降到一次。绘制过程中再次请求重绘时，第二帧仍会提交。测试使用随后两个只请求时钟、不请求绘制的节拍检查额外提交，并可在 Linux 追加 `x11` 或 `wayland` 参数。同轮 AppKit CPU 严格验收在 60 Hz 下通过，双列表滚动、批量更新和键盘输入并发时每秒提交 60.34 帧，输入到提交的 p95 为 3.08 ms。80 次缩放均在对应节拍提交，p95 为 2.97 ms。
+
+节拍回调内到期的视图重绘请求合并到当前帧。使用 AppKit 原生显示节拍交替验证五轮，修复前均推迟到下一拍，修复后均在当前拍提交一帧，随后的时钟请求只交付回调。另有一次独立启动在此前的重绘合并阶段观测到额外提交。
+
+本轮以相同的 Skia m145 SDK 在 1960×1340、2×、30 Hz 下通过 Metal 和 CPU 的严格验收。双列表并发滚动、更新、输入时，Metal 和 CPU 分别每秒提交 30.00 和 30.05 帧，键盘分发到提交 p95 分别为 3.59 和 1.96 ms，80 次缩放的提交 p95 分别为 5.55 和 2.25 ms。两条路径各最多实例化 33 行，还原后进程峰值常驻内存分别为 138.31 和 252.11 MiB。
 
 X11 使用独立的 XCB 连接发出同样的 80 次尺寸请求，检查窗口管理器和 X Server 的异步配置最终得到对应尺寸的帧。报告另列等待新尺寸期间提交的其他帧，以及从收到原生几何事件到提交的时间。
 
@@ -500,6 +524,8 @@ python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
     --skia_libs=skia,skcms,bentleyottmann,dng_sdk,expat,freetype2,harfbuzz,icu,jpeg,jpeg12,jpeg16,jsonreader,piex,png,webp,webp_sse41,wuffs,zlib \
     -- sh -c '
         xmake build ui_tests && xmake build ui_chat_demo && xmake run ui_tests || exit
+        xmake run ui_tests --native || exit
+        xmake run ui_tests --native-frame-coalescing || exit
         xmake run ui_tests --native-appkit-metal-recovery || exit
         xmake run ui_tests --native-appkit-ime-sessions || exit
         xmake run ui_tests --native-appkit-accessibility || exit
@@ -605,9 +631,9 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 
 ## 事件、渲染与输入
 
-用 `AddEventListener` 监听捕获、目标和冒泡阶段，也可以用按钮、文本框、滑块等组件的类型化回调。XML 的 `on-click`、`on-submit` 等属性把事件交给应用的 `on_event_`。事件沿开始时保留的路径传播，指针坐标也使用该路径的起始位置。可以从 UI 线程增删子树或替换根。绘制期间增删子树会请求下一帧，测量回调应只计算尺寸。
+用 `AddEventListener` 监听捕获、目标和冒泡阶段，也可以用按钮、文本框、滑块等组件的类型化回调。XML 的 `on-click`、`on-submit` 等属性把事件交给应用的 `on_event_`。事件沿开始时保留的路径传播。可用 `xmake run ui_tests --benchmark-picking` 复跑 5 万元素的命中查询和指针派发。指针事件的 `GetValue()` 提供当前监听者的局部点，`GetWindowPointerPosition()` 在捕获、目标和冒泡阶段都返回原始的窗口客户区逻辑坐标。可以从 UI 线程增删子树或替换根。绘制期间增删子树会请求下一帧，测量回调应只计算尺寸。
 
-`ListView::SetItems` 接收行工厂和数据绑定回调。列表适合固定行高的超大数据集，滚动位置用双精度表示。可见行范围不变时，滚动只更新绘制和命中坐标。离开可见范围的行由复用池回收，仍有焦点或在处理指针输入的行会直接退役。行回调里可以请求替换数据源，新数据源会在当前回调返回后生效。`ScrollView` 和 `ListView` 提供比例滚动条，支持拖动、轨道点击和主题颜色。
+`ListView::SetItems` 接收行工厂和数据绑定回调。列表适合固定行高的超大数据集，滚动位置用双精度表示。可见行范围不变时，滚动只更新绘制和命中坐标。离开可见范围的行由复用池回收，仍有焦点或在处理指针输入的行会直接退役。固定行高的数据源可以用 `SetUniformItemCount(count, dropped)` 报告追加和头部淘汰。仍在视口内的条目保留原组件、编辑焦点和相对位置，绑定回调会收到新索引。行回调里可以请求替换数据源，新数据源会在当前回调返回后生效。`ScrollView` 和 `ListView` 提供比例滚动条，支持拖动、轨道点击和主题颜色。
 
 `ScrollView` 和 `ListView` 默认支持平滑滚动。离散滚轮刻度会随原生 VSync 减速，AppKit 触控板使用系统提供的细粒度滚动和惯性。可在 XML 设置 `smooth-scrolling="false"`，也可调用 `SetSmoothScrolling(false)`。拖动滚动条和调用 `ScrollTo()` 会直接设置位置。
 

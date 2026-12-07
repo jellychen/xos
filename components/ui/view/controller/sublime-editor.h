@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_SUBLIME_EDITOR_H
 #define NXR_UI_VIEW_CONTROLLER_SUBLIME_EDITOR_H
 
+#include "cpp-syntax.h"
 #include "text-field.h"
 
 namespace XOS::UI {
@@ -28,6 +29,18 @@ public:
      * @return True when accepted.
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
+
+    /**
+     * @brief Show or hide logical line numbers and reflow to the available width.
+     * @param visible True to reserve space for the gutter.
+     */
+    void SetLineNumbersVisible(bool visible) noexcept;
+
+    /**
+     * @brief Query whether the editor shows a line-number gutter.
+     * @return True when line numbers are enabled.
+     */
+    [[nodiscard]] bool AreLineNumbersVisible() const noexcept;
 
     /**
      * @brief Select the next or preceding case-sensitive occurrence, wrapping at document ends.
@@ -80,17 +93,44 @@ protected:
     void PaintTextGutter(SkCanvas& canvas, const SkRect& viewport, float originY) override;
 
     /**
-     * @brief Append plain or JSON-styled text without changing its offsets.
+     * @brief Append plain or highlighted text while preserving UTF-16 positions.
      * @param builder Borrowed paragraph builder.
      * @param text Borrowed UTF-16 display text.
      * @param style Base font and foreground style.
+     * @param context Borrowed lexical state carried from earlier C++ source.
      */
     void AppendParagraphText(
         skia::textlayout::ParagraphBuilder& builder,
         const std::u16string&               text,
-        const skia::textlayout::TextStyle&  style) const override;
+        const skia::textlayout::TextStyle&  style,
+        std::u16string_view                 context) const override;
+
+    /**
+     * @brief Determine cross-block C++ highlighting state in the committed document.
+     * @param offset Start of the block in UTF-16 code units.
+     * @return Closing delimiter borrowed until the syntax index is refreshed.
+     */
+    [[nodiscard]] std::u16string_view GetParagraphContext(std::size_t offset) const override;
 
 private:
+
+    /**
+     * @brief Active syntax highlighting mode.
+     */
+    enum class Language {
+        /**
+         * @brief Draw all text using the standard foreground.
+         */
+        PLAIN,
+        /**
+         * @brief Color JSON strings, numbers and literals.
+         */
+        JSON,
+        /**
+         * @brief Color C++ source using the configurable Monokai roles.
+         */
+        CPP,
+    };
 
     /**
      * @brief Refresh the hard-line index only when the committed document changes.
@@ -138,9 +178,19 @@ private:
     bool tab_indents_ = true;
 
     /**
-     * @brief True when JSON syntax colors are enabled.
+     * @brief Language used by the visible text formatter.
      */
-    bool highlight_json_ = false;
+    Language language_ = Language::PLAIN;
+
+    /**
+     * @brief Committed revision represented by the C++ continuation index, if built.
+     */
+    mutable std::optional<std::uint64_t> syntax_revision_;
+
+    /**
+     * @brief Comments and literals carrying formatting state across hard lines.
+     */
+    mutable std::vector<Detail::CppContinuation> cpp_continuations_;
 
     /**
      * @brief Whether logical line numbers are visible.
@@ -150,27 +200,47 @@ private:
     /**
      * @brief Foreground for ordinary line numbers.
      */
-    SkColor gutter_color_ = 0xff94a2b8;
+    SkColor gutter_color_ = 0xff90908a;
 
     /**
      * @brief Surface behind the line numbers.
      */
-    SkColor gutter_background_ = 0xff151d2a;
+    SkColor gutter_background_ = 0xff272822;
 
     /**
-     * @brief Foreground of JSON strings.
+     * @brief Foreground of C++ keywords and preprocessing directives.
      */
-    SkColor string_color_ = 0xffaee3c1;
+    SkColor keyword_color_ = 0xfff92672;
 
     /**
-     * @brief Foreground of JSON numbers.
+     * @brief Foreground of C++ built-in types.
      */
-    SkColor number_color_ = 0xffffcd91;
+    SkColor type_color_ = 0xff66d9ef;
+
+    /**
+     * @brief Foreground of C++ function names.
+     */
+    SkColor function_color_ = 0xffa6e22e;
+
+    /**
+     * @brief Foreground of C++ comments.
+     */
+    SkColor comment_color_ = 0xff88846f;
+
+    /**
+     * @brief Foreground of string and C++ character literals.
+     */
+    SkColor string_color_ = 0xffe6db74;
+
+    /**
+     * @brief Foreground of numeric literals.
+     */
+    SkColor number_color_ = 0xffae81ff;
 
     /**
      * @brief Foreground of the JSON literals true, false and null.
      */
-    SkColor literal_color_ = 0xffbdb4f8;
+    SkColor literal_color_ = 0xffa6e22e;
 };
 
 }

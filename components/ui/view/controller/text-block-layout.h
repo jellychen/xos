@@ -52,13 +52,20 @@ public:
     using AppendText = std::function<void(
         skia::textlayout::ParagraphBuilder&,
         const std::u16string&,
-        const skia::textlayout::TextStyle&)>;
+        const skia::textlayout::TextStyle&,
+        std::u16string_view)>;
+
+    /**
+     * @brief Return the formatter state at an indexed source offset for use in the shape key.
+     */
+    using GetContext = std::function<std::u16string_view(std::size_t)>;
 
     /**
      * @brief Create a layout whose blocks use the supplied text formatter.
      * @param append Callback owned by the layout, or empty to append unstyled text.
+     * @param context Optional provider of the lexical state before each block.
      */
-    explicit TextBlockLayout(AppendText append = {});
+    explicit TextBlockLayout(AppendText append = {}, GetContext context = {});
 
     /**
      * @brief Borrowed shaped block and its location in the document.
@@ -169,6 +176,12 @@ public:
     [[nodiscard]] float PrepareViewport(float y, float height);
 
     /**
+     * @brief Measure only the final screenful before scrolling to the document end.
+     * @param height Visible height in logical pixels.
+     */
+    void MeasureTail(float height);
+
+    /**
      * @brief Visit the already measured blocks in a viewport in document order.
      * @param y Top of the viewport in document coordinates.
      * @param height Logical viewport height.
@@ -225,9 +238,14 @@ private:
     ListRowHeights heights_;
 
     /**
-     * @brief Recently used text and its matching Skia shape, in most-recent-first order.
+     * @brief Text and inherited formatting context identifying a shaped block.
      */
-    std::list<std::pair<std::u16string, TextParagraph>> shapes_;
+    using ShapeKey = std::pair<std::u16string, std::u16string>;
+
+    /**
+     * @brief Recently used blocks and their matching Skia shapes, in most-recent-first order.
+     */
+    std::list<std::pair<ShapeKey, TextParagraph>> shapes_;
 
     /**
      * @brief Style applied to all current shapes.
@@ -243,6 +261,11 @@ private:
      * @brief Optional builder hook used for visual spans without changing document coordinates.
      */
     AppendText append_;
+
+    /**
+     * @brief Optional formatter state provider, evaluated before looking up a cached block.
+     */
+    GetContext context_;
 };
 
 }

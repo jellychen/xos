@@ -61,7 +61,10 @@ public:
      */
     ~AndroidHostEventLooper() override {
         CHECK(!dispatching_);
-        active_ = nullptr;
+        // Discarding a task during teardown can install a replacement on the same thread.
+        if (active_ == this) {
+            active_ = nullptr;
+        }
         // The platform already detached registrations whose callbacks returned zero.
         if (registered_) {
             ALooper_removeFd(host_, descriptor_);

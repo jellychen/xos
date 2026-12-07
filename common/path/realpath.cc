@@ -24,6 +24,11 @@ using namespace Detail;
 using Resolution = PathResult<std::string>;
 
 /**
+ * @brief Cap successful expansions, including repeat visits outside the active link chain.
+ */
+constexpr std::size_t kMaxLinkExpansions = 256;
+
+/**
  * @brief Determine whether the selected mode suppresses an error.
  * @param mode Requested resolution policy.
  * @param error Error from probing or resolving a component.
@@ -118,7 +123,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
         const auto      link = std::filesystem::read_symlink(native, error);
         if (!error) {
             const auto found = std::find(visitedLinks.begin(), visitedLinks.end(), candidate);
-            if (found == visitedLinks.end()) {
+            if (found == visitedLinks.end() && visitedLinks.size() < kMaxLinkExpansions) {
                 visitedLinks.push_back(candidate);
                 candidate = NormPath(Join(DirName(candidate), link));
                 continue;
@@ -171,6 +176,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
     }
     auto               output = std::move(initial).GetValue();
     std::vector<Frame> frames(1);
+    std::size_t        expansions = 0;
     while (!frames.empty()) {
         auto& frame = frames.back();
         if (frame.offset_ == text.npos) {
@@ -217,7 +223,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
             std::find_if(frames.begin() + 1, frames.end(), [&output](const Frame& pending) {
                 return pending.source_ == output;
             });
-        if (cycle != frames.end()) {
+        if (cycle != frames.end() || expansions == kMaxLinkExpansions) {
             if (mode != RealPathMode::BEST_EFFORT) {
                 return Resolution::Failure(
                     std::make_error_code(std::errc::too_many_symbolic_link_levels));
@@ -233,6 +239,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
             continue;
         }
         frames.push_back({std::move(target).native(), output});
+        ++expansions;
         output.resize(frames.back().target_.starts_with('/') ? 1 : parentLength);
     }
     return Resolution::Success(std::move(output));

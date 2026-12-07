@@ -33,10 +33,44 @@ using namespace std::string_view_literals;
 
 namespace XOS::Common::Tests {
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+namespace {
+
+/**
+ * @brief Exercise a readable sysfs attribute whose reported size is larger than its text.
+ */
+void CheckVirtualFileRead() {
+    const std::filesystem::path attribute("/sys/kernel/uevent_seqnum");
+    constexpr std::size_t       kLimit = 64;
+    std::error_code             error;
+    const auto                  reported = std::filesystem::file_size(attribute, error);
+    if (error || reported <= kLimit) {
+        return;
+    }
+
+    std::ifstream reference(attribute);
+    std::string   line;
+    if (!std::getline(reference, line)) {
+        return;
+    }
+    CHECK(!line.empty() && line.size() < kLimit);
+    const auto read = ReadFile(attribute, kLimit);
+    CHECK(read && !read.GetValue().empty() && read.GetValue().size() <= kLimit);
+    CHECK(read.GetValue().back() == '\n');
+    const auto zero = ReadFile(attribute, 0);
+    CHECK(!zero && zero.GetError() == std::errc::file_too_large);
+}
+
+}  // namespace
+#endif
+
 /**
  * @brief Check bounded binary reads and non-regular input handling.
  */
 void TestFiles() {
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+    CheckVirtualFileRead();
+#endif
     // Use a dedicated temporary directory and clean it up on ordinary scope exit.
     const auto ticks = XOS::Common::Deadline::Clock::now().time_since_epoch().count();
     const auto directory =

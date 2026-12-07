@@ -208,6 +208,17 @@ CursorKind Element::GetDefaultCursorKind() const noexcept {
 }
 
 /**
+ * @brief Use the normal component cursor when it has no position-specific policy.
+ * @param position Element-local pointer position.
+ * @param captured True when checking whether a gesture overrides hover.
+ * @return Existing component preference for hover, or AUTO during capture.
+ */
+CursorKind Element::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    static_cast<void>(position);
+    return captured ? CursorKind::AUTO : GetDefaultCursorKind();
+}
+
+/**
  * @brief Change visibility consistently for Yoga and visual traversal.
  * @param visible True to participate in layout and drawing.
  */

@@ -8,6 +8,7 @@
 
 #include "../core/color.h"
 #include "../scene/material/blend-mode.h"
+#include "../scene/material/custom-blend.h"
 #include "../scene/material/depth-function.h"
 
 namespace XOS::Nerion {
@@ -123,6 +124,11 @@ struct LineMaterial {
      * @brief Constant depth-resolution offset. Negative values bring a stroke forward.
      */
     float polygon_offset_units_{};
+
+    /**
+     * @brief Blend state used when blending_ is MaterialBlendMode::CUSTOM.
+     */
+    MaterialCustomBlend custom_blend_{};
 };
 
 }  // namespace XOS::Nerion

@@ -14,15 +14,48 @@
 #include <utility>
 
 namespace XOS::Common::Tests {
+namespace {
+
+/**
+ * @brief Verify retired captures observe a fully installed replacement when they reenter.
+ */
+void CheckReentrantOnceAssignment() {
+    OnceCallback<int()> callback;
+    int                 result = 0;
+    ScopeExit           cleanup([&]() noexcept { result = std::move(callback).Run(); });
+    callback = OnceCallback<int()>([previous = std::move(cleanup)] {
+        static_cast<void>(previous);
+        CHECK(false);
+        return 0;
+    });
+
+    OnceCallback<int()> replacement([] { return 42; });
+    callback = std::move(replacement);
+    CHECK(result == 42 && !callback && !replacement);
+
+    auto  nested   = std::make_unique<OnceCallback<int()>>([] { return 17; });
+    auto& borrowed = *nested;
+    callback       = OnceCallback<int()>([previous = std::move(nested)] {
+        static_cast<void>(previous);
+        CHECK(false);
+        return 0;
+    });
+    // Replacing the outer callable also destroys the storage that held the source.
+    callback = std::move(borrowed);
+    CHECK(std::move(callback).Run() == 17 && !callback);
+}
+
+}  // namespace
 
 /**
  * @brief Verify once callbacks and scope cleanup ownership.
  */
 void TestFunctional() {
+    CheckReentrantOnceAssignment();
     static_assert(!std::is_constructible_v<OnceCallback<const std::string&()>, decltype([] {
                                                return std::string{};
                                            })>);
-    auto                            pointer = std::make_unique<int>(11);
+    auto                                 pointer = std::make_unique<int>(11);
     XOS::Common::OnceCallback<int(int&)> once(
         [capture = std::move(pointer)](int& value) { return value += *capture; });
     auto moved = std::move(once);
@@ -45,7 +78,7 @@ void TestFunctional() {
     int cleanups = 0;
     try {
         XOS::Common::ScopeExit cleanup([&]() noexcept { ++cleanups; });
-        auto              movedCleanup = std::move(cleanup);
+        auto                   movedCleanup = std::move(cleanup);
         throw std::runtime_error("scope exit");
     } catch (const std::runtime_error&) {
         CHECK(cleanups == 1);

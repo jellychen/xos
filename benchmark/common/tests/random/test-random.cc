@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 
 namespace XOS::Common::Tests {
@@ -68,6 +69,18 @@ void CheckReproducibility() {
     const auto second = generator.Gauss().GetValue();
     CHECK(!generator.SetState(state) && generator.Gauss().GetValue() == second);
     CHECK(generator.SetState(XOS::Common::Random::State{}) == std::errc::invalid_argument);
+    auto unusable           = XOS::Common::Random::State{};
+    unusable.words_.front() = 1;
+    const auto original     = generator.GetState();
+    CHECK(generator.SetState(unusable) == std::errc::invalid_argument);
+    CHECK(
+        generator.GetState().index_ == original.index_ &&
+        generator.GetState().words_ == original.words_ &&
+        generator.GetState().gaussian_ == original.gaussian_);
+    unusable.words_.front() = 0x80000000U;
+    XOS::Common::Random::Generator boundary;
+    CHECK(!boundary.SetState(unusable));
+    CHECK(boundary() != 0);
     CHECK(!generator.GetRandBits(65) && generator.GetRandBits(0).GetValue() == 0);
     CHECK(!generator.RandRange(2, 2) && !generator.RandRange(1, 5, 0));
     CHECK(generator.RandInt(
@@ -79,14 +92,13 @@ void CheckReproducibility() {
  */
 void CheckSampling() {
     XOS::Common::Random::Generator generator(42);
-    const auto                selected = generator.Sample(100, 8);
+    const auto                     selected = generator.Sample(100, 8);
     CHECK(
         selected &&
         selected.GetValue() == (std::vector<std::size_t>{81, 14, 3, 94, 35, 31, 28, 17}));
     const std::array<std::size_t, 3> counts{2, 0, 1};
     const auto                       repeated = generator.Sample(3, 3, counts);
-    CHECK(
-        repeated && std::count(repeated.GetValue().begin(), repeated.GetValue().end(), 0) == 2);
+    CHECK(repeated && std::count(repeated.GetValue().begin(), repeated.GetValue().end(), 0) == 2);
     const std::array weights{0.0, 3.0, 0.0};
     const auto       weighted = generator.Choices(3, 12, weights);
     CHECK(
@@ -102,6 +114,71 @@ void CheckSampling() {
     generator.Shuffle(std::span<int>(values));
     std::sort(values.begin(), values.end());
     CHECK(values == (std::array{1, 2, 3, 4, 5}));
+}
+
+/**
+ * @brief Exercise large trial counts and check that the samples retain binomial variance.
+ */
+void CheckLargeBinomial() {
+    using XOS::Common::Random::Generator;
+    Generator          generator(234);
+    constexpr unsigned kSamples       = 128;
+    constexpr auto     kMaximumTrials = std::uint64_t{1} << 53;
+    for (const auto trials : {std::uint64_t{8192}, kMaximumTrials}) {
+        for (const double probability : {0.0625, 0.5, 0.9375}) {
+            const auto mean      = static_cast<double>(trials) * probability;
+            const auto deviation = std::sqrt(mean * (1 - probability));
+            double     sum       = 0;
+            double     squares   = 0;
+            for (unsigned sample = 0; sample < kSamples; ++sample) {
+                const auto drawn = generator.BinomialVariate(trials, probability);
+                CHECK(drawn && drawn.GetValue() <= trials);
+                const auto offset = (static_cast<double>(drawn.GetValue()) - mean) / deviation;
+                sum += offset;
+                squares += offset * offset;
+            }
+            CHECK(std::abs(sum / kSamples) < 0.5);
+            CHECK(squares / kSamples > 0.3 && squares / kSamples < 2.0);
+        }
+    }
+
+    // One expected success at the largest supported trial count.
+    constexpr double kRare = 0x1.0p-53;
+    Generator        reflected(55);
+    generator.Seed(55);
+    std::uint64_t total = 0;
+    for (unsigned sample = 0; sample < kSamples; ++sample) {
+        const auto sparse = generator.BinomialVariate(kMaximumTrials, kRare);
+        const auto dense  = reflected.BinomialVariate(kMaximumTrials, 1 - kRare);
+        CHECK(
+            sparse && sparse.GetValue() < 20 && dense &&
+            dense.GetValue() == kMaximumTrials - sparse.GetValue());
+        total += sparse.GetValue();
+    }
+    CHECK(total > kSamples / 2 && total < 2 * kSamples);
+    const auto outOfRange = generator.BinomialVariate(kMaximumTrials + 1, 0.5);
+    CHECK(!outOfRange && outOfRange.GetError() == std::errc::result_out_of_range);
+}
+
+/**
+ * @brief Check that a highly concentrated circular sample can still vary around its mean.
+ */
+void CheckConcentratedAngles() {
+    XOS::Common::Random::Generator generator(31);
+    constexpr double               kMean          = 1.25;
+    constexpr double               kConcentration = 1e18;
+    constexpr unsigned             kSamples       = 128;
+    double                         sum            = 0;
+    double                         squares        = 0;
+    for (unsigned sample = 0; sample < kSamples; ++sample) {
+        const auto angle = generator.VonMisesVariate(kMean, kConcentration);
+        CHECK(angle);
+        const auto offset = (angle.GetValue() - kMean) * std::sqrt(kConcentration);
+        sum += offset;
+        squares += offset * offset;
+    }
+    CHECK(std::abs(sum / kSamples) < 0.5);
+    CHECK(squares / kSamples > 0.3 && squares / kSamples < 2.0);
 }
 
 /**
@@ -132,8 +209,8 @@ void CheckDistributions() {
         !generator.ParetoVariate(0) && !generator.BinomialVariate(2, 1.1) &&
         !generator.ExpoVariate(0));
     const XOS::Common::Random::SystemRandom system;
-    std::array<std::byte, 32>          seed;
-    const auto                         error = system.RandBytes(seed);
+    std::array<std::byte, 32>               seed;
+    const auto                              error = system.RandBytes(seed);
     if (error == std::errc::operation_not_supported) {
         return;
     }
@@ -150,6 +227,8 @@ void CheckDistributions() {
 void TestRandom() {
     CheckReproducibility();
     CheckSampling();
+    CheckLargeBinomial();
+    CheckConcentratedAngles();
     CheckDistributions();
 }
 

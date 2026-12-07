@@ -34,15 +34,30 @@ Result<std::vector<std::uint8_t>, std::error_code> ReadFile(
     if (!length) {
         return Contents::Failure(length.GetError());
     }
+    constexpr std::size_t     kGrowthChunk = 16 * 1024;
     std::vector<std::uint8_t> output;
-    maxBytes = std::min(maxBytes, output.max_size());
-    if (std::cmp_greater(length.GetValue(), maxBytes)) {
+    maxBytes          = std::min(maxBytes, output.max_size());
+    const auto handle = opened.GetNativeHandle();
+    if (!std::cmp_greater(length.GetValue(), maxBytes)) {
+        output.resize(static_cast<std::size_t>(length.GetValue()));
+    } else {
+#ifdef _WIN32
         return Contents::Failure(std::make_error_code(std::errc::file_too_large));
+#else
+        // A virtual file can advertise a page of storage even when its contents are shorter.
+        // Confirm oversized regular files with one positioned read that preserves the cursor.
+        std::uint8_t byte;
+        const auto   probe = Detail::ReadNativeFile(
+            handle, static_cast<std::int64_t>(maxBytes), std::span(&byte, 1));
+        if (probe && probe.GetValue() != 0) {
+            return Contents::Failure(std::make_error_code(std::errc::file_too_large));
+        }
+        // Unseekable files and files shorter than their metadata still get a bounded stream read.
+        output.resize(std::min(maxBytes, kGrowthChunk));
+#endif
     }
 
     // Preserve stream reads for regular virtual files that report zero length or cannot seek.
-    const auto handle = opened.GetNativeHandle();
-    output.resize(static_cast<std::size_t>(length.GetValue()));
     std::size_t used = 0;
     for (;;) {
         if (used < output.size()) {
@@ -70,7 +85,6 @@ Result<std::vector<std::uint8_t>, std::error_code> ReadFile(
         if (used == maxBytes) {
             return Contents::Failure(std::make_error_code(std::errc::file_too_large));
         }
-        constexpr std::size_t kGrowthChunk = 16 * 1024;
         output.resize(used + std::min(maxBytes - used, kGrowthChunk));
         output[used++] = extra;
     }

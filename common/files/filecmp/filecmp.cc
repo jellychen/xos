@@ -85,12 +85,13 @@ Match CompareBytes(File& left, File& right) {
 }
 
 /**
- * @brief Compare opened regular files, checking metadata before caching the result.
+ * @brief Compare opened regular files and check for observable metadata changes during the read.
  * @param left First open owner.
  * @param right Second open owner.
+ * @param useCache Whether metadata is sufficient to reuse a previous comparison.
  * @return Equality, a read failure, or a changed-during-read error.
  */
-Match CompareOpenFiles(File& left, File& right) {
+Match CompareOpenFiles(File& left, File& right, bool useCache) {
     const auto a = Path::Stat(left.GetNativeHandle());
     const auto b = Path::Stat(right.GetNativeHandle());
     if (!a || !b) {
@@ -101,12 +102,14 @@ Match CompareOpenFiles(File& left, File& right) {
     }
     const auto first  = Sign(a.GetValue());
     const auto second = Sign(b.GetValue());
-    const auto key    = first < second ? Key{first, second} : Key{second, first};
-    auto&      cache  = Comparisons();
-    {
-        const std::lock_guard lock(cache.mutex_);
-        const auto            found = cache.entries_.find(key);
-        if (found != cache.entries_.end()) {
+    // A modified mapped page can contain new bytes without a new file timestamp.
+    auto* const cache = useCache ? &Comparisons() : nullptr;
+    Key         key;
+    if (cache) {
+        key = first < second ? Key{first, second} : Key{second, first};
+        const std::lock_guard lock(cache->mutex_);
+        const auto            found = cache->entries_.find(key);
+        if (found != cache->entries_.end()) {
             return Match::Success(found->second);
         }
     }
@@ -122,12 +125,12 @@ Match CompareOpenFiles(File& left, File& right) {
     if (Sign(checkedA.GetValue()) != first || Sign(checkedB.GetValue()) != second) {
         return Match::Failure(std::make_error_code(std::errc::resource_unavailable_try_again));
     }
-    {
-        const std::lock_guard lock(cache.mutex_);
-        if (cache.entries_.size() >= 100) {
-            cache.entries_.clear();
+    if (cache) {
+        const std::lock_guard lock(cache->mutex_);
+        if (cache->entries_.size() >= 100) {
+            cache->entries_.clear();
         }
-        cache.entries_.emplace(key, result.GetValue());
+        cache->entries_.emplace(key, result.GetValue());
     }
     return result;
 }
@@ -138,7 +141,7 @@ Match CompareOpenFiles(File& left, File& right) {
  * @brief Compare type, size, optional timestamp signature and bytes.
  * @param first First file path.
  * @param second Second file path.
- * @param shallow Whether matching modification times suffice.
+ * @param shallow Whether matching modification times or cached results suffice.
  * @return Result or the first native error.
  */
 Match Cmp(Path::PathView first, Path::PathView second, bool shallow) {
@@ -166,7 +169,7 @@ Match Cmp(Path::PathView first, Path::PathView second, bool shallow) {
         if (!input || !other) {
             return Match::Failure(input ? other.GetError() : input.GetError());
         }
-        return CompareOpenFiles(input.GetValue(), other.GetValue());
+        return CompareOpenFiles(input.GetValue(), other.GetValue(), shallow);
     } catch (const std::filesystem::filesystem_error& error) {
         return Match::Failure(error.code());
     }

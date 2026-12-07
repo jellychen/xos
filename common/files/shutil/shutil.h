@@ -45,7 +45,9 @@ CopyFileObj(File& source, File& destination, std::span<std::uint8_t> buffer);
  * @param source Readable stream, read from its current position.
  * @param destination Writable stream, not flushed by this operation.
  * @param bufferSize Chunk size in bytes, with zero selecting the default.
- * @return Empty error code on success or an I/O error.
+ * @return Empty error code on success or an I/O error, including standard exceptions
+ *         thrown by a stream buffer during transfer.
+ * @throws std::bad_alloc If an allocation failure reaches the caller.
  */
 [[nodiscard]] std::error_code
 CopyFileObj(std::istream& source, std::ostream& destination, std::size_t bufferSize = 0);
@@ -106,6 +108,7 @@ Copy2(Path::PathView source, Path::PathView destination, bool followSymlinks = t
  * @param destination Exact destination directory.
  * @param options Borrowed copy, link and ignore settings.
  * @return Destination directory or the first source or destination error.
+ * @details The ignore callback receives the same listing used to select children to copy.
  */
 [[nodiscard]] Path::PathResult<std::filesystem::path>
 CopyTree(Path::PathView source, Path::PathView destination, const TreeOptions& options = {});
@@ -114,6 +117,8 @@ CopyTree(Path::PathView source, Path::PathView destination, const TreeOptions& o
  * @brief Produce a directory filter that accepts shell-style wildcard patterns.
  * @param patterns Borrowed patterns copied into the returned callback.
  * @return Ignore callback for recursive copies.
+ * @details Wildcards and bracket ranges operate on Unicode scalars. Malformed
+ *          filesystem bytes are matched individually.
  */
 [[nodiscard]] IgnoreCallback IgnorePatterns(std::span<const std::string_view> patterns);
 

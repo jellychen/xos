@@ -50,7 +50,8 @@ public:
     /**
      * @brief Write at the cursor and advance on success.
      * @param input Borrowed bytes.
-     * @return Bytes transferred or an error.
+     * @return Bytes transferred, including partial progress on disk, or an error if none were
+     *         transferred.
      */
     [[nodiscard]] Result<std::size_t, std::error_code> Write(std::span<const std::uint8_t> input);
 

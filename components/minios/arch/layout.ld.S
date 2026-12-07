@@ -1,0 +1,67 @@
+/* Every target links its boot shim and freestanding kernel using this layout. */
+ENTRY(_start)
+
+PHDRS
+{
+    text PT_LOAD FLAGS(5);
+    rodata PT_LOAD FLAGS(4);
+    data PT_LOAD FLAGS(6);
+}
+
+SECTIONS
+{
+    . = MINIOS_LINK_BASE;
+    __image_start = .;
+
+    .text : {
+#ifdef MINIOS_MULTIBOOT
+        KEEP(*(.multiboot))
+#endif
+        KEEP(*(.text.boot))
+        KEEP(*(.text.vectors))
+        *(.text .text.*)
+    } :text
+
+    .rodata ALIGN(4096) : {
+        __rodata_start = .;
+        *(.rodata .rodata.*)
+    } :rodata
+
+    .data ALIGN(4096) : {
+        __data_start = .;
+        *(.data .data.* .sdata .sdata.* .got)
+        /* Keep the Multiboot flat image's file extent explicit even with no initialized data. */
+        BYTE(0)
+        __load_end = .;
+    } :data
+
+    .init_array : {
+        KEEP(*(.init_array .init_array.* .ctors .ctors.*))
+    } :data
+
+    .bss ALIGN(4096) (NOLOAD) : {
+        __bss_start = .;
+        *(.bss .bss.* .sbss .sbss.* COMMON)
+        . = ALIGN(16);
+        __bss_end = .;
+    } :data
+
+    .stack (NOLOAD) : {
+        . += 16384;
+        __stack_top = .;
+#ifdef __arm__
+        . += 4096;
+        __irq_stack_top = .;
+#endif
+        __image_end = .;
+    } :data
+
+    /DISCARD/ : {
+        *(.eh_frame .note.GNU-stack .ARM.exidx* .ARM.extab* .MIPS.abiflags .reginfo .pdr)
+    }
+
+#ifdef __aarch64__
+    ASSERT(__image_end <= __image_start + 0x200000, "Arm64 kernel mapping exceeds 2 MiB")
+#endif
+    ASSERT(SIZEOF(.init_array) == 0, "Kernel cannot run global constructors")
+}

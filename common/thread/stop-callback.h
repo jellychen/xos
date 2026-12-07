@@ -103,10 +103,10 @@ private:
         }
 
         /**
-         * @brief Invoke the stored callable once.
+         * @brief Invoke once with the value category selected by the callback type.
          */
         void Invoke() noexcept override {
-            std::move(callback_)();
+            std::forward<Callback>(callback_)();
         }
 
         /**

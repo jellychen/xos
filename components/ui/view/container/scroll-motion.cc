@@ -64,40 +64,86 @@ void ScrollMotion::Translate(double delta) noexcept {
  * @return True if the step added or reversed motion.
  */
 bool ScrollMotion::Queue(
-    double offset, double delta, double limit, std::chrono::steady_clock::time_point now) noexcept {
+    double                                offset,
+    double                                delta,
+    double                                limit,
+    std::chrono::steady_clock::time_point now) noexcept {
     if (!enabled_ || !std::isfinite(delta) || delta == 0) {
         return false;
     }
-    const auto pending = std::clamp(target_, 0.0, limit);
-    const auto remaining = pending - offset;
-    const auto from = start_ && remaining * delta > 0 ? pending : offset;
-    const auto target = std::clamp(from + delta, 0.0, limit);
+    offset               = std::clamp(offset, 0.0, limit);
+    const auto pending   = std::clamp(target_, 0.0, limit);
+    const bool extending = start_ && (pending - offset) * delta > 0;
+    const auto from      = extending ? pending : offset;
+    const auto target    = std::clamp(from + delta, 0.0, limit);
     if (target == from) {
         return false;
     }
-    origin_ = offset;
+
+    // Sample at input time. Using the last painted offset here can rewind part of a frame.
+    const auto progress   = extending ? GetProgress(now) : 0.0;
+    const auto origin     = extending ? std::clamp(SamplePosition(progress), 0.0, limit) : offset;
+    const auto slopeLimit = 3.0 * (target - origin);
+    // Keep the incoming velocity on a same-direction step while bounding it to avoid overshoot.
+    initial_slope_ =
+        extending ? std::clamp(
+                        SampleSlope(progress), std::min(0.0, slopeLimit), std::max(0.0, slopeLimit))
+                  : slopeLimit;
+    origin_ = origin;
     target_ = target;
-    start_ = now;
+    start_  = now;
     return true;
 }
 
 /**
- * @brief Sample a cubic ease-out at the elapsed display time.
+ * @brief Sample continuous wheel movement with zero velocity at the destination.
  * @param now Animation sample time.
  * @param limit Maximum current scroll offset.
  * @return Current bounded position, or no value when inactive.
  */
 std::optional<double> ScrollMotion::Advance(
-    std::chrono::steady_clock::time_point now, double limit) noexcept {
+    std::chrono::steady_clock::time_point now,
+    double                                limit) noexcept {
     if (!start_) {
         return {};
     }
-    const auto elapsed = std::chrono::duration<double>(now - *start_);
-    const auto tail = 1.0 - std::clamp(elapsed / kDuration, 0.0, 1.0);
-    if (tail == 0) {
+    const auto progress = GetProgress(now);
+    const auto position = std::clamp(SamplePosition(progress), 0.0, limit);
+    if (progress == 1.0) {
         Cancel();
     }
-    return std::clamp(std::lerp(origin_, target_, 1 - tail * tail * tail), 0.0, limit);
+    return position;
+}
+
+/**
+ * @brief Normalize the elapsed time of an active wheel segment.
+ * @param now Timestamp at which to sample the segment.
+ * @return Fraction elapsed in the closed range from zero to one.
+ */
+double ScrollMotion::GetProgress(std::chrono::steady_clock::time_point now) const noexcept {
+    const auto elapsed = std::chrono::duration<double>(now - *start_);
+    return std::clamp(elapsed / kDuration, 0.0, 1.0);
+}
+
+/**
+ * @brief Interpolate between the starting position and destination using the incoming slope.
+ * @param progress Normalized time of the current segment.
+ * @return Unclamped position in logical pixels.
+ */
+double ScrollMotion::SamplePosition(double progress) const noexcept {
+    const auto remaining = 1.0 - progress;
+    const auto blend     = progress * progress * (3.0 - 2.0 * progress);
+    return std::lerp(origin_, target_, blend) + initial_slope_ * progress * remaining * remaining;
+}
+
+/**
+ * @brief Differentiate the interpolation to keep velocity continuous across a new wheel step.
+ * @param progress Normalized time of the current segment.
+ * @return Signed logical pixels per segment duration.
+ */
+double ScrollMotion::SampleSlope(double progress) const noexcept {
+    return (1.0 - progress) *
+           (initial_slope_ * (1.0 - 3.0 * progress) + 6.0 * (target_ - origin_) * progress);
 }
 
 /**

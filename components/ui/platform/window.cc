@@ -548,6 +548,17 @@ void Window::RequestFrameAt(Clock::time_point due) noexcept {
 }
 
 /**
+ * @brief Consume an elapsed view deadline as ordinary frame damage.
+ * @param now Monotonic time at which drawing can be considered.
+ */
+void Window::PromoteFrameDeadline(Clock::time_point now) noexcept {
+    if (scheduled_frame_ && *scheduled_frame_ <= now) {
+        scheduled_frame_.reset();
+        dirty_ = true;
+    }
+}
+
+/**
  * @brief Make changed drawable geometry eligible without waiting for the next display tick.
  */
 void Window::RequestGeometryFrame() noexcept {
@@ -929,9 +940,7 @@ void Window::RenderPending(Clock::time_point now) {
     if (!due || now < *due) {
         return;
     }
-    if (scheduled_frame_ && *scheduled_frame_ <= now) {
-        dirty_ = true;
-    }
+    PromoteFrameDeadline(now);
 
     if (!geometry_dirty_ && !vsync_ready_ && HasNativeVSync() &&
         (vsync_ || !vsync_callbacks_.empty())) {
@@ -957,6 +966,9 @@ void Window::RenderPending(Clock::time_point now) {
         const XOS::Common::ScopeExit finish([this]() noexcept { FinishRendering(); });
         vsync_callbacks_delivered_ = true;
         DispatchVSyncCallbacks();
+        if (scheduled_frame_) {
+            PromoteFrameDeadline(Clock::now());
+        }
         if (!dirty_ && !geometry_dirty_) {
             ResetVSync();
             return;
@@ -1011,6 +1023,10 @@ void Window::PaintFrame(bool exposed) {
         if (!callbacksDelivered) {
             DispatchVSyncCallbacks();
         }
+    }
+    if (scheduled_frame_) {
+        // A deadline can arrive while waiting for this tick, or be requested by its callbacks.
+        PromoteFrameDeadline(Clock::now());
     }
     // Changes from the display callbacks belong to this frame even when damage was
     // already pending. Only invalidations during or after drawing should queue another.

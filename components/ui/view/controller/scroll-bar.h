@@ -10,6 +10,47 @@
 
 namespace XOS::UI {
 
+namespace Detail {
+
+/**
+ * @brief Map scroll metrics to a thumb with a minimum target size.
+ * @param track Local scrollbar bounds.
+ * @param content Full content extent in logical pixels.
+ * @param viewport Visible extent in logical pixels.
+ * @param offset Current logical scroll position.
+ * @return Thumb bounds, or an empty rectangle if the content fits.
+ */
+[[nodiscard]] SkRect
+GetScrollThumb(const SkRect& track, double content, double viewport, double offset) noexcept;
+
+/**
+ * @brief Convert a pointer position to a fraction of the available thumb travel.
+ * @param track Local scrollbar bounds.
+ * @param thumb Thumb bounds returned by GetScrollThumb.
+ * @param y Pointer location in logical pixels.
+ * @param grab Relative position within the thumb that must stay under the pointer.
+ * @return A value from zero to one, or no value when the thumb cannot move.
+ */
+[[nodiscard]] std::optional<double>
+GetScrollFraction(const SkRect& track, const SkRect& thumb, float y, float grab) noexcept;
+
+/**
+ * @brief Paint the shared Skia track and thumb when content can scroll.
+ * @param canvas Borrowed local drawing destination.
+ * @param track Local track bounds.
+ * @param thumb Thumb bounds returned by GetScrollThumb.
+ * @param trackColor Track fill.
+ * @param thumbColor Thumb fill.
+ */
+void PaintScrollThumb(
+    SkCanvas&     canvas,
+    const SkRect& track,
+    const SkRect& thumb,
+    SkColor       trackColor,
+    SkColor       thumbColor);
+
+}
+
 /**
  * @brief Maps large content extents to a compact Skia scrollbar.
  */
@@ -45,13 +86,6 @@ private:
      * @return Intrinsic logical size.
      */
     [[nodiscard]] SkSize MeasureContent() const noexcept override;
-
-    /**
-     * @brief Calculate the current thumb rectangle.
-     * @param bounds Element-local track bounds.
-     * @return Thumb rectangle or empty when the content fits.
-     */
-    [[nodiscard]] SkRect GetThumb(const SkRect& bounds) const noexcept;
 
     /**
      * @brief Render track and thumb.

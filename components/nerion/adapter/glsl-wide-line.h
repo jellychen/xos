@@ -31,6 +31,16 @@ uniform vec4 lineRaster;
 uniform vec4 lineDash;
 uniform vec4 lineProjection;
 #endif
+
+int LineFlags() {
+    int flags = int(lineRaster.w);
+    #ifdef NXR_WIDE_LINE_QUAD
+    // Only authored opacity, camera, fog, and sample count vary in the independent solid path.
+    return (flags & (8 | 16 | 64 | 512)) | (32 | 128 | 256);
+    #else
+    return flags;
+    #endif
+}
 )glsl";
 
 /**
@@ -103,8 +113,8 @@ void main() {
     #else
     int id = gl_VertexID;
     #endif
-    int flags = int(lineRaster.w);
-    // A flat, single-tint solid can use the two outer cap rows as one quad.
+    int flags = LineFlags();
+    // Flat, single-tint screen strokes interpolate coverage and dash phase across one quad.
     if ((flags & 128) != 0 && id >= 2) {
         id += 4;
     }
@@ -116,6 +126,7 @@ void main() {
     bool world = (flags & 2) != 0;
     bool ortho = (flags & 16) != 0;
     bool antialias = (flags & 32) != 0;
+    bool independent = (flags & 256) != 0;
     vec4 a = lineTransform * vec4(startPosition, 1.0);
     vec4 b = lineTransform * vec4(endPosition, 1.0);
     vec2 distances = endpointDistances;
@@ -175,7 +186,7 @@ void main() {
         float extent = halfWidth + (antialias ? pixel * (ortho ? 1.0 : clip.w) : 0.0);
         vec3 joinA = vec3(0.0);
         vec3 joinB = vec3(0.0);
-        if (antialias && !trimA && !trimB) {
+        if (antialias && !independent && !trimA && !trimB) {
             if (previousPosition.w != 0.0) {
                 vec4 prev = lineTransform * vec4(previousPosition.xyz, 1.0);
                 if (prev.z >= 0.0) {
@@ -227,7 +238,7 @@ void main() {
             strokeEnd.xy = strokeStart.xy + 0.5 * delta;
             vec3 joinA = vec3(0.0);
             vec3 joinB = vec3(0.0);
-            if (!trimA && !trimB) {
+            if (!independent && !trimA && !trimB) {
                 if (previousPosition.w != 0.0) {
                     vec4 prev = lineTransform * vec4(previousPosition.xyz, 1.0);
                     if (prev.z >= 0.0) {
@@ -244,8 +255,12 @@ void main() {
             strokeStart.z = joinA.z;
             strokeEnd.z = joinB.z;
             vec3 join = start ? joinA : joinB;
-            float sideWidth = lineRaster.z + 2.0;
-            float capWidth = dashed ? 2.0 : sideWidth;
+            // A center-sampled pixel needs only its projected half-width on each axis.
+            // Keep one sixteenth of a pixel for raster snapping. Joins and MSAA keep the
+            // shared one-pixel margin so neighboring strips still cover the same samples.
+            float padding = independent && (flags & 512) != 0 ? abs(dir.x) + abs(dir.y) + 0.125 : 2.0;
+            float sideWidth = lineRaster.z + padding;
+            float capWidth = dashed ? padding : sideWidth;
             // An internal join shares its edge with the adjacent strip. Only exposed caps
             // extend past the anchor to shade the fractional pixels outside the shape.
             vec2 offset = join.z != 0.0 ? side * join.xy * sideWidth
@@ -274,17 +289,94 @@ void main() {
 )glsl";
 
 /**
+ * @brief Project the two endpoints of an independent solid quad with constant per-segment depth.
+ */
+inline constexpr auto glslWideLineQuadVertex = R"glsl(
+layout(location=0) in vec3 startPosition;
+layout(location=1) in vec3 endPosition;
+NXR_VARYING(0) flat out vec3 strokeAxis;
+NXR_VARYING(4) flat out vec3 strokeStart;
+NXR_VARYING(5) flat out vec3 strokeEnd;
+
+void main() {
+    #ifdef NXR_VULKAN
+    int id = gl_VertexIndex;
+    #else
+    int id = gl_VertexID;
+    #endif
+    vec4 a = lineTransform * vec4(startPosition, 1.0);
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    strokeAxis = vec3(0.0);
+    strokeStart = vec3(0.0);
+    strokeEnd = vec3(0.0);
+    // The draw classifier guarantees constant clip Z and W along each source segment.
+    if (a.z < 0.0) {
+        return;
+    }
+    // Subtract before the shared perspective divide to avoid projecting both endpoints separately.
+    vec2 b = (lineTransform * vec4(endPosition, 1.0)).xy;
+    float halfInverseW = 0.5 / a.w;
+    vec2 delta = (b - a.xy) * halfInverseW / lineRaster.xy;
+    float lengthSquared = dot(delta, delta);
+    if (!(lengthSquared > 2.5e-13)) {
+        return;
+    }
+    float inverseLength = inversesqrt(lengthSquared);
+    vec2 direction = delta * inverseLength;
+    vec2 normal = vec2(direction.y, -direction.x);
+    float padding = (int(lineRaster.w) & 512) != 0 ? abs(direction.x) + abs(direction.y) + 0.125 : 2.0;
+    float width = lineRaster.z + padding;
+    float side = (id & 1) == 0 ? -1.0 : 1.0;
+    bool start = id < 2;
+    float cap = start ? -1.0 : 1.0;
+    vec2 offset = side * normal * width + cap * direction * width;
+    vec4 clip = vec4(start ? a.xy : b, a.zw);
+    clip.xy += offset * lineRaster.xy * clip.w;
+    #ifndef NXR_VULKAN
+    clip.z = 2.0 * clip.z - clip.w;
+    #endif
+    gl_Position = clip;
+
+    // Use the dominant axis for cap integration. Store the swap in the sign of the length.
+    vec2 first = (a.xy * halfInverseW + 0.5) / lineRaster.xy;
+    vec2 last = first + delta;
+    float signedLength = lengthSquared * inverseLength;
+    if (abs(direction.y) > abs(direction.x)) {
+        first = first.yx;
+        last = last.yx;
+        direction = direction.yx;
+        signedLength = -signedLength;
+    }
+    // Keep the dominant axis increasing so the integrator can clamp to an ordered interval.
+    if (direction.x < 0.0) {
+        vec2 swap = first;
+        first = last;
+        last = swap;
+        direction = -direction;
+    }
+    strokeAxis = vec3(direction, signedLength);
+    strokeStart = vec3(first, 1.0 / direction.x);
+    strokeEnd = vec3(last, 1.0 / max(abs(direction.y), 1e-6));
+}
+)glsl";
+
+/**
  * @brief Apply cumulative dashes or round caps and output premultiplied linear color.
  */
 inline constexpr auto glslWideLineFragment = R"glsl(
+#ifdef NXR_WIDE_LINE_QUAD
+NXR_VARYING(0) flat in vec3 strokeAxis;
+#else
 NXR_VARYING(0) in vec2 shape;
 NXR_VARYING(1) in float lineDistance;
 NXR_VARYING(2) in vec4 vertexColor;
 NXR_VARYING(3) in vec3 eyePosition;
+#endif
 NXR_VARYING(4) flat in vec3 strokeStart;
 NXR_VARYING(5) flat in vec3 strokeEnd;
 layout(location=0) out vec4 outputColor;
 
+#ifndef NXR_WIDE_LINE_QUAD
 float LineWorldDistance(bool ortho, int joined) {
     vec3 delta = strokeEnd - strokeStart;
     if (ortho) {
@@ -383,9 +475,25 @@ float LineAnalyticCoverage(int flags) {
     return NxrLineBandCoverage(side, halfWidth, normal) *
            LineDashCoverage(phase, footprint, normalizedSpan);
 }
+#endif
 
 void main() {
-    int flags = int(lineRaster.w);
+    int flags = LineFlags();
+    #ifdef NXR_WIDE_LINE_QUAD
+    vec2 pixel = gl_FragCoord.xy;
+    #ifdef NXR_VULKAN
+    pixel.y = 1.0 / lineRaster.y - pixel.y;
+    #endif
+    if (strokeAxis.z < 0.0) {
+        pixel = pixel.yx;
+    }
+    float coverage = NxrQuadLineCoverage(strokeStart.xy - pixel, strokeEnd.xy - pixel,
+                                         0.5 * lineRaster.z, strokeAxis.xy, abs(strokeAxis.z),
+                                         vec2(strokeStart.z, strokeEnd.z));
+    if (coverage <= 0.0) {
+        discard;
+    }
+    #else
     float coverage = 1.0;
     if ((flags & 32) != 0) {
         coverage = LineAnalyticCoverage(flags);
@@ -408,9 +516,15 @@ void main() {
             discard;
         }
     }
-    float alpha = coverage * ((flags & 8) != 0 ? clamp(vertexColor.a, 0.0, 1.0) : 1.0);
+    #endif
+    #ifdef NXR_WIDE_LINE_QUAD
+    vec4 tint = lineTint;
+    #else
+    vec4 tint = vertexColor;
+    #endif
+    float alpha = coverage * ((flags & 8) != 0 ? clamp(tint.a, 0.0, 1.0) : 1.0);
     float visibility = NxrFogVisibility(gl_FragCoord, sceneFog, (flags & 64) != 0);
-    outputColor = NxrFogged(vec4(vertexColor.rgb * alpha, alpha), sceneFog, visibility);
+    outputColor = NxrFogged(vec4(tint.rgb * alpha, alpha), sceneFog, visibility);
 }
 )glsl";
 

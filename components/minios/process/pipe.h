@@ -1,0 +1,45 @@
+/**
+ * @file pipe.h
+ * @brief Bounded anonymous byte pipes for user processes.
+ */
+
+#ifndef MINIOS_PROCESS_PIPE_H
+#define MINIOS_PROCESS_PIPE_H
+
+#include <stdint.h>
+
+namespace XOS::MiniOS::Detail {
+
+struct Process;
+
+// Internal readiness marker used by the scheduler to park descriptor calls.
+constexpr int kWaitForIo = -4095;
+
+/**
+ * @brief Allocates an anonymous pipe and installs both descriptors in one process.
+ * @param process Calling process.
+ * @param output User pointer to two writable int descriptors.
+ * @param flags O_CLOEXEC and O_NONBLOCK if requested.
+ * @return Zero or a negative ABI error.
+ */
+[[nodiscard]] int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept;
+
+/**
+ * @brief Reads bytes from a pipe descriptor.
+ * @param process Caller and user-buffer owner.
+ * @param args Saved read arguments.
+ * @return Bytes copied, EOF, a negative ABI error, or kWaitForIo.
+ */
+[[nodiscard]] int ReadPipe(Process& process, const uint64_t* args) noexcept;
+
+/**
+ * @brief Writes bytes into a pipe descriptor.
+ * @param process Caller and user-buffer owner.
+ * @param args Saved write arguments.
+ * @return Bytes copied, a negative ABI error, or kWaitForIo.
+ */
+[[nodiscard]] int WritePipe(Process& process, const uint64_t* args) noexcept;
+
+}  // namespace XOS::MiniOS::Detail
+
+#endif

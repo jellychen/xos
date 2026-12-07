@@ -55,6 +55,7 @@ using ArchiveReader =
  * @param rootDir Directory from which archive names are interpreted.
  * @param baseDir File or directory to archive relative to rootDir.
  * @return Created path, or an error including operation_not_supported for unavailable formats.
+ * @details The built-in writer excludes the output entry when it lies inside the input tree.
  */
 [[nodiscard]] Path::PathResult<std::filesystem::path> MakeArchive(
     Path::PathView   baseName,

@@ -4,6 +4,7 @@
  */
 
 #include "../large-editor-document.h"
+#include "../sublime-editor-document.h"
 
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"
@@ -12,7 +13,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <iostream>
+#include <numeric>
 #include <string_view>
 
 namespace XOS::UI {
@@ -112,4 +115,173 @@ bool CheckNativeLargeEditor(Application& app, RenderMode mode, std::string_view 
     return good;
 }
 
+namespace {
+
+/**
+ * @brief Record GPU frame intervals while repeated wheel steps move a large source document.
+ * @param app Current AppKit, Win32 or Linux application.
+ * @param window Window already attached to the editor host.
+ * @param host Element host receiving the normalized wheel deltas.
+ * @param editor Focused C++ source editor.
+ * @return True when the native renderer submitted multiple frames per wheel interval.
+ */
+bool MeasureEditorWheelBurst(
+    Application&   app,
+    Window&        window,
+    ElementHost&   host,
+    SublimeEditor& editor) {
+    using namespace std::chrono_literals;
+    const auto document = Benchmark::BuildCppEditorDocument();
+    if (!editor.SetAttribute("language", "cpp") || !editor.SetText(document)) {
+        return false;
+    }
+    editor.SetSmoothScrolling(true);
+    editor.SetSelection(0, 0);
+
+    constexpr int       kSteps  = 40;
+    constexpr auto      kPeriod = 44ms;
+    std::vector<double> intervals;
+    std::vector<double> drawing;
+    intervals.reserve(kSteps * 4);
+    drawing.reserve(kSteps * 4);
+    std::optional<Window::Clock::time_point> previous;
+    float                                    refresh      = 0;
+    const auto                               milliseconds = [](auto duration) {
+        return std::chrono::duration<double, std::milli>(duration).count();
+    };
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (!frame.display_paced_ || frame.render_mode_ != RenderMode::GPU) {
+            return;
+        }
+        if (previous) {
+            intervals.push_back(milliseconds(frame.submitted_ - *previous));
+        }
+        previous = frame.submitted_;
+        refresh  = frame.metrics_.refresh_hz_;
+        drawing.push_back(milliseconds(frame.draw_finished_ - frame.surface_ready_));
+    });
+
+    PointerEvent wheel{PointerEvent::Type::SCROLL, 150, 120};
+    wheel.scroll_y_      = 120;
+    wheel.scroll_source_ = PointerEvent::ScrollSource::WHEEL;
+    const auto begin     = Window::Clock::now();
+    bool       alive     = true;
+    for (int step = 0; step < kSteps && alive; ++step) {
+        host.OnPointer(wheel);
+        const auto deadline = begin + kPeriod * (step + 1);
+        while (alive && Window::Clock::now() < deadline) {
+            alive = app.Pump(4ms);
+        }
+    }
+    window.SetFrameSubmissionCallback({});
+    if (!alive || intervals.size() < kSteps || drawing.empty()) {
+        std::cerr << "Editor wheel burst submitted " << drawing.size() << " paced frames\n";
+        return false;
+    }
+
+    const auto elapsed = std::accumulate(intervals.begin(), intervals.end(), 0.0);
+    std::ranges::sort(intervals);
+    std::ranges::sort(drawing);
+    const auto p95 = [](const auto& values) { return values[(values.size() * 95 + 99) / 100 - 1]; };
+    std::cout << "C++ wheel burst: " << document.size() << " characters at " << refresh << " Hz, "
+              << intervals.size() * 1000 / elapsed << " submissions/s, interval p95 "
+              << p95(intervals) << " ms (max " << intervals.back() << " ms), paint p95 "
+              << p95(drawing) << " ms\n";
+    return true;
+}
+
+}
+
+/**
+ * @brief Exercise wheel damping and native momentum while the editor submits display-paced frames.
+ * @param app Current native application on the UI thread.
+ * @return True when wheel motion progresses and settles, and precise deltas remain direct.
+ */
+bool CheckNativeEditorScroll(Application& app) {
+    using namespace std::chrono_literals;
+    const auto window = app.OpenWindow(
+        {.title_       = "Editor scroll check",
+         .width_       = 620,
+         .height_      = 440,
+         .render_mode_ = RenderMode::GPU});
+    const auto editor = std::make_shared<SublimeEditor>();
+    const auto host   = ElementHost::Attach(window, editor);
+    if (!host) {
+        return false;
+    }
+    // A fixed-line fixture gives an exact expected offset independently of text shaping.
+    std::string text;
+    for (int line = 0; line < 500; ++line) {
+        text += "One line of source.\n";
+    }
+    if (!editor->SetText(text)) {
+        return false;
+    }
+    editor->SetSelection(0, 0);
+    if (!editor->RequestFocus()) {
+        return false;
+    }
+
+    const auto      caretY   = [&] { return host->QueryTextInputState(TextInputQuery::CARET).y_; };
+    bool            ready    = false;
+    bool            sampling = false;
+    bool            intermediate  = false;
+    bool            reachedTarget = false;
+    float           first         = 0;
+    constexpr float kStep         = 120;
+    constexpr float kTolerance    = 0.5f;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ready = frame.render_mode_ == RenderMode::GPU;
+        if (sampling && frame.display_paced_) {
+            const auto travelled = first - caretY();
+            intermediate |= travelled > kTolerance && travelled < kStep - kTolerance;
+            reachedTarget |= std::abs(travelled - kStep) <= kTolerance;
+        }
+    });
+    const auto pumpUntil = [&](const bool& condition) {
+        const auto deadline = Window::Clock::now() + 3s;
+        while (!condition && Window::Clock::now() < deadline && app.Pump(8ms)) {
+        }
+        return condition;
+    };
+
+    bool passed = pumpUntil(ready) && window->HasVSync();
+    if (passed) {
+        first    = caretY();
+        sampling = true;
+        PointerEvent wheel{PointerEvent::Type::SCROLL, 150, 120};
+        wheel.scroll_y_      = kStep;
+        wheel.scroll_source_ = PointerEvent::ScrollSource::WHEEL;
+        host->OnPointer(wheel);
+        passed =
+            std::abs(caretY() - first) <= kTolerance && pumpUntil(reachedTarget) && intermediate;
+
+        sampling               = false;
+        auto precise           = wheel;
+        precise.scroll_source_ = PointerEvent::ScrollSource::PRECISE;
+        precise.scroll_y_      = 18;
+        auto y                 = caretY();
+        host->OnPointer(precise);
+        passed &= std::abs(y - caretY() - 18) <= kTolerance;
+
+        auto momentum           = precise;
+        momentum.scroll_source_ = PointerEvent::ScrollSource::MOMENTUM;
+        y                       = caretY();
+        host->OnPointer(momentum);
+        passed &= std::abs(y - caretY() - 18) <= kTolerance;
+        editor->SetSmoothScrolling(false);
+        y = caretY();
+        host->OnPointer(momentum);
+        passed &= std::abs(y - caretY()) <= kTolerance;
+        host->OnPointer(wheel);
+        passed &= std::abs(y - caretY() - kStep) <= kTolerance;
+    }
+
+    if (passed) {
+        passed = MeasureEditorWheelBurst(app, *window, *host, *editor);
+    }
+    window->SetFrameSubmissionCallback({});
+    window->Close();
+    return passed;
+}
 }

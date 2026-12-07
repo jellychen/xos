@@ -16,10 +16,15 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Add GLES version and uniform definitions to one shared line stage.
  * @param stage Selected vertex or fragment shader body.
+ * @param quad Whether the stage will draw independent solid quads.
  * @return Complete source owned by the caller.
  */
-inline std::string GlesWideLineSource(const char* stage) {
-    std::string source = std::string{"#version 300 es\n"} + glslWideLineControls;
+inline std::string GlesWideLineSource(const char* stage, bool quad) {
+    std::string source = "#version 300 es\n";
+    if (quad) {
+        source.append("#define NXR_WIDE_LINE_QUAD\n");
+    }
+    source.append(glslWideLineControls);
     if (stage == glslWideLineFragment) {
         source.append("#define float2 vec2\n").append(kWideLineCapShading).append("#undef float2\n");
     }

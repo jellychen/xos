@@ -8,6 +8,7 @@
 
 #include "../../renderer/text/text-paragraph.h"
 #include "../base/element.h"
+#include "../container/scroll-motion.h"
 
 #include <cstdint>
 #include <deque>
@@ -100,6 +101,12 @@ public:
     [[nodiscard]] bool SetMultiline(bool multiline);
 
     /**
+     * @brief Enable damped wheel movement and accept native trackpad momentum.
+     * @param enabled True to animate discrete wheel input and honor device momentum.
+     */
+    void SetSmoothScrolling(bool enabled) noexcept;
+
+    /**
      * @brief Set a selection using committed text indices.
      * @param anchor Selection start in UTF-16 code units.
      * @param caret Moving endpoint in UTF-16 code units.
@@ -140,6 +147,15 @@ protected:
      * @return TEXT cursor.
      */
     [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
+
+    /**
+     * @brief Show an arrow over the scrollbar and during a captured thumb drag.
+     * @param position Pointer in editor-local coordinates.
+     * @param captured True when querying the captured gesture.
+     * @return Default cursor for the active region or gesture.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept override;
 
     /**
      * @brief Accept focus through Tab or the pointer.
@@ -242,11 +258,20 @@ protected:
      * @param builder Borrowed builder for the current paragraph or block.
      * @param text Display text whose code-unit indices must remain unchanged.
      * @param style Base style used for unstyled text.
+     * @param context Borrowed lexical state inherited from preceding source text.
      */
     virtual void AppendParagraphText(
         skia::textlayout::ParagraphBuilder& builder,
         const std::u16string&               text,
-        const skia::textlayout::TextStyle&  style) const;
+        const skia::textlayout::TextStyle&  style,
+        std::u16string_view                 context) const;
+
+    /**
+     * @brief Read the formatting context at the start of an independently shaped block.
+     * @param offset UTF-16 start in the committed editor text.
+     * @return Borrowed context valid through the current layout operation.
+     */
+    [[nodiscard]] virtual std::u16string_view GetParagraphContext(std::size_t offset) const;
 
     /**
      * @brief Discard retained paragraph shapes after a derived editor changes presentation rules.
@@ -448,6 +473,42 @@ private:
     [[nodiscard]] SkRect GetTextViewport(const SkRect& bounds) const noexcept;
 
     /**
+     * @brief Compute the optional vertical scrollbar track beside the text viewport.
+     * @param viewport Text clip in element-local coordinates.
+     * @return Track rectangle or empty when the scrollbar is disabled.
+     */
+    [[nodiscard]] SkRect GetScrollbarTrack(const SkRect& viewport) const noexcept;
+
+    /**
+     * @brief Return the vertical scroll range for the current text layout.
+     * @param viewport Current editor text clip.
+     * @return Maximum scroll position in logical pixels.
+     */
+    [[nodiscard]] double GetVerticalScrollLimit(const SkRect& viewport) const noexcept;
+
+    /**
+     * @brief Read the local text viewport for the last resolved layout.
+     * @return Current text clip in element-local coordinates.
+     */
+    [[nodiscard]] SkRect GetLocalTextViewport() const noexcept;
+
+    /**
+     * @brief Scroll without moving the insertion point or selection.
+     * @param offset Requested vertical position in logical pixels.
+     * @param viewport Current editor text clip.
+     * @return True if the scroll position changed.
+     */
+    bool ScrollVertically(double offset, const SkRect& viewport) noexcept;
+
+    /**
+     * @brief Handle captured scrollbar dragging and track clicks.
+     * @param event Editor-local pointer input.
+     * @param viewport Current editor text clip.
+     * @return True while the pointer belongs to the scrollbar.
+     */
+    bool HandleScrollbarPointer(const PointerEvent& event, const SkRect& viewport);
+
+    /**
      * @brief Return the top of the shaped paragraph in editor-local coordinates.
      * @param scrollY Vertical scroll distance in logical pixels.
      * @return Vertical origin including the viewport inset, alignment and scrolling.
@@ -585,6 +646,16 @@ private:
     bool dragging_ = false;
 
     /**
+     * @brief True to reserve a vertical scrollbar in a multiline field.
+     */
+    bool vertical_scrollbar_ = false;
+
+    /**
+     * @brief Thumb fraction held by a captured pointer, if a scrollbar drag is active.
+     */
+    std::optional<float> scrollbar_grab_;
+
+    /**
      * @brief Shaped paragraph reused until its text, style or viewport width changes.
      */
     mutable Detail::TextParagraph paragraph_;
@@ -630,6 +701,11 @@ private:
     SkRect caret_rect_ = SkRect::MakeEmpty();
 
     /**
+     * @brief Damped wheel movement carried across native display frames.
+     */
+    Detail::ScrollMotion scroll_motion_;
+
+    /**
      * @brief Current paragraph scroll offset in logical pixels.
      */
     SkPoint scroll_ = SkPoint::Make(0, 0);
@@ -648,6 +724,16 @@ private:
      * @brief Explicit vertical alignment, or the default for the current single or multiline mode.
      */
     std::optional<float> vertical_alignment_;
+
+    /**
+     * @brief Fill color of the scrollbar track when the document overflows.
+     */
+    SkColor scrollbar_track_color_ = 0xffe7ebf1;
+
+    /**
+     * @brief Fill color of the draggable scrollbar thumb.
+     */
+    SkColor scrollbar_thumb_color_ = 0xff80899e;
 
     /**
      * @brief Themeable text and caret color.

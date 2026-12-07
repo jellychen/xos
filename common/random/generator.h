@@ -307,7 +307,8 @@ public:
      * @brief Draw the number of successes in independent Bernoulli trials.
      * @param trials Trial count.
      * @param probability Success probability between zero and one.
-     * @return Sample or a distribution error.
+     * @return Sample, invalid_argument for an invalid probability, or result_out_of_range
+     *         when a nondegenerate trial count exceeds 2^53.
      */
     [[nodiscard]] SampleResult<std::uint64_t> BinomialVariate(
         std::uint64_t trials      = 1,

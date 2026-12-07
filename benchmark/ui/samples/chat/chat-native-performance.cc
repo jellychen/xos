@@ -477,26 +477,32 @@ bool ChatDemo::CheckNativePerformance(
     }
     std::vector<double> mixedIntervals;
     std::vector<double> mixedNativeIntervals;
+    std::vector<double> mixedWork;
     mixedIntervals.reserve(kEditSamples * (kMixedKeySpacing + 1));
     mixedNativeIntervals.reserve(mixedIntervals.capacity());
-    std::optional<DisplayTick>   previousScrollTick;
-    std::optional<DisplayTick>   previousMixedTick;
-    std::size_t                  observedScrollTicks  = 0;
-    std::size_t                  nativeIntervals      = 0;
-    std::size_t                  counterIntervals     = 0;
-    std::size_t                  multiPeriodIntervals = 0;
-    std::size_t                  scrollStep           = 0;
-    std::size_t                  editStep             = 0;
-    std::size_t                  pacedScroll          = 0;
-    std::size_t                  peakList             = 0;
-    std::size_t                  peakHistory          = 0;
-    WindowMetrics                initialMetrics;
-    RenderMode                   renderMode = RenderMode::CPU;
-    WindowMetrics                maximizedMetrics;
-    SkPoint                      listPoint{};
-    SkPoint                      historyPoint{};
-    Clock::time_point            previousSubmission;
-    Clock::time_point            requestStarted;
+    mixedWork.reserve(mixedIntervals.capacity());
+    std::optional<FrameSubmission> slowestMixedFrame;
+    std::optional<double>          slowestMixedNativeInterval;
+    double                         longestMixedInterval = 0;
+    double                         slowestMixedListWork = 0;
+    std::optional<DisplayTick>     previousScrollTick;
+    std::optional<DisplayTick>     previousMixedTick;
+    std::size_t                    observedScrollTicks  = 0;
+    std::size_t                    nativeIntervals      = 0;
+    std::size_t                    counterIntervals     = 0;
+    std::size_t                    multiPeriodIntervals = 0;
+    std::size_t                    scrollStep           = 0;
+    std::size_t                    editStep             = 0;
+    std::size_t                    pacedScroll          = 0;
+    std::size_t                    peakList             = 0;
+    std::size_t                    peakHistory          = 0;
+    WindowMetrics                  initialMetrics;
+    RenderMode                     renderMode = RenderMode::CPU;
+    WindowMetrics                  maximizedMetrics;
+    SkPoint                        listPoint{};
+    SkPoint                        historyPoint{};
+    Clock::time_point              previousSubmission;
+    Clock::time_point              requestStarted;
     Clock::time_point            scrollWorkFinished;
     double                       firstFrame = 0;
     double                       maximizeMs = 0;
@@ -824,16 +830,28 @@ bool ChatDemo::CheckNativePerformance(
                 }
             }
             break;
-        case Phase::EDIT_AND_SCROLL:
-            mixedIntervals.push_back(Millis(frame.submitted_ - previousSubmission));
-            if (const auto elapsed =
-                    GetNativeTickInterval(previousMixedTick, frame.display_tick_)) {
-                mixedNativeIntervals.push_back(*elapsed);
+        case Phase::EDIT_AND_SCROLL: {
+            const auto interval = Millis(frame.submitted_ - previousSubmission);
+            const auto listWork = Millis(scrollWorkFinished - requestStarted);
+            const auto nativeInterval =
+                GetNativeTickInterval(previousMixedTick, frame.display_tick_);
+            mixedIntervals.push_back(interval);
+            if (nativeInterval) {
+                mixedNativeIntervals.push_back(*nativeInterval);
             }
             previousMixedTick  = frame.display_tick_;
             previousSubmission = frame.submitted_;
+            double activeWork  = listWork + Millis(frame.submitted_ - frame.draw_started_);
             if (const auto sample = keyboard->ObserveFrame(frame)) {
+                activeWork += Millis(sample->edit_work_);
                 mixedKeyboard[editStep++] = *sample;
+            }
+            mixedWork.push_back(activeWork);
+            if (!slowestMixedFrame || interval > longestMixedInterval) {
+                slowestMixedFrame          = frame;
+                longestMixedInterval       = interval;
+                slowestMixedListWork       = listWork;
+                slowestMixedNativeInterval = nativeInterval;
             }
             if (editStep == kEditSamples) {
                 finishEditing();
@@ -845,6 +863,7 @@ bool ChatDemo::CheckNativePerformance(
                 }
             }
             break;
+        }
         case Phase::RESIZE:
             if (requestedSize == SkISize::Make(metrics.pixel_width_, metrics.pixel_height_)) {
                 requestedSize.reset();
@@ -1011,6 +1030,26 @@ bool ChatDemo::CheckNativePerformance(
         const auto mixedP95 = ReportKeyboardSamples(output, "Loaded", mixedKeyboard, period);
         checkP95("idle keyboard dispatch to submit", idleP95, 2 * period);
         checkP95("loaded keyboard dispatch to submit", mixedP95, 2 * period);
+        const auto mixedWorkP95 = ReportSamples(
+            output, "Scroll with keyboard and batch update active work", mixedWork, period);
+        checkP95("scroll, keyboard and batch update work", mixedWorkP95, period);
+        if (slowestMixedFrame) {
+            const auto& frame = *slowestMixedFrame;
+            output << "Longest mixed interval: " << longestMixedInterval << " ms, list work "
+                   << slowestMixedListWork << " ms, acquisition "
+                   << Millis(frame.surface_ready_ - frame.draw_started_) << " ms, draw "
+                   << Millis(frame.draw_finished_ - frame.surface_ready_) << " ms, submission "
+                   << Millis(frame.submitted_ - frame.draw_finished_) << " ms";
+            if (slowestMixedNativeInterval) {
+                output << ", native interval " << *slowestMixedNativeInterval << " ms";
+            }
+            if (const auto& tick = frame.display_tick_) {
+                output << ", tick wait " << Millis(tick->received_ - tick->requested_)
+                       << " ms, tick receipt to draw "
+                       << Millis(frame.draw_started_ - tick->received_) << " ms";
+            }
+            output << '\n';
+        }
         if (!mixedNativeIntervals.empty()) {
             ReportSamples(
                 output,

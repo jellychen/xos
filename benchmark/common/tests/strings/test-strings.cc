@@ -79,7 +79,8 @@ void TestSplit() {
     CHECK(
         (XOS::Common::ReversePartition(source, "::") ==
          std::array<std::string_view, 3>{"left::middle", "::", "right"}));
-    CHECK((XOS::Common::ReversePartition("a", ":") == std::array<std::string_view, 3>{"", "", "a"}));
+    CHECK(
+        (XOS::Common::ReversePartition("a", ":") == std::array<std::string_view, 3>{"", "", "a"}));
     CHECK((XOS::Common::Split("a\0b\0"sv, "\0"sv) == std::vector<std::string_view>{"a", "b", ""}));
     CHECK(
         (XOS::Common::SplitLines("\r\nx\ry\n", true) ==
@@ -153,7 +154,18 @@ void TestScalars() {
         middle && *middle == "\xe4\xb8\xad\xf0\x9f\x98\x80" &&
         middle->data() == kEncoded.data() + 1);
     CHECK(XOS::Common::SliceUtf8(kEncoded, 3, 100) == "\0"sv);
+    CHECK(XOS::Common::SliceUtf8("a\0b"sv, -2) == "\0b"sv);
+    CHECK(XOS::Common::SliceUtf8(kEncoded, 1) == kEncoded.substr(1));
+    const auto reversed = XOS::Common::SliceUtf8(kEncoded, 2, 1);
+    CHECK(reversed && reversed->empty() && reversed->data() == kEncoded.data() + 4);
+    const auto pastEnd = XOS::Common::SliceUtf8(kEncoded, 20);
+    CHECK(pastEnd && pastEnd->empty() && pastEnd->data() == kEncoded.data() + kEncoded.size());
     CHECK(!XOS::Common::SliceUtf8("a\xff", 0, 1));
+    CHECK(!XOS::Common::SliceUtf8(
+        "\xff"
+        "a",
+        1));
+    CHECK(!XOS::Common::SliceUtf8("a\xff", 0, 0));
     CHECK(XOS::Common::EncodeUtf8(kDecoded) == kEncoded);
     CHECK(XOS::Common::DecodeUtf8(kEncoded) == kDecoded);
     CHECK(!XOS::Common::DecodeUtf8("\xe4\xb8"));

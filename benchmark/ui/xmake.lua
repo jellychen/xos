@@ -14,11 +14,20 @@ target("ui_text_demo")
     add_files("samples/large-editor.cc")
 target_end()
 
+target("ui_console")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/console.cc")
+target_end()
+
 target("ui_sublime_editor")
     set_kind("binary")
     set_default(false)
     add_deps("ui")
     add_files("samples/sublime-editor.cc")
+    add_defines('NXR_UI_EDITOR_THEME="' ..
+        path.join(os.scriptdir(), "samples", "sublime-editor-theme.xml"):gsub("\\", "/") .. '"')
 target_end()
 
 target("ui_web_demo")

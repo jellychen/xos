@@ -1,0 +1,200 @@
+/**
+ * @file platform.cc
+ * @brief PC serial I/O, legacy PIC configuration and interrupt descriptor setup.
+ */
+
+#include "arch/platform.h"
+
+#include "arch/entry.h"
+#include "drivers/uart16550.h"
+
+extern "C" {
+
+/**
+ * @brief Enters the COM1 interrupt handler using the CPU's interrupt frame.
+ */
+void MiniOSX86SerialVector();
+
+/**
+ * @brief Enters the fatal exception path for every other vector.
+ */
+void MiniOSX86FaultVector();
+}
+
+namespace XOS::MiniOS::Detail {
+namespace {
+
+// COM1 and legacy 8259 PIC port addresses.
+constexpr uint16_t kCom1      = 0x3f8;
+constexpr uint16_t kMasterPic = 0x20;
+constexpr uint16_t kSlavePic  = 0xa0;
+
+// The PIC is relocated past CPU exceptions. COM1 occupies master IRQ4.
+constexpr uint8_t kPicVectorBase     = 0x20;
+constexpr uint8_t kCom1Irq           = 4;
+constexpr uint8_t kSerialVector      = kPicVectorBase + kCom1Irq;
+constexpr uint8_t kPicEndOfInterrupt = 0x20;
+
+// IDT gate size and code selector match the execution mode selected by the boot shim.
+#if defined(__x86_64__)
+constexpr unsigned kGateBytes    = 16;
+constexpr uint8_t  kCodeSelector = 0x18;
+#else
+constexpr unsigned kGateBytes    = 8;
+constexpr uint8_t  kCodeSelector = 0x08;
+#endif
+constexpr unsigned kVectorCount = 256;
+
+/**
+ * @brief Byte-packed memory operand consumed by LIDT in the current CPU mode.
+ */
+struct [[gnu::packed]] IdtPointer {
+    /**
+     * @brief Table length in bytes minus one.
+     */
+    uint16_t limit_;
+    /**
+     * @brief Linear address of the interrupt descriptor table.
+     */
+    uintptr_t base_;
+};
+
+// Interrupt gates in the exact hardware format, initially zeroed by the boot shim.
+alignas(16) constinit uint8_t g_idt[kVectorCount][kGateBytes]{};
+
+/**
+ * @brief Writes a byte to an x86 I/O port.
+ * @param port Port number on the hardware bus.
+ * @param value Byte to write.
+ */
+void WritePort(uint16_t port, uint8_t value) noexcept {
+    asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+/**
+ * @brief Writes a PIC initialization word and allows a legacy bus cycle for settling.
+ * @param port PIC command or data port.
+ * @param value Initialization control byte.
+ */
+void WritePic(uint16_t port, uint8_t value) noexcept {
+    WritePort(port, value);
+    WritePort(0x80, 0);
+}
+
+/**
+ * @brief Encodes a present ring-0 interrupt gate.
+ * @param vector IDT entry number.
+ * @param entry Address of the assembly interrupt or fault entry.
+ */
+void SetGate(unsigned vector, uintptr_t entry) noexcept {
+    // Reserved fields and the high byte of the code selector stay zero.
+    auto& gate = g_idt[vector];
+    gate[0]    = static_cast<uint8_t>(entry);
+    gate[1]    = static_cast<uint8_t>(entry >> 8);
+    gate[2]    = kCodeSelector;
+    gate[5]    = 0x8e;
+    gate[6]    = static_cast<uint8_t>(entry >> 16);
+    gate[7]    = static_cast<uint8_t>(entry >> 24);
+#if defined(__x86_64__)
+    gate[8]  = static_cast<uint8_t>(entry >> 32);
+    gate[9]  = static_cast<uint8_t>(entry >> 40);
+    gate[10] = static_cast<uint8_t>(entry >> 48);
+    gate[11] = static_cast<uint8_t>(entry >> 56);
+#endif
+}
+
+}  // namespace
+
+/**
+ * @brief Reads the specified COM1 register.
+ * @param index Logical 16550 register number.
+ * @return Raw register byte.
+ */
+uint8_t ReadUartRegister(uint8_t index) noexcept {
+    // IN reads the requested port into the accumulator.
+    uint8_t value;
+    asm volatile("inb %1, %0" : "=a"(value) : "Nd"(static_cast<uint16_t>(kCom1 + index)));
+    return value;
+}
+
+/**
+ * @brief Writes the specified COM1 register.
+ * @param index Logical 16550 register number.
+ * @param value Raw register byte.
+ */
+void WriteUartRegister(uint8_t index, uint8_t value) noexcept {
+    WritePort(kCom1 + index, value);
+}
+
+/**
+ * @brief Installs interrupt gates and routes only COM1 through the legacy PIC.
+ */
+void InitializePlatform() noexcept {
+    // Default gates make synchronous faults safe before exposing IRQ4.
+    for (unsigned vector = 0; vector < kVectorCount; ++vector) {
+        SetGate(vector, reinterpret_cast<uintptr_t>(MiniOSX86FaultVector));
+    }
+    SetGate(kSerialVector, reinterpret_cast<uintptr_t>(MiniOSX86SerialVector));
+
+    // The descriptor itself can be discarded once LIDT has copied it.
+    const IdtPointer descriptor{sizeof(g_idt) - 1, reinterpret_cast<uintptr_t>(g_idt)};
+    asm volatile("lidt %0" : : "m"(descriptor) : "memory");
+    InitializeUart16550(1);
+
+    // Start cascaded PIC initialization, relocate both PICs and select 8086 mode.
+    WritePic(kMasterPic, 0x11);
+    WritePic(kSlavePic, 0x11);
+    WritePic(kMasterPic + 1, kPicVectorBase);
+    WritePic(kSlavePic + 1, kPicVectorBase + 8);
+    WritePic(kMasterPic + 1, 1 << 2);
+    WritePic(kSlavePic + 1, 2);
+    WritePic(kMasterPic + 1, 1);
+    WritePic(kSlavePic + 1, 1);
+    WritePic(kMasterPic + 1, static_cast<uint8_t>(~(1u << kCom1Irq)));
+    WritePic(kSlavePic + 1, 0xff);
+}
+
+/**
+ * @brief Sends one raw byte through COM1.
+ * @param byte Value to send.
+ */
+void WriteConsoleByte(uint8_t byte) noexcept {
+    WriteUart16550(byte);
+}
+
+/**
+ * @brief Attempts to read a raw byte from COM1.
+ * @return The byte, or -1 when no data is available.
+ */
+int TryReadConsoleByte() noexcept {
+    return TryReadUart16550();
+}
+
+/**
+ * @brief Enables COM1 receive interrupts before the CPU goes idle.
+ */
+void ArmConsoleInterrupt() noexcept {
+    SetUart16550ReceiveInterrupt(true);
+}
+
+/**
+ * @brief Disables maskable interrupts and halts the CPU.
+ */
+[[noreturn]] void HaltCpu() noexcept {
+    asm volatile("cli" ::: "memory");
+    for (;;) {
+        asm volatile("hlt" ::: "memory");
+    }
+}
+
+}  // namespace XOS::MiniOS::Detail
+
+/**
+ * @brief Disables the UART source before acknowledging IRQ4 at the master PIC.
+ */
+extern "C" void MiniOSConsoleInterrupt() noexcept {
+    using namespace XOS::MiniOS::Detail;
+
+    SetUart16550ReceiveInterrupt(false);
+    WritePort(kMasterPic, kPicEndOfInterrupt);
+}

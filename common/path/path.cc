@@ -245,6 +245,32 @@ std::size_t SharedLength(
     return count;
 }
 
+/**
+ * @brief Retreat from a byte offset only when it splits a complete UTF-8 scalar.
+ * @param spelling Original path, which may contain individual malformed bytes.
+ * @param end Offset between bytes, at or before the end of the spelling.
+ * @return Byte offset at a scalar or raw-byte boundary.
+ */
+std::size_t PrefixBoundary(std::string_view spelling, std::size_t end) noexcept {
+    const auto continuation = [](char byte) {
+        return (static_cast<unsigned char>(byte) & 0xc0U) == 0x80U;
+    };
+    if (end == spelling.size() || !continuation(spelling[end])) {
+        return end;
+    }
+
+    // A UTF-8 scalar can have at most three continuation bytes.
+    auto begin = end;
+    while (begin > 0 && end - begin < 3 && continuation(spelling[begin])) {
+        --begin;
+    }
+    auto remaining = spelling.substr(begin);
+    if (ConsumeUtf8(remaining) && spelling.size() - remaining.size() > end) {
+        return begin;
+    }
+    return end;
+}
+
 }  // namespace
 
 /**
@@ -642,24 +668,19 @@ std::string CommonPrefix(std::span<const PathView> paths) {
         return {};
     }
     const Text first(paths.front());
-    auto       prefix = first.Get();
+    const auto original = first.Get();
+    auto       prefix   = original;
     for (const auto path : paths.subspan(1)) {
-        const Text next(path);
-        const auto match =
-            std::mismatch(prefix.begin(), prefix.end(), next.Get().begin(), next.Get().end());
-        prefix = prefix.substr(0, static_cast<std::size_t>(match.first - prefix.begin()));
+        const Text text(path);
+        const auto next   = text.Get();
+        const auto match  = std::mismatch(prefix.begin(), prefix.end(), next.begin(), next.end());
+        const auto length = static_cast<std::size_t>(match.first - prefix.begin());
+        // Check both spellings so mixed Unicode and raw bytes are independent of input order.
+        prefix = prefix.substr(
+            0, std::min(PrefixBoundary(original, length), PrefixBoundary(next, length)));
         if (prefix.empty()) {
             break;
         }
-    }
-    if (prefix.size() < first.Get().size() &&
-        (static_cast<unsigned char>(first.Get()[prefix.size()]) & 0xc0U) == 0x80U &&
-        IsValidUtf8(first.Get())) {
-        auto size = prefix.size();
-        while (size && (static_cast<unsigned char>(first.Get()[size]) & 0xc0U) == 0x80U) {
-            --size;
-        }
-        prefix = prefix.substr(0, size);
     }
     return std::string(prefix);
 }

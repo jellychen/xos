@@ -530,7 +530,7 @@ public:
      */
     [[nodiscard]] bool Transparent() const noexcept {
         return (transparent_ || opacity_ < 1.0f ||
-                (blending_ > MaterialBlendMode::NORMAL && blending_ <= MaterialBlendMode::MULTIPLY)) &&
+                (blending_ > MaterialBlendMode::NORMAL && blending_ <= MaterialBlendMode::CUSTOM)) &&
                !PacksDepth();
     }
 
@@ -546,10 +546,20 @@ public:
         case MaterialBlendMode::ADDITIVE:
         case MaterialBlendMode::SUBTRACTIVE:
         case MaterialBlendMode::MULTIPLY:
+        case MaterialBlendMode::CUSTOM:
             return blending_;
         default:
             return MaterialBlendMode::NORMAL;
         }
+    }
+
+    /**
+     * @brief Borrow custom factors only when this draw actually blends scene color.
+     * @return Material-owned settings, or nullptr for a preset or a color-masked draw.
+     */
+    [[nodiscard]] const MaterialCustomBlend* RasterCustomBlend() const noexcept {
+        return blending_ == MaterialBlendMode::CUSTOM && color_write_ && !PacksDepth()
+                   ? &custom_blend_ : nullptr;
     }
 
 private:

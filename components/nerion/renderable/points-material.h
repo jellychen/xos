@@ -8,6 +8,7 @@
 
 #include "../core/color.h"
 #include "../scene/material/blend-mode.h"
+#include "../scene/material/custom-blend.h"
 #include "../scene/material/depth-function.h"
 
 #include <memory>
@@ -98,6 +99,11 @@ struct PointsMaterial {
      * @details Disable while keeping depth_write_ to retain just the point coverage in depth.
      */
     bool color_write_{true};
+
+    /**
+     * @brief Blend state used when blending_ is MaterialBlendMode::CUSTOM.
+     */
+    MaterialCustomBlend custom_blend_{};
 };
 
 }  // namespace XOS::Nerion

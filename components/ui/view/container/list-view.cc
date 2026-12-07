@@ -131,6 +131,43 @@ bool ListView::SetItems(std::size_t count, CreateRow create, BindRow bind) {
 }
 
 /**
+ * @brief Reconcile a fixed-height model after rows are appended or evicted.
+ * @param count New total row count.
+ * @param dropped Number of previously published rows removed from the front.
+ * @return True once the count has been accepted.
+ */
+bool ListView::SetUniformItemCount(std::size_t count, std::size_t dropped) {
+    if (!model_ || model_ != realized_model_ || !model_->heights_.IsEmpty() ||
+        dropped > model_->count_ || count > kMaxRows || reconciling_) {
+        return false;
+    }
+    if (count != model_->count_ || dropped != 0) {
+        if (count < model_->count_ || dropped != 0) {
+            ++accessibility_generation_;
+        }
+        if (dropped != 0) {
+            const auto displacement = static_cast<double>(dropped) * row_height_;
+            requested_offset_       = std::max(0.0, offset_ - displacement);
+            scroll_motion_.Translate(requested_offset_ - offset_);
+            ShiftRealizedRows(dropped);
+        }
+        const auto firstShifted = rows_.empty() ? count : rows_.begin()->first;
+        const auto endShifted = rows_.empty() ? count : std::min(count, rows_.rbegin()->first + 1);
+        model_->count_        = count;
+        const auto model      = model_;
+        ReconcileRows();
+        if (model == model_ && dropped != 0 && firstShifted < endShifted) {
+            // These views survived the shift, so their binder receives their new index.
+            RefreshItems(firstShifted, endShifted - firstShifted);
+        } else if (describe_accessible_row_) {
+            InvalidateAccessibilityTree();
+        }
+        Invalidate();
+    }
+    return true;
+}
+
+/**
  * @brief Index variable-height rows in one pass without constructing their views.
  * @param heights Known logical height for each row.
  * @param create Factory for detached reusable rows.
@@ -541,6 +578,14 @@ double ListView::GetScrollLimit() const noexcept {
 }
 
 /**
+ * @brief Report pending wheel motion before the next frame advances it.
+ * @return True while the scroll step is animating.
+ */
+bool ListView::IsScrollAnimating() const noexcept {
+    return scroll_motion_.IsActive();
+}
+
+/**
  * @brief Catch up to model mutations that ran out of synchronous reconciliation passes.
  * @param timestamp Current display frame time.
  * @return True while damped scrolling needs another display tick.
@@ -637,13 +682,7 @@ void ListView::ReconcileVisibleRows() {
     const auto rowHeight = row_height_;
     for (auto it = rows_.begin(); it != rows_.end();) {
         if (it->first < begin || it->first >= end) {
-            const bool reusable = !ContainsInputTarget(*it->second);
-            auto       row      = ElementGroup::RemoveChild(*it->second);
-            row_indices_.erase(it->second.get());
-            if (row && reusable) {
-                pool_.push_back(std::move(row));
-            }
-            it = rows_.erase(it);
+            it = RecycleRow(it);
         } else {
             if (restyle) {
                 ApplyRowStyle(*it->second, *model, it->first, bar);
@@ -689,6 +728,41 @@ void ListView::ReconcileVisibleRows() {
 }
 
 /**
+ * @brief Move surviving entries to their new indices without rebinding them to different items.
+ * @param dropped Number of entries evicted from the front of the model.
+ */
+void ListView::ShiftRealizedRows(std::size_t dropped) {
+    auto row = rows_.begin();
+    while (row != rows_.end() && row->first < dropped) {
+        row = RecycleRow(row);
+    }
+    // Every new key precedes the corresponding old key, so an ascending pass can reuse nodes.
+    while (row != rows_.end()) {
+        auto entry = rows_.extract(row++);
+        entry.key() -= dropped;
+        row_indices_.at(entry.mapped().get()) = entry.key();
+        rows_.insert(row, std::move(entry));
+    }
+    first_visible_row_ = end_visible_row_ = 0;
+}
+
+/**
+ * @brief Retire a realized row while respecting pointer capture and focus.
+ * @param entry Row removed from the virtual viewport or model.
+ * @return Next realized row after removal.
+ */
+ListView::RealizedRows::iterator ListView::RecycleRow(RealizedRows::iterator entry) {
+    const bool reusable = !ContainsInputTarget(*entry->second);
+    auto       row      = ElementGroup::RemoveChild(*entry->second);
+    row_indices_.erase(entry->second.get());
+    const auto next = rows_.erase(entry);
+    if (row && reusable) {
+        pool_.push_back(std::move(row));
+    }
+    return next;
+}
+
+/**
  * @brief Detach all model-generated children and discard their recycled instances.
  */
 void ListView::DiscardRows() {
@@ -699,5 +773,4 @@ void ListView::DiscardRows() {
     row_indices_.clear();
     pool_.clear();
 }
-
 }

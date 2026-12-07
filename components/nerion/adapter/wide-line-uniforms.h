@@ -56,13 +56,15 @@ static_assert(sizeof(WideLineUniforms) == 128);
 }
 
 /**
- * @brief Detect constant depth and tint across the moving vertices of each screen-space stroke.
+ * @brief Detect when depth, tint and dash phase can be interpolated across a single quad.
  * @param draw Recorded line style and clip transform.
  * @return True when a two-triangle quad preserves the strip's fragment inputs.
  */
 [[nodiscard]] inline bool WideLineCanUseQuad(const Draw& draw) noexcept {
     const auto& style = draw.wide_line_;
-    if (!style.antialias_ || style.world_units_ || style.vertex_colors_ || style.dashed_) {
+    // Each straight independent dash has one affine phase across the projected endpoints.
+    if (!style.antialias_ || style.world_units_ || style.vertex_colors_ ||
+        (style.dashed_ && draw.geometry_->WideLineHasJoins())) {
         return false;
     }
     const unsigned axes = draw.geometry_->WideLineVaryingAxes();
@@ -76,18 +78,30 @@ static_assert(sizeof(WideLineUniforms) == 128);
 }
 
 /**
+ * @brief Check whether the shader can specialize an entire draw for independent solid quads.
+ * @param draw Recorded line geometry and raster appearance.
+ * @return True when the quad shader preserves all coverage and depth inputs of this stroke.
+ */
+[[nodiscard]] inline bool WideLineUsesIndependentQuad(const Draw& draw) noexcept {
+    return !draw.wide_line_.dashed_ && !draw.geometry_->WideLineHasJoins() &&
+           WideLineCanUseQuad(draw);
+}
+
+/**
  * @brief Pack one line's raster parameters for a native scene pass.
  * @param draw Recorded appearance, geometry and model transform.
  * @param pass Scene View supplying its logical-to-physical pixel scale.
  * @param size Full target size in physical pixels.
  * @param lighting Camera data for the pass.
+ * @param singleSample Whether rasterization uses one sample at the center of each pixel.
  * @return Native data shared by the vertex and fragment shaders.
  */
 [[nodiscard]] inline WideLineUniforms MakeWideLineUniforms(
     const Draw&          draw,
     const DrawPass&      pass,
     PixelSize            size,
-    const SceneLighting& lighting) noexcept {
+    const SceneLighting& lighting,
+    bool                 singleSample) noexcept {
     const auto&    style = draw.wide_line_;
     const auto&    tint  = style.color_;
     // Analytic coverage needs blending even on an opaque stroke. Keep authored alpha policy separate.
@@ -98,7 +112,9 @@ static_assert(sizeof(WideLineUniforms) == 128);
                            (unsigned(lighting.eye_direction_.w != 0) << 4) |
                            (unsigned(style.antialias_) << 5) |
                            (unsigned(!draw.material_.fog_) << 6) |
-                           (unsigned(WideLineCanUseQuad(draw)) << 7);
+                           (unsigned(WideLineCanUseQuad(draw)) << 7) |
+                           (unsigned(!draw.geometry_->WideLineHasJoins()) << 8) |
+                           (unsigned(singleSample) << 9);
     const float width = style.world_units_ ? style.width_ : style.width_ * pass.pixel_ratio_;
     return {
         ShiftClip(draw.transform_, pass.clip_shift_),

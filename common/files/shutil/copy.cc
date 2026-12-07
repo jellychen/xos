@@ -10,8 +10,10 @@
 #include "../../thread/scoped-blocking-call.h"
 
 #include <array>
+#include <exception>
 #include <istream>
 #include <limits>
+#include <new>
 #include <ostream>
 
 namespace XOS::Common::Shutil {
@@ -130,7 +132,11 @@ CopyFileObj(std::istream& source, std::ostream& destination, std::size_t bufferS
     for (;;) {
         try {
             source.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        } catch (const std::ios_base::failure&) {
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
+            // A streambuf can rethrow its own exception when badbit is enabled.
+            // A short read at clean EOF still leaves gcount() bytes to copy.
             if (!source.eof() || source.bad()) {
                 return Error(std::errc::io_error);
             }
@@ -139,7 +145,9 @@ CopyFileObj(std::istream& source, std::ostream& destination, std::size_t bufferS
             if (source.gcount() > 0 && !destination.write(buffer.data(), source.gcount())) {
                 return Error(std::errc::io_error);
             }
-        } catch (const std::ios_base::failure&) {
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
             return Error(std::errc::io_error);
         }
         if (source.bad() || (source.fail() && !source.eof())) {

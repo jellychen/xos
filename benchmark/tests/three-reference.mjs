@@ -15,7 +15,10 @@ import { CompareMsaaRaster, OutsideSsaaEdges } from "./msaa-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.NXR_PLAYWRIGHT_MODULE ?? "playwright");
 const [, , threeDirectory, ...args] = process.argv;
+const wideLineCullBenchmark = args[0] === "--wide-lines-cull-bench";
+const wideLinesBenchmark = wideLineCullBenchmark || args[0] === "--wide-lines-bench=1000000";
 const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : args[0] === "--model" ? "model" :
+    wideLinesBenchmark ? "wide-lines-bench" :
     args[0] === "--clearcoat" ? "clearcoat" :
     args[0] === "--anisotropy" ? "anisotropy" :
     args[0] === "--iridescence" ? "iridescence" :
@@ -78,6 +81,7 @@ const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : a
     args[0] === "--sprites" ? "sprites" :
     args[0] === "--render-order" ? "render-order" :
     args[0] === "--material-blending" ? "material-blending" :
+    args[0] === "--custom-blending" ? "custom-blending" :
     args[0] === "--depth-controls" ? "depth-controls" :
     args[0] === "--depth-functions" ? "depth-functions" :
     args[0] === "--color-write" ? "color-write" :
@@ -147,8 +151,9 @@ const postInputPath = fixture === "fxaa" ? process.env.NXR_FXAA_INPUT
     : fixture === "smaa" ? process.env.NXR_SMAA_INPUT : undefined;
 const sharedPostInput = postInputPath ? await ReadPpm(postInputPath) : null;
 
-if (!threeDirectory || (captureFiles.length === 0 && !referenceOutput) || ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --msaa | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+if (!threeDirectory || (!wideLinesBenchmark && captureFiles.length === 0 && !referenceOutput) ||
+    ((modelCapture || objCapture) && !args[1])) {
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --msaa | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -257,6 +262,18 @@ const assets = new Map([
         file: join(threeDirectory, "build", "three.core.js"),
     }],
 ]);
+if (wideLinesBenchmark) {
+    assets.set("/wide-lines-bench.mjs", {
+        mime: "text/javascript",
+        file: fileURLToPath(new URL("./three-wide-lines-bench.mjs", import.meta.url)),
+    });
+    for (const addon of ["LineMaterial.js", "LineSegments2.js", "LineSegmentsGeometry.js"]) {
+        assets.set("/addons/lines/" + addon, {
+            mime: "text/javascript",
+            file: join(threeDirectory, "examples/jsm/lines", addon),
+        });
+    }
+}
 for (const addon of ["shaders/FXAAShader.js", "shaders/OutputShader.js", "postprocessing/Pass.js",
     "postprocessing/OutputPass.js", "shaders/AfterimageShader.js", "shaders/CopyShader.js",
     "postprocessing/AfterimagePass.js", "postprocessing/GlitchPass.js", "shaders/DigitalGlitch.js",
@@ -839,6 +856,18 @@ async function WritePpm(filename, reference) {
  * @brief Render every pinned pose and verify that the animation and optional morph change the image.
  */
 async function ReferenceFrames(page) {
+    if (wideLinesBenchmark) {
+        const timing = await page.evaluate(async spread => {
+            const { BenchmarkWideLines } = await import("/wide-lines-bench.mjs");
+            return BenchmarkWideLines(spread);
+        }, wideLineCullBenchmark);
+        if (timing.revision !== "187") throw new Error("The performance test requires Three.js r187");
+        const scene = wideLineCullBenchmark ? "spatial screen solid" : "screen solid";
+        console.log(`Three.js r${timing.revision}, ${timing.count} ${scene} segments at `
+            + `${timing.width}x${timing.height}, render + readback p50 ${timing.p50.toFixed(3)} ms, `
+            + `p90 ${timing.p90.toFixed(3)} ms, ${timing.samples} samples`);
+        return [];
+    }
     if (objCapture) {
         const { base64, ...frame } = await page.evaluate(async kind => {
             const { CaptureObj } = await import("/model-scene.mjs");
@@ -1353,7 +1382,7 @@ try {
             }
         }
         if (fixture === "shader-pass" || fixture === "shadow-material" ||
-            fixture === "render-order" || fixture === "material-blending" ||
+            fixture === "render-order" || fixture === "material-blending" || fixture === "custom-blending" ||
             fixture === "depth-controls" || fixture === "depth-functions" || fixture === "color-write" ||
             fixture === "polygon-offset" || fixture === "transparent-faces" || fixture === "transmission-backfaces" || fixture === "material-sides" ||
             ((matcap || toon || fixture === "wireframe" || fixture === "sprites") &&
@@ -1606,7 +1635,7 @@ try {
                 process.exitCode = 1;
             }
             if ((fixture === "rough-diffuse" || fixture === "shadow-material" ||
-                    fixture === "render-order" || fixture === "material-blending" ||
+                    fixture === "render-order" || fixture === "material-blending" || fixture === "custom-blending" ||
                     fixture === "depth-controls" || fixture === "depth-functions" || fixture === "color-write" ||
                     fixture === "polygon-offset" || fixture === "transparent-faces" || fixture === "transmission-backfaces" || fixture === "material-sides" ||
                     fixture === "sprites" || matcap) &&

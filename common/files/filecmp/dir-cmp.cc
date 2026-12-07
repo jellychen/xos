@@ -45,6 +45,70 @@ List(const NativePath& path, const std::set<NativePath>& exclude, std::vector<Na
 }
 
 /**
+ * @brief Split sorted directory entries by exact filename in one merge.
+ * @param lists Sorted input lists and initially empty classification lists.
+ */
+void MatchExactNames(DirLists& lists) {
+    auto left  = lists.left_list_.begin();
+    auto right = lists.right_list_.begin();
+    while (left != lists.left_list_.end() && right != lists.right_list_.end()) {
+        const auto order = left->compare(*right);
+        if (order < 0) {
+            lists.left_only_.push_back(*left++);
+        } else if (order > 0) {
+            lists.right_only_.push_back(*right++);
+        } else {
+            lists.common_.push_back(*left++);
+            ++right;
+        }
+    }
+    lists.left_only_.insert(lists.left_only_.end(), left, lists.left_list_.end());
+    lists.right_only_.insert(lists.right_only_.end(), right, lists.right_list_.end());
+}
+
+#ifdef _WIN32
+/**
+ * @brief Match remaining case variants without pairing a file more than once.
+ * @param lists Results of exact matching.
+ * @param rightNames Mapping from left names to their case-adjusted right names.
+ */
+void MatchFoldedNames(DirLists& lists, std::map<NativePath, NativePath>& rightNames) {
+    if (lists.left_only_.empty() || lists.right_only_.empty()) {
+        return;
+    }
+    std::multimap<std::string, std::size_t, std::less<>> rightIndex;
+    for (std::size_t index = 0; index < lists.right_only_.size(); ++index) {
+        rightIndex.emplace(Path::NormCase(lists.right_only_[index]), index);
+    }
+    std::vector<bool> paired(lists.right_only_.size());
+    std::erase_if(lists.left_only_, [&](const NativePath& name) {
+        const auto match = rightIndex.find(Path::NormCase(name));
+        if (match == rightIndex.end()) {
+            return false;
+        }
+        const auto index = match->second;
+        rightNames.emplace(name, lists.right_only_[index]);
+        lists.common_.push_back(name);
+        paired[index] = true;
+        rightIndex.erase(match);
+        return true;
+    });
+    auto keep = lists.right_only_.begin();
+    for (std::size_t index = 0; index < paired.size(); ++index) {
+        if (!paired[index]) {
+            auto entry = lists.right_only_.begin() + static_cast<std::ptrdiff_t>(index);
+            if (keep != entry) {
+                *keep = std::move(*entry);
+            }
+            ++keep;
+        }
+    }
+    lists.right_only_.erase(keep, lists.right_only_.end());
+    std::sort(lists.common_.begin(), lists.common_.end());
+}
+#endif
+
+/**
  * @brief Write a nonempty group, quoting its filename spellings.
  * @param output Borrowed report stream.
  * @param label Group heading.
@@ -104,7 +168,14 @@ std::error_code WriteClosure(
         if (!child) {
             return child.GetError();
         }
-        output << '\n';
+        try {
+            output.put('\n');
+        } catch (const std::ios_base::failure&) {
+            return std::make_error_code(std::errc::io_error);
+        }
+        if (!output) {
+            return std::make_error_code(std::errc::io_error);
+        }
         if (const auto error =
                 WriteClosure(child.GetValue(), output, remaining - 1, active, requireComplete)) {
             return error;
@@ -169,26 +240,13 @@ std::error_code DirCmp::Classify() {
         return error;
     }
 
-    std::map<std::string, std::size_t, std::less<>> rightIndex;
-    for (std::size_t index = 0; index < lists_.right_list_.size(); ++index) {
-        rightIndex[Path::NormCase(lists_.right_list_[index])] = index;
-    }
-    std::vector<bool> paired(lists_.right_list_.size());
-    for (const auto& name : lists_.left_list_) {
-        const auto match = rightIndex.find(Path::NormCase(name));
-        if (match == rightIndex.end()) {
-            lists_.left_only_.push_back(name);
-            continue;
-        }
-        const auto& rightName = lists_.right_list_[match->second];
-        paired[match->second] = true;
-        if (name.native() != rightName.native()) {
-            right_names_.emplace(name, rightName);
-        }
-        lists_.common_.push_back(name);
-
+    MatchExactNames(lists_);
+#ifdef _WIN32
+    MatchFoldedNames(lists_, right_names_);
+#endif
+    for (const auto& name : lists_.common_) {
         const auto first  = Path::Stat(left_ / name);
-        const auto second = Path::Stat(right_ / rightName);
+        const auto second = Path::Stat(right_ / RightName(name));
         if (!first || !second || first.GetValue().type_ != second.GetValue().type_) {
             lists_.common_funny_.push_back(name);
         } else if (first.GetValue().type_ == NativeType::directory) {
@@ -197,11 +255,6 @@ std::error_code DirCmp::Classify() {
             lists_.common_files_.push_back(name);
         } else {
             lists_.common_funny_.push_back(name);
-        }
-    }
-    for (std::size_t index = 0; index < paired.size(); ++index) {
-        if (!paired[index]) {
-            lists_.right_only_.push_back(lists_.right_list_[index]);
         }
     }
     return {};

@@ -73,8 +73,10 @@ float EstimateBlockHeight(
 /**
  * @brief Install the builder for each independently shaped block.
  * @param append Optional formatter retained for the lifetime of the layout.
+ * @param context Optional formatter-state provider retained for the lifetime of the layout.
  */
-TextBlockLayout::TextBlockLayout(AppendText append) : append_(std::move(append)) {
+TextBlockLayout::TextBlockLayout(AppendText append, GetContext context)
+    : append_(std::move(append)), context_(std::move(context)) {
 }
 
 /**
@@ -322,6 +324,7 @@ void TextBlockLayout::UpdateSpan(
  */
 TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
     auto [first, end] = ranges_[index];
+    const auto context      = context_ ? context_(first) : std::u16string_view{};
     auto text         = std::u16string_view(text_).substr(first, end - first);
     if (preedit_) {
         if (index == preedit_->index_) {
@@ -332,8 +335,9 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
         }
     }
     const auto last = first + text.size();
-    const auto hit =
-        std::ranges::find_if(shapes_, [&](const auto& shape) { return shape.first == text; });
+    const auto hit         = std::ranges::find_if(shapes_, [&](const auto& shape) {
+        return shape.first.first == text && shape.first.second == context;
+    });
     const auto layoutWidth = style_.getApplyRoundingHack() ? std::floor(width_) : width_;
     if (hit != shapes_.end()) {
         if (hit->second.Get()->getMaxWidth() != layoutWidth) {
@@ -348,18 +352,20 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
         }
         std::u16string owned(text);
         if (append_) {
-            append_(*builder, owned, style_.getTextStyle());
+            append_(*builder, owned, style_.getTextStyle(), context);
         } else {
             builder->addText(owned);
         }
         auto paragraph = builder->Build();
         paragraph->layout(width_);
-        shapes_.emplace_front(std::move(owned), std::move(paragraph));
+        shapes_.emplace_front(
+            ShapeKey(std::move(owned), std::u16string(context)), std::move(paragraph));
         if (text.size() >= kLargeEditorTextLength) {
             // A text edit can produce many versions of the same oversized paragraph.
             std::size_t large = 0;
             for (auto shape = shapes_.begin(); shape != shapes_.end();) {
-                if (shape->first.size() >= kLargeEditorTextLength && ++large > kLargeShapeLimit) {
+                if (shape->first.first.size() >= kLargeEditorTextLength &&
+                    ++large > kLargeShapeLimit) {
                     shape = shapes_.erase(shape);
                 } else {
                     ++shape;
@@ -464,6 +470,18 @@ float TextBlockLayout::PrepareViewport(float y, float height) {
         static_cast<void>(Shape(next));
     }
     return std::clamp(y, 0.f, std::max(0.f, GetHeight() - height));
+}
+
+/**
+ * @brief Replace final block estimates until the end viewport is fully measured.
+ * @param height Height of the visible text viewport.
+ */
+void TextBlockLayout::MeasureTail(float height) {
+    double measured = 0;
+    for (auto index = ranges_.size(); index > 0 && measured < height;) {
+        static_cast<void>(Shape(--index));
+        measured += heights_.GetHeight(index);
+    }
 }
 
 /**

@@ -69,6 +69,12 @@ public:
 protected:
 
     /**
+     * @brief Create a container with optional frame preparation.
+     * @param automaticFrame True to call the component's OnFrame hook before painting.
+     */
+    explicit ElementGroup(bool automaticFrame);
+
+    /**
      * @brief Control whether a direct child participates in layout, painting and input.
      * @param child Direct child to show or hide.
      * @param presented True to honor the child's own visibility setting.

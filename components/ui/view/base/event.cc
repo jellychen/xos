@@ -60,6 +60,14 @@ const ViewEvent::Value& ViewEvent::GetValue() const noexcept {
 }
 
 /**
+ * @brief Return the pointer position before localization to each listener.
+ * @return Original logical window point, when routed from native input.
+ */
+std::optional<SkPoint> ViewEvent::GetWindowPointerPosition() const noexcept {
+    return window_pointer_;
+}
+
+/**
  * @brief Keep subsequent view receivers from observing this event.
  */
 void ViewEvent::StopPropagation() noexcept {

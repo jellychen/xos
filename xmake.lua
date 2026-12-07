@@ -4,6 +4,9 @@ set_languages("cxx20")
 set_xmakever("3.0.0")
 add_rules("mode.debug", "mode.release")
 
+includes("components/minios/xmake.lua")
+includes("benchmark/minios/xmake.lua")
+
 option("torrent")
     set_default(false)
     set_showmenu(true)

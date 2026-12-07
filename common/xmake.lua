@@ -12,9 +12,43 @@ if common_onetbb and tbb_root == "" then
     add_requires("tbb 2022.1.0")
 end
 
+rule("xos.common.sdk")
+    after_install(function (target)
+        import("core.base.option")
+        if not target:installdir() or option.get("headers") == false or
+            option.get("libraries") == false then
+            return
+        end
+
+        local cmakedir = path.join(target:libdir(), "cmake", "XOSCommon")
+        local function interface(key)
+            return table.concat(table.wrap(target:get(key, {interface = true})), ";")
+        end
+        local fields = {
+            INCLUDE_DIR = path.unix(path.relative(target:includedir(), cmakedir)),
+            ARCHIVE = path.filename(target:targetfile()),
+            SYSTEM_LIBRARIES = interface("syslinks"),
+            FRAMEWORKS = interface("frameworks"),
+            DEFINES = interface("defines"),
+            ONETBB = table.contains(table.wrap(target:get("defines")),
+                "COMMON_HAS_ONETBB") and "TRUE" or "FALSE"
+        }
+        local template = path.join(target:scriptdir(), "cmake", "XOSCommonConfig.cmake.in")
+        local content = io.readfile(template):gsub("@([A-Z_]+)@", fields)
+        os.mkdir(cmakedir)
+        io.writefile(path.join(cmakedir, "XOSCommonConfig.cmake"), content)
+    end)
+    after_uninstall(function (target)
+        if target:installdir() then
+            os.tryrm(path.join(target:libdir(), "cmake", "XOSCommon", "XOSCommonConfig.cmake"))
+        end
+    end)
+rule_end()
+
 target("common")
     set_kind("static")
     set_languages("cxx20")
+    add_rules("xos.common.sdk")
     add_includedirs("..", {public = true})
     add_headerfiles("(diagnostics/check.h)", "(diagnostics/log.h)", "(diagnostics/log-level.h)",
         "(diagnostics/source-location.h)", "(diagnostics/stack-trace.h)", "(diagnostics/trace-event.h)",

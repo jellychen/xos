@@ -80,6 +80,15 @@ public:
     bool SetItems(std::size_t count, CreateRow create, BindRow bind);
 
     /**
+     * @brief Resize a uniform-height model while retaining and reusing its rows.
+     * @param count New logical count, including zero, up to INT32_MAX.
+     * @param dropped Number of old rows removed from the front. Retained rows shift by this count.
+     * @details Surviving items keep their view and receive their new absolute index in the binder.
+     * @return True if the model is uniform and no row callback is running.
+     */
+    bool SetUniformItemCount(std::size_t count, std::size_t dropped = 0);
+
+    /**
      * @brief Replace the model with known logical heights indexed by cumulative position.
      * @param heights One finite height in the range 1 to 32767 per row.
      * @param create Factory for detached reusable rows.
@@ -167,6 +176,12 @@ public:
      * @return Displacement from the start of the list.
      */
     [[nodiscard]] double GetScrollOffset() const noexcept;
+
+    /**
+     * @brief Check for a wheel animation that has not reached its target.
+     * @return True while a native frame is still needed for scrolling.
+     */
+    [[nodiscard]] bool IsScrollAnimating() const noexcept;
 
     /**
      * @brief Query the number of instantiated visible and overscan rows.
@@ -348,6 +363,24 @@ private:
     void ReconcileVisibleRows();
 
     /**
+     * @brief Retain surviving row identities after removal of a logical prefix.
+     * @param dropped Number of entries removed from the start of the model.
+     */
+    void ShiftRealizedRows(std::size_t dropped);
+
+    /**
+     * @brief Realized views ordered by their logical model indices.
+     */
+    using RealizedRows = std::map<std::size_t, std::shared_ptr<Element>>;
+
+    /**
+     * @brief Detach a row and retain it for reuse if no input session references it.
+     * @param entry Realized row to remove.
+     * @return Iterator to the next realized row.
+     */
+    RealizedRows::iterator RecycleRow(RealizedRows::iterator entry);
+
+    /**
      * @brief Remove and release all rows instantiated by the current model.
      */
     void DiscardRows();
@@ -415,7 +448,7 @@ private:
     /**
      * @brief Realized rows keyed by their absolute data source index.
      */
-    std::map<std::size_t, std::shared_ptr<Element>> rows_;
+    RealizedRows rows_;
 
     /**
      * @brief Absolute indices of managed children, used for paint and input transforms.

@@ -9,6 +9,9 @@
 #include "../../platform/pointer-event.h"
 #include "../../platform/text-input-event.h"
 
+#include "include/core/SkPoint.h"
+
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -79,6 +82,12 @@ public:
     [[nodiscard]] const Value& GetValue() const noexcept;
 
     /**
+     * @brief Read the original point of a native pointer or wheel event.
+     * @return Logical window-client coordinates, or no point for a semantic event.
+     */
+    [[nodiscard]] std::optional<SkPoint> GetWindowPointerPosition() const noexcept;
+
+    /**
      * @brief Keep the event on the current view after its remaining listeners run.
      */
     void StopPropagation() noexcept;
@@ -136,6 +145,11 @@ private:
      * @brief Dispatch payload, localized for each pointer receiver.
      */
     Value value_;
+
+    /**
+     * @brief Stable window point shared by all receivers of a native pointer event.
+     */
+    std::optional<SkPoint> window_pointer_;
 
     /**
      * @brief True once further propagation across views has been canceled.

@@ -5,6 +5,9 @@
 
 #include "line-2.h"
 
+#include <glm/common.hpp>
+#include <glm/vec3.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +17,21 @@
 #include <utility>
 
 namespace XOS::Nerion {
+namespace {
+
+/**
+ * @brief Compute a finite midpoint without overflowing at extreme endpoint coordinates.
+ * @param low Componentwise minimum of the endpoints.
+ * @param high Componentwise maximum of the endpoints.
+ * @return Bound with the same midpoint used for transparent line sorting.
+ */
+GeometryBounds LineBounds(const glm::vec3& low, const glm::vec3& high) noexcept {
+    return {{low.x, low.y, low.z}, {high.x, high.y, high.z},
+            {std::midpoint(low.x, high.x), std::midpoint(low.y, high.y),
+             std::midpoint(low.z, high.z)}};
+}
+
+}  // namespace
 
 /**
  * @brief Retain endpoints and precompute stable distances and a transparent sort center.
@@ -29,44 +47,56 @@ Geometry::Geometry(std::vector<LineSegment>&& segments)
     if (wide_segments_.size() > std::size_t(std::numeric_limits<int>::max())) {
         throw std::length_error("Wide line geometry exceeds the native instance count");
     }
-    // Sort transparent lines about the center of all endpoints, independent of packing order.
-    auto low  = wide_segments_.front().start_;
+    const auto firstPoint = wide_segments_.front().start_;
+    glm::vec3 low{firstPoint.x_, firstPoint.y_, firstPoint.z_};
     auto high = low;
     // The double accumulator keeps short dashes stable after a long path.
     double distance = 0;
-    // Distances follow each segment rather than the gap between independent segments.
-    for (auto& segment : wide_segments_) {
-        wide_line_varying_axes_ |= unsigned(segment.start_.x_ != segment.end_.x_) |
-                                 (unsigned(segment.start_.y_ != segment.end_.y_) << 1) |
-                                 (unsigned(segment.start_.z_ != segment.end_.z_) << 2);
-        for (const auto& endpoint : {segment.start_, segment.end_}) {
-            if (!std::isfinite(endpoint.x_) || !std::isfinite(endpoint.y_) ||
-                !std::isfinite(endpoint.z_)) {
-                throw std::invalid_argument("Wide line positions must be finite");
-            }
-            low = {
-                std::min(low.x_, endpoint.x_),
-                std::min(low.y_, endpoint.y_),
-                std::min(low.z_, endpoint.z_)};
-            high = {
-                std::max(high.x_, endpoint.x_),
-                std::max(high.y_, endpoint.y_),
-                std::max(high.z_, endpoint.z_)};
-        }
-        segment.start_distance_ = static_cast<float>(distance);
-        distance += std::hypot(
-            double(segment.end_.x_) - segment.start_.x_,
-            double(segment.end_.y_) - segment.start_.y_,
-            double(segment.end_.z_) - segment.start_.z_);
-        if (distance > std::numeric_limits<float>::max()) {
-            throw std::invalid_argument("Wide line cumulative distance exceeds the GPU range");
-        }
-        segment.end_distance_ = static_cast<float>(distance);
+    const auto pageSize = std::size_t(kWideLineBoundsPageSize);
+    const bool paged = wide_segments_.size() > pageSize;
+    if (paged) {
+        wide_line_page_bounds_.reserve((wide_segments_.size() - 1) / pageSize + 1);
     }
-    primitive_center_ = {
-        std::midpoint(low.x_, high.x_),
-        std::midpoint(low.y_, high.y_),
-        std::midpoint(low.z_, high.z_)};
+    // Bound consecutive ranges during the existing endpoint scan. Preserve dash phase and blend
+    // order across page boundaries so different cameras can still share the same vertex buffer.
+    for (auto remaining = std::span{wide_segments_}; !remaining.empty();) {
+        const auto page = remaining.first(std::min(pageSize, remaining.size()));
+        remaining = remaining.subspan(page.size());
+        const auto start = page.front().start_;
+        glm::vec3 pageLow{start.x_, start.y_, start.z_};
+        auto pageHigh = pageLow;
+        for (auto& segment : page) {
+            wide_line_has_joins_ |= segment.has_previous_ != 0 || segment.has_next_ != 0;
+            wide_line_varying_axes_ |= unsigned(segment.start_.x_ != segment.end_.x_) |
+                                     (unsigned(segment.start_.y_ != segment.end_.y_) << 1) |
+                                     (unsigned(segment.start_.z_ != segment.end_.z_) << 2);
+            for (const auto& endpoint : {segment.start_, segment.end_}) {
+                if (!std::isfinite(endpoint.x_) || !std::isfinite(endpoint.y_) ||
+                    !std::isfinite(endpoint.z_)) {
+                    throw std::invalid_argument("Wide line positions must be finite");
+                }
+                const glm::vec3 position{endpoint.x_, endpoint.y_, endpoint.z_};
+                pageLow  = glm::min(pageLow, position);
+                pageHigh = glm::max(pageHigh, position);
+            }
+            // Accumulate the lengths of the strokes, leaving gaps between independent lines out.
+            segment.start_distance_ = static_cast<float>(distance);
+            distance += std::hypot(
+                double(segment.end_.x_) - segment.start_.x_,
+                double(segment.end_.y_) - segment.start_.y_,
+                double(segment.end_.z_) - segment.start_.z_);
+            if (distance > std::numeric_limits<float>::max()) {
+                throw std::invalid_argument("Wide line cumulative distance exceeds the GPU range");
+            }
+            segment.end_distance_ = static_cast<float>(distance);
+        }
+        low  = glm::min(low, pageLow);
+        high = glm::max(high, pageHigh);
+        if (paged) {
+            wide_line_page_bounds_.push_back(LineBounds(pageLow, pageHigh));
+        }
+    }
+    bounds_ = LineBounds(low, high);
 }
 
 /**

@@ -34,6 +34,7 @@
 #include "benchmark/samples/desktop/dragon-gallery.h"
 #include "benchmark/samples/desktop/dragon-scene.h"
 #include "../samples/desktop/fatline-spatial.h"
+#include "../samples/desktop/wide-line-workload.h"
 #include "nerion/renderable/instanced-mesh.h"
 #include "draco-fixture.h"
 #include "mesh-instance-bench.h"
@@ -7618,6 +7619,74 @@ XOS::Nerion::Image TestMaterialBlending(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Verify separate RGB and alpha equations, constants and factor fallback.
+ * @param renderer Backend used for RGBA readback.
+ * @return Eight render-target swatches shared with the Three.js fixture.
+ */
+XOS::Nerion::Image TestCustomBlending(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    using Factor = MaterialBlendFactor;
+    using Equation = MaterialBlendEquation;
+    constexpr PixelSize kExtent{256, 128};
+    constexpr Color kBackdrop{0.25f, 0.5f, 0.375f, 1}, kForeground{0.5f, 0.25f, 0.75f, 1};
+    const auto backdrop   = Geometry::Plane(1.75f, 1.75f);
+    const auto foreground = Geometry::Plane(1.25f, 1.25f);
+    const std::array<MaterialCustomBlend, 8> styles{{
+        {Factor::ONE, Factor::ONE, Equation::SUBTRACT, {}, {}, Equation::MAX},
+        {Factor::ONE, Factor::ONE, Equation::REVERSE_SUBTRACT, Factor::ONE, Factor::ZERO,
+         Equation::SUBTRACT},
+        {Factor::ZERO, Factor::ZERO, Equation::MIN},
+        {Factor::ZERO, Factor::ZERO, Equation::MAX, {}, {}, Equation::MIN},
+        {Factor::CONSTANT_COLOR, Factor::ONE_MINUS_CONSTANT_COLOR, Equation::ADD,
+         {}, {}, {}, {0.25f, 0.5f, 0.75f, 0.5f}},
+        {Factor::CONSTANT_COLOR, Factor::ONE_MINUS_CONSTANT_COLOR, Equation::ADD,
+         {}, {}, {}, {0.75f, 0.25f, 0.5f, 0.25f}},
+        {Factor::CONSTANT_ALPHA, Factor::ONE_MINUS_CONSTANT_ALPHA, Equation::ADD,
+         {}, {}, {}, {0.125f, 0.25f, 0.5f, 0.75f}},
+        {Factor::SOURCE_ALPHA_SATURATE, Factor::DESTINATION_ALPHA, Equation::ADD,
+         {}, Factor::ZERO},
+    }};
+    const std::array<float, 8> opacity{0.5f, 0.5f, 0.25f, 0.75f, 0.5f, 0.5f, 0.5f, 0.75f};
+    constexpr std::array<Pixel, 8> kExpected{{
+        {32, 0, 48, 128}, {0, 32, 0, 128}, {32, 16, 48, 64}, {96, 64, 143, 128},
+        {40, 48, 84, 128}, {56, 56, 72, 128}, {56, 40, 84, 128}, {64, 56, 96, 191},
+    }};
+    Scene scene;
+    for (std::size_t index = 0; index < styles.size(); ++index) {
+        const auto x = float(2 * int(index % 4) - 3);
+        const auto y = index < 4 ? 1.0f : -1.0f;
+        auto base = std::make_shared<Mesh>(backdrop, MeshBasicMaterial{kBackdrop, {}, 0.5f, true});
+        auto front = std::make_shared<Mesh>(foreground,
+                                            MeshBasicMaterial{kForeground, {}, opacity[index], true});
+        base->position_.Set(x, y, 0);
+        front->position_.Set(x, y, 0.5f);
+        front->render_order_ = 1;
+        front->material_.blending_ = MaterialBlendMode::CUSTOM;
+        front->material_.custom_blend_ = styles[index];
+        scene.Add(base);
+        scene.Add(front);
+    }
+    OrthographicCamera camera{-4, 4, 2, -2, 0.5f, 12};
+    camera.position_.z_ = 4;
+    renderer.SetTransparentBackground(true);
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    const SceneView view{scene, camera};
+    const auto verify = [&](const Image& image) {
+        for (int index = 0; index < int(kExpected.size()); ++index) {
+            ExpectPixel(image, 32 + 64 * (index % 4), 32 + 64 * (index / 4), kExpected[index], 2);
+        }
+    };
+    const auto image = renderer.RenderToImage(view, kExtent);
+    verify(image);
+    scene.SetMsaaSamples(4);
+    verify(renderer.RenderToImage(view, kExtent));
+    renderer.SetTransparentBackground(false);
+    std::cout << "Custom material blend factors, RGBA constants, inherited alpha and MSAA passed\n";
+    return image;
+}
+
+/**
  * @brief Capture all camera depth functions against closer, equal, and farther fragments.
  * @param renderer Selected backend for RGBA readback.
  * @return Depth-test swatches shared with Three.js r187.
@@ -7919,7 +7988,56 @@ XOS::Nerion::Image TestPolygonOffset(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(batch, 160, 96, kRedPixel);
     ExpectPixel(batch, 128, 96, kBluePixel);
 
-    std::cout << "Polygon offset, slopes, biased depth writes, instancing and MSAA passed\n";
+    // Strokes and sprites are filled polygons, unlike a native line segment.
+    Scene primitives;
+    primitives.Add(std::make_shared<Mesh>(Geometry::Plane(6, 2.5f), MeshBasicMaterial{kBlue}));
+    const std::array ends{PointVertex{{-2, 0.25f, 0}}, PointVertex{{-0.25f, 0.25f, 0}}};
+    LineMaterial stroke;
+    stroke.color_                = kRed;
+    stroke.width_                = 8;
+    stroke.depth_func_           = DepthFunction::LESS;
+    stroke.polygon_offset_       = true;
+    stroke.polygon_offset_units_ = 4;
+    const auto wide = std::make_shared<Line2>(Line2::CreateGeometry(ends), stroke);
+    wide->render_order_ = 1;
+    primitives.Add(wide);
+
+    const auto line = std::make_shared<Line>(
+        std::make_shared<const Geometry>(PrimitiveTopology::LINE_SEGMENTS,
+                                         std::vector<Vertex>{{{0.25f, 0.25f, 0}}, {{2, 0.25f, 0}}}),
+        MeshBasicMaterial{kRed});
+    line->render_order_                     = 1;
+    line->material_.depth_func_             = DepthFunction::LESS;
+    line->material_.polygon_offset_units_   = -4;
+    primitives.Add(line);
+
+    const auto sprite = std::make_shared<Sprite>();
+    sprite->position_.y_                    = -0.5f;
+    sprite->scale_.Set(0.5f, 0.5f, 1);
+    sprite->render_order_                   = 1;
+    sprite->material_.color_                = kRed;
+    sprite->material_.depth_func_           = DepthFunction::LESS;
+    sprite->material_.polygon_offset_       = true;
+    sprite->material_.polygon_offset_units_ = 4;
+    primitives.Add(sprite);
+
+    const SceneView primitiveView{primitives, camera};
+    const auto farther = renderer.RenderToImage(primitiveView, kExtent);
+    ExpectPixel(farther, 96, 88, kBluePixel);
+    ExpectPixel(farther, 128, 112, kBluePixel);
+    wide->material_.polygon_offset_units_    = -4;
+    sprite->material_.polygon_offset_units_  = -4;
+    line->material_.polygon_offset_          = true;
+    const auto nearer = renderer.RenderToImage(primitiveView, kExtent);
+    ExpectPixel(nearer, 96, 88, kRedPixel);
+    ExpectPixel(nearer, 128, 112, kRedPixel);
+    for (int y = 86; y < 90; ++y) {
+        for (int x = 136; x < 192; ++x) {
+            ExpectPixel(nearer, x, y, ReadPixel(farther, x, y));
+        }
+    }
+
+    std::cout << "Polygon offset, biased depth writes, instancing, MSAA and topology passed\n";
     return image;
 }
 
@@ -8082,6 +8200,20 @@ XOS::Nerion::Image TestDepthControls(XOS::Nerion::Isolated& renderer) {
             }
         }
         Expect(additiveWire, "A wireframe pipeline lost its additive blend state");
+
+        // The same fixed-function state, authored explicitly, must match the additive preset.
+        const auto useCustomAdditive = [](auto& material) {
+            material.blending_ = MaterialBlendMode::CUSTOM;
+            material.custom_blend_.source_rgb_ = MaterialBlendFactor::ONE;
+            material.custom_blend_.destination_rgb_ = MaterialBlendFactor::ONE;
+        };
+        useCustomAdditive(wire->material_);
+        useCustomAdditive(sprite->material_);
+        useCustomAdditive(line->material_);
+        useCustomAdditive(stroke->material_);
+        useCustomAdditive(dots->material_);
+        Expect(renderer.RenderToImage(view, kCell).pixels_ == added.pixels_,
+               "A specialized primitive ignored its custom blend factors");
 
         // All five primitives start farther than the blue depth. Read it without modifying it.
         wire->material_.depth_write_override_ = false;
@@ -9115,6 +9247,66 @@ XOS::Nerion::Image TestWideLines(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Compare ordered range culling with submitting the full offscreen geometry.
+ * @param renderer Native backend used for the per-pixel comparison.
+ */
+void TestWideLineCulling(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kSize{128, 96};
+    constexpr auto kPage = Geometry::kWideLineBoundsPageSize;
+    const LineSegment hidden{{-500, 30, 0}, {-400, 60, 0}};
+    // Put visible strokes after skipped pages, and overlap the surviving pages at equal depth.
+    // The edge stroke's centerline is outside the viewport while its antialiased quad is visible.
+    std::vector<LineSegment> segments(4 * kPage + 1, hidden);
+    segments[kPage] = {{12, 35.5f, 0}, {106, 35.5f, 0}, {1, 0, 0, 0.6f}, {1, 0, 0, 0.6f}};
+    segments[3 * kPage] = {{49, 35.5f, 0}, {81, 35.5f, 0}, {0, 1, 0, 0.6f}, {0, 1, 0, 0.6f}};
+    segments[3 * kPage + 1] = {{-0.5f, 30, 0}, {-0.5f, 76, 0}};
+    segments.back() = {{63, 48, 84}, {67, 49, 0}};
+    LineMaterial style;
+    style.width_         = 4.5f;
+    style.antialias_     = true;
+    style.vertex_colors_ = true;
+    style.depth_write_   = false;
+    const auto line = std::make_shared<Line2>(
+        std::make_shared<const Geometry>(std::move(segments)), style);
+    Scene scene;
+    scene.SetMsaaSamples(1);
+    scene.Add(line);
+    const auto compare = [&](const Camera& camera, float dpr) {
+        const SceneView view{scene, camera};
+        line->frustum_culled_ = false;
+        const auto full = renderer.RenderToImage(view, kSize, dpr);
+        line->frustum_culled_ = true;
+        const auto visible = renderer.RenderToImage(view, kSize, dpr);
+        Expect(full.pixels_ == visible.pixels_, "Wide line culling changed ordered pixel coverage");
+        return visible;
+    };
+
+    OrthographicCamera camera{0, 128, 96, 0, 0.1f, 100};
+    camera.position_.z_ = 4;
+    const auto centered = compare(camera, 1);
+    Expect(ReadPixel(centered, 0, 40)[0] > 80, "The padded viewport must keep edge strokes");
+    Expect(ReadPixel(centered, 57, 60)[1] > ReadPixel(centered, 57, 60)[0],
+           "Surviving transparent ranges must keep their authored order");
+    camera.position_.x_ = -512;
+    Expect(compare(camera, 1).pixels_ != centered.pixels_, "The camera must change visible ranges");
+
+    // Removing pages ahead of a dash must preserve the cumulative phase stored with the vertices.
+    camera.position_.x_ = 0;
+    line->material_.dashed_ = true;
+    line->material_.dash_size_ = 12;
+    line->material_.gap_size_ = 3;
+    Expect(compare(camera, 1).pixels_ != centered.pixels_, "The dashed path must change coverage");
+    line->material_.dashed_ = false;
+
+    // A supersampled perspective pass can trim an endpoint behind the camera before expanding it.
+    scene.SetSsaa({.samples_ = 4});
+    PerspectiveCamera perspective{58, 0.1f, 150};
+    perspective.position_.Set(64, 48, 83);
+    static_cast<void>(compare(perspective, 2));
+}
+
+/**
  * @brief Verify pixel coverage, occlusion and compositing with single-sample wide lines.
  * @param renderer Native renderer under regression.
  * @return Linear RGB reference scene for comparison with the supersampled Three.js fixture.
@@ -9253,7 +9445,63 @@ XOS::Nerion::Image TestWideLineAntialias(XOS::Nerion::Isolated& renderer) {
             }
         }
     }
-    std::cout << "Single-sample wide line coverage, joins, subpixel width, occlusion and alpha passed\n";
+    // Independent capsules must keep their coverage when either projected axis reverses.
+    Scene axisScene;
+    axisScene.SetMsaaSamples(1);
+    std::vector<LineSegment> axes{
+        {{14.25f, 15.5f, 0}, {22.25f, 69.75f, 0}},
+        {{51.5f, 67.25f, 0}, {65.25f, 16.5f, 0}},
+        {{78.5f, 56.25f, 0}, {121.75f, 58.5f, 0}},
+        {{82.25f, 22.5f, 0}, {120.5f, 22.5f, 0}}};
+    auto reverseAxes = axes;
+    for (auto& segment : reverseAxes) {
+        std::swap(segment.start_, segment.end_);
+    }
+    LineMaterial axisStyle;
+    axisStyle.antialias_ = true;
+    const auto forward = std::make_shared<Line2>(
+        std::make_shared<const Geometry>(std::move(axes)), axisStyle);
+    const auto reverse = std::make_shared<Line2>(
+        std::make_shared<const Geometry>(std::move(reverseAxes)), axisStyle);
+    axisScene.Add(forward);
+    axisScene.Add(reverse);
+    const SceneView axisView{axisScene, camera};
+    for (const float width : {0.25f, 2.5f}) {
+        forward->material_.width_ = reverse->material_.width_ = width;
+        forward->visible_ = true;
+        reverse->visible_ = false;
+        const auto expected = renderer.RenderToImage(axisView, kSize);
+        forward->visible_ = false;
+        reverse->visible_ = true;
+        const auto actual = renderer.RenderToImage(axisView, kSize);
+        Expect(ReadPixel(expected, 96, 73) != kBack, "The subpixel axis test must draw a visible stroke");
+        for (std::size_t byte = 0; byte < expected.pixels_.size(); ++byte) {
+            Expect(std::abs(int(expected.pixels_[byte]) - int(actual.pixels_[byte])) <= 1,
+                   "Reversing a constant-depth capsule changed its coverage");
+        }
+    }
+
+    // Identity vertex colors select the full strip with the same authored tint. Exercise both
+    // dash directions and the phase integral used when a pattern repeats within one pixel.
+    forward->visible_ = true;
+    reverse->visible_ = false;
+    forward->material_.dashed_ = true;
+    forward->material_.dash_size_ = 4.5f;
+    forward->material_.gap_size_ = 3.25f;
+    forward->material_.dash_offset_ = -1.5f;
+    for (const float scale : {1.125f, -1.125f, 24.0f}) {
+        forward->material_.dash_scale_ = scale;
+        forward->material_.vertex_colors_ = true;
+        const auto fullStrip = renderer.RenderToImage(axisView, kSize);
+        forward->material_.vertex_colors_ = false;
+        const auto quad = renderer.RenderToImage(axisView, kSize);
+        for (std::size_t byte = 0; byte < fullStrip.pixels_.size(); ++byte) {
+            Expect(std::abs(int(fullStrip.pixels_[byte]) - int(quad.pixels_[byte])) <= 1,
+                   "Using one quad changed the analytic dashed coverage");
+        }
+    }
+    TestWideLineCulling(renderer);
+    std::cout << "Wide line coverage, joins, endpoint direction, culling, occlusion and alpha passed\n";
     return smoothed;
 }
 
@@ -9455,50 +9703,28 @@ XOS::Nerion::Image TestGaussianSplats(XOS::Nerion::Isolated& renderer) {
 /**
  * @brief Time warmed, instanced FatLine frames and the same readback on each native backend.
  * @param renderer Offscreen renderer used by the benchmark.
- * @param count Number of submitted line segments.
+ * @param count Number of source line segments.
+ * @param spread Whether to distribute consecutive ranges across sixteen View-width bands.
  */
-void BenchmarkWideLines(XOS::Nerion::Isolated& renderer, std::size_t count) {
+void BenchmarkWideLines(XOS::Nerion::Isolated& renderer, std::size_t count, bool spread) {
     using namespace XOS::Nerion;
     using Clock = std::chrono::steady_clock;
-    constexpr PixelSize kSize{768, 512};
-    const bool dense = count >= 1000000;
-    const unsigned samples = dense ? 13 : 25;
-    const float length = dense ? 2.25f : 26.25f;
-    const float rise = dense ? 1.75f : 11.75f;
-    std::vector<LineSegment> segments;
-    segments.reserve(count);
-    // Keep geometry and stroke placement deterministic across runs and shader revisions.
-    for (std::size_t i = 0; i < count; ++i) {
-        const float x = float((i * 73 + i / 488) % 738) + 0.25f;
-        const float y = float((i * 53 + i / 738) % 488) + 0.25f;
-        const float z = -float(i % 7) * 0.03125f;
-        segments.push_back({{x, y, z}, {x + length, y + (i % 2 ? rise : -rise), z}});
-    }
-    const auto geometry = std::make_shared<const Geometry>(std::move(segments));
-    LineMaterial style;
-    style.color_       = {0.6f, 0.8f, 0.4f, 1};
-    style.width_       = dense ? 1.75f : 9.25f;
-    style.dash_size_   = dense ? 1.25f : 9.5f;
-    style.gap_size_    = dense ? 0.875f : 4.25f;
-    style.antialias_   = true;
-    style.depth_write_ = false;
+    constexpr auto kSize = sample::kWideLineWorkloadSize;
+    const unsigned samples = count >= sample::kWideLineWorkloadCount ? 13 : 25;
     Scene scene;
-    scene.SetMsaaSamples(1);
-    const auto lines = std::make_shared<Line2>(geometry, style);
-    scene.Add(lines);
-    OrthographicCamera camera{0, 768, 512, 0, 0.1f, 20};
-    camera.position_.z_ = 4;
+    const auto lines = sample::AddWideLineWorkload(scene, count, spread);
+    const auto style = lines->material_;
+    auto camera = sample::WideLineWorkloadCamera();
     const SceneView view{scene, camera};
     const auto started = Clock::now();
     static_cast<void>(renderer.RenderToImage(view, kSize));
     const auto first = std::chrono::duration<double, std::milli>(Clock::now() - started);
     std::cout << "FatLine " << count << " first render and readback " << first.count()
               << " ms (includes native initialization and geometry upload), "
-              << geometry->WideLineSegments().size_bytes() << " geometry bytes\n";
-    for (const auto [worldUnits, dashed] :
-         {std::pair{false, false}, std::pair{false, true}, std::pair{true, true}}) {
-        lines->material_.world_units_ = worldUnits;
-        lines->material_.dashed_      = dashed;
+              << lines->GetGeometry()->WideLineSegments().size_bytes() << " geometry bytes\n";
+
+    // Share the same warm-up and readback path across the full and diagnostic workloads.
+    const auto measure = [&](std::string_view label) {
         for (unsigned i = 0; i < 5; ++i) {
             static_cast<void>(renderer.RenderToImage(view, kSize));
         }
@@ -9509,11 +9735,43 @@ void BenchmarkWideLines(XOS::Nerion::Isolated& renderer, std::size_t count) {
             sample = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         }
         std::ranges::sort(elapsed);
-        std::cout << "FatLine " << count << " segments at 768x512 " << (worldUnits ? "world" : "screen")
-                  << (dashed ? " dashed" : " solid") << " render + readback p50 "
+        std::cout << "FatLine " << count << " segments at 768x512 " << label << " render + readback p50 "
                   << elapsed[samples / 2] << " ms, p90 " << elapsed[samples * 9 / 10]
                   << " ms, " << samples << " samples\n";
+    };
+    if (spread) {
+        // Check that dropped ranges do not change blending or coverage before timing them.
+        const auto selected = renderer.RenderToImage(view, kSize);
+        measure("screen solid spatial");
+        lines->frustum_culled_ = false;
+        const auto full = renderer.RenderToImage(view, kSize);
+        Expect(selected.pixels_ == full.pixels_, "Spatial benchmark culling changed the image");
+        measure("screen solid spatial without culling");
+        return;
     }
+    measure("screen solid");
+    lines->material_.dashed_ = true;
+    measure("screen dashed");
+    lines->material_.world_units_ = true;
+    measure("world dashed");
+
+    // Retain the transparency and depth controls while switching off geometric pixel coverage.
+    lines->material_              = style;
+    lines->material_.antialias_   = false;
+    lines->material_.transparent_ = true;
+    measure("screen solid without AA");
+
+    // Submit the same geometry and shader with every quad beyond the right clip plane.
+    // Keep the readback extent and camera scale to compare with the visible draw.
+    lines->material_ = style;
+    lines->frustum_culled_ = false;
+    camera.position_.x_ = -2 * kSize.width_;
+    const auto clipped = renderer.RenderToImage(view, kSize);
+    measure("screen solid clipped");
+    lines->visible_ = false;
+    const auto empty = renderer.RenderToImage(view, kSize);
+    Expect(clipped.pixels_ == empty.pixels_, "The clipped line benchmark unexpectedly covered pixels");
+    measure("empty target");
 }
 
 /**
@@ -10774,6 +11032,7 @@ int main(int argc, char** argv) {
         std::filesystem::path   gaussianOrbitBench;
         bool                    gaussianHdr = false;
         std::size_t             wideLineBench{};
+        bool                    wideLineCullBench{};
         bool                    wireframeCapture = false;
         bool                    shadowMaterialCapture = false;
         bool                    depthMaterialCapture = false;
@@ -10784,6 +11043,7 @@ int main(int argc, char** argv) {
         bool                    depthFunctionsCapture = false;
         bool                    colorWriteCapture = false;
         bool                    polygonOffsetCapture = false;
+        bool                    customBlendingCapture = false;
         bool                    transparentFacesCapture = false;
         bool                    transmissionBackfacesCapture = false;
         bool                    materialSidesCapture = false;
@@ -10984,6 +11244,9 @@ int main(int argc, char** argv) {
                 wideLineBench = 32768;
             } else if (argument == "--wide-lines-bench=1000000") {
                 wideLineBench = 1000000;
+            } else if (argument == "--wide-lines-cull-bench") {
+                wideLineBench = 1000000;
+                wideLineCullBench = true;
             } else if (argument == "--wide-lines-spatial" || argument == "--wide-lines-spatial-dashed") {
                 wideLineSpatialCapture = argument == "--wide-lines-spatial-dashed";
             } else if (argument == "--wireframe") {
@@ -11006,6 +11269,8 @@ int main(int argc, char** argv) {
                 colorWriteCapture = true;
             } else if (argument == "--polygon-offset") {
                 polygonOffsetCapture = true;
+            } else if (argument == "--custom-blending") {
+                customBlendingCapture = true;
             } else if (argument == "--transparent-faces") {
                 transparentFacesCapture = true;
             } else if (argument == "--transmission-backfaces") {
@@ -11376,7 +11641,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (wideLineBench) {
-            BenchmarkWideLines(renderer, wideLineBench);
+            BenchmarkWideLines(renderer, wideLineBench, wideLineCullBench);
             return 0;
         }
         if (wideLineSpatialCapture) {
@@ -11414,6 +11679,13 @@ int main(int argc, char** argv) {
         if (depthControlsCapture) {
             Expect(!output.empty(), "Depth controls reference capture requires --output=FILE");
             WritePpm(TestDepthControls(renderer), output);
+            return 0;
+        }
+        if (customBlendingCapture) {
+            const auto image = TestCustomBlending(renderer);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
             return 0;
         }
         if (polygonOffsetCapture) {
@@ -11728,6 +12000,7 @@ int main(int argc, char** argv) {
             TestLineShadow(renderer);
             static_cast<void>(TestRenderOrder(renderer));
             static_cast<void>(TestMaterialBlending(renderer));
+            static_cast<void>(TestCustomBlending(renderer));
             static_cast<void>(TestDepthControls(renderer));
             static_cast<void>(TestDepthFunctions(renderer));
             static_cast<void>(TestColorWrite(renderer));
@@ -11972,6 +12245,7 @@ int main(int argc, char** argv) {
         TestLineShadow(renderer);
         static_cast<void>(TestRenderOrder(renderer));
         static_cast<void>(TestMaterialBlending(renderer));
+        static_cast<void>(TestCustomBlending(renderer));
         static_cast<void>(TestDepthControls(renderer));
         static_cast<void>(TestDepthFunctions(renderer));
         static_cast<void>(TestColorWrite(renderer));

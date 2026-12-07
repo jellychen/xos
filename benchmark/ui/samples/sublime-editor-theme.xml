@@ -1,0 +1,35 @@
+<Theme>
+  <!-- Color references: https://github.com/microsoft/vscode/blob/main/extensions/theme-monokai/themes/monokai-color-theme.json -->
+  <Resource name="color/editor" value="#272822" />
+  <Resource name="color/gutter" value="#272822" />
+  <Resource name="color/text" value="#F8F8F2" />
+  <Resource name="color/line-number" value="#90908A" />
+  <Resource name="color/focus" value="#B8B687" />
+  <Resource name="color/thumb" value="#77786C" />
+  <Resource name="color/string" value="#E6DB74" />
+  <Resource name="color/number" value="#AE81FF" />
+  <Resource name="color/literal" value="#A6E22E" />
+  <Resource name="color/keyword" value="#F92672" />
+  <Resource name="color/type" value="#66D9EF" />
+  <Resource name="color/function" value="#A6E22E" />
+  <Resource name="color/comment" value="#88846F" />
+  <Style name="Code">
+    <Item name="background" value="@color/editor" />
+    <Item name="text-color" value="@color/text" />
+    <Item name="gutter-background" value="@color/gutter" />
+    <Item name="gutter-color" value="@color/line-number" />
+    <Item name="string-color" value="@color/string" />
+    <Item name="number-color" value="@color/number" />
+    <Item name="keyword-color" value="@color/keyword" />
+    <Item name="type-color" value="@color/type" />
+    <Item name="function-color" value="@color/function" />
+    <Item name="comment-color" value="@color/comment" />
+    <Item name="literal-color" value="@color/literal" />
+    <Item name="scrollbar-track-color" value="@color/editor" />
+    <Item name="scrollbar-thumb-color" value="@color/thumb" />
+    <Item name="accent-color" value="@color/focus" />
+    <Item name="font-size" value="14" />
+    <Item name="corner-radius" value="0" />
+    <Item name="outline-width" value="0" />
+  </Style>
+</Theme>

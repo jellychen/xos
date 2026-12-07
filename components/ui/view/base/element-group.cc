@@ -12,7 +12,14 @@ namespace XOS::UI {
 /**
  * @brief Construct a Yoga container with no intrinsic measure callback.
  */
-ElementGroup::ElementGroup() : Element(false) {
+ElementGroup::ElementGroup() : ElementGroup(false) {
+}
+
+/**
+ * @brief Construct an unmeasured container with optional frame preparation.
+ * @param automaticFrame True to call the component's frame hook.
+ */
+ElementGroup::ElementGroup(bool automaticFrame) : Element(false, automaticFrame) {
 }
 
 /**

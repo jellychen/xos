@@ -167,9 +167,13 @@ Result<NativeDirectory, std::error_code> NativeDirectory::OpenRoot(
  * @return Native child cursor or the open error.
  */
 Result<NativeDirectory, std::error_code> NativeDirectory::OpenChild() const {
-    const auto stream = OpenStream(dirfd(cursor_->stream_), cursor_->current_->d_name, O_NOFOLLOW);
-    return stream ? Adopt(stream.GetValue())
-                  : Result<NativeDirectory, std::error_code>::Failure(stream.GetError());
+    using Directory  = Result<NativeDirectory, std::error_code>;
+    const int parent = dirfd(cursor_->stream_);
+    if (parent < 0) {
+        return Directory::Failure({errno, std::generic_category()});
+    }
+    const auto stream = OpenStream(parent, cursor_->current_->d_name, O_NOFOLLOW);
+    return stream ? Adopt(stream.GetValue()) : Directory::Failure(stream.GetError());
 }
 
 /**
@@ -201,12 +205,15 @@ NativeDirectory::NameView NativeDirectory::CurrentName() const noexcept {
  * @return Native metadata with an empty display path, or an error.
  */
 Result<FileEntry, std::error_code> NativeDirectory::ReadInfo() const noexcept {
-    using Info = Result<FileEntry, std::error_code>;
+    using Info       = Result<FileEntry, std::error_code>;
+    const int parent = dirfd(cursor_->stream_);
+    if (parent < 0) {
+        return Info::Failure({errno, std::generic_category()});
+    }
     struct stat info{};
     int         status;
     do {
-        status =
-            fstatat(dirfd(cursor_->stream_), cursor_->current_->d_name, &info, AT_SYMLINK_NOFOLLOW);
+        status = fstatat(parent, cursor_->current_->d_name, &info, AT_SYMLINK_NOFOLLOW);
     } while (status < 0 && errno == EINTR);
     if (status < 0) {
         return Info::Failure(std::error_code(errno, std::generic_category()));

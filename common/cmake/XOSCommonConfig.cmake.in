@@ -1,0 +1,49 @@
+if(TARGET XOS::Common)
+    return()
+endif()
+
+get_filename_component(_xos_common_include "@INCLUDE_DIR@" ABSOLUTE
+    BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+get_filename_component(_xos_common_lib "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(_xos_common_archive "${_xos_common_lib}/@ARCHIVE@")
+foreach(_xos_common_file IN ITEMS "${_xos_common_archive}"
+        "${_xos_common_include}/common/thread/event-looper.h")
+    if(NOT EXISTS "${_xos_common_file}")
+        set(XOSCommon_FOUND FALSE)
+        set(XOSCommon_NOT_FOUND_MESSAGE "Incomplete Common SDK. Missing ${_xos_common_file}")
+        return()
+    endif()
+endforeach()
+
+set(_xos_common_links "@SYSTEM_LIBRARIES@")
+include(CMakeFindDependencyMacro)
+if("pthread" IN_LIST _xos_common_links)
+    find_dependency(Threads)
+    list(REMOVE_ITEM _xos_common_links pthread)
+    list(APPEND _xos_common_links Threads::Threads)
+endif()
+if(@ONETBB@)
+    find_dependency(TBB CONFIG COMPONENTS tbb)
+    list(APPEND _xos_common_links TBB::tbb)
+endif()
+
+add_library(XOS::Common STATIC IMPORTED)
+set_target_properties(XOS::Common PROPERTIES
+    IMPORTED_LOCATION "${_xos_common_archive}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_xos_common_include}"
+    INTERFACE_COMPILE_FEATURES cxx_std_20
+    INTERFACE_COMPILE_DEFINITIONS "@DEFINES@"
+    INTERFACE_LINK_LIBRARIES "${_xos_common_links}")
+
+set(_xos_common_frameworks "@FRAMEWORKS@")
+foreach(_xos_common_framework IN LISTS _xos_common_frameworks)
+    target_link_options(XOS::Common INTERFACE "SHELL:-framework ${_xos_common_framework}")
+endforeach()
+
+unset(_xos_common_include)
+unset(_xos_common_lib)
+unset(_xos_common_archive)
+unset(_xos_common_file)
+unset(_xos_common_links)
+unset(_xos_common_frameworks)
+unset(_xos_common_framework)

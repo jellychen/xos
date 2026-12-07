@@ -161,6 +161,7 @@ private:
      * @param compare Camera-space comparison used while depth testing is enabled.
      * @param colorWrite Whether the draw updates color and screen-space guide attachments.
      * @param biased Whether the draw enables dynamic polygon offset.
+     * @param custom Borrowed blend factors and equations for CUSTOM mode.
      */
     void CreateRaster(
         VkRenderPass          renderPass,
@@ -182,7 +183,8 @@ private:
         bool                  backFaces  = false,
         DepthFunction         compare    = DepthFunction::LESS_EQUAL,
         bool                  colorWrite = true,
-        bool                  biased     = false);
+        bool                  biased     = false,
+        const MaterialCustomBlend* custom = nullptr);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -277,6 +279,12 @@ private:
         attachment_pipelines_;
 
     /**
+     * @brief Lazily store fixed blend variants for each shader, attachment and depth state.
+     */
+    std::unordered_map<const VkPipeline*, std::unordered_map<std::uint32_t, VkPipeline>>
+        custom_blend_pipelines_;
+
+    /**
      * @brief Unlit line pipelines by topology, material and depth policy.
      */
     std::array<std::array<VkPipeline, 64 * kMaterialBlendModes>, raster_count_> line_pipelines_{};
@@ -289,12 +297,12 @@ private:
     /**
      * @brief Instanced wide-line pipelines by target format, blending and depth policy.
      */
-    std::array<std::array<VkPipeline, 4 * kMaterialBlendModes>, raster_count_> wide_line_pipelines_{};
+    std::array<std::array<VkPipeline, 8 * kMaterialBlendModes>, raster_count_> wide_line_pipelines_{};
 
     /**
-     * @brief Gaussian quad pipelines keyed by target format, sample count and depth-test use.
+     * @brief Gaussian quad pipelines keyed by target, depth-test use and blend mode.
      */
-    std::array<std::array<VkPipeline, 2>, raster_count_> gaussian_pipelines_{};
+    std::array<std::array<VkPipeline, 2 * kMaterialBlendModes>, raster_count_> gaussian_pipelines_{};
 
     /**
      * @brief Point pipelines indexed by color format, topology, maps, blend and depth policy.

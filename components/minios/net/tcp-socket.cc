@@ -1,0 +1,247 @@
+/**
+ * @file tcp-socket.cc
+ * @brief TCP file descriptors and checked POSIX stream operations.
+ */
+
+#include "process/pipe.h"
+
+#include "net/tcp-socket.h"
+
+#include "net/socket-address.h"
+#include "net/socket.h"
+#include "net/tcp-segment.h"
+#include "net/tcp.h"
+
+namespace XOS::MiniOS::Detail {
+namespace {
+
+using namespace Abi;
+
+// Socket identity remains in this table while TCP independently manages background closure.
+constexpr unsigned kStreamDescriptors = 24;
+
+/**
+ * @brief Process-local file descriptor referencing a single TCP transport connection.
+ */
+struct StreamDescriptor : OpenDescription {
+    /**
+     * @brief Owned TCP control block.
+     */
+    TcpStream* tcp_;
+};
+
+constinit StreamDescriptor g_descriptors[kStreamDescriptors]{};
+
+/**
+ * @brief Returns the first free socket file description.
+ * @return Available table entry or null.
+ */
+StreamDescriptor* FindFreeDescriptor() noexcept {
+    for (StreamDescriptor& descriptor : g_descriptors) {
+        if (descriptor.references_ == 0) {
+            return &descriptor;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Releases the transport after its last descriptor closes.
+ * @param description Stream file description with no remaining references.
+ */
+void ReleaseStream(OpenDescription& description) noexcept {
+    CloseTcp(*static_cast<StreamDescriptor&>(description).tcp_);
+}
+
+/**
+ * @brief Opens a blank TCP stream and reserves the lowest file descriptor.
+ * @param process Owning process.
+ * @param args Socket protocol and type arguments.
+ * @return File descriptor or a negative error.
+ */
+int OpenStream(Process& process, const uint64_t* args) noexcept {
+    if (args[0] != kInet || (args[2] != 0 && args[2] != kTcp)) {
+        return -kUnsupported;
+    }
+    StreamDescriptor* descriptor = FindFreeDescriptor();
+    if (descriptor == nullptr) {
+        return -kFileLimit;
+    }
+    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr};
+    const int fd                               = ClaimDescriptor(process, *descriptor);
+    if (fd < 0) {
+        return -kFileLimit;
+    }
+    TcpStream* stream = OpenTcp();
+    if (stream == nullptr) {
+        process.descriptors_[fd].Reset();
+        return -kNoMemory;
+    }
+    descriptor->tcp_     = stream;
+    descriptor->release_ = ReleaseStream;
+    return fd;
+}
+
+/**
+ * @brief Checks the borrowed sockaddr before binding or connecting the stream.
+ * @param process Caller and its user address space.
+ * @param stream Caller-owned stream.
+ * @param args Syscall argument registers.
+ * @param connect True for a remote destination, false for a local bind.
+ * @return Zero, the internal wait marker, or a negative error.
+ */
+int AddressOperation(
+    Process&        process,
+    TcpStream&      stream,
+    const uint64_t* args,
+    bool            connect) noexcept {
+    Endpoint  address{};
+    const int status = ReadEndpoint(process.space_, args[1], args[2], address);
+    if (status != 0) {
+        return status;
+    }
+    if (!connect) {
+        return BindTcp(stream, address);
+    }
+    const int result = ConnectTcp(stream, address);
+    return result == -kAgain ? kWaitForIo : result;
+}
+
+/**
+ * @brief Gives a pending connection a descriptor after validating the peer-address output.
+ * @param process Caller and future child descriptor owner.
+ * @param listener Listening stream.
+ * @param args Accept arguments, including the optional peer address.
+ * @return Accepted descriptor, wait marker or negative error.
+ */
+int Accept(Process& process, TcpStream& listener, const uint64_t* args) noexcept {
+    TcpStream* child  = nullptr;
+    const int  status = PeekTcpAccept(listener, child);
+    if (status != 0) {
+        return status == -kAgain ? kWaitForIo : status;
+    }
+    StreamDescriptor* descriptor = FindFreeDescriptor();
+    if (descriptor == nullptr) {
+        return -kFileLimit;
+    }
+    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr};
+    const int fd                               = ClaimDescriptor(process, *descriptor);
+    if (fd < 0) {
+        return -kFileLimit;
+    }
+    if (!WriteEndpoint(process.space_, GetTcpPeer(*child), args[1], args[2])) {
+        process.descriptors_[fd].Reset();
+        return -kFault;
+    }
+    AdoptTcp(*child);
+    descriptor->tcp_     = child;
+    descriptor->release_ = ReleaseStream;
+    return fd;
+}
+
+/**
+ * @brief Copies writable stream bytes from checked caller memory.
+ * @param process Caller and user memory owner.
+ * @param stream Connected stream.
+ * @param args Write or send arguments.
+ * @param flags Applicable send flags.
+ * @return Number of staged bytes, wait marker or a negated error.
+ */
+int Send(Process& process, TcpStream& stream, const uint64_t* args, uint64_t flags) noexcept {
+    if ((flags & ~static_cast<uint64_t>(kDontWait)) != 0) {
+        return -kUnsupported;
+    }
+    const int count = TcpSendSpace(stream, args[2]);
+    if (count <= 0) {
+        return count == -kAgain && (flags & kDontWait) == 0 ? kWaitForIo : count;
+    }
+    uint8_t buffer[kTcpMss];
+    if (!process.space_.Read(buffer, args[1], count)) {
+        return -kFault;
+    }
+    WriteTcp(stream, buffer, count);
+    return count;
+}
+
+/**
+ * @brief Reads and consumes only the validated portion of the receive stream.
+ * @param process Caller and output buffer owner.
+ * @param stream Connected stream.
+ * @param args Read or recv arguments.
+ * @param flags Applicable receive flags.
+ * @return Bytes received, EOF, wait marker or negative error.
+ */
+int Receive(Process& process, TcpStream& stream, const uint64_t* args, uint64_t flags) noexcept {
+    if ((flags & ~static_cast<uint64_t>(kDontWait)) != 0) {
+        return -kUnsupported;
+    }
+    uint8_t      buffer[kTcpMss];
+    const size_t limit = args[2] < sizeof(buffer) ? args[2] : sizeof(buffer);
+    const int    count = TcpReceiveSize(stream, limit);
+    if (count <= 0) {
+        return count == -kAgain && (flags & kDontWait) == 0 ? kWaitForIo : count;
+    }
+    if (!process.space_.Allows(args[1], count, MemoryAccess::READ_WRITE)) {
+        return -kFault;
+    }
+    ReadTcp(stream, buffer, count);
+    static_cast<void>(process.space_.Write(args[1], buffer, count));
+    return count;
+}
+
+/**
+ * @brief Sets SO_REUSEADDR from a validated integer option.
+ * @param process Caller with the option value in user memory.
+ * @param stream Caller-owned stream.
+ * @param args Socket option arguments.
+ * @return Zero or a negative ABI error.
+ */
+int SetOption(Process& process, TcpStream& stream, const uint64_t* args) noexcept {
+    if (args[1] != kSocketLevel || args[2] != kReuseAddress) {
+        return -kNoProtocolOption;
+    }
+    int enabled;
+    if (args[4] < sizeof(enabled)) {
+        return -kInvalid;
+    }
+    if (!process.space_.Read(&enabled, args[3], sizeof(enabled))) {
+        return -kFault;
+    }
+    SetTcpReuseAddress(stream, enabled != 0);
+    return 0;
+}
+
+}  // namespace
+
+/**
+ * @brief Resolves and dispatches supported stream operations.
+ * @param process Calling process.
+ * @param call Socket or file-descriptor syscall.
+ * @param args Saved argument registers.
+ * @return Signed syscall result.
+ */
+int64_t DispatchTcpSocket(Process& process, Syscall call, const uint64_t* args) noexcept {
+    if (call == Syscall::SOCKET) {
+        return OpenStream(process, args);
+    }
+    if (GetDescriptor(process, args[0]) != DescriptorKind::STREAM) {
+        return -kBadDescriptor;
+    }
+    auto*      descriptor = static_cast<StreamDescriptor*>(process.descriptors_[args[0]].Get());
+    TcpStream& stream     = *descriptor->tcp_;
+    switch (call) {
+    case Syscall::BIND:       return AddressOperation(process, stream, args, false);
+    case Syscall::CONNECT:    return AddressOperation(process, stream, args, true);
+    case Syscall::LISTEN:     return ListenTcp(stream, static_cast<int>(args[1]));
+    case Syscall::ACCEPT:     return Accept(process, stream, args);
+    case Syscall::WRITE:      return Send(process, stream, args, 0);
+    case Syscall::SEND:       return Send(process, stream, args, args[3]);
+    case Syscall::READ:       return Receive(process, stream, args, 0);
+    case Syscall::RECV:       return Receive(process, stream, args, args[3]);
+    case Syscall::SETSOCKOPT: return SetOption(process, stream, args);
+    case Syscall::SHUTDOWN:   return ShutdownTcp(stream, args[1]);
+    default:                  return -kUnsupported;
+    }
+}
+
+}  // namespace XOS::MiniOS::Detail

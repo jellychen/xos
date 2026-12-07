@@ -85,39 +85,83 @@ SkSize ScrollBar::MeasureContent() const noexcept {
     return SkSize::Make(12, 80);
 }
 
+namespace Detail {
+
 /**
- * @brief Calculate a proportional thumb with a usable minimum grab size.
- * @param bounds Local logical track.
- * @return Current thumb geometry.
+ * @brief Map large content to a small, draggable thumb on an element-local track.
+ * @param track Local scrollbar bounds.
+ * @param content Full content extent in logical pixels.
+ * @param viewport Visible logical extent.
+ * @param offset Current scroll position.
+ * @return Current thumb geometry, or empty when nothing overflows.
  */
-SkRect ScrollBar::GetThumb(const SkRect& bounds) const noexcept {
-    if (content_ <= viewport_ || viewport_ <= 0 || bounds.isEmpty()) {
+SkRect
+GetScrollThumb(const SkRect& track, double content, double viewport, double offset) noexcept {
+    if (content <= viewport || viewport <= 0 || track.isEmpty()) {
         return SkRect::MakeEmpty();
     }
-    const float height = std::clamp(
-        static_cast<float>(bounds.height() * viewport_ / content_),
-        std::min(18.f, bounds.height()),
-        bounds.height());
-    const auto y =
-        static_cast<float>((bounds.height() - height) * offset_ / (content_ - viewport_));
-    return SkRect::MakeXYWH(1, y, std::max(0.f, bounds.width() - 2), height);
+    const auto height = std::clamp(
+        static_cast<float>(track.height() * viewport / content),
+        std::min(18.f, track.height()),
+        track.height());
+    const auto position = std::clamp(offset / (content - viewport), 0.0, 1.0);
+    const auto y        = static_cast<float>((track.height() - height) * position);
+    return SkRect::MakeXYWH(
+        track.left() + 1, track.top() + y, std::max(0.f, track.width() - 2), height);
 }
 
 /**
- * @brief Draw the scroll thumb only when some content is outside the viewport.
+ * @brief Resolve a normalized track position without rounding the document offset.
+ * @param track Local track bounds.
+ * @param thumb Local thumb bounds.
+ * @param y Pointer ordinate in local logical pixels.
+ * @param grab Fractional position within the thumb held by the pointer.
+ * @return Position in the scroll range, or no value if there is no travel.
+ */
+std::optional<double>
+GetScrollFraction(const SkRect& track, const SkRect& thumb, float y, float grab) noexcept {
+    const auto travel = track.height() - thumb.height();
+    if (thumb.isEmpty() || travel <= 0 || !std::isfinite(y)) {
+        return std::nullopt;
+    }
+    return std::clamp((y - track.top() - grab * thumb.height()) / double(travel), 0.0, 1.0);
+}
+
+/**
+ * @brief Draw the same rounded track and thumb for standalone and embedded scrollbars.
+ * @param canvas Borrowed local destination.
+ * @param track Local track bounds.
+ * @param thumb Local thumb bounds.
+ * @param trackColor Track background.
+ * @param thumbColor Thumb fill.
+ */
+void PaintScrollThumb(
+    SkCanvas&     canvas,
+    const SkRect& track,
+    const SkRect& thumb,
+    SkColor       trackColor,
+    SkColor       thumbColor) {
+    if (thumb.isEmpty()) {
+        return;
+    }
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setColor(trackColor);
+    canvas.drawRoundRect(track, 4, 4, paint);
+    paint.setColor(thumbColor);
+    canvas.drawRoundRect(thumb, 4, 4, paint);
+}
+
+}
+
+/**
+ * @brief Draw the thumb only when some content is outside the viewport.
  * @param canvas Borrowed Skia canvas.
- * @param bounds Logical track bounds.
+ * @param bounds Local track bounds.
  */
 void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    const auto thumb = GetThumb(bounds);
-    if (!thumb.isEmpty()) {
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor(track_color_);
-        canvas.drawRoundRect(bounds, 4, 4, paint);
-        paint.setColor(thumb_color_);
-        canvas.drawRoundRect(thumb, 4, 4, paint);
-    }
+    const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
+    Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, thumb_color_);
 }
 
 /**
@@ -127,7 +171,7 @@ void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
  */
 bool ScrollBar::OnPointer(const PointerEvent& event) {
     const auto bounds = SkRect::MakeWH(GetBounds().width(), GetBounds().height());
-    const auto thumb  = GetThumb(bounds);
+    const auto thumb  = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
     if (thumb.isEmpty() || event.type_ == PointerEvent::Type::SCROLL) {
         return false;
     }
@@ -144,13 +188,12 @@ bool ScrollBar::OnPointer(const PointerEvent& event) {
             return true;
         }
     }
-    const auto travel = bounds.height() - thumb.height();
-    if (travel > 0) {
-        const auto fraction = std::clamp((event.y_ - grab_ * thumb.height()) / travel, 0.f, 1.f);
-        const auto offset   = fraction * (content_ - viewport_);
+    if (const auto fraction = Detail::GetScrollFraction(bounds, thumb, event.y_, grab_)) {
+        const auto offset = *fraction * (content_ - viewport_);
         if (offset != offset_) {
             SetMetrics(content_, viewport_, offset);
-            if (auto callback = changed_; EmitEvent("scroll-changed", fraction) && callback) {
+            if (auto callback = changed_;
+                EmitEvent("scroll-changed", static_cast<float>(*fraction)) && callback) {
                 (*callback)(offset);
             }
         }

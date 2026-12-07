@@ -5,6 +5,7 @@
 
 #include "text-field.h"
 
+#include "scroll-bar.h"
 #include "text-block-layout.h"
 #include "../../attr/attributes.h"
 #include "../../renderer/text/text-layout.h"
@@ -61,6 +62,16 @@ using namespace skia::textlayout;
  * @brief Space between the editor outline and paragraph in logical pixels.
  */
 constexpr float kInset = 8;
+
+/**
+ * @brief Width of the interactive scrollbar track in logical pixels.
+ */
+constexpr float kScrollbarWidth = 12;
+
+/**
+ * @brief Gap between the text viewport and the scrollbar in logical pixels.
+ */
+constexpr float kScrollbarGap = 4;
 
 /**
  * @brief Vertical clip inset that leaves room for overshoots and descenders in single-line fields.
@@ -214,6 +225,36 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         const auto multiline = Detail::ParseBoolean(value);
         return multiline && SetMultiline(*multiline);
     }
+    if (name == "smooth-scrolling") {
+        const auto enabled = Detail::ParseBoolean(value);
+        if (!enabled) {
+            return false;
+        }
+        SetSmoothScrolling(*enabled);
+        return true;
+    }
+    if (name == "vertical-scrollbar") {
+        const auto enabled = Detail::ParseBoolean(value);
+        if (!enabled) {
+            return false;
+        }
+        if (vertical_scrollbar_ != *enabled) {
+            vertical_scrollbar_ = *enabled;
+            scrollbar_grab_.reset();
+            Invalidate();
+        }
+        return true;
+    }
+    if (name == "scrollbar-track-color" || name == "scrollbar-thumb-color") {
+        const auto color = Detail::ParseColor(value);
+        if (!color) {
+            return false;
+        }
+        (name == "scrollbar-track-color" ? scrollbar_track_color_ : scrollbar_thumb_color_) =
+            *color;
+        Invalidate();
+        return true;
+    }
     if (name == "max-length") {
         if (value.empty()) {
             return false;
@@ -346,6 +387,7 @@ bool TextField::SetMultiline(bool multiline) {
     undo_.clear();
     redo_.clear();
     if (previous != multiline_) {
+        scroll_motion_.Cancel();
         InvalidateAccessibilityTree();
     }
     InvalidateText();
@@ -391,10 +433,31 @@ CursorKind TextField::GetDefaultCursorKind() const noexcept {
 }
 
 /**
+ * @brief Avoid advertising text insertion on the scrollbar rail.
+ * @param position Pointer in editor-local logical pixels.
+ * @param captured True when the editor owns an active pointer gesture.
+ * @return Arrow for the scrollbar, text for the body, or AUTO for other captured gestures.
+ */
+CursorKind TextField::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    if (captured) {
+        return scrollbar_grab_ ? CursorKind::ARROW : CursorKind::AUTO;
+    }
+    if (vertical_scrollbar_) {
+        const auto viewport = GetLocalTextViewport();
+        if (GetScrollbarTrack(viewport).contains(position.x(), position.y()) &&
+            GetVerticalScrollLimit(viewport) > 0) {
+            return CursorKind::ARROW;
+        }
+    }
+    return CursorKind::TEXT;
+}
+
+/**
  * @brief Keep visual state and temporary composition in sync with focus.
  * @param focused New focus state.
  */
 void TextField::OnFocusChanged(bool focused) {
+    scroll_motion_.Cancel();
     focused_      = focused;
     caret_active_ = false;
     reveal_caret_ = focused;
@@ -402,6 +465,7 @@ void TextField::OnFocusChanged(bool focused) {
     if (!focused_) {
         surrounding_context_.reset();
         dragging_ = false;
+        scrollbar_grab_.reset();
         CancelTextComposition();
     }
     if (!inactive_caption_.empty()) {
@@ -436,29 +500,49 @@ bool TextField::HasMarkedText() const noexcept {
 }
 
 /**
- * @brief Place or extend a selection using paragraph hit testing.
+ * @brief Update the wheel and momentum preference while keeping the displayed position.
+ * @param enabled True when smooth scrolling is enabled.
+ */
+void TextField::SetSmoothScrolling(bool enabled) noexcept {
+    scroll_motion_.SetEnabled(enabled);
+}
+
+/**
+ * @brief Route wheel movement, scrollbar gestures and selection using one text viewport.
  * @param event Element-local pointer input.
- * @return True for clicks and drags in the editor.
+ * @return True when the editor consumed the gesture.
  */
 bool TextField::OnPointer(const PointerEvent& event) {
+    const auto viewport = GetLocalTextViewport();
     if (event.type_ == PointerEvent::Type::SCROLL) {
-        if (!multiline_) {
+        if (!multiline_ || viewport.isEmpty() || !std::isfinite(event.scroll_y_)) {
             return false;
         }
-        const auto viewport = GetTextViewport(GetBounds());
-        LayoutText(std::max(1.f, viewport.width()));
-        const auto available = std::max(0.f, viewport.height());
-        const auto total     = GetTextHeight();
-        if (total > available) {
-            const auto next = std::clamp(scroll_.y() + event.scroll_y_, 0.f, total - available);
-            if (next != scroll_.y()) {
-                scroll_.fY    = next;
-                reveal_caret_ = false;
-                Invalidate();
-                return true;
+        LayoutText(viewport.width());
+        const auto limit = GetVerticalScrollLimit(viewport);
+        if (scroll_motion_.IsEnabled() &&
+            event.scroll_source_ == PointerEvent::ScrollSource::WHEEL && HasDisplayClock()) {
+            if (!scroll_motion_.Queue(scroll_.y(), event.scroll_y_, limit, Window::Clock::now())) {
+                return false;
             }
+            reveal_caret_ = false;
+            Invalidate();
+            return true;
         }
-        return false;
+
+        scroll_motion_.Cancel();
+        const auto target = std::clamp(double(scroll_.y()) + event.scroll_y_, 0.0, limit);
+        if (!scroll_motion_.IsEnabled() &&
+            event.scroll_source_ == PointerEvent::ScrollSource::MOMENTUM) {
+            return target != scroll_.y();
+        }
+        return ScrollVertically(target, viewport);
+    }
+    if (event.type_ == PointerEvent::Type::DOWN || event.type_ == PointerEvent::Type::CANCEL) {
+        scroll_motion_.Cancel();
+    }
+    if ((vertical_scrollbar_ || scrollbar_grab_) && HandleScrollbarPointer(event, viewport)) {
+        return true;
     }
     if (event.type_ == PointerEvent::Type::CANCEL) {
         const bool dragged = std::exchange(dragging_, false);
@@ -473,9 +557,95 @@ bool TextField::OnPointer(const PointerEvent& event) {
     }
     dragging_ = event.type_ != PointerEvent::Type::UP;
     CancelTextComposition();
-    LayoutText(std::max(1.f, GetTextViewport(GetBounds()).width()));
+    LayoutText(std::max(1.f, viewport.width()));
     const auto hit = HitIndex(event.x_, event.y_);
     SetSelection(start ? hit : edit_.anchor_, hit);
+    return true;
+}
+
+/**
+ * @brief Limit scroll travel using the current measured and estimated text extent.
+ * @param viewport Editor-local text clip.
+ * @return Nonnegative vertical movement range.
+ */
+double TextField::GetVerticalScrollLimit(const SkRect& viewport) const noexcept {
+    return std::max(0.0, double(GetTextHeight()) - viewport.height());
+}
+
+/**
+ * @brief Resolve the current text clip from the editor's last assigned size.
+ * @return Text clip in local coordinates, irrespective of parent placement.
+ */
+SkRect TextField::GetLocalTextViewport() const noexcept {
+    const auto bounds = GetBounds();
+    return GetTextViewport(SkRect::MakeWH(bounds.width(), bounds.height()));
+}
+
+/**
+ * @brief Move within the available scroll range without changing the editor selection.
+ * @param offset Requested position in logical pixels.
+ * @param viewport Current text clip.
+ * @return True when the scroll position changed.
+ */
+bool TextField::ScrollVertically(double offset, const SkRect& viewport) noexcept {
+    if (!std::isfinite(offset)) {
+        return false;
+    }
+    const auto next = static_cast<float>(std::clamp(offset, 0.0, GetVerticalScrollLimit(viewport)));
+    if (next == scroll_.y()) {
+        return false;
+    }
+    scroll_.fY    = next;
+    reveal_caret_ = false;
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Route track clicks and captured thumb drags without changing the caret.
+ * @param event Editor-local pointer event.
+ * @param viewport Current text clip beside the scrollbar.
+ * @return True when the scrollbar owns the gesture.
+ */
+bool TextField::HandleScrollbarPointer(const PointerEvent& event, const SkRect& viewport) {
+    const bool start = event.type_ == PointerEvent::Type::DOWN;
+    if (!start && !scrollbar_grab_) {
+        return false;
+    }
+    if (event.type_ == PointerEvent::Type::CANCEL) {
+        scrollbar_grab_.reset();
+        return true;
+    }
+    const auto track = GetScrollbarTrack(viewport);
+    if (start && !track.contains(event.x_, event.y_)) {
+        return false;
+    }
+    if (track.isEmpty()) {
+        scrollbar_grab_.reset();
+        return true;
+    }
+    LayoutText(viewport.width());
+    const auto thumb =
+        Detail::GetScrollThumb(track, GetTextHeight(), viewport.height(), scroll_.y());
+    if (thumb.isEmpty()) {
+        scrollbar_grab_.reset();
+        return !start;
+    }
+    if (start) {
+        scrollbar_grab_ =
+            thumb.contains(event.x_, event.y_) ? (event.y_ - thumb.top()) / thumb.height() : .5f;
+    }
+    if (const auto fraction = Detail::GetScrollFraction(track, thumb, event.y_, *scrollbar_grab_)) {
+        reveal_caret_ = false;
+        if (*fraction == 1.0 && use_block_layout_) {
+            block_layout_->MeasureTail(viewport.height());
+        }
+        static_cast<void>(
+            ScrollVertically(*fraction * (GetTextHeight() - viewport.height()), viewport));
+    }
+    if (event.type_ == PointerEvent::Type::UP) {
+        scrollbar_grab_.reset();
+    }
     return true;
 }
 
@@ -630,11 +800,24 @@ SkSize TextField::MeasureContent() const noexcept {
 }
 
 /**
- * @brief Compute the caret phase from monotonic time and wake only at the next boundary.
+ * @brief Apply wheel motion on display frames and schedule a separate caret blink deadline.
  * @param timestamp Monotonic frame time.
- * @return False because a deadline schedules the next repaint.
+ * @return True while wheel motion needs another native frame.
  */
 bool TextField::OnFrame(Window::Clock::time_point timestamp) {
+    if (scroll_motion_.IsActive()) {
+        const auto viewport = GetLocalTextViewport();
+        if (viewport.isEmpty() || !IsEnabled()) {
+            scroll_motion_.Cancel();
+        } else {
+            LayoutText(viewport.width());
+            if (const auto offset =
+                    scroll_motion_.Advance(timestamp, GetVerticalScrollLimit(viewport))) {
+                static_cast<void>(ScrollVertically(*offset, viewport));
+            }
+        }
+    }
+
     const bool previouslyVisible = caret_visible_;
     const bool active            = focused_ && HasActiveKeyboardFocus();
     if (active && !caret_active_) {
@@ -652,7 +835,7 @@ bool TextField::OnFrame(Window::Clock::time_point timestamp) {
     if (caret_visible_ != previouslyVisible) {
         MarkPaintDirty(caret_rect_);
     }
-    return false;
+    return scroll_motion_.IsActive();
 }
 
 /**
@@ -687,6 +870,8 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (geometry.viewport_.isEmpty()) {
         return;
     }
+    // A measured block can shift the visible anchor relative to its estimated position.
+    scroll_motion_.Translate(geometry.scroll_.y() - scroll_.y());
     scroll_ = geometry.scroll_;
     if (focused_) {
         reveal_caret_ = false;
@@ -696,6 +881,12 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     SkAutoCanvasRestore restore(&canvas, true);
     if (GetTextGutterWidth() > 0) {
         PaintTextGutter(canvas, geometry.viewport_, y);
+    }
+    if (const auto track = GetScrollbarTrack(geometry.viewport_); !track.isEmpty()) {
+        const auto thumb = Detail::GetScrollThumb(
+            track, GetTextHeight(), geometry.viewport_.height(), scroll_.y());
+        Detail::PaintScrollThumb(
+            canvas, track, thumb, scrollbar_track_color_, scrollbar_thumb_color_);
     }
     canvas.clipRect(geometry.viewport_);
     const auto start      = GetDisplayOffset(std::min(edit_.anchor_, edit_.caret_));
@@ -1138,19 +1329,33 @@ void TextField::VisitVisibleTextLines(
  * @param builder Borrowed Skia paragraph builder.
  * @param text Display text in UTF-16.
  * @param style Base style, already installed on the builder.
+ * @param context Borrowed lexical state, unused by plain text.
  */
 void TextField::AppendParagraphText(
     ParagraphBuilder&     builder,
     const std::u16string& text,
-    const TextStyle&      style) const {
+    const TextStyle&      style,
+    std::u16string_view   context) const {
     static_cast<void>(style);
+    static_cast<void>(context);
     builder.addText(text);
+}
+
+/**
+ * @brief Plain fields have no formatting context between paragraphs.
+ * @param offset Start of the requested block in committed UTF-16 text.
+ * @return Empty context.
+ */
+std::u16string_view TextField::GetParagraphContext(std::size_t offset) const {
+    static_cast<void>(offset);
+    return {};
 }
 
 /**
  * @brief Refresh the candidate and caret after an operation that leaves display text unchanged.
  */
 void TextField::InvalidateSelection() noexcept {
+    scroll_motion_.Cancel();
     ++revision_;
     surrounding_context_.reset();
     reveal_caret_ = true;
@@ -1260,8 +1465,20 @@ void TextField::LayoutText(float width) const {
         if (!block_layout_) {
             block_layout_ = std::make_unique<Detail::TextBlockLayout>(
                 [this](
-                    ParagraphBuilder& builder, const std::u16string& text, const TextStyle& style) {
-                    AppendParagraphText(builder, text, style);
+                    ParagraphBuilder&     builder,
+                    const std::u16string& text,
+                    const TextStyle&      style,
+                    std::u16string_view   context) {
+                    AppendParagraphText(builder, text, style, context);
+                },
+                [this](std::size_t offset) {
+                    if (!marked_.empty() && !block_layout_->HasPreedit() &&
+                        offset >= marked_range_.first) {
+                        const auto displayEnd = marked_range_.first + marked_.size();
+                        offset = offset >= displayEnd ? offset - displayEnd + marked_range_.second
+                                                      : marked_range_.first;
+                    }
+                    return GetParagraphContext(offset);
                 });
         }
         if (block_layout_->Prepare(*display, width, style)) {
@@ -1277,7 +1494,11 @@ void TextField::LayoutText(float width) const {
     if (!builder) {
         return;
     }
-    AppendParagraphText(*builder, placeholder ? placeholder_ : *display, textStyle);
+    if (placeholder) {
+        builder->addText(placeholder_);
+    } else {
+        AppendParagraphText(*builder, *display, textStyle, {});
+    }
     paragraph_.Reset(builder->Build());
     const auto layoutWidth = multiline_ ? width : std::max(width, 1048576.f);
     paragraph_.Layout(layoutWidth);
@@ -1362,6 +1583,9 @@ Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, b
         }
     }
 
+    if (vertical_scrollbar_ && multiline_ && !use_block_layout_) {
+        scroll.fY = std::clamp(scroll.y(), 0.f, std::max(0.f, GetTextHeight() - viewport.height()));
+    }
     const auto origin =
         SkPoint::Make(viewport.left() + alignment_x_ - scroll.x(), GetTextOriginY(scroll.y()));
     // Scrolling can leave the caret in an oversized paragraph far from the visible blocks.
@@ -1416,7 +1640,23 @@ float TextField::GetTextInsetY() const noexcept {
 SkRect TextField::GetTextViewport(const SkRect& bounds) const noexcept {
     auto viewport = bounds.makeInset(kInset, GetTextInsetY());
     viewport.fLeft += GetTextGutterWidth();
+    if (vertical_scrollbar_ && multiline_) {
+        viewport.fRight -= kScrollbarGap + kScrollbarWidth;
+    }
     return viewport;
+}
+
+/**
+ * @brief Put the rail inside the editor padding, beside the reserved right edge.
+ * @param viewport Text clip in local logical pixels.
+ * @return Track rectangle, or an empty rectangle when hidden.
+ */
+SkRect TextField::GetScrollbarTrack(const SkRect& viewport) const noexcept {
+    if (!vertical_scrollbar_ || !multiline_ || viewport.isEmpty()) {
+        return SkRect::MakeEmpty();
+    }
+    return SkRect::MakeXYWH(
+        viewport.right() + kScrollbarGap, viewport.top(), kScrollbarWidth, viewport.height());
 }
 
 /**

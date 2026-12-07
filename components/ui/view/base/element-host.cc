@@ -10,6 +10,7 @@
 #include "../../../../common/functional/scope-exit.h"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 namespace XOS::UI {
@@ -265,9 +266,18 @@ void ElementHost::OnPointer(PointerEvent event) {
     }
     const bool useCapture = capture && event.type_ != PointerEvent::Type::DOWN &&
                             event.type_ != PointerEvent::Type::SCROLL;
+    const bool             release = useCapture && (event.type_ == PointerEvent::Type::UP ||
+                                        event.type_ == PointerEvent::Type::CANCEL);
+    XOS::Common::ScopeExit refreshCursor([&]() noexcept {
+        if (release) {
+            UpdatePointerCursor();
+        }
+    });
     std::vector<std::shared_ptr<Element>> path;
     if (useCapture) {
-        UpdatePointerCursor();
+        if (!release) {
+            UpdatePointerCursor();
+        }
         path.push_back(capture);
     } else {
         if (event.type_ == PointerEvent::Type::CANCEL) {
@@ -303,7 +313,8 @@ void ElementHost::OnPointer(PointerEvent event) {
     active_input_ = &dispatch;
     XOS::Common::ScopeExit restore([&]() noexcept { active_input_ = dispatch.previous_; });
     ViewEvent         routed(GetPointerType(event.type_), *path.back(), event);
-    DispatchEvent(routed, this);
+    DispatchEvent(
+        routed, this, useCapture ? std::span<const std::shared_ptr<Element>>{} : std::span(path));
     if (event.type_ == PointerEvent::Type::UP || event.type_ == PointerEvent::Type::CANCEL) {
         captured_.reset();
     }
@@ -393,24 +404,43 @@ void ElementHost::UpdatePointerCursor(Element* target) {
         return;
     }
     UpdateHoverState(target);
+
+    const auto localDefault = [&](const Element& view, bool captured) {
+        const auto fallback = captured ? CursorKind::AUTO : view.GetDefaultCursorKind();
+        if (pointer_position_ && (captured || fallback != CursorKind::AUTO)) {
+            const auto transform = GetTransformToWindow(view);
+            if (const auto inverse = transform ? transform->invert() : std::nullopt) {
+                const auto point = inverse->mapPoint(*pointer_position_);
+                if (point.isFinite()) {
+                    return view.GetDefaultCursorKindAt(point, captured);
+                }
+            }
+        }
+        return fallback;
+    };
+    const auto apply = [&](const Element& view, bool captured) {
+        if (!view.IsEnabled() || (view.cursor_ && view.cursor_->shape_ == CursorKind::INHERIT)) {
+            return false;
+        }
+        const auto preferred = captured || !view.cursor_ || view.cursor_->shape_ == CursorKind::AUTO
+                                   ? localDefault(view, captured)
+                                   : CursorKind::AUTO;
+        if (preferred == CursorKind::AUTO && (captured || !view.cursor_)) {
+            return false;
+        }
+        auto cursor = view.cursor_.value_or(Cursor{});
+        if (cursor.shape_ == CursorKind::AUTO) {
+            cursor.shape_ = preferred == CursorKind::AUTO ? CursorKind::ARROW : preferred;
+        }
+        window_->SetCursor(cursor);
+        return true;
+    };
+
+    if (const auto capture = captured_.lock(); capture && apply(*capture, true)) {
+        return;
+    }
     for (auto* current = target; current; current = current->parent_) {
-        const auto& view = *current;
-        if (!view.IsEnabled()) {
-            continue;
-        }
-        if (view.cursor_ && view.cursor_->shape_ == CursorKind::INHERIT) {
-            continue;
-        }
-        const auto preferred = view.GetDefaultCursorKind();
-        if (view.cursor_ || preferred != CursorKind::AUTO) {
-            auto cursor = view.cursor_.value_or(Cursor{});
-            if (cursor.shape_ == CursorKind::AUTO) {
-                cursor.shape_ = preferred;
-            }
-            if (cursor.shape_ == CursorKind::AUTO) {
-                cursor.shape_ = CursorKind::ARROW;
-            }
-            window_->SetCursor(cursor);
+        if (apply(*current, false)) {
             return;
         }
     }
@@ -804,46 +834,84 @@ bool ElementHost::FocusNext(bool backwards) {
  * @brief Traverse a stable DOM-style path while listeners may mutate the live tree.
  * @param event Dispatch-local event.
  * @param host Optional host used to convert window coordinates.
+ * @param hitPath Already-retained root-to-target path, or empty for a new path.
  */
-void ElementHost::DispatchEvent(ViewEvent& event, const ElementHost* host) {
+void ElementHost::DispatchEvent(
+    ViewEvent&                                event,
+    const ElementHost*                        host,
+    std::span<const std::shared_ptr<Element>> hitPath) {
     if (!event.GetTarget().HasEventSubscriber(event.GetType())) {
         return;
     }
 
-    // Holding references preserves the original path when a listener detaches an ancestor.
-    std::vector<std::shared_ptr<Element>> ancestors;
-    auto                                  target = event.GetTarget().weak_from_this().lock();
-    for (auto* parent = event.GetTarget().parent_; parent; parent = parent->parent_) {
-        if (auto owned = parent->weak_from_this().lock()) {
-            ancestors.push_back(std::move(owned));
+    // Ordinary pointer input already owns a stable route. Semantic and captured events
+    // construct their route from the live tree before the first listener runs.
+    std::vector<std::shared_ptr<Element>>     ownedAncestors;
+    std::shared_ptr<Element>                  ownedTarget;
+    std::span<const std::shared_ptr<Element>> ancestors;
+    if (hitPath.empty()) {
+        ownedTarget = event.GetTarget().weak_from_this().lock();
+        for (auto* parent = event.GetTarget().parent_; parent; parent = parent->parent_) {
+            if (auto owned = parent->weak_from_this().lock()) {
+                ownedAncestors.push_back(std::move(owned));
+            }
         }
+        std::ranges::reverse(ownedAncestors);
+        ancestors = ownedAncestors;
+    } else {
+        ancestors = hitPath.first(hitPath.size() - 1);
     }
+
     const auto* pointer     = std::get_if<PointerEvent>(&event.value_);
     const auto  source      = pointer ? std::optional(*pointer) : std::nullopt;
     auto        targetPoint = source ? SkPoint::Make(source->x_, source->y_) : SkPoint::Make(0, 0);
-    std::vector<SkPoint> localPoints;
+    std::array<SkPoint, 12> inlinePoints;
+    std::vector<SkPoint>    overflowPoints;
+    std::span<SkPoint>      localPoints;
     if (host && source) {
-        // Snapshot the coordinate chain before callbacks can mutate transforms or tree order.
-        localPoints.resize(ancestors.size());
-        const auto     windowPoint   = targetPoint;
-        auto           localToWindow = SkMatrix::I();
-        const Element* parent        = nullptr;
-        const auto     advance       = [&](const Element& view) {
+        // Snapshot local points before callbacks can change the layout, transforms or stacking.
+        event.window_pointer_ = targetPoint;
+        if (ancestors.size() <= inlinePoints.size()) {
+            localPoints = std::span(inlinePoints).first(ancestors.size());
+        } else {
+            overflowPoints.resize(ancestors.size());
+            localPoints = overflowPoints;
+        }
+
+        const auto              windowPoint = targetPoint;
+        const Element*          parent      = nullptr;
+        SkPoint                 translation{0, 0};
+        std::optional<SkMatrix> localToWindow;
+        const auto              advance = [&](const Element& view) {
             const auto offset = parent ? parent->GetChildOffset(view)
-                                          : host->popup_ && host->popup_->content_.get() == &view
-                                              ? host->popup_->offset_
-                                              : SkPoint::Make(0, 0);
-            localToWindow.preConcat(view.GetParentTransform(offset));
-            parent             = &view;
-            const auto inverse = localToWindow.invert();
+                                             : host->popup_ && host->popup_->content_.get() == &view
+                                                 ? host->popup_->offset_
+                                                 : SkPoint::Make(0, 0);
+            parent            = &view;
+            if (view.HasTransform()) {
+                if (!localToWindow) {
+                    localToWindow = SkMatrix::Translate(translation.x(), translation.y());
+                }
+                localToWindow->preConcat(view.GetParentTransform(offset));
+            } else {
+                const auto x = view.bounds_.left() + offset.x();
+                const auto y = view.bounds_.top() + offset.y();
+                if (!localToWindow) {
+                    translation.offset(x, y);
+                    return windowPoint - translation;
+                }
+                localToWindow->preTranslate(x, y);
+            }
+            const auto inverse = localToWindow->invert();
             return inverse ? inverse->mapPoint(windowPoint) : windowPoint;
         };
-        for (auto index = ancestors.size(); index > 0; --index) {
-            localPoints[index - 1] = advance(*ancestors[index - 1]);
+        for (std::size_t index = 0; index < ancestors.size(); ++index) {
+            localPoints[index] = advance(*ancestors[index]);
         }
         targetPoint = advance(event.GetTarget());
     }
-    auto deliver = [&](Element& view, EventPhase phase, SkPoint point) {
+
+    const auto deliver = [&](Element& view, EventPhase phase, SkPoint point) {
         event.current_ = &view;
         event.phase_   = phase;
         if (source) {
@@ -860,16 +928,17 @@ void ElementHost::DispatchEvent(ViewEvent& event, const ElementHost* host) {
             view.Notify(event, phase);
         }
     };
-    for (auto index = ancestors.size(); index > 0 && !event.propagation_stopped_; --index) {
+    for (std::size_t index = 0; index < ancestors.size() && !event.propagation_stopped_; ++index) {
         deliver(
-            *ancestors[index - 1],
+            *ancestors[index],
             EventPhase::CAPTURE,
-            localPoints.empty() ? targetPoint : localPoints[index - 1]);
+            localPoints.empty() ? targetPoint : localPoints[index]);
     }
     if (!event.propagation_stopped_) {
         deliver(event.GetTarget(), EventPhase::TARGET, targetPoint);
     }
-    for (std::size_t index = 0; index < ancestors.size() && !event.propagation_stopped_; ++index) {
+    for (auto index = ancestors.size(); index > 0 && !event.propagation_stopped_;) {
+        --index;
         deliver(
             *ancestors[index],
             EventPhase::BUBBLE,

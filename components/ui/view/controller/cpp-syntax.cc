@@ -1,0 +1,347 @@
+/**
+ * @file cpp-syntax.cc
+ * @brief Finds C++ highlighting spans without parsing types or constructing a syntax tree.
+ */
+
+#include "cpp-syntax.h"
+
+#include <algorithm>
+#include <optional>
+
+namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Physical line boundaries recognized by the editor.
+ */
+constexpr std::u16string_view kBreaks = u"\r\n\u2028\u2029";
+
+/**
+ * @brief Find ASCII digits used by preprocessing numbers.
+ * @param ch UTF-16 code unit to test.
+ * @return True for an ASCII number.
+ */
+bool IsDigit(char16_t ch) noexcept {
+    return ch >= u'0' && ch <= u'9';
+}
+
+/**
+ * @brief Recognize identifier code units, retaining non-ASCII identifiers as complete words.
+ * @param ch UTF-16 code unit to test.
+ * @return True for an identifier character or digit.
+ */
+bool IsIdentifier(char16_t ch) noexcept {
+    return (ch >= u'a' && ch <= u'z') || (ch >= u'A' && ch <= u'Z') || ch == u'_' || IsDigit(ch) ||
+           (ch >= 128 && kBreaks.find(ch) == std::u16string_view::npos);
+}
+
+/**
+ * @brief Locate the end of a delimited token from its opening or inherited state.
+ * @param text Source segment.
+ * @param start Offset after the opening delimiter.
+ * @param delimiter A closing delimiter, or "//" for an escaped line comment.
+ * @return Exclusive token end within this source segment.
+ */
+std::size_t FindDelimitedEnd(
+    std::u16string_view text,
+    std::size_t         start,
+    std::u16string_view delimiter) noexcept {
+    if (delimiter.size() > 1 && delimiter != u"//") {
+        const auto end = text.find(delimiter, start);
+        return end == std::u16string_view::npos ? text.size() : end + delimiter.size();
+    }
+
+    const bool lineComment = delimiter == u"//";
+    while (start < text.size()) {
+        const auto ch = text[start];
+        if (ch == u'\\' && start + 1 < text.size()) {
+            const auto next = text[start + 1];
+            if (!lineComment || kBreaks.find(next) != std::u16string_view::npos) {
+                start +=
+                    next == u'\r' && start + 2 < text.size() && text[start + 2] == u'\n' ? 3 : 2;
+                continue;
+            }
+        }
+        if (kBreaks.find(ch) != std::u16string_view::npos) {
+            return start;
+        }
+        if (!lineComment && ch == delimiter.front()) {
+            return start + 1;
+        }
+        ++start;
+    }
+    return text.size();
+}
+
+/**
+ * @brief Recognize a comment, quoted literal or raw string at a potential opening code unit.
+ * @param text Source segment.
+ * @param start Position of a quote, apostrophe or slash.
+ * @param closing Output closing delimiter, empty for a non-delimiter.
+ * @return Offset after the token, or start when no token opens here.
+ */
+std::size_t ReadDelimited(std::u16string_view text, std::size_t start, std::u16string& closing) {
+    closing.clear();
+    const auto  ch   = text[start];
+    std::size_t from = start + 1;
+    if (ch == u'/' && from < text.size() && (text[from] == u'/' || text[from] == u'*')) {
+        closing = text[from++] == u'/' ? u"//" : u"*/";
+    } else if (ch == u'"' || ch == u'\'') {
+        if (ch == u'\'' && start > 0 && IsIdentifier(text[start - 1])) {
+            auto word = start;
+            while (word > 0 && IsIdentifier(text[word - 1])) {
+                --word;
+            }
+            const auto prefix = text.substr(word, start - word);
+            if (prefix != u"L" && prefix != u"u" && prefix != u"U" && prefix != u"u8") {
+                return start;
+            }
+        }
+        if (ch == u'"' && start > 0 && text[start - 1] == u'R') {
+            const auto candidate = text.substr(from, 17);
+            const auto open      = candidate.find_first_of(u"( )\\\t\r\n");
+            if (open != std::u16string_view::npos && candidate[open] == u'(') {
+                closing = u")";
+                closing.append(candidate.substr(0, open));
+                closing += u'"';
+                from += open + 1;
+            }
+        }
+        if (closing.empty()) {
+            closing.assign(1, ch);
+        }
+    } else {
+        return start;
+    }
+    return FindDelimitedEnd(text, from, closing);
+}
+
+/**
+ * @brief Pick a syntax color for a C++ identifier.
+ * @param word Entire borrowed identifier.
+ * @param followedByParen True when the next significant character is a left parenthesis.
+ * @return Syntax role, or no value for a plain identifier.
+ */
+std::optional<CppToken> ClassifyWord(std::u16string_view word, bool followedByParen) noexcept {
+    static constexpr std::u16string_view kTypes[]{
+        u"auto",
+        u"bool",
+        u"char",
+        u"char16_t",
+        u"char32_t",
+        u"char8_t",
+        u"double",
+        u"float",
+        u"int",
+        u"long",
+        u"short",
+        u"signed",
+        u"unsigned",
+        u"void",
+        u"wchar_t"};
+    static constexpr std::u16string_view kKeywords[]{
+        u"alignas",
+        u"alignof",
+        u"and",
+        u"and_eq",
+        u"asm",
+        u"bitand",
+        u"bitor",
+        u"break",
+        u"case",
+        u"catch",
+        u"class",
+        u"co_await",
+        u"co_return",
+        u"co_yield",
+        u"compl",
+        u"concept",
+        u"const",
+        u"const_cast",
+        u"consteval",
+        u"constexpr",
+        u"constinit",
+        u"continue",
+        u"decltype",
+        u"default",
+        u"delete",
+        u"do",
+        u"dynamic_cast",
+        u"else",
+        u"enum",
+        u"explicit",
+        u"export",
+        u"extern",
+        u"for",
+        u"friend",
+        u"goto",
+        u"if",
+        u"import",
+        u"inline",
+        u"module",
+        u"mutable",
+        u"namespace",
+        u"new",
+        u"noexcept",
+        u"not",
+        u"not_eq",
+        u"operator",
+        u"or",
+        u"or_eq",
+        u"private",
+        u"protected",
+        u"public",
+        u"register",
+        u"reinterpret_cast",
+        u"requires",
+        u"return",
+        u"sizeof",
+        u"static",
+        u"static_assert",
+        u"static_cast",
+        u"struct",
+        u"switch",
+        u"template",
+        u"this",
+        u"thread_local",
+        u"throw",
+        u"try",
+        u"typedef",
+        u"typeid",
+        u"typename",
+        u"union",
+        u"using",
+        u"virtual",
+        u"volatile",
+        u"while",
+        u"xor",
+        u"xor_eq"};
+
+    if (std::ranges::binary_search(kTypes, word)) {
+        return CppToken::TYPE;
+    }
+    if (std::ranges::binary_search(kKeywords, word)) {
+        return CppToken::KEYWORD;
+    }
+    if (word == u"true" || word == u"false" || word == u"nullptr") {
+        return CppToken::NUMBER;
+    }
+    return followedByParen ? std::optional(CppToken::FUNCTION) : std::nullopt;
+}
+
+/**
+ * @brief Identify a directive marker preceded only by indentation on its physical line.
+ * @param text Source segment containing the marker.
+ * @param start Offset of the hash character.
+ * @return True when it introduces a preprocessor directive.
+ */
+bool IsDirectiveStart(std::u16string_view text, std::size_t start) noexcept {
+    while (start > 0 && (text[start - 1] == u' ' || text[start - 1] == u'\t')) {
+        --start;
+    }
+    return start == 0 || kBreaks.find(text[start - 1]) != std::u16string_view::npos;
+}
+
+}
+
+/**
+ * @brief Record only source constructs that can span independently laid-out blocks.
+ * @param text Committed UTF-16 source.
+ * @param spans Output retaining its allocated capacity between edits.
+ */
+void IndexCppContinuations(std::u16string_view text, std::vector<CppContinuation>& spans) {
+    spans.clear();
+    std::u16string closing;
+    for (auto start = text.find_first_of(u"\"'/"); start != std::u16string_view::npos;) {
+        const auto end = ReadDelimited(text, start, closing);
+        if (end > start &&
+            text.substr(start, end - start).find_first_of(kBreaks) != std::u16string_view::npos) {
+            spans.push_back({start, end, closing});
+        }
+        start = text.find_first_of(u"\"'/", std::max(end, start + 1));
+    }
+}
+
+/**
+ * @brief Color the visible source region with its inherited comment or string state.
+ * @param text UTF-16 source segment.
+ * @param context Closing delimiter active at the start of the block, or empty.
+ * @param visit Receives nonoverlapping syntax spans in source order.
+ */
+void VisitCppTokens(
+    std::u16string_view                                            text,
+    std::u16string_view                                            context,
+    const std::function<void(std::size_t, std::size_t, CppToken)>& visit) {
+    auto start = std::size_t{0};
+    if (!context.empty()) {
+        start = FindDelimitedEnd(text, 0, context);
+        if (start != 0) {
+            visit(
+                0,
+                start,
+                context == u"*/" || context == u"//" ? CppToken::COMMENT : CppToken::STRING);
+        }
+    }
+
+    std::u16string closing;
+    while (start < text.size()) {
+        const auto ch  = text[start];
+        const auto end = (ch == u'\"' || ch == u'\'' || ch == u'/')
+                             ? ReadDelimited(text, start, closing)
+                             : start;
+        if (end > start) {
+            visit(start, end, ch == u'/' ? CppToken::COMMENT : CppToken::STRING);
+            start = end;
+        } else if (ch == u'#' && IsDirectiveStart(text, start)) {
+            const auto first = text.find_first_not_of(u" \t", start + 1);
+            auto       next  = first == std::u16string_view::npos ? start + 1 : first;
+            while (next < text.size() && IsIdentifier(text[next])) {
+                ++next;
+            }
+            visit(start, next, CppToken::KEYWORD);
+            if (first < next && text.substr(first, next - first) == u"include") {
+                const auto header = text.find_first_not_of(u" \t", next);
+                if (header < text.size() && text[header] == u'<') {
+                    const auto close = text.find_first_of(u">\r\n", header + 1);
+                    if (close < text.size() && text[close] == u'>') {
+                        visit(header, close + 1, CppToken::STRING);
+                        next = close + 1;
+                    }
+                }
+            }
+            start = next;
+        } else if (
+            IsDigit(ch) || (ch == u'.' && start + 1 < text.size() && IsDigit(text[start + 1]))) {
+            auto next = start + 1;
+            while (next < text.size()) {
+                const auto c = text[next];
+                const bool exponent =
+                    (c == u'+' || c == u'-') &&
+                    std::u16string_view(u"eEpP").find(text[next - 1]) != std::u16string_view::npos;
+                if (!IsIdentifier(c) && c != u'.' && c != u'\'' && !exponent) {
+                    break;
+                }
+                ++next;
+            }
+            visit(start, next, CppToken::NUMBER);
+            start = next;
+        } else if (IsIdentifier(ch)) {
+            auto next = start + 1;
+            while (next < text.size() && IsIdentifier(text[next])) {
+                ++next;
+            }
+            const auto significant = text.find_first_not_of(u" \t", next);
+            const auto token       = ClassifyWord(
+                text.substr(start, next - start),
+                significant < text.size() && text[significant] == u'(');
+            if (token) {
+                visit(start, next, *token);
+            }
+            start = next;
+        } else {
+            ++start;
+        }
+    }
+}
+
+}

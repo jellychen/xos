@@ -45,8 +45,8 @@ public:
     }
 
     /**
-     * @brief Borrow the finite bounds of immutable triangle positions.
-     * @return Local bounds, or empty for non-triangle geometry or nonfinite coordinates.
+     * @brief Borrow the finite bounds of immutable triangle positions or wide-line endpoints.
+     * @return Local bounds when available for this geometry.
      */
     [[nodiscard]] const std::optional<GeometryBounds>& LocalBounds() const noexcept {
         return bounds_;
@@ -84,11 +84,32 @@ public:
     }
 
     /**
+     * @brief Instance count of each full page in the ordered wide-line buffer.
+     */
+    static constexpr std::uint32_t kWideLineBoundsPageSize = 2048;
+
+    /**
+     * @brief Borrow one immutable endpoint box per consecutive page of wide-line instances.
+     * @return Empty when the whole geometry fits in one page or uses another topology.
+     */
+    [[nodiscard]] std::span<const GeometryBounds> WideLinePageBounds() const noexcept {
+        return wide_line_page_bounds_;
+    }
+
+    /**
      * @brief Return the local axes that vary between the endpoints of any wide line segment.
      * @return A bit mask with X, Y and Z in bits zero through two.
      */
     [[nodiscard]] unsigned WideLineVaryingAxes() const noexcept {
         return wide_line_varying_axes_;
+    }
+
+    /**
+     * @brief Check whether a wide-line packet carries any connected endpoints.
+     * @return True when at least one endpoint references an adjacent segment.
+     */
+    [[nodiscard]] bool WideLineHasJoins() const noexcept {
+        return wide_line_has_joins_;
     }
 
     /**
@@ -370,12 +391,22 @@ private:
     std::vector<LineSegment> wide_segments_;
 
     /**
+     * @brief Optional subdivisions of the shared endpoint buffer in submission order.
+     */
+    std::vector<GeometryBounds> wide_line_page_bounds_;
+
+    /**
      * @brief Packed, visible Gaussian instances for the receiving View.
      */
     std::vector<ProjectedGaussian> gaussians_;
 
     /** @brief Local axes with at least one nonconstant wide line segment. */
     unsigned wide_line_varying_axes_{};
+
+    /**
+     * @brief Cached at construction so independent strokes skip adjacency work at draw time.
+     */
+    bool wide_line_has_joins_{};
 
     /**
      * @brief Midpoint of non-triangle bounds used for transparent sorting.

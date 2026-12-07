@@ -11,6 +11,41 @@
 #include <android/looper.h>
 
 namespace XOS::Common::Tests {
+namespace {
+
+/**
+ * @brief Reattach from a discarded task's destructor and verify the new registration still wakes.
+ */
+void CheckReattachDuringShutdown() {
+    using namespace std::chrono_literals;
+    using Task = SequencedTaskRunner::Task;
+    auto old   = EventLooper::Create(EventLooper::Mode::HOST);
+    CHECK(old);
+    std::unique_ptr<EventLooper> replacement;
+    const auto                   reattach = [&](bool*) noexcept {
+        auto created = EventLooper::Create(EventLooper::Mode::HOST);
+        CHECK(created);
+        replacement = std::move(created).GetValue();
+    };
+    bool marker = false;
+    CHECK(old.GetValue()->GetTaskRunner().TryPost(
+        Task([guard = std::unique_ptr<bool, decltype(reattach)>(&marker, reattach)] {
+            static_cast<void>(guard);
+            CHECK(false);
+        })));
+    old.GetValue().reset();
+    CHECK(replacement && EventLooper::Current() == replacement.get());
+    bool dispatched = false;
+    CHECK(replacement->GetTaskRunner().TryPost(
+        Task([&] { CHECK(Timer::Current()->SetTimeout([&] { dispatched = true; }, 5)); })));
+    const auto deadline = Deadline::After(3s);
+    while (!dispatched) {
+        CHECK(!deadline.IsExpired());
+        CHECK(ALooper_pollOnce(100, nullptr, nullptr, nullptr) != ALOOPER_POLL_ERROR);
+    }
+}
+
+}  // namespace
 
 /**
  * @brief Check unsupported attachment, callback delivery, shutdown and reattachment.
@@ -22,6 +57,7 @@ void TestAndroidEventLooper() {
     const auto unsupported = EventLooper::Create(EventLooper::Mode::HOST);
     CHECK(!unsupported && unsupported.GetError() == std::errc::operation_not_supported);
     CHECK(ALooper_prepare(0));
+    CheckReattachDuringShutdown();
 
     {
         auto created = EventLooper::Create(EventLooper::Mode::HOST);

@@ -78,24 +78,21 @@ std::error_code CopyDirectory(
     if (error) {
         return error;
     }
-    std::vector<NativePath> ignored;
+    std::vector<NativePath>          ignored;
+    std::vector<Fs::directory_entry> listed;
+    const Fs::directory_iterator     end;
     if (options.ignore_) {
         std::vector<NativePath> names;
-        auto                    scan = entries;
-        for (; scan != Fs::directory_iterator(); scan.increment(error)) {
-            if (error) {
-                return error;
-            }
-            names.push_back(scan->path().filename());
+        // Copy the same entries the callback sees, even if it changes the source directory.
+        for (; !error && entries != end; entries.increment(error)) {
+            listed.push_back(*entries);
+            names.push_back(entries->path().filename());
         }
         if (error) {
             return error;
         }
         ignored = options.ignore_(from, names);
-        entries = Fs::directory_iterator(from, error);
-        if (error) {
-            return error;
-        }
+        std::sort(ignored.begin(), ignored.end());
     }
     const bool created = Fs::create_directories(to, error);
     if (error) {
@@ -105,54 +102,52 @@ std::error_code CopyDirectory(
         return Error(std::errc::file_exists);
     }
 
-    for (; entries != Fs::directory_iterator(); entries.increment(error)) {
-        if (error) {
-            return error;
-        }
-        const auto& source = entries->path();
-        const auto  name   = source.filename();
-        if (std::find(ignored.begin(), ignored.end(), name) != ignored.end()) {
-            continue;
+    const auto copyEntry = [&](const Fs::directory_entry& entry) -> std::error_code {
+        std::error_code statusError;
+        const auto&     source = entry.path();
+        const auto      name   = source.filename();
+        if (std::binary_search(ignored.begin(), ignored.end(), name)) {
+            return {};
         }
         const auto target = to / name;
         const bool link   = Path::IsLink(source) || Path::IsJunction(source);
         if (link && options.symlinks_) {
-            Fs::copy_symlink(source, target, error);
-            if (!error) {
-                error = CopyStat(source, target, false);
-            }
-        } else {
-            const auto status = entries->status(error);
-            if (link && options.ignore_dangling_symlinks_ &&
-                (error == std::errc::no_such_file_or_directory ||
-                 status.type() == Fs::file_type::not_found)) {
-                error.clear();
-                continue;
-            }
-            if (!error) {
-                if (Fs::is_directory(status)) {
-                    if (link) {
-                        const auto identity = Path::Stat(source);
-                        if (!identity) {
-                            return identity.GetError();
-                        }
-                        if (const auto nested = CheckSeparate(identity.GetValue(), target)) {
-                            return nested;
-                        }
-                    }
-                    error = CopyDirectory(source, target, options, ancestors);
-                } else {
-                    const auto copy = options.copy_function_
-                                          ? options.copy_function_(source, target)
-                                          : Copy2(source, target);
-                    if (!copy) {
-                        error = copy.GetError();
-                    }
+            Fs::copy_symlink(source, target, statusError);
+            return statusError ? statusError : CopyStat(source, target, false);
+        }
+        const auto status = entry.status(statusError);
+        if (link && options.ignore_dangling_symlinks_ &&
+            (statusError == std::errc::no_such_file_or_directory ||
+             status.type() == Fs::file_type::not_found)) {
+            return {};
+        }
+        if (statusError) {
+            return statusError;
+        }
+        if (Fs::is_directory(status)) {
+            if (link) {
+                const auto identity = Path::Stat(source);
+                if (!identity) {
+                    return identity.GetError();
+                }
+                if (const auto nested = CheckSeparate(identity.GetValue(), target)) {
+                    return nested;
                 }
             }
+            return CopyDirectory(source, target, options, ancestors);
         }
-        if (error) {
-            return error;
+        const auto copy =
+            options.copy_function_ ? options.copy_function_(source, target) : Copy2(source, target);
+        return copy ? std::error_code{} : copy.GetError();
+    };
+    for (const auto& entry : listed) {
+        if (const auto failure = copyEntry(entry)) {
+            return failure;
+        }
+    }
+    for (; !error && entries != end; entries.increment(error)) {
+        if (const auto failure = copyEntry(*entries)) {
+            return failure;
         }
     }
     // Set timestamps after all child creates have completed.

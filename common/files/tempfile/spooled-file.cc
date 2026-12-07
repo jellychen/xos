@@ -116,7 +116,9 @@ Bytes SpooledFile::Write(std::span<const std::uint8_t> input) {
         }
     }
     const auto transfer = disk_->GetFile().WriteBestEffort(input);
-    return transfer.error_ ? Bytes::Failure(transfer.error_) : Bytes::Success(transfer.bytes_);
+    // The native cursor has already advanced. Report the accepted prefix so a retry can resume.
+    return transfer.error_ && transfer.bytes_ == 0 ? Bytes::Failure(transfer.error_)
+                                                   : Bytes::Success(transfer.bytes_);
 }
 
 /**

@@ -3131,6 +3131,63 @@ function CaptureMaterialBlending() {
 }
 
 /**
+ * @brief Blend premultiplied fragments using the stock separate WebGL factors and equations.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Eight RGB swatches.
+ */
+function CaptureCustomBlending() {
+    const camera = new THREE.OrthographicCamera(-4, 4, 2, -2, 0.5, 12);
+    camera.position.z = 4;
+    const scene = new THREE.Scene();
+    const base = new THREE.PlaneGeometry(1.75, 1.75);
+    const front = new THREE.PlaneGeometry(1.25, 1.25);
+    const constants = (source, destination, red, green, blue, alpha) => ({
+        blendSrc: source, blendDst: destination,
+        blendColor: new THREE.Color(red, green, blue), blendAlpha: alpha,
+    });
+    const styles = [
+        { blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+            blendEquation: THREE.SubtractEquation, blendEquationAlpha: THREE.MaxEquation },
+        { blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+            blendEquation: THREE.ReverseSubtractEquation, blendEquationAlpha: THREE.SubtractEquation,
+            blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor },
+        { blendSrc: THREE.ZeroFactor, blendDst: THREE.ZeroFactor, blendEquation: THREE.MinEquation },
+        { blendSrc: THREE.ZeroFactor, blendDst: THREE.ZeroFactor,
+            blendEquation: THREE.MaxEquation, blendEquationAlpha: THREE.MinEquation },
+        constants(THREE.ConstantColorFactor, THREE.OneMinusConstantColorFactor, 0.25, 0.5, 0.75, 0.5),
+        constants(THREE.ConstantColorFactor, THREE.OneMinusConstantColorFactor, 0.75, 0.25, 0.5, 0.25),
+        constants(THREE.ConstantAlphaFactor, THREE.OneMinusConstantAlphaFactor, 0.125, 0.25, 0.5, 0.75),
+        { blendSrc: THREE.SrcAlphaSaturateFactor, blendDst: THREE.DstAlphaFactor,
+            blendDstAlpha: THREE.ZeroFactor },
+    ];
+    const opacities = [0.5, 0.5, 0.25, 0.75, 0.5, 0.5, 0.5, 0.75];
+    const alphas = [128, 128, 64, 128, 128, 128, 128, 191];
+    const alphaChecks = [];
+    for (const [i, settings] of styles.entries()) {
+        const x = 2 * (i % 4) - 3, y = i < 4 ? 1 : -1;
+        const background = new THREE.Mesh(base, new THREE.MeshBasicMaterial({
+            color: new THREE.Color(0.25, 0.5, 0.375), opacity: 0.5, transparent: true,
+            premultipliedAlpha: true, depthWrite: false,
+        }));
+        const surface = new THREE.Mesh(front, new THREE.MeshBasicMaterial({
+            color: new THREE.Color(0.5, 0.25, 0.75), opacity: opacities[i], transparent: true,
+            premultipliedAlpha: true, depthWrite: false, blending: THREE.CustomBlending, ...settings,
+        }));
+        background.position.set(x, y, 0);
+        surface.position.set(x, y, 0.5);
+        surface.renderOrder = 1;
+        scene.add(background, surface);
+        alphaChecks.push([32 + 64 * (i % 4), 32 + 64 * Math.floor(i / 4), alphas[i]]);
+    }
+    try {
+        return CaptureLinearRaster(scene, camera, 256, 128, 0, alphaChecks);
+    } finally {
+        scene.traverse(node => node.material?.dispose());
+        front.dispose();
+        base.dispose();
+    }
+}
+
+/**
  * @brief Capture the original Three.js depth functions and write behavior in one render target.
  * @return {{width: number, height: number, revision: string, pixels: number[]}} Depth swatches.
  */
@@ -3981,6 +4038,9 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
     }
     if (fixture === "material-blending") {
         return CaptureMaterialBlending();
+    }
+    if (fixture === "custom-blending") {
+        return CaptureCustomBlending();
     }
     if (fixture === "depth-controls") {
         return CaptureDepthControls();

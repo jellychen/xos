@@ -16,6 +16,7 @@
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 #include "builder-probe.h"
+#include "frame-deadline-probe.h"
 #include "../large-editor-document.h"
 #include "../sublime-editor-document.h"
 
@@ -48,6 +49,13 @@ namespace XOS::UI {
  * @return True when the native frame and caret checks pass.
  */
 bool CheckNativeLargeEditor(Application& app, RenderMode mode, std::string_view document);
+
+/**
+ * @brief Exercise wheel damping while an editor receives native display frames.
+ * @param app Current native application.
+ * @return True when delayed wheel updates and direct device deltas behave as configured.
+ */
+bool CheckNativeEditorScroll(Application& app);
 
 /**
  * @brief Measure and verify twenty thousand simultaneous visible draws.
@@ -675,10 +683,17 @@ void CheckElementTransforms() {
 
     SkPoint targetPoint = SkPoint::Make(-1, -1);
     SkPoint parentPoint = SkPoint::Make(-1, -1);
+    std::optional<SkPoint> windowPoint;
     group->AddEventListener("pointer-down", EventPhase::CAPTURE, [&](ViewEvent& event) {
         if (const auto* pointer = std::get_if<PointerEvent>(&event.GetValue())) {
             parentPoint = SkPoint::Make(pointer->x_, pointer->y_);
+            windowPoint = event.GetWindowPointerPosition();
         }
+    });
+    child->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent& event) {
+        Require(
+            event.GetWindowPointerPosition() == windowPoint,
+            "share one original window point between all pointer phases");
     });
     child->SetPointerHandler([&](const PointerEvent& event) {
         if (event.type_ == PointerEvent::Type::DOWN) {
@@ -697,6 +712,9 @@ void CheckElementTransforms() {
     group->SetEnabled(true);
     host->OnPointer({PointerEvent::Type::DOWN, 52, 60});
     host->OnPointer({PointerEvent::Type::UP, 52, 60});
+    Require(
+        windowPoint == SkPoint::Make(52, 60),
+        "preserve the original window point alongside transformed listener coordinates");
     Require(
         std::abs(targetPoint.x() - 5) < .01f && std::abs(targetPoint.y() - 4) < .01f &&
             std::abs(parentPoint.x() - 2) < .01f && std::abs(parentPoint.y() - 20) < .01f,
@@ -858,6 +876,57 @@ void CheckElementStacking(SkSurface& surface) {
 }
 
 /**
+ * @brief Verify that a deep input path retains its coordinates after capture alters the tree.
+ */
+void CheckPointerRouteSnapshot() {
+    constexpr int kDepth = 14;
+    const auto    root   = std::make_shared<ElementGroup>();
+    auto          parent = root;
+    for (int depth = 0; depth < kDepth; ++depth) {
+        auto child = std::make_shared<ElementGroup>();
+        child->EditLayout([](YGNodeRef node) {
+            YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+            YGNodeStyleSetPosition(node, YGEdgeLeft, 1);
+            YGNodeStyleSetPosition(node, YGEdgeTop, 1);
+            YGNodeStyleSetWidth(node, 60);
+            YGNodeStyleSetHeight(node, 60);
+        });
+        Require(parent->AddChild(child), "build a pointer route beyond the inline snapshot");
+        parent = std::move(child);
+    }
+    const auto leaf = std::make_shared<Element>();
+    Require(
+        leaf->SetAttribute("width", "40") && leaf->SetAttribute("height", "40") &&
+            parent->AddChild(leaf),
+        "attach the deep pointer target");
+    int        target = 0;
+    int        bubble = 0;
+    const auto point  = SkPoint::Make(30, 30);
+    root->AddEventListener("pointer-move", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        Require(
+            &event.GetTarget() == leaf.get() && event.GetWindowPointerPosition() == point &&
+                parent->RemoveChild(*leaf) == leaf,
+            "detach the hit view while retaining its original event route");
+    });
+    leaf->AddEventListener("pointer-move", EventPhase::TARGET, [&](ViewEvent& event) {
+        const auto& local = std::get<PointerEvent>(event.GetValue());
+        Require(
+            local.x_ == point.x() - kDepth && local.y_ == point.y() - kDepth &&
+                event.GetWindowPointerPosition() == point,
+            "retain the original coordinate snapshot after detachment");
+        ++target;
+    });
+    root->AddEventListener("pointer-move", EventPhase::BUBBLE, [&](ViewEvent&) { ++bubble; });
+    const auto window  = std::make_shared<TestWindow>();
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(100, 100));
+    Require(host && surface, "attach the deep pointer fixture");
+    host->Draw(*surface->getCanvas(), {100, 100, 1});
+    host->OnPointer({PointerEvent::Type::MOVE, point.x(), point.y()});
+    Require(target == 1 && bubble == 1, "finish both phases of the retained input route");
+}
+
+/**
  * @brief Measure position queries over a stable grid and verify each returned element.
  * @param output Stream receiving query latency in microseconds.
  */
@@ -921,6 +990,29 @@ void CheckDensePicking(std::ostream& output) {
     measure("Frontmost sibling picking", [&](int) {
         return std::pair(SkPoint::Make(kColumns * kSide - 1, kHeight - 1), children.back().get());
     });
+
+    // Exercise the native event route through the same 50,000-element spatial index.
+    std::size_t deliveries = 0;
+    root->AddEventListener("pointer-move", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        const auto* point = std::get_if<PointerEvent>(&event.GetValue());
+        Require(
+            point && event.GetWindowPointerPosition() == SkPoint::Make(point->x_, point->y_),
+            "deliver window and root coordinates during grid pointer dispatch");
+        ++deliveries;
+    });
+    std::array<double, kSamples> routing{};
+    for (int sample = 0; sample < kSamples; ++sample) {
+        const auto index = (sample * 17203) % kCount;
+        const auto x     = static_cast<float>(index % kColumns * kSide + 1);
+        const auto y     = static_cast<float>(index / kColumns * kSide + 1);
+        const auto begin = Window::Clock::now();
+        host->OnPointer({PointerEvent::Type::MOVE, x, y});
+        routing[sample] = Microseconds(Window::Clock::now() - begin).count();
+    }
+    Require(deliveries == routing.size(), "dispatch every sampled move through the capture path");
+    std::ranges::sort(routing);
+    output << "Grid pointer routing, " << kCount << " elements (us)  p50 " << routing[kSamples / 2]
+           << "  p95 " << routing[kSamples * 95 / 100 - 1] << "  max " << routing.back() << '\n';
 }
 
 /**
@@ -2285,6 +2377,67 @@ void CheckList() {
 }
 
 /**
+ * @brief Keep a surviving row and its input focus when the list evicts older entries.
+ */
+void CheckUniformListPrefixRemoval() {
+    auto        list       = std::make_shared<ListView>();
+    const auto  window     = std::make_shared<TestWindow>();
+    const auto  host       = ElementHost::Attach(window, list);
+    const auto  surface    = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(240, 100));
+    std::size_t first      = 0;
+    std::size_t boundIndex = 0;
+    const auto  draw       = [&] { host->Draw(*surface->getCanvas(), {240, 100, 1}); };
+    const auto  findRow    = [&](std::string_view text) -> std::shared_ptr<TextField> {
+        for (const auto& child : list->GetChildren()) {
+            if (auto row = std::dynamic_pointer_cast<TextField>(child);
+                row && row->GetText() == text) {
+                return row;
+            }
+        }
+        return {};
+    };
+    Require(
+        host && surface && list->SetRowHeight(20) &&
+            list->SetItems(
+                50000,
+                [] { return std::make_shared<TextField>(); },
+                [&](Element& view, std::size_t index) {
+                    auto&      row  = static_cast<TextField&>(view);
+                    const auto text = std::to_string(first + index);
+                    if (text == "12") {
+                        boundIndex = index;
+                    }
+                    if (row.GetText() != text) {
+                        Require(row.SetText(text), "bind the row's current logical record");
+                    }
+                }),
+        "install the rolling virtual list");
+    draw();
+    list->ScrollTo(243);
+    draw();
+    const auto editor = findRow("12");
+    Require(
+        editor && editor->RequestFocus() && boundIndex == 12,
+        "focus a surviving editor below the removed prefix");
+    editor->SetSelection(1, 1);
+    first = 3;
+    Require(
+        list->SetUniformItemCount(50000, 3), "evict a prefix and append the same number of rows");
+    draw();
+    const auto focused = host->GetTextInputState();
+    Require(
+        list->GetScrollOffset() == 183 && findRow("12") == editor && boundIndex == 9 &&
+            focused.text_ == u"12" && focused.caret_ == 1,
+        "preserve the record's view, fractional viewport offset, and active caret after eviction");
+    first += 10;
+    Require(list->SetUniformItemCount(49990, 10), "evict the record that owns keyboard focus");
+    draw();
+    Require(
+        std::ranges::none_of(list->GetChildren(), [&](const auto& row) { return row == editor; }),
+        "retire a focused row whose logical record was evicted");
+}
+
+/**
  * @brief Verify heterogeneous list boundaries and incremental appends at the scroll limit.
  */
 void CheckSizedList() {
@@ -2767,6 +2920,23 @@ void CheckScrollMotion() {
     Require(motion.Queue(10, 12, 200, start + 600ms), "start a motion before disabling it");
     motion.SetEnabled(false);
     Require(!motion.IsActive() && !motion.Queue(10, 12, 200, start + 610ms), "stop damped motion");
+    Detail::ScrollMotion burst;
+    Require(burst.Queue(0, 120, 500, start), "queue the first step of a wheel burst");
+    const auto previous = burst.Advance(start + 55ms, 500);
+    const auto atStep   = burst.Advance(start + 56ms, 500);
+    Require(
+        previous && atStep && burst.Queue(*previous, 120, 500, start + 56ms),
+        "extend a moving wheel segment from the current input time");
+    const auto continued = burst.Advance(start + 56ms, 500);
+    const auto next      = burst.Advance(start + 57ms, 500);
+    Require(
+        continued && next && std::abs(*continued - *atStep) < 1e-8 &&
+            std::abs((*next - *continued) / (*atStep - *previous) - 1.0) < 0.08,
+        "continue same-direction motion without rewinding or spiking velocity");
+    Require(
+        burst.Advance(start + 216ms, 500) == 240 && !burst.IsActive(),
+        "settle at the full distance of the wheel burst");
+
     ListView   list;
     ScrollView scrolling;
     Require(
@@ -3440,6 +3610,142 @@ void CheckTextBlockPreedit() {
 }
 
 /**
+ * @brief Exercise the debug console through XML, native text events, and virtual scrollback.
+ */
+void CheckDebugConsole() {
+    std::string              error;
+    std::vector<std::string> events;
+    std::vector<std::string> commands;
+    LayoutOptions            options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "execute" && event.GetType() == "command", "route XML command event");
+        events.push_back(std::get<std::string>(event.GetValue()));
+        if (events.back() == "cancel") {
+            event.PreventDefault();
+        }
+    };
+    const auto console = std::dynamic_pointer_cast<ConsoleView>(BuildLayoutXml(
+        R"xml(<Console prompt="dbg>" history-limit="2" max-lines="20000" on-command="execute"/>)xml",
+        options,
+        error));
+    Require(static_cast<bool>(console), "build console via its XML alias");
+    const auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), console);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(480, 240));
+    Require(host && surface, "attach a debug console to the rendering host");
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {480, 240, 1}); };
+    const auto key  = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
+    const auto list = std::dynamic_pointer_cast<ListView>(console->GetChildren().front());
+    Require(static_cast<bool>(list), "console output uses a virtualized list");
+    draw();
+    Require(console->RequestFocus(), "programmatic console focus enters the command editor");
+    console->SetOnCommand([&](std::string_view command) {
+        commands.emplace_back(command);
+        console->AppendLine("ok");
+    });
+
+    TextInputEvent mark;
+    mark.type_       = TextInputEvent::Type::MARK;
+    mark.text_       = u"状态😎";
+    const auto enter = TextCommand::ENTER;
+    Require(
+        host->OnTextInput(mark) && key(enter) && events.empty() &&
+            console->GetCommandText() == "状态😎",
+        "first Enter confirms IME composition without submitting");
+    Require(
+        key(enter) && commands == std::vector<std::string>{"状态😎"} &&
+            console->GetOutputLine(0) == "dbg> 状态😎" && console->GetOutputLine(1) == "ok" &&
+            console->GetCommandText().empty(),
+        "submit committed Unicode input and accept synchronous output");
+    Require(
+        console->SetCommandText("cancel") && key(enter) && events.size() == 2 &&
+            commands.size() == 1 && console->SetCommandText("unfinished"),
+        "let XML listeners cancel the C++ callback");
+    const auto up   = TextCommand::UP;
+    const auto down = TextCommand::DOWN;
+    Require(
+        key(up) && console->GetCommandText() == "cancel" && key(up) &&
+            console->GetCommandText() == "状态😎" && key(down) &&
+            console->GetCommandText() == "cancel" && key(down) &&
+            console->GetCommandText() == "unfinished",
+        "recall bounded history and restore the unfinished draft");
+
+    console->ClearOutput();
+    console->AppendOutput("first\r");
+    console->AppendOutput("\n\nwork");
+    draw();
+    console->AppendOutput("\rfinished");
+    draw();
+    Require(
+        console->GetOutputLineCount() == 3 && console->GetOutputLine(0) == "first" &&
+            console->GetOutputLine(1) == "" && console->GetOutputLine(2) == "finished" &&
+            !console->GetOutputLine(3),
+        "assemble streamed CRLF, blanks, and a rewritten partial line");
+    Require(
+        std::dynamic_pointer_cast<Label>(list->GetChildren().front())->GetText() == "first" &&
+            std::dynamic_pointer_cast<Label>(list->GetChildren()[2])->GetText() == "finished",
+        "refresh a visible progress line before painting");
+    console->AppendOutput("\n");
+    const auto wideLine = std::string(4095, 'a') + "😎";
+    console->AppendLine(wideLine);
+    draw();
+    Require(
+        console->GetOutputLine(3) == wideLine &&
+            std::dynamic_pointer_cast<Label>(list->GetChildren()[3])->GetText() ==
+                std::string(4095, 'a') + "…",
+        "keep complete log bytes and bound shaping without splitting the final Unicode scalar");
+
+    console->ClearOutput();
+    std::string burst;
+    for (int index = 0; index < 20000; ++index) {
+        burst += std::to_string(index) + '\n';
+    }
+    console->AppendOutput(burst);
+    draw();
+    const auto bottom = list->GetScrollOffset();
+    Require(
+        console->GetOutputLineCount() == 20000 && bottom > 390000 && list->GetRealizedCount() < 24,
+        "follow a 20,000-line burst while realizing only the viewport");
+    list->ScrollTo(1000);
+    std::vector<std::weak_ptr<Element>> previousRows;
+    for (const auto& child : list->GetChildren()) {
+        if (dynamic_cast<Label*>(child.get())) {
+            previousRows.push_back(child);
+        }
+    }
+    console->AppendLine("new");
+    draw();
+    Require(
+        console->GetOutputLineCount() == 20000 && console->GetOutputLine(0) == "1" &&
+            console->GetOutputLine(19999) == "new",
+        "evict the oldest line and publish the latest one");
+    Require(
+        list->GetScrollOffset() == 980,
+        "keep the same reading position after eviction at offset " +
+            std::to_string(list->GetScrollOffset()));
+    Require(
+        list->GetRealizedCount() < 24 &&
+            std::ranges::any_of(previousRows, [](const auto& row) { return !row.expired(); }),
+        "reuse the viewport rows after scrollback eviction");
+    console->ScrollToBottom();
+    draw();
+    Require(list->GetScrollOffset() == bottom, "jump back to the newest output");
+    console->SetFollowTail(false);
+    Require(console->SetScrollbackLimit(20001), "increase capacity while it displays output");
+    console->AppendLine("detached");
+    draw();
+    Require(
+        list->GetScrollOffset() == bottom, "turn off tail following without moving the viewport");
+    console->ClearOutput();
+    draw();
+    Require(
+        list->GetRealizedCount() == 0 && list->GetScrollOffset() == 0 &&
+            console->GetCommandText() == "unfinished",
+        "clear the rendering model while preserving command input");
+}
+
+/**
  * @brief Check XML construction, text commands and gutter coordinates using the normal host.
  */
 void CheckSublimeEditor() {
@@ -3469,12 +3775,16 @@ void CheckSublimeEditor() {
     Require(editor->GoToLine(2) && position().caret_ == 3, "jump to a one-based source line");
     draw();
     const auto withGutter = host->GetTextInputState().x_;
-    Require(editor->SetAttribute("line-numbers", "false"), "hide the optional source gutter");
+    Require(
+        editor->AreLineNumbersVisible() && editor->SetAttribute("line-numbers", "false") &&
+            !editor->AreLineNumbersVisible(),
+        "hide the optional source gutter");
     draw();
     Require(
-        withGutter - host->GetTextInputState().x_ >= 60 &&
-            editor->SetAttribute("line-numbers", "true"),
-        "apply the same gutter offset to painting and native caret geometry");
+        withGutter - host->GetTextInputState().x_ >= 60 && position().caret_ == 3,
+        "apply the same gutter offset to paint and caret geometry while retaining selection");
+    editor->SetLineNumbersVisible(true);
+    Require(editor->AreLineNumbersVisible(), "enable line numbers through the C++ API");
 
     Require(
         key(TextCommand::TAB) && editor->GetText().starts_with("{\r\n        \"x\"") &&
@@ -3498,23 +3808,176 @@ void CheckSublimeEditor() {
 }
 
 /**
- * @brief Measure viewport paint, insertion and IME updates with JSON styling and line numbers.
- * @param output Stream receiving timings in milliseconds.
+ * @brief Verify an embedded scrollbar's logical coordinates, capture and estimated document end.
  */
-void CheckSublimeEditorPerformance(std::ostream& output) {
+void CheckSublimeEditorScrollbar() {
+    std::string error;
+    const auto  root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"xml(
+        <Flex padding="16" width="100%" height="100%">
+          <sublime-editor id="source" flex-grow="1" scrollbar-thumb-color="#FF0000" />
+        </Flex>)xml",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto editor  = std::dynamic_pointer_cast<SublimeEditor>(root->FindViewById("source"));
+    auto       window  = std::make_shared<TestWindow>();
+    auto       host    = ElementHost::Attach(window, root);
+    auto       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(480, 250));
+    Require(editor && host && surface, "attach a nested editor with a colored scrollbar");
+    std::string text;
+    for (int line = 0; line < 350; ++line) {
+        text += "A nested editor track should also work with wrapped source lines. Entry ";
+        text += std::to_string(line);
+        text += '\n';
+    }
+    Require(editor->SetText(text), "set a document with estimated block heights");
+    editor->SetSelection(0, 0);
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {480, 250, 1}); };
+    draw();
+    Require(editor->RequestFocus(), "focus the nested editor");
+    draw();
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect the raster scrollbar positions");
+    constexpr float kTrackX = 450;
+    Require(pixels.getColor(kTrackX, 32) == SK_ColorRED, "draw the thumb at the top");
+
+    host->OnPointer({PointerEvent::Type::MOVE, 120, 32});
+    Require(window->GetCursor().shape_ == CursorKind::TEXT, "keep a text cursor over source");
+    host->OnPointer({PointerEvent::Type::MOVE, kTrackX, 32});
+    Require(window->GetCursor().shape_ == CursorKind::ARROW, "show an arrow over the scrollbar");
+
+    const auto top = host->GetTextInputState().y_;
+    host->OnPointer({PointerEvent::Type::DOWN, kTrackX, 32});
+    host->OnPointer({PointerEvent::Type::MOVE, 120, 55});
+    Require(window->GetCursor().shape_ == CursorKind::ARROW, "keep the arrow during thumb capture");
+    host->OnPointer({PointerEvent::Type::MOVE, -10, 260});
+    host->OnPointer({PointerEvent::Type::UP, -10, 260});
+    draw();
+    const auto afterDrag = host->GetTextInputState();
+    Require(
+        pixels.getColor(kTrackX, 216) == SK_ColorRED && afterDrag.y_ < top - 200 &&
+            afterDrag.caret_ == 0 && afterDrag.anchor_ == 0,
+        "capture an out-of-bounds drag to the measured end without moving the selection");
+
+    Require(editor->GoToLine(1), "jump directly back to the first source line");
+    draw();
+    Require(pixels.getColor(kTrackX, 32) == SK_ColorRED, "follow a programmatic jump");
+    host->OnPointer({PointerEvent::Type::DOWN, kTrackX, 32});
+    host->OnPointer({PointerEvent::Type::UP, 120, 55});
+    Require(window->GetCursor().shape_ == CursorKind::TEXT, "restore the body cursor on release");
+    host->OnPointer({PointerEvent::Type::MOVE, kTrackX, 32});
+    Require(
+        editor->SetAttribute("smooth-scrolling", "false") &&
+            !editor->SetAttribute("smooth-scrolling", "maybe") &&
+            editor->SetAttribute("vertical-scrollbar", "false"),
+        "configure smooth motion and the embedded scrollbar");
+    draw();
+    Require(
+        pixels.getColor(kTrackX, 32) != SK_ColorRED &&
+            window->GetCursor().shape_ == CursorKind::TEXT,
+        "hide the scrollbar and restore the text cursor when disabled");
+}
+
+/**
+ * @brief Verify Monokai token roles and that an edit invalidates an inherited lexical context.
+ */
+void CheckSublimeEditorCpp() {
+    const std::u16string_view source =
+        u"#include <string>\nconstexpr int Sum(int n) { return n + 1'000; }\n"
+        u"auto raw = R\"tag(\n/* a raw string */\n)tag\";\n"
+        u"/* a comment\nreturn false;\n*/\n";
+    std::vector<Detail::CppContinuation> continuations;
+    Detail::IndexCppContinuations(source, continuations);
+    Require(
+        continuations.size() == 2 && continuations[0].delimiter_ == u")tag\"" &&
+            continuations[1].delimiter_ == u"*/",
+        "index multiline raw strings and comments without mixing their delimiters");
+
+    using Token = Detail::CppToken;
+    std::vector<std::pair<std::u16string_view, Token>> tokens;
+    Detail::VisitCppTokens(source, {}, [&](std::size_t first, std::size_t last, Token token) {
+        tokens.emplace_back(source.substr(first, last - first), token);
+    });
+    const auto has = [&](std::u16string_view text, Token token) {
+        return std::ranges::find(tokens, std::pair(text, token)) != tokens.end();
+    };
+    Require(
+        has(u"#include", Token::KEYWORD) && has(u"<string>", Token::STRING) &&
+            has(u"constexpr", Token::KEYWORD) && has(u"int", Token::TYPE) &&
+            has(u"Sum", Token::FUNCTION) && has(u"1'000", Token::NUMBER) &&
+            has(u"/* a comment\nreturn false;\n*/", Token::COMMENT) &&
+            !has(u"false", Token::NUMBER),
+        "color directives, keywords, literals and comments using their separate roles");
+
+    const auto  field   = std::make_shared<SublimeEditor>();
+    const auto  window  = std::make_shared<TestWindow>();
+    const auto  host    = ElementHost::Attach(window, field);
+    const auto  surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(640, 240));
+    std::string text    = "/*\n";
+    for (int line = 0; line < 6000; ++line) {
+        text += "return;\n";
+    }
+    Require(
+        host && surface && field->SetAttribute("language", "cpp") &&
+            field->SetAttribute("keyword-color", "#FF0000") && field->SetText(text),
+        "load a comment spanning multiple layout blocks");
+    const auto draw = [&] {
+        auto&               canvas = *surface->getCanvas();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.scale(2, 2);
+        host->Draw(canvas, {640, 240, 2});
+    };
+    draw();
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect colors on a raster editor surface");
+    const auto hasRed = [&] {
+        for (int y = 20; y < 220; ++y) {
+            for (int x = 140; x < 340; ++x) {
+                if (pixels.getColor(x, y) == SK_ColorRED) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    Require(field->GoToLine(3000), "reveal the comment far below its opening delimiter");
+    draw();
+    Require(!hasRed(), "suppress keyword coloring inside a continued block comment");
+    field->SetSelection(0, 2);
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)) && field->GoToLine(3000),
+        "remove the opening delimiter and revisit the same block text");
+    draw();
+    Require(hasRed(), "recompute cached shapes when only their inherited token context changes");
+}
+
+/**
+ * @brief Measure viewport paint, insertion and IME updates with syntax styling and line numbers.
+ * @param output Stream receiving timings in milliseconds.
+ * @param cpp True to benchmark the C++ syntax formatter instead of JSON.
+ */
+void CheckSublimeEditorPerformance(std::ostream& output, bool cpp) {
     // Retain every insert in the shared editor's 64-entry undo history.
     constexpr std::size_t kSamples = 60;
-    const auto            text     = Benchmark::BuildSublimeEditorDocument();
+    const auto            text =
+        cpp ? Benchmark::BuildCppEditorDocument() : Benchmark::BuildSublimeEditorDocument();
     auto                  editor   = std::make_shared<SublimeEditor>();
     auto                  window =
         std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::VISIBLE_SURROUNDING);
     auto host    = ElementHost::Attach(window, editor);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1800, 1240));
     Require(
-        host && surface && text.size() >= 500000 && editor->SetAttribute("language", "json") &&
-            editor->SetText(text),
-        "load over half a million JSON characters with syntax highlighting");
-    const auto draw   = [&] { host->Draw(*surface->getCanvas(), {1800, 1240, 2}); };
+        host && surface && text.size() >= 500000 &&
+            editor->SetAttribute("language", cpp ? "cpp" : "json") && editor->SetText(text),
+        "load over half a million source characters with syntax highlighting");
+    const auto draw = [&] {
+        auto&               canvas = *surface->getCanvas();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.scale(2, 2);
+        host->Draw(canvas, {1800, 1240, 2});
+    };
     const auto report = [&](std::string_view label, const auto& step) {
         std::array<double, kSamples> times{};
         for (std::size_t index = 0; index < times.size(); ++index) {
@@ -3528,8 +3991,8 @@ void CheckSublimeEditorPerformance(std::ostream& output) {
                << times[kSamples * 95 / 100] << " max " << times.back() << std::endl;
     };
 
-    output << "sublime-editor: " << text.size() << " characters, " << editor->GetLineCount()
-           << " logical lines, 900x620 at 2x CPU raster" << std::endl;
+    output << "sublime-editor " << (cpp ? "C++: " : "JSON: ") << text.size() << " characters, "
+           << editor->GetLineCount() << " logical lines, 900x620 at 2x CPU raster" << std::endl;
     editor->SetSelection(0, 0);
     const auto firstDraw = Window::Clock::now();
     draw();
@@ -4826,9 +5289,10 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
     auto root   = std::make_shared<ElementGroup>();
     auto marker = std::make_shared<CanvasView>();
     auto list   = std::make_shared<ListView>();
+    auto probe  = std::make_shared<Detail::FrameDeadlineProbe>();
     Require(
         window && marker->SetAttribute("height", "16") && list->SetAttribute("flex-grow", "1") &&
-            root->AddChild(marker) && root->AddChild(list) &&
+            root->AddChild(marker) && root->AddChild(list) && root->AddChild(probe) &&
             list->SetItems(
                 50000,
                 [] { return std::make_shared<Label>(); },
@@ -4901,6 +5365,30 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
             "expected " + std::to_string(expected) + " display-paced submissions, observed " +
                 std::to_string(pacedFrames));
     }
+
+    std::size_t                              ticks          = 0;
+    std::size_t                              deadlineFrames = 0;
+    std::optional<Window::Clock::time_point> requested;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (requested && frame.display_paced_ && frame.draw_started_ >= *requested) {
+            Require(ticks == 1, "paint an expired view deadline on the tick that requested it");
+            ++deadlineFrames;
+        }
+    });
+    Require(
+        window->RequestDisplayTick([&](Window::Clock::time_point time) {
+            ++ticks;
+            requested = time;
+            probe->ScheduleFrame(time);
+            Require(
+                window->RequestDisplayTick([&](Window::Clock::time_point) { ++ticks; }),
+                "queue a clock-only tick after scheduling a due view frame");
+        }),
+        "schedule a view deadline during a clock-only callback");
+    Require(
+        pumpUntil([&] { return ticks == 2; }) && deadlineFrames == 1,
+        "submit exactly one frame for a deadline requested on a native tick");
+    window->SetFrameSubmissionCallback({});
     marker->SetDrawHandler({});
     window->Close();
     std::cout << "Native 50000-row frame coalescing passed\n";
@@ -5243,6 +5731,14 @@ int main(int argc, char** argv) {
         XOS::UI::CheckEditorHistoryBenchmark(std::cout);
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-editor-scroll") {
+        const auto app = XOS::UI::Application::Create();
+        XOS::UI::Require(
+            app && XOS::UI::CheckNativeEditorScroll(*app),
+            "advance editor inertia on native display ticks");
+        std::cout << "Native editor scrolling passed\n";
+        return 0;
+    }
     if (argc >= 2 && std::string_view(argv[1]) == "--native-large-editor") {
         auto             mode = XOS::UI::RenderMode::GPU;
         std::string_view document;
@@ -5262,8 +5758,12 @@ int main(int argc, char** argv) {
             "submit the five-million-character editor on native display ticks");
         return 0;
     }
-    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-sublime-editor") {
-        XOS::UI::CheckSublimeEditorPerformance(std::cout);
+    if (argc > 1 && std::string_view(argv[1]) == "--benchmark-sublime-editor") {
+        const bool cpp = argc == 3 && std::string_view(argv[2]) == "--cpp";
+        if (argc != 2 && !cpp) {
+            return 1;
+        }
+        XOS::UI::CheckSublimeEditorPerformance(std::cout, cpp);
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-large-editor") {
@@ -5344,6 +5844,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckWaylandKeyRepeatSchedule();
     XOS::UI::CheckWaylandFrameTimestamp();
     XOS::UI::CheckElementTransforms();
+    XOS::UI::CheckPointerRouteSnapshot();
     const auto stacking = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1024, 1024));
     XOS::UI::Require(static_cast<bool>(stacking), "allocate raster surface for sibling stacking");
     XOS::UI::CheckElementStacking(*stacking);
@@ -5354,6 +5855,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckButtonAppearance();
     XOS::UI::CheckDrawingMutation();
     XOS::UI::CheckList();
+    XOS::UI::CheckUniformListPrefixRemoval();
     XOS::UI::Require(XOS::UI::CheckListHeightIndex(), "validate batch height index boundaries");
     XOS::UI::CheckSizedList();
     XOS::UI::CheckSizedListUpdates();
@@ -5382,7 +5884,10 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSpinBox();
     XOS::UI::CheckAssetsAndEditing();
     XOS::UI::CheckEditorHistory();
+    XOS::UI::CheckDebugConsole();
     XOS::UI::CheckSublimeEditor();
+    XOS::UI::CheckSublimeEditorScrollbar();
+    XOS::UI::CheckSublimeEditorCpp();
     XOS::UI::CheckVisibleTextSelection();
     XOS::UI::CheckTextBlockPreedit();
     XOS::UI::CheckIndexedParagraphPainting();
