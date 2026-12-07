@@ -199,7 +199,7 @@ py -3 benchmark/ipc/try-ipc.py
 
 每个线程可注册一个 `EventLooper`。线程内用 `EventLooper::Current()` 访问循环，用 `CurrentTaskRunner()` 取得可跨线程使用的投递句柄。包含 `<common/timer/timer.h>` 后，可通过 `Timer::Current()` 取得该线程的定时器并调用 `SetTimeout()`、`SetInterval()` 和 `Cancel()`。循环负责在到期时调用 `Tick()`。独立创建的 `Timer` 仍可手动驱动。
 
-在 Win32 上，消息专用窗口接收跨线程投递的消息和系统定时器消息。macOS 通过 `NSTimer` 唤醒 AppKit 的 RunLoop。iOS、tvOS、watchOS 和 visionOS 使用 `CFRunLoopTimer`。Linux 和 Android / Wear OS 的独立循环结合 `epoll` 的等待超时与 `eventfd` 唤醒，宿主模式用 `timerfd` 表示最近截止时间。Linux X11 和 Wayland 把 `GetHostDescriptor()` 加到显示连接的同一组等待描述符中，并在就绪后调用 `DispatchHostEvents()`。Android / Wear OS 将该描述符注册到当前线程已有的 `ALooper`。尚未创建 `ALooper` 的线程返回 `operation_not_supported`。OpenHarmony 宿主模式通过 Node-API 线程安全函数将唤醒送回 ArkTS 所在线程，环境退出时关闭队列。BSD 和 OpenHarmony 的独立循环使用 `poll` 和非阻塞唤醒管道。Linux、Android、OpenHarmony 和 BSD 的独立循环支持 `WatchDescriptor()`。
+在 Win32 上，跨线程投递和线程池定时器到期均通过 `PostMessageW()` 唤醒消息专用窗口，回调在窗口所属线程执行。macOS 通过 `NSTimer` 唤醒 AppKit 的 RunLoop。iOS、tvOS、watchOS 和 visionOS 使用 `CFRunLoopTimer`。Linux 和 Android / Wear OS 的独立循环结合 `epoll` 的等待超时与 `eventfd` 唤醒，宿主模式用 `timerfd` 表示最近截止时间。Linux X11 和 Wayland 把 `GetHostDescriptor()` 加到显示连接的同一组等待描述符中，并在就绪后调用 `DispatchHostEvents()`。Android / Wear OS 将该描述符注册到当前线程已有的 `ALooper`。尚未创建 `ALooper` 的线程返回 `operation_not_supported`。OpenHarmony 宿主模式通过 Node-API 线程安全函数将唤醒送回 ArkTS 所在线程，环境退出时关闭队列。BSD 和 OpenHarmony 的独立循环使用 `poll` 和非阻塞唤醒管道。Linux、Android、OpenHarmony 和 BSD 的独立循环支持 `WatchDescriptor()`。
 
 在 Apple 宿主的 UI 线程上创建 `AppleRunLoop`，再通过宿主现有的事件循环驱动任务。跨线程投递、事件交付和任务回执都能唤醒宿主。延时任务由原生计时器调度，每轮只执行一批任务，以让宿主继续处理事件。直接调用适配器的线程须在销毁前退出，`GetTaskRunner()` 句柄可以继续留在其他线程并安全拒绝后续投递。接口位于 `<common/thread/backend/apple/run-loop.h>`。
 
@@ -1166,6 +1166,10 @@ view.SetFilters({XOS::Nerion::ViewFilter::Opacity(0.5f)}); // 合成时调节整
 用 `render_tests --depth-functions --output=depth-functions.ppm` 采集八种比较函数的测试图，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --depth-functions depth-functions.ppm` 对照 [Three.js r187](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLState.js)。
 
 在 macOS Apple M4 上，Metal、GLES／ANGLE 和 Vulkan／MoltenVK 的 256×160 测试图与 Three.js r187 的 ANGLE Metal 和 SwiftShader 参考逐字节一致。五行分别验证较近、等深、较远、关闭深度测试和启用深度写入。
+
+设置 `mesh->material_.color_write_ = false` 可保留目标原有的 RGB 和 Alpha。保留深度测试与深度写入，并让该网格在同一队列中先于被挡对象绘制，就能创建不可见遮挡物。镂空贴图仍决定哪些片元写深度，模型的阴影投射仍由场景、灯光和对象控制。精灵、点、细线和粗线也支持 `color_write_`。 [Three.js r187 的 `colorWrite`](https://github.com/mrdoob/three.js/blob/r187/src/materials/Material.js)
+
+用 `render_tests --color-write --output=color-write.ppm` 采集，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --color-write color-write.ppm` 对照。八格包含深度测试和写入、透明底色上的叠加、常规颜色输出及镂空材质。在 macOS Apple M4 上，三个后端的 256×128 RGB 与 Three.js r187 的 ANGLE Metal 和 SwiftShader 参考逐字节一致。原生测试另外检查目标 Alpha、MSAA、实例批次与灯光阴影。
 
 双面透明网格在自己的排序位置先画背面，再画正面。两个绘制命令共享几何、材质、深度缓冲和 View 目标。草片等平面网格可设置 `material_.force_single_pass_ = true` 来节省一次绘制。用 `render_tests --transparent-faces --output=faces.ppm` 采集，再用 `three-reference.mjs /path/to/three-r187 --transparent-faces faces.ppm` 对照索引和非索引几何、镜像缩放、遮挡、透明叠加以及背面法线。 [Three.js r187 双面透明渲染](https://github.com/mrdoob/three.js/blob/r187/src/renderers/WebGLRenderer.js)
 

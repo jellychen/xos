@@ -118,6 +118,7 @@ namespace XOS::Nerion::Detail {
     F(glColorMask, gl_color_mask_)                                 \
     F(glDepthMask, gl_depth_mask_)                                 \
     F(glDepthFunc, gl_depth_func_)                                 \
+    F(glPolygonOffset, gl_polygon_offset_)                         \
     F(glLineWidth, gl_line_width_)                                 \
     F(glFrontFace, gl_front_face_)                                 \
     F(glBlendFunc, gl_blend_func_)                                 \

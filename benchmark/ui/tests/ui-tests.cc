@@ -17,6 +17,7 @@
 #include "ui/view/views.h"
 #include "builder-probe.h"
 #include "../large-editor-document.h"
+#include "../sublime-editor-document.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -3439,6 +3440,146 @@ void CheckTextBlockPreedit() {
 }
 
 /**
+ * @brief Check XML construction, text commands and gutter coordinates using the normal host.
+ */
+void CheckSublimeEditor() {
+    std::string error;
+    auto        editor = std::dynamic_pointer_cast<SublimeEditor>(
+        BuildLayoutXml(R"xml(<sublime-editor language="json" tab-width="4" />)xml", {}, error));
+    auto                       window  = std::make_shared<TestWindow>();
+    auto                       host    = ElementHost::Attach(window, editor);
+    auto                       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(480, 240));
+    constexpr std::string_view kSource = "{\r\n    \"x\": true,\n    \"x\": 1\r\n}\n";
+    Require(host && surface && editor->SetText(kSource), "build the named editor from XML");
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {480, 240, 1}); };
+    const auto key  = [&](TextCommand command, bool extend = false) {
+        return host->OnTextInput(MakeTextCommand(command, extend));
+    };
+    const auto position = [&] { return host->QueryTextInputState(TextInputQuery::SUMMARY); };
+    draw();
+
+    const auto first  = kSource.find('x');
+    const auto second = kSource.rfind('x');
+    Require(
+        editor->GetLineCount() == 5 && editor->GoToLine(1) && editor->Find("x") &&
+            position().anchor_ == first && editor->Find("x", true) &&
+            position().anchor_ == second && editor->Find("x") && position().anchor_ == first &&
+            !editor->Find("absent"),
+        "count CRLF as one break and wrap search in both directions");
+    Require(editor->GoToLine(2) && position().caret_ == 3, "jump to a one-based source line");
+    draw();
+    const auto withGutter = host->GetTextInputState().x_;
+    Require(editor->SetAttribute("line-numbers", "false"), "hide the optional source gutter");
+    draw();
+    Require(
+        withGutter - host->GetTextInputState().x_ >= 60 &&
+            editor->SetAttribute("line-numbers", "true"),
+        "apply the same gutter offset to painting and native caret geometry");
+
+    Require(
+        key(TextCommand::TAB) && editor->GetText().starts_with("{\r\n        \"x\"") &&
+            key(TextCommand::UNDO) && editor->GetText() == kSource,
+        "route Tab to one undoable indent command");
+    const auto nextLine = kSource.find('\n', 3) + 1;
+    editor->SetSelection(nextLine, 3);
+    Require(
+        key(TextCommand::TAB, true) &&
+            editor->GetText().starts_with("{\r\n\"x\": true,\n    \"x\"") &&
+            position().anchor_ > position().caret_ && key(TextCommand::UNDO) &&
+            editor->GetText() == kSource,
+        "outdent the selected line without including the next line or losing selection direction");
+
+    const auto comma = kSource.find(',');
+    editor->SetSelection(comma, comma);
+    Require(
+        key(TextCommand::ENTER) && editor->GetText().find("true\n    ,") != std::string::npos &&
+            key(TextCommand::UNDO) && editor->GetText() == kSource,
+        "copy leading whitespace to a new line and undo in one step");
+}
+
+/**
+ * @brief Measure viewport paint, insertion and IME updates with JSON styling and line numbers.
+ * @param output Stream receiving timings in milliseconds.
+ */
+void CheckSublimeEditorPerformance(std::ostream& output) {
+    // Retain every insert in the shared editor's 64-entry undo history.
+    constexpr std::size_t kSamples = 60;
+    const auto            text     = Benchmark::BuildSublimeEditorDocument();
+    auto                  editor   = std::make_shared<SublimeEditor>();
+    auto                  window =
+        std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::VISIBLE_SURROUNDING);
+    auto host    = ElementHost::Attach(window, editor);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1800, 1240));
+    Require(
+        host && surface && text.size() >= 500000 && editor->SetAttribute("language", "json") &&
+            editor->SetText(text),
+        "load over half a million JSON characters with syntax highlighting");
+    const auto draw   = [&] { host->Draw(*surface->getCanvas(), {1800, 1240, 2}); };
+    const auto report = [&](std::string_view label, const auto& step) {
+        std::array<double, kSamples> times{};
+        for (std::size_t index = 0; index < times.size(); ++index) {
+            const auto start = Window::Clock::now();
+            step(index);
+            times[index] =
+                std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+        }
+        std::ranges::sort(times);
+        output << label << " (ms) p50 " << times[kSamples / 2] << " p95 "
+               << times[kSamples * 95 / 100] << " max " << times.back() << std::endl;
+    };
+
+    output << "sublime-editor: " << text.size() << " characters, " << editor->GetLineCount()
+           << " logical lines, 900x620 at 2x CPU raster" << std::endl;
+    editor->SetSelection(0, 0);
+    const auto firstDraw = Window::Clock::now();
+    draw();
+    output << "First draw (ms) "
+           << std::chrono::duration<double, std::milli>(Window::Clock::now() - firstDraw).count()
+           << std::endl;
+    Require(editor->RequestFocus(), "focus the source editor for native input");
+    draw();
+    const auto top = host->GetTextInputState().y_;
+    report("Scroll and draw", [&](std::size_t) {
+        PointerEvent scroll{PointerEvent::Type::SCROLL, 120, 80};
+        scroll.scroll_y_ = 150;
+        host->OnPointer(scroll);
+        draw();
+    });
+    Require(host->GetTextInputState().y_ < top, "scroll the beginning out of the viewport");
+
+    Require(editor->GoToLine(editor->GetLineCount() / 2), "reveal the middle of the document");
+    draw();
+    const auto editAt = host->QueryTextInputState(TextInputQuery::SUMMARY).caret_ + 10;
+    editor->SetSelection(editAt, editAt);
+    TextInputEvent insert;
+    insert.type_ = TextInputEvent::Type::COMMIT;
+    insert.text_ = u"字";
+    report("Insert and draw", [&](std::size_t) {
+        Require(host->OnTextInput(insert), "insert into the middle of the large document");
+        draw();
+    });
+    report("Undo and draw", [&](std::size_t) {
+        Require(
+            host->OnTextInput(MakeTextCommand(TextCommand::UNDO)), "undo one large document edit");
+        draw();
+    });
+    Require(editor->GetText() == text, "restore the original large document");
+
+    TextInputEvent candidate;
+    candidate.type_ = TextInputEvent::Type::MARK;
+    report("IME update and draw", [&](std::size_t index) {
+        candidate.text_     = index % 2 ? u"候" : u"候補😎";
+        candidate.mark_end_ = candidate.text_.size();
+        Require(host->OnTextInput(candidate), "replace the visible candidate");
+        draw();
+    });
+    Require(
+        host->GetTextInputState().marked_ == candidate.text_ &&
+            host->OnTextInput({.type_ = TextInputEvent::Type::UNMARK}) && editor->GetText() == text,
+        "discard preedit without changing the committed fixture");
+}
+
+/**
  * @brief Exercise a hosted editor with a numbered large text fixture.
  * @param output Stream receiving phase timings and correctness feedback.
  * @param mode Empty for hard lines, "single-paragraph" or "mixed-paragraph" for soft wrapping.
@@ -5121,6 +5262,10 @@ int main(int argc, char** argv) {
             "submit the five-million-character editor on native display ticks");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-sublime-editor") {
+        XOS::UI::CheckSublimeEditorPerformance(std::cout);
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-large-editor") {
         std::string_view mode;
         auto             lines = XOS::UI::Benchmark::kLargeEditorLines;
@@ -5237,6 +5382,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSpinBox();
     XOS::UI::CheckAssetsAndEditing();
     XOS::UI::CheckEditorHistory();
+    XOS::UI::CheckSublimeEditor();
     XOS::UI::CheckVisibleTextSelection();
     XOS::UI::CheckTextBlockPreedit();
     XOS::UI::CheckIndexedParagraphPainting();

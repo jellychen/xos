@@ -2625,6 +2625,7 @@ void GlesDevice::DrawScene(
     api_.gl_enable_(GL_DEPTH_TEST);
     api_.gl_depth_func_(GL_LEQUAL);
     api_.gl_depth_mask_(GL_TRUE);
+    api_.gl_disable_(GL_POLYGON_OFFSET_FILL);
     if (!resume) {
         api_.gl_clear_depthf_(1.0f);
         const auto clear = pass.clear_color_;
@@ -2676,6 +2677,7 @@ void GlesDevice::DrawScene(
     bool   depthWritable = true;
     GLenum depthFunction = GL_LEQUAL;
     bool   colorWritable = true;
+    RasterDepthBias depthBias;
     // Cache each depth control independently of the current material blend state.
     const auto setDepth = [&](bool test, bool write, DepthFunction compare) {
         if (test != depthTesting) {
@@ -2708,6 +2710,22 @@ void GlesDevice::DrawScene(
             api_.gl_color_mask_(enabled, enabled, enabled, enabled);
             colorWritable = write;
         }
+    };
+
+    // Leverage the native offset before depth tests, and avoid repeating unchanged GL state.
+    const auto setDepthBias = [&](const RasterDepthBias& bias) {
+        if (bias == depthBias) {
+            return;
+        }
+        if (bias.Enabled()) {
+            if (!depthBias.Enabled()) {
+                api_.gl_enable_(GL_POLYGON_OFFSET_FILL);
+            }
+            api_.gl_polygon_offset_(bias.factor_, bias.units_);
+        } else {
+            api_.gl_disable_(GL_POLYGON_OFFSET_FILL);
+        }
+        depthBias = bias;
     };
     // Track the selected face even while culling is disabled to avoid redundant GL calls.
     const auto setCull = [&](GLenum face) {
@@ -2772,6 +2790,7 @@ void GlesDevice::DrawScene(
         }
         setDepth(item.material_.depth_test_, item.DepthWrite(), item.material_.depth_func_);
         setColorWrite(item.material_.color_write_);
+        setDepthBias(item.DepthBias());
         const auto mode = item.material_.RasterBlendMode();
         if (blending != mode) {
             // Keep the sorted draw order when adjacent materials use different native factors.
@@ -3045,6 +3064,7 @@ void GlesDevice::DrawScene(
     // Restore the scene defaults before a resolve or another pass takes over the shared context.
     setDepth(true, true, DepthFunction::LESS_EQUAL);
     setColorWrite(true);
+    setDepthBias({});
     if (blending != MaterialBlendMode::NONE) {
         api_.gl_disable_(GL_BLEND);
     }

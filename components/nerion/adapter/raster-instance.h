@@ -88,6 +88,7 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
     }
     const auto& first    = draws.front();
     const bool  mirrored = glm::determinant(glm::mat3(first.model_)) < 0;
+    const auto  bias     = first.DepthBias();
     // A winding change requires a new raster command even for a double-sided lit material.
     const auto  end   = std::min(draws.size(), limit);
     std::size_t count = 1;
@@ -97,6 +98,7 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
             candidate.geometry_ != first.geometry_ || !CanBatchRasterInstance(candidate) ||
             candidate.material_.depth_func_ != first.material_.depth_func_ ||
             candidate.material_.color_write_ != first.material_.color_write_ ||
+            candidate.DepthBias() != bias ||
             (glm::determinant(glm::mat3(candidate.model_)) < 0) != mirrored) {
             break;
         }

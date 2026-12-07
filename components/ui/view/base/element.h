@@ -603,6 +603,14 @@ protected:
     virtual bool OnTextInput(const TextInputEvent& event);
 
     /**
+     * @brief Let a focused editor handle Tab as text input.
+     * @return True when Tab belongs to this view instead of focus traversal.
+     */
+    [[nodiscard]] virtual bool AcceptsTabInput() const noexcept {
+        return false;
+    }
+
+    /**
      * @brief Discard temporary native composition while retaining committed text and selection.
      */
     virtual void CancelTextComposition() noexcept;

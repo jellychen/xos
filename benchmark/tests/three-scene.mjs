@@ -3060,9 +3060,10 @@ function CaptureRenderOrder() {
  * @param {number} width Render target width.
  * @param {number} height Render target height.
  * @param {number} clearAlpha Background clear alpha before drawing the fixture.
+ * @param {number[][]} alphaChecks Optional top-down X, Y and expected alpha byte triples.
  * @return {{width: number, height: number, revision: string, pixels: number[]}} Linear RGB bytes.
  */
-function CaptureLinearRaster(scene, camera, width, height, clearAlpha) {
+function CaptureLinearRaster(scene, camera, width, height, clearAlpha, alphaChecks = []) {
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
     const target = new THREE.WebGLRenderTarget(width, height);
     const rgba = new Uint8Array(width * height * 4);
@@ -3072,6 +3073,12 @@ function CaptureLinearRaster(scene, camera, width, height, clearAlpha) {
         renderer.setRenderTarget(target);
         renderer.render(scene, camera);
         renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+        for (const [x, y, expected] of alphaChecks) {
+            const actual = rgba[((height - y - 1) * width + x) * 4 + 3];
+            if (Math.abs(actual - expected) > 1) {
+                throw new Error(`Expected alpha ${expected} at (${x}, ${y}), got ${actual}`);
+            }
+        }
         for (let y = 0; y < height; ++y) {
             for (let x = 0; x < width; ++x) {
                 const source = ((height - y - 1) * width + x) * 4;
@@ -3161,6 +3168,107 @@ function CaptureDepthFunctions() {
         panel.dispose();
         overlay.dispose();
         probe.dispose();
+    }
+}
+
+/**
+ * @brief Reproduce the native fixture using the stock material color write property.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Color swatches.
+ */
+function CaptureColorWrite() {
+    const camera = new THREE.OrthographicCamera(-4, 4, 2, -2, 0.5, 12);
+    camera.position.z = 4;
+    const scene = new THREE.Scene();
+    const panel = new THREE.PlaneGeometry(1.75, 1.75);
+    const mask = new THREE.PlaneGeometry(1.5, 1.5);
+    const probe = new THREE.PlaneGeometry(1, 1);
+    const place = (geometry, x, y, z, order, settings, Material = THREE.MeshBasicMaterial) => {
+        const surface = new THREE.Mesh(geometry, new Material({ premultipliedAlpha: true, ...settings }));
+        surface.position.set(x, y, z);
+        surface.renderOrder = order;
+        scene.add(surface);
+    };
+    for (let column = 0; column < 4; ++column) {
+        const x = 2 * column - 3;
+        place(panel, x, 1, 0, 0, { color: 0x0000ff });
+        place(mask, x, 1, 1, 1, { color: 0xff0000, colorWrite: false, depthWrite: column !== 1,
+            depthTest: column !== 2, depthFunc: column === 3 ? THREE.NeverDepth : THREE.LessEqualDepth });
+        place(probe, x, 1, 0.5, 2, { color: 0x00ff00 });
+    }
+    const additive = { color: 0xff0000, opacity: 0.5, transparent: true, depthWrite: true,
+        colorWrite: false, blending: THREE.AdditiveBlending };
+    place(mask, -3, -1, 1, 1, additive);
+    place(panel, -1, -1, 0, 0, { color: 0x0000ff, opacity: 0.5, transparent: true, depthWrite: false });
+    place(mask, -1, -1, 1, 1, additive);
+    place(probe, -1, -1, 0.5, 2, { color: 0x00ff00, opacity: 0.5, transparent: true, depthWrite: false });
+    place(panel, 1, -1, 0, 0, { color: 0x0000ff });
+    place(mask, 1, -1, 1, 1, { color: 0xff0000 });
+    place(probe, 1, -1, 0.5, 2, { color: 0x00ff00 });
+
+    // Left texel rejects depth, right texel writes depth but contributes no shaded color.
+    const cutout = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0, 255, 255, 255, 255]), 2, 1);
+    cutout.needsUpdate = true;
+    place(panel, 3, -1, 0, 0, { color: 0x0000ff });
+    place(mask, 3, -1, 1, 1, { map: cutout, alphaTest: 0.5, colorWrite: false }, THREE.MeshStandardMaterial);
+    place(probe, 3, -1, 0.5, 2, { color: 0x00ff00 });
+    try {
+        return CaptureLinearRaster(scene, camera, 256, 128, 0, [[32, 96, 0], [96, 96, 128]]);
+    } finally {
+        scene.traverse(node => node.material?.dispose());
+        cutout.dispose();
+        probe.dispose();
+        mask.dispose();
+        panel.dispose();
+    }
+}
+
+/**
+ * @brief Compare constant and slope-dependent polygon offsets in the stock WebGL rasterizer.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Bias test swatches.
+ */
+function CapturePolygonOffset() {
+    const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.5, 12);
+    camera.position.z = 4;
+    const scene = new THREE.Scene();
+    const flat = new THREE.PlaneGeometry(1.5, 1.5);
+    const slope = flat.clone();
+    const probe = new THREE.PlaneGeometry(1, 1);
+    const positions = slope.attributes.position;
+    for (let i = 0; i < positions.count; ++i) {
+        positions.setZ(i, 0.5 * positions.getX(i));
+    }
+    const place = (geometry, x, y, order, color, settings = {}) => {
+        const surface = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, ...settings }));
+        surface.position.set(x, y, 0);
+        surface.renderOrder = order;
+        scene.add(surface);
+    };
+    const units = [0, -4, 4, -4];
+    const factor = [0, -2, 2, 2];
+    const slopeComparison = [THREE.LessDepth, THREE.LessDepth, THREE.LessEqualDepth, THREE.GreaterDepth];
+    for (let column = 0; column < 4; ++column) {
+        const x = 2 * column - 3;
+        place(flat, x, 2, 0, 0x0000ff);
+        place(flat, x, 2, 1, 0xff0000, { polygonOffset: column !== 3, polygonOffsetUnits: units[column],
+            depthFunc: column === 2 ? THREE.LessEqualDepth : THREE.LessDepth });
+
+        place(slope, x, 0, 0, 0x0000ff);
+        place(slope, x, 0, 1, 0xff0000, { polygonOffset: true, polygonOffsetFactor: factor[column],
+            depthFunc: slopeComparison[column] });
+
+        // A third coplanar draw reveals whether adjusted depth was also stored.
+        place(flat, x, -2, 0, 0x0000ff);
+        place(flat, x, -2, 1, 0xff0000, { polygonOffset: true, polygonOffsetUnits: -4,
+            depthWrite: column !== 1, colorWrite: column !== 2, depthTest: column !== 3 });
+        place(probe, x, -2, 2, 0x00ff00);
+    }
+    try {
+        return CaptureLinearRaster(scene, camera, 256, 192, 1);
+    } finally {
+        scene.traverse(node => node.material?.dispose());
+        probe.dispose();
+        slope.dispose();
+        flat.dispose();
     }
 }
 
@@ -3879,6 +3987,12 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
     }
     if (fixture === "depth-functions") {
         return CaptureDepthFunctions();
+    }
+    if (fixture === "color-write") {
+        return CaptureColorWrite();
+    }
+    if (fixture === "polygon-offset") {
+        return CapturePolygonOffset();
     }
     if (fixture === "transparent-faces") {
         return CaptureTransparentFaces();

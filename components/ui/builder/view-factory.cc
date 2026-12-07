@@ -98,6 +98,7 @@ ViewFactory::ViewFactory() {
     Register<TabView>("TabView", {.after_children_ = {"selected-index"}});
     Register<TextField>("TextField");
     Register<TextField>("EditText");
+    Register<SublimeEditor>("sublime-editor");
     Register<Label>("TextView");
     Register<Element>("View");
     Register<ElementGroup>("ViewGroup");

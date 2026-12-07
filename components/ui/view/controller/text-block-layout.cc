@@ -71,6 +71,13 @@ float EstimateBlockHeight(
 }
 
 /**
+ * @brief Install the builder for each independently shaped block.
+ * @param append Optional formatter retained for the lifetime of the layout.
+ */
+TextBlockLayout::TextBlockLayout(AppendText append) : append_(std::move(append)) {
+}
+
+/**
  * @brief Reindex existing line breaks, retaining heights outside the edited text.
  * @param text Borrowed display text.
  * @param width Logical wrap width.
@@ -340,7 +347,11 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
             return {nullptr, first, last, static_cast<float>(heights_.GetTop(index))};
         }
         std::u16string owned(text);
-        builder->addText(owned);
+        if (append_) {
+            append_(*builder, owned, style_.getTextStyle());
+        } else {
+            builder->addText(owned);
+        }
         auto paragraph = builder->Build();
         paragraph->layout(width_);
         shapes_.emplace_front(std::move(owned), std::move(paragraph));

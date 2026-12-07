@@ -204,6 +204,48 @@ void CheckOwnedPressure(EventLooper::Mode mode) {
     });
 }
 
+/**
+ * @brief Exercise closure while the owner is in a callback and producers are still posting.
+ * @param mode Dedicated task or native dispatch for the owning thread.
+ */
+void CheckConcurrentQuit(EventLooper::Mode mode) {
+    for (int cycle = 0; cycle < 16; ++cycle) {
+        auto created = EventLooper::Create(mode, 8);
+        CHECK(created);
+        auto&         loop   = *created.GetValue();
+        auto&         timer  = *Timer::Current();
+        const auto    runner = loop.GetTaskRunner();
+        WaitableEvent active(WaitableEvent::ResetMode::MANUAL);
+        WaitableEvent posted(WaitableEvent::ResetMode::MANUAL);
+        WaitableEvent closed(WaitableEvent::ResetMode::MANUAL);
+        const auto    deadline = Deadline::After(5s);
+        CHECK(timer.SetTimeout([] { CHECK(false); }, 60000));
+        CHECK(runner.TryPost(Task([&] {
+            active.Signal();
+            CHECK(closed.WaitUntil(deadline));
+            CHECK(!timer.SetTimeout([] { CHECK(false); }));
+        })));
+        std::thread producer([&] {
+            CHECK(active.WaitUntil(deadline));
+            CHECK(runner.TryPost(Task([] { CHECK(false); })));
+            posted.Signal();
+            for (int attempt = 0; attempt < 128; ++attempt) {
+                static_cast<void>(runner.TryPost(Task([] { CHECK(false); })));
+            }
+        });
+        std::thread closer([&] {
+            CHECK(posted.WaitUntil(deadline));
+            loop.Quit();
+            closed.Signal();
+        });
+        const auto  result = loop.Run();
+        producer.join();
+        closer.join();
+        CHECK(result && result.GetValue() == 0 && timer.Size() == 0);
+        CHECK(!runner.TryPost(Task([] { CHECK(false); })));
+    }
+}
+
 #if defined(COMMON_HAS_POSIX_IO_RUN_LOOP) && defined(__linux__) && !defined(__ANDROID__) && \
     !defined(__OHOS__)
 /**
@@ -227,12 +269,13 @@ void CheckLinuxHostedLoop() {
         std::thread producer([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             CHECK(runner.TryPost(Task([&] {
-                CHECK(Timer::Current()->SetTimeout(
-                    [&] {
-                        CHECK(timer.Cancel(later));
-                        fired = true;
-                    },
-                    10));
+                CHECK(
+                    Timer::Current()->SetTimeout(
+                        [&] {
+                            CHECK(timer.Cancel(later));
+                            fired = true;
+                        },
+                        10));
             })));
         });
         CHECK(poll(&descriptor, 1, 4000) == 1 && (descriptor.revents & POLLIN));
@@ -298,10 +341,12 @@ void TestEventLooper() {
         CheckOwnedLoop(EventLooper::Mode::TASKS);
         CheckCurrentTimer(EventLooper::Mode::TASKS);
         CheckOwnedPressure(EventLooper::Mode::TASKS);
+        CheckConcurrentQuit(EventLooper::Mode::TASKS);
         if (EventLooper::Supports()) {
             CheckOwnedLoop(EventLooper::Mode::OWNED);
             CheckCurrentTimer(EventLooper::Mode::OWNED);
             CheckOwnedPressure(EventLooper::Mode::OWNED);
+            CheckConcurrentQuit(EventLooper::Mode::OWNED);
 #if defined(COMMON_HAS_WINDOWS_RUN_LOOP) || \
     (defined(COMMON_HAS_POSIX_IO_RUN_LOOP) && !defined(__APPLE__))
             CheckNativeEvents();

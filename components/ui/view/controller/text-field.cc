@@ -445,9 +445,9 @@ bool TextField::OnPointer(const PointerEvent& event) {
         if (!multiline_) {
             return false;
         }
-        const auto bounds = GetBounds();
-        LayoutText(std::max(1.f, bounds.width() - 2 * kInset));
-        const auto available = std::max(0.f, bounds.height() - 2 * kInset);
+        const auto viewport = GetTextViewport(GetBounds());
+        LayoutText(std::max(1.f, viewport.width()));
+        const auto available = std::max(0.f, viewport.height());
         const auto total     = GetTextHeight();
         if (total > available) {
             const auto next = std::clamp(scroll_.y() + event.scroll_y_, 0.f, total - available);
@@ -473,7 +473,7 @@ bool TextField::OnPointer(const PointerEvent& event) {
     }
     dragging_ = event.type_ != PointerEvent::Type::UP;
     CancelTextComposition();
-    LayoutText(std::max(1.f, GetBounds().width() - 2 * kInset));
+    LayoutText(std::max(1.f, GetTextViewport(GetBounds()).width()));
     const auto hit = HitIndex(event.x_, event.y_);
     SetSelection(start ? hit : edit_.anchor_, hit);
     return true;
@@ -694,6 +694,9 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto          x = geometry.origin_.x();
     const auto          y = geometry.origin_.y();
     SkAutoCanvasRestore restore(&canvas, true);
+    if (GetTextGutterWidth() > 0) {
+        PaintTextGutter(canvas, geometry.viewport_, y);
+    }
     canvas.clipRect(geometry.viewport_);
     const auto start      = GetDisplayOffset(std::min(edit_.anchor_, edit_.caret_));
     const auto end        = GetDisplayOffset(std::max(edit_.anchor_, edit_.caret_));
@@ -1022,11 +1025,11 @@ bool TextField::Execute(TextCommand command, bool extend) {
         if (!multiline_) {
             return false;
         }
-        LayoutText(std::max(1.f, GetBounds().width() - 2 * kInset));
+        LayoutText(std::max(1.f, GetTextViewport(GetBounds()).width()));
         const auto  geometry = GetCaret(caret);
         const float distance = command == TextCommand::UP ? -geometry.height() : geometry.height();
         caret                = HitIndex(
-            geometry.left() + kInset + alignment_x_ - scroll_.x(),
+            geometry.left() + kInset + GetTextGutterWidth() + alignment_x_ - scroll_.x(),
             geometry.centerY() + distance + GetTextOriginY(scroll_.y()));
         break;
     }
@@ -1042,6 +1045,106 @@ void TextField::InvalidateText() noexcept {
     paragraph_.Reset();
     use_block_layout_ = false;
     InvalidateSelection();
+}
+
+/**
+ * @brief Drop styled paragraph caches when a specialized editor changes its formatter.
+ */
+void TextField::InvalidateTextPresentation() noexcept {
+    block_layout_.reset();
+    InvalidateText();
+}
+
+/**
+ * @brief Borrow the committed editor text for a document-local operation.
+ * @return UTF-16 view valid until the next committed edit.
+ */
+std::u16string_view TextField::GetCommittedTextView() const noexcept {
+    return edit_.text_;
+}
+
+/**
+ * @brief Return the extra left-hand space used by a specialized editor.
+ * @return Zero for an ordinary text field.
+ */
+float TextField::GetTextGutterWidth() const noexcept {
+    return 0;
+}
+
+/**
+ * @brief Leave the ordinary field's reserved space unadorned.
+ * @param canvas Borrowed destination canvas.
+ * @param viewport Current text viewport.
+ * @param originY Current document origin in local coordinates.
+ */
+void TextField::PaintTextGutter(SkCanvas& canvas, const SkRect& viewport, float originY) {
+    static_cast<void>(canvas);
+    static_cast<void>(viewport);
+    static_cast<void>(originY);
+}
+
+/**
+ * @brief Locate visible baselines without scanning the whole paragraph.
+ * @param viewport Current text viewport in local coordinates.
+ * @param originY Current document origin in local coordinates.
+ * @param visit Callback receiving a committed UTF-16 offset and local baseline.
+ */
+void TextField::VisitVisibleTextLines(
+    const SkRect&                                  viewport,
+    float                                          originY,
+    const std::function<void(std::size_t, float)>& visit) {
+    const auto lines = [&](Detail::TextBlockLayout::Block block) {
+        auto*      paragraph = block.paragraph_->Get();
+        const auto top       = originY + block.top_;
+        const auto count     = static_cast<int>(paragraph->lineNumber());
+        int        first     = 0;
+        int        last      = count;
+        while (first < last) {
+            const int                     middle = first + (last - first) / 2;
+            skia::textlayout::LineMetrics metric;
+            if (!paragraph->getLineMetricsAt(middle, &metric)) {
+                return;
+            }
+            if (top + metric.fBaseline + metric.fDescent < viewport.top()) {
+                first = middle + 1;
+            } else {
+                last = middle;
+            }
+        }
+        for (auto line = first; line < count; ++line) {
+            skia::textlayout::LineMetrics metric;
+            if (!paragraph->getLineMetricsAt(line, &metric) ||
+                top + metric.fBaseline - metric.fAscent >= viewport.bottom()) {
+                break;
+            }
+            auto position = block.first_ + metric.fStartIndex;
+            if (!marked_.empty() && position >= marked_range_.first) {
+                const auto displayEnd = marked_range_.first + marked_.size();
+                position = position >= displayEnd ? position - displayEnd + marked_range_.second
+                                                  : marked_range_.first;
+            }
+            visit(position, top + static_cast<float>(metric.fBaseline));
+        }
+    };
+    if (use_block_layout_) {
+        block_layout_->Visit(viewport.top() - originY, viewport.height(), lines);
+    } else if (paragraph_.Get()) {
+        lines({&paragraph_, 0, display_length_, 0});
+    }
+}
+
+/**
+ * @brief Append unstyled display text for an ordinary text field.
+ * @param builder Borrowed Skia paragraph builder.
+ * @param text Display text in UTF-16.
+ * @param style Base style, already installed on the builder.
+ */
+void TextField::AppendParagraphText(
+    ParagraphBuilder&     builder,
+    const std::u16string& text,
+    const TextStyle&      style) const {
+    static_cast<void>(style);
+    builder.addText(text);
 }
 
 /**
@@ -1155,7 +1258,11 @@ void TextField::LayoutText(float width) const {
     alignment_x_ = 0;
     if (multiline_ && !placeholder && display->size() >= Detail::kLargeEditorTextLength) {
         if (!block_layout_) {
-            block_layout_ = std::make_unique<Detail::TextBlockLayout>();
+            block_layout_ = std::make_unique<Detail::TextBlockLayout>(
+                [this](
+                    ParagraphBuilder& builder, const std::u16string& text, const TextStyle& style) {
+                    AppendParagraphText(builder, text, style);
+                });
         }
         if (block_layout_->Prepare(*display, width, style)) {
             use_block_layout_ = true;
@@ -1170,7 +1277,7 @@ void TextField::LayoutText(float width) const {
     if (!builder) {
         return;
     }
-    builder->addText(placeholder ? placeholder_ : *display);
+    AppendParagraphText(*builder, placeholder ? placeholder_ : *display, textStyle);
     paragraph_.Reset(builder->Build());
     const auto layoutWidth = multiline_ ? width : std::max(width, 1048576.f);
     paragraph_.Layout(layoutWidth);
@@ -1198,7 +1305,7 @@ float TextField::GetTextHeight() const noexcept {
  */
 Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, bool exactCaret)
     const {
-    const auto viewport = bounds.makeInset(kInset, GetTextInsetY());
+    const auto viewport = GetTextViewport(bounds);
     if (viewport.isEmpty()) {
         return {};
     }
@@ -1256,7 +1363,7 @@ Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, b
     }
 
     const auto origin =
-        SkPoint::Make(kInset + alignment_x_ - scroll.x(), GetTextOriginY(scroll.y()));
+        SkPoint::Make(viewport.left() + alignment_x_ - scroll.x(), GetTextOriginY(scroll.y()));
     // Scrolling can leave the caret in an oversized paragraph far from the visible blocks.
     if (focused_ && !resolveCaret &&
         block_layout_->IsBlockVisible(
@@ -1299,6 +1406,17 @@ bool TextField::IsCenteredSingleLine() const noexcept {
  */
 float TextField::GetTextInsetY() const noexcept {
     return IsCenteredSingleLine() ? kSingleLineVerticalInset : kInset;
+}
+
+/**
+ * @brief Reserve a gutter and standard insets before clipping or wrapping text.
+ * @param bounds Element-local content bounds.
+ * @return Text viewport in element-local coordinates.
+ */
+SkRect TextField::GetTextViewport(const SkRect& bounds) const noexcept {
+    auto viewport = bounds.makeInset(kInset, GetTextInsetY());
+    viewport.fLeft += GetTextGutterWidth();
+    return viewport;
 }
 
 /**
@@ -1379,7 +1497,7 @@ std::size_t TextField::HitIndex(float x, float y) const {
         return block.first_;
     }
     const auto glyph = paragraph->getGlyphPositionAtCoordinate(
-        x - kInset - alignment_x_ + scroll_.x(), y - block.top_);
+        x - kInset - GetTextGutterWidth() - alignment_x_ + scroll_.x(), y - block.top_);
     const auto index = block.first_ + static_cast<std::size_t>(std::max(0, glyph.position));
     if (input_type_ == InputType::PASSWORD) {
         const auto& breaks = GetGraphemeBreaks();

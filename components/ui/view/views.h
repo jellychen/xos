@@ -29,6 +29,7 @@
 #include "controller/scroll-bar.h"
 #include "controller/spin-box.h"
 #include "controller/switch.h"
+#include "controller/sublime-editor.h"
 #include "controller/text-field.h"
 #include "controller/web-view.h"
 #include "controller/activity-indicator.h"

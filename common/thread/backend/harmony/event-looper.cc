@@ -20,7 +20,8 @@ namespace XOS::Common::Detail {
  * @brief Keeps callbacks safe after the C++ adapter detaches from the environment.
  */
 struct HarmonyDispatchContext {
-    class HarmonyHostEventLooper* backend_;  ///< Borrowed adapter, only accessed on the host thread.
+    class HarmonyHostEventLooper*
+        backend_;  ///< Borrowed adapter, only accessed on the host thread.
 };
 
 /**
@@ -44,8 +45,8 @@ public:
             return Result::Failure(std::make_error_code(std::errc::device_or_resource_busy));
         }
         try {
-            return EventLooper::Adopt(EventLooper::Mode::HOST,
-                                     std::make_unique<HarmonyHostEventLooper>(env, capacity));
+            return EventLooper::Adopt(
+                EventLooper::Mode::HOST, std::make_unique<HarmonyHostEventLooper>(env, capacity));
         } catch (const std::system_error& error) {
             return Result::Failure(error.code());
         }
@@ -60,21 +61,35 @@ public:
     HarmonyHostEventLooper(napi_env env, std::size_t capacity)
         : loop_(capacity, 1), queue_(loop_.GetTaskRunner().queue_.lock()), env_(env) {
         // Node-API keeps the context alive until all scheduled invocations have been retired.
-        auto context = std::make_unique<HarmonyDispatchContext>(HarmonyDispatchContext{this});
+        auto context      = std::make_unique<HarmonyDispatchContext>();
+        context->backend_ = this;
         napi_value name;
-        CheckStatus(napi_create_string_utf8(env, "Common EventLooper", NAPI_AUTO_LENGTH, &name),
-                    "create OpenHarmony EventLooper resource name");
-        CheckStatus(napi_create_threadsafe_function(env, nullptr, nullptr, name, 1, 1,
-                                                   context.get(), &Finalize, context.get(),
-                                                   &Dispatch, &wake_),
-                    "create OpenHarmony EventLooper wake function");
+        CheckStatus(
+            napi_create_string_utf8(env, "Common EventLooper", NAPI_AUTO_LENGTH, &name),
+            "create OpenHarmony EventLooper resource name");
+        CheckStatus(
+            napi_create_threadsafe_function(
+                env,
+                nullptr,
+                nullptr,
+                name,
+                1,
+                1,
+                context.get(),
+                &Finalize,
+                context.get(),
+                &Dispatch,
+                &wake_),
+            "create OpenHarmony EventLooper wake function");
         context_ = context.release();
         ScopeExit rollback([this]() noexcept { Detach(true); });
-        CheckStatus(napi_add_env_cleanup_hook(env, &Cleanup, context_),
-                    "register OpenHarmony EventLooper cleanup");
+        CheckStatus(
+            napi_add_env_cleanup_hook(env, &Cleanup, context_),
+            "register OpenHarmony EventLooper cleanup");
         cleanup_registered_ = true;
-        CheckStatus(napi_unref_threadsafe_function(env, wake_),
-                    "unref OpenHarmony EventLooper wake function");
+        CheckStatus(
+            napi_unref_threadsafe_function(env, wake_),
+            "unref OpenHarmony EventLooper wake function");
         waiter_ = std::thread([this] { WaitForWork(); });
         rollback.Release();
     }
@@ -121,8 +136,8 @@ private:
      */
     static void CheckStatus(napi_status status, const char* operation) {
         if (status != napi_ok) {
-            const auto error = status == napi_invalid_arg ? std::errc::invalid_argument
-                                                         : std::errc::io_error;
+            const auto error =
+                status == napi_invalid_arg ? std::errc::invalid_argument : std::errc::io_error;
             throw std::system_error(std::make_error_code(error), operation);
         }
     }
@@ -146,7 +161,8 @@ private:
             // Drop the queue lock before calling into the host. The callback takes this lock.
             wake_pending_ = true;
             lock.unlock();
-            const auto status = napi_call_threadsafe_function(wake_, nullptr, napi_tsfn_nonblocking);
+            const auto status =
+                napi_call_threadsafe_function(wake_, nullptr, napi_tsfn_nonblocking);
             lock.lock();
             if (status == napi_ok || status == napi_queue_full) {
                 continue;
@@ -160,8 +176,9 @@ private:
 
             // Back off on transient host failures so a ready task cannot busy-spin.
             using namespace std::chrono_literals;
-            queue_->ready_.wait_until(lock, Deadline::Clock::now() + 10ms,
-                                      [this] { return queue_->closed_after_.has_value(); });
+            queue_->ready_.wait_until(lock, Deadline::Clock::now() + 10ms, [this] {
+                return queue_->closed_after_.has_value();
+            });
         }
     }
 
@@ -197,9 +214,14 @@ private:
      */
     static void Cleanup(void* opaque) noexcept {
         auto* const backend = static_cast<HarmonyDispatchContext*>(opaque)->backend_;
-        if (backend) {
-            backend->Detach(false);
+        if (!backend) {
+            return;
         }
+        // Close both the task queue and the facade-owned timer queue during environment teardown.
+        if (auto* facade = EventLooper::Current()) {
+            facade->Quit();
+        }
+        backend->Detach(false);
     }
 
     /**
@@ -232,16 +254,16 @@ private:
         context_ = nullptr;
     }
 
-    PosixIoRunLoop                        loop_;                      ///< Owner's task dispatcher.
-    const std::shared_ptr<TaskQueueState>  queue_;                     ///< State observed by the waiter.
-    const napi_env                        env_;                       ///< Borrowed host environment.
-    napi_threadsafe_function              wake_ = nullptr;            ///< Asynchronous host entry.
-    HarmonyDispatchContext*              context_ = nullptr;         ///< Owned by the wake finalizer.
-    std::thread                          waiter_;                    ///< Only waits and queues wakes.
-    bool                                 wake_pending_ = false;      ///< Protected by queue_->mutex_.
-    bool                                 wake_closing_ = false;      ///< Read after joining the waiter.
-    bool                                 cleanup_registered_ = false;  ///< Owner-thread hook state.
-    bool                                 dispatching_ = false;       ///< True during an ArkTS callback.
+    PosixIoRunLoop                        loop_;                  ///< Owner's task dispatcher.
+    const std::shared_ptr<TaskQueueState> queue_;                 ///< State observed by the waiter.
+    const napi_env                        env_;                   ///< Borrowed host environment.
+    napi_threadsafe_function              wake_    = nullptr;     ///< Asynchronous host entry.
+    HarmonyDispatchContext*               context_ = nullptr;     ///< Owned by the wake finalizer.
+    std::thread                           waiter_;                ///< Only waits and queues wakes.
+    bool                                  wake_pending_ = false;  ///< Protected by queue_->mutex_.
+    bool wake_closing_       = false;  ///< Read after joining the waiter.
+    bool cleanup_registered_ = false;  ///< Owner-thread hook state.
+    bool dispatching_        = false;  ///< True during an ArkTS callback.
 };
 
 }  // namespace XOS::Common::Detail

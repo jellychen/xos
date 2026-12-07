@@ -111,6 +111,22 @@ struct MeshBasicMaterial {
      * without changing existing color. Depth testing, alpha cutouts and shadows remain active.
      */
     bool color_write_{true};
+
+    /**
+     * @brief Enable depth adjustment for filled polygons before depth testing and writing.
+     * @details Set true and set polygon_offset_units_ to -1 to bring a coplanar decal forward.
+     */
+    bool polygon_offset_{};
+
+    /**
+     * @brief Scale the maximum screen-space depth slope when polygon_offset_ is enabled.
+     */
+    float polygon_offset_factor_{};
+
+    /**
+     * @brief Constant offset in native depth-resolution units when polygon_offset_ is enabled.
+     */
+    float polygon_offset_units_{};
 };
 
 }  // namespace XOS::Nerion

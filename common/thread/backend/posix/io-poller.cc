@@ -79,7 +79,10 @@ void IoPoller::Remove(int fd, short mask, bool usesPoll) noexcept {
         return;
     }
 
-    const auto found = std::ranges::find(poll_entries_, fd, &pollfd::fd);
+    const auto found =
+        std::find_if(poll_entries_.begin(), poll_entries_.end(), [fd](const pollfd& entry) {
+            return entry.fd == fd;
+        });
     CHECK(found != poll_entries_.end() && found != poll_entries_.begin());
     const auto index                           = std::distance(poll_entries_.begin() + 1, found);
     *found                                     = poll_entries_.back();
@@ -102,7 +105,9 @@ std::span<const IoReadyEvent> IoPoller::Wait(int timeoutMs) {
         return events;
     }
     // A kqueue read filter and a write filter can report the same watch in one batch.
-    std::ranges::sort(events, {}, &IoReadyEvent::id_);
+    std::sort(events.begin(), events.end(), [](const IoReadyEvent& a, const IoReadyEvent& b) {
+        return a.id_ < b.id_;
+    });
     auto unique = events.begin();
     for (auto event = std::next(unique); event != events.end(); ++event) {
         if (unique->id_ == event->id_) {

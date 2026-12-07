@@ -1,6 +1,7 @@
 /**
  * @file poll-host-event-looper.cc
- * @brief Gives Linux and Android host loops a pollable epoll descriptor for tasks and timerfd deadlines.
+ * @brief Gives Linux and Android host loops a pollable epoll descriptor for tasks and timerfd
+ * deadlines.
  */
 
 #include "../event-looper-backend.h"

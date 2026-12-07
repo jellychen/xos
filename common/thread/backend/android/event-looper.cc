@@ -29,21 +29,28 @@ public:
      */
     explicit AndroidHostEventLooper(std::size_t capacity) : host_(ALooper_forThread()) {
         if (!host_) {
-            throw std::system_error(std::make_error_code(std::errc::operation_not_supported),
-                                    "Android HOST requires an ALooper on the current thread");
+            throw std::system_error(
+                std::make_error_code(std::errc::operation_not_supported),
+                "Android HOST requires an ALooper on the current thread");
         }
         if (last_registration_ == std::numeric_limits<std::uintptr_t>::max()) {
             throw std::system_error(std::make_error_code(std::errc::value_too_large));
         }
-        poll_ = CreatePollHostEventLooper(capacity);
-        descriptor_ = poll_->GetHostDescriptor();
+        poll_         = CreatePollHostEventLooper(capacity);
+        descriptor_   = poll_->GetHostDescriptor();
         registration_ = ++last_registration_;
         ALooper_acquire(host_);
         ScopeExit release([this]() noexcept { ALooper_release(host_); });
-        if (ALooper_addFd(host_, descriptor_, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
-                          &OnWake, reinterpret_cast<void*>(registration_)) != 1) {
-            throw std::system_error(std::make_error_code(std::errc::io_error),
-                                    "register Common descriptor with ALooper");
+        if (ALooper_addFd(
+                host_,
+                descriptor_,
+                ALOOPER_POLL_CALLBACK,
+                ALOOPER_EVENT_INPUT,
+                &OnWake,
+                reinterpret_cast<void*>(registration_)) != 1) {
+            throw std::system_error(
+                std::make_error_code(std::errc::io_error),
+                "register Common descriptor with ALooper");
         }
         active_ = this;
         release.Release();
@@ -98,8 +105,7 @@ private:
         auto* const loop = active_;
         // ALooper may already have copied a readiness notification before removal.
         if (!loop || loop->descriptor_ != descriptor ||
-            loop->registration_ != reinterpret_cast<std::uintptr_t>(opaque) ||
-            loop->dispatching_) {
+            loop->registration_ != reinterpret_cast<std::uintptr_t>(opaque) || loop->dispatching_) {
             return 1;
         }
         loop->dispatching_ = true;
@@ -120,15 +126,16 @@ private:
         return loop->registered_ ? 1 : 0;
     }
 
-    static inline thread_local AndroidHostEventLooper* active_ = nullptr;  ///< Current callback owner.
-    static inline thread_local std::uintptr_t last_registration_ = 0;      ///< Stale callback guard.
+    static inline thread_local AndroidHostEventLooper* active_ =
+        nullptr;                                                       ///< Current callback owner.
+    static inline thread_local std::uintptr_t last_registration_ = 0;  ///< Stale callback guard.
 
-    ALooper* const                      host_;                  ///< Retained Android looper.
-    std::unique_ptr<EventLooperBackend> poll_;                  ///< Owns the epoll and timerfd pair.
-    std::uintptr_t                      registration_ = 0;      ///< Token passed to ALooper.
-    int                                 descriptor_ = -1;       ///< Descriptor to detach on teardown.
-    bool                                dispatching_ = false;   ///< Guards nested platform callbacks.
-    bool                                registered_ = true;     ///< Whether ALooper still owns a watch.
+    ALooper* const                      host_;               ///< Retained Android looper.
+    std::unique_ptr<EventLooperBackend> poll_;               ///< Owns the epoll and timerfd pair.
+    std::uintptr_t                      registration_ = 0;   ///< Token passed to ALooper.
+    int                                 descriptor_   = -1;  ///< Descriptor to detach on teardown.
+    bool dispatching_ = false;                               ///< Guards nested platform callbacks.
+    bool registered_  = true;  ///< Whether ALooper still owns a watch.
 };
 
 }  // namespace

@@ -2236,6 +2236,7 @@ void MetalDevice::DrawSceneRange(
     // A pass can interleave lit and basic draws without duplicating its depth attachment.
     id<MTLRenderPipelineState> currentPipeline = nil;
     id<MTLDepthStencilState>   currentDepth    = nil;
+    RasterDepthBias            currentBias;
     bool                       lightingBound   = false;
     const auto                 end             = pass.first_ + pass.count_;
     const auto                 first           = firstRange ? pass.first_ : boundary;
@@ -2248,6 +2249,9 @@ void MetalDevice::DrawSceneRange(
             if (captureBackface && !item.CapturesTransmissionBackface()) {
                 continue;
             }
+
+            // Camera depth is still updated for draws with masked color attachments.
+            const bool colorWrite = item.material_.color_write_;
             // Depth policy is shared by meshes, wireframes, points and wide lines.
             const auto comparison = item.material_.depth_test_ ? item.material_.depth_func_
                                                                : DepthFunction::ALWAYS;
@@ -2256,16 +2260,24 @@ void MetalDevice::DrawSceneRange(
                 [encoder setDepthStencilState:depth];
                 currentDepth = depth;
             }
+
+            // Adjust the fragment's raster depth without moving the geometry or light casters.
+            const auto bias = item.DepthBias();
+            if (bias != currentBias) {
+                [encoder setDepthBias:bias.units_ slopeScale:bias.factor_ clamp:0];
+                currentBias = bias;
+            }
             // Both vertex attributes and any triangle indices use the same GPU allocation.
             id<MTLBuffer> buffer = GetGeometry(item.geometry_);
             [encoder setVertexBuffer:buffer offset:0 atIndex:0];
             const auto gaussians = item.geometry_->GaussianInstances();
             if (!gaussians.empty()) {
-                auto& pipeline = gaussian_pipelines_[sampleIndex][unsigned(hdr)];
+                auto& pipeline = ColorPipeline(gaussian_pipelines_[sampleIndex][unsigned(hdr)],
+                                               colorWrite);
                 if (!pipeline) {
                     pipeline = Pipeline(Function(@"GaussianVertex"), Function(@"GaussianFragment"),
                         true, true, hdr ? MTLPixelFormatRGBA16Float : colorFormat,
-                        0, std::nullopt, samples);
+                        0, std::nullopt, samples, false, MaterialBlendMode::NONE, colorWrite);
                 }
                 if (pipeline != currentPipeline) {
                     [encoder setRenderPipelineState:pipeline];
@@ -2281,10 +2293,9 @@ void MetalDevice::DrawSceneRange(
             const auto segments = item.geometry_->WideLineSegments();
             if (!segments.empty()) {
                 const auto blend = item.material_.RasterBlendMode();
-                auto&      pipeline =
-                    wide_line_pipelines_[sampleIndex]
-                                        [kMaterialBlendModes * (screenOutputs * 2 + unsigned(hdr)) +
-                                         unsigned(blend)];
+                const auto key = kMaterialBlendModes * (screenOutputs * 2 + unsigned(hdr)) +
+                                 unsigned(blend);
+                auto& pipeline = ColorPipeline(wide_line_pipelines_[sampleIndex][key], colorWrite);
                 if (!pipeline) {
                     NSString* fragment =
                         screenOutputs == 0
@@ -2294,7 +2305,7 @@ void MetalDevice::DrawSceneRange(
                     pipeline = Pipeline(
                         Function(@"WideLineVertex"), Function(fragment), true, false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat, screenOutputs,
-                        std::nullopt, samples, false, blend);
+                        std::nullopt, samples, false, blend, colorWrite);
                 }
                 if (pipeline != currentPipeline) {
                     [encoder setRenderPipelineState:pipeline];
@@ -2319,7 +2330,7 @@ void MetalDevice::DrawSceneRange(
                 const auto key = kMaterialBlendModes *
                     (unsigned(morphed) * 32 + unsigned(unit) * 16 + screenOutputs * 2 + unsigned(hdr)) +
                     unsigned(blend);
-                auto& pipeline = point_pipelines_[sampleIndex][key];
+                auto& pipeline = ColorPipeline(point_pipelines_[sampleIndex][key], colorWrite);
                 if (!pipeline) {
                     NSString* fragment =
                         screenOutputs == 0
@@ -2337,7 +2348,7 @@ void MetalDevice::DrawSceneRange(
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
                         screenOutputs,
                         std::nullopt,
-                        samples, false, blend);
+                        samples, false, blend, colorWrite);
                 }
                 [encoder setRenderPipelineState:pipeline];
                 [encoder setCullMode:MTLCullModeNone];
@@ -2413,9 +2424,11 @@ void MetalDevice::DrawSceneRange(
                     substrateEffects,
                     screenOutputs,
                     samples,
-                    instanced);
+                    instanced,
+                    colorWrite);
             } else if (instanced) {
-                auto& cached = instanced_basic_[sampleIndex][2 * screenOutputs + unsigned(hdr)];
+                const auto key = 2 * screenOutputs + unsigned(hdr);
+                auto& cached = ColorPipeline(instanced_basic_[sampleIndex][key], colorWrite);
                 if (!cached) {
                     NSString* fragment = screenOutputs
                         ? [NSString stringWithFormat:@"ScreenMeshFragment%d", std::popcount(screenOutputs)]
@@ -2423,14 +2436,13 @@ void MetalDevice::DrawSceneRange(
                     cached = Pipeline(
                         Function(@"InstancedMeshVertex"), Function(fragment), true, false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat, screenOutputs,
-                        std::nullopt, samples);
+                        std::nullopt, samples, false, MaterialBlendMode::NONE, colorWrite);
                 }
                 pipeline = cached;
             } else if (item.reflection_depth_) {
                 // This path is reached in the blended range after any opaque lighting resolve.
-                auto& cached =
-                    depth_mirror_pipelines_[sampleIndex][4 * unsigned(blend) +
-                        unsigned(hdr) + 2 * unsigned(deformed)];
+                const auto key = 4 * unsigned(blend) + unsigned(hdr) + 2 * unsigned(deformed);
+                auto& cached = ColorPipeline(depth_mirror_pipelines_[sampleIndex][key], colorWrite);
                 if (!cached) {
                     cached = Pipeline(
                         Function(deformed ? @"DeformedMeshVertex" : @"MeshVertex"),
@@ -2440,12 +2452,12 @@ void MetalDevice::DrawSceneRange(
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
                         0,
                         std::nullopt,
-                        samples, false, blend);
+                        samples, false, blend, colorWrite);
                 }
                 pipeline = cached;
             } else if (screenOutputs != 0) {
-                auto& cached =
-                    screen_basic_[4 * screenOutputs + 2 * unsigned(hdr) + unsigned(deformed)];
+                const auto key = 4 * screenOutputs + 2 * unsigned(hdr) + unsigned(deformed);
+                auto& cached = ColorPipeline(screen_basic_[key], colorWrite);
                 if (!cached) {
                     cached = Pipeline(
                         Function(deformed ? @"DeformedMeshVertex" : @"MeshVertex"),
@@ -2454,7 +2466,8 @@ void MetalDevice::DrawSceneRange(
                         true,
                         false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
-                        screenOutputs);
+                        screenOutputs,
+                        std::nullopt, samples, false, MaterialBlendMode::NONE, colorWrite);
                 }
                 pipeline = cached;
             } else {
@@ -2462,7 +2475,7 @@ void MetalDevice::DrawSceneRange(
                 // different pipeline, which is cached independently of the value itself.
                 const auto key = unsigned(hdr) | (unsigned(deformed) << 1) |
                                  (unsigned(blend) << 2);
-                auto& cached = basic_pipelines_[sampleIndex][key];
+                auto& cached = ColorPipeline(basic_pipelines_[sampleIndex][key], colorWrite);
                 if (!cached) {
                     cached = Pipeline(
                         Function(deformed ? @"DeformedMeshVertex" : @"MeshVertex"),
@@ -2472,7 +2485,7 @@ void MetalDevice::DrawSceneRange(
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
                         0,
                         std::nullopt,
-                        samples, false, blend);
+                        samples, false, blend, colorWrite);
                 }
                 pipeline = cached;
             }

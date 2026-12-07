@@ -141,6 +141,26 @@ private:
 
     /**
      * @brief Compile one layout, color format and shader combination on first use.
+     * @param renderPass Compatible scene pass for this color format and sample count.
+     * @param samples Native raster sample count of the render pass.
+     * @param deformed Whether the geometry uses skinning or morph attributes.
+     * @param textured Whether the shader samples material textures.
+     * @param lit Whether the material uses the lighting shader and descriptor layout.
+     * @param blendMode Color attachment operation selected by the material.
+     * @param glass Whether the material reads the transmission capture.
+     * @param shadowed Whether the shader samples shadow data.
+     * @param facing Packed culling and front-face winding state.
+     * @param vertexColors Whether the geometry has a linear RGBA stream.
+     * @param topology Native vertex connectivity requested by the draw.
+     * @param depthTest Whether this draw tests scene depth before shading.
+     * @param depthWrite Whether this draw updates depth after passing the test.
+     * @param pipeline Destination pipeline cache slot.
+     * @param guideMode Guide layout for the selected scene render pass.
+     * @param instanced Whether the vertex stage consumes per-placement attributes.
+     * @param backFaces Whether only the back faces are rasterized.
+     * @param compare Camera-space comparison used while depth testing is enabled.
+     * @param colorWrite Whether the draw updates color and screen-space guide attachments.
+     * @param biased Whether the draw enables dynamic polygon offset.
      */
     void CreateRaster(
         VkRenderPass          renderPass,
@@ -158,9 +178,11 @@ private:
         bool                  depthWrite,
         VkPipeline&           pipeline,
         unsigned              guideMode,
-        bool                  instanced = false,
-        bool                  backFaces = false,
-        DepthFunction         compare = DepthFunction::LESS_EQUAL);
+        bool                  instanced  = false,
+        bool                  backFaces  = false,
+        DepthFunction         compare    = DepthFunction::LESS_EQUAL,
+        bool                  colorWrite = true,
+        bool                  biased     = false);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -177,12 +199,14 @@ private:
         bool backFaces = false);
 
     /**
-     * @brief Reuse a pipeline slot or select its lazily allocated comparison variant.
-     * @param standard Stable cache slot for this draw with the default comparison.
-     * @param draw Packet supplying depth testing and the authored comparison.
-     * @return Slot with the same configuration and the requested depth function.
+     * @brief Reuse a pipeline slot or select its lazily allocated attachment state variant.
+     * @param standard Stable cache slot with the usual comparison and enabled color writes.
+     * @param draw Packet supplying the camera comparison and the color write policy.
+     * @param biased Whether this pipeline enables dynamic polygon offset.
+     * @return Slot with the same shaders and requested depth and color state.
      */
-    [[nodiscard]] VkPipeline& DepthPipeline(VkPipeline& standard, const struct Draw& draw);
+    [[nodiscard]] VkPipeline& AttachmentPipeline(
+        VkPipeline& standard, const struct Draw& draw, bool biased = false);
 
     /**
      * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
@@ -247,9 +271,10 @@ private:
     std::unordered_map<unsigned, VkPipeline> alternate_raster_pipelines_;
 
     /**
-     * @brief Store alternate comparisons beside their stable default slots only when used.
+     * @brief Lazily store compare, mask and offset variants beside their stable standard slots.
      */
-    std::unordered_map<const VkPipeline*, std::array<VkPipeline, kDepthFunctions>> comparison_pipelines_;
+    std::unordered_map<const VkPipeline*, std::array<VkPipeline, 4 * kDepthFunctions>>
+        attachment_pipelines_;
 
     /**
      * @brief Unlit line pipelines by topology, material and depth policy.
@@ -267,9 +292,9 @@ private:
     std::array<std::array<VkPipeline, 4 * kMaterialBlendModes>, raster_count_> wide_line_pipelines_{};
 
     /**
-     * @brief Gaussian quad pipelines keyed by target format and raster sample count.
+     * @brief Gaussian quad pipelines keyed by target format, sample count and depth-test use.
      */
-    std::array<VkPipeline, raster_count_> gaussian_pipelines_{};
+    std::array<std::array<VkPipeline, 2>, raster_count_> gaussian_pipelines_{};
 
     /**
      * @brief Point pipelines indexed by color format, topology, maps, blend and depth policy.

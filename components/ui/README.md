@@ -193,6 +193,16 @@ xmake run ui_demo --borderless
 
 输入框支持 `text-vertical-align="top|center|bottom"`。单行默认以主字体字高居中，多行默认靠上。占位文字和录入值使用同一套基线计算。居中的单行输入框将可见光标放在文本区中央。输入法查询会用当前布局、输入状态和待应用的滚动位置计算光标矩形，与下一帧绘制共用几何结果。内容超过可视区时仍可滚动查看。`placeholder-color` 可覆盖占位文字颜色，`inherit` 恢复默认颜色。
 
+多行源码编辑器使用 `<sublime-editor>`。它提供行号、自动换行、粘贴、原生输入法、撤销和重做。Tab 缩进选区或插入空格，Shift+Tab 减少缩进，Enter 沿用当前行的前导空白。可用 `line-numbers`、`tab-indents`、`tab-width` 和色彩属性配置样式。高亮模式可选 `language="plain|json"`。在 C++ 中通过 `SublimeEditor::Find()` 循环查找，或用 `GoToLine()` 定位到指定行。
+
+```xml
+<sublime-editor id="source" language="json" tab-width="4"
+                flex-grow="1" min-height="0"
+                gutter-background="#151D2A" string-color="#AEE3C1" />
+```
+
+桌面样例可用 `xmake run ui_sublime_editor` 打开。性能基准使用 `xmake run ui_tests --benchmark-sublime-editor`。
+
 `SvgView` 默认按固有宽高比居中显示，可用 `content-fit="stretch"` 让走势曲线等矢量资源随布局区域分别缩放两轴。
 
 ### 旋转、缩放和平移元素
@@ -636,6 +646,8 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 混合段落基准还覆盖先把光标移入超长段落，再滚回短段落并交替以 640 和 720 逻辑像素宽度绘制的情况。macOS ARM64 Release 下，缩放并绘制的中位耗时从 9.65 ms 降到 0.32–0.48 ms，三轮最慢样本低于 0.69 ms。Ubuntu ARM64 虚拟机上同一用例的中位耗时为 0.38 ms。测试同时验证了屏外光标的选区和周边文本、显式查询返回的屏外坐标，以及光标重回视口时的准确位置。
 
 超长段落的选区按视口查找行范围，再交给 Skia 计算高亮矩形。选择、复制和撤销仍使用完整的 UTF-16 选区。原生替换文本相同时，只更新选区与光标。输入法候选的内容和替换范围相同时，候选光标移动也复用已有排版。macOS ARM64 的 50 万字单段落基准中，全选后滚动并绘制的中位耗时为 1.89 ms，候选光标移动并绘制为 1.56 ms。实际插入仍涉及完整段落排版，本轮实测中位耗时为 185 ms。高亮回归对照了混合左右向文字、表情、尾随空格和 CRLF 的可见像素。
+
+已分块的大文档中，落在单个普通段落块内的候选只替换该块的显示文本。候选变化无需移动已提交字符，也无需调整后续段落的原始索引。显示查询按候选长度差映射位置，取消时恢复该块的已测高度。跨硬换行的候选继续使用完整布局路径。500 万字分段基准中，候选更新并绘制的中位耗时从 5.6–8.3 ms 降至 0.13–0.14 ms，确认后可一次撤销。AppKit 原生焦点与输入法会话回归通过。
 
 AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输入时结束当前转换。焦点切换后，同一按键触发的旧会话回调作废。Cocoa 请求确认候选文本时，编辑器将整段替换计为一次撤销。可用 `xmake run ui_tests --native-appkit-ime-sessions` 验证切换、晚到回调和撤销。 [Cocoa 转换取消接口](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext%28%29) · [Cocoa 候选确认接口](https://developer.apple.com/documentation/appkit/nstextinputclient/unmarktext%28%29)
 

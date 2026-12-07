@@ -587,6 +587,9 @@ void Collect(
                     draw.material_.depth_func_ = mesh->material_.depth_func_;
                     draw.material_.depth_write_override_ = mesh->material_.depth_write_override_;
                     draw.material_.color_write_ = mesh->material_.color_write_;
+                    draw.material_.polygon_offset_ = mesh->material_.polygon_offset_;
+                    draw.material_.polygon_offset_factor_ = mesh->material_.polygon_offset_factor_;
+                    draw.material_.polygon_offset_units_ = mesh->material_.polygon_offset_units_;
                     draw.material_.side_ = mesh->material_.side_;
                     draw.material_.shadow_side_ = mesh->material_.shadow_side_;
                     draw.material_.force_single_pass_ = mesh->material_.force_single_pass_;
@@ -638,6 +641,9 @@ void Collect(
         material.depth_test_ = style.depth_test_;
         material.depth_func_ = style.depth_func_;
         material.color_write_ = style.color_write_;
+        material.polygon_offset_        = style.polygon_offset_;
+        material.polygon_offset_factor_ = style.polygon_offset_factor_;
+        material.polygon_offset_units_  = style.polygon_offset_units_;
         material.opacity_    = style.opacity_;
         material.opacity_    = material.Opacity() * nodeOpacity;
         // Fractional edge coverage needs the color of opaque objects behind the stroke.

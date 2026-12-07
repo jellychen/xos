@@ -132,8 +132,9 @@ std::unique_ptr<EventLooperBackend> CreateNativeEventLooper(
     if (mode == EventLooper::Mode::HOST) {
 #if defined(__OHOS__)
         // The Harmony factory requires the napi_env that belongs to the host thread.
-        throw std::system_error(std::make_error_code(std::errc::invalid_argument),
-                                "OpenHarmony HOST requires CreateHarmonyEventLooper");
+        throw std::system_error(
+            std::make_error_code(std::errc::invalid_argument),
+            "OpenHarmony HOST requires CreateHarmonyEventLooper");
 #elif defined(__ANDROID__)
         return CreateAndroidHostEventLooper(capacity);
 #elif defined(__linux__)

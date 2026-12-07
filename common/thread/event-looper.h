@@ -140,7 +140,7 @@ public:
     void Quit();
 
     /**
-     * @brief Watch a nonblocking descriptor on Linux, Android, OpenHarmony or BSD.
+     * @brief Watch a nonblocking descriptor in an owned Linux, Android, OpenHarmony or BSD loop.
      * @param descriptor Descriptor to duplicate. The caller keeps ownership of the original.
      * @param interest Conditions that trigger dispatch.
      * @param callback Invoked on the owner with a borrowed duplicate valid during the call.
@@ -177,7 +177,8 @@ private:
      * @return Owned looper or an unsupported-operation error.
      */
     [[nodiscard]] static CreateResult Adopt(
-        Mode mode, std::unique_ptr<Detail::EventLooperBackend>&& backend);
+        Mode                                          mode,
+        std::unique_ptr<Detail::EventLooperBackend>&& backend);
 
     /**
      * @brief Take ownership of the native adapter.

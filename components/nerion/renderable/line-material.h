@@ -108,6 +108,21 @@ struct LineMaterial {
      * @details Disable while keeping depth_write_ to make the stroke a depth-only occluder.
      */
     bool color_write_{true};
+
+    /**
+     * @brief Enable depth adjustment for the filled triangles that form a wide stroke.
+     */
+    bool polygon_offset_{};
+
+    /**
+     * @brief Scale the maximum screen-space depth slope of those triangles.
+     */
+    float polygon_offset_factor_{};
+
+    /**
+     * @brief Constant depth-resolution offset. Negative values bring a stroke forward.
+     */
+    float polygon_offset_units_{};
 };
 
 }  // namespace XOS::Nerion

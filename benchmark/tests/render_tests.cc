@@ -2777,6 +2777,17 @@ void TestShadowMaps(XOS::Nerion::Isolated& renderer) {
         scene.shadows_enabled_ = true;
         const auto hard        = renderer.RenderToImage(view, size);
         Expect(ShadowDifference(off, hard) > 40, "Punctual light failed to shadow the receiver");
+
+        // The camera color mask does not remove the caster from the light's depth pass.
+        caster->material_.color_write_ = false;
+        const auto maskedHard = renderer.RenderToImage(view, size);
+        scene.shadows_enabled_ = false;
+        const auto maskedOff = renderer.RenderToImage(view, size);
+        Expect(ShadowDifference(maskedOff, maskedHard) > 40,
+               "Masking camera color removed the caster's shadow");
+        caster->material_.color_write_ = true;
+        scene.shadows_enabled_ = true;
+
         settings.radius_ = 5;
         const auto soft  = renderer.RenderToImage(view, size);
         Expect(ShadowDifference(hard, soft) > 8, "Shadow radius failed to soften the projection");
@@ -4877,9 +4888,14 @@ void TestOffscreenEmission(XOS::Nerion::Isolated& renderer) {
         lit[0] > 20 && shadow[0] + 12 < lit[0],
         "Offscreen emission failed to light the receiver or respond to a blocker");
 
+    // The world gather must honor the same color-write policy as rasterized emission.
+    blocker->visible_ = false;
+    source->material_.color_write_ = false;
+    ExpectPixel(renderer.RenderToImage(view, size), 140, 50, {0, 0, 0, 255});
+    source->material_.color_write_ = true;
+
     // Transmission captures the lit opaque View after diffuse resolve. This pane's red
     // absorption makes the sampled result distinguishable from the unfiltered receiver.
-    blocker->visible_ = false;
     MeshStandardMaterial glass;
     glass.ior_                  = 1;
     glass.transmission_         = 1;
@@ -7693,6 +7709,221 @@ XOS::Nerion::Image TestDepthFunctions(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Verify that camera color writes can be masked independently of depth and blending.
+ * @param renderer Backend used for RGBA readback.
+ * @return Pixel-aligned swatches using the same materials and order as Three.js r187.
+ */
+XOS::Nerion::Image TestColorWrite(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kExtent{256, 128};
+    constexpr Color     kBlue{0, 0, 1, 1}, kRed{1, 0, 0, 1}, kGreen{0, 1, 0, 1};
+    const auto          panel = Geometry::Plane(1.75f, 1.75f);
+    const auto          mask  = Geometry::Plane(1.5f, 1.5f);
+    const auto          probe = Geometry::Plane(1.0f, 1.0f);
+    Scene scene;
+
+    // Use one camera and explicit draw order so consecutive cells can switch native state.
+    const auto place = [&](const std::shared_ptr<const Geometry>& geometry,
+                           const MeshMaterial& material, float x, float y, float z, float order) {
+        auto node = std::make_shared<Mesh>(geometry, material);
+        node->position_.Set(x, y, z);
+        node->render_order_ = order;
+        scene.Add(node);
+        return node;
+    };
+    for (int column = 0; column < 4; ++column) {
+        const float x = float(2 * column - 3);
+        place(panel, MeshBasicMaterial{kBlue}, x, 1, 0, 0);
+        const auto masked = place(mask, MeshBasicMaterial{kRed}, x, 1, 1, 1);
+        masked->material_.color_write_          = false;
+        masked->material_.depth_write_override_ = column != 1;
+        masked->material_.depth_test_           = column != 2;
+        masked->material_.depth_func_           = column == 3 ? DepthFunction::NEVER
+                                                              : DepthFunction::LESS_EQUAL;
+        place(probe, MeshBasicMaterial{kGreen}, x, 1, 0.5f, 2);
+    }
+
+    // Mask an additive draw over empty and translucent color while letting its depth block green.
+    MeshMaterial additive{MeshBasicMaterial{kRed, {}, 0.5f, true}};
+    additive.blending_             = MaterialBlendMode::ADDITIVE;
+    additive.color_write_          = false;
+    additive.depth_write_override_ = true;
+    place(mask, additive, -3, -1, 1, 1);
+    place(panel, MeshBasicMaterial{kBlue, {}, 0.5f, true}, -1, -1, 0, 0);
+    place(mask, additive, -1, -1, 1, 1);
+    place(probe, MeshBasicMaterial{kGreen, {}, 0.5f, true}, -1, -1, 0.5f, 2);
+
+    // Keep a normally colored occluder beside a lit, alpha-tested color-masked surface.
+    place(panel, MeshBasicMaterial{kBlue}, 1, -1, 0, 0);
+    place(mask, MeshBasicMaterial{kRed}, 1, -1, 1, 1);
+    place(probe, MeshBasicMaterial{kGreen}, 1, -1, 0.5f, 2);
+    constexpr TextureSampling kNearest{
+        .magnification_ = TextureSampling::Filter::NEAREST,
+        .minification_ = TextureSampling::Filter::NEAREST};
+    MeshStandardMaterial cutout;
+    cutout.color_write_ = false;
+    cutout.alpha_test_  = 0.5f;
+    cutout.map_ = std::make_shared<const Texture>(Image{{2, 1}, {255, 255, 255, 0, 255, 255, 255, 255}},
+                                                TextureColorSpace::LINEAR, kNearest);
+    place(panel, MeshBasicMaterial{kBlue}, 3, -1, 0, 0);
+    place(mask, cutout, 3, -1, 1, 1);
+    place(probe, MeshBasicMaterial{kGreen}, 3, -1, 0.5f, 2);
+
+    OrthographicCamera camera{-4, 4, 2, -2, 0.5f, 12};
+    camera.position_.z_ = 4;
+    renderer.SetTransparentBackground(true);
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    const auto image = renderer.RenderToImage(SceneView{scene, camera}, kExtent);
+    ExpectPixel(image, 32, 32, {0, 0, 255, 255});
+    for (int column = 1; column < 4; ++column) {
+        ExpectPixel(image, 32 + 64 * column, 32, {0, 255, 0, 255});
+        ExpectPixel(image, 51 + 64 * column, 32, {0, 0, 255, 255});
+    }
+    ExpectPixel(image, 32, 96, {0, 0, 0, 0});
+    ExpectPixel(image, 96, 96, {0, 0, 128, 128}, 1);
+    ExpectPixel(image, 160, 96, {255, 0, 0, 255});
+    ExpectPixel(image, 216, 96, {0, 255, 0, 255});
+    ExpectPixel(image, 232, 96, {0, 0, 255, 255});
+
+    // The same write mask applies per sample before resolving a multisample target.
+    scene.SetMsaaSamples(4);
+    const auto resolved = renderer.RenderToImage(SceneView{scene, camera}, kExtent);
+    ExpectPixel(resolved, 32, 32, {0, 0, 255, 255});
+    ExpectPixel(resolved, 32, 96, {0, 0, 0, 0});
+    ExpectPixel(resolved, 96, 96, {0, 0, 128, 128}, 1);
+    ExpectPixel(resolved, 216, 96, {0, 255, 0, 255});
+    ExpectPixel(resolved, 232, 96, {0, 0, 255, 255});
+
+    // An instanced depth-only material keeps the render target clear at both placements.
+    Scene batched;
+    auto occluders = std::make_shared<InstancedMesh>(mask, MeshBasicMaterial{kRed}, 2);
+    occluders->material_.color_write_ = false;
+    occluders->position_.z_ = 1;
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto matrix = occluders->GetMatrixAt(i);
+        matrix[12] = i == 0 ? -1 : 1;
+        occluders->SetMatrixAt(i, matrix);
+    }
+    batched.Add(occluders);
+    auto behind = std::make_shared<Mesh>(Geometry::Plane(5, 1), MeshBasicMaterial{kGreen});
+    behind->render_order_ = 1;
+    batched.Add(behind);
+    const auto batch = renderer.RenderToImage(SceneView{batched, camera}, kExtent);
+    ExpectPixel(batch, 96, 64, {0, 0, 0, 0});
+    ExpectPixel(batch, 160, 64, {0, 0, 0, 0});
+    ExpectPixel(batch, 128, 64, {0, 255, 0, 255});
+
+    renderer.SetTransparentBackground(false);
+    std::cout << "Camera color writes, destination alpha, cutout depth and instancing passed\n";
+    return image;
+}
+
+/**
+ * @brief Compare native polygon bias for coplanar decals, slopes and later depth reads.
+ * @param renderer Backend used for RGBA readback.
+ * @return Pixel-aligned swatches shared with the Three.js WebGL fixture.
+ */
+XOS::Nerion::Image TestPolygonOffset(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kExtent{256, 192};
+    constexpr Color     kBlue{0, 0, 1, 1}, kRed{1, 0, 0, 1}, kGreen{0, 1, 0, 1};
+    constexpr Pixel     kBluePixel{0, 0, 255, 255}, kRedPixel{255, 0, 0, 255},
+                        kGreenPixel{0, 255, 0, 255};
+    const auto          flat  = Geometry::Plane(1.5f, 1.5f);
+    const auto          probe = Geometry::Plane(1, 1);
+    std::vector<Vertex> vertices(flat->Vertices().begin(), flat->Vertices().end());
+
+    // Shear only depth so the sloped comparisons cover exactly the same pixels as flat ones.
+    for (auto& vertex : vertices) {
+        vertex.position_.z_ = 0.5f * vertex.position_.x_;
+    }
+    const auto slope = std::make_shared<const Geometry>(std::move(vertices),
+        std::vector<std::uint32_t>(flat->Indices().begin(), flat->Indices().end()));
+    Scene scene;
+    const auto place = [&](const std::shared_ptr<const Geometry>& geometry,
+                           Color color, float x, float y, float order) {
+        auto node = std::make_shared<Mesh>(geometry, MeshBasicMaterial{color});
+        node->position_.Set(x, y, 0);
+        node->render_order_ = order;
+        scene.Add(node);
+        return node;
+    };
+
+    // Each row groups constant bias, slope-scaled bias, or a subsequent depth probe.
+    constexpr std::array kFlatUnits{0.0f, -4.0f, 4.0f, -4.0f};
+    constexpr std::array kSlopeFactor{0.0f, -2.0f, 2.0f, 2.0f};
+    constexpr std::array kSlopeCompare{DepthFunction::LESS, DepthFunction::LESS,
+                                      DepthFunction::LESS_EQUAL, DepthFunction::GREATER};
+    for (int column = 0; column < 4; ++column) {
+        const auto x = float(2 * column - 3);
+        place(flat, kBlue, x, 2, 0);
+        auto& decal = place(flat, kRed, x, 2, 1)->material_;
+        decal.polygon_offset_       = column != 3;
+        decal.polygon_offset_units_ = kFlatUnits[column];
+        decal.depth_func_ = column == 2 ? DepthFunction::LESS_EQUAL : DepthFunction::LESS;
+
+        place(slope, kBlue, x, 0, 0);
+        auto& tilted = place(slope, kRed, x, 0, 1)->material_;
+        tilted.polygon_offset_        = true;
+        tilted.polygon_offset_factor_ = kSlopeFactor[column];
+        tilted.depth_func_            = kSlopeCompare[column];
+
+        place(flat, kBlue, x, -2, 0);
+        auto& barrier = place(flat, kRed, x, -2, 1)->material_;
+        barrier.polygon_offset_        = true;
+        barrier.polygon_offset_units_  = -4;
+        barrier.depth_write_override_  = column != 1;
+        barrier.color_write_           = column != 2;
+        barrier.depth_test_            = column != 3;
+        place(probe, kGreen, x, -2, 2);
+    }
+
+    OrthographicCamera camera{-4, 4, 3, -3, 0.5f, 12};
+    camera.position_.z_ = 4;
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    constexpr std::array kResults{
+        kBluePixel, kRedPixel, kBluePixel, kBluePixel,
+        kBluePixel, kRedPixel, kBluePixel, kRedPixel,
+        kRedPixel, kGreenPixel, kBluePixel, kGreenPixel,
+    };
+    const auto verify = [&](const Image& image) {
+        for (int index = 0; index < int(kResults.size()); ++index) {
+            ExpectPixel(image, 32 + 64 * (index % 4), 32 + 64 * (index / 4), kResults[index]);
+        }
+    };
+    const auto image = renderer.RenderToImage(SceneView{scene, camera}, kExtent);
+    verify(image);
+    scene.SetMsaaSamples(4);
+    verify(renderer.RenderToImage(SceneView{scene, camera}, kExtent));
+
+    // Both batched placements use the authored offset over the same unbiased plane.
+    Scene instanced;
+    instanced.Add(std::make_shared<Mesh>(Geometry::Plane(5, 1.5f), MeshBasicMaterial{kBlue}));
+    auto decals = std::make_shared<InstancedMesh>(flat, MeshBasicMaterial{kRed}, 2);
+    decals->render_order_                    = 1;
+    decals->material_.depth_func_            = DepthFunction::LESS;
+    decals->material_.polygon_offset_        = true;
+    decals->material_.polygon_offset_units_  = -4;
+    for (std::size_t index = 0; index < 2; ++index) {
+        auto matrix = decals->GetMatrixAt(index);
+        matrix[12] = index == 0 ? -1 : 1;
+        decals->SetMatrixAt(index, matrix);
+    }
+    instanced.Add(decals);
+    const auto batch = renderer.RenderToImage(SceneView{instanced, camera}, kExtent);
+    ExpectPixel(batch, 96, 96, kRedPixel);
+    ExpectPixel(batch, 160, 96, kRedPixel);
+    ExpectPixel(batch, 128, 96, kBluePixel);
+
+    std::cout << "Polygon offset, slopes, biased depth writes, instancing and MSAA passed\n";
+    return image;
+}
+
+/**
  * @brief Verify independent camera depth testing and writing in forward rendering.
  * @param renderer Native renderer under regression.
  * @return Four matched WebGLRenderer cases stacked vertically.
@@ -7872,6 +8103,20 @@ XOS::Nerion::Image TestDepthControls(XOS::Nerion::Isolated& renderer) {
         setCompare(DepthFunction::GREATER);
         Expect(renderer.RenderToImage(view, kCell).pixels_ == added.pixels_,
                "A specialized primitive did not pass its greater-than depth comparison");
+
+        // Passing the depth test must not change the underlying color when masked.
+        wire->material_.color_write_   = false;
+        sprite->material_.color_write_ = false;
+        line->material_.color_write_   = false;
+        stroke->material_.color_write_ = false;
+        dots->material_.color_write_   = false;
+        Expect(renderer.RenderToImage(view, kCell).pixels_ == blocked.pixels_,
+               "A specialized primitive ignored its color write mask");
+        wire->material_.color_write_   = true;
+        sprite->material_.color_write_ = true;
+        line->material_.color_write_   = true;
+        stroke->material_.color_write_ = true;
+        dots->material_.color_write_   = true;
         setCompare(DepthFunction::NEVER);
         Expect(renderer.RenderToImage(view, kCell).pixels_ == blocked.pixels_,
                "A specialized primitive passed its never depth comparison");
@@ -10537,6 +10782,8 @@ int main(int argc, char** argv) {
         bool                    materialBlendingCapture = false;
         bool                    depthControlsCapture = false;
         bool                    depthFunctionsCapture = false;
+        bool                    colorWriteCapture = false;
+        bool                    polygonOffsetCapture = false;
         bool                    transparentFacesCapture = false;
         bool                    transmissionBackfacesCapture = false;
         bool                    materialSidesCapture = false;
@@ -10755,6 +11002,10 @@ int main(int argc, char** argv) {
                 depthControlsCapture = true;
             } else if (argument == "--depth-functions") {
                 depthFunctionsCapture = true;
+            } else if (argument == "--color-write") {
+                colorWriteCapture = true;
+            } else if (argument == "--polygon-offset") {
+                polygonOffsetCapture = true;
             } else if (argument == "--transparent-faces") {
                 transparentFacesCapture = true;
             } else if (argument == "--transmission-backfaces") {
@@ -11165,6 +11416,20 @@ int main(int argc, char** argv) {
             WritePpm(TestDepthControls(renderer), output);
             return 0;
         }
+        if (polygonOffsetCapture) {
+            const auto image = TestPolygonOffset(renderer);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
+            return 0;
+        }
+        if (colorWriteCapture) {
+            const auto image = TestColorWrite(renderer);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
+            return 0;
+        }
         if (depthFunctionsCapture) {
             const auto image = TestDepthFunctions(renderer);
             if (!output.empty()) {
@@ -11465,6 +11730,8 @@ int main(int argc, char** argv) {
             static_cast<void>(TestMaterialBlending(renderer));
             static_cast<void>(TestDepthControls(renderer));
             static_cast<void>(TestDepthFunctions(renderer));
+            static_cast<void>(TestColorWrite(renderer));
+            static_cast<void>(TestPolygonOffset(renderer));
             static_cast<void>(TestTransparentFaces(renderer));
             static_cast<void>(TestTransmissionBackfaces(renderer));
             static_cast<void>(TestMaterialSides(renderer));
@@ -11707,6 +11974,8 @@ int main(int argc, char** argv) {
         static_cast<void>(TestMaterialBlending(renderer));
         static_cast<void>(TestDepthControls(renderer));
         static_cast<void>(TestDepthFunctions(renderer));
+        static_cast<void>(TestColorWrite(renderer));
+        static_cast<void>(TestPolygonOffset(renderer));
         static_cast<void>(TestTransparentFaces(renderer));
         static_cast<void>(TestTransmissionBackfaces(renderer));
         static_cast<void>(TestMaterialSides(renderer));

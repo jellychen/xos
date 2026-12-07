@@ -23,11 +23,11 @@ napi_value Start(napi_env env, napi_callback_info) {
     CHECK(!CreateHarmonyEventLooper(nullptr));
     auto attached = CreateHarmonyEventLooper(env, 128);
     CHECK(attached);
-    looper = std::move(attached.GetValue());
+    looper               = std::move(attached.GetValue());
     const auto duplicate = CreateHarmonyEventLooper(env);
     CHECK(!duplicate && duplicate.GetError() == std::errc::device_or_resource_busy);
     napi_deferred deferred;
-    napi_value promise;
+    napi_value    promise;
     CHECK(napi_create_promise(env, &deferred, &promise) == napi_ok);
     Tests::StartHostEventLooperProbe(*looper, [env, deferred] {
         napi_value result;
@@ -59,7 +59,7 @@ napi_value Stop(napi_env env, napi_callback_info) {
 napi_value Register(napi_env env, napi_value exports) {
     const napi_property_descriptor methods[] = {
         {"start", nullptr, &Start, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"stop", nullptr, &Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
+        { "stop", nullptr,  &Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     CHECK(napi_define_properties(env, exports, std::size(methods), methods) == napi_ok);
     return exports;
@@ -72,8 +72,8 @@ napi_value Register(napi_env env, napi_value exports) {
  * @brief Register the probe when ArkTS imports libevent_looper_harmony_host_tests.so.
  */
 __attribute__((constructor)) void RegisterHarmonyHostProbe() {
-    static napi_module module{1, 0, nullptr, &Register, "event_looper_harmony_host_tests",
-                              nullptr, {}};
+    static napi_module module{
+        1, 0, nullptr, &Register, "event_looper_harmony_host_tests", nullptr, {}};
     napi_module_register(&module);
 }
 #else

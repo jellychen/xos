@@ -25,7 +25,8 @@ namespace XOS::Common {
  * @throws std::bad_alloc If allocation fails.
  */
 [[nodiscard]] EventLooper::CreateResult CreateHarmonyEventLooper(
-    napi_env env, std::size_t taskCapacity = 128);
+    napi_env    env,
+    std::size_t taskCapacity = 128);
 
 }  // namespace XOS::Common
 

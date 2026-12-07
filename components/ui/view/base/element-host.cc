@@ -581,7 +581,7 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
         }
         return true;
     }
-    if (tab) {
+    if (tab && (!view || !view->AcceptsTabInput())) {
         ClosePopup();
         return FocusNext(event.extend_);
     }

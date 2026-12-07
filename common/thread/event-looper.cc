@@ -129,8 +129,10 @@ EventLooper::CreateResult EventLooper::Create(Mode mode, std::size_t taskCapacit
         return CreateResult::Failure(std::make_error_code(std::errc::device_or_resource_busy));
     }
     try {
-        return Adopt(mode, mode == Mode::TASKS ? Detail::CreateTaskEventLooper(taskCapacity)
-                                               : Detail::CreateNativeEventLooper(mode, taskCapacity));
+        return Adopt(
+            mode,
+            mode == Mode::TASKS ? Detail::CreateTaskEventLooper(taskCapacity)
+                                : Detail::CreateNativeEventLooper(mode, taskCapacity));
     } catch (const std::system_error& error) {
         return CreateResult::Failure(error.code());
     }
@@ -143,12 +145,14 @@ EventLooper::CreateResult EventLooper::Create(Mode mode, std::size_t taskCapacit
  * @return Owned looper or an unsupported-operation error.
  */
 EventLooper::CreateResult EventLooper::Adopt(
-    Mode mode, std::unique_ptr<Detail::EventLooperBackend>&& backend) {
+    Mode                                          mode,
+    std::unique_ptr<Detail::EventLooperBackend>&& backend) {
     if (!backend) {
         return CreateResult::Failure(Unsupported());
     }
     return CreateResult::Success(
-        std::unique_ptr<EventLooper>(new EventLooper(std::make_unique<Impl>(mode, std::move(backend)))));
+        std::unique_ptr<EventLooper>(
+            new EventLooper(std::make_unique<Impl>(mode, std::move(backend)))));
 }
 
 /**

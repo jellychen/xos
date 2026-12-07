@@ -13,6 +13,11 @@
 #include <deque>
 #include <vector>
 
+namespace skia::textlayout {
+class ParagraphBuilder;
+class TextStyle;
+}
+
 namespace XOS::UI {
 
 namespace Detail {
@@ -208,6 +213,53 @@ protected:
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
 
     /**
+     * @brief Reserve leading space for a derived editor's gutter.
+     * @return Logical width of the gutter, excluding the standard text inset.
+     */
+    [[nodiscard]] virtual float GetTextGutterWidth() const noexcept;
+
+    /**
+     * @brief Draw an editor gutter using the same scroll origin as its text.
+     * @param canvas Borrowed element-local canvas before clipping text.
+     * @param viewport Current text viewport in local coordinates.
+     * @param originY Current document origin in local coordinates.
+     */
+    virtual void PaintTextGutter(SkCanvas& canvas, const SkRect& viewport, float originY);
+
+    /**
+     * @brief Visit only visual lines that intersect the editor viewport.
+     * @param viewport Current text viewport in local coordinates.
+     * @param originY Document origin used for this frame.
+     * @param visit Callback receiving a committed UTF-16 offset and local baseline.
+     */
+    void VisitVisibleTextLines(
+        const SkRect&                                  viewport,
+        float                                          originY,
+        const std::function<void(std::size_t, float)>& visit);
+
+    /**
+     * @brief Append a text span, optionally adding presentation-only Skia styles.
+     * @param builder Borrowed builder for the current paragraph or block.
+     * @param text Display text whose code-unit indices must remain unchanged.
+     * @param style Base style used for unstyled text.
+     */
+    virtual void AppendParagraphText(
+        skia::textlayout::ParagraphBuilder& builder,
+        const std::u16string&               text,
+        const skia::textlayout::TextStyle&  style) const;
+
+    /**
+     * @brief Discard retained paragraph shapes after a derived editor changes presentation rules.
+     */
+    void InvalidateTextPresentation() noexcept;
+
+    /**
+     * @brief Borrow committed text without cloning the editor's document.
+     * @return View valid until the next committed edit.
+     */
+    [[nodiscard]] std::u16string_view GetCommittedTextView() const noexcept;
+
+    /**
      * @brief Merge the editor's default or focused outline with its configured border.
      * @return One state-dependent outline around the field.
      */
@@ -387,6 +439,13 @@ private:
      * @return Vertical inset of the text clip in logical pixels.
      */
     [[nodiscard]] float GetTextInsetY() const noexcept;
+
+    /**
+     * @brief Compute text clipping and wrap width from element-local bounds.
+     * @param bounds Element-local content bounds.
+     * @return Available text area after reserved space and padding.
+     */
+    [[nodiscard]] SkRect GetTextViewport(const SkRect& bounds) const noexcept;
 
     /**
      * @brief Return the top of the shaped paragraph in editor-local coordinates.

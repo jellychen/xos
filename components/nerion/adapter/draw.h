@@ -11,9 +11,11 @@
 #include "../scene/geometry.h"
 #include "../scene/material/surface.h"
 #include "point-draw.h"
+#include "raster-depth-bias.h"
 
 #include <glm/vec4.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
@@ -198,6 +200,26 @@ struct Draw {
      */
     [[nodiscard]] PrimitiveTopology Topology() const noexcept {
         return Wireframe() ? PrimitiveTopology::LINE_SEGMENTS : geometry_->Topology();
+    }
+
+    /**
+     * @brief Resolve WebGL-style polygon offset for the native topology of this camera draw.
+     * @return Finite factor and units for filled polygons, or zero bias for other draws.
+     */
+    [[nodiscard]] RasterDepthBias DepthBias() const noexcept {
+        if (!material_.polygon_offset_ || !material_.depth_test_) {
+            return {};
+        }
+
+        // Fat lines and sprites use filled quads. Native lines, wireframes, splats and points
+        // keep their own raster depth, including when a backend expands points into quads.
+        const auto topology = Topology();
+        if (topology != PrimitiveTopology::TRIANGLES && topology != PrimitiveTopology::WIDE_LINES) {
+            return {};
+        }
+        const auto factor = material_.polygon_offset_factor_;
+        const auto units  = material_.polygon_offset_units_;
+        return {std::isfinite(factor) ? factor : 0.0f, std::isfinite(units) ? units : 0.0f};
     }
 };
 

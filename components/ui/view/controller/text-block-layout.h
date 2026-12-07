@@ -23,6 +23,11 @@
 #include <utility>
 #include <vector>
 
+namespace skia::textlayout {
+class ParagraphBuilder;
+class TextStyle;
+}
+
 namespace XOS::UI::Detail {
 
 /**
@@ -40,6 +45,20 @@ inline constexpr std::size_t kLargeEditorTextLength = 32768;
  */
 class TextBlockLayout final {
 public:
+
+    /**
+     * @brief Append one displayed block to a Skia builder, optionally with syntax styles.
+     */
+    using AppendText = std::function<void(
+        skia::textlayout::ParagraphBuilder&,
+        const std::u16string&,
+        const skia::textlayout::TextStyle&)>;
+
+    /**
+     * @brief Create a layout whose blocks use the supplied text formatter.
+     * @param append Callback owned by the layout, or empty to append unstyled text.
+     */
+    explicit TextBlockLayout(AppendText append = {});
 
     /**
      * @brief Borrowed shaped block and its location in the document.
@@ -219,6 +238,11 @@ private:
      * @brief Current logical wrap width.
      */
     float width_ = 0;
+
+    /**
+     * @brief Optional builder hook used for visual spans without changing document coordinates.
+     */
+    AppendText append_;
 };
 
 }
