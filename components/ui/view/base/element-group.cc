@@ -52,6 +52,7 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
         ++indexed_children_;
     }
     ChangeFrameSources(attached.frame_sources_, true);
+    attached.InvalidateAccessibilityTree();
     Invalidate();
     return true;
 }
@@ -74,6 +75,7 @@ bool ElementGroup::MoveChild(std::size_t from, std::size_t to) {
         children.insert(children.begin() + to, child);
         YGNodeRemoveChild(node_, child->node_);
         YGNodeInsertChild(node_, child->node_, to);
+        child->InvalidateAccessibilityTree();
         Invalidate();
     }
     return true;
@@ -100,6 +102,7 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     }
     YGNodeRemoveChild(node_, detached->node_);
     ChangeFrameSources(detached->frame_sources_, false);
+    detached->InvalidateAccessibilityTree();
     detached->parent_ = nullptr;
     detached->RefreshEnabled(true);
     detached->available_.reset();

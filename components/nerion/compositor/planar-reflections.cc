@@ -4,6 +4,7 @@
  */
 
 #include "planar-reflections.h"
+#include "../adapter/scene-raster.h"
 #include "../adapter/frame.h"
 #include "../renderable/reflector.h"
 #include "../scene/camera/reflected.h"
@@ -207,7 +208,7 @@ void AppendPlanarReflections(
             shadows->uniforms_.raster_.x = static_cast<float>(extent.height_);
             frame.shadow_plans_.push_back(std::move(shadows));
         }
-        frame.passes_.emplace_back(DrawPass{
+        AppendSceneRaster(frame, DrawPass{
             .target_             = capture,
             .clip_               = {0, 0, extent.width_, extent.height_},
             .first_              = first,
@@ -219,7 +220,8 @@ void AppendPlanarReflections(
             .shadows_            = shadowPlan,
             .pixel_ratio_        = pixelRatio,
             .logical_height_     = draw.logical_height_,
-            .clear_color_        = draw.clear_color_
+            .clear_color_        = draw.clear_color_,
+            .transmission_backfaces_enabled_ = draw.transmission_backfaces_enabled_
         });
         if (depth) {
             live.back().inverse_     = glm::inverse(lights.world_to_clip_);

@@ -136,7 +136,7 @@ public:
             return E_POINTER;
         }
         *output = nullptr;
-        if (iid == IID_IUnknown || iid == __uuidof(IRawElementProviderSimple)) {
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IRawElementProviderSimple)) {
             *output = static_cast<IRawElementProviderSimple*>(this);
         } else if (iid == __uuidof(IRawElementProviderFragment)) {
             *output = static_cast<IRawElementProviderFragment*>(this);
@@ -315,8 +315,8 @@ public:
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             const auto element = element_.lock();
-            const auto node    = IsRoot() ? std::optional<AccessibilityNode>{} : ReadNode();
-            if (!IsRoot() && (!element || !node)) {
+            const auto node    = element ? window->GetAccessibilityNode(*element) : std::nullopt;
+            if (!IsRoot() && !MatchesTarget(node)) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             if (direction == NavigateDirection_Parent) {
@@ -327,16 +327,13 @@ public:
                     *output = state_->root_;
                 }
             } else if (row_) {
-                const auto owner = window->GetAccessibilityNode(*element);
-                if (owner && owner->list_) {
-                    if (direction == NavigateDirection_NextSibling &&
-                        row_->index_ + 1 < owner->list_->count_) {
-                        *output = MakeElement(
-                            element, AccessibilityRowId{row_->generation_, row_->index_ + 1});
-                    } else if (direction == NavigateDirection_PreviousSibling && row_->index_ > 0) {
-                        *output = MakeElement(
-                            element, AccessibilityRowId{row_->generation_, row_->index_ - 1});
-                    }
+                if (direction == NavigateDirection_NextSibling &&
+                    row_->index_ + 1 < node->list_->count_) {
+                    *output = MakeElement(
+                        element, AccessibilityRowId{row_->generation_, row_->index_ + 1});
+                } else if (direction == NavigateDirection_PreviousSibling && row_->index_ > 0) {
+                    *output = MakeElement(
+                        element, AccessibilityRowId{row_->generation_, row_->index_ - 1});
                 }
             } else if (
                 direction == NavigateDirection_FirstChild ||
@@ -380,15 +377,17 @@ public:
         if (!output) {
             return E_POINTER;
         }
-        *output = nullptr;
-        if (!LockWindow()) {
+        *output           = nullptr;
+        const auto window = LockWindow();
+        if (!window) {
             return UIA_E_ELEMENTNOTAVAILABLE;
         }
         if (IsRoot()) {
             return S_OK;
         }
         return Guard([&]() -> HRESULT {
-            if (!ReadNode()) {
+            const auto element = element_.lock();
+            if (!element || !MatchesTarget(window->GetAccessibilityNode(*element))) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             const auto bits = [](std::uint64_t value) {
@@ -608,9 +607,11 @@ public:
         if (!value) {
             return E_INVALIDARG;
         }
-        return RunAction(
-            AccessibilityAction::SET_TEXT,
-            std::u16string_view(reinterpret_cast<const char16_t*>(value)));
+        return Guard([&]() -> HRESULT {
+            const std::wstring_view wide(value);
+            return RunAction(
+                AccessibilityAction::SET_TEXT, std::u16string(wide.begin(), wide.end()));
+        });
     }
 
     /**
@@ -697,6 +698,16 @@ private:
     }
 
     /**
+     * @brief Validate a logical row against its owner's current model generation and size.
+     * @param owner Current semantic data for the owning control.
+     * @return True while this native handle still identifies a live target.
+     */
+    [[nodiscard]] bool MatchesTarget(const std::optional<AccessibilityNode>& owner) const noexcept {
+        return owner && (!row_ || (owner->list_ && row_->generation_ == owner->list_->generation_ &&
+                                   row_->index_ < owner->list_->count_));
+    }
+
+    /**
      * @brief Create a retained native child sharing this fragment's identity registry.
      * @param element Live semantic control.
      * @param row Optional logical row scoped to the control.
@@ -729,8 +740,11 @@ private:
         return Guard([&]() -> HRESULT {
             const auto window  = LockWindow();
             const auto element = element_.lock();
-            const auto node    = ReadNode();
-            if (!window || !element || !node) {
+            if (!window || !element) {
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            }
+            const auto node = window->GetAccessibilityNode(*element);
+            if (!MatchesTarget(node)) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             if (!node->enabled_) {
@@ -746,19 +760,29 @@ private:
         });
     }
 
-    /** @brief COM references can be added or released by native callers on different threads. */
+    /**
+     * @brief COM references can be added or released by native callers on different threads.
+     */
     std::atomic<ULONG> references_{1};
 
-    /** @brief Shared fragment state owned independently of the Win32 window. */
+    /**
+     * @brief Shared fragment state owned independently of the Win32 window.
+     */
     std::shared_ptr<Win32AccessibilityState> state_;
 
-    /** @brief Borrowed semantic target, expired when its component is retired. */
+    /**
+     * @brief Borrowed semantic target, expired when its component is retired.
+     */
     std::weak_ptr<Element> element_;
 
-    /** @brief Logical row identity when one model item is exposed. */
+    /**
+     * @brief Logical row identity when one model item is exposed.
+     */
     std::optional<AccessibilityRowId> row_;
 
-    /** @brief Nonzero control identifier within the fragment. */
+    /**
+     * @brief Nonzero control identifier within the fragment.
+     */
     std::uint64_t identity_;
 };
 
@@ -831,4 +855,12 @@ void Win32Accessibility::NotifyFocusChanged() const noexcept {
     }
 }
 
+/**
+ * @brief Send one root structure notification for a committed scene update.
+ */
+void Win32Accessibility::NotifyTreeChanged() const noexcept {
+    if (root_ && UiaClientsAreListening()) {
+        UiaRaiseStructureChangedEvent(root_, StructureChangeType_ChildrenInvalidated, nullptr, 0);
+    }
+}
 }

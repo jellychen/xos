@@ -16,6 +16,7 @@
 #include "filesystem.h"
 #include "identity.h"
 #include "metadata.h"
+#include "port-usage.h"
 #include "process.h"
 #include "system.h"
 #include "system-preferences.h"

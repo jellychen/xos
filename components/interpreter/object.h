@@ -37,7 +37,7 @@ public:
 
     /**
      * @brief Read a JavaScript property into a specified C++ type.
-     * @tparam T Object to retain identity, or an owned type supported by FromValue.
+     * @tparam T Data type, Object, or a shared pointer to a registered class.
      * @param name Property name.
      * @return Converted result.
      */
@@ -45,19 +45,28 @@ public:
     [[nodiscard]] T Get(std::string_view name) const {
         if constexpr (std::same_as<T, Object>) {
             return GetPropertyObject(name);
+        } else if constexpr (Detail::NativeInstanceResult<T>) {
+            using Native = typename T::element_type;
+            return std::static_pointer_cast<Native>(ReadNative(name, &Detail::kNativeType<Native>));
         } else {
             return FromValue<T>(ReadProperty(name, Detail::SelectFields<T>()));
         }
     }
 
     /**
-     * @brief Copy this object into a transferable C++ value.
-     * @tparam T Owned data type supported by FromValue.
-     * @return Owned copy of the data stored in this object.
+     * @brief Read this object's data or the shared native instance it wraps.
+     * @tparam T Data type or a shared pointer to a registered class.
+     * @return Copied data or shared ownership of the original native instance.
      */
     template <class T = Value>
     [[nodiscard]] T GetValue() const {
-        return FromValue<T>(ReadValue(Detail::SelectFields<T>()));
+        if constexpr (Detail::NativeInstanceResult<T>) {
+            using Native = typename T::element_type;
+            return std::static_pointer_cast<Native>(
+                ReadNative(std::nullopt, &Detail::kNativeType<Native>));
+        } else {
+            return FromValue<T>(ReadValue(Detail::SelectFields<T>()));
+        }
     }
 
     /**
@@ -153,14 +162,15 @@ public:
     }
 
     /**
-     * @brief Reuse storage from data supplied by ownership when publishing a property.
+     * @brief Publish owned data or an instance of a registered class.
      * @param name Nonempty unused property name.
-     * @param value Data that can be moved into the conversion.
+     * @param value Movable data or a smart pointer. Move unique pointers to transfer ownership.
      * @return This object for chaining.
      */
-    template <Detail::MovableValue T>
+    template <class T>
+        requires(Detail::MovableValue<T> || Detail::NativePointer<T>)
     Object& Bind(std::string_view name, T&& value) {
-        return BindValue(name, Detail::MakeNativeValue(std::move(value)));
+        return BindValue(name, Detail::MakeNativeValue(std::forward<T>(value)));
     }
 
     /**
@@ -171,7 +181,7 @@ public:
      */
     template <Detail::NativeCallable F>
     Object& Bind(std::string_view name, F&& function) {
-        return BindFunction(name, Detail::AdaptFunction(std::function(std::forward<F>(function))));
+        return BindFunction(name, Detail::AdaptFunction(std::forward<F>(function)));
     }
 
     /**
@@ -185,11 +195,12 @@ public:
     /**
      * @brief Assign a property using JavaScript assignment semantics.
      * @param name Property name.
-     * @param value C++ data or an object from this interpreter.
+     * @param value C++ data, an object from this interpreter or a registered native instance.
      * @return This object for chaining.
      * @throws std::runtime_error If JavaScript rejects the assignment.
      */
-    template <Detail::PropertyValue T>
+    template <class T>
+        requires(Detail::PropertyValue<T> || Detail::NativePointer<T>)
     Object& Set(std::string_view name, T&& value) {
         return SetValue(name, Detail::MakeBindingValue(std::forward<T>(value)));
     }
@@ -241,7 +252,8 @@ private:
             [&](bool copyResult) {
                 return InvokeValue(method, values, copyResult, Detail::SelectFields<R>());
             },
-            [&] { return InvokeObject(method, values); });
+            [&] { return InvokeObject(method, values); },
+            [&](const void* nativeType) { return InvokeNative(method, values, nativeType); });
     }
 
     /**
@@ -258,6 +270,28 @@ private:
      * @return Owned data snapshot.
      */
     [[nodiscard]] Value ReadValue(Detail::FieldSelection fields) const;
+
+    /**
+     * @brief Read native ownership from this object or one of its properties.
+     * @param property Property name, or no name to read this object.
+     * @param nativeType Registered C++ type of the expected instance.
+     * @return Shared native ownership, empty for a null or undefined property.
+     */
+    [[nodiscard]] std::shared_ptr<void> ReadNative(
+        std::optional<std::string_view> property,
+        const void*                     nativeType) const;
+
+    /**
+     * @brief Call this function or method and read native ownership from the result.
+     * @param method Property to invoke, or no name for a direct call.
+     * @param arguments Prepared call arguments.
+     * @param nativeType Registered C++ type of the expected instance.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void> InvokeNative(
+        std::optional<std::string_view>      method,
+        std::span<const Detail::NativeValue> arguments,
+        const void*                          nativeType) const;
 
     /**
      * @brief Execute a JavaScript call and optionally copy the result.

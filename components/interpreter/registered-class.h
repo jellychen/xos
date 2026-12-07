@@ -8,6 +8,8 @@
 
 #include <v8.h>
 
+#include <vector>
+
 namespace XOS::Interpreter::Detail {
 
 /**
@@ -23,6 +25,11 @@ struct RegisteredClass {
      * @brief Instance template creating receivers without invoking the native constructor.
      */
     v8::Global<v8::ObjectTemplate> instance_;
+
+    /**
+     * @brief All template identities accepted when reading this C++ type from JavaScript.
+     */
+    std::vector<v8::Global<v8::FunctionTemplate>> templates_;
 };
 
 }  // namespace XOS::Interpreter::Detail

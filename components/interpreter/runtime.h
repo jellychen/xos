@@ -7,6 +7,7 @@
 #define COMPONENTS_INTERPRETER_RUNTIME_H
 
 #include "interpreter.h"
+#include "native-instance.h"
 #include "registered-class.h"
 
 #include <v8.h>
@@ -26,9 +27,10 @@ namespace XOS::Interpreter::Detail {
 
 struct NativeInstance;
 class ObjectHandle;
+class IsolateState;
 
 /**
- * @brief Manages one isolate, context and the native callbacks reachable from it.
+ * @brief Manages a context and its bindings within an owned or shared isolate.
  */
 class Runtime final : public std::enable_shared_from_this<Runtime> {
 public:
@@ -47,6 +49,18 @@ public:
      * @brief Create an isolate and its persistent global context.
      */
     Runtime();
+
+    /**
+     * @brief Start a new context sharing an existing V8 heap.
+     * @param isolate Shared heap retained by this context.
+     */
+    explicit Runtime(std::shared_ptr<IsolateState> isolate);
+
+    /**
+     * @brief Create an independent global environment on this runtime's isolate.
+     * @return New context, with independent lifetime and native bindings.
+     */
+    [[nodiscard]] std::shared_ptr<Runtime> CreateContext() const;
 
     /**
      * @brief Reset persistent handles and dispose the isolate.
@@ -87,6 +101,16 @@ public:
     [[nodiscard]] Object EvaluateObject(std::string_view script, std::string_view sourceName);
 
     /**
+     * @brief Execute source and read the native instance carried by its result.
+     * @param script Borrowed source.
+     * @param sourceName Resource name used for diagnostics.
+     * @param nativeType Exact registered native type expected by the caller.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void>
+    EvaluateNative(std::string_view script, std::string_view sourceName, const void* nativeType);
+
+    /**
      * @brief Resolve an object from a property and retain it by identity.
      * @param name Property name.
      * @param target Parent object, or null for the global object.
@@ -113,6 +137,18 @@ public:
     [[nodiscard]] Value ReadObject(const ObjectHandle& target, FieldSelection fields);
 
     /**
+     * @brief Read native ownership from a retained object or a selected property.
+     * @param target Retained object, or null for globalThis.
+     * @param property Property name, or no name to read the object itself.
+     * @param nativeType Exact registered native type expected by the caller.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void> ReadNative(
+        const ObjectHandle*             target,
+        std::optional<std::string_view> property,
+        const void*                     nativeType);
+
+    /**
      * @brief Convert native data into a new, retained JavaScript object.
      * @param data Transfer value borrowed until conversion finishes.
      * @return Persistent handle to the new object.
@@ -125,6 +161,13 @@ public:
      * @return Handle to the new JavaScript object.
      */
     [[nodiscard]] Object CreateObject(std::span<const Binding> fields);
+
+    /**
+     * @brief Create a native wrapper and retain it for use from C++.
+     * @param object Nonempty native instance of a class registered in this runtime.
+     * @return Handle that can be reused in callbacks and property bindings.
+     */
+    [[nodiscard]] Object RetainNativeObject(NativeObject&& object);
 
     /**
      * @brief Serialize a retained object using V8's JSON implementation.
@@ -170,6 +213,20 @@ public:
         std::optional<std::string_view> method,
         std::span<const NativeValue>    arguments,
         bool                            construct = false);
+
+    /**
+     * @brief Call a JavaScript function and extract native ownership from the result.
+     * @param target Function or method receiver, or null for a named global call.
+     * @param method Property to invoke, or no name for a direct call.
+     * @param arguments Borrowed native arguments.
+     * @param nativeType Exact registered native type expected by the caller.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void> CallNative(
+        const ObjectHandle*             target,
+        std::optional<std::string_view> method,
+        std::span<const NativeValue>    arguments,
+        const void*                     nativeType);
 
     /**
      * @brief Assign native data or a persistent object using JavaScript property semantics.
@@ -306,12 +363,6 @@ private:
         static void ResetHandle(const v8::WeakCallbackInfo<Callback>& info);
 
         /**
-         * @brief Remove the callable during V8's second GC pass.
-         * @param info Collected function's callback record.
-         */
-        static void ReleaseFunction(const v8::WeakCallbackInfo<Callback>& info);
-
-        /**
          * @brief Callable dispatched when the function runs.
          */
         CallbackFunction function_;
@@ -421,18 +472,57 @@ private:
 
     /**
      * @brief Create a native class receiver without calling its constructor again.
+     * @tparam Native NativeObject reference type, which determines whether ownership can move.
      * @param context Entered V8 context.
-     * @param result Native object and ownership to transfer.
+     * @param result Native object whose ownership is copied or moved only for a new wrapper.
      * @return Instance of the registered JavaScript class, or null for an empty result.
      */
+    template <class Native>
     [[nodiscard]] v8::Local<v8::Value> WrapNativeObject(
         v8::Local<v8::Context> context,
-        NativeObject&&         result);
+        Native&&               result);
+
+    /**
+     * @brief Find a live wrapper with the same exact C++ type, address and ownership.
+     * @param object Incoming instance, whose ownership can be shared with a borrowed wrapper.
+     * @return Existing wrapper, or an empty handle if it needs to be created.
+     */
+    [[nodiscard]] v8::Local<v8::Object> FindNativeWrapper(const NativeObject& object);
+
+    /**
+     * @brief Share native ownership from a JS argument of the registered class.
+     * @param value JS argument, which may be null or undefined.
+     * @param nativeType Exact native type expected by the callback.
+     * @return Shared ownership or an empty pointer for nullish input.
+     */
+    [[nodiscard]] std::shared_ptr<void> UnwrapNativeObject(
+        v8::Local<v8::Value> value,
+        const void*          nativeType);
 
     /**
      * @brief Release native captures and instances after their V8 GC callbacks have returned.
      */
     void DrainCollected();
+
+    /**
+     * @brief Release instances retired by V8, including during a long-running script.
+     */
+    void DrainCollectedInstances();
+
+    /**
+     * @brief Queue this context for cleanup using allocation-free GC bookkeeping.
+     */
+    void QueueCollected() noexcept;
+
+    /**
+     * @brief Remove this context from the isolate's cleanup queue if present.
+     */
+    void UnqueueCollected() noexcept;
+
+    /**
+     * @brief Release collected resources for all sibling contexts outside V8 GC.
+     */
+    void DrainIsolateCollected();
 
     /**
      * @brief Finish pending weak callbacks at the outermost C++ entry point.
@@ -466,25 +556,21 @@ private:
     static void Dispatch(const CallInfo& info);
 
     /**
-     * @brief Associate a new shared instance with its JavaScript receiver.
+     * @brief Associate a native instance with its JavaScript receiver.
      * @param receiver Newly constructed JavaScript object.
-     * @param object C++ instance created by the registered constructor.
+     * @param object Native type and ownership to attach to the wrapper.
      * @param classId Stable identity of the registered constructor.
      */
-    void AttachInstance(
-        v8::Local<v8::Object>   receiver,
-        std::shared_ptr<void>&& object,
-        const void*             classId);
+    void AttachInstance(v8::Local<v8::Object> receiver, NativeObject&& object, const void* classId);
 
-    /**
-     * @brief Allocator used for ArrayBuffer storage throughout this isolate's lifetime.
-     */
-    std::unique_ptr<v8::ArrayBuffer::Allocator> allocator_;
+    /** @brief Shared V8 heap retained until this context has released its handles. */
+    std::shared_ptr<IsolateState> isolate_state_;
 
-    /**
-     * @brief Isolate owned and disposed by this runtime.
-     */
+    /** @brief Borrowed isolate pointer used by the runtime's hot paths. */
     v8::Isolate* isolate_ = nullptr;
+
+    /** @brief Microtasks owned by this context and detached before it closes. */
+    std::unique_ptr<v8::MicrotaskQueue> microtasks_;
 
     /**
      * @brief Persistent context that preserves globals across evaluations.
@@ -507,9 +593,14 @@ private:
     std::vector<std::shared_ptr<void>> objects_;
 
     /**
-     * @brief Owns C++ instances at stable addresses until their wrappers are collected.
+     * @brief Index by native address, with stable records and weak JS wrapper handles.
      */
-    std::list<NativeInstance> instances_;
+    std::unordered_multimap<const void*, NativeInstance> instances_;
+
+    /**
+     * @brief Number of records whose JS wrapper has not been collected.
+     */
+    std::size_t live_instances_ = 0;
 
     /**
      * @brief First successfully published JavaScript class for each native result type.
@@ -527,19 +618,13 @@ private:
     CallbackList retired_callbacks_;
 
     /**
-     * @brief Instance records awaiting release after V8 leaves garbage collection.
+     * @brief Head of the queue of records to release after V8 leaves garbage collection.
      */
-    std::list<NativeInstance> retired_instances_;
+    NativeInstance* retired_instances_ = nullptr;
 
-    /**
-     * @brief Active nested context scopes on the interpreter's thread.
-     */
-    std::size_t scope_depth_ = 0;
-
-    /**
-     * @brief Weak handles whose first GC callback ran before the second pass was delivered.
-     */
-    std::size_t pending_weak_callbacks_ = 0;
+    /** @brief Next context pending cleanup, with a link back for constant-time removal. */
+    Runtime*  next_collected_ = nullptr;
+    Runtime** collected_link_ = nullptr;
 
     /**
      * @brief Borrows the optional Inspector attached to this isolate until it detaches.

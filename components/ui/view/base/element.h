@@ -33,7 +33,6 @@
 #include <string>
 #include <vector>
 
-class SkBBoxHierarchy;
 class SkCanvas;
 
 namespace XOS::UI {
@@ -45,6 +44,7 @@ class Popup;
 namespace Detail {
 class TileCache;
 struct AnimationTrack;
+struct ChildSpatialIndex;
 struct ElementTransform;
 struct PaintBorderStyle;
 struct ViewDecoration;
@@ -613,6 +613,11 @@ protected:
     virtual void DescribeAccessibility(AccessibilityNode& node) const;
 
     /**
+     * @brief Mark semantic data dirty when this branch belongs to the exposed tree.
+     */
+    void InvalidateAccessibilityTree() noexcept;
+
+    /**
      * @brief Read one logical row from a semantic container without realizing a view.
      * @param row Identity supplied by the list descriptor.
      * @return Semantic row in container-local coordinates, or empty for an expired handle.
@@ -720,6 +725,11 @@ private:
      * @brief Owned sequence of children used by Yoga or a stacking snapshot.
      */
     using Children = std::vector<std::shared_ptr<Element>>;
+
+    /**
+     * @brief Minimum sibling count for which a bounds index can replace a linear scan.
+     */
+    static constexpr std::size_t spatial_index_min_children_ = 256;
 
     /**
      * @brief Subscription owned by a view.
@@ -877,9 +887,36 @@ private:
         SkCanvas& canvas, const Children& children, std::span<const SkRect> tiles);
 
     /**
-     * @brief Discard the parent's cached paint bounds after this child's footprint changes.
+     * @brief Resolve a shared index for the current sibling order of a fixed-position group.
+     * @param children Siblings in bottom-to-top paint order.
+     * @return Borrowed index, or null for unsupported groups or a stale snapshot.
      */
-    void InvalidateParentPaintIndex() noexcept;
+    [[nodiscard]] const Detail::ChildSpatialIndex* ReadChildSpatialIndex(
+        std::span<const std::shared_ptr<Element>> children);
+
+    /**
+     * @brief Collect potential child hits in front-to-back order.
+     * @param children Siblings in paint order.
+     * @param position Element-local logical point.
+     * @param end Exclusive end of the siblings still to check.
+     * @param candidates Empty output receiving indices of potential hits.
+     * @return True when the spatial query can replace the remaining linear scan.
+     */
+    [[nodiscard]] bool FindChildHitCandidates(
+        std::span<const std::shared_ptr<Element>> children,
+        SkPoint                                   position,
+        std::size_t                               end,
+        std::vector<int>&                         candidates);
+
+    /**
+     * @brief Discard the index and reset the estimate of how often it will be queried.
+     */
+    void InvalidateChildSpatialIndex() noexcept;
+
+    /**
+     * @brief Discard the parent's spatial index after this child's footprint changes.
+     */
+    void InvalidateParentSpatialIndex() noexcept;
 
     /**
      * @brief Record a changed region in each enclosing cache.
@@ -1005,9 +1042,9 @@ private:
     std::size_t indexed_children_ = 0;
 
     /**
-     * @brief Optional spatial index for drawing clipped portions of a large cached group.
+     * @brief Lazily built bounds index shared by tile recordings and point queries.
      */
-    sk_sp<SkBBoxHierarchy> child_paint_index_;
+    std::unique_ptr<const Detail::ChildSpatialIndex> child_spatial_index_;
 
     /**
      * @brief Borrowed host for an attached root.
@@ -1178,6 +1215,11 @@ private:
      * @brief Whether the owning container currently presents the view.
      */
     bool presented_ = true;
+
+    /**
+     * @brief Dense point queries since the most recent geometry or stack change.
+     */
+    std::uint8_t child_hit_queries_ = 0;
 };
 
 /**

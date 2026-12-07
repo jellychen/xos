@@ -76,6 +76,11 @@ const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : a
     args[0] === "--wireframe" ? "wireframe" :
     args[0] === "--shadow-material" ? "shadow-material" :
     args[0] === "--sprites" ? "sprites" :
+    args[0] === "--render-order" ? "render-order" :
+    args[0] === "--depth-controls" ? "depth-controls" :
+    args[0] === "--transparent-faces" ? "transparent-faces" :
+    args[0] === "--transmission-backfaces" ? "transmission-backfaces" :
+    args[0] === "--material-sides" ? "material-sides" :
     args[0] === "--depth-material" ? "depth-material" :
     args[0] === "--wide-lines-aa" ? "wide-lines-aa" :
     args[0] === "--msaa" ? "msaa" :
@@ -139,7 +144,7 @@ const postInputPath = fixture === "fxaa" ? process.env.NXR_FXAA_INPUT
 const sharedPostInput = postInputPath ? await ReadPpm(postInputPath) : null;
 
 if (!threeDirectory || (captureFiles.length === 0 && !referenceOutput) || ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --points | --wireframe | --shadow-material | --sprites | --depth-material | --wide-lines | --wide-lines-aa | --msaa | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --points | --wireframe | --shadow-material | --sprites | --render-order | --depth-controls | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --msaa | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -1344,6 +1349,8 @@ try {
             }
         }
         if (fixture === "shader-pass" || fixture === "shadow-material" ||
+            fixture === "render-order" || fixture === "depth-controls" || fixture === "transparent-faces" ||
+            fixture === "transmission-backfaces" || fixture === "material-sides" ||
             ((matcap || toon || fixture === "wireframe" || fixture === "sprites") &&
                 referenceAngle === "metal")) {
             console.log(`  Maximum channel error: ${maxChannelError}/255`);
@@ -1587,6 +1594,8 @@ try {
                 process.exitCode = 1;
             }
             if ((fixture === "rough-diffuse" || fixture === "shadow-material" ||
+                    fixture === "render-order" || fixture === "depth-controls" || fixture === "transparent-faces" ||
+                    fixture === "transmission-backfaces" || fixture === "material-sides" ||
                     fixture === "sprites" || matcap) &&
                 parity.maxChannelError > 1) {
                 process.exitCode = 1;

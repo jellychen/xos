@@ -4,6 +4,7 @@
  */
 
 #include "../../capability.h"
+#include "../process-inspection.h"
 
 #include <algorithm>
 #include <array>
@@ -246,6 +247,22 @@ bool Supports(std::string_view name, Capability capability) noexcept {
         name == "subscribe_system_language" || name == "subscribe_system_theme") {
         return true;
     }
+#if defined(NXR_OS_HAS_POSIX) || defined(NXR_OS_HAS_WINDOWS_CRT)
+    if (name == "get_port_usage" || name == "is_port_occupied" || name == "get_process_info" ||
+        name == "force_terminate_process") {
+        return true;
+    }
+#endif
+#ifdef NXR_OS_HAS_PROCESS_INVENTORY
+    if (name == "list_processes" || name == "get_parent_process_info") {
+        return true;
+    }
+#endif
+#ifdef NXR_OS_HAS_PORT_OWNERS
+    if (name == "get_port_owners") {
+        return true;
+    }
+#endif
 #if defined(NXR_OS_HAS_NATIVE) || defined(__wasi__) || defined(__EMSCRIPTEN__)
     if (name == "get_system_name") {
         return true;

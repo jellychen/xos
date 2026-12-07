@@ -7,7 +7,7 @@
 #define XOS_SERVICE_BACKEND_BACKEND_H
 
 #include "io-event.h"
-#include "../endpoint.h"
+#include "../service.h"
 
 #include <memory>
 

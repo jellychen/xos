@@ -19,6 +19,21 @@ Interpreter::Interpreter() : runtime_(std::make_shared<Detail::Runtime>()) {
 }
 
 /**
+ * @brief Adopt the new context and its shared V8 heap.
+ * @param runtime Runtime for the new global environment.
+ */
+Interpreter::Interpreter(std::shared_ptr<Detail::Runtime> runtime) : runtime_(std::move(runtime)) {
+}
+
+/**
+ * @brief Create an independent context without allocating a second V8 heap.
+ * @return Interpreter sharing this isolate.
+ */
+Interpreter Interpreter::CreateContext() const {
+    return Interpreter(runtime_->CreateContext());
+}
+
+/**
  * @brief Dispose the runtime and release the bindings it owns.
  */
 Interpreter::~Interpreter() = default;
@@ -133,6 +148,44 @@ Value Interpreter::ReadGlobal(std::string_view name, Detail::FieldSelection fiel
 }
 
 /**
+ * @brief Read a global property's original C++ instance.
+ * @param name Global property name.
+ * @param nativeType Exact registered type expected by the caller.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> Interpreter::ReadGlobalNative(std::string_view name, const void* nativeType) {
+    return runtime_->ReadNative(nullptr, name, nativeType);
+}
+
+/**
+ * @brief Run source and read the native ownership represented by its result.
+ * @param script Borrowed JavaScript source.
+ * @param sourceName Borrowed name used in diagnostics.
+ * @param nativeType Exact registered type expected by the caller.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> Interpreter::EvaluateNative(
+    std::string_view script,
+    std::string_view sourceName,
+    const void*      nativeType) {
+    return runtime_->EvaluateNative(script, sourceName, nativeType);
+}
+
+/**
+ * @brief Call a global JS function and read the original C++ instance from its result.
+ * @param name Global property name.
+ * @param arguments Prepared native arguments.
+ * @param nativeType Exact registered type expected by the caller.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> Interpreter::InvokeNative(
+    std::string_view                     name,
+    std::span<const Detail::NativeValue> arguments,
+    const void*                          nativeType) {
+    return runtime_->CallNative(nullptr, name, arguments, nativeType);
+}
+
+/**
  * @brief Invoke a global function with optional result conversion.
  * @param name Global property name.
  * @param arguments Prepared native arguments.
@@ -188,6 +241,15 @@ Object Interpreter::EvaluateObject(std::string_view script, std::string_view sou
  */
 Object Interpreter::NewObject(std::initializer_list<Binding> fields) {
     return runtime_->CreateObject(fields);
+}
+
+/**
+ * @brief Create and retain a JS wrapper for an existing C++ instance.
+ * @param object Instance ownership and type used for class lookup.
+ * @return Retained wrapper in this interpreter.
+ */
+Object Interpreter::WrapInstance(Detail::NativeObject&& object) {
+    return runtime_->RetainNativeObject(std::move(object));
 }
 
 /**

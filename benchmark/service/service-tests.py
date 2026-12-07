@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import http.client
+import imaplib
+import os
+import poplib
+import smtplib
 from pathlib import Path
 import socket
 import ssl
 import struct
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Timer
 
 
-def prepare_tls(directory: Path) -> tuple[Path, Path, ssl.SSLContext]:
+def prepare_tls(directory: Path) -> tuple[Path, ssl.SSLContext]:
     """Generate a short-lived localhost certificate and trust it only in this test."""
     cert = directory / "cert.pem"
     key = directory / "key.pem"
+    bundle = directory / "identity.p12"
     config = directory / "openssl.cnf"
     config.write_text(
         "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n"
@@ -25,7 +32,7 @@ def prepare_tls(directory: Path) -> tuple[Path, Path, ssl.SSLContext]:
     )
     subprocess.run(
         [
-            "openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "openssl", "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
             "-days", "1", "-config", str(config), "-keyout", str(key), "-out", str(cert),
         ],
         check=True,
@@ -33,8 +40,13 @@ def prepare_tls(directory: Path) -> tuple[Path, Path, ssl.SSLContext]:
         stderr=subprocess.PIPE,
     )
     context = ssl.create_default_context(cafile=str(cert))
-    context.set_alpn_protocols(["http/1.1"])
-    return cert, key, context
+    subprocess.run(
+        ["openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(cert),
+         "-out", str(bundle), "-passout", "pass:fixture"],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    return bundle, context
 
 
 def exact(stream: socket.socket, size: int) -> bytes:
@@ -79,7 +91,7 @@ def check_http(port: int, context: ssl.SSLContext | None = None, host: str = "12
         stream = context.wrap_socket(raw, server_hostname="localhost") if context else raw
         with stream:
             if context:
-                assert stream.selected_alpn_protocol() == "http/1.1"
+                assert stream.version() == "TLSv1.2"
             stream.sendall(
                 b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n"
                 b"Expect: 100-continue\r\n\r\n"
@@ -91,6 +103,31 @@ def check_http(port: int, context: ssl.SSLContext | None = None, host: str = "12
             assert stream.recv(1) == b""
 
 
+def check_recovery(port: int) -> None:
+    """A throwing handler closes only its connection and reports through the observer."""
+    with socket.create_connection(("127.0.0.1", port), timeout=4) as stream:
+        stream.sendall(b"GET /throws HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert stream.recv(1) == b""
+    with socket.create_connection(("127.0.0.1", port), timeout=4) as stream:
+        stream.sendall(b"GET /errors HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert headers(stream).startswith(b"HTTP/1.1 200 ")
+        assert exact(stream, 1) == b"1"
+
+
+def check_concurrent_http(port: int) -> None:
+    """Exercise kernel readiness batching with simultaneously active clients."""
+    with ExitStack() as connections:
+        streams = [
+            connections.enter_context(socket.create_connection(("127.0.0.1", port), timeout=4))
+            for _ in range(64)
+        ]
+        for stream in streams:
+            stream.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        for stream in streams:
+            assert headers(stream).startswith(b"HTTP/1.1 200 ")
+            assert exact(stream, 10) == b"service ok"
+
+
 def ws_frame(opcode: int, data: bytes, final: bool = True) -> bytes:
     """Produce one small client frame with a test mask."""
     mask = b"mask"
@@ -100,7 +137,7 @@ def ws_frame(opcode: int, data: bytes, final: bool = True) -> bytes:
     )
 
 
-def check_ws(port: int, context: ssl.SSLContext | None = None) -> None:
+def check_ws(port: int, context: ssl.SSLContext | None = None, push_port: int = 0) -> None:
     """Check HTTP upgrade, fragmented messages, ping, binary echo and orderly close."""
     with socket.create_connection(("127.0.0.1", port), timeout=4) as raw:
         stream = context.wrap_socket(raw, server_hostname="localhost") if context else raw
@@ -120,6 +157,14 @@ def check_ws(port: int, context: ssl.SSLContext | None = None) -> None:
             assert exact(stream, 7) == b"\x81\x05hello"
             stream.sendall(ws_frame(2, b"\x00\xff"))
             assert exact(stream, 4) == b"\x82\x02\x00\xff"
+            if push_port:
+                other = http.client.HTTPConnection("127.0.0.1", push_port, timeout=4)
+                try:
+                    other.request("GET", "/push")
+                    assert other.getresponse().status == 200
+                    assert exact(stream, 6) == b"\x81\x04push"
+                finally:
+                    other.close()
             stream.sendall(ws_frame(8, b"\x03\xe8"))
             assert exact(stream, 4) == b"\x88\x02\x03\xe8"
             assert stream.recv(1) == b""
@@ -165,31 +210,150 @@ def check_dns(port: int) -> None:
         assert response.endswith(bytes(15) + b"\x01")
 
 
-def run(binary: str, tls: bool, temporary: Path) -> None:
+def check_mail(smtp: int, imap: int, pop3: int, smtps: int, context: ssl.SSLContext | None) -> None:
+    """Deliver a message and read the same bytes through both mailbox protocols."""
+    message = "Subject: Delivery test\r\n\r\nHello!\r\n.dot line\r\n"
+    with smtplib.SMTP("127.0.0.1", smtp, timeout=4) as client:
+        assert client.sendmail("src@example.test", ["me@example.test"], message) == {}
+    client = poplib.POP3("127.0.0.1", pop3, timeout=4)
+    try:
+        client.user("me")
+        client.pass_("secret")
+        assert client.stat()[0] == 1
+        assert client.retr(1)[1] == message.encode().splitlines()
+    finally:
+        client.quit()
+    with imaplib.IMAP4("127.0.0.1", imap, timeout=4) as client:
+        assert client.login("me", "secret")[0] == "OK"
+        assert client.select("INBOX", readonly=True) == ("OK", [b"1"])
+        assert client.search(None, "ALL") == ("OK", [b"1"])
+        status, result = client.uid("FETCH", "1", "(BODY.PEEK[])")
+        assert status == "OK" and result[0][1] == message.encode()
+    if context:
+        with smtplib.SMTP_SSL("127.0.0.1", smtps, timeout=4, context=context) as client:
+            assert client.sendmail("src@example.test", ["me@example.test"], message) == {}
+
+
+def check_ntp(port: int) -> None:
+    """Check the returned NTP version, mode and timestamps."""
+    token = b"ntp-data"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
+        stream.settimeout(4)
+        stream.connect(("127.0.0.1", port))
+        stream.send(bytes([0x23]) + bytes(39) + token)
+        response = stream.recv(1024)
+    assert len(response) == 48 and response[0] == 0x24 and response[1] == 10
+    assert response[24:32] == token
+    seconds, fraction = struct.unpack("!II", response[40:48])
+    utc = seconds - 2208988800 + fraction / (2**32)
+    assert abs(time.time() - utc) < 5
+
+
+def check_mqtt(port: int) -> None:
+    """Connect two standard MQTT 3.1.1 clients and exchange one publication."""
+    with socket.create_connection(("127.0.0.1", port), timeout=4) as sub, \
+         socket.create_connection(("127.0.0.1", port), timeout=4) as pub:
+        for stream, name in [(sub, b"sub"), (pub, b"pub")]:
+            stream.sendall(b"\x10\x0f\x00\x04MQTT\x04\x02\x00\x3c\x00\x03" + name)
+            assert exact(stream, 4) == b"\x20\x02\x00\x00"
+        sub.sendall(b"\x82\x0b\x00\x01\x00\x06demo/+\x01")
+        assert exact(sub, 5) == b"\x90\x03\x00\x01\x00"
+        pub.sendall(b"\x32\x0c\x00\x06demo/a\x00\x02ok")
+        assert exact(pub, 4) == b"\x40\x02\x00\x02"
+        assert exact(sub, 12) == b"\x30\x0a\x00\x06demo/aok"
+        sub.sendall(b"\xc0\x00")
+        assert exact(sub, 2) == b"\xd0\x00"
+
+
+def check_ssh(ssh_port: int, sftp_port: int, temporary: Path) -> None:
+    """Drive encrypted exec and read-only SFTP with the installed OpenSSH clients."""
+    askpass = temporary / "askpass"
+    askpass.write_text("#!/bin/sh\nprintf '%s\n' secret\n", encoding="ascii")
+    askpass.chmod(0o700)
+    env = {**os.environ, "SSH_ASKPASS": str(askpass), "SSH_ASKPASS_REQUIRE": "force"}
+    options = [
+        "-F", os.devnull,
+        "-o", "IdentityFile=none",
+        "-o", "IdentityAgent=none",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", f"UserKnownHostsFile={temporary / 'known_hosts'}",
+        "-o", "PreferredAuthentications=password",
+        "-o", "NumberOfPasswordPrompts=1",
+        "-o", "ConnectTimeout=4",
+    ]
+    result = subprocess.run(
+        ["ssh", *options, "-p", str(ssh_port), "me@127.0.0.1", "hello"],
+        capture_output=True, timeout=8, env=env,
+    )
+    assert result.returncode == 7 and result.stdout == b"me: hello\n", result.stderr
+    result = subprocess.run(
+        ["ssh", *options, "-p", str(ssh_port), "me@127.0.0.1", "large"],
+        capture_output=True, timeout=8, env=env,
+    )
+    assert result.returncode == 0 and result.stdout == b"s" * (384 * 1024), result.stderr
+    try:
+        result = subprocess.run(
+            ["sftp", *options, "-P", str(sftp_port), "me@127.0.0.1"],
+            input="ls\nget /readme.txt downloaded.txt\nget /large.bin large-copy.bin\nbye\n", cwd=temporary, text=True,
+            capture_output=True, timeout=8, env=env,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise AssertionError((error.stdout, error.stderr)) from error
+    assert result.returncode == 0 and "readme.txt" in result.stdout, result.stderr
+    assert (temporary / "downloaded.txt").read_bytes() == b"hello from sftp\n"
+    assert (temporary / "large-copy.bin").read_bytes() == b"f" * (256 * 1024)
+
+
+def run(binary: str, mode: str, temporary: Path) -> None:
     """Run the fixture and keep an incomplete request open during other protocol exchanges."""
     args = [binary]
     context = None
-    if tls:
-        cert, key, context = prepare_tls(temporary)
-        args.extend([str(cert), str(key)])
+    test_ssh = mode in ("tls", "ssh", "ssh-pem")
+    if mode in ("tls", "tls-only", "ssh", "ssh-pem"):
+        bundle, trust = prepare_tls(temporary)
+        host_key = temporary / "host.pem"
+        if mode in ("tls", "ssh-pem"):
+            subprocess.run(
+                ["openssl", "ec", "-in", str(temporary / "key.pem"), "-out", str(host_key)],
+                check=True, capture_output=True,
+            )
+        if mode == "tls":
+            args.extend([str(bundle), "fixture", "both", str(host_key)])
+        elif mode == "ssh-pem":
+            args.extend([str(host_key), "", "ssh"])
+        else:
+            args.extend([str(bundle), "fixture", "ssh" if mode == "ssh" else "tls"])
+        if mode in ("tls", "tls-only"):
+            context = trust
     with subprocess.Popen(args, stdout=subprocess.PIPE, text=True) as server:
         deadline = Timer(25, server.kill)
         deadline.start()
         try:
             assert server.stdout is not None
-            http, ws, dns, ipv6, https, wss = map(int, server.stdout.readline().split())
+            ports = server.stdout.readline()
+            assert ports, f"service fixture failed to start (status {server.poll()})"
+            http, ws, dns, ipv6, https, wss, smtp, imap, pop3, ntp, mqtt, smtps, ssh, sftp = map(
+                int, ports.split()
+            )
             with socket.create_connection(("127.0.0.1", http), timeout=4) as slow:
                 slow.sendall(b"GET / HTTP/1.1\r\nHost:")
                 check_http(http)
+                check_concurrent_http(http)
+                check_recovery(http)
                 check_ws(http)
-                check_ws(ws)
+                check_ws(ws, push_port=http)
                 check_dns(dns)
+                check_mail(smtp, imap, pop3, smtps, context)
+                check_ntp(ntp)
+                check_mqtt(mqtt)
                 if ipv6:
                     check_http(ipv6, host="::1")
                 if context:
                     check_http(https, context)
                     check_ws(https, context)
-                    check_ws(wss, context)
+                    check_ws(wss, context, push_port=http)
+                if test_ssh:
+                    check_ssh(ssh, sftp, temporary)
                 slow.sendall(b" localhost\r\n\r\n")
                 assert headers(slow).startswith(b"HTTP/1.1 200 OK")
                 assert exact(slow, 10) == b"service ok"
@@ -204,4 +368,4 @@ def run(binary: str, tls: bool, temporary: Path) -> None:
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="service-wire-") as directory:
-        run(sys.argv[1], sys.argv[2] == "tls", Path(directory))
+        run(sys.argv[1], sys.argv[2], Path(directory))

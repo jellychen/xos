@@ -59,7 +59,7 @@ public:
      * @param position Logical client coordinates from the upper-left corner.
      * @return Shared deepest hit in the latest laid out tree, or empty outside the scene.
      */
-    [[nodiscard]] std::shared_ptr<Element> PickElement(SkPoint position) const;
+    [[nodiscard]] std::shared_ptr<Element> PickElement(SkPoint position) const override;
 
     /**
      * @brief Route input to the frontmost visible hit and bubble through its ancestors.
@@ -164,6 +164,11 @@ private:
     friend class Dialog;
     friend class Popup;
     friend class WebView;
+
+    /**
+     * @brief Request a native notification after committing a changed semantic tree.
+     */
+    void InvalidateAccessibilityTree() noexcept;
 
     /**
      * @brief Register an actual native browser without traversing ordinary scene elements.

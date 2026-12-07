@@ -32,8 +32,6 @@ CMakeCache.txt
 /components/toml/vendor/
 /components/ui/view/layout/yoga/*
 !/components/ui/view/layout/yoga/LICENSE
-/components/barcode/third-party/libzueci/
-/components/barcode/third-party/zxing/
 /components/nerion/asset/*/vendor/
 /components/nerion/asset/meshopt/indexcodec.cc
 /components/nerion/asset/meshopt/vertexcodec.cc

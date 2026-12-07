@@ -44,7 +44,7 @@ struct Endpoint {
     /**
      * @brief Interface number and alternate setting containing the endpoint.
      */
-    std::uint8_t interface_number_   = 0;
+    std::uint8_t interface_number_  = 0;
     std::uint8_t alternate_setting_ = 0;
 
     /**

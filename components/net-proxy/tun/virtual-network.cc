@@ -7,10 +7,17 @@
 
 #include "network-backend.h"
 
+#include <algorithm>
 #include <atomic>
 #include <utility>
 
 namespace XOS::NetProxy::Detail {
+
+/**
+ * @brief Spacing between counters written independently by the reader and writer.
+ * @details Covers cache lines up to 128 bytes, including those on Apple Silicon.
+ */
+constexpr std::size_t kCounterAlignment = 128;
 
 /**
  * @brief Tracks lifetime totals updated by one reader and one writer.
@@ -19,7 +26,7 @@ struct TrafficCounters {
     /**
      * @brief Read-side packet total sampled by GetTrafficStats().
      */
-    std::atomic<std::uint64_t> packets_from_system_{0};
+    alignas(kCounterAlignment) std::atomic<std::uint64_t> packets_from_system_{0};
 
     /**
      * @brief Read-side IP byte total sampled by GetTrafficStats().
@@ -29,7 +36,7 @@ struct TrafficCounters {
     /**
      * @brief Write-side packet total sampled by GetTrafficStats().
      */
-    std::atomic<std::uint64_t> packets_to_system_{0};
+    alignas(kCounterAlignment) std::atomic<std::uint64_t> packets_to_system_{0};
 
     /**
      * @brief Write-side IP byte total sampled by GetTrafficStats().
@@ -46,11 +53,6 @@ namespace {
  * @brief Smallest valid IPv4 header size, in bytes.
  */
 constexpr std::size_t kMinimumPacketSize = 20;
-
-/**
- * @brief Largest IP packet supported, including a 40-byte IPv6 header.
- */
-constexpr std::size_t kMaximumPacketSize = 65575;
 
 /**
  * @brief Read an unsigned network-order 16-bit header field.
@@ -204,9 +206,27 @@ Result<std::size_t> VirtualNetwork::ReadPacket(
     if (const auto error = CheckPacket(buffer.first(size)); error) {
         return Result<std::size_t>::Failure(error);
     }
+
     counters_->bytes_from_system_.fetch_add(size, std::memory_order_relaxed);
     counters_->packets_from_system_.fetch_add(1, std::memory_order_relaxed);
     return result;
+}
+
+/**
+ * @brief Read directly into caller storage and return the occupied portion of that storage.
+ * @param buffer Destination for one IP packet.
+ * @param deadline Monotonic wait limit.
+ * @return Borrowed packet bytes or the original read error.
+ */
+Result<std::span<const std::byte>> VirtualNetwork::ReadPacketView(
+    std::span<std::byte> buffer,
+    Common::Deadline     deadline) noexcept {
+    using PacketResult  = Result<std::span<const std::byte>>;
+    const auto received = ReadPacket(buffer, deadline);
+    if (!received) {
+        return PacketResult::Failure(received.GetError());
+    }
+    return PacketResult::Success(buffer.first(received.GetValue()));
 }
 
 /**
@@ -230,6 +250,100 @@ Result<void> VirtualNetwork::WritePacket(
         counters_->packets_to_system_.fetch_add(1, std::memory_order_relaxed);
     }
     return result;
+}
+
+/**
+ * @brief Read available packets, validate each slot and publish successful receive totals.
+ * @param slots Borrowed destinations with distinct buffers.
+ * @param deadline Maximum wait when no packet is ready.
+ * @return Processed slot count or a batch-level error.
+ */
+Result<std::size_t> VirtualNetwork::ReadPackets(
+    std::span<PacketReadSlot> slots,
+    Common::Deadline          deadline) noexcept {
+    using CountResult = Result<std::size_t>;
+    if (!device_) {
+        return CountResult::Failure(std::make_error_code(std::errc::bad_file_descriptor));
+    }
+    slots = slots.first(std::min(slots.size(), kMaximumPacketBatchSize));
+    if (slots.empty()) {
+        return CountResult::Success(0);
+    }
+    for (const auto& slot : slots) {
+        if (slot.buffer_.size() < kMinimumPacketSize) {
+            return CountResult::Failure(std::make_error_code(std::errc::message_size));
+        }
+    }
+
+    const auto received = device_->ReadPackets(slots, deadline);
+    if (!received) {
+        return received;
+    }
+    if (received.GetValue() > slots.size()) {
+        return CountResult::Failure(std::make_error_code(std::errc::io_error));
+    }
+
+    // Count valid slots and preserve errors alongside other packets from the same backend call.
+    std::uint64_t packets = 0;
+    std::uint64_t bytes   = 0;
+    for (auto& slot : slots.first(received.GetValue())) {
+        if (!slot.error_) {
+            slot.error_ = slot.size_ <= slot.buffer_.size()
+                              ? CheckPacket(slot.buffer_.first(slot.size_))
+                              : std::make_error_code(std::errc::message_size);
+        }
+        if (slot.error_) {
+            slot.size_ = 0;
+        } else {
+            ++packets;
+            bytes += slot.size_;
+        }
+    }
+    if (packets != 0) {
+        counters_->bytes_from_system_.fetch_add(bytes, std::memory_order_relaxed);
+        counters_->packets_from_system_.fetch_add(packets, std::memory_order_relaxed);
+    }
+    return received;
+}
+
+/**
+ * @brief Send a bounded batch and count the confirmed prefix.
+ * @param packets Borrowed packet views in send order.
+ * @param deadline Maximum wait when no packet can be queued.
+ * @return Confirmed packet count and any validation or backend error.
+ */
+PacketWriteResult VirtualNetwork::WritePackets(
+    std::span<const PacketView> packets,
+    Common::Deadline            deadline) noexcept {
+    if (!device_) {
+        return {0, std::make_error_code(std::errc::bad_file_descriptor)};
+    }
+    packets = packets.first(std::min(packets.size(), kMaximumPacketBatchSize));
+    if (packets.empty()) {
+        return {};
+    }
+
+    // Check the entire submitted batch before the backend can enqueue any part of it.
+    std::uint64_t bytes = 0;
+    for (const auto packet : packets) {
+        if (const auto error = CheckPacket(packet); error) {
+            return {0, error};
+        }
+        bytes += packet.size();
+    }
+    const auto written = device_->WritePackets(packets, deadline);
+    if (written.packets_written_ > packets.size()) {
+        return {0, std::make_error_code(std::errc::io_error)};
+    }
+    if (written.packets_written_ != 0) {
+        for (const auto unsent : packets.subspan(written.packets_written_)) {
+            bytes -= unsent.size();
+        }
+        counters_->bytes_to_system_.fetch_add(bytes, std::memory_order_relaxed);
+        counters_->packets_to_system_.fetch_add(
+            written.packets_written_, std::memory_order_relaxed);
+    }
+    return written;
 }
 
 /**

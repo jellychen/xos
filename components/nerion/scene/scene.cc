@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -310,6 +311,17 @@ std::shared_ptr<const Geometry> Geometry::Plane(float width, float height) {
             {{ x,  y, 0}, {1, 0}, normal},
             {{-x,  y, 0}, {0, 0}, normal}},
         std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
+}
+
+/**
+ * @brief Create a scene node with a stable process-local creation order.
+ */
+Object3D::Object3D() noexcept
+    : id_([] {
+          // Allocation threads need unique IDs. No other object state is published here.
+          static std::atomic<std::uint64_t> nextId{};
+          return nextId.fetch_add(1, std::memory_order_relaxed);
+      }()) {
 }
 
 /**

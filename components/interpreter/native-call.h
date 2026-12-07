@@ -7,7 +7,6 @@
 #define COMPONENTS_INTERPRETER_NATIVE_CALL_H
 
 #include "native-arguments.h"
-#include "native-object.h"
 
 #include <functional>
 #include <memory>
@@ -33,6 +32,21 @@ concept PropertyValue =
     std::constructible_from<Value, const std::remove_reference_t<T>&>;
 
 /**
+ * @brief Identifies owned or borrowed pointers passed by identity through a registered class.
+ */
+template <class T>
+concept NativePointer =
+    !PropertyValue<T> && requires(T&& value) { OwnNativeObject(std::forward<T>(value)); };
+
+/**
+ * @brief Selects native instance extraction while preserving explicit data converters.
+ */
+template <class T>
+concept NativeInstanceResult = SharedNativePointer<T> && !requires(const Value& value) {
+    ValueConverter<T>::FromValue(value);
+};
+
+/**
  * @brief Tests whether a callable has a concrete signature that std::function can own.
  */
 template <class F>
@@ -52,7 +66,7 @@ using NativeFunction = std::function<NativeResult(const NativeArguments&)>;
 /**
  * @brief Constructs a shared native instance using transferred arguments.
  */
-using NativeConstructor = std::function<std::shared_ptr<void>(const NativeArguments&)>;
+using NativeConstructor = std::function<NativeObject(const NativeArguments&)>;
 
 /**
  * @brief Names a method that receives the native instance of its registered class.
@@ -87,6 +101,10 @@ auto ReadArgument(const NativeArguments& arguments, std::size_t index) {
         requires(const Value& value) { ValueConverter<Argument>::FromValue(value); };
     if constexpr (std::same_as<Argument, Object>) {
         return Argument(arguments.ReadHandle(index));
+    } else if constexpr (NativeInstanceResult<Argument>) {
+        using Native = typename Argument::element_type;
+        return std::static_pointer_cast<Native>(
+            arguments.ReadNativeObject(index, &kNativeType<Native>));
     } else if constexpr (ByteSpan<Argument>) {
         static_assert(
             std::is_const_v<typename Argument::element_type>,
@@ -132,6 +150,8 @@ template <class Transfer = NativeValue, class T>
 Transfer MakeNativeValue(T&& value) {
     if constexpr (std::same_as<std::remove_cvref_t<T>, Object>) {
         return std::forward<T>(value).handle_;
+    } else if constexpr (NativePointer<T>) {
+        return OwnNativeObject(std::forward<T>(value));
     } else {
         return ToValue(std::forward<T>(value));
     }
@@ -156,12 +176,16 @@ NativeValue MakeBindingValue(T&& value) {
  * @tparam R Type requested by the C++ caller.
  * @param read Callable that executes the script with a flag controlling result conversion.
  * @param retain Callable that executes the script and retains its result by identity.
+ * @param unwrap Callable that reads native ownership from the result for a given type.
  * @return Result in the requested representation.
  */
-template <class R, class Read, class Retain>
-R ReadScriptResult(Read read, Retain retain) {
+template <class R, class Read, class Retain, class Unwrap>
+R ReadScriptResult(Read read, Retain retain, Unwrap unwrap) {
     if constexpr (std::same_as<R, Object>) {
         return retain();
+    } else if constexpr (NativeInstanceResult<R>) {
+        using T = typename R::element_type;
+        return std::static_pointer_cast<T>(unwrap(&kNativeType<T>));
     } else if constexpr (std::is_void_v<R>) {
         static_cast<void>(read(false));
     } else {
@@ -216,7 +240,7 @@ NativeResult InvokeResult(F&& invoke) {
          */
         auto  storage = std::make_shared<NativeValueStorage<Result>>(std::forward<F>(invoke));
         auto* object  = std::addressof(storage->value_);
-        return OwnNativeObject(std::shared_ptr<Result>(std::move(storage), object));
+        return OwnNewNativeObject(std::shared_ptr<Result>(std::move(storage), object));
     } else {
         return MakeNativeValue<NativeResult>(std::forward<F>(invoke)());
     }
@@ -250,19 +274,39 @@ NativeResult InvokeFunction(F&& function, const NativeArguments& arguments) {
 }
 
 /**
- * @brief Own a callable in the uniform representation used by the interpreter.
- * @param function Typed callback whose ownership is transferred to the binding.
+ * @brief Store the original callable in the interpreter's argument adapter.
+ * @param function Callback forwarded into the adapter.
+ * @param signature Deduced callback signature used for argument and result conversion.
  * @return Callback accepting transferred values.
  * @throws std::invalid_argument If the callable is empty.
  */
-template <class R, class... Args>
-NativeFunction AdaptFunction(std::function<R(Args...)>&& function) {
-    if (!function) {
-        throw std::invalid_argument("native function is empty");
+template <class R, class... Args, class F>
+NativeFunction AdaptFunction(
+    F&&                                           function,
+    std::type_identity<std::function<R(Args...)>> signature) {
+    static_cast<void>(signature);
+    using Callable = std::decay_t<F>;
+    if constexpr (
+        std::is_pointer_v<Callable> || std::same_as<Callable, std::function<R(Args...)>>) {
+        const Callable& target = function;
+        if (!target) {
+            throw std::invalid_argument("native function is empty");
+        }
     }
-    return [function = std::move(function)](const NativeArguments& arguments) {
+    return [function = std::forward<F>(function)](const NativeArguments& arguments) mutable {
         return InvokeFunction<R, Args...>(function, arguments);
     };
+}
+
+/**
+ * @brief Deduce a callback signature without creating an intermediate std::function.
+ * @param function Callback forwarded into the owning argument adapter.
+ * @return Callback accepting transferred values.
+ */
+template <NativeCallable F>
+NativeFunction AdaptFunction(F&& function) {
+    using Signature = decltype(std::function(std::forward<F>(function)));
+    return AdaptFunction(std::forward<F>(function), std::type_identity<Signature>{});
 }
 
 }  // namespace Detail

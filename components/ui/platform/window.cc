@@ -85,7 +85,22 @@ std::shared_ptr<Detail::NativeWebView> Window::CreateNativeWebView(
  */
 void Window::SetClient(std::weak_ptr<WindowClient> client) noexcept {
     client_ = std::move(client);
+    accessibility_update_pending_ = true;
     RequestFrame();
+}
+
+/**
+ * @brief Forward component picking to the current client independently of input routing.
+ * @param position Logical position within this window's client area.
+ * @return Shared element from the current layout, or empty while closed or detached.
+ */
+std::shared_ptr<Element> Window::PickElement(SkPoint position) const {
+    if (!IsClosed() && position.isFinite()) {
+        if (const auto client = client_.lock()) {
+            return client->PickElement(position);
+        }
+    }
+    return {};
 }
 
 /**
@@ -205,6 +220,19 @@ void Window::NotifyAccessibilityFocusChanged() {
  * @brief Accept focus updates on backends without an accessibility adapter.
  */
 void Window::OnAccessibilityFocusChanged() {
+}
+
+/**
+ * @brief Keep one pending native update until a frame publishes the new accessibility state.
+ */
+void Window::MarkAccessibilityTreeChanged() noexcept {
+    accessibility_update_pending_ = true;
+}
+
+/**
+ * @brief Leave native announcements to backends with an accessibility adapter.
+ */
+void Window::OnAccessibilityTreeChanged() noexcept {
 }
 
 /**
@@ -613,6 +641,7 @@ void Window::UpdateModalInput() {
     if (!IsClosed() && native_input_blocked_ == blocked) {
         UpdateNativeInputBlocked(blocked);
         UpdateTextInput();
+        accessibility_update_pending_ = true;
         RequestFrame();
     }
 }
@@ -920,7 +949,13 @@ void Window::DispatchVSyncCallbacks() {
  */
 void Window::PaintFrame(bool exposed) {
     rendering_ = true;
-    const XOS::Common::ScopeExit finishRendering([this]() noexcept { FinishRendering(); });
+    bool publishAccessibility = false;
+    const XOS::Common::ScopeExit finishRendering([this, &publishAccessibility]() noexcept {
+        FinishRendering();
+        if (publishAccessibility && !IsClosed()) {
+            OnAccessibilityTreeChanged();
+        }
+    });
     // Clear consumed state before dispatch so receivers can schedule the next frame.
     const bool displayPaced = std::exchange(vsync_ready_, false);
     const bool callbacksDelivered =
@@ -957,7 +992,7 @@ void Window::PaintFrame(bool exposed) {
     const auto drawStarted =
         frame_submission_callback_ ? std::optional(Clock::now()) : std::nullopt;
     const XOS::Common::ScopeExit finishSurface([this]() noexcept { FinishFrameSurface(); });
-    const auto              surface = AcquireFrameSurface(metrics);
+    const auto                   surface = AcquireFrameSurface(metrics);
     if (!surface) {
         return;
     }
@@ -974,10 +1009,12 @@ void Window::PaintFrame(bool exposed) {
         }
     }
     if (!IsClosed() && !geometry_dirty_) {
-        const auto drawFinished = drawStarted ? std::optional(Clock::now()) : std::nullopt;
+        const bool accessibilityDue = std::exchange(accessibility_update_pending_, false);
+        const auto drawFinished     = drawStarted ? std::optional(Clock::now()) : std::nullopt;
         if (PresentFrameSurface(*surface) && !IsClosed()) {
             if (!geometry_dirty_) {
                 geometry_changed_at_.reset();
+                publishAccessibility = accessibilityDue;
             }
             if (const auto callback = frame_submission_callback_; callback && drawFinished) {
                 const auto backend = surface->recordingContext() || surface->recorder()
@@ -995,6 +1032,9 @@ void Window::PaintFrame(bool exposed) {
                      displayTick,
                      geometryChanged});
             }
+        }
+        if (accessibilityDue && !publishAccessibility) {
+            accessibility_update_pending_ = true;
         }
     }
 }

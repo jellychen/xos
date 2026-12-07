@@ -26,6 +26,8 @@ const auto result = js.EvaluateAs<int>("let count = 40;\ncount += 2;\ncount;", "
 
 首次执行会等待 Chrome，连接后在第一条语句暂停。等待超时后脚本直接运行。端口传 `0` 可自动选择空闲端口，通过 `debugger.GetPort()` 和 `debugger.GetWebSocketUrl()` 获取实际地址。宿主空闲时可调用 `debugger.Poll()` 处理控制台求值等命令。`Server` 离开作用域时会断开会话并关闭监听，解释器可以继续执行脚本。
 
+同一 isolate 有多个 context 时，把需要调试的实例传给 `Server`。每个 isolate 同时支持一个 `Server`。切换目标时，先销毁当前 `Server`，再用另一个 context 创建它。调试服务存活期间会持有被调试的 context。
+
 ## 异步传输与暂停恢复
 
 HTTP 和 WebSocket 由网络线程处理。收发采用有界队列，V8 调试命令只在解释器线程执行。Chrome 断开后，暂停的脚本会继续执行。每次暂停默认最多等待 60 秒，可以通过 `ServerOptions::pause_timeout_` 调整。若宿主需要在脚本暂停时保持 UI 响应，请在独立工作线程中创建和运行解释器及其调试器。
@@ -55,4 +57,4 @@ xmake f --interpreter_only=y --interpreter_inspector=y -m release \
 
 Linux 和 Windows 可以使用 xmake 的 V8 SDK，也可以通过 `--interpreter_v8_root` 指定本机 SDK。Windows 使用默认 V8 静态包时传入 `--runtimes=MT`。WebSocket 依赖默认使用 xmake 的 CivetWeb 包。本机已有启用 WebSocket 的 CivetWeb 时，可用 `--interpreter_civetweb_root` 指定安装目录。
 
-运行 `xmake test interpreter_inspector_demo/devtools` 验证目标发现、断点、单步进入、单步跳过、恢复、断开连接和暂停超时。测试使用本机网络和 Python 3。
+运行 `xmake test interpreter_inspector_demo/devtools` 验证目标发现、断点、单步进入、单步跳过、恢复、断开连接、暂停超时和共享 isolate 中的目标切换。测试使用本机网络和 Python 3。

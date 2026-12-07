@@ -72,6 +72,11 @@ struct PointsMaterial {
     bool depth_write_{true};
 
     /**
+     * @brief Test scene depth when drawing points. False also prevents writing scene depth.
+     */
+    bool depth_test_{true};
+
+    /**
      * @brief Apply the View's scene fog to the covered point color.
      */
     bool fog_{true};

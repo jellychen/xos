@@ -5,6 +5,7 @@ get_filename_component(project_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUT
 set(net_proxy "${project_root}/components/net-proxy")
 add_library(xos_net_proxy_smoke SHARED
     probe-napi.cc ../udp-probe.cc
+    "${net_proxy}/tun/packet-device.cc"
     "${net_proxy}/tun/virtual-network.cc"
     "${net_proxy}/tun/posix-device.cc"
     "${net_proxy}/tun/network-unsupported.cc"

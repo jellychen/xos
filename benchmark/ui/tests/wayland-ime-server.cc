@@ -220,6 +220,21 @@ void Enter(Scenario& scenario) {
 }
 
 /**
+ * @brief Send a physical press or release without generating any compositor repeats.
+ * @param scenario Current test keyboard.
+ * @param key Linux evdev key code.
+ * @param pressed True for press and false for release.
+ */
+void SendHeldKey(Scenario& scenario, std::uint32_t key, bool pressed) {
+    wl_keyboard_send_key(
+        scenario.keyboard_,
+        wl_display_next_serial(scenario.display_),
+        0,
+        key,
+        pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+
+/**
  * @brief Deliver a key with the corresponding native modifier events.
  * @param scenario Current keyboard and modifier map.
  * @param key Linux evdev key index.
@@ -228,8 +243,8 @@ void Enter(Scenario& scenario) {
 void SendKey(Scenario& scenario, std::uint32_t key, xkb_mod_mask_t modifiers = 0) {
     const auto serial = [&] { return wl_display_next_serial(scenario.display_); };
     wl_keyboard_send_modifiers(scenario.keyboard_, serial(), modifiers, 0, 0, 0);
-    wl_keyboard_send_key(scenario.keyboard_, serial(), 0, key, WL_KEYBOARD_KEY_STATE_PRESSED);
-    wl_keyboard_send_key(scenario.keyboard_, serial(), 0, key, WL_KEYBOARD_KEY_STATE_RELEASED);
+    SendHeldKey(scenario, key, true);
+    SendHeldKey(scenario, key, false);
     wl_keyboard_send_modifiers(scenario.keyboard_, serial(), 0, 0, 0, 0);
 }
 
@@ -381,6 +396,27 @@ void Advance(Scenario& scenario, std::string_view title) {
             Fail(scenario, "client did not report the committed replacement in its latest context");
             return;
         }
+        scenario.phase_ = "repeat-release";
+        wl_keyboard_send_repeat_info(scenario.keyboard_, 25, 120);
+        SendHeldKey(scenario, KEY_X, true);
+    } else if (title == "repeat-release") {
+        scenario.phase_ = "repeat-switch";
+        SendHeldKey(scenario, KEY_X, false);
+        zwp_text_input_v3_send_commit_string(scenario.input_, "|");
+        zwp_text_input_v3_send_done(scenario.input_, scenario.serial_);
+    } else if (title == "repeat-switch") {
+        scenario.phase_ = "repeat-window";
+        SendHeldKey(scenario, KEY_BACKSPACE, true);
+    } else if (title == "repeat-window") {
+        scenario.phase_ = "repeat-leave";
+        SendHeldKey(scenario, KEY_BACKSPACE, false);
+        SendHeldKey(scenario, KEY_X, true);
+    } else if (title == "repeat-leave") {
+        scenario.phase_ = "repeat-done";
+        zwp_text_input_v3_send_leave(scenario.input_, scenario.surface_);
+        wl_keyboard_send_leave(
+            scenario.keyboard_, wl_display_next_serial(scenario.display_), scenario.surface_);
+    } else if (title == "repeat-done") {
         scenario.phase_ = "complete";
         wl_display_terminate(scenario.display_);
     }
@@ -425,9 +461,12 @@ int Dispatch(
     } else if (request == "get_toplevel") {
         scenario.toplevel_ = create(xdg_toplevel_interface);
     } else if (request == "get_keyboard") {
-        scenario.keyboard_ = create(wl_keyboard_interface);
+        scenario.keyboard_ = create(wl_keyboard_interface, wl_resource_get_version(resource));
         if (!scenario.keyboard_ || !SendKeymap(scenario)) {
             Fail(scenario, "could not create the native test keyboard");
+        } else if (
+            wl_resource_get_version(scenario.keyboard_) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) {
+            wl_keyboard_send_repeat_info(scenario.keyboard_, 0, 0);
         }
     } else if (request == "get_text_input") {
         scenario.input_ = create(zwp_text_input_v3_interface);
@@ -498,6 +537,9 @@ void Bind(wl_client* client, void* data, std::uint32_t version, std::uint32_t id
         wl_client_add_destroy_listener(client, &scenario.client_destroyed_);
     } else if constexpr (&Interface == &wl_seat_interface) {
         wl_seat_send_capabilities(resource, WL_SEAT_CAPABILITY_KEYBOARD);
+        if (version >= WL_SEAT_NAME_SINCE_VERSION) {
+            wl_seat_send_name(resource, "nxr-test-keyboard");
+        }
     }
 }
 
@@ -519,7 +561,7 @@ int main() {
             display, &wl_compositor_interface, 3, &scenario, Bind<wl_compositor_interface>) &&
         wl_global_create(
             display, &xdg_wm_base_interface, 1, &scenario, Bind<xdg_wm_base_interface>) &&
-        wl_global_create(display, &wl_seat_interface, 1, &scenario, Bind<wl_seat_interface>) &&
+        wl_global_create(display, &wl_seat_interface, 5, &scenario, Bind<wl_seat_interface>) &&
         wl_global_create(
             display,
             &zwp_text_input_manager_v3_interface,

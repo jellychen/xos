@@ -133,13 +133,16 @@ def exercise(executable: str) -> None:
         with target(executable, mode) as (process, _):
             finished(process)
 
-    with target(executable, "--idle") as (process, port):
-        with contextlib.closing(Client(discover(port))) as client:
-            result = client.command(
-                "Runtime.evaluate", expression="finishIdle(); host.add(START, 2)", returnByValue=True
-            )
-            assert result["result"]["value"] == 42, result
-        finished(process)
+    for mode in ("--idle", "--shared-context"):
+        with target(executable, mode) as (process, port):
+            with contextlib.closing(Client(discover(port))) as client:
+                result = client.command(
+                    "Runtime.evaluate",
+                    expression="finishIdle(); typeof rootOnly === 'undefined' && host.add(START, 2)",
+                    returnByValue=True,
+                )
+                assert result["result"]["value"] == 42, result
+            finished(process)
 
     for mode in ("--test", "--breakpoint", "--native-pause", "--timeout"):
         print(f"Checking {mode}", flush=True)

@@ -243,6 +243,95 @@ void CheckInstanceLifetime() {
 }
 
 /**
+ * @brief Share an isolate while keeping each context's state, handles and bindings independent.
+ */
+void CheckSharedContexts() {
+    auto       root       = std::make_unique<Interpreter>();
+    auto       first      = root->CreateContext();
+    auto       second     = first.CreateContext();
+    const auto rootObject = root->EvaluateObject("({ value: 1 })");
+    root->Run("globalThis.marker = 1; Object.prototype.fromRoot = true;");
+    first.Bind("marker", 2);
+    second.Bind("marker", 3);
+    CheckScript(*root, "marker === 1 && ({}).fromRoot === true");
+    CheckScript(first, "marker === 2 && ({}).fromRoot === undefined");
+    CheckScript(second, "marker === 3 && ({}).fromRoot === undefined");
+
+    const auto heap = root->GetMemoryStats();
+    Check(
+        heap.native_contexts_ == 3 && first.GetMemoryStats().native_contexts_ == 3 &&
+            second.GetMemoryStats().native_contexts_ == 3,
+        "contexts did not share their V8 heap");
+
+    /** @brief An object from another context cannot carry its bindings into this one. */
+    const auto firstObject = first.NewObject({
+        {"value", 42}
+    });
+    bool       rejected    = false;
+    try {
+        second.Set("foreign", firstObject);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Check(rejected, "a JS object crossed a context boundary");
+
+    /** @brief Collect sibling native state even when GC was requested by the root context. */
+    std::weak_ptr<Counter> wrapped;
+    std::weak_ptr<int>     captured;
+    first.BindClass<Counter>("Counter");
+    first
+        .Bind(
+            "makeNative",
+            [&] {
+                auto node = std::make_shared<Counter>();
+                wrapped   = node;
+                return node;
+            })
+        .Bind("makeObject", [&] {
+            auto state = std::make_shared<int>(42);
+            captured   = state;
+            return first.NewObject({
+                {"read", [state] { return *state; }}
+            });
+        });
+    first.Run("globalThis.node = makeNative(); globalThis.object = makeObject();");
+    root->CollectGarbage();
+    Check(!wrapped.expired() && !captured.expired(), "GC reclaimed reachable sibling resources");
+    first.Run("node = null; object = null;");
+    root->CollectGarbage();
+    Check(
+        wrapped.expired() && captured.expired() && first.GetMemoryStats().native_instances_ == 0,
+        "GC did not release a sibling's native instance and callback capture");
+
+    /** @brief Promises execute in their own context and siblings outlive the original runtime. */
+    first.Run("Promise.resolve(39).then(n => globalThis.promiseValue = n + marker);");
+    CheckScript(first, "promiseValue === 41");
+    CheckScript(second, "typeof promiseValue === 'undefined'");
+    root.reset();
+    second.CollectGarbage();
+    CheckScript(first, "marker === 2 && promiseValue === 41");
+    CheckScript(second, "marker === 3");
+    rejected = false;
+    try {
+        static_cast<void>(rootObject.Get<int>("value"));
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Check(rejected, "a retained handle could still access a closed context");
+
+    for (int iteration = 0; iteration < 24; ++iteration) {
+        /** @brief Leave a native wrapper rooted in each short-lived sibling until it closes. */
+        auto transient = second.CreateContext();
+        transient.BindClass<Counter>("Counter");
+        transient.Run("globalThis.node = new Counter();");
+    }
+    second.CollectGarbage();
+    Check(
+        second.GetMemoryStats().native_contexts_ == 2 && Counter::GetLive() == 0,
+        "closing transient siblings retained their contexts or native instances");
+}
+
+/**
  * @brief Verify typed binding behavior, native lifetimes and error propagation.
  */
 void CheckBindings() {
@@ -823,6 +912,420 @@ void CheckReturnedInstances() {
     Check(Counter::GetLive() == 0, "a failed native result conversion leaked the instance");
 }
 
+/**
+ * @brief Verify explicitly retained native wrappers preserve identity and release moved ownership.
+ */
+void CheckWrappedInstances() {
+    int         releases = 0;
+    Interpreter interpreter;
+    Interpreter other;
+    interpreter.BindClass<Counter, int>(
+        "Counter",
+        {
+            {"add", &Counter::Add},
+            {"get", &Counter::Get}
+    });
+
+    {
+        /**
+         * @brief Owned native object held first by the wrapped handle and then by a JS provider.
+         */
+        auto release = [&releases](Counter* counter) {
+            delete counter;
+            ++releases;
+        };
+        auto native  = std::unique_ptr<Counter, decltype(release)>(new Counter(40), release);
+        auto wrapped = interpreter.Wrap(std::move(native));
+        Check(!native, "Wrap did not take ownership of the unique pointer");
+
+        auto provider = interpreter.NewObject({
+            {"get", [wrapped]() -> const Object& { return wrapped; }}
+        });
+        interpreter.Set("provider", provider);
+        CheckScript(interpreter, R"JS(
+            (() => {
+                const a = provider.get();
+                const b = provider.get();
+                return a === b && a instanceof Counter && a.add(2) === 42 && b.get() === 42;
+            })()
+        )JS");
+        Check(
+            interpreter.GetMemoryStats().native_instances_ == 1,
+            "reusing a wrapper created new instances");
+
+        bool rejected = false;
+        try {
+            other.Set("foreign", wrapped);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Check(rejected, "Wrap allowed a handle to cross interpreter boundaries");
+        interpreter.Set("provider", nullptr);
+    }
+
+    interpreter.CollectGarbage();
+    interpreter.CollectGarbage();
+    Check(
+        releases == 1 && interpreter.GetMemoryStats().native_instances_ == 0,
+        "the retained wrapper did not release its instance with the original deleter");
+
+    bool rejected = false;
+    try {
+        static_cast<void>(interpreter.Wrap(std::shared_ptr<Counter>{}));
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    Check(rejected, "Wrap accepted an empty native instance");
+}
+
+/**
+ * @brief Pass registered instances directly through global, property and call bindings.
+ */
+void CheckDirectNativeBindings() {
+    /** @brief One shared native instance published and passed through several JS entry points. */
+    const auto  native = std::make_shared<Counter>(40);
+    Interpreter interpreter;
+    interpreter.BindClass<Counter>(
+        "Counter",
+        {
+            {"get", &Counter::Get}
+    });
+    interpreter.BindClass<Counter>("Existing", [&] { return native; });
+    interpreter.Bind("native", native)
+        .Bind(
+            "host",
+            {
+                {"node", native}
+    })
+        .Bind("unwrap", [](std::shared_ptr<Counter> node) { return node; })
+        .Bind("next", [value = 0]() mutable { return ++value; });
+
+    /**
+     * @brief The same instance can be assigned, grouped and passed to a JS function.
+     */
+    auto object = interpreter.NewObject({
+        {"node", native}
+    });
+    object.Bind("bound", native).Set("assigned", native);
+    interpreter.Set("object", object).Set("assigned", native);
+    interpreter.Run("globalThis.sameNative = value => value === native;");
+    Check(interpreter.Call<bool>("sameNative", native), "call argument changed native identity");
+    CheckScript(interpreter, R"JS(
+        native === host.node && native === object.node && native === object.bound &&
+            native === object.assigned && native === assigned && native === unwrap(native) &&
+            new Existing() === native && native.get() === 40
+    )JS");
+    CheckScript(interpreter, "next() === 1 && next() === 2");
+
+    /** @brief All typed result paths return native ownership without retaining JS handles. */
+    using SharedCounter = std::shared_ptr<Counter>;
+    const auto wrapper  = interpreter.Get<Object>("native");
+    const auto getter   = interpreter.Evaluate<Object>("() => native");
+    interpreter.Run("object.getNode = function() { return this.node; };");
+    const auto handles = interpreter.GetMemoryStats().retained_object_handles_;
+    Check(
+        interpreter.Get<SharedCounter>("native") == native &&
+            interpreter.Evaluate<SharedCounter>("native") == native &&
+            interpreter.Call<SharedCounter>("unwrap", native) == native &&
+            object.Get<SharedCounter>("node") == native &&
+            wrapper.GetValue<SharedCounter>() == native && getter.Call<SharedCounter>() == native &&
+            object.CallMethod<SharedCounter>("getNode") == native,
+        "typed readback lost the original C++ instance");
+    Check(
+        !interpreter.Get<SharedCounter>("missing") &&
+            !interpreter.Evaluate<SharedCounter>("null") &&
+            !interpreter.Call<SharedCounter>("unwrap", nullptr),
+        "typed native readback rejected a nullish value");
+    Check(
+        interpreter.GetMemoryStats().retained_object_handles_ == handles,
+        "typed native readback retained a JS wrapper handle");
+
+    bool rejected = false;
+    try {
+        static_cast<void>(interpreter.Evaluate<SharedCounter>("Object.create(Counter.prototype)"));
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Check(rejected, "typed native readback accepted a fabricated wrapper");
+
+    {
+        /** @brief The extracted instance outlives the temporary JS wrapper. */
+        const auto extracted = interpreter.Evaluate<SharedCounter>("new Counter()");
+        interpreter.CollectGarbage();
+        Check(
+            interpreter.GetMemoryStats().native_instances_ == 1 && extracted &&
+                extracted->Get() == 0,
+            "native readback failed to keep the instance alive independently of its wrapper");
+    }
+
+    /** @brief Assign unique ownership without retaining a C++ Object handle. */
+    auto owned = std::make_unique<Counter>(42);
+    interpreter.Set("temporary", std::move(owned));
+    Check(!owned, "direct native assignment did not transfer unique ownership");
+    CheckScript(interpreter, "temporary instanceof Counter && temporary.get() === 42");
+    interpreter.Set("temporary", std::shared_ptr<Counter>{});
+    CheckScript(interpreter, "temporary === null");
+    interpreter.CollectGarbage();
+    Check(
+        interpreter.GetMemoryStats().native_instances_ == 1 && Counter::GetLive() == 1,
+        "direct publication retained a temporary wrapper after GC");
+}
+
+/**
+ * @brief Exercise DOM identity and release native ownership in both C++ and JS orders.
+ */
+void CheckSharedInstances() {
+    /** @brief The host owns the node and can receive the original instance back from JS. */
+    auto                     node   = std::make_shared<Counter>(40);
+    std::weak_ptr<Counter>   native = node;
+    std::shared_ptr<Counter> saved;
+    Interpreter              interpreter;
+    interpreter
+        .BindClass<Counter, int>(
+            "Node",
+            {
+                {"get", &Counter::Get}
+    })
+        .Bind("getNode", [&] { return node; })
+        .Bind("getSaved", [&] { return saved; })
+        .Bind("saveNode", [&](std::shared_ptr<Counter> child) { saved = std::move(child); });
+
+    CheckScript(interpreter, R"JS(
+        (() => {
+            globalThis.heldNode = getNode();
+            heldNode.tag = 'retained';
+            saveNode(heldNode);
+            return heldNode === getNode() && heldNode === getSaved() &&
+                   getSaved().tag === 'retained';
+        })()
+    )JS");
+    Check(saved == node, "JS round-trip copied the host node");
+    interpreter.CollectGarbage();
+    CheckScript(interpreter, "heldNode === getNode() && heldNode === getSaved()");
+    Check(interpreter.GetMemoryStats().native_instances_ == 1, "shared node has multiple wrappers");
+
+    node.reset();
+    saved.reset();
+    interpreter.CollectGarbage();
+    Check(!native.expired(), "the JS reference did not keep the shared native node alive");
+    CheckScript(interpreter, "getNode() === null && getSaved() === null && heldNode.get() === 40");
+    CheckScript(interpreter, "saveNode(heldNode); heldNode === getSaved()");
+    interpreter.Run("heldNode = null;");
+    interpreter.CollectGarbage();
+    Check(
+        interpreter.GetMemoryStats().native_instances_ == 0,
+        "host ownership retained the JS wrapper");
+    Check(
+        saved && saved->Get() == 40, "the host lost its shared node when V8 collected the wrapper");
+    saved.reset();
+    Check(native.expired(), "native node leaked after both sides released it");
+
+    /** @brief Another node loses both references before the next V8 GC. */
+    node   = std::make_shared<Counter>(20);
+    native = node;
+    interpreter.Run("getNode();");
+    node.reset();
+    interpreter.CollectGarbage();
+    Check(
+        native.expired() && interpreter.GetMemoryStats().native_instances_ == 0,
+        "unreachable JS wrapper retained a native node after GC");
+}
+
+/**
+ * @brief Release temporary native instances inside a single long-running script.
+ */
+void CheckTemporaryInstances() {
+    Interpreter interpreter;
+    interpreter.BindClass<Counter>(
+        "Counter",
+        {
+            {"get", &Counter::Get}
+    });
+    interpreter.Bind("makeCounter", [] { return std::make_shared<Counter>(); })
+        .Bind("collect", [&] { interpreter.CollectGarbage(); })
+        .Bind("liveCounters", &Counter::GetLive);
+
+    CheckScript(interpreter, R"JS(
+        (() => {
+            const retained = makeCounter();
+            for (let batch = 0; batch < 5; ++batch) {
+                for (let i = 0; i < 20000; ++i) {
+                    if (i % 2 === 0) void makeCounter();
+                    else void new Counter();
+                }
+                collect();
+                // Creating another wrapper gives native releases a safe point after GC.
+                void new Counter();
+                if (liveCounters() !== 2) return false;
+            }
+            return retained.get() === 0;
+        })()
+    )JS");
+    interpreter.CollectGarbage();
+    Check(
+        Counter::GetLive() == 0 && interpreter.GetMemoryStats().native_instances_ == 0,
+        "temporary native instances or wrappers survived GC");
+}
+
+/**
+ * @brief Release live wrappers and callback captures on repeated isolate shutdown.
+ */
+void CheckNativeTeardown() {
+    for (int iteration = 0; iteration < 12; ++iteration) {
+        /** @brief Track the ownership held by each side when the isolate shuts down. */
+        std::optional<Object>    retained;
+        std::shared_ptr<Counter> extracted;
+        std::weak_ptr<Counter>   wrapped;
+        std::weak_ptr<int>       captured;
+        {
+            Interpreter interpreter;
+            auto        callbackState = std::make_shared<int>(iteration);
+            captured                  = callbackState;
+            interpreter.BindClass<Counter>("Counter");
+            interpreter
+                .Bind(
+                    "make",
+                    [&] {
+                        auto node = std::make_shared<Counter>();
+                        wrapped   = node;
+                        return node;
+                    })
+                .Bind("index", [callbackState] { return *callbackState; });
+            retained  = interpreter.Call<Object>("make");
+            extracted = interpreter.Evaluate<std::shared_ptr<Counter>>("new Counter()");
+            Check(
+                !wrapped.expired() && Counter::GetLive() == 2, "teardown test missed a live node");
+        }
+        Check(
+            wrapped.expired() && captured.expired() && Counter::GetLive() == 1 && extracted &&
+                extracted->Get() == 0,
+            "isolate shutdown retained a wrapper, a capture or an unowned native instance");
+        retained.reset();
+        extracted.reset();
+        Check(Counter::GetLive() == 0, "native instance survived after its last owner reset");
+    }
+}
+
+/**
+ * @brief Exercise opt-in borrowing, expiration and promotion to shared ownership.
+ */
+void CheckBorrowedInstances() {
+    std::optional<Counter>   storage;
+    auto                     node = std::make_shared<Counter>(40);
+    std::shared_ptr<Counter> saved;
+    Interpreter              interpreter;
+    interpreter
+        .BindClass<Counter, int>(
+            "Node",
+            {
+                {"get", &Counter::Get}
+    })
+        .BindClass<Counter, int>("OtherNode", {{"get", &Counter::Get}})
+        .Bind("getNode", [&] { return std::weak_ptr<Counter>(node); })
+        .Bind("shareNode", [&] { return node; })
+        .Bind("saveNode", [&](std::shared_ptr<Counter> value) { saved = std::move(value); })
+        .Bind("getSaved", [&] { return std::weak_ptr<Counter>(saved); });
+
+    CheckScript(interpreter, R"JS(
+        (() => {
+            globalThis.heldNode = getNode();
+            heldNode.tag = 'retained';
+            saveNode(heldNode);
+            return heldNode instanceof Node && heldNode === getNode() &&
+                   heldNode === getSaved() && getSaved().tag === 'retained';
+        })()
+    )JS");
+    Check(saved == node, "JS to C++ conversion did not return the original native node");
+    interpreter.CollectGarbage();
+    CheckScript(interpreter, "heldNode === getNode() && heldNode.get() === 40");
+
+    /**
+     * @brief Drop the JS reference while the native host deliberately keeps its node alive.
+     */
+    interpreter.Run("heldNode = null;");
+    interpreter.CollectGarbage();
+    Check(
+        interpreter.GetMemoryStats().native_instances_ == 0,
+        "the native owner kept an unreachable JS wrapper alive");
+    CheckScript(
+        interpreter,
+        "globalThis.heldNode = getNode(); heldNode.get() === 40 && heldNode.tag === undefined");
+
+    const std::weak_ptr<Counter> native = node;
+    node.reset();
+    saved.reset();
+    Check(native.expired(), "a borrowed JS wrapper retained ownership of a host node");
+    CheckScript(interpreter, R"JS(
+        (() => {
+            if (getNode() !== null || getSaved() !== null) return false;
+            for (const operation of [() => heldNode.get(), () => saveNode(heldNode)]) {
+                try { operation(); } catch (e) {
+                    if (!e.message.includes('expired')) return false;
+                    continue;
+                }
+                return false;
+            }
+            return true;
+        })()
+    )JS");
+    interpreter.Run("heldNode = null;");
+    interpreter.CollectGarbage();
+    Check(interpreter.GetMemoryStats().native_instances_ == 0, "the expired wrapper survived GC");
+
+    CheckScript(interpreter, R"JS(
+        (() => {
+            const alias = new OtherNode(9);
+            saveNode(alias);
+            if (alias !== getSaved() || alias.get() !== 9) return false;
+            saveNode(null);
+            for (const fake of [Object.create(Node.prototype), Reflect.construct(Object, [], Node)]) {
+                try { saveNode(fake); } catch (e) { continue; }
+                return false;
+            }
+            return true;
+        })()
+    )JS");
+    interpreter.CollectGarbage();
+    Check(Counter::GetLive() == 0, "a JS-created or expired native instance leaked");
+
+    /**
+     * @brief Reuse native storage under a different control block while the old JS object is live.
+     */
+    const auto reuseStorage = [&] {
+        return std::shared_ptr<Counter>(
+            &storage.emplace(8), [&storage](Counter*) { storage.reset(); });
+    };
+    node = reuseStorage();
+    interpreter.Run("globalThis.oldNode = getNode();");
+    node.reset();
+    node = reuseStorage();
+    CheckScript(interpreter, "oldNode !== getNode() && getNode().get() === 8");
+    CheckScript(interpreter, R"JS(
+        (() => {
+            try { oldNode.get(); } catch (e) { return e.message.includes('expired'); }
+            return false;
+        })()
+    )JS");
+    node.reset();
+    interpreter.Run("oldNode = null;");
+    interpreter.CollectGarbage();
+    Check(
+        interpreter.GetMemoryStats().native_instances_ == 0 && Counter::GetLive() == 0,
+        "address reuse left a cached native wrapper alive");
+
+    node                                  = std::make_shared<Counter>(42);
+    const std::weak_ptr<Counter> promoted = node;
+    CheckScript(interpreter, "globalThis.heldNode = getNode(); heldNode === shareNode()");
+    node.reset();
+    interpreter.CollectGarbage();
+    CheckScript(interpreter, "heldNode.get() === 42");
+    interpreter.Run("heldNode = null;");
+    interpreter.CollectGarbage();
+    Check(
+        promoted.expired() && interpreter.GetMemoryStats().native_instances_ == 0,
+        "a promoted wrapper retained the native node after collection");
+}
+
 }  // namespace
 
 /**
@@ -833,6 +1336,7 @@ int main() {
     try {
         CheckParallelStartup();
         CheckInstanceLifetime();
+        CheckSharedContexts();
         CheckBindings();
         CheckSimpleBindings();
         CheckTypedData();
@@ -843,6 +1347,12 @@ int main() {
         CheckObjectCalls();
         CheckGarbageCollection();
         CheckReturnedInstances();
+        CheckWrappedInstances();
+        CheckDirectNativeBindings();
+        CheckSharedInstances();
+        CheckTemporaryInstances();
+        CheckNativeTeardown();
+        CheckBorrowedInstances();
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

@@ -5,6 +5,7 @@
 
 #include "apple-packet-flow.h"
 
+#include <algorithm>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -81,25 +82,56 @@ public:
     [[nodiscard]] Result<std::size_t> ReadPacket(
         std::span<std::byte> buffer,
         Common::Deadline     deadline) noexcept override {
+        PacketReadSlot slot{.buffer_ = buffer};
+        const auto     received = ReadPackets(std::span(&slot, 1), deadline);
+        if (!received) {
+            return received;
+        }
+        return slot.error_ ? Result<std::size_t>::Failure(slot.error_)
+                           : Result<std::size_t>::Success(slot.size_);
+    }
+
+    /**
+     * @brief Drain a prefix of the available Apple packet batch under one lock.
+     * @param slots Caller-owned packet destinations.
+     * @param deadline Maximum wait until the first packet becomes available.
+     * @return Number of consumed slots, or an error if no callback supplied packets.
+     */
+    [[nodiscard]] Result<std::size_t> ReadPackets(
+        std::span<PacketReadSlot> slots,
+        Common::Deadline          deadline) noexcept override {
         using PacketResult = Result<std::size_t>;
+        if (slots.empty()) {
+            return PacketResult::Success(0);
+        }
         try {
             const auto       state = read_;
             std::unique_lock lock(state->mutex_);
             bool             submitted = false;
             for (;;) {
                 if (state->next_ < state->packets_.count) {
-                    NSData* packet = state->packets_[state->next_++];
+                    const auto count = std::min(slots.size(), state->packets_.count - state->next_);
+                    @autoreleasepool {
+                        for (auto& slot : slots.first(count)) {
+                            NSData*    packet = state->packets_[state->next_++];
+                            const auto size   = packet.length;
+                            if (size > slot.buffer_.size()) {
+                                slot.size_  = 0;
+                                slot.error_ = std::make_error_code(std::errc::message_size);
+                                continue;
+                            }
+                            if (size != 0) {
+                                std::memcpy(slot.buffer_.data(), packet.bytes, size);
+                            }
+                            slot.size_ = size;
+                            slot.error_.clear();
+                        }
+                    }
                     if (state->next_ == state->packets_.count) {
                         state->packets_ = nil;
                         state->next_    = 0;
                     }
-                    if (packet.length > buffer.size()) {
-                        return PacketResult::Failure(std::make_error_code(std::errc::message_size));
-                    }
-                    if (packet.length != 0) {
-                        std::memcpy(buffer.data(), packet.bytes, packet.length);
-                    }
-                    return PacketResult::Success(packet.length);
+                    return PacketResult::Success(count);
                 }
                 if (!state->waiting_ && !submitted) {
                     // Release the mutex across the SDK call, since a callback can run immediately.

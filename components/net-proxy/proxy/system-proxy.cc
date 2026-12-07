@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <new>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -22,6 +24,11 @@ namespace {
  * @brief Allows only one live proxy owner in this process.
  */
 std::atomic_flag kProxyActive;
+
+/**
+ * @brief Maximum length of an ASCII proxy host or bypass rule.
+ */
+constexpr std::size_t kMaximumHostLength = 253;
 
 /**
  * @brief Check a printable ASCII network name character.
@@ -74,7 +81,7 @@ bool IsHost(std::string_view host) noexcept {
  */
 bool IsValid(const ProxyOptions& options) noexcept {
     // Exclude policy delimiters which could change the meaning of native proxy strings.
-    if (options.host_.empty() || options.host_.size() > 253 || options.port_ == 0 ||
+    if (options.host_.empty() || options.host_.size() > kMaximumHostLength || options.port_ == 0 ||
         options.bypass_.size() > 256) {
         return false;
     }
@@ -84,10 +91,11 @@ bool IsValid(const ProxyOptions& options) noexcept {
 
     // Each entry is one native bypass rule. The Windows delimiter is a semicolon.
     return std::ranges::all_of(options.bypass_, [](const std::string& rule) {
-        return !rule.empty() && rule.size() <= 253 && std::ranges::all_of(rule, [](char character) {
-            return IsAsciiAlphanumeric(character) ||
-                   std::string_view("-._:*<>").find(character) != std::string_view::npos;
-        });
+        return !rule.empty() && rule.size() <= kMaximumHostLength &&
+               std::ranges::all_of(rule, [](char character) {
+                   return IsAsciiAlphanumeric(character) ||
+                          std::string_view("-._:*<>").find(character) != std::string_view::npos;
+               });
     });
 }
 
@@ -99,6 +107,23 @@ bool IsValid(const ProxyOptions& options) noexcept {
  */
 bool SystemProxy::IsSupported() noexcept {
     return Detail::SupportsProxy();
+}
+
+/**
+ * @brief Apply an HTTP proxy endpoint using the common validation and restoration path.
+ * @param host Borrowed address of the proxy.
+ * @param port Proxy TCP port from 1 through 65535.
+ * @return Owned change or a validation, conflict, permission or native error.
+ * @throws std::bad_alloc If address or snapshot bookkeeping cannot be allocated.
+ */
+Result<SystemProxy> SystemProxy::Apply(std::string_view host, std::uint32_t port) {
+    // Validate before allocating address storage or narrowing the port to its native width.
+    if (host.empty() || host.size() > kMaximumHostLength || port == 0 ||
+        port > std::numeric_limits<std::uint16_t>::max()) {
+        return Result<SystemProxy>::Failure(std::make_error_code(std::errc::invalid_argument));
+    }
+    return Apply(
+        {.host_ = std::string(host), .port_ = static_cast<std::uint16_t>(port), .bypass_ = {}});
 }
 
 /**

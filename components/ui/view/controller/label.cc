@@ -112,6 +112,7 @@ void Label::SetText(std::string_view text) {
         text_ = text;
         paragraph_.reset();
         InvalidateMeasurement();
+        InvalidateAccessibilityTree();
     }
 }
 

@@ -10,6 +10,8 @@
 #include "accessibility-node.h"
 #include "text-input-state.h"
 
+#include "include/core/SkPoint.h"
+
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -58,6 +60,16 @@ public:
      * @brief Forget the last hover position while preserving an active pointer grab.
      */
     virtual void OnPointerLeave() {
+    }
+
+    /**
+     * @brief Inspect the current client layout without dispatching input.
+     * @param position Logical client point.
+     * @return Shared deepest component at the point, or empty for clients without a tree.
+     */
+    [[nodiscard]] virtual std::shared_ptr<Element> PickElement(SkPoint position) const {
+        static_cast<void>(position);
+        return {};
     }
 
     /**

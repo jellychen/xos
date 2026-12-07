@@ -187,7 +187,8 @@ public:
     /**
      * @brief Priority within the current opaque, transmissive or blended queue.
      * @details Lower values draw first. On a Group this supplies the primary sort key
-     * inherited by its descendants until another visible Group supplies its own value.
+     * inherited by its descendants until another Group on the camera's layers supplies
+     * its own value. NaN uses the default priority of zero.
      */
     float render_order_{};
 

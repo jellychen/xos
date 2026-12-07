@@ -68,6 +68,32 @@ Value Object::ReadValue(Detail::FieldSelection fields) const {
 }
 
 /**
+ * @brief Extract native ownership from this object or one of its properties.
+ * @param property Property name, or no name to read this object.
+ * @param nativeType Exact registered type expected by the caller.
+ * @return Shared native ownership, empty for a null or undefined property.
+ */
+std::shared_ptr<void> Object::ReadNative(
+    std::optional<std::string_view> property,
+    const void*                     nativeType) const {
+    return GetRuntime()->ReadNative(handle_.get(), property, nativeType);
+}
+
+/**
+ * @brief Invoke a JavaScript function or method and extract native ownership from its result.
+ * @param method Property to invoke, or no name when calling the object directly.
+ * @param arguments Prepared native arguments.
+ * @param nativeType Exact registered type expected by the caller.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> Object::InvokeNative(
+    std::optional<std::string_view>      method,
+    std::span<const Detail::NativeValue> arguments,
+    const void*                          nativeType) const {
+    return GetRuntime()->CallNative(handle_.get(), method, arguments, nativeType);
+}
+
+/**
  * @brief Serialize the retained object in its interpreter.
  * @param indentation Spaces per level, clamped to ten.
  * @return UTF-8 JSON text.

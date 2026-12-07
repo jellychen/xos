@@ -14,6 +14,7 @@
 #include "light/ambient.h"
 #include "light/directional.h"
 #include "light/hemisphere.h"
+#include "group.h"
 #include "lod-history.h"
 #include "lod.h"
 #include "mesh.h"
@@ -507,6 +508,7 @@ std::optional<Matrix> SpriteModel(
  * @param lighting Lighting inputs used for the current pass.
  * @param shadows Shadow resources or configuration for the scene.
  * @param frustum Conservative camera culling planes, when offscreen geometry can be skipped.
+ * @param groupOrder Priority inherited from the closest Group on one of the camera's layers.
  * @param coverageOnly Whether to collect drawable silhouettes independently of opacity.
  * @param reflected Whether to exclude mirror surfaces from a planar capture.
  * @param selectedLevel Whether a multi-level LOD selected this subtree's root for the camera.
@@ -522,6 +524,7 @@ void Collect(
     SceneLighting&       lighting,
     ShadowPlan*          shadows,
     const CameraFrustum* frustum,
+    float                groupOrder,
     bool                 coverageOnly,
     bool                 reflected,
     bool                 selectedLevel = false) {
@@ -532,6 +535,8 @@ void Collect(
     if (!match && node.Children().empty()) {
         return;
     }
+    const float order = std::isnan(node.render_order_) ? 0.0f : node.render_order_;
+    const auto firstDraw = draws.size();
     // Resolve the transform and opacity for children once, including non-mesh group nodes.
     const Matrix world       = parent * LocalTransform(node);
     const float  nodeOpacity = parentOpacity * node.Opacity();
@@ -575,6 +580,9 @@ void Collect(
                     draw.material_ = MeshBasicMaterial{{0, 0, 0, 1}};
                     draw.material_.opacity_ = opacity;
                     draw.material_.transparent_ = transparent;
+                    draw.material_.side_ = mesh->material_.side_;
+                    draw.material_.shadow_side_ = mesh->material_.shadow_side_;
+                    draw.material_.force_single_pass_ = mesh->material_.force_single_pass_;
                 }
             };
             if (const auto* instanced = dynamic_cast<const InstancedMesh*>(mesh)) {
@@ -600,14 +608,17 @@ void Collect(
                           !frustum->Excludes(*quad->LocalBounds(), *model))) {
                 draws.push_back({quad, std::move(material), *model, *model});
                 draws.back().object_ = sprite;
+                // Anchor shifts only change the quad's position in the camera plane.
+                draws.back().sort_depth_ = -(lighting.world_to_view_ * world[3]).z;
             }
         }
     } else if (const auto* wide = dynamic_cast<const Line2*>(&node); wide && match) {
         const auto& style = wide->material_;
         MeshMaterial material{style.color_, nullptr};
-        material.fog_     = style.fog_;
-        material.opacity_ = style.opacity_;
-        material.opacity_ = material.Opacity() * nodeOpacity;
+        material.fog_        = style.fog_;
+        material.depth_test_ = style.depth_test_;
+        material.opacity_    = style.opacity_;
+        material.opacity_    = material.Opacity() * nodeOpacity;
         // Fractional edge coverage needs the color of opaque objects behind the stroke.
         material.transparent_ = style.transparent_ || style.antialias_;
         if ((coverageOnly || material.opacity_ > 0) && style.width_ > 0 &&
@@ -643,8 +654,9 @@ void Collect(
     } else if (const auto* points = dynamic_cast<const Points*>(&node); points && match) {
         const auto& authored = points->material_;
         MeshMaterial material{authored.color_, authored.map_};
-        material.fog_ = authored.fog_;
-        material.opacity_ = authored.opacity_;
+        material.fog_         = authored.fog_;
+        material.depth_test_  = authored.depth_test_;
+        material.opacity_     = authored.opacity_;
         material.transparent_ = authored.transparent_;
         material.opacity_ = material.Opacity() * nodeOpacity;
         // A cloud is one sortable draw. Point instances preserve their input order within it.
@@ -687,6 +699,7 @@ void Collect(
                     lighting,
                     shadows,
                     frustum,
+                    groupOrder,
                     coverageOnly,
                     reflected,
                     managedVisibility);
@@ -707,6 +720,7 @@ void Collect(
                             lighting,
                             shadows,
                             frustum,
+                            groupOrder,
                             coverageOnly,
                             reflected,
                             active && managedVisibility);
@@ -715,8 +729,17 @@ void Collect(
             }
             return;
         }
+    } else if (match && dynamic_cast<const Group*>(&node)) {
+        groupOrder = order;
     } else if (match && !coverageOnly) {
         CollectLight(node, parent, world, lighting, shadows);
+    }
+    // Every placement recorded for this node shares its authored priority and ID.
+    for (auto index = firstDraw; index < draws.size(); ++index) {
+        auto& draw = draws[index];
+        draw.group_order_ = groupOrder;
+        draw.render_order_ = order;
+        draw.sort_id_ = node.Id();
     }
     // A parent's layer decides its own contribution. Its children are tested independently.
     for (const auto& child : node.Children()) {
@@ -731,9 +754,62 @@ void Collect(
             lighting,
             shadows,
             frustum,
+            groupOrder,
             coverageOnly,
             reflected);
     }
+}
+
+/**
+ * @brief Compare the authored priorities shared by the three material queues.
+ * @param left Candidate draw.
+ * @param right Candidate drawn after left when the result is true.
+ * @return True for a lower group priority, or a lower object priority within that group.
+ */
+bool LowerPriority(const Draw& left, const Draw& right) noexcept {
+    return left.group_order_ != right.group_order_ ? left.group_order_ < right.group_order_
+                                                   : left.render_order_ < right.render_order_;
+}
+
+/**
+ * @brief Order beauty draws and return the relative start of the opaque backdrop consumer.
+ * @param draws Mutable draw suffix for the current camera pass.
+ * @return Offset of the first transmissive draw, or empty when there is no backdrop consumer.
+ */
+std::optional<std::size_t> OrderDraws(std::span<Draw> draws) {
+    const auto opaque = [](const Draw& draw) {
+        return !draw.material_.Transparent() && !draw.material_.Transmissive();
+    };
+    auto glass = std::ranges::find_if_not(draws, opaque);
+    if (glass != draws.end()) {
+        // Leave the existing opaque prefix alone and move later opaque packets to its end.
+        glass = std::stable_partition(glass, draws.end(), opaque);
+    }
+    if (!std::is_sorted(draws.begin(), glass, LowerPriority)) {
+        // Equal priorities keep the scene's opaque order, including consecutive instance batches.
+        std::stable_sort(draws.begin(), glass, LowerPriority);
+    }
+    if (glass == draws.end()) {
+        return std::nullopt;
+    }
+
+    // Transmission takes precedence over blended coverage and always samples the opaque prefix.
+    const auto blended = std::stable_partition(glass, draws.end(), [](const Draw& draw) {
+        return draw.material_.Transmissive();
+    });
+    const auto farFirst = [](const Draw& left, const Draw& right) {
+        if (left.group_order_ != right.group_order_ || left.render_order_ != right.render_order_) {
+            return LowerPriority(left, right);
+        }
+        if (left.sort_depth_ != right.sort_depth_) {
+            return left.sort_depth_ > right.sort_depth_;
+        }
+        return left.sort_id_ < right.sort_id_;
+    };
+    std::stable_sort(glass, blended, farFirst);
+    std::stable_sort(blended, draws.end(), farFirst);
+    return glass != blended ? std::optional{static_cast<std::size_t>(glass - draws.begin())}
+                             : std::nullopt;
 }
 
 }  // namespace
@@ -809,6 +885,7 @@ std::optional<std::size_t> AppendSceneDraws(
         lighting,
         shadowPlan.get(),
         preserveOffscreen ? nullptr : &frustum,
+        0.0f,
         coverageOnly,
         reflected != nullptr);
     if (first == draws.size()) {
@@ -823,10 +900,23 @@ std::optional<std::size_t> AppendSceneDraws(
                                 : viewport.offset_x_ - viewport.scale_x_ * projection[2][0],
         viewport.offset_y_ - viewport.scale_y_ * projection[2][1]};
     // Update a disjoint range so oneTBB tasks can write directly into the output.
+    const auto& view = lighting.world_to_view_;
+    const glm::vec4 eyeZ{view[0][2], view[1][2], view[2][2], view[3][2]};
     const auto apply = [&](std::size_t begin, std::size_t end) {
         for (auto i = begin; i < end; ++i) {
             auto& item = draws[i];
             item.transform_ = viewProjection * item.transform_;
+            if (!coverageOnly && (item.material_.Transparent() || item.material_.Transmissive())) {
+                if (!item.material_.SpriteSettings()) {
+                    // Eye depth also works for reflected cameras with an oblique projection.
+                    const auto center = item.geometry_->SortCenter();
+                    item.sort_depth_ = -glm::dot(eyeZ, item.model_ *
+                        glm::vec4{center.x_, center.y_, center.z_, 1});
+                }
+                if (!std::isfinite(item.sort_depth_)) {
+                    item.sort_depth_ = -std::numeric_limits<float>::infinity();
+                }
+            }
             if (!item.geometry_->PointVertices().empty()) {
                 auto& style = item.points_;
                 // Native points preserve one-pixel coverage without expanding a quad. Maps
@@ -864,44 +954,9 @@ std::optional<std::size_t> AppendSceneDraws(
         shadows = std::move(shadowPlan);
     }
 
-    // Opaque and alpha-tested meshes write depth. A separate blended range can then test that
-    // depth without suppressing contributions from farther translucent surfaces.
-    const auto opaque          = [](const Draw& draw) { return !draw.material_.Transparent(); };
-    const auto transmissive    = [](const Draw& draw) { return draw.material_.Transmissive(); };
-    const bool hasTransmission = std::ranges::any_of(pass, transmissive);
-    std::optional<std::size_t> transmissionStart;
-    if (hasTransmission || !std::ranges::all_of(pass, opaque)) {
-        const auto transparent = std::stable_partition(pass.begin(), pass.end(), opaque);
-        // Clip W stores eye depth for perspective and is constant for orthographic projection.
-        // Orthographic clip Z instead increases linearly with distance. Stable ties retain tree
-        // order.
-        const glm::length_t depthLane = camera.IsOrthographic() ? 2 : 3;
-        const auto          depth     = [&](const Draw& draw) {
-            if (reflected && camera.IsOrthographic()) {
-                // Oblique depth no longer measures axial distance, which still controls blending.
-                const auto center = draw.geometry_->Topology() == PrimitiveTopology::TRIANGLES
-                    ? Vec3{} : draw.geometry_->SortCenter();
-                return -(lighting.world_to_view_ * draw.model_ *
-                         glm::vec4{center.x_, center.y_, center.z_, 1}).z;
-            }
-            if (draw.geometry_->Topology() == PrimitiveTopology::TRIANGLES) {
-                return draw.transform_[3][depthLane];
-            }
-            const auto center = draw.geometry_->SortCenter();
-            return (draw.transform_ * glm::vec4{center.x_, center.y_, center.z_, 1})[depthLane];
-        };
-        std::stable_sort(transparent, pass.end(), [&](const Draw& left, const Draw& right) {
-            const float leftDepth  = depth(left);
-            const float rightDepth = depth(right);
-            return std::isfinite(leftDepth) &&
-                   (!std::isfinite(rightDepth) || leftDepth > rightDepth);
-        });
-        if (hasTransmission) {
-            // Render the refraction source first, then depth-writing glass, then blended materials.
-            const auto glass = std::stable_partition(
-                pass.begin(), transparent, [&](const Draw& draw) { return !transmissive(draw); });
-            transmissionStart = first + static_cast<std::size_t>(glass - pass.begin());
-        }
+    auto transmissionStart = OrderDraws(pass);
+    if (transmissionStart) {
+        *transmissionStart += first;
     }
     if (shadows) {
         // Collect caster indices after sorting, so the shadow atlas refers to the same packets and

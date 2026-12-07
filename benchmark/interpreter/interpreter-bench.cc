@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -96,6 +97,16 @@ int main() {
             });
 
     /**
+     * @brief Identical native instance returned either as shared ownership or a retained wrapper.
+     */
+    const auto sharedAdder = std::make_shared<Adder>();
+    interpreter.Bind(
+        "getSharedAdder", [sharedAdder]() -> const std::shared_ptr<Adder>& { return sharedAdder; });
+    interpreter.Bind(
+        "getWrappedAdder",
+        [wrapped = interpreter.Wrap(sharedAdder)]() -> const Object& { return wrapped; });
+
+    /**
      * @brief Retained, compiled workloads keep script setup outside the measurements.
      */
     const auto scripts = interpreter.EvaluateObject(R"JS(
@@ -120,6 +131,16 @@ int main() {
                 constructedInstance() {
                     let sum = 0;
                     for (let i = 0; i < 20_000; ++i) sum += new Adder().add(i & 255, 2);
+                    return sum;
+                },
+                sharedInstance() {
+                    let sum = 0;
+                    for (let i = 0; i < 20_000; ++i) sum += getSharedAdder().add(i & 255, 2);
+                    return sum;
+                },
+                wrappedInstance() {
+                    let sum = 0;
+                    for (let i = 0; i < 20_000; ++i) sum += getWrappedAdder().add(i & 255, 2);
                     return sum;
                 },
                 addScript: (left, right) => left + right,
@@ -155,6 +176,13 @@ int main() {
     const auto constructed = scripts.GetObject("constructedInstance");
     Measure("Return native + method", 20'000, 2'586'416, [&] { return returned.Call<int>(); });
     Measure("new native + method", 20'000, 2'586'416, [&] { return constructed.Call<int>(); });
+    /**
+     * @brief Compare identity lookup and direct handle return for one shared instance.
+     */
+    const auto shared  = scripts.GetObject("sharedInstance");
+    const auto wrapped = scripts.GetObject("wrappedInstance");
+    Measure("Return shared + method", 20'000, 2'586'416, [&] { return shared.Call<int>(); });
+    Measure("Return wrapped + method", 20'000, 2'586'416, [&] { return wrapped.Call<int>(); });
     /**
      * @brief JavaScript function retained across individual C++ calls.
      */
@@ -204,4 +232,19 @@ int main() {
     Measure("Bind 1 MiB directly", kTransfers, kTransfers * bytes.size(), [&] {
         return transfer([&](Object& object) { object.Bind("payload", bytes); });
     });
+
+    /** @brief Startup cost includes the first script and disposal of each temporary interpreter. */
+    constexpr int kStarts        = 64;
+    const auto    measureStartup = [&](const char* label, auto&& create) {
+        Measure(label, kStarts, 42 * kStarts, [&] {
+            int sum = 0;
+            for (int i = 0; i < kStarts; ++i) {
+                auto instance = create();
+                sum += instance.template Evaluate<int>("40 + 2");
+            }
+            return sum;
+        });
+    };
+    measureStartup("New isolate + script", [] { return Interpreter(); });
+    measureStartup("Shared context + script", [&] { return interpreter.CreateContext(); });
 }

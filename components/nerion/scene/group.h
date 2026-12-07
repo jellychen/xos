@@ -1,6 +1,6 @@
 /**
  * @file group.h
- * @brief Transform-only node. Use it to move, rotate or hide a group of child objects together.
+ * @brief Group transform and render priority shared by child nodes.
  */
 
 #ifndef NXR_SCENE_GROUP_H
@@ -11,7 +11,7 @@
 namespace XOS::Nerion {
 
 /**
- * @brief Transform-only node. Use it to move, rotate or hide a group of child objects together.
+ * @brief Move, rotate, hide, or assign a primary render priority to a subtree.
  */
 class Group final : public Object3D {};
 

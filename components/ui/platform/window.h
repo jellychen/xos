@@ -15,6 +15,7 @@
 #include "window-frame-action.h"
 #include "window-metrics.h"
 
+#include "include/core/SkPoint.h"
 #include "include/core/SkRefCnt.h"
 
 #include <chrono>
@@ -76,6 +77,13 @@ public:
      * @param client Receiver for drawing and input, or empty to detach.
      */
     void SetClient(std::weak_ptr<WindowClient> client) noexcept;
+
+    /**
+     * @brief Pick the frontmost component in the current client layout on the UI thread.
+     * @param position Logical pixels from the top-left of this window's client area.
+     * @return Shared deepest hit, or empty if the window has no component at that point.
+     */
+    [[nodiscard]] std::shared_ptr<Element> PickElement(SkPoint position) const;
 
     /**
      * @brief Enumerate the controls exposed to the current native accessibility adapter.
@@ -399,6 +407,11 @@ protected:
     virtual void OnAccessibilityFocusChanged();
 
     /**
+     * @brief Publish a coalesced native update after the changed scene is submitted.
+     */
+    virtual void OnAccessibilityTreeChanged() noexcept;
+
+    /**
      * @brief Write validated plain text to the native clipboard.
      * @param text Borrowed UTF-16 code units.
      * @return True if the native write was accepted.
@@ -556,6 +569,11 @@ private:
     friend class Dialog;
     friend class ElementHost;
     friend class WebView;
+
+    /**
+     * @brief Queue an accessibility update for the next successfully submitted scene.
+     */
+    void MarkAccessibilityTreeChanged() noexcept;
 
     /**
      * @brief Wake the frame scheduler at the earliest requested view deadline.
@@ -724,6 +742,11 @@ private:
      * @brief True when client content or a platform paint invalidates the drawable.
      */
     bool dirty_ = true;
+
+    /**
+     * @brief Whether accessibility clients still need notification of a committed change.
+     */
+    bool accessibility_update_pending_ = false;
 
     /**
      * @brief A native client geometry change is waiting for layout and presentation.

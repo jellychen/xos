@@ -162,6 +162,19 @@ target("os")
     add_headerfiles("../../common/(types/result.h)", "../../common/(path/path.h)",
         {prefixdir = "common"})
     add_files("system-preferences.cc")
+    add_files("process-inspection.cc", "backend/port-inspection.cc")
+    if backend == "windows" or backend == "macos" then
+        add_files("backend/" .. backend .. "/process-inspection.cc",
+            "backend/" .. backend .. "/port-inspection.cc")
+        add_defines("NXR_OS_HAS_PROCESS_INVENTORY", "NXR_OS_HAS_PORT_OWNERS")
+    elseif backend == "linux" or backend == "android" or backend == "harmonyos" then
+        add_files("backend/linux/process-inspection.cc", "backend/linux/port-inspection.cc",
+            "backend/linux/socket-diagnostics.cc")
+        add_defines("NXR_OS_HAS_PROCESS_INVENTORY", "NXR_OS_HAS_PORT_OWNERS")
+    elseif backend == "bsd" or backend == "freebsd" or backend == "netbsd" then
+        add_files("backend/bsd/process-inspection.cc")
+        add_defines("NXR_OS_HAS_BSD_PROCESS_BACKEND")
+    end
     if apple then
         add_files("backend/apple/system-preferences.mm")
         add_mxflags("-fobjc-arc")
@@ -208,7 +221,7 @@ target("os")
     if backend == "windows" then
         add_defines("NXR_OS_HAS_NATIVE", "NOMINMAX")
         add_files("backend/windows/environment.cc")
-        add_syslinks("bcrypt", {public = true})
+        add_syslinks("bcrypt", "iphlpapi", "ws2_32", {public = true})
     elseif backend == "wasi" or backend == "emscripten" then
         add_defines("NXR_OS_HAS_LIBC_ENVIRONMENT", "NXR_OS_HAS_LIBC_DIRECTORY_SCAN")
         add_files("backend/detail/posix-environment.cc")
@@ -229,6 +242,9 @@ target("os")
     if backend == "linux" or backend == "bsd" or backend == "freebsd" or backend == "netbsd" or
        backend == "openbsd" or backend == "dragonfly" or backend == "aix" or backend == "solaris" then
         add_syslinks("pthread", {public = true})
+    end
+    if backend == "solaris" then
+        add_syslinks("socket", "nsl", {public = true})
     end
     if is_plat("android") then
         set_runtimes("c++_shared")

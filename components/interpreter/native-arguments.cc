@@ -68,6 +68,18 @@ std::shared_ptr<ObjectHandle> NativeArguments::ReadHandle(std::size_t index) con
 }
 
 /**
+ * @brief Read native ownership from a JS wrapper without retaining its JS handle.
+ * @param index Zero-based argument position.
+ * @param nativeType Exact registered C++ type expected by the callback.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> NativeArguments::ReadNativeObject(std::size_t index, const void* nativeType)
+    const {
+    const auto& info = *static_cast<const v8::FunctionCallbackInfo<v8::Value>*>(info_);
+    return runtime_.UnwrapNativeObject(info[static_cast<int>(index)], nativeType);
+}
+
+/**
  * @brief Copy all arguments in script order for a dynamic native callback.
  * @return Transferred values borrowed for the call.
  */

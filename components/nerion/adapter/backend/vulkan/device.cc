@@ -1116,7 +1116,9 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
                     draw->transmission_start_.has_value() || guideMode != 0,
                     draws.subspan(opaque),
                     draw->shadows_ != nullptr,
-                    target.samples_));
+                    target.samples_,
+                    0,
+                    draw->transmission_backfaces_only_));
             if (guideMode) {
                 // Only the opaque prefix records guide images; glass and alpha blending resume
                 // the normal color/depth framebuffer after the AO resolve.
@@ -1612,10 +1614,11 @@ void VulkanDevice::EncodeScene(const Frame& frame, VulkanFrameSlot& slot, bool f
                 }
                 auto sceneInputs = shadows;
                 if (draw->transmission_start_) {
-                    transition(draw->target_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                    const auto source = draw->transmission_source_.value_or(draw->target_);
+                    transition(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                     const auto& capture = *slot.transmissions_[transmissionIndex++];
                     capture.Capture(
-                        slot.commands_, slot.targets_[draw->target_]->color_.image_, draw->clip_);
+                        slot.commands_, slot.targets_[source]->color_.image_, draw->clip_);
                     transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                     if (!sceneInputs) {
                         sceneInputs = capture.Descriptor();

@@ -5,6 +5,8 @@
 
 #include "native-instance.h"
 
+#include "runtime.h"
+
 namespace XOS::Interpreter::Detail {
 
 /**
@@ -12,25 +14,39 @@ namespace XOS::Interpreter::Detail {
  * @param info Weak callback parameters for the collected instance.
  */
 void NativeInstance::ResetHandle(const v8::WeakCallbackInfo<NativeInstance>& info) {
-    /** @brief Instance whose remaining GC work may be scheduled on the V8 platform. */
+    /** @brief Record being unlinked from its V8 wrapper. */
     auto* instance = info.GetParameter();
     instance->wrapper_.Reset();
-    ++instance->runtime_->pending_weak_callbacks_;
-    info.SetSecondPassCallback(ReleaseObject);
+    --instance->runtime_->live_instances_;
+    /** @brief Queue using only native writes so no destructor runs inside V8's GC. */
+    auto& retired           = instance->runtime_->retired_instances_;
+    instance->next_retired_ = retired;
+    retired                 = instance;
+    instance->runtime_->QueueCollected();
 }
 
 /**
- * @brief Remove the record, allowing the shared native instance to be destroyed.
- * @param info Weak callback parameters for the collected instance.
+ * @brief Obtain a strong reference to the instance for a typed C++ callback.
+ * @return Native ownership while the original instance is alive.
  */
-void NativeInstance::ReleaseObject(const v8::WeakCallbackInfo<NativeInstance>& info) {
-    /** @brief Instance record kept alive by its runtime through both GC callbacks. */
-    auto* instance = info.GetParameter();
-    --instance->runtime_->pending_weak_callbacks_;
+std::shared_ptr<void> NativeInstance::LockObject() const noexcept {
+    if (const auto* owned = std::get_if<std::shared_ptr<void>>(&owner_)) {
+        return *owned;
+    }
+    return std::get<std::weak_ptr<void>>(owner_).lock();
+}
 
-    /** @brief Runtime queue that releases native objects after the GC callback has returned. */
-    auto& retired = instance->runtime_->retired_instances_;
-    retired.splice(retired.begin(), instance->runtime_->instances_, instance->entry_);
+/**
+ * @brief Disambiguate identical addresses with different native owners.
+ * @param object Instance currently being returned to JS.
+ * @return True if the wrapper and the pointer share a control block.
+ */
+bool NativeInstance::HasOwner(const std::shared_ptr<void>& object) const noexcept {
+    return std::visit(
+        [&](const auto& owner) {
+            return !owner.owner_before(object) && !object.owner_before(owner);
+        },
+        owner_);
 }
 
 }  // namespace XOS::Interpreter::Detail

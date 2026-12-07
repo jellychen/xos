@@ -5,6 +5,7 @@
 
 #include "runtime.h"
 
+#include "isolate-state.h"
 #include "native-instance.h"
 #include "object-handle.h"
 #include "value-conversion.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <limits>
 
 namespace XOS::Interpreter::Detail {
@@ -82,7 +84,7 @@ struct ContextScope {
           context_(runtime.context_.Get(runtime.isolate_)),
           context_scope_(context_),
           errors_(runtime.isolate_) {
-        ++runtime_.scope_depth_;
+        ++runtime_.isolate_state_->scope_depth_;
     }
 
     /**
@@ -90,7 +92,7 @@ struct ContextScope {
      */
     ~ContextScope() {
         runtime_.FinishJavaScript();
-        --runtime_.scope_depth_;
+        --runtime_.isolate_state_->scope_depth_;
     }
 
     /** @brief Runtime kept alive by the parent operation. */
@@ -150,6 +152,22 @@ void* ReadExternal(v8::Local<External> external) {
     } else {
         return external->Value();
     }
+}
+
+/**
+ * @brief Read an instance from an object that passed a registered V8 template check.
+ * @param receiver Object independently validated by a template or method signature.
+ * @return Native instance record, or nullptr if no native constructor attached it.
+ */
+const NativeInstance* ReadNativeInstance(v8::Local<v8::Object> receiver) {
+    if (receiver->InternalFieldCount() != 1) {
+        return nullptr;
+    }
+    const auto field = receiver->GetInternalField(0);
+    if (field.IsEmpty() || !field->IsValue() || !field.As<v8::Value>()->IsExternal()) {
+        return nullptr;
+    }
+    return static_cast<NativeInstance*>(ReadExternal(field.As<v8::External>()));
 }
 
 /**
@@ -293,9 +311,9 @@ void Runtime::ReturnValue(const CallInfo& info, NativeResult&& result) {
 }
 
 /**
- * @brief Create the isolate and the default context for this runtime.
+ * @brief Create the shareable V8 heap and its backing-store allocator.
  */
-Runtime::Runtime() {
+IsolateState::IsolateState() {
     Platform::Get();
     allocator_.reset(v8::ArrayBuffer::Allocator::NewDefaultAllocator());
 
@@ -306,19 +324,40 @@ Runtime::Runtime() {
     if (!isolate_) {
         throw std::runtime_error("could not create V8 isolate");
     }
+}
+
+/**
+ * @brief Dispose V8 when the last interpreter context releases the heap.
+ */
+IsolateState::~IsolateState() {
+    DisposeIsolate(isolate_);
+}
+
+/**
+ * @brief Create a context backed by a new isolate.
+ */
+Runtime::Runtime() : Runtime(std::make_shared<IsolateState>()) {
+}
+
+/**
+ * @brief Create a global environment and microtask queue in the supplied isolate.
+ * @param isolate Shared isolate that will back this context.
+ */
+Runtime::Runtime(std::shared_ptr<IsolateState> isolate)
+    : isolate_state_(std::move(isolate)), isolate_(isolate_state_->isolate_) {
+    /** @brief Scopes necessary while creating a context. */
+    v8::Locker         lock(isolate_);
+    v8::Isolate::Scope isolateScope(isolate_);
+    v8::HandleScope    handles(isolate_);
+
+    /** @brief Separate microtasks keep asynchronous JS local to its context. */
+    microtasks_        = v8::MicrotaskQueue::New(isolate_, v8::MicrotasksPolicy::kAuto);
+    const auto context = v8::Context::New(isolate_, nullptr, {}, {}, {}, microtasks_.get());
+    if (context.IsEmpty()) {
+        throw std::runtime_error("could not create V8 context");
+    }
 
     try {
-        /** @brief Scopes necessary while creating the first context. */
-        v8::Locker         lock(isolate_);
-        v8::Isolate::Scope isolateScope(isolate_);
-        v8::HandleScope    handles(isolate_);
-
-        /** @brief Initial context retained for the lifetime of the interpreter. */
-        const auto context = v8::Context::New(isolate_);
-        if (context.IsEmpty()) {
-            throw std::runtime_error("could not create V8 context");
-        }
-
         /**
          * @brief Capture the assignment intrinsic before a script can replace it.
          */
@@ -336,20 +375,31 @@ Runtime::Runtime() {
         reflect_set_.Reset(isolate_, set.As<v8::Function>());
         context_.Reset(isolate_, context);
     } catch (...) {
-        DisposeIsolate(isolate_);
+        context->DetachGlobal();
         throw;
     }
 }
 
 /**
- * @brief Reset persistent handles before disposing V8 and releasing C++ callback data.
+ * @brief Create a sibling context with independent global state.
+ * @return Runtime that retains the shared heap independently of this context.
+ */
+std::shared_ptr<Runtime> Runtime::CreateContext() const {
+    return std::make_shared<Runtime>(isolate_state_);
+}
+
+/**
+ * @brief Detach this context and clear its handles before releasing any native state.
  */
 Runtime::~Runtime() {
     {
         /** @brief Isolate access while the runtime resets its persistent handles. */
-        v8::Locker lock(isolate_);
-        for (auto& instance : instances_) {
-            instance.wrapper_.Reset();
+        v8::Locker         lock(isolate_);
+        v8::Isolate::Scope isolateScope(isolate_);
+        v8::HandleScope    handles(isolate_);
+        UnqueueCollected();
+        for (auto& entry : instances_) {
+            entry.second.wrapper_.Reset();
         }
         for (auto* handle : handles_) {
             handle->object_.Reset();
@@ -359,10 +409,10 @@ Runtime::~Runtime() {
         }
         registered_classes_.clear();
         reflect_set_.Reset();
+        context_.Get(isolate_)->DetachGlobal();
         context_.Reset();
+        microtasks_.reset();
     }
-    DisposeIsolate(isolate_);
-    DrainCollected();
 }
 
 /**
@@ -399,7 +449,7 @@ MemoryStats Runtime::GetMemoryStats() const {
         .native_contexts_            = statistics.number_of_native_contexts(),
         .detached_contexts_          = statistics.number_of_detached_contexts(),
         .retained_object_handles_    = handles_.size(),
-        .native_instances_           = instances_.size(),
+        .native_instances_           = live_instances_,
     };
 }
 
@@ -408,7 +458,7 @@ MemoryStats Runtime::GetMemoryStats() const {
  */
 void Runtime::DispatchDebugger() {
     // Inspector commands can call back into the runtime. The outer scope owns dispatch.
-    if (inspector_ && scope_depth_ == 1) {
+    if (inspector_ && isolate_state_->scope_depth_ == 1) {
         dispatch_inspector_(*inspector_);
     }
 }
@@ -454,6 +504,28 @@ Object Runtime::EvaluateObject(std::string_view script, std::string_view sourceN
         DispatchDebugger();
         auto object = RetainObject(RunScript(isolate_, scope.context_, script, sourceName));
         return object;
+    } catch (const std::exception& error) {
+        throw std::runtime_error(DescribeError(scope, isolate_, sourceName, error.what()));
+    }
+}
+
+/**
+ * @brief Execute and unwrap the completion value inside the same context scope.
+ * @param script Borrowed JavaScript source.
+ * @param sourceName Borrowed source name used in reports.
+ * @param nativeType Exact registered native type expected by the caller.
+ * @return Shared native ownership, empty for a nullish completion value.
+ */
+std::shared_ptr<void> Runtime::EvaluateNative(
+    std::string_view script,
+    std::string_view sourceName,
+    const void*      nativeType) {
+    /** @brief Entered isolate and context for script execution and native type validation. */
+    ContextScope scope(*this);
+    try {
+        DispatchDebugger();
+        return UnwrapNativeObject(
+            RunScript(isolate_, scope.context_, script, sourceName), nativeType);
     } catch (const std::exception& error) {
         throw std::runtime_error(DescribeError(scope, isolate_, sourceName, error.what()));
     }
@@ -552,38 +624,119 @@ Value Runtime::ReadProperty(
 }
 
 /**
+ * @brief Extract the original native instance without creating a persistent JS handle.
+ * @param target Retained object, or null for globalThis.
+ * @param property Property name, or no name to read the object itself.
+ * @param nativeType Exact registered native type expected by the caller.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> Runtime::ReadNative(
+    const ObjectHandle*             target,
+    std::optional<std::string_view> property,
+    const void*                     nativeType) {
+    /** @brief Context preserving errors from property getters and native type validation. */
+    ContextScope scope(*this);
+    try {
+        const auto                 receiver = ResolveTarget(scope.context_, target);
+        const v8::Local<v8::Value> value =
+            property ? RequireLocal(receiver->Get(scope.context_, MakeString(isolate_, *property)))
+                     : v8::Local<v8::Value>(receiver);
+        return UnwrapNativeObject(value, nativeType);
+    } catch (const std::exception& error) {
+        throw std::runtime_error(
+            DescribeError(scope, isolate_, property.value_or("<object>"), error.what()));
+    }
+}
+
+/**
  * @brief Release native resources that V8 has finished collecting.
  */
 void Runtime::DrainCollected() {
-    if (retired_callbacks_.empty() && retired_instances_.empty()) {
+    if (retired_callbacks_.empty() && !retired_instances_) {
         return;
     }
 
     /** @brief Detach pending releases first so destructors can safely reenter the runtime. */
     CallbackList retired;
     retired.splice(retired.end(), retired_callbacks_);
-    std::list<NativeInstance> instances;
-    instances.splice(instances.end(), retired_instances_);
+    DrainCollectedInstances();
 }
 
 /**
- * @brief Service second-pass callbacks scheduled on V8's foreground queue.
+ * @brief Release native instances outside V8 GC without waiting for the script to finish.
+ */
+void Runtime::DrainCollectedInstances() {
+    /** @brief Detach records before running any destructor that can reenter the runtime. */
+    auto* instance = std::exchange(retired_instances_, nullptr);
+    while (instance) {
+        const auto [first, last] = instances_.equal_range(instance->address_);
+        const auto entry         = std::find_if(first, last, [instance](const auto& candidate) {
+            return std::addressof(candidate.second) == instance;
+        });
+        assert(entry != last);
+        instance = instance->next_retired_;
+        // Extract before destroying native state because a user destructor can reenter V8.
+        auto released = instances_.extract(entry);
+    }
+}
+
+/**
+ * @brief Drain resources retired by any context when the outermost call completes.
  */
 void Runtime::FinishJavaScript() {
-    if (scope_depth_ != 1) {
+    if (isolate_state_->scope_depth_ == 1 && isolate_state_->pending_releases_) {
+        DrainIsolateCollected();
+    }
+}
+
+/**
+ * @brief Register this context once in the isolate's pending release list.
+ */
+void Runtime::QueueCollected() noexcept {
+    if (collected_link_) {
         return;
     }
-    if (pending_weak_callbacks_ != 0) {
-        /** @brief Isolates errors produced by unrelated foreground tasks from the caller's result.
-         */
-        v8::TryCatch taskErrors(isolate_);
+    collected_link_ = &isolate_state_->pending_releases_;
+    next_collected_ = *collected_link_;
+    if (next_collected_) {
+        next_collected_->collected_link_ = &next_collected_;
+    }
+    *collected_link_ = this;
+}
 
-        // V8 can post the second weak callback pass as a foreground task after an ordinary GC.
-        while (pending_weak_callbacks_ != 0 &&
-               v8::platform::PumpMessageLoop(Platform::Get(), isolate_)) {
+/**
+ * @brief Remove this context before processing or destroying its pending releases.
+ */
+void Runtime::UnqueueCollected() noexcept {
+    if (!collected_link_) {
+        return;
+    }
+    *collected_link_ = next_collected_;
+    if (next_collected_) {
+        next_collected_->collected_link_ = collected_link_;
+    }
+    collected_link_ = nullptr;
+    next_collected_ = nullptr;
+}
+
+/**
+ * @brief Drain retired resources across contexts without walking live contexts on hot paths.
+ */
+void Runtime::DrainIsolateCollected() {
+    /** @brief Shared queue remains valid when a native destructor closes a sibling context. */
+    auto& state = *isolate_state_;
+    if (state.draining_) {
+        return;
+    }
+    state.draining_ = true;
+    while (auto* pending = state.pending_releases_) {
+        const auto owner = pending->weak_from_this().lock();
+        pending->UnqueueCollected();
+        if (owner) {
+            owner->DrainCollected();
         }
     }
-    DrainCollected();
+    state.draining_ = false;
 }
 
 /**
@@ -599,8 +752,10 @@ v8::Local<v8::Value> Runtime::OpenValue(v8::Local<v8::Context> context, const Na
     if (const auto* bytes = std::get_if<std::span<const std::byte>>(&value)) {
         return MakeArrayBuffer(isolate_, *bytes);
     }
-
-    return OpenObject(std::get<std::shared_ptr<ObjectHandle>>(value));
+    if (const auto* object = std::get_if<std::shared_ptr<ObjectHandle>>(&value)) {
+        return OpenObject(*object);
+    }
+    return WrapNativeObject(context, std::get<NativeObject>(value));
 }
 
 /**
@@ -609,7 +764,8 @@ v8::Local<v8::Value> Runtime::OpenValue(v8::Local<v8::Context> context, const Na
  * @return Original object in the current isolate.
  */
 v8::Local<v8::Object> Runtime::OpenObject(const std::shared_ptr<ObjectHandle>& object) {
-    if (!object || object->LockRuntime().get() != this) {
+    // The supplied shared handle stays alive while the isolate's handle registry is inspected.
+    if (!handles_.contains(object.get())) {
         throw std::invalid_argument("JavaScript object belongs to another or expired interpreter");
     }
     return object->object_.Get(isolate_);
@@ -809,6 +965,31 @@ Object Runtime::CallObject(
 }
 
 /**
+ * @brief Invoke a JavaScript function and return a shared C++ instance from its result.
+ * @param target Function or method receiver, or null for a named global call.
+ * @param method Property to invoke, or no name for a direct call.
+ * @param arguments Borrowed native arguments.
+ * @param nativeType Exact registered native type expected by the caller.
+ * @return Shared native ownership, empty for null or undefined.
+ */
+std::shared_ptr<void> Runtime::CallNative(
+    const ObjectHandle*             target,
+    std::optional<std::string_view> method,
+    std::span<const NativeValue>    arguments,
+    const void*                     nativeType) {
+    /** @brief Context that keeps the JS return value alive until native extraction completes. */
+    ContextScope scope(*this);
+    try {
+        DispatchDebugger();
+        return UnwrapNativeObject(
+            InvokeJavaScript(scope.context_, target, method, arguments), nativeType);
+    } catch (const std::exception& error) {
+        throw std::runtime_error(
+            DescribeError(scope, isolate_, method.value_or("<call>"), error.what()));
+    }
+}
+
+/**
  * @brief Assign a property and report rejection and JavaScript exceptions to the caller.
  * @param name Property name.
  * @param value Native data or an object from this interpreter.
@@ -899,29 +1080,18 @@ Runtime::Callback::Callback(CallbackFunction&& function) : function_(std::move(f
 }
 
 /**
- * @brief Clear the persistent handle before V8 leaves its first weak callback pass.
+ * @brief Clear the handle and queue the callback without running any captured destructors.
  * @param info Collected function's callback record.
  */
 void Runtime::Callback::ResetHandle(const v8::WeakCallbackInfo<Callback>& info) {
     /** @brief Callback being cleared before the deferred release may run. */
     auto* callback = info.GetParameter();
     callback->wrapper_.Reset();
-    ++callback->owner_->pending_weak_callbacks_;
-    info.SetSecondPassCallback(ReleaseFunction);
-}
-
-/**
- * @brief Unlink a collected function before destructing the host's captured state.
- * @param info Collected function's callback record.
- */
-void Runtime::Callback::ReleaseFunction(const v8::WeakCallbackInfo<Callback>& info) {
-    /** @brief Published callback that V8 can no longer invoke. */
-    auto* callback = info.GetParameter();
-    --callback->owner_->pending_weak_callbacks_;
-
-    /** @brief Entries ready to be released after V8 returns from garbage collection. */
-    auto& retired = callback->owner_->retired_callbacks_;
-    retired.splice(retired.end(), callback->owner_->callbacks_, callback->entry_);
+    // A staged callback stays rooted by local handles until it is published.
+    auto& runtime = *callback->owner_;
+    runtime.retired_callbacks_.splice(
+        runtime.retired_callbacks_.end(), runtime.callbacks_, callback->entry_);
+    runtime.QueueCollected();
 }
 
 /**
@@ -985,6 +1155,22 @@ Object Runtime::CreateObject(std::span<const Binding> fields) {
     auto         object = RetainObject(BuildObject(scope.context_, fields, pending, v8::None));
     callbacks_.splice(callbacks_.end(), pending);
     return object;
+}
+
+/**
+ * @brief Retain one wrapper so subsequent uses can keep the object's JavaScript identity.
+ * @param object Native instance and its class identity.
+ * @return Persistent handle to the new wrapper.
+ */
+Object Runtime::RetainNativeObject(NativeObject&& object) {
+    if (!object.object_) {
+        throw std::invalid_argument("cannot wrap an empty C++ instance");
+    }
+    /**
+     * @brief Enter this interpreter before creating the wrapper and persistent handle.
+     */
+    ContextScope scope(*this);
+    return RetainObject(WrapNativeObject(scope.context_, std::move(object)));
 }
 
 /**
@@ -1095,10 +1281,15 @@ void Runtime::PublishClass(
         if (!info.IsConstructCall()) {
             throw std::invalid_argument("native class constructor requires new");
         }
+        auto object = WithArguments(info, constructor);
+        if (!object.fresh_) {
+            if (auto existing = FindNativeWrapper(object); !existing.IsEmpty()) {
+                info.GetReturnValue().Set(existing);
+                return;
+            }
+        }
         AttachInstance(
-            info.This(),
-            WithArguments(info, constructor),
-            ReadExternal(info.Data().As<v8::External>()));
+            info.This(), std::move(object), ReadExternal(info.Data().As<v8::External>()));
     }));
 
     /** @brief Constructor template with one internal field for the instance pointer. */
@@ -1113,29 +1304,31 @@ void Runtime::PublishClass(
     const auto signature = v8::Signature::New(isolate_, type);
     for (const auto& method : methods) {
         pending.push_back(
-            std::make_unique<Callback>([this, classId, invoke = method.invoke_](
-                                           const CallInfo& info) {
-                /** @brief Receiver and internal field populated only by the native constructor. */
-                const auto receiver = info.This();
-                if (receiver->InternalFieldCount() != 1) {
-                    throw std::invalid_argument("invalid receiver for native method");
-                }
-                const auto field = receiver->GetInternalField(0);
-                if (field.IsEmpty() || !field->IsValue() ||
-                    !field.template As<v8::Value>()->IsExternal()) {
-                    throw std::invalid_argument("invalid receiver for native method");
-                }
+            std::make_unique<Callback>(
+                [this, classId, invoke = method.invoke_](const CallInfo& info) {
+                    /** @brief Native instance record kept alive by the active receiver. */
+                    const auto* instance = ReadNativeInstance(info.This());
+                    if (!instance || instance->class_id_ != classId) {
+                        throw std::invalid_argument("invalid receiver for native method");
+                    }
 
-                /** @brief Native instance kept alive by the active JavaScript receiver. */
-                const auto* instance =
-                    static_cast<NativeInstance*>(ReadExternal(field.template As<v8::External>()));
-                if (instance->class_id_ != classId) {
-                    throw std::invalid_argument("invalid receiver for native method");
-                }
-                ReturnValue(info, WithArguments(info, [&](const NativeArguments& arguments) {
-                                return invoke(instance->object_.get(), arguments);
-                            }));
-            }));
+                    /**
+                     * @brief Owned wrappers already keep the native object alive. Borrowed wrappers
+                     * pin it only for the duration of this call.
+                     */
+                    std::shared_ptr<void> pinned;
+                    const auto* owned = std::get_if<std::shared_ptr<void>>(&instance->owner_);
+                    if (!owned) {
+                        pinned = instance->LockObject();
+                        if (!pinned) {
+                            throw std::runtime_error("native C++ object has expired");
+                        }
+                        owned = &pinned;
+                    }
+                    ReturnValue(info, WithArguments(info, [&](const NativeArguments& arguments) {
+                                    return invoke(owned->get(), arguments);
+                                }));
+                }));
 
         /** @brief Non-constructible prototype method tied to this class. */
         const auto function = v8::FunctionTemplate::New(
@@ -1152,12 +1345,18 @@ void Runtime::PublishClass(
      */
     const auto function          = RequireLocal(type->GetFunction(scope.context_));
     const auto [entry, inserted] = registered_classes_.try_emplace(nativeType);
-    if (inserted) {
-        entry->second.class_id_ = classId;
-        entry->second.instance_.Reset(isolate_, instance);
-    }
     try {
-        DefineBinding(scope.context_, scope.context_->Global(), key, function);
+        if (inserted) {
+            entry->second.class_id_ = classId;
+            entry->second.instance_.Reset(isolate_, instance);
+        }
+        entry->second.templates_.emplace_back(isolate_, type);
+        try {
+            DefineBinding(scope.context_, scope.context_->Global(), key, function);
+        } catch (...) {
+            entry->second.templates_.pop_back();
+            throw;
+        }
     } catch (...) {
         if (inserted) {
             registered_classes_.erase(entry);
@@ -1169,15 +1368,20 @@ void Runtime::PublishClass(
 
 /**
  * @brief Attach the returned C++ instance directly to a receiver of its registered type.
+ * @tparam Native NativeObject reference type, which determines whether ownership can move.
  * @param context Entered V8 context.
- * @param result Native instance ownership to move into its weakly tracked wrapper.
- * @return New JavaScript wrapper, or null if the native pointer was empty.
+ * @param result Native instance borrowed or moved when attaching a wrapper.
+ * @return Existing or newly created JavaScript wrapper, or null for an empty pointer.
  */
-v8::Local<v8::Value> Runtime::WrapNativeObject(
-    v8::Local<v8::Context> context,
-    NativeObject&&         result) {
+template <class Native>
+v8::Local<v8::Value> Runtime::WrapNativeObject(v8::Local<v8::Context> context, Native&& result) {
     if (!result.object_) {
         return v8::Null(isolate_);
+    }
+    if (!result.fresh_) {
+        if (auto existing = FindNativeWrapper(result); !existing.IsEmpty()) {
+            return existing;
+        }
     }
 
     /**
@@ -1186,12 +1390,67 @@ v8::Local<v8::Value> Runtime::WrapNativeObject(
     const auto entry = registered_classes_.find(result.type_);
     if (entry == registered_classes_.end()) {
         throw std::invalid_argument(
-            "returned C++ class is not registered in this interpreter; bind it with BindClass or "
+            "C++ class is not registered in this interpreter; bind it with BindClass or "
             "ExposeClass");
     }
     const auto wrapper = RequireLocal(entry->second.instance_.Get(isolate_)->NewInstance(context));
-    AttachInstance(wrapper, std::move(result.object_), entry->second.class_id_);
+    if constexpr (std::is_lvalue_reference_v<Native>) {
+        AttachInstance(wrapper, NativeObject(result), entry->second.class_id_);
+    } else {
+        AttachInstance(wrapper, std::move(result), entry->second.class_id_);
+    }
     return wrapper;
+}
+
+/**
+ * @brief Reuse a weakly tracked wrapper for the same native instance while it is live.
+ * @param object Incoming instance, whose ownership can be shared with a borrowed wrapper.
+ * @return Existing JS object, or an empty handle.
+ */
+v8::Local<v8::Object> Runtime::FindNativeWrapper(const NativeObject& object) {
+    const auto [first, last] = instances_.equal_range(object.object_.get());
+    for (auto entry = first; entry != last; ++entry) {
+        auto& instance = entry->second;
+        if (instance.native_type_ == object.type_ && !instance.wrapper_.IsEmpty() &&
+            instance.HasOwner(object.object_)) {
+            // Honor incoming shared ownership without changing the JS object's identity.
+            if (!object.borrowed_ && std::holds_alternative<std::weak_ptr<void>>(instance.owner_)) {
+                instance.owner_ = object.object_;
+            }
+            return instance.wrapper_.Get(isolate_);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Get native ownership from a genuine wrapper of the declared type.
+ * @param value JavaScript argument to unwrap.
+ * @param nativeType Expected C++ type identity.
+ * @return Shared pointer to the native object, empty for null or undefined.
+ */
+std::shared_ptr<void> Runtime::UnwrapNativeObject(
+    v8::Local<v8::Value> value,
+    const void*          nativeType) {
+    if (value->IsNullOrUndefined()) {
+        return {};
+    }
+    const auto entry = registered_classes_.find(nativeType);
+    if (!value->IsObject() || entry == registered_classes_.end() ||
+        !std::ranges::any_of(entry->second.templates_, [&](const auto& type) {
+            return type.Get(isolate_)->HasInstance(value);
+        })) {
+        throw std::invalid_argument("JavaScript object does not wrap the expected C++ class");
+    }
+    const auto* instance = ReadNativeInstance(value.As<v8::Object>());
+    if (!instance || instance->native_type_ != nativeType) {
+        throw std::invalid_argument("JavaScript object does not wrap the expected C++ class");
+    }
+    auto object = instance->LockObject();
+    if (!object) {
+        throw std::runtime_error("native C++ object has expired");
+    }
+    return object;
 }
 
 /**
@@ -1235,32 +1494,40 @@ void Runtime::Dispatch(const CallInfo& info) {
 /**
  * @brief Store a native receiver and watch its wrapper for collection.
  * @param receiver Newly created JavaScript wrapper.
- * @param object Instance returned by the native constructor.
+ * @param object Native type and ownership for this wrapper.
  * @param classId Stable identity of the registered constructor.
  */
 void Runtime::AttachInstance(
-    v8::Local<v8::Object>   receiver,
-    std::shared_ptr<void>&& object,
-    const void*             classId) {
-    if (!object) {
+    v8::Local<v8::Object> receiver,
+    NativeObject&&        object,
+    const void*           classId) {
+    if (!object.object_) {
         throw std::runtime_error("native class factory did not return an object");
     }
 
-    /** @brief Instance storage and stable address used by the JavaScript wrapper. */
-    const auto entry = instances_.emplace(
-        instances_.end(),
-        this,
-        classId,
-        std::move(object),
-        v8::Global<v8::Object>{},
-        std::list<NativeInstance>::iterator{});
-    entry->entry_ = entry;
-    auto* address = std::addressof(*entry);
+    /**
+     * @brief Native address and record kept stable until the deferred GC release pass.
+     */
+    const auto address = object.object_.get();
+    auto       entry   = instances_.emplace(
+        address, NativeInstance{this, classId, object.type_, address, {}, {}, nullptr});
+    auto& instance = entry->second;
+    if (object.borrowed_) {
+        instance.owner_ = std::weak_ptr<void>(object.object_);
+    } else {
+        instance.owner_ = std::move(object.object_);
+    }
 
-    receiver->SetInternalField(0, MakeExternal(isolate_, address));
-    address->wrapper_.Reset(isolate_, receiver);
-    address->wrapper_.SetWeak(
-        address, NativeInstance::ResetHandle, v8::WeakCallbackType::kParameter);
+    receiver->SetInternalField(0, MakeExternal(isolate_, std::addressof(instance)));
+    instance.wrapper_.Reset(isolate_, receiver);
+    instance.wrapper_.SetWeak(
+        std::addressof(instance), NativeInstance::ResetHandle, v8::WeakCallbackType::kParameter);
+    ++live_instances_;
+
+    // Release earlier wrappers here so a long allocation loop cannot retain a whole script's worth.
+    if (isolate_state_->pending_releases_) {
+        DrainIsolateCollected();
+    }
 }
 
 }  // namespace XOS::Interpreter::Detail

@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -27,14 +28,15 @@ int main(int argc, char** argv) {
 
     try {
         /** @brief Test modes use ephemeral ports and a short debugger timeout. */
-        const std::string_view mode = argc > 1 ? argv[1] : "";
-        const bool             test = mode.starts_with("--");
-        const bool             runImmediately =
-            mode == "--unattached" || mode == "--idle" || mode == "--restart";
+        const std::string_view mode         = argc > 1 ? argv[1] : "";
+        const bool             test         = mode.starts_with("--");
+        const bool             pollWhenIdle = mode == "--idle" || mode == "--shared-context";
+        const bool runImmediately = mode == "--unattached" || pollWhenIdle || mode == "--restart";
 
         /** @brief Idle completion flag outlives its bound native callback. */
-        bool        idleDone = false;
-        Interpreter interpreter;
+        bool idleDone    = false;
+        auto root        = mode == "--shared-context" ? std::make_unique<Interpreter>() : nullptr;
+        auto interpreter = root ? root->CreateContext() : Interpreter();
         interpreter.Bind("START", 40)
             .Bind(
                 "settings",
@@ -52,7 +54,26 @@ int main(int argc, char** argv) {
             .break_on_start_timeout_ =
                 mode == "--wait-timeout" ? 600ms : (runImmediately ? 0s : (test ? 3s : 180s)),
             .pause_timeout_ = mode == "--timeout" ? 600ms : (test ? 15s : 120s)};
-        std::optional<Server> debugger(std::in_place, interpreter, options);
+        std::optional<Server> debugger(std::in_place, root ? *root : interpreter, options);
+        if (root) {
+            root->Bind("rootOnly", 42);
+            bool rejected = false;
+            try {
+                Server duplicate(interpreter, options);
+            } catch (const std::runtime_error& error) {
+                rejected = std::string_view(error.what()).find("already attached") !=
+                           std::string_view::npos;
+            }
+            if (!rejected) {
+                throw std::runtime_error("a second debugger attached to the same isolate");
+            }
+            debugger.reset();
+            debugger.emplace(interpreter, options);
+            if (root->Evaluate<int>("rootOnly") != 42) {
+                throw std::runtime_error("debugger handoff changed the sibling context");
+            }
+            root.reset();
+        }
         if (mode == "--restart") {
             /** @brief Port reused after the first debugger is destroyed. */
             const auto port = debugger->GetPort();
@@ -66,7 +87,7 @@ int main(int argc, char** argv) {
         std::printf("WS %s\n", debugger->GetWebSocketUrl().c_str());
         std::fflush(stdout);
 
-        if (mode == "--idle") {
+        if (pollWhenIdle) {
             interpreter.Bind("finishIdle", [&] { idleDone = true; });
 
             /** @brief Fails the fixture if the host's idle loop did not receive a debugger command.

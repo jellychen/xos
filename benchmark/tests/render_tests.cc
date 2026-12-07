@@ -7370,6 +7370,673 @@ void TestLineShadow(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Verify explicit priorities, bounds sorting, stable ties and mixed transmission.
+ * @param renderer Native renderer used for camera and material assertions.
+ * @return Six matched WebGLRenderer scenes packed into one image.
+ */
+XOS::Nerion::Image TestRenderOrder(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kCell{64, 48};
+    constexpr PixelSize kSheet{3 * kCell.width_, 2 * kCell.height_};
+    constexpr Color kRed{1, 0, 0, 1};
+    constexpr Color kGreen{0, 1, 0, 1};
+    constexpr Color kBlue{0, 0, 1, 1};
+    const auto panel = Geometry::Plane(1.7f, 1.17f);
+    const auto surface = [&](Color color, float z, float order, float opacity = 0.5f) {
+        auto node = std::make_shared<Mesh>(panel, MeshBasicMaterial{color, {}, opacity});
+        node->position_.Set(0.1f, 0, z);
+        node->render_order_ = order;
+        return node;
+    };
+    OrthographicCamera camera{-1.6f, 1.6f, 1.2f, -1.2f, 0.5f, 12};
+    camera.position_.Set(0, 0, 5);
+    camera.LookAt(0, 0, 0);
+    renderer.SetTransparentBackground(false);
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    Image sheet{kSheet, std::vector<std::uint8_t>(4 * kSheet.width_ * kSheet.height_)};
+    const auto record = [&](int cell, const Scene& scene, std::optional<Pixel> expected) {
+        const auto image = renderer.RenderToImage(SceneView{scene, camera}, kCell);
+        if (expected) {
+            ExpectPixel(image, 32, 24, *expected);
+        }
+        for (int y = 0; y < kCell.height_; ++y) {
+            const int source = y * kCell.width_;
+            const int target = (cell / 3 * kCell.height_ + y) * kSheet.width_ +
+                               cell % 3 * kCell.width_;
+            std::copy_n(image.pixels_.data() + 4 * source, 4 * kCell.width_,
+                        sheet.pixels_.data() + 4 * target);
+        }
+        return image;
+    };
+    {
+        // Explicit object priorities outrank camera distance within the blend queue.
+        Scene scene;
+        scene.Add(surface(kBlue, -0.4f, 1.5f));
+        scene.Add(surface(kRed, 0.5f, -0.5f));
+        record(0, scene, Pixel{64, 0, 128, 255});
+    }
+    {
+        // The nearest visible Group supplies the priority, including a nested default zero.
+        Scene scene;
+        const auto outer = std::make_shared<Group>();
+        const auto inner = std::make_shared<Group>();
+        const auto excluded = std::make_shared<Group>();
+        const auto middle = std::make_shared<Group>();
+        outer->render_order_ = 3;
+        excluded->render_order_ = -4;
+        excluded->layers_.Set(1);
+        middle->render_order_ = 1;
+        inner->Add(surface(kGreen, 0.7f, 40));
+        excluded->Add(surface(kRed, 0.8f, -20));
+        middle->Add(surface(kBlue, -0.5f, -50));
+        outer->Add(excluded);
+        outer->Add(inner);
+        scene.Add(outer);
+        scene.Add(middle);
+        record(1, scene, Pixel{128, 32, 64, 255});
+    }
+    {
+        // A baked vertex offset can put the geometric center on the other side of a peer.
+        Scene scene;
+        std::vector<Vertex> vertices(panel->Vertices().begin(), panel->Vertices().end());
+        for (auto& vertex : vertices) {
+            vertex.position_.z_ = -1.5f;
+        }
+        const auto remote = std::make_shared<Mesh>(
+            std::make_shared<const Geometry>(vertices,
+                std::vector<std::uint32_t>(panel->Indices().begin(), panel->Indices().end())),
+            MeshBasicMaterial{kBlue, {}, 0.5f});
+        remote->position_.Set(0.1f, 0, 0.7f);
+        scene.Add(surface(kRed, 0.2f, 0));
+        scene.Add(remote);
+        record(2, scene, Pixel{128, 0, 64, 255});
+    }
+    {
+        // Insertion order can change when nodes are reparented. Equal depths use creation IDs.
+        Scene scene;
+        const auto yellow = surface({1, 1, 0, 1}, 0, 0);
+        const auto blue = surface(kBlue, 0, 0);
+        scene.Add(blue);
+        scene.Add(yellow);
+        record(3, scene, Pixel{64, 64, 128, 255});
+    }
+    {
+        // An explicitly later opaque surface wins when both plane depths are identical.
+        Scene scene;
+        scene.Add(surface({1, 0.25f, 0, 1}, 0.3f, 3, 1));
+        scene.Add(surface(kGreen, 0.3f, -2, 1));
+        record(4, scene, Pixel{255, 64, 0, 255});
+    }
+    {
+        Scene scene;
+        const auto backdrop = std::make_shared<Mesh>(
+            Geometry::Plane(2.83f, 1.86f), MeshBasicMaterial{{0.18f, 0.55f, 0.29f, 1}});
+        backdrop->position_.z_ = -1;
+        scene.Add(backdrop);
+        MeshStandardMaterial glass;
+        glass.transmission_ = 1;
+        glass.ior_ = 1;
+        glass.roughness_ = 0.035f;
+        glass.color_ = {0.8f, 0.25f, 0.65f, 1};
+        glass.opacity_ = 0.5f;
+        const auto tint = std::make_shared<Mesh>(panel, glass);
+        tint->position_.Set(0.1f, 0, 0.65f);
+        tint->render_order_ = -8;
+        glass.color_ = {1, 1, 1, 1};
+        glass.opacity_ = 1;
+        const auto neutral = std::make_shared<Mesh>(Geometry::Plane(0.83f, 1.17f), glass);
+        neutral->position_.Set(-0.34f, 0, 0.1f);
+        scene.Add(surface({0.68f, 0.2f, 0.32f, 1}, 0.35f, -100, 0.4f));
+        scene.Add(neutral);
+        scene.Add(tint);
+        // The neutral glass is submitted after the blended glass. The ordinary alpha layer
+        // remains last even with a lower explicit priority and a greater eye depth.
+        const auto image = record(5, scene, std::nullopt);
+        Expect(ReadPixel(image, 28, 24)[1] > ReadPixel(image, 42, 24)[1] + 10,
+               "Blended and unblended glass did not retain their own submission order");
+    }
+    return sheet;
+}
+
+/**
+ * @brief Verify independent camera depth testing and writing in forward rendering.
+ * @param renderer Native renderer under regression.
+ * @return Four matched WebGLRenderer cases stacked vertically.
+ */
+XOS::Nerion::Image TestDepthControls(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kCell{64, 48};
+    constexpr Color     kRed{1, 0, 0, 1};
+    constexpr Color     kGreen{0, 1, 0, 1};
+    constexpr Color     kBlue{0, 0, 1, 1};
+    // Keep the panel edges away from half-pixel ties across the native rasterizers.
+    const auto panel = Geometry::Plane(1.7f, 1.17f);
+    OrthographicCamera camera{-1.6f, 1.6f, 1.2f, -1.2f, 0.5f, 12};
+    camera.position_.z_ = 5;
+    renderer.SetTransparentBackground(false);
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+
+    // In each independently cleared cell, give every object an explicit queue position.
+    const auto mesh = [&](Color color, float z, float order, float opacity = 1.0f) {
+        auto node = std::make_shared<Mesh>(panel, MeshBasicMaterial{color, {}, opacity});
+        node->position_.z_  = z;
+        node->render_order_ = order;
+        return node;
+    };
+    Image sheet{{kCell.width_, 4 * kCell.height_}, {}};
+    const auto record = [&](const Scene& scene, Pixel expected) {
+        const auto frame = renderer.RenderToImage(SceneView{scene, camera}, kCell);
+        ExpectPixel(frame, 32, 24, expected);
+        sheet.pixels_.insert(sheet.pixels_.end(), frame.pixels_.begin(), frame.pixels_.end());
+    };
+    {
+        // A far overlay ignores previously written depth.
+        Scene scene;
+        const auto overlay = mesh(kRed, -0.5f, 1);
+        overlay->material_.depth_test_ = false;
+        scene.Add(mesh(kBlue, 0, 0));
+        scene.Add(overlay);
+        record(scene, {255, 0, 0, 255});
+    }
+    {
+        // Disabled testing suppresses even an explicitly requested write. The next tested
+        // draw falls between the untested foreground overlay and the farther depth writer.
+        Scene scene;
+        const auto overlay = mesh(kRed, 0.8f, 1);
+        overlay->material_.depth_test_           = false;
+        overlay->material_.depth_write_override_ = true;
+        scene.Add(mesh(kBlue, 0, 0));
+        scene.Add(overlay);
+        scene.Add(mesh(kGreen, 0.4f, 2));
+        record(scene, {0, 255, 0, 255});
+    }
+    {
+        // An opaque surface can compare depth without blocking later draws.
+        Scene scene;
+        const auto readOnly = mesh(kRed, 0.8f, 1);
+        readOnly->material_.depth_write_override_ = false;
+        const auto behind = mesh(kGreen, 0.4f, 2);
+        behind->scale_.x_ = 0.5f;
+        scene.Add(mesh(kBlue, 0, 0));
+        scene.Add(readOnly);
+        scene.Add(behind);
+        record(scene, {0, 255, 0, 255});
+    }
+    {
+        // An earlier blended layer can establish depth for the rest of its queue.
+        Scene scene;
+        const auto glass = mesh(kRed, 0.8f, 1, 0.5f);
+        glass->material_.depth_write_override_ = true;
+        scene.Add(mesh(kBlue, 0, 0));
+        scene.Add(glass);
+        scene.Add(mesh(kGreen, 0.4f, 2, 0.5f));
+        record(scene, {128, 0, 128, 255});
+    }
+    {
+        // Each specialized path uses a different native pipeline. A common blocker hides
+        // them all until the corresponding public material stops testing depth.
+        Scene scene;
+        scene.Add(mesh(kBlue, 0, 0));
+        const auto wire = mesh(kRed, -0.5f, 1);
+        wire->material_.wireframe_ = true;
+        wire->scale_.Set(0.8f, 0.8f, 1);
+        const auto sprite = std::make_shared<Sprite>();
+        sprite->position_.Set(-0.35f, 0.26f, -0.5f);
+        sprite->scale_.Set(0.23f, 0.23f, 1);
+        sprite->material_.color_ = kRed;
+        const auto line = std::make_shared<Line>(
+            std::make_shared<const Geometry>(PrimitiveTopology::LINE_SEGMENTS,
+                std::vector<Vertex>{{{-0.6f, -0.2f, -0.5f}}, {{-0.15f, -0.2f, -0.5f}}}),
+            MeshBasicMaterial{kGreen});
+        line->render_order_ = 2;
+        const std::array strokeEnds{PointVertex{{0.15f, -0.22f, -0.5f}},
+                                    PointVertex{{0.6f, -0.22f, -0.5f}}};
+        LineMaterial strokeStyle;
+        strokeStyle.width_ = 4;
+        strokeStyle.color_ = kGreen;
+        const auto stroke = std::make_shared<Line2>(Line2::CreateGeometry(strokeEnds), strokeStyle);
+        stroke->render_order_ = 3;
+        const auto dots = std::make_shared<Points>(
+            std::make_shared<const Geometry>(std::vector<PointVertex>{{{0.35f, 0.26f, -0.5f}}}));
+        dots->material_.size_             = 5;
+        dots->material_.size_attenuation_ = false;
+        dots->material_.color_            = kGreen;
+        dots->render_order_               = 4;
+        for (const auto& object : std::array<std::shared_ptr<Object3D>, 5>{
+                 wire, sprite, line, stroke, dots}) {
+            scene.Add(object);
+        }
+        const SceneView view{scene, camera};
+        const auto blocked = renderer.RenderToImage(view, kCell);
+        for (std::size_t i = 0; i < blocked.pixels_.size(); i += 4) {
+            Expect(!blocked.pixels_[i] && !blocked.pixels_[i + 1],
+                   "A depth-tested primitive escaped the foreground blocker");
+        }
+        wire->material_.depth_test_   = false;
+        sprite->material_.depth_test_ = false;
+        line->material_.depth_test_   = false;
+        stroke->material_.depth_test_ = false;
+        dots->material_.depth_test_   = false;
+        const auto visible = renderer.RenderToImage(view, kCell);
+        ExpectPixel(visible, 25, 19, {255, 0, 0, 255});
+        ExpectPixel(visible, 39, 19, {0, 255, 0, 255});
+        ExpectPixel(visible, 39, 28, {0, 255, 0, 255});
+        // Line rasterization can assign a pixel-aligned horizontal edge to either adjacent row.
+        Expect(ReadPixel(visible, 25, 27)[1] || ReadPixel(visible, 25, 28)[1],
+               "A native line with disabled depth test remained hidden");
+        // Search away from the red sprite to independently detect the wireframe.
+        bool visibleWire = false;
+        for (int y = 13; y < 36; ++y) {
+            for (int x = 30; x < 47; ++x) {
+                visibleWire = visibleWire || ReadPixel(visible, x, y)[0] == 255;
+            }
+        }
+        Expect(visibleWire, "A wireframe with disabled depth test remained hidden");
+    }
+    std::cout << "Camera depth testing, independent writes and primitive overlays passed\n";
+    return sheet;
+}
+
+/**
+ * @brief Verify back-then-front blending and the single-command override for double-sided shells.
+ * @param renderer Native renderer under regression.
+ * @return Six orthographic captures matched by the Three.js reference.
+ */
+XOS::Nerion::Image TestTransparentFaces(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kCell{64, 48};
+    constexpr Pixel kBoth{128, 0, 64, 255};
+    constexpr Pixel kSingle{64, 0, 128, 255};
+    constexpr Color kGreen{0, 1, 0, 1};
+
+    // Give the two sides distinct colors and store the front first to expose single-pass order.
+    const auto shell = [](bool indexed) {
+        const std::array front{
+            Vec3{-0.85f, -0.585f, 0.32f}, Vec3{0.85f, -0.585f, 0.32f},
+            Vec3{0.85f, 0.585f, 0.32f}, Vec3{-0.85f, 0.585f, 0.32f}};
+        const std::array<std::uint32_t, 12> order{0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};
+        std::vector<Vertex> vertices;
+        std::vector<Color> colors;
+        const auto append = [&](unsigned index) {
+            const bool back = index >= 4;
+            Vertex vertex;
+            vertex.position_ = front[index % 4];
+            vertex.normal_ = back ? Vec3{0, -0.6f, -0.8f} : Vec3{0, 0, 1};
+            vertex.position_.z_ = back ? -0.32f : 0.32f;
+            vertices.push_back(vertex);
+            colors.push_back(back ? Color{0, 0, 1, 1} : Color{1, 0, 0, 1});
+        };
+        if (indexed) {
+            for (unsigned index = 0; index < 8; ++index) {
+                append(index);
+            }
+        } else {
+            for (const auto index : order) {
+                append(index);
+            }
+        }
+        auto indices = indexed ? std::vector<std::uint32_t>(order.begin(), order.end())
+                               : std::vector<std::uint32_t>{};
+        return std::make_shared<const Geometry>(std::move(vertices), std::move(indices),
+            std::vector<SkinVertex>{}, std::vector<MorphTarget>{},
+            std::vector<Geometry::SecondaryUv>{}, std::move(colors));
+    };
+
+    MeshBasicMaterial blend{{1, 1, 1, 1}, {}, 0.5f};
+    blend.transparent_ = true;
+    const auto indexed = shell(true);
+    const auto flat = shell(false);
+    const auto panel = Geometry::Plane(1.7f, 1.17f);
+    OrthographicCamera camera{-1.6f, 1.6f, 1.2f, -1.2f, 0.5f, 12};
+    camera.position_.z_ = 5;
+    renderer.SetTransparentBackground(false);
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    Image sheet{{kCell.width_, 6 * kCell.height_}, {}};
+    const auto capture = [&](const Scene& scene) {
+        return renderer.RenderToImage(SceneView{scene, camera}, kCell);
+    };
+    const auto record = [&](const Scene& scene, Pixel expected, int x = 32) {
+        const auto image = capture(scene);
+        ExpectPixel(image, x, 24, expected);
+        sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
+    };
+
+    {
+        Scene scene;
+        scene.Add(std::make_shared<Mesh>(flat, blend));
+        record(scene, kBoth);
+    }
+    {
+        Scene scene;
+        const auto mesh = std::make_shared<Mesh>(indexed, blend);
+        mesh->material_.force_single_pass_ = true;
+        scene.Add(mesh);
+        record(scene, kSingle);
+    }
+    {
+        // A negative determinant flips winding without changing which local face blends last.
+        Scene scene;
+        const auto mesh = std::make_shared<Mesh>(indexed, blend);
+        mesh->scale_.x_ = -1;
+        scene.Add(mesh);
+        record(scene, kBoth);
+    }
+    {
+        // At the right of the image an opaque panel sits between the two sides of the shell.
+        Scene scene;
+        const auto blocker = std::make_shared<Mesh>(Geometry::Plane(0.72f, 1.6f),
+                                                     MeshBasicMaterial{kGreen});
+        blocker->position_.x_ = 0.47f;
+        scene.Add(std::make_shared<Mesh>(indexed, blend));
+        scene.Add(blocker);
+        record(scene, {128, 128, 0, 255}, 40);
+    }
+    {
+        Scene scene;
+        auto overlay = std::make_shared<Mesh>(panel, MeshBasicMaterial{kGreen, {}, 0.5f, true});
+        overlay->render_order_ = 1;
+        scene.Add(overlay);
+        scene.Add(std::make_shared<Mesh>(indexed, blend));
+        record(scene, {64, 128, 32, 255});
+    }
+    {
+        // Check shader-facing normals as well as raster coverage on the rear-only submission.
+        Scene scene;
+        MeshNormalMaterial norm;
+        norm.double_sided_ = true;
+        norm.transparent_  = true;
+        norm.opacity_      = 0.5f;
+        scene.Add(std::make_shared<Mesh>(indexed, norm));
+        record(scene, {96, 115, 185, 255});
+    }
+    {
+        Scene scene;
+        const auto instanced = std::make_shared<InstancedMesh>(indexed, blend, 1);
+        scene.Add(instanced);
+        ExpectPixel(capture(scene), 32, 24, kBoth);
+        const auto split = renderer.LastMeshInstanceStats();
+        Expect(split.placements_ == 1 && split.draw_calls_ == 2,
+               "Two face commands counted the same placement twice");
+        instanced->material_.force_single_pass_ = true;
+        ExpectPixel(capture(scene), 32, 24, kSingle);
+        const auto single = renderer.LastMeshInstanceStats();
+        Expect(single.placements_ == 1 && single.draw_calls_ == 1,
+               "Single-pass transparency still issued a second native command");
+    }
+    {
+        // Exercise transparent PBR geometry in the transmission queue over a neutral backdrop.
+        // Tint is evaluated separately on the two shell faces even though they share one material.
+        Scene scene;
+        scene.transmission_backfaces_enabled_ = false;
+        const auto back = std::make_shared<Mesh>(Geometry::Plane(2.65f, 1.9f),
+                                                 MeshBasicMaterial{Color{1, 1, 1, 1}});
+        back->position_.z_ = -0.8f;
+        MeshStandardMaterial glass;
+        glass.double_sided_  = true;
+        glass.transmission_  = 1;
+        glass.ior_           = 1;
+        glass.roughness_     = 0.04f;
+        glass.opacity_       = 0.5f;
+        glass.transparent_   = true;
+        const auto mesh = std::make_shared<Mesh>(indexed, glass);
+        scene.Add(back);
+        scene.Add(mesh);
+        const auto layered = ReadPixel(capture(scene), 32, 24);
+        mesh->material_.force_single_pass_ = true;
+        const auto unsorted = ReadPixel(capture(scene), 32, 24);
+        Expect(layered[0] > layered[2] + 35 && unsorted[2] > unsorted[0] + 35,
+               "Transmission did not use the same ordered face policy");
+    }
+    std::cout << "Transparent faces, mirrored winding, normals, transmission and draw counts passed\n";
+    return sheet;
+}
+
+/**
+ * @brief Verify independent color and shadow face selection on all native backends.
+ * @param renderer Native renderer used for the captures and instance command checks.
+ * @return Six color and two shadow cases arranged in full-width rows.
+ */
+XOS::Nerion::Image TestMaterialSides(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kCell{64, 48};
+    constexpr Pixel     kBlack{0, 0, 0, 255};
+    constexpr Pixel     kWhite{255, 255, 255, 255};
+    constexpr Pixel     kRed{255, 0, 0, 255};
+    constexpr Pixel     kBlue{0, 0, 255, 255};
+    // The right panel's opposite winding and tilted normal expose face and shading regressions.
+    std::vector<Vertex> vertices{
+        {{-1.4f, -0.6f, 0}, {}, {0, 0, 1}}, {{-0.3f, -0.6f, 0}, {}, {0, 0, 1}},
+        {{-0.3f,  0.6f, 0}, {}, {0, 0, 1}}, {{-1.4f,  0.6f, 0}, {}, {0, 0, 1}},
+        {{ 0.3f, -0.6f, 0}, {}, {-0.6f, 0, -0.8f}}, {{1.4f, -0.6f, 0}, {}, {-0.6f, 0, -0.8f}},
+        {{ 1.4f,  0.6f, 0}, {}, {-0.6f, 0, -0.8f}}, {{0.3f,  0.6f, 0}, {}, {-0.6f, 0, -0.8f}}};
+    std::vector<Color> colors(8, Color{1, 0, 0, 1});
+    std::fill(colors.begin() + 4, colors.end(), Color{0, 0, 1, 1});
+    const auto panels = std::make_shared<const Geometry>(
+        std::move(vertices), std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6},
+        std::vector<SkinVertex>{}, std::vector<MorphTarget>{},
+        std::vector<Geometry::SecondaryUv>{}, std::move(colors));
+
+    OrthographicCamera camera{-1.6f, 1.6f, 1.2f, -1.2f, 0.5f, 12};
+    camera.position_.z_ = 5;
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    Image sheet{{kCell.width_, 8 * kCell.height_}, {}};
+    const auto capture = [&](const Scene& scene) {
+        return renderer.RenderToImage(SceneView{scene, camera}, kCell);
+    };
+    const auto record = [&](const Image& image) {
+        sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
+    };
+    {
+        Scene scene;
+        const auto mesh = std::make_shared<Mesh>(panels, MeshBasicMaterial{});
+        scene.Add(mesh);
+        for (const auto side : {MaterialSide::FRONT, MaterialSide::BACK, MaterialSide::DOUBLE}) {
+            mesh->material_.side_ = side;
+            const auto image = capture(scene);
+            ExpectPixel(image, 16, 24, side == MaterialSide::BACK ? kBlack : kRed);
+            ExpectPixel(image, 48, 24, side == MaterialSide::FRONT ? kBlack : kBlue);
+            record(image);
+        }
+        mesh->material_.side_ = MaterialSide::BACK;
+        mesh->scale_.x_ = -1;
+        const auto mirrored = capture(scene);
+        ExpectPixel(mirrored, 16, 24, kBlue);
+        ExpectPixel(mirrored, 48, 24, kBlack);
+        record(mirrored);
+    }
+    {
+        // BackFace shading must reverse the authored normal even when front geometry was culled.
+        Scene scene;
+        MeshNormalMaterial material;
+        material.side_ = MaterialSide::BACK;
+        scene.Add(std::make_shared<Mesh>(panels, material));
+        const auto image = capture(scene);
+        ExpectPixel(image, 16, 24, kBlack);
+        ExpectPixel(image, 48, 24, {204, 128, 230, 255});
+        record(image);
+    }
+    {
+        Scene scene;
+        MeshBasicMaterial material;
+        material.side_ = MaterialSide::BACK;
+        const auto group = std::make_shared<InstancedMesh>(panels, material, 2);
+        for (std::size_t index = 0; index < group->Count(); ++index) {
+            auto model = group->GetMatrixAt(index);
+            model[0] = model[5] = 0.4f;
+            model[12] = index == 0 ? -0.72f : 0.72f;
+            group->SetMatrixAt(index, model);
+        }
+        scene.Add(group);
+        const auto image = capture(scene);
+        ExpectPixel(image, 24, 24, kBlue);
+        ExpectPixel(image, 53, 24, kBlue);
+        const auto stats = renderer.LastMeshInstanceStats();
+        Expect(stats.placements_ == 2 && stats.draw_calls_ == 1,
+               "Back-face instances lost their shared native command");
+        record(image);
+    }
+    {
+        // A front-facing card is hidden from the camera by the material's BackSide policy.
+        // Its implicit opposite shadow side still allows the same triangles into the atlas.
+        renderer.SetClearColor({1, 1, 1, 1});
+        Scene scene;
+        scene.shadows_enabled_ = true;
+        scene.shadow_map_size_ = 128;
+        const auto light = std::make_shared<DirectionalLight>(Color{1, 1, 1, 1}, 1);
+        light->position_.z_     = 4;
+        light->cast_shadow_     = true;
+        light->shadow_extent_   = 1.6f;
+        light->shadow_.far_plane_ = 12;
+        light->shadow_.radius_    = 0;
+        light->shadow_source_angle_ = 0;
+        const auto caster = std::make_shared<Mesh>(Geometry::Plane(1, 0.8f));
+        caster->cast_shadow_          = true;
+        caster->material_.side_       = MaterialSide::BACK;
+        const auto receiver = std::make_shared<Mesh>(Geometry::Plane(3, 2.2f), ShadowMaterial{});
+        receiver->position_.z_   = -1;
+        receiver->receive_shadow_ = true;
+        scene.Add(light);
+        scene.Add(caster);
+        scene.Add(receiver);
+        const auto implicit = capture(scene);
+        ExpectPixel(implicit, 32, 24, kBlack);
+        ExpectPixel(implicit, 12, 24, kWhite);
+        record(implicit);
+        caster->material_.shadow_side_ = MaterialSide::BACK;
+        const auto reversed = capture(scene);
+        ExpectPixel(reversed, 32, 24, kWhite);
+        record(reversed);
+        caster->material_.shadow_side_ = MaterialSide::FRONT;
+        caster->scale_.x_ = -1;
+        ExpectPixel(capture(scene), 32, 24, kBlack);
+        caster->material_.shadow_side_ = MaterialSide::DOUBLE;
+        ExpectPixel(capture(scene), 32, 24, kBlack);
+    }
+    std::cout << "Material sides, mirrored normals, instancing and shadow overrides passed\n";
+    return sheet;
+}
+
+/**
+ * @brief Verify that the front surface refracts a captured rear surface through the same material.
+ * @param renderer Native renderer under regression.
+ * @return Three matched images covering front, rear and opaque depth interactions.
+ */
+XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kCell{64, 48};
+    constexpr Pixel kRearTint{64, 128, 191, 255};
+    constexpr Pixel kBlocker{128, 191, 255, 255};
+    constexpr Pixel kWhite{255, 255, 255, 255};
+    // Opposite winding separates the front and rear of one mesh. The front is neutral glass.
+    std::vector<Vertex> vertices{
+        {{-0.85f, -0.6f, 0.32f}, {}, {0, 0, 1}},
+        {{ 0.85f, -0.6f, 0.32f}, {}, {0, 0, 1}},
+        {{ 0.85f,  0.6f, 0.32f}, {}, {0, 0, 1}},
+        {{-0.85f,  0.6f, 0.32f}, {}, {0, 0, 1}},
+        {{-0.85f, -0.6f, -0.32f}, {}, {0, 0, -1}},
+        {{ 0.85f, -0.6f, -0.32f}, {}, {0, 0, -1}},
+        {{ 0.85f,  0.6f, -0.32f}, {}, {0, 0, -1}},
+        {{-0.85f,  0.6f, -0.32f}, {}, {0, 0, -1}}};
+    std::vector<Color> colors(8, Color{1, 1, 1, 1});
+    std::fill(colors.begin() + 4, colors.end(), Color{0.25f, 0.5f, 0.75f, 1});
+    auto geometry = std::make_shared<const Geometry>(
+        std::move(vertices), std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6},
+        std::vector<SkinVertex>{}, std::vector<MorphTarget>{},
+        std::vector<Geometry::SecondaryUv>{}, std::move(colors));
+    Scene scene;
+    MeshStandardMaterial glass;
+    glass.transmission_ = 1;
+    glass.ior_          = 1;
+    glass.roughness_    = 0.04f;
+    glass.double_sided_ = true;
+    const auto shell = std::make_shared<Mesh>(std::move(geometry), glass);
+    scene.Add(shell);
+
+    OrthographicCamera camera{-1.6f, 1.6f, 1.2f, -1.2f, 0.5f, 12};
+    camera.position_.z_ = 5;
+    renderer.SetClearColor({1, 1, 1, 1});
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({.linear_hdr_ = true});
+    renderer.SetPostEffects({});
+    const SceneView view{scene, camera};
+    const auto capture = [&] { return renderer.RenderToImage(view, kCell); };
+    Image sheet{{kCell.width_, 3 * kCell.height_}, {}};
+    const auto record = [&](const Image& image) {
+        sheet.pixels_.insert(sheet.pixels_.end(), image.pixels_.begin(), image.pixels_.end());
+    };
+    const auto front = capture();
+    ExpectPixel(front, 32, 24, kRearTint);
+    record(front);
+
+    // The single-sided material cannot contribute rear tint, and the Scene can opt out entirely.
+    shell->material_.Standard()->double_sided_ = false;
+    const auto single = capture();
+    ExpectPixel(single, 32, 24, kWhite);
+    record(single);
+    shell->material_.Standard()->double_sided_ = true;
+    scene.transmission_backfaces_enabled_     = false;
+    ExpectPixel(capture(), 32, 24, kWhite);
+    scene.transmission_backfaces_enabled_ = true;
+
+    // Place an opaque object in front of the rear surface on the right half of the shell only.
+    const auto blocker = std::make_shared<Mesh>(
+        Geometry::Plane(0.6f, 1.6f), MeshBasicMaterial{Color{0.5f, 0.75f, 1, 1}});
+    blocker->position_.x_ = 0.5f;
+    scene.Add(blocker);
+    const auto blocked = capture();
+    ExpectPixel(blocked, 28, 24, kRearTint);
+    ExpectPixel(blocked, 42, 24, kBlocker);
+    record(blocked);
+
+    // MSAA and jitter must keep the opaque depth and glass probe aligned at interior pixels.
+    scene.SetMsaaSamples(4);
+    ExpectPixel(capture(), 28, 24, kRearTint);
+    scene.SetMsaaSamples(1);
+    scene.SetSsaa({.samples_ = 4});
+    const auto jittered = capture();
+    ExpectPixel(jittered, 28, 24, kRearTint);
+    ExpectPixel(jittered, 42, 24, kBlocker);
+
+    // The rear capture is consumed immediately, so two Views and all their jittered draws
+    // can borrow the same auxiliary attachment at a matching extent and sample count.
+    ViewGroup group;
+    group.Add(SceneView{scene, camera}).SetBounds({0, 0, kCell.width_, kCell.height_});
+    group.Add(SceneView{scene, camera}).SetBounds({kCell.width_, 0, kCell.width_, kCell.height_});
+    Detail::Compositor compositor;
+    const auto& plan = compositor.Build(group, {2 * kCell.width_, kCell.height_}, 1, {});
+    Expect(plan.transmission_scratch_.size() == 1 &&
+               std::ranges::count_if(plan.passes_, [&](const auto& operation) {
+                   const auto* draw = std::get_if<Detail::DrawPass>(&operation);
+                   return draw && draw->transmission_source_ == plan.transmission_scratch_.front();
+               }) == 8,
+           "Sequential Views and SSAA samples did not reuse the rear capture attachment");
+
+    if (renderer.SupportsScreenSpaceAmbientOcclusion()) {
+        // Luminous surfaces are unaffected by AO, but still exercise the guide and resume paths.
+        scene.SetSsaa({.samples_ = 1});
+        MeshStandardMaterial emissive;
+        emissive.emissive_ = {0.5f, 0.75f, 1, 1};
+        blocker->material_ = emissive;
+        scene.SetScreenSpaceAmbientOcclusion(ScreenSpaceAmbientOcclusionOptions{});
+        const auto withGuides = capture();
+        ExpectPixel(withGuides, 28, 24, kRearTint);
+        ExpectPixel(withGuides, 42, 24, kBlocker);
+    }
+    renderer.SetOutputTransform({});
+    std::cout << "Double-sided glass capture, opaque depth, MSAA and SSAA passed\n";
+    return sheet;
+}
+
+/**
  * @brief Compare camera-facing sprites with asymmetric textures and inherited transforms.
  * @param renderer Native renderer for the camera, opacity and depth tests.
  * @return Three camera captures in top-down order.
@@ -7491,7 +8158,7 @@ XOS::Nerion::Image TestSprites(XOS::Nerion::Isolated& renderer) {
     Expect(bounds && bounds->minimum_.z_ == -2 && bounds->maximum_.z_ == -2,
            "The camera-independent bounds of a fixed-size sprite must follow its anchor");
 
-    // The trailing mesh's pivot sorts in front of the sprite, while its texels sit behind it.
+    // Submit the trailing mesh after the sprite while its texels sit behind it.
     const auto plane = Geometry::Plane(1, 1);
     std::vector<Vertex> vertices(plane->Vertices().begin(), plane->Vertices().end());
     for (auto& vertex : vertices) {
@@ -7502,6 +8169,7 @@ XOS::Nerion::Image TestSprites(XOS::Nerion::Isolated& renderer) {
             vertices, std::vector<std::uint32_t>(plane->Indices().begin(), plane->Indices().end())),
         MeshBasicMaterial{{0, 1, 0, 1}, {}, 0.5f, true});
     trailing->position_.z_ = 0.3f;
+    trailing->render_order_ = 1;
     probes.Add(trailing);
     probe->position_.z_ = 0;
     probe->material_.opacity_ = 0.5f;
@@ -7708,8 +8376,7 @@ XOS::Nerion::Image TestShadowMaterial(XOS::Nerion::Isolated& renderer) {
     caster->cast_shadow_ = false;
     ExpectPixel(capture(), 64, 48, {0, 0, 0, 0});
 
-    // The nearer sort origin submits this translucent mesh after the receiver, even though
-    // its vertices sit behind the receiver in depth.
+    // Submit this translucent mesh after the receiver even though its vertices sit behind it.
     const auto quad = Geometry::Plane(1, 1);
     std::vector<Vertex> vertices(quad->Vertices().begin(), quad->Vertices().end());
     for (auto& vertex : vertices) {
@@ -7720,6 +8387,7 @@ XOS::Nerion::Image TestShadowMaterial(XOS::Nerion::Isolated& renderer) {
             vertices, std::vector<std::uint32_t>(quad->Indices().begin(), quad->Indices().end())),
         MeshBasicMaterial{{0, 1, 0, 1}, {}, 0.5f, true});
     trailing->position_.z_ = 0.3f;
+    trailing->render_order_ = 1;
     scene.Add(trailing);
     ExpectPixel(capture(), 64, 48, {0, 0, 0, 0});
     receiver->material_.Shadow()->depth_write_ = false;
@@ -9260,6 +9928,11 @@ int main(int argc, char** argv) {
         bool                    shadowMaterialCapture = false;
         bool                    depthMaterialCapture = false;
         bool                    spriteCapture = false;
+        bool                    renderOrderCapture = false;
+        bool                    depthControlsCapture = false;
+        bool                    transparentFacesCapture = false;
+        bool                    transmissionBackfacesCapture = false;
+        bool                    materialSidesCapture = false;
         bool                    wideLineAntialiasCapture = false;
         bool                    msaaCapture = false;
         bool                    ssaaCapture = false;
@@ -9452,6 +10125,16 @@ int main(int argc, char** argv) {
                 depthMaterialCapture = true;
             } else if (argument == "--sprites") {
                 spriteCapture = true;
+            } else if (argument == "--render-order") {
+                renderOrderCapture = true;
+            } else if (argument == "--depth-controls") {
+                depthControlsCapture = true;
+            } else if (argument == "--transparent-faces") {
+                transparentFacesCapture = true;
+            } else if (argument == "--transmission-backfaces") {
+                transmissionBackfacesCapture = true;
+            } else if (argument == "--material-sides") {
+                materialSidesCapture = true;
             } else if (argument == "--wide-lines-aa") {
                 wideLineAntialiasCapture = true;
             } else if (argument == "--msaa") {
@@ -9803,6 +10486,31 @@ int main(int argc, char** argv) {
             XOS::Nerion::test::VerifyMeshBatches(renderer, true);
             return 0;
         }
+        if (renderOrderCapture) {
+            Expect(!output.empty(), "Render order reference capture requires --output=FILE");
+            WritePpm(TestRenderOrder(renderer), output);
+            return 0;
+        }
+        if (depthControlsCapture) {
+            Expect(!output.empty(), "Depth controls reference capture requires --output=FILE");
+            WritePpm(TestDepthControls(renderer), output);
+            return 0;
+        }
+        if (transparentFacesCapture) {
+            Expect(!output.empty(), "Transparent faces reference capture requires --output=FILE");
+            WritePpm(TestTransparentFaces(renderer), output);
+            return 0;
+        }
+        if (transmissionBackfacesCapture) {
+            Expect(!output.empty(), "Transmission backfaces reference requires --output=FILE");
+            WritePpm(TestTransmissionBackfaces(renderer), output);
+            return 0;
+        }
+        if (materialSidesCapture) {
+            Expect(!output.empty(), "Material sides reference capture requires --output=FILE");
+            WritePpm(TestMaterialSides(renderer), output);
+            return 0;
+        }
         if (spriteCapture) {
             Expect(!output.empty(), "Sprite reference capture requires --output=FILE");
             WritePpm(TestSprites(renderer), output);
@@ -10077,6 +10785,11 @@ int main(int argc, char** argv) {
             static_cast<void>(CaptureGltfInstancing(renderer, true));
             XOS::Nerion::test::VerifyMeshBatches(renderer, false);
             TestLineShadow(renderer);
+            static_cast<void>(TestRenderOrder(renderer));
+            static_cast<void>(TestDepthControls(renderer));
+            static_cast<void>(TestTransparentFaces(renderer));
+            static_cast<void>(TestTransmissionBackfaces(renderer));
+            static_cast<void>(TestMaterialSides(renderer));
             static_cast<void>(TestSprites(renderer));
             static_cast<void>(TestMeshDepthMaterial(renderer));
             static_cast<void>(TestShadowMaterial(renderer));
@@ -10312,6 +11025,11 @@ int main(int argc, char** argv) {
         static_cast<void>(CaptureGltfInstancing(renderer, false));
         XOS::Nerion::test::VerifyMeshBatches(renderer, false);
         TestLineShadow(renderer);
+        static_cast<void>(TestRenderOrder(renderer));
+        static_cast<void>(TestDepthControls(renderer));
+        static_cast<void>(TestTransparentFaces(renderer));
+        static_cast<void>(TestTransmissionBackfaces(renderer));
+        static_cast<void>(TestMaterialSides(renderer));
         static_cast<void>(TestSprites(renderer));
         static_cast<void>(TestMeshDepthMaterial(renderer));
         static_cast<void>(TestShadowMaterial(renderer));

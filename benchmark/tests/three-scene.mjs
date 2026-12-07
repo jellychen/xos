@@ -2955,6 +2955,322 @@ function CapturePunctualDecay() {
 }
 
 /**
+ * @brief Capture two rows of priority, geometry-depth and transmission sorting cases.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Reference RGB cells.
+ */
+function CaptureRenderOrder() {
+    const width = 64, height = 48, columns = 3;
+    const camera = new THREE.OrthographicCamera(-1.6, 1.6, 1.2, -1.2, 0.5, 12);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    const geometry = new THREE.PlaneGeometry(1.7, 1.17);
+    const offset = geometry.clone();
+    offset.translate(0, 0, -1.5);
+    const rgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
+    const red = rgb(1, 0, 0), green = rgb(0, 1, 0), blue = rgb(0, 0, 1);
+    const surface = (color, z, order, opacity = 0.5, shape = geometry) => {
+        const transparent = opacity < 1;
+        const mesh = new THREE.Mesh(shape,
+            new THREE.MeshBasicMaterial({ color, opacity, transparent, depthWrite: !transparent }));
+        mesh.position.set(0.1, 0, z);
+        mesh.renderOrder = order;
+        return mesh;
+    };
+
+    const scenes = Array.from({ length: 6 }, () => new THREE.Scene());
+    scenes[0].add(surface(blue, -0.4, 1.5), surface(red, 0.5, -0.5));
+    const outer = new THREE.Group(), inner = new THREE.Group();
+    const excluded = new THREE.Group(), middle = new THREE.Group();
+    outer.renderOrder = 3;
+    excluded.renderOrder = -4;
+    excluded.layers.set(1);
+    middle.renderOrder = 1;
+    inner.add(surface(green, 0.7, 40));
+    excluded.add(surface(red, 0.8, -20));
+    middle.add(surface(blue, -0.5, -50));
+    outer.add(excluded, inner);
+    scenes[1].add(outer, middle);
+    scenes[2].add(surface(red, 0.2, 0), surface(blue, 0.7, 0, 0.5, offset));
+    const yellow = surface(rgb(1, 1, 0), 0, 0), laterBlue = surface(blue, 0, 0);
+    scenes[3].add(laterBlue, yellow);
+    scenes[4].add(surface(rgb(1, 0.25, 0), 0.3, 3, 1), surface(green, 0.3, -2, 1));
+
+    const backdropGeometry = new THREE.PlaneGeometry(2.83, 1.86);
+    const neutralGeometry = new THREE.PlaneGeometry(0.83, 1.17);
+    const backdrop = surface(rgb(0.18, 0.55, 0.29), -1, 0, 1, backdropGeometry);
+    backdrop.position.x = 0;
+    const neutral = new THREE.Mesh(neutralGeometry,
+        new THREE.MeshPhysicalMaterial({ transmission: 1, ior: 1, roughness: 0.035 }));
+    neutral.position.set(-0.34, 0, 0.1);
+    const tint = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+        transmission: 1, ior: 1, roughness: 0.035,
+        color: rgb(0.8, 0.25, 0.65), opacity: 0.5, transparent: true, depthWrite: false,
+    }));
+    tint.position.set(0.1, 0, 0.65);
+    tint.renderOrder = -8;
+    scenes[5].add(backdrop, surface(rgb(0.68, 0.2, 0.32), 0.35, -100, 0.4), neutral, tint);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setClearColor(0, 1);
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * scenes.length * 3);
+    try {
+        for (const [cell, scene] of scenes.entries()) {
+            renderer.setRenderTarget(target);
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            const row = Math.floor(cell / columns), column = cell % columns;
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const source = ((height - y - 1) * width + x) * 4;
+                    const target = ((row * height + y) * width * columns + column * width + x) * 3;
+                    pixels.set(rgba.subarray(source, source + 3), target);
+                }
+            }
+        }
+        return { width: width * columns, height: height * scenes.length / columns,
+            revision: THREE.REVISION, pixels: Array.from(pixels) };
+    } finally {
+        for (const scene of scenes) scene.traverse(node => node.material?.dispose());
+        for (const shape of [geometry, offset, backdropGeometry, neutralGeometry]) shape.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/**
+ * @brief Render independent orthographic scenes as vertical RGB cells.
+ * @param {THREE.Scene[]} scenes Scene objects in output order.
+ * @param {boolean} shadows Whether the fixture needs hard shadow maps.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Packed RGB cells.
+ */
+function CaptureRasterStateRows(scenes, shadows = false) {
+    const width = 64, height = 48;
+    const camera = new THREE.OrthographicCamera(-1.6, 1.6, 1.2, -1.2, 0.5, 12);
+    camera.position.z = 5;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    if (shadows) {
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.BasicShadowMap;
+    }
+    renderer.setSize(width, height);
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * scenes.length * 3);
+    try {
+        for (const [cell, scene] of scenes.entries()) {
+            renderer.setRenderTarget(target);
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            // Read WebGL rows in reverse to match the top-down native capture.
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const source = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(source, source + 3),
+                        ((cell * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * scenes.length, revision: THREE.REVISION,
+            pixels: Array.from(pixels) };
+    } finally {
+        for (const scene of scenes) scene.traverse(node => node.material?.dispose());
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/**
+ * @brief Capture independent depth testing and writing with stock material options.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Four RGB cells.
+ */
+function CaptureDepthControls() {
+    const geometry = new THREE.PlaneGeometry(1.7, 1.17);
+    const red = 0xff0000, green = 0x00ff00, blue = 0x0000ff;
+    const mesh = (color, z, order, options = {}) => {
+        const object = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, ...options }));
+        object.position.z = z;
+        object.renderOrder = order;
+        return object;
+    };
+    const scenes = Array.from({ length: 4 }, () => new THREE.Scene());
+    scenes[0].add(mesh(blue, 0, 0), mesh(red, -0.5, 1, { depthTest: false }));
+    scenes[1].add(mesh(blue, 0, 0), mesh(red, 0.8, 1, { depthTest: false, depthWrite: true }),
+        mesh(green, 0.4, 2));
+    const narrow = mesh(green, 0.4, 2);
+    narrow.scale.x = 0.5;
+    scenes[2].add(mesh(blue, 0, 0), mesh(red, 0.8, 1, { depthWrite: false }), narrow);
+    scenes[3].add(mesh(blue, 0, 0), mesh(red, 0.8, 1,
+        { transparent: true, opacity: 0.5, depthWrite: true }),
+        mesh(green, 0.4, 2, { transparent: true, opacity: 0.5, depthWrite: false }));
+    try {
+        return CaptureRasterStateRows(scenes);
+    } finally {
+        geometry.dispose();
+    }
+}
+
+/**
+ * @brief Capture WebGLRenderer's face splitting, winding, overlap and normal behavior.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Six RGB cells.
+ */
+function CaptureTransparentFaces() {
+    const shell = new THREE.BufferGeometry();
+    shell.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]);
+    shell.setAttribute("position", new THREE.Float32BufferAttribute([
+        -0.85, -0.585, 0.32, 0.85, -0.585, 0.32, 0.85, 0.585, 0.32, -0.85, 0.585, 0.32,
+        -0.85, -0.585, -0.32, 0.85, -0.585, -0.32, 0.85, 0.585, -0.32, -0.85, 0.585, -0.32,
+    ], 3));
+    shell.setAttribute("color", new THREE.Float32BufferAttribute([
+        1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
+        0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+    ], 3));
+    shell.setAttribute("normal", new THREE.Float32BufferAttribute([
+        0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+        0, -0.6, -0.8, 0, -0.6, -0.8, 0, -0.6, -0.8, 0, -0.6, -0.8,
+    ], 3));
+    const triangles = shell.toNonIndexed();
+    const blockerShape = new THREE.PlaneGeometry(0.72, 1.6);
+    const overlayShape = new THREE.PlaneGeometry(1.7, 1.17);
+    const alpha = { transparent: true, side: THREE.DoubleSide, opacity: 0.5, depthWrite: false };
+    const colored = (geometry = shell, forceSinglePass = false) => new THREE.Mesh(geometry,
+        new THREE.MeshBasicMaterial({ ...alpha, vertexColors: true, forceSinglePass }));
+    const scenes = Array.from({ length: 6 }, () => new THREE.Scene());
+    scenes[0].add(colored(triangles));
+    scenes[1].add(colored(shell, true));
+    const mirrored = colored();
+    mirrored.scale.x = -1;
+    scenes[2].add(mirrored);
+    const blocker = new THREE.Mesh(blockerShape, new THREE.MeshBasicMaterial({ color: 0x00ff00 }));
+    blocker.position.x = 0.47;
+    scenes[3].add(colored(), blocker);
+    const overlay = new THREE.Mesh(overlayShape,
+        new THREE.MeshBasicMaterial({ ...alpha, color: 0x00ff00 }));
+    overlay.renderOrder = 1;
+    scenes[4].add(overlay, colored());
+    scenes[5].add(new THREE.Mesh(shell, new THREE.MeshNormalMaterial(alpha)));
+    try {
+        return CaptureRasterStateRows(scenes);
+    } finally {
+        for (const shape of [shell, triangles, blockerShape, overlayShape]) shape.dispose();
+    }
+}
+
+/**
+ * @brief Capture the stock double-sided glass backdrop with a straight-through ray and tinted rear.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Three RGB cells.
+ */
+function CaptureTransmissionBackfaces() {
+    const shell = new THREE.BufferGeometry();
+    shell.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]);
+    shell.setAttribute("position", new THREE.Float32BufferAttribute([
+        -0.85, -0.6, 0.32, 0.85, -0.6, 0.32, 0.85, 0.6, 0.32, -0.85, 0.6, 0.32,
+        -0.85, -0.6, -0.32, 0.85, -0.6, -0.32, 0.85, 0.6, -0.32, -0.85, 0.6, -0.32,
+    ], 3));
+    shell.setAttribute("normal", new THREE.Float32BufferAttribute([
+        0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+        0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
+    ], 3));
+    shell.setAttribute("color", new THREE.Float32BufferAttribute([
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        0.25, 0.5, 0.75, 0.25, 0.5, 0.75, 0.25, 0.5, 0.75, 0.25, 0.5, 0.75,
+    ], 3));
+    const scenes = Array.from({ length: 3 }, (_, cell) => {
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xffffff);
+        scene.add(new THREE.Mesh(shell, new THREE.MeshPhysicalMaterial({
+            transmission: 1, ior: 1, roughness: 0.04, vertexColors: true,
+            side: cell === 1 ? THREE.FrontSide : THREE.DoubleSide,
+        })));
+        return scene;
+    });
+    const blockerShape = new THREE.PlaneGeometry(0.6, 1.6);
+    const blocker = new THREE.Mesh(blockerShape, new THREE.MeshBasicMaterial({
+        color: new THREE.Color().setRGB(0.5, 0.75, 1),
+    }));
+    blocker.position.x = 0.5;
+    scenes[2].add(blocker);
+    try {
+        const capture = CaptureRasterStateRows(scenes);
+        const offset = (24 * capture.width + 32) * 3;
+        const rear = capture.pixels.slice(offset, offset + 3);
+        // Check that this WebGL driver exercised the stock optional rear-surface path.
+        if (rear.some((value, channel) => Math.abs(value - [64, 128, 191][channel]) > 1)) {
+            throw new Error(`WebGL transmission did not capture the tinted rear surface: ${rear}`);
+        }
+        return capture;
+    } finally {
+        shell.dispose();
+        blockerShape.dispose();
+    }
+}
+
+/**
+ * @brief Compare explicit facing, mirrored normals, instanced back faces and shadow-side overrides.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Eight RGB cells.
+ */
+function CaptureMaterialSides() {
+    const panels = new THREE.BufferGeometry();
+    panels.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]);
+    panels.setAttribute("position", new THREE.Float32BufferAttribute([
+        -1.4, -0.6, 0, -0.3, -0.6, 0, -0.3, 0.6, 0, -1.4, 0.6, 0,
+        0.3, -0.6, 0, 1.4, -0.6, 0, 1.4, 0.6, 0, 0.3, 0.6, 0,
+    ], 3));
+    panels.setAttribute("color", new THREE.Float32BufferAttribute([
+        1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+    ], 3));
+    panels.setAttribute("normal", new THREE.Float32BufferAttribute([
+        0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+        -0.6, 0, -0.8, -0.6, 0, -0.8, -0.6, 0, -0.8, -0.6, 0, -0.8,
+    ], 3));
+    const colorMaterial = (side) => new THREE.MeshBasicMaterial({ side, vertexColors: true });
+    const scenes = Array.from({ length: 8 }, () => new THREE.Scene());
+    for (const [row, side] of [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide].entries()) {
+        scenes[row].add(new THREE.Mesh(panels, colorMaterial(side)));
+    }
+    const mirror = new THREE.Mesh(panels, colorMaterial(THREE.BackSide));
+    mirror.scale.x = -1;
+    scenes[3].add(mirror);
+    scenes[4].add(new THREE.Mesh(panels, new THREE.MeshNormalMaterial({ side: THREE.BackSide })));
+    const batch = new THREE.InstancedMesh(panels, colorMaterial(THREE.BackSide), 2);
+    for (const [index, x] of [-0.72, 0.72].entries()) {
+        batch.setMatrixAt(index, new THREE.Matrix4().makeScale(0.4, 0.4, 1).setPosition(x, 0, 0));
+    }
+    scenes[5].add(batch);
+    const cardShape = new THREE.PlaneGeometry(1, 0.8);
+    const receiverShape = new THREE.PlaneGeometry(3, 2.2);
+    const lights = [];
+    for (const [row, shadowSide] of [null, THREE.BackSide].entries()) {
+        const scene = scenes[6 + row];
+        scene.background = new THREE.Color(0xffffff);
+        const light = new THREE.DirectionalLight();
+        light.position.z = 4;
+        light.castShadow = true;
+        light.shadow.mapSize.set(128, 128);
+        Object.assign(light.shadow.camera, {
+            left: -1.6, right: 1.6, bottom: -1.6, top: 1.6, near: 0.5, far: 12,
+        });
+        light.shadow.camera.updateProjectionMatrix();
+        lights.push(light);
+        const card = new THREE.Mesh(cardShape,
+            new THREE.MeshBasicMaterial({ side: THREE.BackSide, shadowSide }));
+        card.castShadow = true;
+        const receiver = new THREE.Mesh(receiverShape, new THREE.ShadowMaterial());
+        receiver.position.z = -1;
+        receiver.receiveShadow = true;
+        scene.add(light, card, receiver);
+    }
+    try {
+        return CaptureRasterStateRows(scenes, true);
+    } finally {
+        for (const light of lights) light.dispose();
+        for (const shape of [panels, cardShape, receiverShape]) shape.dispose();
+    }
+}
+
+/**
  * @brief Capture stock sprites with matched materials and frontal or oblique cameras.
  * @return {{width: number, height: number, revision: string, pixels: number[]}} Three linear RGB frames.
  */
@@ -3425,6 +3741,21 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
     }
     if (fixture === "sprites") {
         return CaptureSprites();
+    }
+    if (fixture === "render-order") {
+        return CaptureRenderOrder();
+    }
+    if (fixture === "depth-controls") {
+        return CaptureDepthControls();
+    }
+    if (fixture === "transparent-faces") {
+        return CaptureTransparentFaces();
+    }
+    if (fixture === "transmission-backfaces") {
+        return CaptureTransmissionBackfaces();
+    }
+    if (fixture === "material-sides") {
+        return CaptureMaterialSides();
     }
     if (fixture === "depth-material") {
         return CaptureMeshDepthMaterial();

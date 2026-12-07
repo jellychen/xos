@@ -1,0 +1,8 @@
+target("torrent_tests")
+    set_kind("binary")
+    set_default(false)
+    set_exceptions("cxx")
+    add_deps("torrent")
+    add_files("torrent-tests.cc", {cxflags = is_plat("windows") and "/utf-8" or nil})
+    add_tests("loopback", {timeout = 90})
+target_end()

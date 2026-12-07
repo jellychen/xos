@@ -3,11 +3,20 @@
  * @brief Implements complete-packet POSIX I/O with bounded poll waits.
  */
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#define XOS_NET_PROXY_HAVE_MMSG
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
+
 #include "posix-device.h"
 
 #include "network-backend.h"
+#include "virtual-network.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -18,6 +27,12 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+
+#if defined(XOS_NET_PROXY_HAVE_MMSG)
+#include <linux/if_tun.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#endif
 
 namespace XOS::NetProxy::Detail {
 namespace {
@@ -48,6 +63,33 @@ ssize_t ReceiveDatagram(int descriptor, std::span<std::byte> buffer) noexcept {
         return -1;
     }
     return size;
+}
+
+/**
+ * @brief Read one unframed TUN packet with room to detect bytes beyond the caller's capacity.
+ * @param descriptor Nonblocking packet descriptor.
+ * @param buffer Borrowed packet destination.
+ * @return Bytes read or a native error. Truncation reports EMSGSIZE.
+ */
+ssize_t ReceiveTun(int descriptor, std::span<std::byte> buffer) noexcept {
+#if defined(XOS_NET_PROXY_HAVE_MMSG)
+    // The Linux TUN driver consumes one packet across the entire readv request.
+    const auto                 capacity = std::min(buffer.size(), kMaximumPacketSize);
+    std::byte                  overflow;
+    const std::array<iovec, 2> fragments{
+        {{buffer.data(), capacity}, {&overflow, 1}}
+    };
+    const auto size = buffer.size() > capacity ? read(descriptor, buffer.data(), capacity + 1)
+                                               : readv(descriptor, fragments.data(), 2);
+    if (size > static_cast<ssize_t>(capacity)) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+    return size;
+#else
+    // Host-provided descriptors can implement scalar reads without scatter/gather support.
+    return read(descriptor, buffer.data(), buffer.size());
+#endif
 }
 
 /**
@@ -115,7 +157,7 @@ Result<std::size_t> PosixDevice::ReadPacket(
     Common::Deadline     deadline) noexcept {
     for (;;) {
         const auto size = packet_socket_ ? ReceiveDatagram(descriptor_.Get(), buffer)
-                                         : read(descriptor_.Get(), buffer.data(), buffer.size());
+                                         : ReceiveTun(descriptor_.Get(), buffer);
         if (size > 0) {
             return Result<std::size_t>::Success(static_cast<std::size_t>(size));
         }
@@ -165,6 +207,121 @@ Result<void> PosixDevice::WritePacket(
 }
 
 /**
+ * @brief Receive several Linux datagrams with one syscall, preserving per-datagram errors.
+ * @param slots Distinct buffers in packet order.
+ * @param deadline Maximum wait for readable messages.
+ * @return Number of messages consumed or an error when nothing was read.
+ */
+Result<std::size_t> PosixDevice::ReadPackets(
+    std::span<PacketReadSlot> slots,
+    Common::Deadline          deadline) noexcept {
+#if defined(XOS_NET_PROXY_HAVE_MMSG)
+    if (packet_socket_ && slots.size() > 1 && slots.size() <= kMaximumPacketBatchSize) {
+        using CountResult = Result<std::size_t>;
+        std::array<iovec, kMaximumPacketBatchSize>   buffers;
+        std::array<mmsghdr, kMaximumPacketBatchSize> messages;
+        for (std::size_t index = 0; index < slots.size(); ++index) {
+            buffers[index]  = {slots[index].buffer_.data(), slots[index].buffer_.size()};
+            messages[index] = {};
+            messages[index].msg_hdr.msg_iov    = &buffers[index];
+            messages[index].msg_hdr.msg_iovlen = 1;
+        }
+        for (;;) {
+            const int count = recvmmsg(
+                descriptor_.Get(),
+                messages.data(),
+                static_cast<unsigned>(slots.size()),
+                MSG_DONTWAIT,
+                nullptr);
+            if (count > 0) {
+                const auto received = static_cast<std::size_t>(count);
+                for (std::size_t index = 0; index < received; ++index) {
+                    auto&       slot    = slots[index];
+                    const auto& message = messages[index];
+                    slot.size_          = message.msg_len;
+                    if ((message.msg_hdr.msg_flags & MSG_TRUNC) != 0) {
+                        slot.error_ = std::make_error_code(std::errc::message_size);
+                    } else if (message.msg_len == 0) {
+                        slot.error_ = std::make_error_code(std::errc::not_connected);
+                    } else {
+                        slot.error_.clear();
+                    }
+                }
+                return CountResult::Success(received);
+            }
+
+            const int error = count == 0 ? EAGAIN : errno;
+            if (error == ENOSYS) {
+                break;
+            }
+            if (error != EAGAIN && error != EWOULDBLOCK && error != EINTR) {
+                return CountResult::Failure(std::error_code(error, std::generic_category()));
+            }
+            if (deadline.IsExpired()) {
+                return CountResult::Failure(std::make_error_code(std::errc::timed_out));
+            }
+            if (const auto wait = Wait(descriptor_.Get(), POLLIN, deadline); wait) {
+                return CountResult::Failure(wait);
+            }
+        }
+    }
+#endif
+    return PacketDevice::ReadPackets(slots, deadline);
+}
+
+/**
+ * @brief Submit Linux datagrams with one syscall and report the confirmed prefix.
+ * @param packets Borrowed packet views already validated by VirtualNetwork.
+ * @param deadline Maximum wait for space if no packet was accepted.
+ * @return Confirmed datagram count and any known error.
+ */
+PacketWriteResult PosixDevice::WritePackets(
+    std::span<const PacketView> packets,
+    Common::Deadline            deadline) noexcept {
+#if defined(XOS_NET_PROXY_HAVE_MMSG)
+    if (packet_socket_ && packets.size() > 1 && packets.size() <= kMaximumPacketBatchSize) {
+        std::array<iovec, kMaximumPacketBatchSize>   buffers;
+        std::array<mmsghdr, kMaximumPacketBatchSize> messages;
+        for (std::size_t index = 0; index < packets.size(); ++index) {
+            const auto packet = packets[index];
+            // The send syscall borrows the memory as read-only through a mutable C pointer.
+            buffers[index]  = {const_cast<std::byte*>(packet.data()), packet.size()};
+            messages[index] = {};
+            messages[index].msg_hdr.msg_iov    = &buffers[index];
+            messages[index].msg_hdr.msg_iovlen = 1;
+        }
+        for (;;) {
+            const int count = sendmmsg(
+                descriptor_.Get(),
+                messages.data(),
+                static_cast<unsigned>(packets.size()),
+                kSendFlags | MSG_DONTWAIT);
+            if (count > 0) {
+                const auto sent = static_cast<std::size_t>(count);
+                // A positive result only confirms the prefix. The kernel may omit a later error.
+                return {sent, {}};
+            }
+
+            const int error = count == 0 ? EAGAIN : errno;
+            if (error == ENOSYS) {
+                break;
+            }
+            if (error != EAGAIN && error != EWOULDBLOCK && error != EINTR) {
+                return {0, std::error_code(error, std::generic_category())};
+            }
+            if (deadline.IsExpired()) {
+                return {0, std::make_error_code(std::errc::timed_out)};
+            }
+            if (const auto wait = Wait(descriptor_.Get(), POLLOUT, deadline); wait) {
+                return {0, wait};
+            }
+        }
+    }
+#endif
+    return PacketDevice::WritePackets(packets, deadline);
+}
+
+/**
  * @brief Securely adopt a platform-provided nonblocking packet descriptor.
  * @param descriptor Owned unframed TUN or packet socket descriptor.
  * @param name Name copied into the packet device.
@@ -202,8 +359,25 @@ Result<std::unique_ptr<PacketDevice>> AdoptVirtualNetworkDescriptor(
             return DeviceResult::Failure(std::make_error_code(std::errc::operation_not_supported));
         }
 #endif
-    } else if (!S_ISCHR(metadata.st_mode)) {
-        return DeviceResult::Failure(std::make_error_code(std::errc::wrong_protocol_type));
+    } else {
+        if (!S_ISCHR(metadata.st_mode)) {
+            return DeviceResult::Failure(std::make_error_code(std::errc::wrong_protocol_type));
+        }
+#if defined(XOS_NET_PROXY_HAVE_MMSG)
+        // TUNGETIFF identifies TUN versus TAP and exposes virtio framing. It also reports
+        // IFF_NOFILTER, which aliases IFF_NO_PI, so the caller must configure packet-info mode.
+        ifreq interface{};
+        if (ioctl(descriptor, TUNGETIFF, &interface) == -1) {
+            const auto error = errno;
+            return DeviceResult::Failure(
+                error == ENOTTY ? std::make_error_code(std::errc::wrong_protocol_type)
+                                : std::error_code(error, std::generic_category()));
+        }
+        constexpr int mode = TUN_TYPE_MASK | IFF_VNET_HDR | IFF_DETACH_QUEUE;
+        if ((interface.ifr_flags & mode) != IFF_TUN) {
+            return DeviceResult::Failure(std::make_error_code(std::errc::wrong_protocol_type));
+        }
+#endif
     }
     const int flags           = fcntl(descriptor, F_GETFL);
     const int descriptorFlags = fcntl(descriptor, F_GETFD);

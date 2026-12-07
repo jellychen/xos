@@ -85,6 +85,11 @@ struct LineMaterial {
      * @brief Apply the View's scene fog to the covered stroke color.
      */
     bool fog_{true};
+
+    /**
+     * @brief Test scene depth when drawing the stroke. False also prevents writing scene depth.
+     */
+    bool depth_test_{true};
 };
 
 }  // namespace XOS::Nerion

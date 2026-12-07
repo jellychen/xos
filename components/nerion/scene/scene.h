@@ -204,6 +204,12 @@ public:
     bool shadows_enabled_{};
 
     /**
+     * @brief Include back faces of double-sided glass in the camera's transmission backdrop.
+     * @details Disable to sample only opaque surfaces and skip the extra scene capture.
+     */
+    bool transmission_backfaces_enabled_{true};
+
+    /**
      * @brief Width and height of each square shadow map in pixels. Use a power of two from 64 to
      * 2048.
      */

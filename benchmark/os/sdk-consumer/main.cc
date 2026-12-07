@@ -65,6 +65,18 @@ int main() {
     if (language != "zh-Hans") {
         return 8;
     }
+    const auto port   = Os::GetPortUsage(0);
+    const auto parent = Os::GetParentProcessInfo(0);
+    if (port || port.GetError() != std::errc::invalid_argument || parent ||
+        parent.GetError() != std::errc::invalid_argument) {
+        return 9;
+    }
+    if (!Os::Supports("list_processes")) {
+        const auto processes = Os::ListProcesses();
+        if (processes || !Os::IsUnsupported(processes.GetError())) {
+            return 10;
+        }
+    }
     std::cout << "NXR OS SDK PASS (" << Os::GetBackend() << ")\n";
     return 0;
 }

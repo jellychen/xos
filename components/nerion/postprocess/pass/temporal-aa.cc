@@ -5,6 +5,7 @@
 
 #include "temporal-aa.h"
 #include "supersampling.h"
+#include "../../adapter/scene-raster.h"
 #include "taa-history.h"
 #include "../taa-options.h"
 #include "../../adapter/frame.h"
@@ -71,7 +72,7 @@ void AppendTemporalAa(
             frame.targets_[hold].sample_depth_ = pass.screen_lighting_.has_value();
             // The first View approximates offsets that have not been sampled yet.
             if (options.samples_per_frame_ == 1) {
-                frame.passes_.emplace_back(initial);
+                AppendSceneRaster(frame, initial);
             } else {
                 AppendSupersampling(
                     frame, initial, {options.samples_per_frame_, options.unbiased_}, false);

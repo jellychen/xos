@@ -296,10 +296,22 @@ private:
         event.kind_   = IoEvent::Kind::WRITE;
     }
 
-    std::unique_ptr<Readiness> queue_ = CreateReadiness();  ///< Native readiness queue.
-    std::unordered_map<std::uintptr_t, std::unique_ptr<SocketState>> sockets_;  ///< Live sockets.
-    std::uintptr_t          generation_ = 0;  ///< Last issued socket identity.
-    std::array<char, 65536> input_;  ///< Shared scratch buffer for one nonblocking receive.
+    /**
+     * @brief Native readiness queue.
+     */
+    std::unique_ptr<Readiness> queue_ = CreateReadiness();
+    /**
+     * @brief Live sockets.
+     */
+    std::unordered_map<std::uintptr_t, std::unique_ptr<SocketState>> sockets_;
+    /**
+     * @brief Last issued socket identity.
+     */
+    std::uintptr_t generation_ = 0;
+    /**
+     * @brief Shared scratch buffer for one nonblocking receive.
+     */
+    std::array<char, 65536> input_;
 };
 
 }  // namespace

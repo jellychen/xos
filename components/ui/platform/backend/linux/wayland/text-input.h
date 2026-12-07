@@ -6,6 +6,7 @@
 #ifndef NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_TEXT_INPUT_H
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_TEXT_INPUT_H
 
+#include "key-repeat.h"
 #include "../../../text-input-event.h"
 #include "../../../text-input-state.h"
 #include "../../../utf8-surrounding-text.h"
@@ -74,6 +75,19 @@ public:
      */
     void Update(WaylandWindow* view, const TextInputState& state);
 
+    /**
+     * @brief Respect the next held-key deadline when blocking in the native event loop.
+     * @param timeout Maximum wait requested by application and connection work.
+     * @return Maximum wait rounded up to the poll timer's millisecond resolution.
+     */
+    [[nodiscard]] std::chrono::milliseconds LimitRepeatWait(
+        std::chrono::milliseconds timeout) const noexcept;
+
+    /**
+     * @brief Run a due repeat after native events had a chance to release the key or focus.
+     */
+    void DispatchKeyRepeat();
+
 private:
 
     /**
@@ -123,11 +137,20 @@ private:
     void SubmitState(WaylandWindow* view, const TextInputState& state, bool fromInputMethod);
 
     /**
-     * @brief Translate a pressed key, consulting the XKB layout and compose table.
+     * @brief Process a physical keyboard event and update the held-key schedule.
      * @param serial Compositor input serial.
      * @param key Linux evdev key number.
+     * @param state Wayland's pressed or released state.
      */
-    void Key(std::uint32_t serial, std::uint32_t key);
+    void OnKey(std::uint32_t serial, std::uint32_t key, std::uint32_t state);
+
+    /**
+     * @brief Dispatch a key using current modifiers and the local compose table.
+     * @param view Active native keyboard target.
+     * @param key Linux evdev key number.
+     * @param state Current editor context.
+     */
+    void DispatchKey(WaylandWindow& view, std::uint32_t key, const TextInputState& state);
 
     /**
      * @brief Apply the current native input-method transaction in protocol order.
@@ -179,6 +202,11 @@ private:
      * @brief Compiled keyboard mapping and current modifiers.
      */
     xkb_state* keys_ = nullptr;
+
+    /**
+     * @brief Held-key deadline driven by compositor preferences and the Wayland poll loop.
+     */
+    WaylandKeyRepeat repeat_;
 
     /**
      * @brief Native compose state for dead keys and local compose sequences.

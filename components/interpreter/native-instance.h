@@ -6,25 +6,37 @@
 #ifndef COMPONENTS_INTERPRETER_NATIVE_INSTANCE_H
 #define COMPONENTS_INTERPRETER_NATIVE_INSTANCE_H
 
-#include "runtime.h"
+#include <v8.h>
+
+#include <memory>
+#include <variant>
 
 namespace XOS::Interpreter::Detail {
 
+class Runtime;
+
 /**
- * @brief Holds shared ownership of one native object exposed through a JavaScript instance.
+ * @brief Tracks one JS wrapper for a shared or host-owned native instance.
  */
 struct NativeInstance {
     /**
-     * @brief Clear the weak handle in the first GC callback.
+     * @brief Clear the weak handle and queue the native record for release outside GC.
      * @param info Weak callback parameters identifying the collected wrapper.
      */
     static void ResetHandle(const v8::WeakCallbackInfo<NativeInstance>& info);
 
     /**
-     * @brief Release native ownership in the second GC callback.
-     * @param info Weak callback parameters identifying the collected wrapper.
+     * @brief Pin the native object for use even when the wrapper only borrows it.
+     * @return Shared reference, or empty if a host-owned instance has been destroyed.
      */
-    static void ReleaseObject(const v8::WeakCallbackInfo<NativeInstance>& info);
+    [[nodiscard]] std::shared_ptr<void> LockObject() const noexcept;
+
+    /**
+     * @brief Check whether a shared pointer names the same ownership as this wrapper.
+     * @param object Pointer with the same stored native address.
+     * @return True when both refer to the same control block.
+     */
+    [[nodiscard]] bool HasOwner(const std::shared_ptr<void>& object) const noexcept;
 
     /**
      * @brief Runtime that owns this record and outlives its callbacks.
@@ -37,9 +49,19 @@ struct NativeInstance {
     const void* class_id_;
 
     /**
-     * @brief C++ object retained for the life of its wrapper.
+     * @brief Exact C++ type used for wrapper identity and typed argument validation.
      */
-    std::shared_ptr<void> object_;
+    const void* native_type_;
+
+    /**
+     * @brief Address used as the registry key, retained even if the native instance expires.
+     */
+    const void* address_;
+
+    /**
+     * @brief The wrapper either shares native ownership or observes host-owned data weakly.
+     */
+    std::variant<std::shared_ptr<void>, std::weak_ptr<void>> owner_;
 
     /**
      * @brief Weak wrapper handle reset before native destruction.
@@ -47,9 +69,9 @@ struct NativeInstance {
     v8::Global<v8::Object> wrapper_;
 
     /**
-     * @brief Stable position in the live instance list until V8 collects the wrapper.
+     * @brief Next record queued for destruction after V8 finishes its callbacks.
      */
-    std::list<NativeInstance>::iterator entry_;
+    NativeInstance* next_retired_ = nullptr;
 };
 
 }  // namespace XOS::Interpreter::Detail

@@ -131,11 +131,11 @@ public:
     }
 
     /**
-     * @brief Return the cached local-space sorting origin of a line or point cloud.
-     * @return Bounds midpoint for lines or points and the local origin for triangles.
+     * @brief Return the cached local-space origin used for depth sorting.
+     * @return Local bounds midpoint, or the primitive's fallback sorting origin.
      */
     [[nodiscard]] Vec3 SortCenter() const noexcept {
-        return primitive_center_;
+        return bounds_ ? bounds_->center_ : primitive_center_;
     }
 
     /**

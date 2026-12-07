@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_GLES_WIDE_LINE_H
 
 #include "../../../glsl-wide-line.h"
+#include "../../../wide-line-cap-shading.h"
 
 #include <string>
 
@@ -18,7 +19,11 @@ namespace XOS::Nerion::Detail {
  * @return Complete source owned by the caller.
  */
 inline std::string GlesWideLineSource(const char* stage) {
-    return std::string{"#version 300 es\n"} + glslWideLineControls + stage;
+    std::string source = std::string{"#version 300 es\n"} + glslWideLineControls;
+    if (stage == glslWideLineFragment) {
+        source.append("#define float2 vec2\n").append(kWideLineCapShading).append("#undef float2\n");
+    }
+    return source + stage;
 }
 
 }  // namespace XOS::Nerion::Detail

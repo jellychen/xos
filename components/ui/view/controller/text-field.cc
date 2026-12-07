@@ -86,21 +86,21 @@ constexpr std::size_t kUndoLimit = 64;
  * @param text Borrowed committed text.
  * @return Ordered UTF-16 offsets, including both ends.
  */
-std::vector<std::size_t> GetBreaks(std::u16string_view text) {
-    std::vector<std::size_t> breaks{0};
+std::vector<std::uint32_t> FindGraphemeBreaks(std::u16string_view text) {
+    std::vector<std::uint32_t> breaks{0};
     if (!text.empty()) {
         if (auto unicode = Detail::GetTextUnicode()) {
             auto iterator = unicode->makeBreakIterator(SkUnicode::BreakType::kGraphemes);
             if (iterator && iterator->setText(text.data(), static_cast<int>(text.size()))) {
                 for (auto pos = iterator->first(); !iterator->isDone(); pos = iterator->next()) {
                     if (pos > 0) {
-                        breaks.push_back(static_cast<std::size_t>(pos));
+                        breaks.push_back(static_cast<std::uint32_t>(pos));
                     }
                 }
             }
         }
         if (breaks.back() != text.size()) {
-            breaks.push_back(text.size());
+            breaks.push_back(static_cast<std::uint32_t>(text.size()));
         }
     }
     return breaks;
@@ -112,7 +112,7 @@ std::vector<std::size_t> GetBreaks(std::u16string_view text) {
  * @param index Requested position.
  * @return Position of a valid caret boundary.
  */
-std::size_t ClampBoundary(const std::vector<std::size_t>& breaks, std::size_t index) {
+std::size_t ClampBoundary(const std::vector<std::uint32_t>& breaks, std::size_t index) {
     return *std::prev(std::upper_bound(breaks.begin(), breaks.end(), index));
 }
 
@@ -257,6 +257,7 @@ bool TextField::SetText(std::string_view text) {
     }
     edit_.text_  = std::move(value);
     edit_.caret_ = edit_.anchor_ = edit_.text_.size();
+    std::vector<std::uint32_t>().swap(grapheme_breaks_);
     undo_.clear();
     redo_.clear();
     CancelTextComposition();
@@ -287,6 +288,10 @@ bool TextField::SetInputType(InputType type) {
     undo_.clear();
     redo_.clear();
     CancelTextComposition();
+    if (previous != input_type_ &&
+        (previous == InputType::PASSWORD || input_type_ == InputType::PASSWORD)) {
+        InvalidateAccessibilityTree();
+    }
     InvalidateText();
     return true;
 }
@@ -305,6 +310,9 @@ bool TextField::SetMultiline(bool multiline) {
     }
     undo_.clear();
     redo_.clear();
+    if (previous != multiline_) {
+        InvalidateAccessibilityTree();
+    }
     InvalidateText();
     InvalidateMeasurement();
     return true;
@@ -316,7 +324,7 @@ bool TextField::SetMultiline(bool multiline) {
  * @param caret Moving endpoint in UTF-16 code units.
  */
 void TextField::SetSelection(std::size_t anchor, std::size_t caret) {
-    const auto breaks = GetBreaks(edit_.text_);
+    const auto& breaks = GetGraphemeBreaks();
     ++revision_;
     edit_.anchor_ = ClampBoundary(breaks, anchor);
     edit_.caret_  = ClampBoundary(breaks, caret);
@@ -444,20 +452,29 @@ bool TextField::OnTextInput(const TextInputEvent& event) {
     const auto range =
         event.replacement_.value_or(marked_.empty() ? std::pair(first, last) : marked_range_);
     switch (event.type_) {
-    case TextInputEvent::Type::MARK:
+    case TextInputEvent::Type::MARK: {
         if (event.text_.empty()) {
             CancelTextComposition();
-        } else if (event.text_.size() <= max_length_) {
-            marked_range_ = {
-                std::min(range.first, edit_.text_.size()),
-                std::min(std::max(range.second, range.first), edit_.text_.size())};
+            return true;
+        }
+        const auto markFirst = std::min(range.first, edit_.text_.size());
+        const auto markLast  = std::clamp(range.second, markFirst, edit_.text_.size());
+        if (event.text_.size() <= max_length_ && Detail::IsWellFormedUtf16(event.text_) &&
+            Detail::IsUtf16Boundary(edit_.text_, markFirst) &&
+            Detail::IsUtf16Boundary(edit_.text_, markLast)) {
+            const auto markOffset = [&](std::size_t index) {
+                index = std::min(index, event.text_.size());
+                return Detail::IsUtf16Boundary(event.text_, index) ? index : index - 1;
+            };
+            marked_range_        = {markFirst, markLast};
             marked_              = event.text_;
-            marked_anchor_       = std::min(event.mark_start_, marked_.size());
-            marked_caret_        = std::min(event.mark_end_, marked_.size());
+            marked_anchor_       = markOffset(event.mark_start_);
+            marked_caret_        = markOffset(event.mark_end_);
             marked_caret_hidden_ = event.hide_mark_caret_;
             InvalidateText();
         }
         return true;
+    }
     case TextInputEvent::Type::UNMARK: CancelTextComposition(); return true;
     case TextInputEvent::Type::CONFIRM_MARKED:
         if (!marked_.empty()) {
@@ -652,6 +669,17 @@ bool TextField::IsValid(std::u16string_view text) const noexcept {
 }
 
 /**
+ * @brief Segment committed text once between changes to its contents.
+ * @return UTF-16 boundaries in document order, including the beginning and end.
+ */
+const std::vector<std::uint32_t>& TextField::GetGraphemeBreaks() const {
+    if (grapheme_breaks_.empty()) {
+        grapheme_breaks_ = FindGraphemeBreaks(edit_.text_);
+    }
+    return grapheme_breaks_;
+}
+
+/**
  * @brief Replace a selection or native IME range in one reversible edit.
  * @param first Initial code unit of the requested range.
  * @param last End code unit of the requested range.
@@ -672,11 +700,12 @@ bool TextField::Replace(
             return false;
         }
     } else {
-        const auto breaks = GetBreaks(edit_.text_);
-        first             = ClampBoundary(breaks, first);
-        last              = ClampBoundary(breaks, std::max(first, last));
+        const auto& breaks = GetGraphemeBreaks();
+        first              = ClampBoundary(breaks, first);
+        last               = ClampBoundary(breaks, std::max(first, last));
     }
-    if (text.size() > max_length_) {
+    const auto retained = edit_.text_.size() - (last - first);
+    if (text.size() > max_length_ - retained) {
         CancelTextComposition();
         return false;
     }
@@ -697,12 +726,17 @@ bool TextField::Replace(
             redo_.clear();
         }
         edit_.text_ = std::move(next);
+        grapheme_breaks_.clear();
     }
     edit_.anchor_ = edit_.caret_ = first + text.size();
     if (selectionAfter) {
-        const auto breaks = GetBreaks(edit_.text_);
-        edit_.anchor_     = ClampBoundary(breaks, selectionAfter->first);
-        edit_.caret_      = ClampBoundary(breaks, selectionAfter->second);
+        const auto& breaks = GetGraphemeBreaks();
+        edit_.anchor_      = ClampBoundary(breaks, selectionAfter->first);
+        edit_.caret_       = ClampBoundary(breaks, selectionAfter->second);
+    } else if (edit_.caret_ > 0 && edit_.caret_ < edit_.text_.size()) {
+        // Insertion or deletion can join characters on both sides of the edit.
+        const auto& breaks = GetGraphemeBreaks();
+        edit_.anchor_ = edit_.caret_ = *std::lower_bound(breaks.begin(), breaks.end(), edit_.caret_);
     }
     InvalidateText();
     if (changed) {
@@ -731,6 +765,7 @@ bool TextField::Execute(TextCommand command, bool extend) {
             to.push_back(std::move(edit_));
             edit_ = std::move(from.back());
             from.pop_back();
+            grapheme_breaks_.clear();
             CancelTextComposition();
             InvalidateText();
             NotifyChanged();
@@ -753,7 +788,7 @@ bool TextField::Execute(TextCommand command, bool extend) {
     case TextCommand::RIGHT:
     case TextCommand::BACKSPACE:
     case TextCommand::DELETE_FORWARD: {
-        const auto breaks = GetBreaks(edit_.text_);
+        const auto& breaks = GetGraphemeBreaks();
         const auto prev   = std::lower_bound(breaks.begin(), breaks.end(), caret);
         const auto next   = std::upper_bound(breaks.begin(), breaks.end(), caret);
         const auto left   = prev == breaks.begin() ? 0 : *std::prev(prev);
@@ -854,15 +889,17 @@ void TextField::LayoutText(float width) const {
     paragraph_.reset();
     paragraph_direction_ = direction;
     text_width_          = width;
-    auto display         = edit_.text_;
-    mask_breaks_.clear();
+    std::u16string display;
     if (input_type_ == InputType::PASSWORD) {
-        mask_breaks_ = GetBreaks(display);
-        display.assign(mask_breaks_.size() - 1, u'\u2022');
-    } else if (!marked_.empty()) {
-        display.replace(marked_range_.first, marked_range_.second - marked_range_.first, marked_);
-    } else if (!focused_ && !inactive_caption_.empty()) {
+        display.assign(GetGraphemeBreaks().size() - 1, u'\u2022');
+    } else if (marked_.empty() && !focused_ && !inactive_caption_.empty()) {
         display = inactive_caption_;
+    } else {
+        display = edit_.text_;
+        if (!marked_.empty()) {
+            display.replace(
+                marked_range_.first, marked_range_.second - marked_range_.first, marked_);
+        }
     }
     display_length_        = display.size();
     const bool placeholder = display.empty() && !placeholder_.empty();
@@ -941,11 +978,11 @@ Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds) c
  * @return UTF-16 position or password bullet index.
  */
 std::size_t TextField::GetDisplayOffset(std::size_t offset) const noexcept {
-    return mask_breaks_.empty()
+    return input_type_ != InputType::PASSWORD || grapheme_breaks_.empty()
                ? offset
                : static_cast<std::size_t>(
-                     std::lower_bound(mask_breaks_.begin(), mask_breaks_.end(), offset) -
-                     mask_breaks_.begin());
+                     std::lower_bound(grapheme_breaks_.begin(), grapheme_breaks_.end(), offset) -
+                     grapheme_breaks_.begin());
 }
 
 /**
@@ -1034,10 +1071,11 @@ std::size_t TextField::HitIndex(float x, float y) const {
     const auto glyph = paragraph_->getGlyphPositionAtCoordinate(
         x - kInset - alignment_x_ + scroll_.x(), y - GetTextOriginY(scroll_.y()));
     const auto index = static_cast<std::size_t>(std::max(0, glyph.position));
-    if (!mask_breaks_.empty()) {
-        return mask_breaks_[std::min(index, mask_breaks_.size() - 1)];
+    const auto& breaks = GetGraphemeBreaks();
+    if (input_type_ == InputType::PASSWORD) {
+        return breaks[std::min(index, breaks.size() - 1)];
     }
-    return ClampBoundary(GetBreaks(edit_.text_), index);
+    return ClampBoundary(breaks, index);
 }
 
 /**

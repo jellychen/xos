@@ -50,7 +50,8 @@ public:
         constructor_ = [](const Detail::NativeArguments& arguments) {
             return Detail::Invoke<Args...>(
                 [](auto&&... values) {
-                    return std::make_shared<T>(std::forward<decltype(values)>(values)...);
+                    return Detail::OwnNewNativeObject(
+                        std::make_shared<T>(std::forward<decltype(values)>(values)...));
                 },
                 arguments,
                 std::index_sequence_for<Args...>{});
@@ -102,7 +103,8 @@ private:
         constructor_ = [factory = std::move(factory)](const Detail::NativeArguments& arguments) {
             return Detail::Invoke<Args...>(
                 [&factory](auto&&... values) {
-                    return std::shared_ptr<T>(factory(std::forward<decltype(values)>(values)...));
+                    return Detail::OwnNativeObject(
+                        std::shared_ptr<T>(factory(std::forward<decltype(values)>(values)...)));
                 },
                 arguments,
                 std::index_sequence_for<Args...>{});

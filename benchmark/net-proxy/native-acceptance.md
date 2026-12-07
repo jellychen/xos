@@ -2,6 +2,20 @@
 
 在隔离设备或虚拟机中运行。测试使用文档保留地址 `198.51.100.29` 和 `198.51.100.30`，只添加测试路由。包探针要求收到精确的 UDP 回包，并检查虚拟网卡的双向包数和字节数。
 
+## 发行前检查
+
+从仓库根目录运行 `python3 benchmark/net-proxy/release-check.py`，验证构建、安装目录迁移、下游运行和卸载。Linux 隔离环境可加 `--native`，同时验证真实 TUN 的描述符接入、IPv4 回包、IPv6 地址、流量统计和吞吐。Windows 隔离会话可加 `--native --wintun <DLL>`，同时验证 WinINet 恢复和真实 Wintun 收发。
+
+每次发行记录操作系统、架构、SDK 或驱动版本，以及各项测试的实际结果。签名、授权、原生网卡收发及代理恢复应在对应环境验证。以下是目前的验证范围。
+
+- **Linux ARM64** 已在隔离虚拟机验证真实 TUN 和批量回退，迁移后的 SDK 也已通过交叉链接。
+- **macOS ARM64** 已验证应用只使用迁移后的 SDK 即可编译运行，包括 Apple 桥接链接检查。签名的 Packet Tunnel 宿主仍待实际运行。
+- **Windows x64** 已通过迁移后的 SDK 交叉链接。此前已验证 Wine 中的 WinINet 恢复和通用回归，原生 WinINet 与 Wintun 仍待在 Windows 验收。
+- **Android** 已在 API 35 模拟器完成授权、收发、计数和代理恢复，真机验收仍待完成。
+- **iOS ARM64** 已完成扩展交叉构建及迁移后 SDK 链接，签名后装机和 VPN 授权仍待验收。
+- **HarmonyOS** 已验证宿主桥接的描述符、收发和流量计数，DevEco 构建及真机 VPN 授权仍待验收。
+- **WASI** 已验证安装包迁移后可供下游交叉编译和链接。自定义包设备已有运行回归。
+
 ## Windows 原生 Wintun 与 WinINet
 
 ```powershell

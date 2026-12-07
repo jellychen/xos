@@ -18,6 +18,7 @@ void Element::SetEnabled(bool enabled) {
     if (enabled_ != enabled) {
         enabled_ = enabled;
         RefreshEnabled(!parent_ || parent_->IsEnabled());
+        InvalidateAccessibilityTree();
         Invalidate();
         auto* root = this;
         while (root->parent_) {

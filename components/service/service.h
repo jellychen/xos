@@ -1,45 +1,381 @@
 /**
  * @file service.h
- * @brief Provides a single-threaded event loop for HTTP, WebSocket and DNS servers.
+ * @brief Provides a single-threaded event loop for native network servers.
  */
 
 #ifndef XOS_SERVICE_SERVICE_H
 #define XOS_SERVICE_SERVICE_H
 
-#include "dns-question.h"
-#include "dns-reply.h"
-#include "endpoint.h"
-#include "http-request.h"
-#include "http-response.h"
-#include "listen-result.h"
-#include "tls-options.h"
-#include "websocket-event.h"
-
+#include <array>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
-#include <cstddef>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace XOS::Service {
+
+/**
+ * @brief Requests an IPv4 or IPv6 listener, on loopback by default.
+ */
+struct Endpoint {
+    /**
+     * @brief Local port. Zero chooses a free port.
+     */
+    std::uint16_t port_ = 0;
+    /**
+     * @brief Borrowed numeric IP, read only during binding.
+     */
+    std::string_view address_ = "127.0.0.1";
+};
+
+/**
+ * @brief Reports the result of starting a server.
+ */
+struct ListenResult {
+    /**
+     * @brief Listener identity, valid until closed.
+     */
+    std::uintptr_t id_ = 0;
+    /**
+     * @brief Bound port, including the resolved ephemeral port.
+     */
+    std::uint16_t port_ = 0;
+    /**
+     * @brief Bind or backend error on failure.
+     */
+    std::error_code error_;
+
+    /**
+     * @brief Check whether the listener started.
+     * @return True on success.
+     */
+    explicit operator bool() const noexcept {
+        return id_ != 0 && !error_;
+    }
+};
+
+/**
+ * @brief An owned HTTP request with normalized header names.
+ */
+struct HttpRequest {
+    /**
+     * @brief Request method, such as GET or POST.
+     */
+    std::string method_;
+    /**
+     * @brief Request target, including any query string.
+     */
+    std::string target_;
+    /**
+     * @brief HTTP/1.0 or HTTP/1.1.
+     */
+    std::string version_;
+    /**
+     * @brief Lowercase names in wire order.
+     */
+    std::vector<std::pair<std::string, std::string>> headers_;
+    /**
+     * @brief Decoded request bytes, which can contain NUL.
+     */
+    std::string body_;
+
+    /**
+     * @brief Borrow the first value of a header.
+     * @param name Lowercase ASCII header name.
+     * @return Value valid for the lifetime of the request, or an empty view.
+     */
+    [[nodiscard]] std::string_view GetHeader(std::string_view name) const noexcept;
+};
+
+/**
+ * @brief An owned response. Default initialization produces an empty 200 response.
+ */
+struct HttpResponse {
+    /**
+     * @brief Outgoing bytes, omitted on HEAD and bodyless status codes.
+     */
+    std::string body_;
+    /**
+     * @brief Final HTTP status code between 200 and 599.
+     */
+    unsigned status_ = 200;
+    /**
+     * @brief Extra response fields.
+     */
+    std::vector<std::pair<std::string, std::string>> headers_;
+
+    /**
+     * @brief Construct a UTF-8 plain-text response.
+     * @param text Borrowed response text, copied into the response.
+     * @param status HTTP status code, defaulting to 200.
+     * @return Owned response with a plain-text content type.
+     */
+    [[nodiscard]] static HttpResponse Text(std::string_view text, unsigned status = 200);
+};
+
+/**
+ * @brief Identifies a WebSocket callback and the meaning of its payload.
+ */
+enum class WebSocketEvent {
+    /**
+     * @brief The payload is the original HTTP request target.
+     */
+    OPEN,
+    /**
+     * @brief The payload is one complete valid UTF-8 message.
+     */
+    TEXT,
+    /**
+     * @brief The payload is one complete binary message.
+     */
+    BINARY,
+    /**
+     * @brief The connection has ended. The payload is empty.
+     */
+    CLOSE,
+};
+
+/**
+ * @brief A DNS question in presentation form with an absolute, lowercase name.
+ */
+struct DnsQuestion {
+    /**
+     * @brief Absolute name with a trailing dot and decimal escapes as needed.
+     */
+    std::string name_;
+    /**
+     * @brief Wire query type, such as 1 for A or 28 for AAAA.
+     */
+    std::uint16_t type_;
+    /**
+     * @brief Wire query class, normally 1 for IN.
+     */
+    std::uint16_t class_;
+};
+
+/**
+ * @brief An answer with the queried owner name and class.
+ */
+struct DnsAnswer {
+    /**
+     * @brief Wire record type, such as 1 for A.
+     */
+    std::uint16_t type_;
+    /**
+     * @brief Time to live in seconds.
+     */
+    std::uint32_t ttl_;
+    /**
+     * @brief Wire RDATA. Names in RDATA must be uncompressed.
+     */
+    std::string data_;
+};
+
+/**
+ * @brief An owned DNS response with optional answer records.
+ */
+struct DnsReply {
+    /**
+     * @brief Records belonging to the queried name.
+     */
+    std::vector<DnsAnswer> answers_;
+    /**
+     * @brief DNS RCODE between 0 and 15. Use 3 for NXDOMAIN.
+     */
+    std::uint8_t code_ = 0;
+    /**
+     * @brief Sets AA when the handler serves authoritative data.
+     */
+    bool authoritative_ = true;
+
+    /**
+     * @brief Append an A record.
+     * @param address Four IPv4 address octets in presentation order.
+     * @param ttl Time to live in seconds.
+     */
+    void AddA(const std::array<std::uint8_t, 4>& address, std::uint32_t ttl = 60);
+
+    /**
+     * @brief Append an AAAA record.
+     * @param address Sixteen IPv6 address octets in network order.
+     * @param ttl Time to live in seconds.
+     */
+    void AddAaaa(const std::array<std::uint8_t, 16>& address, std::uint32_t ttl = 60);
+};
+
+/**
+ * @brief Specifies a PKCS#12 bundle with the server key and certificate chain.
+ */
+struct TlsOptions {
+    /**
+     * @brief Local path of the PKCS#12 bundle.
+     */
+    std::filesystem::path identity_;
+    /**
+     * @brief Borrowed bundle password, read only when starting the listener.
+     */
+    std::string_view password_{};
+
+    /**
+     * @brief Optional SHA-1 thumbprint of an identity already in the Windows Current User MY store.
+     */
+    std::string_view windows_thumbprint_{};
+};
+
+/**
+ * @brief Keeps the transport envelope separate from the message contents.
+ */
+struct MailMessage {
+    /**
+     * @brief Envelope sender, empty for a delivery notification.
+     */
+    std::string sender_;
+
+    /**
+     * @brief Envelope recipients accepted for this delivery.
+     */
+    std::vector<std::string> recipients_;
+
+    /**
+     * @brief Complete RFC 5322 message bytes with CRLF and SMTP dot-stuffing removed.
+     */
+    std::string data_;
+};
+
+/**
+ * @brief One message in an application's mailbox snapshot.
+ */
+struct MailboxEntry {
+    /**
+     * @brief Stable nonzero message UID. Snapshots must sort by strictly increasing UID.
+     */
+    std::uint32_t uid_;
+
+    /**
+     * @brief Complete RFC 5322 message, including CRLF line endings.
+     */
+    std::string data_;
+};
+
+/**
+ * @brief An SSH command response returned by the application on the event loop thread.
+ */
+struct SshResult {
+    /**
+     * @brief Standard output bytes.
+     */
+    std::string output_;
+
+    /**
+     * @brief Process-style exit status reported to the SSH client.
+     */
+    std::uint32_t status_ = 0;
+};
+
+/**
+ * @brief Identifies an individual listener, including TLS variants.
+ */
+enum class Protocol {
+    HTTP,       ///< HTTP over TCP.
+    HTTPS,      ///< HTTP over TLS.
+    WEBSOCKET,  ///< WebSocket over TCP.
+    WSS,        ///< WebSocket over TLS.
+    DNS,        ///< DNS over UDP and TCP.
+    NTP,        ///< NTP over UDP.
+    MQTT,       ///< MQTT over TCP.
+    SMTP,       ///< SMTP over TCP.
+    SMTPS,      ///< SMTP over TLS.
+    IMAP,       ///< IMAP over TCP.
+    IMAPS,      ///< IMAP over TLS.
+    POP3,       ///< POP3 over TCP.
+    POP3S,      ///< POP3 over TLS.
+    SSH,        ///< SSH command service.
+    SFTP,       ///< SFTP over SSH.
+};
 
 /**
  * @brief Dispatches application handlers and native socket operations on one caller-owned thread.
  * @details Construct, operate, and destroy the loop on the same thread. Handlers execute on
  *          that thread and should return promptly. Handlers may send WebSocket messages or stop
- *          Run. Add or close listeners outside callbacks. Exceptions from handlers propagate
- *          after the affected connection is closed or the UDP listener is rearmed. Stop may
- *          also be called from another thread while the loop is alive.
+ *          Run. Add or close listeners outside callbacks. Failed callbacks are reported through
+ *          the optional error handler. Stop may also be called from another thread while the
+ *          loop is alive.
  */
 class EventLoop final {
 public:
 
     using HttpHandler =
-        std::function<HttpResponse(const HttpRequest&)>;             ///< HTTP response factory.
-    using DnsHandler = std::function<DnsReply(const DnsQuestion&)>;  ///< DNS response factory.
+        /**
+         * @brief HTTP response factory.
+         */
+        std::function<HttpResponse(const HttpRequest&)>;
+    /**
+     * @brief DNS response factory.
+     */
+    using DnsHandler = std::function<DnsReply(const DnsQuestion&)>;
     using WebSocketHandler =
-        std::function<void(std::uintptr_t, WebSocketEvent, std::string_view)>;  ///< Session
-                                                                                ///< callback.
-    using WebSocketFilter = std::function<bool(const HttpRequest&)>;  ///< Optional upgrade check.
+        /**
+         * @brief Session
+         */
+        std::function<void(std::uintptr_t, WebSocketEvent, std::string_view)>;
+    /**
+     * @brief callback.
+     */
+
+    /**
+     * @brief Optional upgrade check.
+     */
+    using WebSocketFilter = std::function<bool(const HttpRequest&)>;
+
+    /**
+     * @brief Accept or reject a complete SMTP delivery.
+     */
+    using MailHandler = std::function<bool(const MailMessage&)>;
+
+    /**
+     * @brief Check one SMTP envelope recipient before accepting its message data.
+     */
+    using RecipientFilter = std::function<bool(std::string_view)>;
+
+    /**
+     * @brief Authenticate a mailbox login and return the immutable INBOX snapshot.
+     * @details Return null to reject the login. Credentials are borrowed during the callback.
+     */
+    using MailboxHandler = std::function<
+        std::shared_ptr<const std::vector<MailboxEntry>>(std::string_view, std::string_view)>;
+
+    /**
+     * @brief Authenticate an MQTT CONNECT username and password. Empty credentials are possible.
+     */
+    using MqttAuthenticator = std::function<bool(std::string_view, std::string_view)>;
+
+    /**
+     * @brief Authenticate a user and password received through a verified SSH transport.
+     */
+    using SshAuthenticator = std::function<bool(std::string_view, std::string_view)>;
+
+    /**
+     * @brief Execute an application command for the authenticated user.
+     */
+    using SshCommand = std::function<SshResult(std::string_view, std::string_view)>;
+
+    /**
+     * @brief Maps absolute virtual paths to immutable file bytes for read-only SFTP.
+     */
+    using SftpFiles = std::unordered_map<std::string, std::string>;
+
+    /**
+     * @brief Reports a runtime error for a listener or connection on the loop thread.
+     */
+    using ErrorHandler = std::function<void(std::uintptr_t, std::error_code)>;
 
     /**
      * @brief Create the service loop without launching a thread.
@@ -85,7 +421,7 @@ public:
     /**
      * @brief Start HTTPS, optionally with WSS upgrades on the same port.
      * @param endpoint Numeric local IP and port.
-     * @param tls Local PEM certificate chain and private key.
+     * @param tls Local PKCS#12 server identity.
      * @param handler HTTP callback.
      * @param websocket Optional encrypted WebSocket callback.
      * @param filter Optional WebSocket upgrade check.
@@ -101,7 +437,7 @@ public:
     /**
      * @brief Start a standalone encrypted WebSocket listener.
      * @param endpoint Numeric local IP and port.
-     * @param tls Local PEM certificate chain and private key.
+     * @param tls Local PKCS#12 server identity.
      * @param handler WebSocket callback.
      * @param filter Optional WebSocket upgrade check.
      * @return Bound listener or a credential, transport, or bind error.
@@ -119,6 +455,113 @@ public:
      * @return Bound port and listener ID, or a start error.
      */
     [[nodiscard]] ListenResult ListenDns(const Endpoint& endpoint, const DnsHandler& handler);
+
+    /**
+     * @brief Listen for SMTP deliveries. Accepted messages are handed to the application.
+     * @param endpoint Numeric local IP and port.
+     * @param handler Local delivery callback.
+     * @param filter Optional envelope recipient check.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult ListenSmtp(
+        const Endpoint&        endpoint,
+        const MailHandler&     handler,
+        const RecipientFilter& filter = {});
+
+    /**
+     * @brief Listen for SMTP deliveries over implicit TLS.
+     * @param endpoint Numeric local IP and port.
+     * @param tls Server credentials.
+     * @param handler Local delivery callback.
+     * @param filter Optional envelope recipient check.
+     * @return Bound listener or a credential or start error.
+     */
+    [[nodiscard]] ListenResult ListenSmtps(
+        const Endpoint&        endpoint,
+        const TlsOptions&      tls,
+        const MailHandler&     handler,
+        const RecipientFilter& filter = {});
+
+    /**
+     * @brief Answer basic NTPv3 and NTPv4 UDP requests using the host clock.
+     * @param endpoint Numeric local IP and UDP port.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult ListenNtp(const Endpoint& endpoint);
+
+    /**
+     * @brief Listen for MQTT 3.1.1 clean-session publish and subscribe clients.
+     * @param endpoint Numeric local IP and port.
+     * @param auth Optional username/password authentication callback.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult ListenMqtt(
+        const Endpoint&          endpoint,
+        const MqttAuthenticator& auth = {});
+
+    /**
+     * @brief Publish a read-only POP3 INBOX through an application authentication callback.
+     * @param endpoint Numeric local IP and port.
+     * @param handler Mailbox login response.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult ListenPop3(const Endpoint& endpoint, const MailboxHandler& handler);
+
+    /**
+     * @brief Publish a read-only POP3 INBOX over implicit TLS.
+     * @param endpoint Numeric local IP and port.
+     * @param tls Server identity.
+     * @param handler Mailbox login response.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult
+    ListenPop3s(const Endpoint& endpoint, const TlsOptions& tls, const MailboxHandler& handler);
+
+    /**
+     * @brief Publish a read-only IMAP INBOX through an application authentication callback.
+     * @param endpoint Numeric local IP and port.
+     * @param handler Mailbox login response.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult ListenImap(const Endpoint& endpoint, const MailboxHandler& handler);
+
+    /**
+     * @brief Publish a read-only IMAP INBOX over implicit TLS.
+     * @param endpoint Numeric local IP and port.
+     * @param tls Server identity.
+     * @param handler Mailbox login response.
+     * @return Bound listener or a start error.
+     */
+    [[nodiscard]] ListenResult
+    ListenImaps(const Endpoint& endpoint, const TlsOptions& tls, const MailboxHandler& handler);
+
+    /**
+     * @brief Accept authenticated SSH exec requests on platforms with a native provider.
+     * @param endpoint Numeric local IP and port.
+     * @param identity PKCS#12 bundle or unencrypted SEC1 P-256 PEM host key.
+     * @param auth Required login callback.
+     * @param command Required application command callback.
+     * @return Bound listener or a configuration or bind error.
+     */
+    [[nodiscard]] ListenResult ListenSsh(
+        const Endpoint&         endpoint,
+        const TlsOptions&       identity,
+        const SshAuthenticator& auth,
+        const SshCommand&       command);
+
+    /**
+     * @brief Expose a read-only virtual file snapshot using the SFTP v3 subsystem.
+     * @param endpoint Numeric local IP and port.
+     * @param identity PKCS#12 bundle or unencrypted SEC1 P-256 PEM host key.
+     * @param auth Required login callback.
+     * @param files Application files, copied when the listener starts.
+     * @return Bound listener or a configuration or bind error.
+     */
+    [[nodiscard]] ListenResult ListenSftp(
+        const Endpoint&         endpoint,
+        const TlsOptions&       identity,
+        const SshAuthenticator& auth,
+        const SftpFiles&        files);
 
     /**
      * @brief Close a listener and its sessions. Explicit closure does not invoke callbacks.
@@ -152,6 +595,13 @@ public:
     [[nodiscard]] std::error_code Run();
 
     /**
+     * @brief Install an optional observer for recovered runtime errors.
+     * @param handler Error callback, or an empty callback to remove it.
+     * @return Empty on success or device_or_resource_busy when called inside a handler.
+     */
+    [[nodiscard]] std::error_code SetErrorHandler(const ErrorHandler& handler);
+
+    /**
      * @brief Ask an active Run to return after the current handler. May be called from another
      * thread.
      */
@@ -163,11 +613,35 @@ public:
      */
     [[nodiscard]] bool IsSupported() const noexcept;
 
+    /**
+     * @brief Check availability without binding a port or loading credentials.
+     * @param protocol Requested listener.
+     * @return True if its protocol and required native backends are available.
+     */
+    [[nodiscard]] bool Supports(Protocol protocol) const noexcept;
+
 private:
 
     class Impl;
-    std::unique_ptr<Impl> impl_;  ///< Owns transport and protocol state.
+    /**
+     * @brief Owns transport and protocol state.
+     */
+    std::unique_ptr<Impl> impl_;
 };
+
+/**
+ * @brief Start one HTTP listener and run it in the caller's foreground thread.
+ * @param endpoint Requested local address and port.
+ * @param handler HTTP request callback.
+ * @return The listener startup error or the final event-loop result.
+ */
+[[nodiscard]] inline std::error_code ServeHttp(
+    const Endpoint&               endpoint,
+    const EventLoop::HttpHandler& handler) {
+    EventLoop  loop;
+    const auto server = loop.ListenHttp(endpoint, handler);
+    return server ? loop.Run() : server.error_;
+}
 
 }  // namespace XOS::Service
 

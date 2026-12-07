@@ -52,6 +52,11 @@ private:
     void OnAccessibilityFocusChanged() override;
 
     /**
+     * @brief Publish an update to the native UI Automation fragment.
+     */
+    void OnAccessibilityTreeChanged() noexcept override;
+
+    /**
      * @brief Create a WebView2 controller for a native browser child.
      * @param ready Initialization status callback.
      * @return Browser adapter when enabled and supported by this window.

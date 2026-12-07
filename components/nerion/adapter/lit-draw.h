@@ -134,11 +134,6 @@ struct LitDraw {
     const std::shared_ptr<const Texture>& displacement_map_;
 
     /**
-     * @brief Whether back faces are enabled.
-     */
-    bool double_sided_;
-
-    /**
      * @brief Collect surface settings and prepare the inverse-transpose normal transform.
      * @param draw Draw that owns the source material for the lifetime of this packet.
      */
@@ -159,7 +154,6 @@ struct LitDraw {
         // Nonuniform scaling requires the inverse-transpose for vertex normals.
         const glm::mat3 basis{draw.model_};
         normal_matrix_ = RasterNormalMatrix(draw.model_);
-        double_sided_        = surface.double_sided_;
 
         // Float4 packing uses the same column stride on each backend.
         const auto  color    = draw.material_.color_;

@@ -7,6 +7,8 @@
 #define XOS_NET_PROXY_PACKET_DEVICE_H
 
 #include "../result.h"
+#include "packet-read-slot.h"
+#include "packet-write-result.h"
 
 #include <common/time/deadline.h>
 
@@ -54,6 +56,28 @@ public:
     [[nodiscard]] virtual Result<void> WritePacket(
         std::span<const std::byte> packet,
         Common::Deadline           deadline) noexcept = 0;
+
+    /**
+     * @brief Wait for the first packet, then drain immediately available packets.
+     * @param slots At most kMaximumPacketBatchSize initialized packet destinations.
+     * @param deadline Monotonic deadline for the first packet.
+     * @return Number of processed slots, including per-slot errors, or an error with no progress.
+     * @details The default uses ReadPacket(). Set size_ and error_ for every processed slot.
+     */
+    [[nodiscard]] virtual Result<std::size_t> ReadPackets(
+        std::span<PacketReadSlot> slots,
+        Common::Deadline          deadline) noexcept;
+
+    /**
+     * @brief Deliver a prefix of the supplied complete packets in order.
+     * @param packets At most kMaximumPacketBatchSize validated packet views.
+     * @param deadline Monotonic deadline to wait when no progress has been made.
+     * @return Number of confirmed writes and the error, if known.
+     * @details The default uses WritePacket(). Once progress is made, avoid waiting for space.
+     */
+    [[nodiscard]] virtual PacketWriteResult WritePackets(
+        std::span<const PacketView> packets,
+        Common::Deadline            deadline) noexcept;
 };
 
 }  // namespace XOS::NetProxy

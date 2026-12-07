@@ -60,6 +60,11 @@ struct Frame {
     std::vector<unsigned> planar_scratch_;
 
     /**
+     * @brief Transient attachments reused by sequential captures of transmissive back faces.
+     */
+    std::vector<unsigned> transmission_scratch_;
+
+    /**
      * @brief Depth reconstruction and blending data for captures that read shader-visible depth.
      */
     std::vector<PlanarDepthUniforms> planar_depth_;
@@ -85,14 +90,16 @@ struct Frame {
     mutable MeshInstanceStats mesh_instance_stats_;
 
     /**
-     * @brief Record a native color draw of an InstancedMesh placement or batch.
-     * @param draw First placement represented by the command that was just recorded.
-     * @param count Number of placements submitted by that command.
+     * @brief Record the native color commands of an InstancedMesh placement or batch.
+     * @param draw First placement represented by the submitted commands.
+     * @param count Number of distinct placements submitted together.
+     * @param commands Native draw count, including the optional separate back-face command.
      */
-    void RecordMeshInstances(const Draw& draw, std::size_t count) const noexcept {
+    void RecordMeshInstances(
+        const Draw& draw, std::size_t count, unsigned commands = 1) const noexcept {
         if (draw.instance_group_) {
             mesh_instance_stats_.placements_ += count;
-            ++mesh_instance_stats_.draw_calls_;
+            mesh_instance_stats_.draw_calls_ += commands;
         }
     }
 

@@ -6,6 +6,7 @@
 #include "render-pixelated.h"
 #include "normal-guide.h"
 #include "scratch.h"
+#include "../../adapter/scene-raster.h"
 #include "../../adapter/frame.h"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ void AppendRenderPixelated(
     low.target_ = beauty;
     low.clip_   = {0, 0, reduced.width_, reduced.height_};
     low.pixel_ratio_ *= static_cast<float>(reduced.height_) / full.height_;
-    frame.passes_.emplace_back(low);
+    AppendSceneRaster(frame, low);
 
     auto normals = beauty;
     if (options.normal_edge_strength_ > 0) {

@@ -7,6 +7,7 @@
 #include "scratch.h"
 #include "../../adapter/clip-shift.h"
 #include "../../adapter/frame.h"
+#include "../../adapter/scene-raster.h"
 
 #include <array>
 #include <bit>
@@ -104,7 +105,7 @@ void AppendJitteredSamples(
             projected.line_projection_.w += shift.y;
         }
         const float delta = pattern.unbiased_ ? ((index + 0.5f) * baseWeight - 0.5f) / 32.0f : 0.0f;
-        frame.passes_.emplace_back(draw);
+        AppendSceneRaster(frame, draw);
         frame.passes_.emplace_back(
             CompositePass{source, output, pass.clip_, pass.clip_, 0, baseWeight + delta, true});
     }

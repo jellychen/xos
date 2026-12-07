@@ -5,6 +5,7 @@
 
 #include "../posix/readiness.h"
 
+#include <array>
 #include <cerrno>
 #include <type_traits>
 
@@ -92,22 +93,46 @@ public:
      * @return Empty on success or interruption, or the native error.
      */
     std::error_code Wait(int timeoutMs, std::uintptr_t& id, unsigned& mask) override {
-        const timespec timeout{timeoutMs / 1000, (timeoutMs % 1000) * 1000000L};
-        struct kevent  entry{};
-        const int      count = kevent(queue_, nullptr, 0, &entry, 1, &timeout);
-        if (count < 0 && errno != EINTR) {
-            return {errno, std::generic_category()};
+        if (next_ == count_) {
+            const timespec timeout{timeoutMs / 1000, (timeoutMs % 1000) * 1000000L};
+            const int      count = kevent(
+                queue_, nullptr, 0, ready_.data(), static_cast<int>(ready_.size()), &timeout);
+            if (count < 0 && errno != EINTR) {
+                return {errno, std::generic_category()};
+            }
+            next_  = 0;
+            count_ = count > 0 ? static_cast<std::size_t>(count) : 0;
         }
-        if (count == 1) {
-            id   = ConvertUserData<std::uintptr_t>(entry.udata);
-            mask = entry.filter == EVFILT_READ ? 1U : 2U;
+        if (next_ != count_) {
+            // Each event carries a generation so a cached event cannot target a reused socket.
+            const auto& entry = ready_[next_++];
+            id                = ConvertUserData<std::uintptr_t>(entry.udata);
+            mask              = entry.filter == EVFILT_READ ? 1U : 2U;
         }
         return {};
     }
 
 private:
 
-    int queue_;  ///< Owned kqueue descriptor.
+    /**
+     * @brief Owned kqueue descriptor.
+     */
+    int queue_;
+
+    /**
+     * @brief Readiness events retained from one kernel wait.
+     */
+    std::array<struct kevent, 64> ready_;
+
+    /**
+     * @brief First unconsumed event in the current batch.
+     */
+    std::size_t next_ = 0;
+
+    /**
+     * @brief Events placed in the current batch.
+     */
+    std::size_t count_ = 0;
 };
 
 }  // namespace

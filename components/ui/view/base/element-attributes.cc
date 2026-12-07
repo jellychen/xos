@@ -114,7 +114,12 @@ bool Element::SetAttribute(std::string_view name, std::string_view value) {
         return true;
     }
     if (name == "accessibility-label") {
-        accessibility_label_ = value.empty() ? nullptr : std::make_unique<std::string>(value);
+        const auto current = accessibility_label_ ? std::string_view(*accessibility_label_)
+                                                  : std::string_view{};
+        if (current != value) {
+            accessibility_label_ = value.empty() ? nullptr : std::make_unique<std::string>(value);
+            InvalidateAccessibilityTree();
+        }
         return true;
     }
     if (name == "window-action") {

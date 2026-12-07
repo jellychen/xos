@@ -10,6 +10,8 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 [Crypto](components/crypto/README.md) 提供独立的 C++20 密码学库，模块文档包含 Node.js API 逐项对照。
 
+[Barcode 二维码扫描](#barcode-二维码扫描) 从灰度或彩色像素读取一个二维码，适用于相机画面和已有图像。
+
 测试、性能基准、样例及其专用资源和构建入口统一放在 [`benchmark/`](benchmark/)。运行测试和性能基准时使用 `benchmark/run-clean.py`，或使用调用它的组件测试脚本。
 
 使用 `python3 benchmark/run-clean.py --common_only=y -- xmake test common_tests/common` 可在每轮独立的临时目录配置、编译和执行测试。正常结束、测试失败或按 Ctrl+C 中断后，脚本会清理该轮的构建目录、包编译缓存、Clang 模块缓存和子进程临时文件。分隔符前接受 xmake 配置参数，后面可以指定测试或样例命令。采集后立即对比的截图可写入 `$NXR_TEST_RUN_DIR`，要保留的截图或报告可显式写入 `build/model-reference/` 等持久目录。
@@ -21,7 +23,6 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 - Common 使用 nlohmann/json 3.12.0 的 `single_include/nlohmann/json.hpp`，放在 `common/json/nlohmann/json.hpp`。[上游版本](https://github.com/nlohmann/json/releases/tag/v3.12.0)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
 - UI 使用 `components/ui/view/layout/yoga/` 下的 Yoga 3.2.1。请使用完整工作副本中的版本，以保留项目对 Yoga 的布局修改。
-- Barcode 的第三方源码放在 `components/barcode/third-party/libzueci/` 和 `components/barcode/third-party/zxing/`。
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
@@ -35,6 +36,32 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 - `XOS::SystemSupport::UNSUPPORTED` 表示组件的主要操作没有可用实现。
 
 查询使用当前构建的后端和相关系统限制，无需打开设备或请求授权。设备、权限、会话以及单项操作的状态以各 API 的结果为准。尚未接入视频后端的 `video_support` 目标返回 `UNSUPPORTED`。
+
+## Barcode 二维码扫描
+
+`barcode` 使用项目自己的 C++20 实现。构建和运行只需要 C++ 标准库。
+
+在应用的 xmake 目标里添加 `add_deps("barcode")`。有灰度像素和图像尺寸就可以直接扫描。
+
+```cpp
+#include <components/barcode/barcode.h>
+
+auto text = XOS::Barcode::ScanQr(grayPixels, width, height);
+```
+
+`grayPixels` 可以是 `std::vector<std::uint8_t>` 或 `std::span<const std::uint8_t>`，宽高以像素为单位。扫到返回内容，扫不到或输入无效返回 `std::nullopt`。
+
+相机的 Y 平面有行填充时，传入相邻两行起点之间的字节数。彩色帧传 `RGBA8` 或 `BGRA8`，紧密排列时可省略行步长。
+
+```cpp
+using XOS::Barcode::PixelFormat;
+using XOS::Barcode::ScanQr;
+
+auto fromCamera = ScanQr(yPlane, width, height, PixelFormat::GRAY8, yRowBytes);
+auto fromFrame = ScanQr(frame.bgra_, frame.width_, frame.height_, PixelFormat::BGRA8);
+```
+
+PNG 或 JPEG 文件先解码为像素。独立构建可运行 `xmake f --barcode_only=y -m release` 和 `xmake build barcode`。 [交叉编译与性能复测](components/barcode/README.md#构建和复测)
 
 ## Subscriber 事件总线
 
@@ -82,11 +109,15 @@ py -3 benchmark/ipc/try-ipc.py
 
 ## Interpreter 脚本引擎
 
-`interpreter` 将 V8 嵌入桌面 C++ 应用，支持同进程创建多个独立实例，以及向 JavaScript 暴露常量、函数、对象和类。构建和绑定示例见 [Interpreter 使用说明](components/interpreter/README.md)。
+`interpreter` 将 V8 嵌入桌面 C++ 应用，支持同进程创建多个独立实例，以及向 JavaScript 暴露常量、函数、对象和类。构建、原生实例返回和性能复测见 [Interpreter 使用说明](components/interpreter/README.md)。
 
 ## OS 系统接口
 
 `os` 是 C++20 静态库，提供进程环境变量、文件和目录操作、原生描述符及能力查询。接口以 Python `os` 和 `os.path` 为参考。参阅 [OS 构建和用法](components/os/README.md)。
+
+## USB 主机访问
+
+`usb` 直接使用操作系统和浏览器的 USB 接口，提供设备枚举、硬件描述符、按 VID/PID 打开、接口声明和同步传输。运行示例、Android 和 WebUSB 授权流程见 [USB 接入说明](components/usb/README.md)。
 
 ## DLL 动态库加载
 
@@ -346,7 +377,7 @@ const auto status = renderer.Render();
 
 用 `scene.SetMsaaSamples(4)` 为场景开启 MSAA。该场景的 SceneView 默认继承设置，可用 `sceneView.SetMsaaSamples(1)` 对某个 View 关闭，或用 `std::nullopt` 恢复继承。可请求 `1`、`2`、`4`、`8` 个样本，设备选择色彩和深度附件共同支持且不超过请求值的采样数。桌面预览可用 `xmake run viewer --msaa=4`。
 
-三个后端复用同尺寸、格式和采样数的 3D 附件，在 View 后处理和合成前把色彩与预乘 Alpha 解析到单采样纹理。玻璃读取已解析的不透明背景，之后继续用同一套深度样本绘制。支持的 Apple GPU 会对无需跨 Pass 保留样本的 View 使用 tile memory。使用深度预览、Bokeh 或有效的屏幕空间光照时，View 走单采样深度路径。 [Metal 多采样解析](https://developer.apple.com/documentation/Metal/improving-edge-rendering-quality-with-multisample-antialiasing-msaa)
+三个后端复用同尺寸、格式和采样数的 3D 附件，在 View 后处理和合成前把色彩与预乘 Alpha 解析到单采样纹理。玻璃读取已解析的透射背景，同时继续使用相机的深度样本做遮挡测试。支持的 Apple GPU 会对无需跨 Pass 保留样本的 View 使用 tile memory。使用深度预览、Bokeh 或有效的屏幕空间光照时，View 走单采样深度路径。 [Metal 多采样解析](https://developer.apple.com/documentation/Metal/improving-edge-rendering-quality-with-multisample-antialiasing-msaa)
 
 #### 3D View 的 SSAA
 
@@ -1084,7 +1115,21 @@ mesh->material_.opacity_ = 0.8f;   // 为材质设置自己的不透明度
 view.SetFilters({XOS::Nerion::ViewFilter::Opacity(0.5f)}); // 合成时调节整个图层
 ```
 
-`SetOpacity()` 接受 0 到 1。网格的有效不透明度是自身、所有父节点和材质的不透明度之积。动画可在每帧渲染前修改节点的不透明度。View 滤镜在子视图合成完成后统一调节整层。透明网格在不透明物体之后按网格原点深度从远到近绘制，执行深度测试并关闭深度写入。相交网格采用网格级排序。IOR 用于介质表面反射与透射，体积吸收由厚度和衰减距离控制。
+`SetOpacity()` 接受 0 到 1。网格的有效不透明度是自身、所有父节点和材质的不透明度之积。动画可在每帧渲染前修改节点的不透明度。View 滤镜在子视图合成完成后统一调节整层。IOR 用于介质表面反射与透射，体积吸收由厚度和衰减距离控制。
+
+### 渲染顺序
+
+每个相机按不透明、透射、混合透明的顺序提交。设置 `object->render_order_` 可控制它在所属阶段的优先级，值越小越早。设置 `group->render_order_` 会给后代提供优先于对象自身的排序键。最近一个属于相机可见层的 Group 生效，嵌套 Group 可以用自己的优先级覆盖父级。[Three.js r187 渲染列表](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLRenderLists.js)
+
+透射或混合透明对象的优先级相同时，按几何包围中心的相机空间深度从远到近绘制，精灵使用锚点，深度相同时按对象创建顺序。不透明对象在优先级相同时保留提交顺序，便于相邻实例批合。共面物体采用允许相等深度的测试。用 `render_tests --render-order --output=order.ppm` 采集对象、Group、共面物体及混合玻璃场景。
+
+设置 `mesh->material_.depth_test_ = false` 后，网格可覆盖已有深度，绘制时也不会改写相机深度。配合 `render_order_` 可以将 3D 标记排在同一渲染阶段的末尾。保留深度测试并设置 `depth_write_override_ = false` 可让网格接受前方遮挡，同时允许后续绘制继续使用原有深度。设置为 `true` 可让透明网格主动写深度。`depth_write_override_.reset()` 恢复材质的默认写入规则。这些选项控制相机绘制，阴影投射仍由场景、灯光和物体的阴影开关控制。 [Three.js r187 深度选项](https://github.com/mrdoob/three.js/blob/r187/src/materials/Material.js)
+
+用 `render_tests --depth-controls --output=depth.ppm` 采集测试画面，再用 `three-reference.mjs /path/to/three-r187 --depth-controls depth.ppm` 对照。原生测试还检查精灵、点、细线、粗线和网格线框遵循各自材质的 `depth_test_`。
+
+双面透明网格在自己的排序位置先画背面，再画正面。两个绘制命令共享几何、材质、深度缓冲和 View 目标。草片等平面网格可设置 `material_.force_single_pass_ = true` 来节省一次绘制。用 `render_tests --transparent-faces --output=faces.ppm` 采集，再用 `three-reference.mjs /path/to/three-r187 --transparent-faces faces.ppm` 对照索引和非索引几何、镜像缩放、遮挡、透明叠加以及背面法线。 [Three.js r187 双面透明渲染](https://github.com/mrdoob/three.js/blob/r187/src/renderers/WebGLRenderer.js)
+
+双面玻璃先采集不透明场景，再依据不透明深度把可见的玻璃背面写入透射背景。主视图采样这张带 Mipmap 的纹理。相同尺寸、颜色格式和采样配置的 View 及 SSAA 样本复用临时目标。设置 `scene.transmission_backfaces_enabled_ = false` 可跳过这次采集，让玻璃只采样不透明阶段。用 `render_tests --transmission-backfaces --output=glass.ppm` 采集带背面染色、单面玻璃和遮挡三组画面，再用 `three-reference.mjs /path/to/three-r187 --transmission-backfaces glass.ppm` 对照。 [Three.js r187 透射背景](https://github.com/mrdoob/three.js/blob/r187/src/renderers/WebGLRenderer.js#L1906-L2018)
 
 `KHR_materials_dispersion` 可从 glTF/GLB 导入，也可设置 `MeshStandardMaterial::dispersion_`。数值是 20 除以阿贝数，零值保留单次背板采样。正值将红蓝折射率对称分布在绿色基准 IOR 两侧，红光 IOR 下限为 1。每条光线用各自的出口位置、粗糙度过滤和光程吸收采样同一张背板，透明覆盖取三个出口的平均值。透射管线根据材质常量选择采样路径。 [KHR_materials_dispersion](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_dispersion)
 

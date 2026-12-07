@@ -24,7 +24,7 @@ class Runtime;
 }  // namespace Detail
 
 /**
- * @brief Owns one isolated V8 heap and persistent JavaScript global environment.
+ * @brief Owns a persistent JavaScript global environment on a private or shared V8 heap.
  * @details Construct each interpreter on the thread that will use and destroy it. Different
  *          interpreters may run on different threads. Calls and native callbacks are synchronous.
  */
@@ -36,6 +36,14 @@ public:
      * @throws std::runtime_error If the runtime or context cannot be initialized.
      */
     Interpreter();
+
+    /**
+     * @brief Start a new global environment in this interpreter's isolate.
+     * @details Siblings use the same thread and heap with independent globals, bindings and
+     * handles.
+     * @return New interpreter that can outlive this interpreter.
+     */
+    [[nodiscard]] Interpreter CreateContext() const;
 
     /**
      * @brief Release the JavaScript environment and its retained C++ bindings.
@@ -87,7 +95,7 @@ public:
 
     /**
      * @brief Run a script and select how its completion value is returned.
-     * @tparam T Owned data type, Object to retain identity, or void to discard the result.
+     * @tparam T Data type, Object, a shared pointer to a registered class, or void.
      * @param script Borrowed JavaScript source.
      * @param sourceName Borrowed name used in errors.
      * @return Converted script result.
@@ -98,7 +106,8 @@ public:
             [&](bool copyResult) {
                 return EvaluateValue(script, sourceName, copyResult, Detail::SelectFields<T>());
             },
-            [&] { return EvaluateObject(script, sourceName); });
+            [&] { return EvaluateObject(script, sourceName); },
+            [&](const void* nativeType) { return EvaluateNative(script, sourceName, nativeType); });
     }
 
     /**
@@ -135,7 +144,7 @@ public:
 
     /**
      * @brief Read a property from globalThis.
-     * @tparam T Owned data type, or Object to retain the original JavaScript object.
+     * @tparam T Data type, Object, or a shared pointer to a registered class.
      * @param name Global property name.
      * @return Converted value or an object handle.
      */
@@ -143,6 +152,10 @@ public:
     [[nodiscard]] T Get(std::string_view name) {
         if constexpr (std::same_as<T, Object>) {
             return GetGlobalObject(name);
+        } else if constexpr (Detail::NativeInstanceResult<T>) {
+            using Native = typename T::element_type;
+            return std::static_pointer_cast<Native>(
+                ReadGlobalNative(name, &Detail::kNativeType<Native>));
         } else {
             return FromValue<T>(ReadGlobal(name, Detail::SelectFields<T>()));
         }
@@ -150,7 +163,7 @@ public:
 
     /**
      * @brief Call a named property with globalThis as the receiver.
-     * @tparam R Owned data type, Object to retain identity, or void to discard the result.
+     * @tparam R Data type, Object, a shared pointer to a registered class, or void.
      * @param name Global property name.
      * @param arguments Arguments transferred in the specified order.
      * @return Converted, retained or discarded result as specified by R.
@@ -166,7 +179,8 @@ public:
             [&](bool copyResult) {
                 return InvokeValue(name, values, copyResult, Detail::SelectFields<R>());
             },
-            [&] { return InvokeObject(name, values); });
+            [&] { return InvokeObject(name, values); },
+            [&](const void* nativeType) { return InvokeNative(name, values, nativeType); });
     }
 
     /**
@@ -229,6 +243,19 @@ public:
     [[nodiscard]] Object NewObject(std::initializer_list<Binding> fields = {});
 
     /**
+     * @brief Create a retained JS wrapper for an instance of a registered C++ class.
+     * @details Shared ownership also upgrades an existing borrowed wrapper in place.
+     * @param object Live shared, uniquely owned or weakly held instance. Move unique pointers.
+     * @return Handle to the instance's existing live JS wrapper or a newly created one.
+     * @throws std::invalid_argument If the instance is empty or its class is not registered here.
+     */
+    template <class T>
+        requires requires(T&& object) { Detail::OwnNativeObject(std::forward<T>(object)); }
+    [[nodiscard]] Object Wrap(T&& object) {
+        return WrapInstance(Detail::OwnNativeObject(std::forward<T>(object)));
+    }
+
+    /**
      * @brief Create an independent JavaScript object, array or buffer from native data.
      * @param data Transfer value borrowed during conversion.
      * @return Handle to the newly created object.
@@ -265,14 +292,15 @@ public:
     }
 
     /**
-     * @brief Reuse storage from data supplied by ownership when publishing a global value.
+     * @brief Publish owned data or an instance of a registered class.
      * @param name Nonempty unused global name.
-     * @param value Data that can be moved into the conversion.
+     * @param value Movable data or a smart pointer. Move unique pointers to transfer ownership.
      * @return This interpreter for chaining.
      */
-    template <Detail::MovableValue T>
+    template <class T>
+        requires(Detail::MovableValue<T> || Detail::NativePointer<T>)
     Interpreter& Bind(std::string_view name, T&& value) {
-        return BindValue(name, Detail::MakeNativeValue(std::move(value)));
+        return BindValue(name, Detail::MakeNativeValue(std::forward<T>(value)));
     }
 
     /**
@@ -298,11 +326,12 @@ public:
     /**
      * @brief Assign a property on globalThis using JavaScript assignment semantics.
      * @param name Global property name.
-     * @param value C++ data or an object from this interpreter.
+     * @param value C++ data, an object from this interpreter or a registered native instance.
      * @return This interpreter for chaining.
      * @throws std::runtime_error If JavaScript rejects the assignment.
      */
-    template <Detail::PropertyValue T>
+    template <class T>
+        requires(Detail::PropertyValue<T> || Detail::NativePointer<T>)
     Interpreter& Set(std::string_view name, T&& value) {
         return SetValue(name, Detail::MakeBindingValue(std::forward<T>(value)));
     }
@@ -348,8 +377,10 @@ public:
      * @return This interpreter for chaining.
      */
     template <class T, Detail::NativeCallable F>
-    Interpreter&
-    BindClass(std::string_view name, F&& factory, std::initializer_list<MethodBinding<T>> methods) {
+    Interpreter& BindClass(
+        std::string_view                        name,
+        F&&                                     factory,
+        std::initializer_list<MethodBinding<T>> methods = {}) {
         ExposeClass(name, Class<T>(methods).UseFactory(std::function(std::forward<F>(factory))));
         return *this;
     }
@@ -370,7 +401,7 @@ public:
      */
     template <class F>
     void ExposeFunction(std::string_view name, F&& function) {
-        ExposeFunctionImpl(name, Detail::AdaptFunction(std::function(std::forward<F>(function))));
+        ExposeFunctionImpl(name, Detail::AdaptFunction(std::forward<F>(function)));
     }
 
     /**
@@ -416,9 +447,22 @@ public:
 private:
 
     /**
+     * @brief Adopt an independently owned context created on an existing isolate.
+     * @param runtime New context and its shared isolate ownership.
+     */
+    explicit Interpreter(std::shared_ptr<Detail::Runtime> runtime);
+
+    /**
      * @brief Allows runtime integrations to share the underlying isolate.
      */
     friend class Detail::Runtime;
+
+    /**
+     * @brief Wrap and retain a type-erased instance in this interpreter.
+     * @param object Native instance with shared ownership and its class identity.
+     * @return Handle to the created JavaScript wrapper.
+     */
+    [[nodiscard]] Object WrapInstance(Detail::NativeObject&& object);
 
     /**
      * @brief Read the source and prepare its name for diagnostics.
@@ -449,6 +493,38 @@ private:
      * @return Owned data copied from the property.
      */
     [[nodiscard]] Value ReadGlobal(std::string_view name, Detail::FieldSelection fields);
+
+    /**
+     * @brief Read the original C++ instance from a global property.
+     * @param name Property on globalThis.
+     * @param nativeType Registered C++ type of the expected instance.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void> ReadGlobalNative(
+        std::string_view name,
+        const void*      nativeType);
+
+    /**
+     * @brief Execute source and read the native instance carried by its result.
+     * @param script Borrowed source.
+     * @param sourceName Source name for error reporting.
+     * @param nativeType Registered C++ type of the expected instance.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void>
+    EvaluateNative(std::string_view script, std::string_view sourceName, const void* nativeType);
+
+    /**
+     * @brief Call a global function and read native ownership from its result.
+     * @param name Property on globalThis to invoke.
+     * @param arguments Prepared call arguments.
+     * @param nativeType Registered C++ type of the expected instance.
+     * @return Shared native ownership, empty for null or undefined.
+     */
+    [[nodiscard]] std::shared_ptr<void> InvokeNative(
+        std::string_view                     name,
+        std::span<const Detail::NativeValue> arguments,
+        const void*                          nativeType);
 
     /**
      * @brief Call a global property and optionally translate its result.

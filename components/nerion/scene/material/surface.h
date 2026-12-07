@@ -422,6 +422,13 @@ public:
      * @return Whether fragments that pass the depth test should write depth.
      */
     [[nodiscard]] bool DepthWrite() const noexcept {
+        // Match the implicit write suppression of a disabled depth test.
+        if (!depth_test_) {
+            return false;
+        }
+        if (const auto explicitWrite = depth_write_override_) {
+            return *explicitWrite;
+        }
         if (const auto* depth = Depth()) {
             return depth->depth_write_;
         }
@@ -482,14 +489,39 @@ public:
     }
 
     /**
-     * @brief Resolve the face policy of the selected shading model.
-     * @return True when both faces should be rasterized.
+     * @brief Resolve the visible faces using the explicit selection or the material's defaults.
+     * @return The geometry side to rasterize in camera space.
+     */
+    [[nodiscard]] MaterialSide Side() const noexcept {
+        if (side_) {
+            return *side_;
+        }
+        const auto* surface = Surface();
+        const bool both     = surface ? surface->double_sided_ : unlit_.double_sided_;
+        return both ? MaterialSide::DOUBLE : MaterialSide::FRONT;
+    }
+
+    /**
+     * @brief Check whether both faces are visible in the camera pass.
+     * @return True when the resolved face policy allows either winding.
      */
     [[nodiscard]] bool DoubleSided() const noexcept {
-        if (const auto* surface = Surface()) {
-            return surface->double_sided_;
+        return Side() == MaterialSide::DOUBLE;
+    }
+
+    /**
+     * @brief Resolve which sides contribute to the light-space depth map.
+     * @return The explicit shadow side, or the opposite face for a single-sided color pass.
+     */
+    [[nodiscard]] MaterialSide ShadowSide() const noexcept {
+        if (shadow_side_) {
+            return *shadow_side_;
         }
-        return unlit_.double_sided_;
+        const auto side = Side();
+        if (side == MaterialSide::DOUBLE) {
+            return side;
+        }
+        return side == MaterialSide::FRONT ? MaterialSide::BACK : MaterialSide::FRONT;
     }
 
     /**

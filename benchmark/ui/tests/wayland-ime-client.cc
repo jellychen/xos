@@ -42,16 +42,17 @@ bool CheckWaylandIme() {
     }
     std::size_t frames = 0;
     window->SetFrameSubmissionCallback([&](const FrameSubmission&) { ++frames; });
-    const auto wait = [&](const char* stage, const auto& ready) {
-        const auto deadline = Window::Clock::now() + 2s;
-        while (!ready() && Window::Clock::now() < deadline && app->Pump(20ms)) {
-        }
-        if (ready()) {
-            return true;
-        }
-        std::cerr << "Wayland IME client did not reach " << stage << '\n';
-        return false;
-    };
+    const auto wait =
+        [&](const char* stage, const auto& ready, std::chrono::milliseconds poll = 20ms) {
+            const auto deadline = Window::Clock::now() + 2s;
+            while (!ready() && Window::Clock::now() < deadline && app->Pump(poll)) {
+            }
+            if (ready()) {
+                return true;
+            }
+            std::cerr << "Wayland IME client did not reach " << stage << '\n';
+            return false;
+        };
     // Window titles provide an in-band barrier after any editor context sent on the connection.
     if (!wait("native layout", [&] { return !secret->GetBounds().isEmpty(); })) {
         return false;
@@ -158,6 +159,54 @@ bool CheckWaylandIme() {
         return false;
     }
     window->SetTitle("ime:done");
+    const auto hasRepeats = [&] { return editor->GetText().find("xxx") != std::string::npos; };
+    if (!wait("repeated keys from one physical press", hasRepeats, 300ms)) {
+        return false;
+    }
+    window->SetTitle("ime:repeat-release");
+    if (!wait("release followed by the IME acknowledgement", [&] {
+            return editor->GetText().find('|') != std::string::npos;
+        })) {
+        return false;
+    }
+    const auto unchanged = [&](const char* stage) {
+        const auto text     = editor->GetText();
+        const auto password = secret->GetText();
+        const auto deadline = Window::Clock::now() + 250ms;
+        while (Window::Clock::now() < deadline) {
+            if (!app->Pump(20ms)) {
+                return false;
+            }
+            if (editor->GetText() != text || secret->GetText() != password) {
+                std::cerr << "Wayland key repeated after " << stage << '\n';
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!unchanged("key release")) {
+        return false;
+    }
+    const auto previousSize = editor->GetText().size();
+    window->SetTitle("ime:repeat-switch");
+    if (!wait("repeated backspace", [&] { return editor->GetText().size() + 3 <= previousSize; }) ||
+        !secret->RequestFocus() || !unchanged("editor focus change")) {
+        return false;
+    }
+    const auto privateSize = secret->GetText().size();
+    window->SetTitle("ime:repeat-window");
+    if (!wait("a new held key in the focused password field", [&] {
+            return host->GetAccessibleFocus() == secret &&
+                   secret->GetText().size() >= privateSize + 3;
+        })) {
+        return false;
+    }
+    window->SetTitle("ime:repeat-leave");
+    if (!wait("keyboard leaves the surface", [&] { return !host->GetAccessibleFocus(); }) ||
+        !unchanged("native window focus loss")) {
+        return false;
+    }
+    window->SetTitle("ime:repeat-done");
     app->Pump(20ms);
     return true;
 }

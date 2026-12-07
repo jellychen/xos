@@ -8,7 +8,9 @@
 
 #include "../base/element.h"
 
+#include <cstdint>
 #include <deque>
+#include <vector>
 
 namespace skia::textlayout {
 class Paragraph;
@@ -225,6 +227,12 @@ private:
      * @return True when the whole value can be represented in the current mode.
      */
     [[nodiscard]] bool IsValid(std::u16string_view text) const noexcept;
+
+    /**
+     * @brief Get the committed text's grapheme boundaries for editing and password masking.
+     * @return UTF-16 offsets including both ends, valid until the committed text changes.
+     */
+    [[nodiscard]] const std::vector<std::uint32_t>& GetGraphemeBreaks() const;
 
     /**
      * @brief Replace a committed text range and emit the resulting value change.
@@ -450,9 +458,9 @@ private:
     mutable std::size_t display_length_ = 0;
 
     /**
-     * @brief Password bullet index to committed UTF-16 offset mapping.
+     * @brief Cached committed grapheme offsets, empty until built for the current text.
      */
-    mutable std::vector<std::size_t> mask_breaks_;
+    mutable std::vector<std::uint32_t> grapheme_breaks_;
 
     /**
      * @brief Last painted caret rectangle used for blink damage in view-local logical pixels.

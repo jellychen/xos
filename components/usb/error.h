@@ -86,7 +86,7 @@ struct Error {
     const char* operation_;
 
     /**
-     * @brief Raw libusb error, or zero when the wrapper generated the error.
+     * @brief Raw operating-system error, or zero when the wrapper generated the error.
      */
     int native_code_ = 0;
 

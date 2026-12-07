@@ -5,12 +5,11 @@
 
 #include "element.h"
 
+#include "element-spatial-index.h"
 #include "element-transform.h"
 
 #include "element-host.h"
 #include "../../renderer/view-decoration.h"
-
-#include "include/core/SkBBHFactory.h"
 
 #include <algorithm>
 #include <cmath>
@@ -251,7 +250,28 @@ void Element::SetPresented(bool presented) noexcept {
  */
 void Element::UpdateVisibility() noexcept {
     YGNodeStyleSetDisplay(node_, IsPresented() ? YGDisplayFlex : YGDisplayNone);
+    InvalidateAccessibilityTree();
     Invalidate();
+}
+
+/**
+ * @brief Coalesce native updates while ignoring private and recycled subtrees.
+ */
+void Element::InvalidateAccessibilityTree() noexcept {
+    if (!children_ && GetAccessibilityRole() == AccessibilityRole::NONE) {
+        return;
+    }
+    const auto* root = this;
+    for (auto* ancestor = parent_; ancestor; ancestor = ancestor->parent_) {
+        if (!ancestor->IsPresented() || !ancestor->ExposesAccessibleDescendants() ||
+            ancestor->GetAccessibilityRole() != AccessibilityRole::NONE) {
+            return;
+        }
+        root = ancestor;
+    }
+    if (root->host_) {
+        root->host_->InvalidateAccessibilityTree();
+    }
 }
 
 /**
@@ -670,11 +690,11 @@ bool Element::UpdateBounds() {
         YGNodeLayoutGetHeight(node_));
     const bool moved = bounds_ != previous;
     if (moved) {
-        InvalidateParentPaintIndex();
+        InvalidateParentSpatialIndex();
     }
     const bool resized = bounds_.width() != previous.width() || bounds_.height() != previous.height();
     if (resized) {
-        child_paint_index_.reset();
+        InvalidateChildSpatialIndex();
     }
     bool changed = resized;
     if (const auto children = children_) {

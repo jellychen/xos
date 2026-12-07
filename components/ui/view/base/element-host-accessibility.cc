@@ -10,6 +10,14 @@
 namespace XOS::UI {
 
 /**
+ * @brief Pass a semantic invalidation to the native frame owner.
+ */
+void ElementHost::InvalidateAccessibilityTree() noexcept {
+    window_->MarkAccessibilityTreeChanged();
+    Invalidate();
+}
+
+/**
  * @brief Map the element's local rectangle into the window coordinate space.
  * @param element Live candidate to map.
  * @return Transformed rectangle, or empty for an invisible or detached candidate.

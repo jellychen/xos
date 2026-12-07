@@ -8,7 +8,10 @@
 
 #include "../../core/color.h"
 #include "basic-options.h"
+#include "side.h"
 #include "../texture.h"
+
+#include <optional>
 
 namespace XOS::Nerion {
 
@@ -53,6 +56,39 @@ struct MeshBasicMaterial {
      * @details Change this on a mesh to switch between solid and wireframe with the same geometry.
      */
     bool wireframe_{};
+
+    /**
+     * @brief Test scene depth before drawing. False also prevents writing scene depth.
+     * @details Set render_order_ on the mesh to draw an overlay late in its render queue.
+     */
+    bool depth_test_{true};
+
+    /**
+     * @brief Explicitly control depth writes while depth_test_ is enabled.
+     * @details An empty override keeps the material's default, including the independent
+     * settings on depth, shadow, and sprite materials.
+     */
+    std::optional<bool> depth_write_override_{};
+
+    /**
+     * @brief Draw both faces of a blended double-sided mesh in one native command.
+     * @details Leave false to blend back faces before front faces. Set true on flat geometry
+     * such as vegetation cards, where the second command would produce no visual gain.
+     */
+    bool force_single_pass_{};
+
+    /**
+     * @brief Override which geometric faces the color pass draws.
+     * @details Assign MaterialSide::BACK to view a shell from its interior. Reset the optional
+     * to use the double-sided policy of the selected material or imported asset.
+     */
+    std::optional<MaterialSide> side_{};
+
+    /**
+     * @brief Override which faces cast into the light's depth atlas.
+     * @details By default a single-sided material casts from the opposite face.
+     */
+    std::optional<MaterialSide> shadow_side_{};
 };
 
 }  // namespace XOS::Nerion

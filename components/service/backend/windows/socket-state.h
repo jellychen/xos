@@ -31,22 +31,70 @@ struct SocketState {
         }
     }
 
-    SOCKET        fd_       = INVALID_SOCKET;  ///< Owned bound or connected socket.
-    SOCKET        accepted_ = INVALID_SOCKET;  ///< Candidate from a pending AcceptEx.
-    int           family_   = AF_UNSPEC;       ///< Address family for creating accept sockets.
-    LPFN_ACCEPTEX accept_   = nullptr;         ///< Provider-specific AcceptEx for listeners.
-    bool          datagram_ = false;           ///< A UDP socket with a current reply destination.
-    bool          reading_  = false;           ///< A read or accept packet is outstanding.
-    bool          writing_  = false;           ///< A write packet is outstanding.
-    OVERLAPPED    read_{};                     ///< Stable request for receive and accept.
-    OVERLAPPED    write_{};                    ///< Stable request for send.
-    std::array<char, 2 * (sizeof(sockaddr_storage) + 16)> addresses_;  ///< AcceptEx output.
-    sockaddr_storage peer_{};         ///< UDP sender, preserved through reply.
-    int              peer_size_ = 0;  ///< Native length of the UDP sender address.
-    DWORD            flags_     = 0;  ///< Winsock in/out receive flags.
-    std::string      input_;          ///< Stable storage for outstanding reads.
-    std::string      output_;         ///< Stable storage for outstanding writes.
-    std::size_t      sent_ = 0;       ///< Bytes already sent from output_.
+    /**
+     * @brief Owned bound or connected socket.
+     */
+    SOCKET fd_ = INVALID_SOCKET;
+    /**
+     * @brief Candidate from a pending AcceptEx.
+     */
+    SOCKET accepted_ = INVALID_SOCKET;
+    /**
+     * @brief Address family for creating accept sockets.
+     */
+    int family_ = AF_UNSPEC;
+    /**
+     * @brief Provider-specific AcceptEx for listeners.
+     */
+    LPFN_ACCEPTEX accept_ = nullptr;
+    /**
+     * @brief A UDP socket with a current reply destination.
+     */
+    bool datagram_ = false;
+    /**
+     * @brief A read or accept packet is outstanding.
+     */
+    bool reading_ = false;
+    /**
+     * @brief A write packet is outstanding.
+     */
+    bool writing_ = false;
+    /**
+     * @brief Stable request for receive and accept.
+     */
+    OVERLAPPED read_{};
+    /**
+     * @brief Stable request for send.
+     */
+    OVERLAPPED write_{};
+    /**
+     * @brief AcceptEx output.
+     */
+    std::array<char, 2 * (sizeof(sockaddr_storage) + 16)> addresses_;
+    /**
+     * @brief UDP sender, preserved through reply.
+     */
+    sockaddr_storage peer_{};
+    /**
+     * @brief Native length of the UDP sender address.
+     */
+    int peer_size_ = 0;
+    /**
+     * @brief Winsock in/out receive flags.
+     */
+    DWORD flags_ = 0;
+    /**
+     * @brief Stable storage for outstanding reads.
+     */
+    std::string input_;
+    /**
+     * @brief Stable storage for outstanding writes.
+     */
+    std::string output_;
+    /**
+     * @brief Bytes already sent from output_.
+     */
+    std::size_t sent_ = 0;
 };
 
 }  // namespace XOS::Service::Detail

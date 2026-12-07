@@ -1,6 +1,34 @@
 # Interpreter
 
-`interpreter` 是桌面端 C++20 静态库。构造 `Interpreter` 即可执行 JavaScript。每个实例有独立的 V8 isolate、堆和全局对象，脚本状态会跨调用保留。实例和对象句柄由创建解释器的线程使用和释放，多个实例可以在不同线程运行。
+`interpreter` 是桌面端 C++20 静态库。构造 `Interpreter` 即可执行 JavaScript，脚本状态会跨调用保留。默认构造会创建独立的 V8 isolate。实例和对象句柄由创建它们的线程使用和释放。
+
+## 在同一个 isolate 快速创建上下文
+
+```cpp
+#include <components/interpreter/interpreter.h>
+
+int main() {
+    XOS::Interpreter::Interpreter root;
+    auto task = root.CreateContext();
+    auto preview = root.CreateContext();
+
+    root.Bind("name", "root");
+    task.Bind("name", "task");
+    preview.Bind("name", "preview");
+
+    const bool isolated = task.Evaluate<bool>("name === 'task'") &&
+                          preview.Evaluate<bool>("name === 'preview'");
+    return isolated ? 0 : 1;
+}
+```
+
+`CreateContext()` 只创建新的 JS 环境，复用已有 isolate 和堆。三个实例各自维护全局变量、原型、绑定、微任务队列和 JS 对象句柄。要把数据传给另一个 context，可以传普通 C++ 数据或重新绑定同一个原生智能指针。
+
+共享同一个 isolate 的实例在同一线程上使用和释放，创建它们的实例可以先销毁。最后一个 context 关闭后，解释器释放 isolate。需要不同线程并行执行时，分别默认构造 `Interpreter`。
+
+`CollectGarbage()` 会回收整个共享堆中的不可达对象。context 关闭时会清理其绑定和持久句柄，宿主保存的该 context 的 `Object` 句柄随即失效。宿主持有的原生 `shared_ptr` 仍按共享所有权存活。
+
+`GetMemoryStats()` 的堆数据由这些实例共享，绑定实例数和 C++ 对象句柄数以当前 context 为准。每个 isolate 同时支持一个 Inspector。结束调试后释放 `Inspector::Server`，它会放开对被调试 context 的持有。
 
 ## 绑定宿主功能
 
@@ -42,22 +70,154 @@ const auto result = counter.CallMethod<int>("add", 2);
 
 `BindClass<T>()` 使用默认构造函数。`BindClass<T, Args...>()` 按填写的类型绑定一个有参构造函数。方法列表支持普通和 `const` 成员函数。已有的 C++ 对象通过 `std::shared_ptr<T>` 绑定时保留对象身份。JS 用 `new` 创建的 C++ 实例随 JS 包装对象的回收释放，仍存活的实例在解释器销毁时释放。
 
-构造需要注入宿主依赖时，可以使用 `BindClass<T>(name, factory, methods)`。工厂可捕获宿主状态，并返回共享或独占智能指针。
+构造需要注入宿主依赖时，可以使用 `BindClass<T>(name, factory, methods)`。工厂可捕获宿主状态，并返回共享或独占智能指针。没有方法需要注册时可省略 `methods`。
+
+`Bind(name, object, methods)` 为该对象单独指定方法。需要复用已注册的类原型和对象身份时，直接使用 `Bind(name, object)`。
 
 `js.New(name, args...)` 直接实例化 `globalThis` 上的构造器。已持有构造器句柄时，使用 `constructor.New(args...)`。两者都接受 C++ 数据或同一解释器的 JS 对象作为参数。
 
 ### 从 C++ 回调返回实例
 
-```cpp
-js.BindClass<Counter, int>("Counter", {{"add", &Counter::Add}});
-js.Bind("makeCounter", [](int start) { return Counter(start); });
+下面的程序展示了完整流程，包括注册类、绑定三种返回方式、从 JS 调用成员方法，以及让 C++ 持有 JS 返回的对象。
 
-auto result = js.Evaluate<int>("makeCounter(40).add(2)");
+```cpp
+#include <components/interpreter/interpreter.h>
+
+#include <memory>
+
+class Counter {
+public:
+    explicit Counter(int start) : count_(start) {}
+    int Add(int delta) { return count_ += delta; }
+    int Get() const { return count_; }
+    std::unique_ptr<Counter> Copy() const { return std::make_unique<Counter>(count_); }
+
+private:
+    int count_;
+};
+
+int main() {
+    using XOS::Interpreter::Interpreter;
+    using XOS::Interpreter::Object;
+
+    Interpreter js;
+    auto shared = std::make_shared<Counter>(20);
+
+    js.BindClass<Counter, int>("Counter", {
+        {"add", &Counter::Add},
+        {"get", &Counter::Get},
+        {"copy", &Counter::Copy},
+    });
+    js.Bind("makeCounter", [](int start) { return Counter(start); });
+    js.Bind("makeUniqueCounter", [](int start) { return std::make_unique<Counter>(start); });
+    js.Bind("getSharedCounter", [shared] { return shared; });
+    js.Bind("findCounter", [] { return std::shared_ptr<Counter>{}; });
+
+    const bool scriptPassed = js.Evaluate<bool>(R"JS(
+        (() => {
+            const counter = makeCounter(40);
+            const owned = makeUniqueCounter(10);
+            const copy = counter.copy();
+            const a = getSharedCounter();
+            const b = getSharedCounter();
+
+            return counter instanceof Counter && counter.add(2) === 42 &&
+                owned.get() === 10 && copy.get() === 40 &&
+                a === b && a.add(2) === 22 && b.get() === 22 && findCounter() === null;
+        })()
+    )JS");
+
+    const auto counter = js.Call<Object>("makeCounter", 10);
+    return scriptPassed && shared->Get() == 22 && counter.CallMethod<int>("add", 5) == 15 ? 0 : 1;
+}
 ```
 
-注册类后，原生函数和方法可以按值返回该类型，也可以返回 `std::unique_ptr<T>` 或 `std::shared_ptr<T>`。JS 得到的包装对象可直接调用注册的方法，也支持 `instanceof`。按值返回时在共享存储中直接构造，智能指针返回时复用原有 C++ 实例。多次返回同一个 `shared_ptr` 时，每次的 JS 包装对象独立，方法访问同一个 C++ 实例。V8 回收包装对象后会释放它持有的原生所有权，空智能指针对应 JS 的 `null`。
+返回类型按宿主的所有权需求选择。
 
-同一解释器为一个 C++ 类型注册多个 JS 类名时，回调返回值使用最先成功注册的类。定义了 `ValueConverter<T>` 或字段映射的数据类型仍使用原来的数据转换。
+- `T` 适合工厂直接创建实例。回调结果在共享存储中原位构造，即使类禁止复制和移动也能使用。
+- `std::unique_ptr<T>` 将已有实例的所有权移交给包装。兼容的自定义 deleter 会随所有权保留。
+- `std::shared_ptr<T>` 让宿主和 JS 共享同一个 C++ 实例。任一侧持有它时，它都能继续使用。只要该实例的 JS 包装仍存活，重复返回就会复用它，JS 中 `===` 为 `true`。
+- `std::weak_ptr<T>` 让 JS 借用宿主拥有的 C++ 实例。宿主销毁实例后，原有包装的原生方法会抛出异常，后续查询该弱引用会得到 `null`。
+
+非空实例按类型 `T` 查找当前解释器中的类注册。智能指针使用其元素类型。若同一个 C++ 类型注册了多个 JS 类名，返回值使用最先成功注册的类。类型尚未注册时，调用会抛出可在 JS 中捕获的错误。空智能指针对应 JS 的 `null`。有 `ValueConverter<T>` 或字段映射的按值返回仍沿用原来的数据转换。
+
+每个解释器按 C++ 类型、地址和智能指针的控制块识别同一个实例。返回 `shared_ptr` 时，已有的借用包装会原地获得共享所有权。返回 `weak_ptr` 会沿用已有包装的所有权。V8 回收包装时会移除身份记录，并释放包装持有的原生所有权。`js.Wrap(ptr)` 可直接取得包装的 C++ `Object` 句柄，适合宿主主动保存并重复使用同一 JS 对象。
+
+注册类后，可以直接把智能指针交给 `Bind()`、`Set()` 和对象初始化列表。`Call()` 和 `New()` 的参数也接受 `shared_ptr` 与 `weak_ptr`。所有路径都复用同一份包装。需要转移 `unique_ptr` 所有权时，可以移动给 `Bind()`、`Set()` 或 `Wrap()`。
+
+```cpp
+auto selected = std::make_shared<Counter>(42);
+js.Set("selected", selected);
+js.Bind("panel", {{"current", selected}});
+js.Run("globalThis.isSelected = node => node === selected && node === panel.current;");
+const bool same = js.Call<bool>("isSelected", selected);
+```
+
+需要从 JS 取回原生实例时，用 `std::shared_ptr<T>` 作为 `Get`、`Evaluate`、`Call` 或 `Object::CallMethod` 的结果类型。手里已经有 `Object` 时，可以直接用 `GetValue<std::shared_ptr<T>>()`。这些接口只取得 C++ 共享所有权，无需保留 JS 包装句柄。
+
+```cpp
+auto original = js.Get<std::shared_ptr<Counter>>("selected");
+auto fromScript = js.Evaluate<std::shared_ptr<Counter>>("panel.current");
+```
+
+`null` 和 `undefined` 对应空指针。包装类型不匹配或借用的原生实例已过期时会报错。自定义的 `ValueConverter<T>::FromValue` 仍优先用于数据转换。
+
+### C++ 和 JS 共享 DOM 节点
+
+宿主的树和它暴露给 JS 的查询函数都使用 `std::shared_ptr<T>`。JS 把包装传回 C++ 时，绑定会验证类型并取得原有的 `shared_ptr<T>`，树可直接保存它。下面用上面注册的 `Counter` 演示节点的身份与生命周期。
+
+```cpp
+auto child = std::make_shared<Counter>(40);
+js.Bind("getChild", [&] { return child; });
+js.Bind("appendChild", [&](std::shared_ptr<Counter> node) { child = std::move(node); });
+js.Bind("removeChild", [&] { child.reset(); });
+
+js.Run(R"JS(
+    {
+        const element = getChild();
+        if (element !== getChild()) throw new Error("node identity changed");
+
+        removeChild();
+        if (getChild() !== null || element.get() !== 40) throw new Error("invalid node lifetime");
+
+        appendChild(element);
+        if (element !== getChild()) throw new Error("node identity changed after reattachment");
+    }
+)JS");
+child.reset();
+js.CollectGarbage();
+```
+
+- JS 仍持有 `element` 时，重复查询得到同一个对象，保留 `===`、原型和附加的 JS 属性。从树中移除节点后，JS 手中的节点仍可调用和重新加入树。
+- JS 和 C++ 的 `Object` 句柄都放开包装后，V8 可回收包装。如果树仍持有原生节点，未来查询可创建新包装，先前包装上的 JS 属性随旧包装一起回收。
+- 树和 JS 都放开节点后，V8 在 GC 时清理包装和缓存记录，释放包装持有的 C++ 引用。原生对象在最后一份 `shared_ptr` 释放时析构。
+
+DOM 树保存原生智能指针即可。解释器的身份缓存用弱 JS 引用。如果节点又通过宿主的 `Object` 句柄强持有自己的包装，会形成跨语言的强引用环，需在宿主拆除这条反向引用。
+
+#### 性能与复测
+
+共享实例已有存活包装时直接复用，无需创建新的 V8 对象或 GC 记录。首次返回或旧包装已回收时，运行时使用注册类的实例模板和原型创建包装，绕过 `Value` 数据转换。按值返回只需一次共享存储分配，`shared_ptr` 复用已有的控制块，`unique_ptr` 转为共享所有权时需要创建控制块。
+
+使用 C++ 构造函数的 `BindClass<T, Args...>()` 可以直接登记新实例。应用提供的工厂可能返回已有实例，因此会查询并复用它的包装。
+
+macOS ARM64 Release 低负载实测中，每项预热后采集 7 个样本，每个实例样本执行 20,000 次操作。以下是此前三轮运行的中位耗时范围。
+
+- 回调按值返回原生实例并立刻调用一次方法，**149–160 ns/次**。
+- 在 JS 里用 `new` 创建同类实例并调用同一个方法，**135–170 ns/次**。
+- 返回整数的简单 C++ 函数，**22 ns/次**左右。该工作负载只执行普通回调。
+
+这两种实例创建路径的实测区间重叠。机器负载和 GC 时机会影响结果。高频使用同一个实例时，JS 可以保存返回的对象并直接调用它的方法。宿主也可以持有 `Object` 句柄并直接返回它，直到宿主主动释放该句柄。
+
+完成下文的 Release 构建配置后，可以复测同一组工作负载。
+
+```sh
+xmake build interpreter_bench
+xmake run interpreter_bench
+```
+
+`Return native + method` 和 `new native + method` 测新建实例。`Return shared + method` 测共享实例的身份查找，`Return wrapped + method` 测直接返回已有 `Object` 句柄。[基准源码](../../benchmark/interpreter/interpreter-bench.cc)
+
+`New isolate + script` 和 `Shared context + script` 对比两种启动方式，均包含执行第一个脚本与销毁该实例的耗时。
 
 现有的 `Class<T>` 和 `Expose…()` 接口继续可用。
 
@@ -150,9 +310,11 @@ js.CollectGarbage();
 const auto after = js.GetMemoryStats();
 ```
 
-`CollectGarbage()` 请求 V8 回收当前解释器中不可达的对象。C++ 仍持有的句柄、JS 全局对象及其他有效 JS 引用都会保留。V8 回收包装对象后，解释器释放它持有的 C++ 实例和回调捕获。宿主另外持有的 `std::shared_ptr` 会按正常共享所有权规则继续存在。
+`CollectGarbage()` 请求 V8 回收当前 isolate 中不可达的对象，包括共享同一堆的其他 context。C++ 仍持有的句柄、JS 全局对象及其他有效 JS 引用都会保留。V8 回收包装对象后，解释器释放它持有的 C++ 实例和回调捕获。宿主另外持有的 `std::shared_ptr` 会按正常共享所有权规则继续存在。
 
-`GetMemoryStats()` 返回当前 isolate 的堆用量、堆容量和上限、外部内存、V8 原生内存、持久句柄及上下文计数。内存数量以字节为单位。统计覆盖 V8 的内存记账与解释器的绑定计数，进程级 RSS 由操作系统提供。
+大量临时包装仍可能造成 GC 前的内存峰值。普通执行由 V8 决定何时触发 GC。长脚本持续创建包装时，解释器会在下一次创建包装时释放已被 GC 回收的包装所持有的原生引用。在宿主发起的大批量处理中，可以分批执行脚本，并按需在批次之间调用 `CollectGarbage()`。
+
+`GetMemoryStats()` 返回当前 isolate 的堆用量、堆容量和上限、已向 V8 记账的外部内存、V8 原生内存、持久句柄及上下文计数。内存数量以字节为单位。C++ 节点自身及其纹理、缓冲等业务资源按宿主分配器记账。进程级 RSS 由操作系统提供。
 
 ## 数据转换和扩展
 

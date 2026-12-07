@@ -54,6 +54,26 @@ public:
         std::span<const std::byte> packet,
         Common::Deadline           deadline) noexcept override;
 
+    /**
+     * @brief Receive a batch using native multiple-message I/O where available.
+     * @param slots Initialized destinations, bounded by kMaximumPacketBatchSize.
+     * @param deadline Maximum wait for the first packet.
+     * @return Number of processed slots or an error before receiving any packets.
+     */
+    [[nodiscard]] Result<std::size_t> ReadPackets(
+        std::span<PacketReadSlot> slots,
+        Common::Deadline          deadline) noexcept override;
+
+    /**
+     * @brief Send a prefix using native multiple-message I/O where available.
+     * @param packets Validated whole packets, bounded by kMaximumPacketBatchSize.
+     * @param deadline Maximum wait when no packet could be sent.
+     * @return Confirmed prefix length and any known error.
+     */
+    [[nodiscard]] PacketWriteResult WritePackets(
+        std::span<const PacketView> packets,
+        Common::Deadline            deadline) noexcept override;
+
 private:
 
     /**

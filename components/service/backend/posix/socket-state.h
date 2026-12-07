@@ -27,14 +27,38 @@ struct SocketState {
         }
     }
 
-    int              fd_       = -1;     ///< Owned socket descriptor.
-    bool             listener_ = false;  ///< A TCP socket waiting for connections.
-    bool             datagram_ = false;  ///< A UDP socket with a current reply destination.
-    unsigned         interest_ = 0;      ///< Armed read and write directions.
-    sockaddr_storage peer_{};            ///< Last sender of a received UDP datagram.
-    socklen_t        peer_size_ = 0;     ///< Bytes used in peer_.
-    std::string      output_;            ///< Owned send buffer.
-    std::size_t      sent_ = 0;          ///< Bytes already sent from output_.
+    /**
+     * @brief Owned socket descriptor.
+     */
+    int fd_ = -1;
+    /**
+     * @brief A TCP socket waiting for connections.
+     */
+    bool listener_ = false;
+    /**
+     * @brief A UDP socket with a current reply destination.
+     */
+    bool datagram_ = false;
+    /**
+     * @brief Armed read and write directions.
+     */
+    unsigned interest_ = 0;
+    /**
+     * @brief Last sender of a received UDP datagram.
+     */
+    sockaddr_storage peer_{};
+    /**
+     * @brief Bytes used in peer_.
+     */
+    socklen_t peer_size_ = 0;
+    /**
+     * @brief Owned send buffer.
+     */
+    std::string output_;
+    /**
+     * @brief Bytes already sent from output_.
+     */
+    std::size_t sent_ = 0;
 };
 
 }  // namespace XOS::Service::Detail

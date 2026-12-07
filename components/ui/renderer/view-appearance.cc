@@ -66,7 +66,6 @@ void UpdateGradient(const SkRect& bounds, Detail::ViewDecoration& decoration) {
 Detail::ViewDecoration& Element::EnsureDecoration() {
     if (!decoration_) {
         decoration_ = std::make_unique<Detail::ViewDecoration>();
-        InvalidateParentPaintIndex();
     }
     return *decoration_;
 }
@@ -177,6 +176,9 @@ bool Element::SetShadow(SkPoint offset, float sigma, SkColor color) {
     if (decoration.shadow_offset_ == offset && decoration.shadow_sigma_ == sigma &&
         decoration.shadow_color_ == color) {
         return true;
+    }
+    if ((SkColorGetA(decoration.shadow_color_) == 0) != (SkColorGetA(color) == 0)) {
+        InvalidateParentSpatialIndex();
     }
     if (SkColorGetA(color) == 0 || sigma == 0) {
         decoration.shadow_filter_.reset();

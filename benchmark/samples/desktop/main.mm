@@ -12,6 +12,7 @@
 #include "nerion/scene/light/directional.h"
 #include "dragon-gallery.h"
 #include "dragon-scene.h"
+#include "fatline-showcase.h"
 #include "frame-pacer.h"
 #include "frosted-glass-scene.h"
 #include "indirect-light-scene.h"
@@ -194,6 +195,7 @@ void Run(int argc, char** argv) {
     bool                dragonGallery    = false;
     bool                glass            = true;
     bool                frostedGlass     = false;
+    bool                fatlineShowcase  = false;
     bool                indirectDemo     = false;
     bool                enableGi         = true;
     bool                enableAo         = true;
@@ -266,6 +268,8 @@ void Run(int argc, char** argv) {
             glass = false;
         } else if (argument == "--frosted-glass") {
             frostedGlass = true;
+        } else if (argument == "--fatline") {
+            fatlineShowcase = true;
         } else if (argument == "--indirect-light") {
             indirectDemo = true;
         } else if (argument == "--no-gi") {
@@ -440,7 +444,13 @@ void Run(int argc, char** argv) {
     // Shared textured mesh animated by the sample.
     std::shared_ptr<XOS::Nerion::Mesh> mesh;
     std::shared_ptr<XOS::Nerion::Points> points;
-    if (pointCount) {
+    if (fatlineShowcase) {
+        camera = XOS::Nerion::sample::ConfigureFatlineShowcase(scene);
+        renderer.SetClearColor({0.006f, 0.012f, 0.022f, 1});
+        renderer.SetOutputTransform({.srgb_ = true});
+        glfwSetWindowTitle(window.get(), "Nerion FatLine — 左：原始覆盖   右：单采样抗锯齿");
+        glfwFocusWindow(window.get());
+    } else if (pointCount) {
         points = XOS::Nerion::sample::MakePointShowcase(pointCount);
         scene.Add(points);
         glfwSetWindowTitle(window.get(), "Nerion — Point Cloud");

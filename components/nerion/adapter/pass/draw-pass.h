@@ -86,6 +86,30 @@ struct DrawPass {
      * @brief Subpixel camera shift in normalized device coordinates.
      */
     glm::vec2 clip_shift_{};
+
+    /**
+     * @brief Allow this beauty pass to prepare a backdrop containing transmissive back faces.
+     */
+    bool transmission_backfaces_enabled_{};
+
+    /**
+     * @brief Capture only eligible back faces after the opaque range in this auxiliary pass.
+     */
+    bool transmission_backfaces_only_{};
+
+    /**
+     * @brief Resolved auxiliary scene color used instead of this draw's own opaque color.
+     */
+    std::optional<unsigned> transmission_source_{};
+
+    /**
+     * @brief Check whether only back faces are eligible at this location in the auxiliary raster.
+     * @param index Absolute index in the submission's draw list.
+     * @return True in the captured transmission range after opaque depth has been written.
+     */
+    [[nodiscard]] bool CapturesBackfacesAt(std::size_t index) const noexcept {
+        return transmission_backfaces_only_ && transmission_start_ && index >= *transmission_start_;
+    }
 };
 
 }  // namespace XOS::Nerion::Detail

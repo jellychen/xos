@@ -1,9 +1,9 @@
 /**
  * @file no-tls.cc
- * @brief Reports that TLS is unavailable when built without OpenSSL.
+ * @brief Reports that TLS is unavailable when the target lacks a configured system provider.
  */
 
-#include "../../tls-context.h"
+#include "../../detail/tls-context.h"
 
 namespace XOS::Service::Detail {
 

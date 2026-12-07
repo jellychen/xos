@@ -4,6 +4,27 @@ set_languages("cxx20")
 set_xmakever("3.0.0")
 add_rules("mode.debug", "mode.release")
 
+option("torrent")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the BitTorrent component")
+option_end()
+
+option("torrent_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only BitTorrent and its loopback tests")
+option_end()
+
+if has_config("torrent") or has_config("torrent_only") then
+    includes("components/torrent/xmake.lua")
+    includes("benchmark/torrent/xmake.lua")
+end
+
+if has_config("torrent_only") then
+    return
+end
+
 option("service")
     set_default(false)
     set_showmenu(true)
@@ -16,17 +37,49 @@ option("service_tls")
     set_description("Enable HTTPS and WSS in the service library")
 option_end()
 
-option("service_openssl_root")
+option("service_protocols")
     set_default("")
     set_showmenu(true)
-    set_description("Use an existing OpenSSL 3 SDK for HTTPS and WSS")
+    set_description("Build only the comma-separated service protocols")
 option_end()
+
+for _, protocol in ipairs({"http", "websocket", "dns", "smtp", "ntp", "mqtt", "imap", "pop3", "ssh", "sftp"}) do
+    option("service_" .. protocol)
+        set_default(true)
+        set_showmenu(true)
+        set_description("Compile the " .. protocol .. " server")
+    option_end()
+end
 
 option("target_os")
     set_default("")
     set_showmenu(true)
     set_description("Name the target OS when configuring a generic cross toolchain")
 option_end()
+
+option("hooker_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the global input hook and its verification targets")
+option_end()
+
+if has_config("hooker_only") then
+    includes("components/hooker/xmake.lua")
+    includes("benchmark/hooker/xmake.lua")
+    return
+end
+
+option("barcode_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only QR code scanning and its verification targets")
+option_end()
+
+if has_config("barcode_only") then
+    includes("components/barcode/xmake.lua")
+    includes("benchmark/barcode/xmake.lua")
+    return
+end
 
 option("service_only")
     set_default(false)
@@ -35,7 +88,6 @@ option("service_only")
 option_end()
 
 if has_config("service_only") then
-    includes("common/xmake.lua")
     includes("components/service/xmake.lua")
     includes("benchmark/service/xmake.lua")
     return
@@ -800,6 +852,10 @@ if has_config("usb") then
     includes("components/usb/xmake.lua")
     includes("benchmark/usb/xmake.lua")
 end
+includes("components/barcode/xmake.lua")
+includes("benchmark/barcode/xmake.lua")
+includes("components/hooker/xmake.lua")
+includes("benchmark/hooker/xmake.lua")
 includes("components/video/xmake.lua")
 
 if has_config("interpreter") or has_config("interpreter_inspector") then

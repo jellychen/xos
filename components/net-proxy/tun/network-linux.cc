@@ -5,8 +5,10 @@
 
 #include "network-backend.h"
 
+#include "linux-batch-ring.h"
 #include "posix-device.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -48,6 +50,220 @@ struct AddressRequest {
      * @brief Network-order IPv4 or IPv6 address.
      */
     std::array<unsigned char, 16> bytes_;
+};
+
+/**
+ * @brief Small batches use direct descriptor I/O to avoid ring setup or submission overhead.
+ */
+constexpr std::size_t kNativeBatchThreshold = 8;
+
+/**
+ * @brief Preserve scalar TUN behavior while submitting full batches on dedicated Linux rings.
+ */
+class LinuxTunDevice final : public PacketDevice {
+public:
+
+    /**
+     * @brief Take ownership of the nonblocking TUN without allocating ring resources yet.
+     * @param descriptor Exclusive TUN descriptor transferred to the scalar device.
+     * @param name Kernel-assigned interface name.
+     * @throws std::bad_alloc If the interface name cannot be copied.
+     */
+    LinuxTunDevice(PosixDescriptor&& descriptor, std::string_view name)
+        : descriptor_(descriptor.Get()), device_(std::move(descriptor), name) {
+    }
+
+    /**
+     * @brief Return the current interface name.
+     * @return Borrowed name owned by the device.
+     */
+    std::string_view GetName() const noexcept override {
+        return device_.GetName();
+    }
+
+    /**
+     * @brief Read one packet directly.
+     * @param buffer Caller-owned destination.
+     * @param deadline Maximum wait for data.
+     * @return Packet size or read error.
+     */
+    Result<std::size_t> ReadPacket(std::span<std::byte> buffer, Common::Deadline deadline) noexcept
+        override {
+        if (read_uncertain_) {
+            return Result<std::size_t>::Failure(
+                std::make_error_code(std::errc::state_not_recoverable));
+        }
+        return device_.ReadPacket(buffer, deadline);
+    }
+
+    /**
+     * @brief Write a single packet directly.
+     * @param packet Validated caller-owned packet.
+     * @param deadline Maximum wait for queue space.
+     * @return Success or a write error.
+     */
+    Result<void> WritePacket(PacketView packet, Common::Deadline deadline) noexcept override {
+        if (write_uncertain_) {
+            return Result<void>::Failure(std::make_error_code(std::errc::state_not_recoverable));
+        }
+        return device_.WritePacket(packet, deadline);
+    }
+
+    /**
+     * @brief Copy completed receives into slots in kernel dequeue order.
+     * @param slots Distinct caller-owned receive buffers.
+     * @param deadline Maximum wait for the first packet if the queue is empty.
+     * @return Consumed slots, including per-slot errors, or a batch-level error.
+     */
+    Result<std::size_t> ReadPackets(
+        std::span<PacketReadSlot> slots,
+        Common::Deadline          deadline) noexcept override {
+        using CountResult = Result<std::size_t>;
+        if (read_uncertain_) {
+            return CountResult::Failure(std::make_error_code(std::errc::state_not_recoverable));
+        }
+        if (slots.size() < kNativeBatchThreshold || !read_.TryEnable()) {
+            return device_.ReadPackets(slots, deadline);
+        }
+        const auto count = std::min(slots.size(), kLinuxBatchCapacity);
+        std::array<std::size_t, kLinuxBatchCapacity> lengths;
+        std::array<int, kLinuxBatchCapacity>         results;
+        std::size_t                                  maximum = 0;
+        for (const auto& slot : slots.first(count)) {
+            maximum = std::max(maximum, slot.buffer_.size());
+        }
+        // Every request can fill any slot after an empty completion. The extra byte rejects
+        // truncation even when the visible bytes encode a self-consistent shorter packet.
+        const auto stride = std::min(maximum, kMaximumPacketSize) + 1;
+        std::fill_n(lengths.begin(), count, stride);
+        const auto error = read_.Submit(
+            descriptor_,
+            std::span(lengths).first(count),
+            std::span(results).first(count),
+            stride,
+            false);
+        if (error) {
+            if (error == std::errc::operation_not_supported) {
+                return device_.ReadPackets(slots, deadline);
+            }
+            read_uncertain_ = true;
+            return CountResult::Failure(error);
+        }
+
+        // An arrival can race with a nonblocking miss. Compact those gaps without reordering.
+        std::size_t received = 0;
+        for (std::size_t index = 0; index < count; ++index) {
+            const int result = results[index];
+            if (result == -EAGAIN || result == -EINTR) {
+                continue;
+            }
+            auto& slot = slots[received++];
+            slot.size_ = 0;
+            if (result <= 0) {
+                slot.error_ = result == 0 ? std::make_error_code(std::errc::not_connected)
+                                          : std::error_code(-result, std::generic_category());
+                continue;
+            }
+            const auto size = static_cast<std::size_t>(result);
+            if (size > std::min(slot.buffer_.size(), kMaximumPacketSize)) {
+                slot.error_ = std::make_error_code(std::errc::message_size);
+                continue;
+            }
+            std::memcpy(slot.buffer_.data(), read_.GetBuffer(index, stride), size);
+            slot.size_ = size;
+            slot.error_.clear();
+        }
+        if (received != 0) {
+            return CountResult::Success(received);
+        }
+        if (deadline.IsExpired()) {
+            return CountResult::Failure(std::make_error_code(std::errc::timed_out));
+        }
+        // Use the poll-based scalar backend to wait for the next arrival without spinning.
+        return device_.ReadPackets(slots.first(1), deadline);
+    }
+
+    /**
+     * @brief Submit a linked write chain so failures leave a precise confirmed prefix.
+     * @param packets Validated packet views.
+     * @param deadline Maximum wait if the queue cannot accept the first packet.
+     * @return Confirmed prefix and any native error.
+     */
+    PacketWriteResult WritePackets(
+        std::span<const PacketView> packets,
+        Common::Deadline            deadline) noexcept override {
+        if (write_uncertain_) {
+            return {0, std::make_error_code(std::errc::state_not_recoverable)};
+        }
+        if (packets.size() < kNativeBatchThreshold || !write_.TryEnable()) {
+            return device_.WritePackets(packets, deadline);
+        }
+        packets = packets.first(std::min(packets.size(), kLinuxBatchCapacity));
+        std::array<std::size_t, kLinuxBatchCapacity> lengths;
+        std::array<int, kLinuxBatchCapacity>         results;
+        std::size_t                                  stride = 0;
+        for (std::size_t index = 0; index < packets.size(); ++index) {
+            lengths[index] = packets[index].size();
+            stride         = std::max(stride, lengths[index]);
+        }
+        for (std::size_t index = 0; index < packets.size(); ++index) {
+            std::memcpy(write_.GetBuffer(index, stride), packets[index].data(), lengths[index]);
+        }
+        const auto error = write_.Submit(
+            descriptor_,
+            std::span(lengths).first(packets.size()),
+            std::span(results).first(packets.size()),
+            stride,
+            true);
+        if (error) {
+            if (error == std::errc::operation_not_supported) {
+                return device_.WritePackets(packets, deadline);
+            }
+            write_uncertain_ = true;
+            return {0, error};
+        }
+
+        for (std::size_t index = 0; index < packets.size(); ++index) {
+            const int result = results[index];
+            if (result == static_cast<int>(lengths[index])) {
+                continue;
+            }
+            const auto suffix = std::span(results).first(packets.size()).subspan(index + 1);
+            if (!std::ranges::all_of(
+                    suffix, [](int completion) { return completion == -ECANCELED; })) {
+                write_uncertain_ = true;
+                return {index, std::make_error_code(std::errc::state_not_recoverable)};
+            }
+            if (index == 0 && (result == -EAGAIN || result == -EINTR)) {
+                return device_.WritePackets(packets, deadline);
+            }
+            return {
+                index,
+                result < 0 ? std::error_code(-result, std::generic_category())
+                           : std::make_error_code(std::errc::io_error)};
+        }
+        return {packets.size(), {}};
+    }
+
+private:
+
+    /**
+     * @brief Non-owning descriptor and its portable owner.
+     */
+    int         descriptor_;
+    PosixDevice device_;
+
+    /**
+     * @brief Separate receive and send rings so a reader and a writer can proceed concurrently.
+     */
+    LinuxBatchRing read_;
+    LinuxBatchRing write_;
+
+    /**
+     * @brief Latches an indeterminate submission so that later calls cannot replay it.
+     */
+    bool read_uncertain_  = false;
+    bool write_uncertain_ = false;
 };
 
 /**
@@ -184,6 +400,10 @@ Result<std::unique_ptr<PacketDevice>> OpenVirtualNetwork(const NetworkOptions& o
         if (const auto error = SetAddress(index, options.address_); error) {
             return DeviceResult::Failure(error);
         }
+    }
+    if (options.enable_native_batching_) {
+        return DeviceResult::Success(
+            std::make_unique<LinuxTunDevice>(std::move(tun), request.ifr_name));
     }
     return DeviceResult::Success(std::make_unique<PosixDevice>(std::move(tun), request.ifr_name));
 }

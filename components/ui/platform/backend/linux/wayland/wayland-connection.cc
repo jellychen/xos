@@ -671,6 +671,15 @@ void WaylandConnection::SetPointerCursor(WaylandWindow* window, const Cursor& cu
  * @return True while the server connection is healthy.
  */
 bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
+    const auto dispatchReady = [&] {
+        if (wl_display_dispatch_pending(display_) < 0) {
+            return false;
+        }
+
+        // Read native releases and focus changes before delivering a due repeat.
+        input_->DispatchKeyRepeat();
+        return true;
+    };
     const int delivered = wl_display_dispatch_pending(display_);
     if (delivered < 0) {
         return false;
@@ -679,7 +688,7 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
         timeout = std::chrono::milliseconds::zero();
     }
     if (wl_display_prepare_read(display_) != 0) {
-        return wl_display_dispatch_pending(display_) >= 0;
+        return dispatchReady();
     }
 
     short events = POLLIN;
@@ -694,6 +703,7 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
         {wl_display_get_fd(display_), events, 0}
     };
     clipboard_->Prepare(descriptors, timeout);
+    timeout = input_->LimitRepeatWait(timeout);
     const int result =
         poll(descriptors.data(), descriptors.size(), static_cast<int>(timeout.count()));
     const int  pollError = errno;
@@ -709,7 +719,7 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
         return false;
     }
     clipboard_->Process(std::span<const pollfd>(descriptors).subspan(1));
-    return wl_display_dispatch_pending(display_) >= 0;
+    return dispatchReady();
 }
 
 /**

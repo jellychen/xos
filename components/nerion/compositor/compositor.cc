@@ -5,6 +5,7 @@
 
 #include "compositor.h"
 #include "planar-reflections.h"
+#include "../adapter/scene-raster.h"
 #include "../postprocess/pass/scratch.h"
 #include "../postprocess/pass/supersampling.h"
 #include "../postprocess/pass/temporal-aa.h"
@@ -148,6 +149,7 @@ void Compositor::Begin(PixelSize size, float ratio, bool hdr, bool preview) {
     frame_.targets_.clear();
     frame_.post_process_scratch_.clear();
     frame_.planar_scratch_.clear();
+    frame_.transmission_scratch_.clear();
     frame_.planar_depth_.clear();
     frame_.occupied_scratch_.clear();
     frame_.film_phase_.reset();
@@ -965,7 +967,7 @@ void Compositor::AppendContent(
                                     : scene->MsaaSamples();
         next.target_.samples_ = attachment.samples_;
         const auto&    environment = scene->GetScene().environment_;
-        const DrawPass draw{
+        DrawPass draw{
             target.index_,
             clip,
             first,
@@ -978,6 +980,7 @@ void Compositor::AppendContent(
             pixel_ratio_,
             bounds.height_,
             clearColor};
+        draw.transmission_backfaces_enabled_ = scene->GetScene().transmission_backfaces_enabled_;
         if (!inspectDepth) {
             AppendPlanarReflections(frame_, scene->GetScene(), scene->Camera(), draw,
                 bounds.width_ / bounds.height_, AsClip(bounds, target.region_, pixel_ratio_));
@@ -1057,13 +1060,16 @@ void Compositor::AppendContent(
             AppendSupersampling(frame_, draw, ssaa, centerDepth);
             return;
         }
-        frame_.passes_.emplace_back(draw);
         if (inspectDepth) {
+            // Depth visualization can skip secondary color captures.
+            frame_.passes_.emplace_back(draw);
             frame_.passes_.emplace_back(DepthPreviewPass{
                 target.index_,
                 scene->Camera().NearPlane(),
                 scene->Camera().DepthEffectFarPlane(),
                 scene->Camera().IsOrthographic()});
+        } else {
+            AppendSceneRaster(frame_, draw);
         }
         return;
     }

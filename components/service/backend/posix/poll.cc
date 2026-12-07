@@ -89,9 +89,18 @@ public:
 
 private:
 
-    std::vector<pollfd>         entries_;     ///< Poll descriptors indexed like ids_.
-    std::vector<std::uintptr_t> ids_;         ///< Socket generations, with zero marking free slots.
-    std::size_t                 cursor_ = 0;  ///< Next slot considered for dispatch.
+    /**
+     * @brief Poll descriptors indexed like ids_.
+     */
+    std::vector<pollfd> entries_;
+    /**
+     * @brief Socket generations, with zero marking free slots.
+     */
+    std::vector<std::uintptr_t> ids_;
+    /**
+     * @brief Next slot considered for dispatch.
+     */
+    std::size_t cursor_ = 0;
 };
 
 }  // namespace

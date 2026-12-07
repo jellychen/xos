@@ -26,20 +26,42 @@ void CheckThread(std::thread::id owner) {
 /**
  * @brief Start plain servers and optional TLS servers on ephemeral ports.
  * @param argc Argument count.
- * @param argv Optional certificate and key PEM paths.
+ * @param argv Optional identity, password, test family, and separate SSH PEM path.
  * @return Zero on normal loop exit, nonzero on startup or dispatch errors.
  */
 int main(int argc, char** argv) {
     namespace Service        = XOS::Service;
     const auto         owner = std::this_thread::get_id();
     Service::EventLoop loop;
+    std::uintptr_t     activeWebSocket = 0;
+    if (!loop.Supports(Service::Protocol::HTTP) || !loop.Supports(Service::Protocol::DNS) ||
+        !loop.Supports(Service::Protocol::WEBSOCKET)) {
+        return 9;
+    }
+
+    unsigned errors = 0;
+    if (loop.SetErrorHandler([&](std::uintptr_t id, std::error_code error) {
+            CheckThread(owner);
+            if (id != 0 && error == std::errc::permission_denied) {
+                ++errors;
+            }
+        })) {
+        return 8;
+    }
 
     const Service::EventLoop::HttpHandler http = [&](const Service::HttpRequest& request) {
         CheckThread(owner);
-        Service::HttpResponse response{};
-        response.headers_.emplace_back("Content-Type", "text/plain; charset=utf-8");
+        auto response = Service::HttpResponse::Text({});
         if (request.target_ == "/stop") {
             loop.Stop();
+        } else if (request.target_ == "/throws") {
+            throw std::system_error(std::make_error_code(std::errc::permission_denied));
+        } else if (request.target_ == "/errors") {
+            response.body_ = std::to_string(errors);
+        } else if (request.target_ == "/push") {
+            if (const auto error = loop.SendWebSocket(activeWebSocket, "push")) {
+                throw std::system_error(error);
+            }
         } else if (request.target_ == "/large") {
             response.body_.assign(256 * 1024, 'x');
         } else if (request.method_ == "POST") {
@@ -53,7 +75,12 @@ int main(int argc, char** argv) {
                                                                Service::WebSocketEvent event,
                                                                std::string_view        payload) {
         CheckThread(owner);
-        if (event == Service::WebSocketEvent::TEXT || event == Service::WebSocketEvent::BINARY) {
+        if (event == Service::WebSocketEvent::OPEN) {
+            activeWebSocket = connection;
+        } else if (event == Service::WebSocketEvent::CLOSE && activeWebSocket == connection) {
+            activeWebSocket = 0;
+        } else if (
+            event == Service::WebSocketEvent::TEXT || event == Service::WebSocketEvent::BINARY) {
             const bool binary = event == Service::WebSocketEvent::BINARY;
             if (const auto error = loop.SendWebSocket(connection, payload, binary)) {
                 throw std::system_error(error);
@@ -100,22 +127,86 @@ int main(int argc, char** argv) {
     }
     const auto ipv6 = loop.ListenHttp({0, "::1"}, http);
 
+    auto                                  inbox   = std::vector<Service::MailboxEntry>{};
+    const Service::EventLoop::MailHandler deliver = [&](const Service::MailMessage& message) {
+        CheckThread(owner);
+        inbox.push_back({static_cast<std::uint32_t>(inbox.size() + 1), message.data_});
+        return true;
+    };
+    const auto recipients = [](std::string_view address) { return address == "me@example.test"; };
+    const Service::EventLoop::MailboxHandler mailbox = [&](std::string_view name,
+                                                           std::string_view key) {
+        CheckThread(owner);
+        return name == "me" && key == "secret"
+                   ? std::make_shared<const std::vector<Service::MailboxEntry>>(inbox)
+                   : nullptr;
+    };
+    const auto smtp = loop.ListenSmtp({}, deliver, recipients);
+    const auto imap = loop.ListenImap({}, mailbox);
+    const auto pop3 = loop.ListenPop3({}, mailbox);
+    const auto ntp  = loop.ListenNtp({});
+    const auto mqtt = loop.ListenMqtt({});
+    if (!smtp || !imap || !pop3 || !ntp || !mqtt) {
+        return 7;
+    }
+
     Service::ListenResult https{};
     Service::ListenResult wss{};
-    if (argc == 3) {
-        const Service::TlsOptions tls{argv[1], argv[2]};
-        if (loop.ListenHttps({}, {"missing-cert.pem", "missing-key.pem"}, http)) {
-            return 4;
+    Service::ListenResult smtps{};
+    Service::ListenResult ssh{};
+    Service::ListenResult sftp{};
+    if (argc >= 3) {
+        const Service::TlsOptions identity{argv[1], argv[2]};
+        const auto family  = argc >= 4 ? std::string_view(argv[3]) : std::string_view{};
+        const bool testTls = family != "ssh";
+        const bool testSsh = family != "tls";
+        if (testTls) {
+            if (!loop.Supports(Service::Protocol::HTTPS) ||
+                loop.ListenHttps({}, {"missing-cert.p12", {}}, http)) {
+                return 4;
+            }
+            https = loop.ListenHttps({}, identity, http, websocket, filter);
+            wss   = loop.ListenWss({}, identity, websocket, filter);
+            smtps = loop.ListenSmtps({}, identity, deliver, recipients);
+            if (!https || !wss || !smtps) {
+                std::cerr << https.error_.message() << ' ' << wss.error_.message() << ' '
+                          << smtps.error_.message() << '\n';
+                return 5;
+            }
         }
-        https = loop.ListenHttps({}, tls, http, websocket, filter);
-        wss   = loop.ListenWss({}, tls, websocket, filter);
-        if (!https || !wss) {
-            std::cerr << https.error_.message() << ' ' << wss.error_.message() << '\n';
-            return 5;
+        if (testSsh) {
+            if (!loop.Supports(Service::Protocol::SSH) || !loop.Supports(Service::Protocol::SFTP)) {
+                return 10;
+            }
+            const auto hostKey = argc >= 5 ? Service::TlsOptions{argv[4], {}} : identity;
+            const auto auth    = [](std::string_view user, std::string_view password) {
+                return user == "me" && password == "secret";
+            };
+            ssh = loop.ListenSsh(
+                {}, hostKey, auth, [&](std::string_view user, std::string_view command) {
+                    CheckThread(owner);
+                    if (command == "large") {
+                        return Service::SshResult{std::string(384 * 1024, 's'), 0};
+                    }
+                    return Service::SshResult{
+                        std::string(user) + ": " + std::string(command) + "\n", 7};
+                });
+            const Service::EventLoop::SftpFiles files{
+                {"/readme.txt", "hello from sftp\n"},
+                {"/folder/file.txt", "nested file\n"},
+                {"/large.bin", std::string(256 * 1024, 'f')}
+            };
+            sftp = loop.ListenSftp({}, hostKey, auth, files);
+            if (!ssh || !sftp) {
+                std::cerr << ssh.error_.message() << ' ' << sftp.error_.message() << '\n';
+                return 11;
+            }
         }
     }
     std::cout << regular.port_ << ' ' << standalone.port_ << ' ' << dns.port_ << ' ' << ipv6.port_
-              << ' ' << https.port_ << ' ' << wss.port_ << std::endl;
+              << ' ' << https.port_ << ' ' << wss.port_ << ' ' << smtp.port_ << ' ' << imap.port_
+              << ' ' << pop3.port_ << ' ' << ntp.port_ << ' ' << mqtt.port_ << ' ' << smtps.port_
+              << ' ' << ssh.port_ << ' ' << sftp.port_ << std::endl;
     if (const auto error = loop.Run()) {
         std::cerr << error.message() << '\n';
         return 6;

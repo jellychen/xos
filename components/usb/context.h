@@ -10,33 +10,34 @@
 
 #include <chrono>
 #include <cstdint>
-#include <memory>
 #include <vector>
-
-struct libusb_context;
 
 namespace XOS::Usb {
 
 /**
- * @brief Owns a libusb context shared by all devices and handles obtained through it.
+ * @brief Provides portable discovery and connections without starting background work.
  */
 class Context final {
 public:
 
     /**
      * @brief Check whether this build includes a USB backend.
-     * @return True when libusb is linked. Hardware or permission failures can still occur.
+     * @return True when an OS backend was built. Hardware or permission failures can still occur.
      */
     [[nodiscard]] static bool HasBackend() noexcept;
 
     /**
-     * @brief Create an independent libusb context.
-     * @param discoverDevices Set false when the OS grants access through an existing descriptor,
-     *                        as on Android. This mode also disables native hotplug.
-     * @return A new context, or the backend initialization error.
-     * @throws std::bad_alloc If the context owner cannot be allocated.
+     * @brief Create a context for enumeration and I/O.
+     * @return A new context or the backend initialization error.
      */
-    [[nodiscard]] static Result<Context> Create(bool discoverDevices = true);
+    [[nodiscard]] static Result<Context> Create();
+
+    /**
+     * @brief Create a context for an OS-authorized connection without discovering other devices.
+     * @return A new context or an initialization error, including UNSUPPORTED on some backends.
+     * @see WrapSystemDevice()
+     */
+    [[nodiscard]] static Result<Context> CreateForSystemDevice();
 
     /**
      * @brief Enumerate currently visible devices without opening them.
@@ -65,50 +66,25 @@ public:
 
     /**
      * @brief Open a device through an OS-authorized handle.
-     * @param systemDevice Platform value accepted by libusb_wrap_sys_device. On Android, pass
+     * @param systemDevice Platform descriptor or handle. On Android, pass
      *                     UsbDeviceConnection.getFileDescriptor() and keep the connection open
      *                     until the returned handle is destroyed.
-     * @return The connection, or the backend error. Ownership of systemDevice stays with the caller.
+     * @return The connection, or the backend error. Ownership of systemDevice stays with the
+     * caller.
      * @throws std::bad_alloc If the owning connection cannot be allocated.
      */
     [[nodiscard]] Result<DeviceHandle> WrapSystemDevice(std::intptr_t systemDevice) const;
 
-    /**
-     * @brief Check whether libusb can deliver hotplug callbacks for this context.
-     * @return True when discovery is enabled and the backend reports hotplug support.
-     */
-    [[nodiscard]] bool SupportsHotplug() const noexcept;
-
-    /**
-     * @brief Dispatch pending native transfer and hotplug callbacks on the calling thread.
-     * @param wait Maximum wait in milliseconds. Zero polls without waiting.
-     * @return Success or the native event handling error.
-     * @pre Call outside libusb callbacks. The caller controls event-loop scheduling.
-     */
-    [[nodiscard]] Result<void> HandleEvents(std::chrono::milliseconds wait = {}) const;
-
-    /**
-     * @brief Borrow the context for calls from native.h.
-     * @return A libusb context pointer valid while a copy of this context remains alive.
-     */
-    [[nodiscard]] libusb_context* GetNativeHandle() const noexcept;
-
 private:
 
     /**
-     * @brief Adopt a newly initialized context.
-     * @param context Owning pointer that calls libusb_exit at final release.
-     * @param discoverDevices Whether this context enabled ordinary enumeration.
+     * @brief Select ordinary discovery or authorized descriptors only.
+     * @param discoverDevices Whether this context permits ordinary enumeration.
      */
-    Context(std::shared_ptr<libusb_context>&& context, bool discoverDevices) noexcept;
+    explicit Context(bool discoverDevices) noexcept;
 
     /**
-     * @brief The context shared with all devices and connections it created.
-     */
-    std::shared_ptr<libusb_context> context_;
-
-    /**
-     * @brief Whether the backend was allowed to enumerate devices and monitor hotplug.
+     * @brief Whether ordinary enumeration is enabled.
      */
     bool discover_devices_;
 };

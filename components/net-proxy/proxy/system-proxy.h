@@ -9,7 +9,9 @@
 #include "../result.h"
 #include "proxy-options.h"
 
+#include <cstdint>
 #include <functional>
+#include <string_view>
 
 namespace XOS::NetProxy {
 
@@ -26,6 +28,15 @@ public:
      * @return True when a backend is available. Applying changes can still require authorization.
      */
     [[nodiscard]] static bool IsSupported() noexcept;
+
+    /**
+     * @brief Set the desktop HTTP proxy with an empty bypass list.
+     * @param host Borrowed ASCII host name or unbracketed IP address.
+     * @param port Proxy TCP port from 1 through 65535.
+     * @return Owned change or a validation, conflict, permission or native error.
+     * @throws std::bad_alloc If address or snapshot storage cannot be allocated.
+     */
+    [[nodiscard]] static Result<SystemProxy> Apply(std::string_view host, std::uint32_t port);
 
     /**
      * @brief Set the current desktop proxy and retain its old settings.

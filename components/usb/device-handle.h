@@ -8,6 +8,7 @@
 
 #include "control-request.h"
 #include "error.h"
+#include "endpoint.h"
 
 #include <chrono>
 #include <cstdint>
@@ -15,21 +16,18 @@
 #include <span>
 #include <string>
 
-struct libusb_device_handle;
-
 namespace XOS::Usb {
 
 class Context;
 class Device;
 
 namespace Detail {
-struct Session;
+class Connection;
 }  // namespace Detail
 
 /**
  * @brief A move-only USB connection. Closing it releases all interfaces claimed through it.
  * @details Serialize configuration and interface management with transfers on the same handle.
- *          Finish native asynchronous transfers before destroying or replacing the handle.
  */
 class DeviceHandle final {
 public:
@@ -60,7 +58,6 @@ public:
 
     /**
      * @brief Release claimed interfaces and close this connection if it is open.
-     * @pre If using native I/O, finish all pending transfers before closing.
      */
     void Close() noexcept;
 
@@ -85,7 +82,8 @@ public:
     [[nodiscard]] Result<void> SetAutoDetachKernelDriver(bool enabled = true) const;
 
     /**
-     * @brief Claim an interface before using its endpoints. Repeated calls for the same interface succeed.
+     * @brief Claim an interface before using its endpoints. Repeated calls for the same interface
+     * succeed.
      * @param interfaceNumber Interface number from the configuration descriptor, in 0–255.
      * @return Success or an error, such as BUSY when a driver owns the interface.
      */
@@ -114,18 +112,20 @@ public:
     [[nodiscard]] Result<void> ClearHalt(std::uint8_t endpoint) const;
 
     /**
-     * @brief Reset the connected device and ask libusb to restore its state.
+     * @brief Reset the connected device through the OS.
      * @return Success or an error. Re-enumerate if the backend reports NOT_FOUND.
      */
     [[nodiscard]] Result<void> Reset() const;
 
     /**
-     * @brief Read a device string using the backend ASCII conversion.
-     * @param index Nonzero string descriptor index from DeviceInfo.
-     * @return The decoded string or a descriptor error.
-     * @throws std::bad_alloc If the returned string cannot be allocated.
+     * @brief Read a USB string descriptor as UTF-8.
+     * @param index Nonzero string descriptor index.
+     * @param languageId USB language ID. Zero uses the first advertised language.
+     * @return The decoded string, or the descriptor error.
+     * @throws std::bad_alloc If the decoded string cannot be allocated.
      */
-    [[nodiscard]] Result<std::string> ReadAsciiString(std::uint8_t index) const;
+    [[nodiscard]] Result<std::string> ReadString(std::uint8_t index, std::uint16_t languageId = 0)
+        const;
 
     /**
      * @brief Receive bytes using a bulk endpoint.
@@ -135,8 +135,8 @@ public:
      * @return Transferred bytes, or an error with any reported partial progress.
      */
     [[nodiscard]] Result<std::size_t> ReadBulk(
-        std::uint8_t endpoint,
-        std::span<std::uint8_t> buffer,
+        std::uint8_t              endpoint,
+        std::span<std::uint8_t>   buffer,
         std::chrono::milliseconds timeout = std::chrono::seconds(1)) const;
 
     /**
@@ -147,33 +147,33 @@ public:
      * @return Transferred bytes, or an error with any reported partial progress.
      */
     [[nodiscard]] Result<std::size_t> WriteBulk(
-        std::uint8_t endpoint,
+        std::uint8_t                  endpoint,
         std::span<const std::uint8_t> buffer,
-        std::chrono::milliseconds timeout = std::chrono::seconds(1)) const;
+        std::chrono::milliseconds     timeout = std::chrono::seconds(1)) const;
 
     /**
-     * @brief Receive bytes using a interrupt endpoint.
+     * @brief Receive bytes using an interrupt endpoint.
      * @param endpoint USB IN endpoint address.
      * @param buffer Writable destination buffer.
      * @param timeout Maximum transfer time. Zero permits an indefinite wait.
      * @return Transferred bytes, or an error with any reported partial progress.
      */
     [[nodiscard]] Result<std::size_t> ReadInterrupt(
-        std::uint8_t endpoint,
-        std::span<std::uint8_t> buffer,
+        std::uint8_t              endpoint,
+        std::span<std::uint8_t>   buffer,
         std::chrono::milliseconds timeout = std::chrono::seconds(1)) const;
 
     /**
-     * @brief Send bytes using a interrupt endpoint.
+     * @brief Send bytes using an interrupt endpoint.
      * @param endpoint USB OUT endpoint address.
      * @param buffer Source buffer consumed by the device.
      * @param timeout Maximum transfer time. Zero permits an indefinite wait.
      * @return Transferred bytes, or an error with any reported partial progress.
      */
     [[nodiscard]] Result<std::size_t> WriteInterrupt(
-        std::uint8_t endpoint,
+        std::uint8_t                  endpoint,
         std::span<const std::uint8_t> buffer,
-        std::chrono::milliseconds timeout = std::chrono::seconds(1)) const;
+        std::chrono::milliseconds     timeout = std::chrono::seconds(1)) const;
 
     /**
      * @brief Issue a device-to-host control request.
@@ -183,8 +183,8 @@ public:
      * @return Transferred bytes, or a control transfer error.
      */
     [[nodiscard]] Result<std::size_t> ControlIn(
-        const ControlRequest& request,
-        std::span<std::uint8_t> buffer,
+        const ControlRequest&     request,
+        std::span<std::uint8_t>   buffer,
         std::chrono::milliseconds timeout = std::chrono::seconds(1)) const;
 
     /**
@@ -195,16 +195,33 @@ public:
      * @return Transferred bytes, or a control transfer error.
      */
     [[nodiscard]] Result<std::size_t> ControlOut(
-        const ControlRequest& request,
-        std::span<const std::uint8_t> buffer = {},
+        const ControlRequest&         request,
+        std::span<const std::uint8_t> buffer  = {},
+        std::chrono::milliseconds     timeout = std::chrono::seconds(1)) const;
+
+    /**
+     * @brief Read from a bulk or interrupt endpoint using its descriptor.
+     * @param endpoint IN endpoint selected from the active interface setting.
+     * @param bytes Destination storage.
+     * @param timeout Maximum wait in milliseconds. Zero waits indefinitely.
+     * @return Transferred byte count or an error.
+     */
+    [[nodiscard]] Result<std::size_t> Read(
+        const Endpoint&           endpoint,
+        std::span<std::uint8_t>   bytes,
         std::chrono::milliseconds timeout = std::chrono::seconds(1)) const;
 
     /**
-     * @brief Borrow the open handle for calls from native.h.
-     * @return A pointer valid until the connection closes, or null if it has closed.
-     * @pre Leave ownership with this object. Manage native interface claims and releases as pairs.
+     * @brief Write to a bulk or interrupt endpoint using its descriptor.
+     * @param endpoint OUT endpoint selected from the active interface setting.
+     * @param bytes Source storage.
+     * @param timeout Maximum wait in milliseconds. Zero waits indefinitely.
+     * @return Transferred byte count or an error.
      */
-    [[nodiscard]] libusb_device_handle* GetNativeHandle() const noexcept;
+    [[nodiscard]] Result<std::size_t> Write(
+        const Endpoint&               endpoint,
+        std::span<const std::uint8_t> bytes,
+        std::chrono::milliseconds     timeout = std::chrono::seconds(1)) const;
 
 private:
 
@@ -212,26 +229,21 @@ private:
     friend class Device;
 
     /**
-     * @brief Adopt an open connection and keep its originating object alive.
-     * @param owner Object retaining the originating context.
-     * @param handle Native connection to adopt.
-     * @return An owning handle.
-     * @throws std::bad_alloc If the connection state cannot be allocated.
+     * @brief Take ownership of a platform USB connection.
+     * @param connection Open USB connection.
      */
-    [[nodiscard]] static DeviceHandle Adopt(
-        const std::shared_ptr<void>& owner,
-        libusb_device_handle* handle);
+    explicit DeviceHandle(std::unique_ptr<Detail::Connection>&& connection) noexcept;
 
     /**
-     * @brief Store an existing owning session.
-     * @param session Session to take ownership of.
+     * @brief Read the first language advertised by the USB device.
+     * @return USB language identifier or the descriptor error.
      */
-    explicit DeviceHandle(std::unique_ptr<Detail::Session>&& session) noexcept;
+    [[nodiscard]] Result<std::uint16_t> ReadStringLanguage() const;
 
     /**
-     * @brief Connection state, including interface claims made through this handle.
+     * @brief Platform connection and interface claims.
      */
-    std::unique_ptr<Detail::Session> session_;
+    std::unique_ptr<Detail::Connection> connection_;
 };
 
 }  // namespace XOS::Usb

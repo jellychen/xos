@@ -528,6 +528,7 @@ bool ElementHost::SetRoot(std::shared_ptr<Element> root) {
     previous->host_ = nullptr;
     root_           = std::move(root);
     root_->host_    = this;
+    InvalidateAccessibilityTree();
 
     // Retire keyboard actions from the detached root, even when no editor had focus.
     const auto session = ++focus_session_;
@@ -917,12 +918,34 @@ Element* ElementHost::Hit(
     const auto stacked = view->indexed_children_ ? view->ReadStackedChildren() : nullptr;
     const auto children = stacked ? std::span<const std::shared_ptr<Element>>(*stacked)
                                   : view->ReadChildren();
-    for (auto it = children.rbegin(); it != children.rend(); ++it) {
-        const auto offset = view->GetChildOffset(**it);
-        if (auto* hit = Hit(
-                *it, SkPoint::Make(point.x() - offset.x(), point.y() - offset.y()), path,
-                mode)) {
+    const auto hitChild = [&](const std::shared_ptr<Element>& child) {
+        return Hit(child, point - view->GetChildOffset(*child), path, mode);
+    };
+
+    // Keep directly hitting the top of an overlapping stack cheap.
+    constexpr std::size_t kTopChildren = 8;
+    const auto            prefixEnd    = children.size() >= Element::spatial_index_min_children_
+                                             ? children.size() - kTopChildren
+                                             : 0;
+    for (std::size_t end = children.size(); end > prefixEnd; --end) {
+        if (auto* hit = hitChild(children[end - 1])) {
             return hit;
+        }
+    }
+    if (prefixEnd != 0) {
+        std::vector<int> candidates;
+        if (view->FindChildHitCandidates(children, point, prefixEnd, candidates)) {
+            for (const int ordinal : candidates) {
+                if (auto* hit = Hit(children[ordinal], point, path, mode)) {
+                    return hit;
+                }
+            }
+        } else {
+            for (std::size_t end = prefixEnd; end > 0; --end) {
+                if (auto* hit = hitChild(children[end - 1])) {
+                    return hit;
+                }
+            }
         }
     }
     return mode == HitTestMode::ACCESSIBILITY ? nullptr : view.get();

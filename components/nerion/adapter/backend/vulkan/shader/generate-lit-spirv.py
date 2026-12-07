@@ -290,10 +290,14 @@ def main():
     )
     wide = (backend.parents[2] / "glsl-wide-line.h").read_text()
     wide_prefix = "#version 450\n#define NXR_VULKAN\n" + literal(wide, "glslWideLineControls")
+    wide_caps = "#define float2 vec2\n" + literal(
+        (backend.parents[2] / "wide-line-cap-shading.h").read_text(), "kWideLineCapShading"
+    ) + "#undef float2\n"
     wide_variants = (
         ("wideLineVertex", "vert", wide_prefix + literal(wide, "glslWideLineVertex"),
          "wide-line-vertex-spirv.h"),
-        ("wideLineFragment", "frag", wide_prefix + unlit_fog + literal(wide, "glslWideLineFragment"),
+        ("wideLineFragment", "frag", wide_prefix + unlit_fog + wide_caps +
+         literal(wide, "glslWideLineFragment"),
          "wide-line-fragment-spirv.h"),
     )
     # An unlit surface can block another's samples, but removes no light from its own color.
@@ -376,7 +380,8 @@ void main() {
     elif options.points_only:
         variants = point_variants
     elif options.wide_lines_only:
-        variants = wide_variants
+        variants = wide_variants + tuple(
+            variant for variant in ambient_mesh_variants if variant[0] == "ambientWideLineFragment")
     elif options.ambient_only:
         variants = ambient_mesh_variants + ambient_pass_variants
     elif options.instances_only:

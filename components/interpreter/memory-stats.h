@@ -11,7 +11,7 @@
 namespace XOS::Interpreter {
 
 /**
- * @brief Point-in-time snapshot of one interpreter's V8 heap and native binding counts.
+ * @brief Shared isolate heap statistics and native binding counts for the current context.
  */
 struct MemoryStats {
     /** @brief Bytes occupied by allocated objects on the V8 heap. */
@@ -47,10 +47,10 @@ struct MemoryStats {
     /** @brief Number of detached contexts that V8 has yet to collect. */
     std::size_t detached_contexts_ = 0;
 
-    /** @brief Number of persistent object records currently retained by the C++ API. */
+    /** @brief Number of persistent object records currently retained in this context. */
     std::size_t retained_object_handles_ = 0;
 
-    /** @brief Number of native instances currently associated with script-created wrappers. */
+    /** @brief Number of native instances associated with live wrappers in this context. */
     std::size_t native_instances_ = 0;
 };
 

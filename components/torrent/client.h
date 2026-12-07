@@ -1,0 +1,85 @@
+/**
+ * @file client.h
+ * @brief Exposes a shared BitTorrent session and its download entry points.
+ */
+
+#ifndef XOS_TORRENT_CLIENT_H
+#define XOS_TORRENT_CLIENT_H
+
+#include "peer.h"
+#include "settings.h"
+#include "source.h"
+#include "transfer.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+
+namespace XOS::Torrent {
+
+/**
+ * @brief Runs concurrent BitTorrent downloads and seeds them from one session.
+ * @details Keep the client alive while its transfers are active. Public operations can be called
+ *          concurrently. Destruction stops its transfers and waits for the session to shut down.
+ */
+class Client {
+public:
+
+    /**
+     * @brief Starts the shared network session.
+     * @param settings Network settings for this client.
+     * @throws std::exception The settings are invalid or the session cannot be created.
+     */
+    explicit Client(const Settings& settings = {});
+
+    /**
+     * @brief Stops downloads and seeding, preserving downloaded files.
+     */
+    ~Client();
+
+    Client(const Client&)            = delete;
+    Client& operator=(const Client&) = delete;
+
+    /**
+     * @brief Downloads and verifies a torrent on the calling thread's behalf.
+     * @param source Local metadata or magnet URI.
+     * @param destination Payload directory. Existing data is checked and reused.
+     * @param peers Optional explicit endpoints to try at startup.
+     * @return The completed transfer, which continues seeding while the client is alive.
+     * @throws std::exception The transfer failed or was canceled before completion.
+     */
+    [[nodiscard]] Transfer Download(
+        const Source&                source,
+        const std::filesystem::path& destination,
+        std::span<const Peer>        peers = {});
+
+    /**
+     * @brief Queues a download without waiting for the metadata, peers, or payload.
+     * @param source Local metadata or magnet URI, copied before returning.
+     * @param destination Payload directory, copied before returning.
+     * @param peers Optional explicit endpoints, copied before returning.
+     * @return A handle that can report progress, wait for completion, or stop the transfer.
+     */
+    [[nodiscard]] Transfer DownloadAsync(
+        const Source&                source,
+        const std::filesystem::path& destination,
+        std::span<const Peer>        peers = {});
+
+    /**
+     * @brief Reads the session's listening port.
+     * @return The port, or zero while no socket is listening.
+     */
+    [[nodiscard]] std::uint16_t ListenPort() const;
+
+private:
+
+    /**
+     * @brief The one session that owns this client's network activity.
+     */
+    std::unique_ptr<Detail::Session> session_;
+};
+
+}
+
+#endif

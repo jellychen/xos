@@ -69,6 +69,18 @@ constexpr std::array screenResponseFormats{
 constexpr unsigned reflectionOutput = 1, indirectOutput = 2, occlusionOutput = 4;
 
 /**
+ * @brief Convert the retained face into the native face to discard.
+ * @param side Authored face retained in the camera or light pass.
+ * @return Cull state that preserves the same front-face winding for lighting.
+ */
+constexpr MTLCullMode MetalCullMode(MaterialSide side) noexcept {
+    if (side == MaterialSide::DOUBLE) {
+        return MTLCullModeNone;
+    }
+    return side == MaterialSide::FRONT ? MTLCullModeBack : MTLCullModeFront;
+}
+
+/**
  * @brief Number of placements fitting in one copied Metal vertex-constant block.
  */
 constexpr std::size_t kMetalMeshInstances = 4096 / sizeof(RasterInstance);
@@ -314,13 +326,6 @@ private:
         const XOS::Nerion::Detail::Draw& draw,
         id<MTLBuffer>               buffer,
         NSUInteger                  instances = 1);
-
-    /**
-     * @brief Lazily cache the inclusive depth state shared by lines and points.
-     * @param write Whether a fragment that passes the test writes depth.
-     * @return Cached native depth state for the primitive.
-     */
-    [[nodiscard]] id<MTLDepthStencilState> LinearDepthState(bool write);
 
     /**
      * @brief Allocate a 2D image with the requested storage and usage.
@@ -620,15 +625,19 @@ private:
      * @brief Lit shader variants specialized further by blending and render target format.
      */
     std::array<std::array<id<MTLRenderPipelineState>, 2048>, 4> lit_pipelines_{};
-    // Depth testing and writes for the opaque scene pass.
+    // Inclusive depth testing for color draws, with and without depth writes.
     id<MTLDepthStencilState> depth_state_;
-    // Transparent surfaces test against opaque depth without updating it.
     id<MTLDepthStencilState> depth_read_state_;
 
     /**
-     * @brief Less-or-equal depth states for point sprites, indexed by write permission.
+     * @brief Accept overlays at any depth while keeping the camera depth buffer unchanged.
      */
-    std::array<id<MTLDepthStencilState>, 2> linear_depth_{};
+    id<MTLDepthStencilState> depth_disabled_state_;
+
+    /**
+     * @brief Strict depth comparison for the light-space atlas.
+     */
+    id<MTLDepthStencilState> shadow_depth_state_;
 
     /**
      * @brief Mipmapped scene copy reused between view passes on the device's command queue.
@@ -865,13 +874,17 @@ MetalDevice::MetalDevice(bool enableGpuTiming)
         composite_hdr_ =
             Pipeline(compositeVertex, compositeFragment, false, true, MTLPixelFormatRGBA16Float);
         output_ = Pipeline(compositeVertex, Function(@"OutputFragment"), false, false);
-        // Depth configuration applied to every opaque scene pass.
+        // Keep the light-space compare independent of ordered color draws.
         auto* depth                = [MTLDepthStencilDescriptor new];
         depth.depthCompareFunction = MTLCompareFunctionLess;
         depth.depthWriteEnabled    = YES;
+        shadow_depth_state_        = [device_ newDepthStencilStateWithDescriptor:depth];
+        depth.depthCompareFunction = MTLCompareFunctionLessEqual;
         depth_state_               = [device_ newDepthStencilStateWithDescriptor:depth];
         depth.depthWriteEnabled    = NO;
         depth_read_state_          = [device_ newDepthStencilStateWithDescriptor:depth];
+        depth.depthCompareFunction = MTLCompareFunctionAlways;
+        depth_disabled_state_      = [device_ newDepthStencilStateWithDescriptor:depth];
         white_                     = GetTexture(
             {1, 1}, MTLPixelFormatRGBA8Unorm, MTLTextureUsageShaderRead, MTLStorageModeShared);
         // Opaque white pixel in RGBA8 storage.
@@ -1479,6 +1492,13 @@ void MetalDevice::Draw(
     while (samples > 1 && ![device_ supportsTextureSampleCount:samples]) {
         samples >>= 1;
     }
+    if (pass.transmission_source_ && !screenLighting) {
+        // An existing backdrop lets the complete camera draw share one render encoder.
+        const auto source = ColorTexture(*pass.transmission_source_, frame, output);
+        const auto backdrop = CaptureBackdrop(commands, source, pass.clip_);
+        DrawSceneRange(frame, commands, output, pass, samples, backdrop, shadows, end, true, nullptr);
+        return;
+    }
     const auto* emitters = screenLighting ? screenLighting->emitters_.get() : nullptr;
     DrawSceneRange(frame, commands, output, pass, samples, nil, shadows, boundary, true, emitters);
     if (screenLighting) {
@@ -1496,12 +1516,13 @@ void MetalDevice::Draw(
             ResolveScreenDiffuse(frame, commands, output, nil, pass, true, nullptr);
         }
     }
-    // Capture the resolved opaque image for glass only after screen lighting has finished
-    // contributing to it.
+    // Resolve screen lighting before borrowing the shared refraction texture for the glass range.
     if (boundary < end) {
         const auto backdrop =
             pass.transmission_start_
-                ? CaptureBackdrop(commands, ColorTexture(pass.target_, frame, output), pass.clip_)
+                ? CaptureBackdrop(commands,
+                    ColorTexture(pass.transmission_source_.value_or(pass.target_), frame, output),
+                    pass.clip_)
                 : nil;
         DrawSceneRange(
             frame, commands, output, pass, samples, backdrop, shadows, boundary, false, nullptr);
@@ -1895,22 +1916,6 @@ void MetalDevice::DrawGeometry(
 }
 
 /**
- * @brief Reuse the line and point depth states independently of material blending.
- * @param write Whether passed samples update stored depth.
- * @return Metal state whose comparison accepts equal depth.
- */
-id<MTLDepthStencilState> MetalDevice::LinearDepthState(bool write) {
-    auto& state = linear_depth_[write];
-    if (!state) {
-        auto* descriptor                = [MTLDepthStencilDescriptor new];
-        descriptor.depthCompareFunction = MTLCompareFunctionLessEqual;
-        descriptor.depthWriteEnabled    = write;
-        state                           = [device_ newDepthStencilStateWithDescriptor:descriptor];
-    }
-    return state;
-}
-
-/**
  * @brief Rasterize the depth atlas into a texture readable by the color pass.
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param plan Compiled pass plan to execute.
@@ -1933,7 +1938,7 @@ id<MTLTexture> MetalDevice::DrawShadows(
     descriptor.depthAttachment.loadAction  = MTLLoadActionClear;
     descriptor.depthAttachment.storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
-    [encoder setDepthStencilState:depth_state_];
+    [encoder setDepthStencilState:shadow_depth_state_];
     id<MTLRenderPipelineState> current = nil;
     try {
         // Reuse the same geometry and deformation layout as the color draw so animated and masked
@@ -1978,7 +1983,7 @@ id<MTLTexture> MetalDevice::DrawShadows(
             [encoder setVertexSamplerState:MaterialSampler(shadow.displacement_map_) atIndex:0];
             [encoder setFrontFacingWinding:shadow.mirrored_ ? MTLWindingClockwise
                                                             : MTLWindingCounterClockwise];
-            [encoder setCullMode:shadow.double_sided_ ? MTLCullModeNone : MTLCullModeFront];
+            [encoder setCullMode:MetalCullMode(shadow.side_)];
             if (shadow.alpha_mask_) {
                 const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0};
                 const auto alphaUv = PackTextureUv(shadow.alpha_map_, secondaryUvs);
@@ -2156,6 +2161,17 @@ void MetalDevice::DrawSceneRange(
     try {
         for (std::size_t index = 0; index < draws.size(); ++index) {
             const auto& item = draws[index];
+            const bool captureBackface = pass.CapturesBackfacesAt(first + index);
+            if (captureBackface && !item.CapturesTransmissionBackface()) {
+                continue;
+            }
+            // Depth policy is shared by meshes, wireframes, points and wide lines.
+            const auto depth = !item.material_.depth_test_ ? depth_disabled_state_ :
+                (item.DepthWrite() ? depth_state_ : depth_read_state_);
+            if (depth != currentDepth) {
+                [encoder setDepthStencilState:depth];
+                currentDepth = depth;
+            }
             // Both vertex attributes and any triangle indices use the same GPU allocation.
             id<MTLBuffer> buffer = GetGeometry(item.geometry_);
             [encoder setVertexBuffer:buffer offset:0 atIndex:0];
@@ -2180,11 +2196,6 @@ void MetalDevice::DrawSceneRange(
                 if (pipeline != currentPipeline) {
                     [encoder setRenderPipelineState:pipeline];
                     currentPipeline = pipeline;
-                }
-                auto depth = LinearDepthState(item.wide_line_.depth_write_);
-                if (depth != currentDepth) {
-                    [encoder setDepthStencilState:depth];
-                    currentDepth = depth;
                 }
                 [encoder setCullMode:MTLCullModeNone];
                 const auto controls = MakeWideLineUniforms(
@@ -2224,10 +2235,7 @@ void MetalDevice::DrawSceneRange(
                         std::nullopt,
                         samples);
                 }
-                // Transparent Points may write depth independently of their color blending.
                 [encoder setRenderPipelineState:pipeline];
-                currentDepth = LinearDepthState(item.points_.depth_write_);
-                [encoder setDepthStencilState:currentDepth];
                 [encoder setCullMode:MTLCullModeNone];
                 const auto controls = MakePointUniforms(
                     item,
@@ -2364,27 +2372,19 @@ void MetalDevice::DrawSceneRange(
                 pipeline = cached;
             }
 
-            // Depth write state follows the pipeline's blend mode. Avoid submitting either state
-            // again for an equivalent draw.
+            // Reuse the native color pipeline for neighboring draws with identical shaders.
             if (pipeline != currentPipeline) {
                 [encoder setRenderPipelineState:pipeline];
                 currentPipeline = pipeline;
-            }
-            // A line can use the same shaders as a triangle but still change depth policy.
-            id<MTLDepthStencilState> depth =
-                item.geometry_->IsLine()
-                    ? LinearDepthState(item.line_depth_write_)
-                    : item.Wireframe() ? LinearDepthState(item.material_.DepthWrite())
-                    : (item.material_.DepthWrite() || item.reflection_depth_ ? depth_state_
-                                                                          : depth_read_state_);
-            if (depth != currentDepth) {
-                [encoder setDepthStencilState:depth];
-                currentDepth = depth;
             }
             if (!instanced && (lit || deformed)) {
                 BindSkin(encoder, item, buffer);
                 BindMorph(encoder, item, buffer);
             }
+            const bool splitFaces = !captureBackface && item.SplitsTransparentFaces();
+            const auto firstSide =
+                captureBackface || splitFaces ? MaterialSide::BACK : item.RasterSide();
+            const auto firstCull = MetalCullMode(firstSide);
             if (lit) {
                 if (!lightingBound) {
                     // Buffer index one and texture unit five stay fixed for all lit materials.
@@ -2412,7 +2412,6 @@ void MetalDevice::DrawSceneRange(
                 [encoder setFrontFacingWinding:settings.normal_matrix_[3][3] < 0
                                                    ? MTLWindingClockwise
                                                    : MTLWindingCounterClockwise];
-                [encoder setCullMode:settings.double_sided_ ? MTLCullModeNone : MTLCullModeBack];
                 [encoder setVertexBytes:glm::value_ptr(item.model_)
                                  length:sizeof(Matrix)
                                 atIndex:2];
@@ -2466,9 +2465,7 @@ void MetalDevice::DrawSceneRange(
                     bindMap(15, standard->clearcoat_normal_map_);
                 }
             } else {
-                const bool doubleSided = item.material_.DoubleSided();
-                [encoder setCullMode:doubleSided ? MTLCullModeNone : MTLCullModeBack];
-                if (!doubleSided) {
+                if (firstCull != MTLCullModeNone) {
                     const bool mirrored = glm::determinant(glm::mat3(item.model_)) < 0;
                     [encoder setFrontFacingWinding:mirrored ? MTLWindingClockwise
                                                             : MTLWindingCounterClockwise];
@@ -2519,8 +2516,14 @@ void MetalDevice::DrawSceneRange(
                 uv[1].w = attributes;
                 [encoder setVertexBytes:uv.data() length:sizeof(uv) atIndex:13];
             }
+            [encoder setCullMode:firstCull];
             DrawGeometry(encoder, item, buffer, instanceCount);
-            frame.RecordMeshInstances(item, instanceCount);
+            if (splitFaces) {
+                // Keep the same pipeline and resources. Only which triangles survive changes.
+                [encoder setCullMode:MTLCullModeBack];
+                DrawGeometry(encoder, item, buffer, instanceCount);
+            }
+            frame.RecordMeshInstances(item, instanceCount, 1 + unsigned(splitFaces));
             index += instanceCount - 1;
         }
     } catch (...) {

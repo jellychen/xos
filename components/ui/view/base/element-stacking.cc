@@ -5,8 +5,6 @@
 
 #include "element.h"
 
-#include "include/core/SkBBHFactory.h"
-
 #include <algorithm>
 
 namespace XOS::UI {
@@ -69,7 +67,7 @@ std::shared_ptr<const Element::Children> Element::ReadStackedChildren() const {
  */
 void Element::InvalidateChildStacking() noexcept {
     stacked_children_.reset();
-    child_paint_index_.reset();
+    InvalidateChildSpatialIndex();
 }
 
 }

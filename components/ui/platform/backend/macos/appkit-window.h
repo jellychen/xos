@@ -99,6 +99,11 @@ public:
     void OnAccessibilityFocusChanged() override;
 
     /**
+     * @brief Announce the committed client area's semantic layout to AppKit.
+     */
+    void OnAccessibilityTreeChanged() noexcept override;
+
+    /**
      * @brief Resume a waiting native display subscription when a non-key window becomes visible.
      */
     void OnOcclusionChanged() noexcept;

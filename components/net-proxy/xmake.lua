@@ -1,4 +1,5 @@
 local standalone = os.projectdir() == os.scriptdir()
+local version = "0.1.0"
 if standalone then
     set_project("xos_net_proxy")
     set_xmakever("3.0.0")
@@ -28,6 +29,7 @@ rule("xos.net-proxy.gnome")
             gio = find_package("pkgconfig::gio-2.0", {system = true, external = true})
         end
         if gio then
+            target:add("defines", "XOS_NET_PROXY_HAVE_GIO")
             target:add("files", path.join(target:scriptdir(), "proxy/proxy-gnome.cc"))
             target:add("sysincludedirs", gio.sysincludedirs or gio.includedirs or {})
             target:add("linkdirs", gio.linkdirs or {}, {public = true})
@@ -38,9 +40,52 @@ rule("xos.net-proxy.gnome")
     end)
 rule_end()
 
+rule("xos.net-proxy.sdk")
+    after_install(function (target)
+        import("core.base.option")
+        if not target:installdir() or option.get("headers") == false or
+            option.get("libraries") == false then
+            return
+        end
+
+        local cmakedir = path.join(target:libdir(), "cmake", "XOSNetProxy")
+        local function link_interface(key)
+            return table.concat(table.unique(table.wrap(target:get(key, {interface = true}))), ";")
+        end
+        local major, minor = version:match("^(%d+)%.(%d+)")
+        local fields = {
+            INCLUDE_DIR = path.unix(path.relative(target:includedir(), cmakedir)),
+            ARCHIVE = path.filename(target:targetfile()),
+            SYSTEM_LIBRARIES = link_interface("syslinks"),
+            FRAMEWORKS = link_interface("frameworks"),
+            USES_GIO = table.contains(table.wrap(target:get("defines")),
+                "XOS_NET_PROXY_HAVE_GIO") and "TRUE" or "FALSE",
+            WASI_NO_EXCEPTIONS = wasi and "TRUE" or "FALSE",
+            VERSION = version,
+            VERSION_MAJOR = major,
+            VERSION_MINOR = minor
+        }
+        os.mkdir(cmakedir)
+        for _, file in ipairs({"XOSNetProxyConfig.cmake", "XOSNetProxyConfigVersion.cmake"}) do
+            local source = path.join(target:scriptdir(), "cmake", file .. ".in")
+            local content = io.readfile(source):gsub("@([A-Z_]+)@", fields)
+            io.writefile(path.join(cmakedir, file), content)
+        end
+    end)
+    after_uninstall(function (target)
+        if target:installdir() then
+            local cmakedir = path.join(target:libdir(), "cmake", "XOSNetProxy")
+            os.tryrm(path.join(cmakedir, "XOSNetProxyConfig.cmake"))
+            os.tryrm(path.join(cmakedir, "XOSNetProxyConfigVersion.cmake"))
+        end
+    end)
+rule_end()
+
 target("net-proxy")
     set_kind("static")
     set_basename("xos_net_proxy")
+    set_version(version)
+    add_rules("xos.net-proxy.sdk")
     set_languages("cxx20")
     if wasi then
         add_cxxflags("-fno-exceptions", {public = true})
@@ -48,10 +93,12 @@ target("net-proxy")
         set_exceptions("cxx")
     end
     add_includedirs("..", "../..", {public = true})
-    add_files("system-support.cc", "proxy/system-proxy.cc", "tun/virtual-network.cc")
+    add_files("system-support.cc", "proxy/system-proxy.cc", "tun/packet-device.cc",
+        "tun/virtual-network.cc")
     add_headerfiles("(net-proxy.h)", "(result.h)", "(system-support.h)", "(proxy/proxy-options.h)",
         "(proxy/system-proxy.h)", "(tun/network-options.h)", "(tun/packet-device.h)",
-        "(tun/traffic-stats.h)", "(tun/virtual-network.h)", {prefixdir = "net-proxy"})
+        "(tun/packet-read-slot.h)", "(tun/packet-write-result.h)", "(tun/traffic-stats.h)",
+        "(tun/virtual-network.h)", {prefixdir = "net-proxy"})
     add_headerfiles("../../common/(time/deadline.h)", "../../common/(types/result.h)",
         "../../common/(types/system-support.h)",
         {prefixdir = "common"})
@@ -79,7 +126,7 @@ target("net-proxy")
     end
 
     if targets_os("linux") then
-        add_files("tun/network-linux.cc")
+        add_files("tun/linux-batch-ring.cc", "tun/network-linux.cc")
     elseif not targets_os("windows", "mingw") then
         add_files("tun/network-unsupported.cc")
     end

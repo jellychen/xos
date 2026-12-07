@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include <windows.h>
+#include <mstcpip.h>
 #include <ws2tcpip.h>
 
 namespace XOS::Service::Detail {
@@ -152,6 +153,23 @@ public:
                 return {WSAGetLastError(), std::system_category()};
             }
         }
+#ifdef SIO_UDP_CONNRESET
+        if (datagram) {
+            // ICMP from an earlier reply must not interrupt a later receive on a shared socket.
+            BOOL  reset = FALSE;
+            DWORD bytes = 0;
+            WSAIoctl(
+                state->fd_,
+                SIO_UDP_CONNRESET,
+                &reset,
+                sizeof(reset),
+                nullptr,
+                0,
+                &bytes,
+                nullptr,
+                nullptr);
+        }
+#endif
         port = ntohs(ipv4 ? v4.sin_port : v6.sin6_port);
         return Attach(std::move(state), id);
     }
@@ -202,14 +220,14 @@ public:
                           state.fd_,
                           &buffer,
                           1,
-                          &bytes,
+                          nullptr,
                           &state.flags_,
                           reinterpret_cast<sockaddr*>(&state.peer_),
                           &state.peer_size_,
                           &state.read_,
                           nullptr) == 0
                     : WSARecv(
-                          state.fd_, &buffer, 1, &bytes, &state.flags_, &state.read_, nullptr) ==
+                          state.fd_, &buffer, 1, nullptr, &state.flags_, &state.read_, nullptr) ==
                           0);
         }
         if (!error) {
@@ -372,7 +390,6 @@ private:
      */
     std::error_code SubmitWrite(SocketState& state) {
         state.write_ = {};
-        DWORD  bytes = 0;
         WSABUF buffer{
             static_cast<ULONG>(state.output_.size() - state.sent_),
             state.output_.data() + state.sent_};
@@ -382,13 +399,13 @@ private:
                       state.fd_,
                       &buffer,
                       1,
-                      &bytes,
+                      nullptr,
                       0,
                       reinterpret_cast<const sockaddr*>(&state.peer_),
                       state.peer_size_,
                       &state.write_,
                       nullptr) == 0
-                : WSASend(state.fd_, &buffer, 1, &bytes, 0, &state.write_, nullptr) == 0);
+                : WSASend(state.fd_, &buffer, 1, nullptr, 0, &state.write_, nullptr) == 0);
         if (!error) {
             state.writing_ = true;
             ++pending_;
@@ -396,11 +413,23 @@ private:
         return error;
     }
 
-    HANDLE         port_       = nullptr;  ///< Owned I/O completion port.
-    std::uintptr_t generation_ = 0;        ///< Last issued socket identity.
-    std::size_t    pending_    = 0;  ///< Accepted operations whose packets have not been removed.
+    /**
+     * @brief Owned I/O completion port.
+     */
+    HANDLE port_ = nullptr;
+    /**
+     * @brief Last issued socket identity.
+     */
+    std::uintptr_t generation_ = 0;
+    /**
+     * @brief Accepted operations whose packets have not been removed.
+     */
+    std::size_t pending_ = 0;
     std::unordered_map<std::uintptr_t, std::unique_ptr<SocketState>>
-        sockets_;  ///< Stable requests.
+        /**
+         * @brief Stable requests.
+         */
+        sockets_;
 };
 
 }  // namespace

@@ -133,7 +133,7 @@ SkRect Element::GetTransformedBounds(SkPoint offset) const noexcept {
  */
 void Element::InvalidateTransform(const SkRect& oldBounds) noexcept {
     if (parent_) {
-        InvalidateParentPaintIndex();
+        InvalidateParentSpatialIndex();
         const auto shift  = parent_->GetChildOffset(*this);
         auto       damage = GetTransformedBounds(shift);
         damage.join(oldBounds.makeOffset(shift));

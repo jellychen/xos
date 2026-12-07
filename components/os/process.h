@@ -7,6 +7,7 @@
 #define NXR_OS_PROCESS_H
 
 #include "environment.h"
+#include "process-info.h"
 #include "result.h"
 
 #include <common/path/path.h>
@@ -15,6 +16,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace XOS::OS {
 
@@ -22,6 +24,34 @@ namespace XOS::OS {
  * @brief Child process ID and encoded native wait status.
  */
 using WaitResult = std::pair<std::int64_t, int>;
+
+/**
+ * @brief Enumerate the processes visible to this caller without collecting detailed resources.
+ * @return A snapshot sorted by PID. Protected processes may appear with only a PID.
+ */
+[[nodiscard]] Result<std::vector<ProcessInfo>> ListProcesses();
+
+/**
+ * @brief Read the accessible identity and resource fields for a single process.
+ * @param pid Positive native process ID.
+ * @return A process snapshot, a native error, or unsupported.
+ */
+[[nodiscard]] Result<ProcessInfo> GetProcessInfo(std::int64_t pid);
+
+/**
+ * @brief Read the accessible information for a process's current parent.
+ * @param pid Positive native child process ID.
+ * @return Parent process snapshot, an error when it has exited or is inaccessible, or unsupported.
+ */
+[[nodiscard]] Result<ProcessInfo> GetParentProcessInfo(std::int64_t pid);
+
+/**
+ * @brief Request unconditional termination of the process currently identified by a PID.
+ * @param pid Positive native process ID. Group selectors are invalid.
+ * @return Success once the OS accepts the request, or a native error. It does not wait for exit.
+ * @details Normal process cleanup is bypassed. The PID can be reused after a process has exited.
+ */
+[[nodiscard]] Result<void> ForceTerminateProcess(std::int64_t pid) noexcept;
 
 /**
  * @brief Fork the calling process (Python os.fork).
@@ -45,7 +75,7 @@ using WaitResult = std::pair<std::int64_t, int>;
  * @return Child process ID or an error. The caller is responsible for waiting for the child.
  */
 [[nodiscard]] Result<std::int64_t> PosixSpawn(
-    XOS::Common::Path::PathView            executable,
+    XOS::Common::Path::PathView       executable,
     std::span<const std::string_view> arguments,
     const Environment*                environment = nullptr);
 
@@ -57,7 +87,7 @@ using WaitResult = std::pair<std::int64_t, int>;
  * @return Child process ID or an error. The caller is responsible for waiting for the child.
  */
 [[nodiscard]] Result<std::int64_t> PosixSpawnP(
-    XOS::Common::Path::PathView            executable,
+    XOS::Common::Path::PathView       executable,
     std::span<const std::string_view> arguments,
     const Environment*                environment = nullptr);
 
@@ -69,7 +99,7 @@ using WaitResult = std::pair<std::int64_t, int>;
  * @details Argument construction allocates. Use PosixSpawn() to launch a child in a threaded host.
  */
 [[nodiscard]] Result<void> ExecV(
-    XOS::Common::Path::PathView            executable,
+    XOS::Common::Path::PathView       executable,
     std::span<const std::string_view> arguments);
 
 /**
@@ -80,7 +110,7 @@ using WaitResult = std::pair<std::int64_t, int>;
  * @return Error if the process image could not be replaced.
  */
 [[nodiscard]] Result<void> ExecVe(
-    XOS::Common::Path::PathView            executable,
+    XOS::Common::Path::PathView       executable,
     std::span<const std::string_view> arguments,
     const Environment&                environment);
 
@@ -91,7 +121,7 @@ using WaitResult = std::pair<std::int64_t, int>;
  * @return Error if the process image could not be replaced.
  */
 [[nodiscard]] Result<void> ExecVp(
-    XOS::Common::Path::PathView            executable,
+    XOS::Common::Path::PathView       executable,
     std::span<const std::string_view> arguments);
 
 /**
@@ -102,7 +132,7 @@ using WaitResult = std::pair<std::int64_t, int>;
  * @return Error if the process image could not be replaced.
  */
 [[nodiscard]] Result<void> ExecVpe(
-    XOS::Common::Path::PathView            executable,
+    XOS::Common::Path::PathView       executable,
     std::span<const std::string_view> arguments,
     const Environment&                environment);
 

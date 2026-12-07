@@ -13,6 +13,8 @@
 #include "point-draw.h"
 
 #include <glm/vec4.hpp>
+
+#include <cstdint>
 #include <optional>
 
 namespace XOS::Nerion {
@@ -128,11 +130,63 @@ struct Draw {
     std::uint64_t sort_id_{};
 
     /**
+     * @brief Resolve whether the draw updates the camera depth buffer.
+     * @return False whenever depth testing is disabled, otherwise the primitive's write policy.
+     */
+    [[nodiscard]] bool DepthWrite() const noexcept {
+        if (!material_.depth_test_) {
+            return false;
+        }
+        switch (geometry_->Topology()) {
+        case PrimitiveTopology::TRIANGLES:
+            // A depth-fading reflector traditionally contributes depth even when blended.
+            return (reflection_depth_.has_value() && !material_.depth_write_override_) ||
+                   material_.DepthWrite();
+        case PrimitiveTopology::POINTS:
+            return points_.depth_write_;
+        case PrimitiveTopology::WIDE_LINES:
+            return wide_line_.depth_write_;
+        case PrimitiveTopology::LINE_SEGMENTS:
+        case PrimitiveTopology::LINE_STRIP:
+        case PrimitiveTopology::LINE_LOOP:
+            return material_.depth_write_override_.value_or(line_depth_write_);
+        }
+        return false;
+    }
+
+    /**
      * @brief Check whether this draw uses the triangle mesh's derived edge indices.
      * @return True only for mesh-material wireframe on triangle geometry.
      */
     [[nodiscard]] bool Wireframe() const noexcept {
         return material_.wireframe_ && geometry_->Topology() == PrimitiveTopology::TRIANGLES;
+    }
+
+    /**
+     * @brief Resolve the color pass's face policy after selecting the native topology.
+     * @return The authored side for filled triangles. Point and line commands have no faces.
+     */
+    [[nodiscard]] MaterialSide RasterSide() const noexcept {
+        return Topology() == PrimitiveTopology::TRIANGLES ? material_.Side() : MaterialSide::DOUBLE;
+    }
+
+    /**
+     * @brief Check whether to submit back faces before front faces within this draw's queue slot.
+     * @return True for blended, double-sided triangle surfaces using ordered face rendering.
+     */
+    [[nodiscard]] bool SplitsTransparentFaces() const noexcept {
+        return material_.Transparent() && !material_.force_single_pass_ &&
+               geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
+               !material_.wireframe_ && material_.Side() == MaterialSide::DOUBLE;
+    }
+
+    /**
+     * @brief Check whether this surface contributes a rear layer to the transmission backdrop.
+     * @return True for transmissive double-sided triangle surfaces with a filled interior.
+     */
+    [[nodiscard]] bool CapturesTransmissionBackface() const noexcept {
+        return material_.Transmissive() && geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
+               !material_.wireframe_ && material_.Side() == MaterialSide::DOUBLE;
     }
 
     /**

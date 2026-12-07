@@ -5,16 +5,13 @@
 
 #include "element.h"
 
-#include "element-group.h"
 #include "element-host.h"
+#include "element-spatial-index.h"
 #include "../../renderer/tile/tile-cache.h"
 
-#include "include/core/SkBBHFactory.h"
 #include "include/core/SkCanvas.h"
 
 #include <algorithm>
-#include <limits>
-#include <typeinfo>
 
 namespace XOS::UI {
 
@@ -25,17 +22,7 @@ namespace XOS::UI {
 void Element::SetTileCaching(bool enabled) {
     if (enabled != static_cast<bool>(tile_cache_)) {
         tile_cache_ = enabled ? std::make_shared<Detail::TileCache>() : nullptr;
-        child_paint_index_.reset();
         Invalidate();
-    }
-}
-
-/**
- * @brief Discard the parent index when a direct child's recorded extent may have changed.
- */
-void Element::InvalidateParentPaintIndex() noexcept {
-    if (parent_) {
-        parent_->child_paint_index_.reset();
     }
 }
 
@@ -102,14 +89,7 @@ bool Element::PaintClippedChildren(
     SkCanvas&               canvas,
     const Children&         children,
     std::span<const SkRect> tiles) {
-    constexpr std::size_t kMinimumChildren = 256;
-    // Custom drawing can change the stack. An index must match the captured sequence.
-    const auto* currentOrder = indexed_children_ && children_ && children_->size() > 1
-                                   ? stacked_children_.get()
-                                   : children_.get();
-    if (currentOrder != &children || !tile_cache_ || children.size() < kMinimumChildren ||
-        children.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        typeid(*this) != typeid(ElementGroup)) {
+    if (!tile_cache_ || children.size() < spatial_index_min_children_) {
         return false;
     }
     const auto extent = SkRect::MakeWH(bounds_.width(), bounds_.height());
@@ -124,29 +104,20 @@ bool Element::PaintClippedChildren(
     if (area >= extent.width() * extent.height() * 0.5f) {
         return false;
     }
-    if (!child_paint_index_) {
-        child_paint_index_ = SkRTreeFactory{}();
-        if (!child_paint_index_) {
-            return false;
-        }
-        std::vector<SkRect> entries;
-        entries.reserve(children.size());
-        for (const auto& child : children) {
-            // A decorated child may cast a shadow beyond its Yoga rectangle.
-            const auto region = child->decoration_ ? extent : child->GetTransformedBounds();
-            entries.push_back(region.isFinite() ? region : extent);
-        }
-        child_paint_index_->insert(entries.data(), static_cast<int>(entries.size()));
+    // Custom drawing may have changed the stack since the snapshot was captured.
+    const auto* index = ReadChildSpatialIndex(children);
+    if (!index) {
+        return false;
     }
     std::vector<int> candidates;
     if (tiles.size() == 1) {
-        child_paint_index_->search(clip, &candidates);
+        index->Search(clip, candidates);
     } else {
         std::vector<int> matches;
         for (auto tile : tiles) {
             if (tile.intersect(clip)) {
                 matches.clear();
-                child_paint_index_->search(tile, &matches);
+                index->Search(tile, matches);
                 candidates.insert(candidates.end(), matches.begin(), matches.end());
             }
         }
@@ -154,8 +125,7 @@ bool Element::PaintClippedChildren(
     std::ranges::sort(candidates);
     const auto unique = std::ranges::unique(candidates);
     for (auto current = candidates.begin(); current != unique.begin(); ++current) {
-        const auto  index = *current;
-        const auto& child = children[index];
+        const auto& child = children[*current];
         if (child->parent_ == this) {
             child->PaintAt(canvas, SkPoint::Make(0, 0));
         }

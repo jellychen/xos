@@ -57,6 +57,11 @@ public:
      */
     void NotifyFocusChanged() const noexcept;
 
+    /**
+     * @brief Invalidate the fragment's children for listening clients.
+     */
+    void NotifyTreeChanged() const noexcept;
+
 private:
 
     /**

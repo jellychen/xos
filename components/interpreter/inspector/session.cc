@@ -5,6 +5,7 @@
 
 #include "session.h"
 
+#include "../isolate-state.h"
 #include "../runtime.h"
 #include "../value-conversion.h"
 #include "transport.h"
@@ -69,15 +70,15 @@ Session::Session(
       transport_(transport),
       pause_timeout_(options.pause_timeout_),
       break_on_start_timeout_(options.break_on_start_timeout_) {
-    if (runtime_->scope_depth_ != 0) {
+    if (runtime_->isolate_state_->scope_depth_ != 0) {
         throw std::logic_error("cannot attach the debugger during interpreter execution");
     }
     if (pause_timeout_ <= std::chrono::milliseconds::zero() ||
         break_on_start_timeout_ < std::chrono::milliseconds::zero()) {
         throw std::invalid_argument("invalid Inspector timeouts");
     }
-    if (runtime_->inspector_) {
-        throw std::runtime_error("an Inspector is already attached to this interpreter");
+    if (runtime_->isolate_state_->inspector_) {
+        throw std::runtime_error("an Inspector is already attached to this V8 isolate");
     }
 
     /** @brief Isolate scopes hold the context while it is registered with V8 Inspector. */
@@ -88,8 +89,9 @@ Session::Session(
 
     inspector_ = v8_inspector::V8Inspector::create(runtime_->isolate_, this);
     inspector_->contextCreated({context, kContextGroup, ProtocolText("V8 Interpreter")});
-    runtime_->dispatch_inspector_ = [](Session& session) { session.BeforeExecution(); };
-    runtime_->inspector_          = this;
+    runtime_->dispatch_inspector_        = [](Session& session) { session.BeforeExecution(); };
+    runtime_->inspector_                 = this;
+    runtime_->isolate_state_->inspector_ = this;
 }
 
 /**
@@ -108,6 +110,7 @@ Session::~Session() {
     session_.reset();
     inspector_->contextDestroyed(context);
     inspector_.reset();
+    runtime_->isolate_state_->inspector_ = nullptr;
 }
 
 /**

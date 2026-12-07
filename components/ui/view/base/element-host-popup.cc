@@ -96,6 +96,7 @@ bool ElementHost::OpenPopup(
         next->native_host_->root_direction_ = anchor.GetWritingDirection();
     } else {
         next->content_->host_ = this;
+        InvalidateAccessibilityTree();
     }
     popup_ = next;
     if (auto capture = captured_.lock()) {
@@ -139,6 +140,7 @@ void ElementHost::ClosePopup(bool restoreFocus) {
         return;
     }
     previous->content_->host_ = nullptr;
+    InvalidateAccessibilityTree();
     const auto isInside       = [&](const Element* leaf) {
         for (auto* view = leaf; view; view = view->parent_) {
             if (view == previous->content_.get()) {

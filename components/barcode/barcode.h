@@ -48,10 +48,10 @@ enum class PixelFormat {
  */
 [[nodiscard]] std::optional<std::string> ScanQr(
     std::span<const std::uint8_t> pixels,
-    int                          width,
-    int                          height,
-    PixelFormat                  format   = PixelFormat::GRAY8,
-    std::size_t                  rowBytes = 0);
+    int                           width,
+    int                           height,
+    PixelFormat                   format   = PixelFormat::GRAY8,
+    std::size_t                   rowBytes = 0);
 
 }  // namespace XOS::Barcode
 

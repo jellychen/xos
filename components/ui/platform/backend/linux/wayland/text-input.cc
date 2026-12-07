@@ -219,6 +219,7 @@ void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
         return;
     }
     SetKeyboardTarget(nullptr);
+    repeat_.Configure(0, 0, WaylandKeyRepeat::Clock::now());
     if (keyboard_) {
         if (wl_keyboard_get_version(keyboard_) >= WL_KEYBOARD_RELEASE_SINCE_VERSION) {
             wl_keyboard_release(keyboard_);
@@ -235,6 +236,7 @@ void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
         listener.keymap =
             [](void* data, wl_keyboard*, std::uint32_t format, int fd, std::uint32_t size) {
                 auto& self = *static_cast<WaylandTextInput*>(data);
+                self.repeat_.Cancel();
                 if (self.xkb_ && format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
                     // The compositor writes a NUL-terminated keymap into the shared descriptor.
                     auto* bytes = static_cast<const char*>(
@@ -272,9 +274,7 @@ void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
                           std::uint32_t,
                           std::uint32_t key,
                           std::uint32_t state) {
-            if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-                static_cast<WaylandTextInput*>(data)->Key(serial, key);
-            }
+            static_cast<WaylandTextInput*>(data)->OnKey(serial, key, state);
         };
         listener.modifiers = [](void* data,
                                 wl_keyboard*,
@@ -287,7 +287,10 @@ void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
                 xkb_state_update_mask(keys, depressed, latched, locked, 0, 0, group);
             }
         };
-        listener.repeat_info = [](void*, wl_keyboard*, std::int32_t, std::int32_t) {};
+        listener.repeat_info = [](void* data, wl_keyboard*, std::int32_t rate, std::int32_t delay) {
+            auto& self = *static_cast<WaylandTextInput*>(data);
+            self.repeat_.Configure(rate, delay, WaylandKeyRepeat::Clock::now());
+        };
         return listener;
     }();
     wl_keyboard_add_listener(keyboard_, &kListener, this);
@@ -301,6 +304,7 @@ void WaylandTextInput::SetKeyboardTarget(WaylandWindow* target) noexcept {
     if (keyboard_target_ == target) {
         return;
     }
+    repeat_.Cancel();
     ResetCompose();
     if (auto* previous = std::exchange(keyboard_target_, target)) {
         previous->OnKeyboardFocusChanged(false);
@@ -363,6 +367,7 @@ void WaylandTextInput::Remove(std::uint32_t id) {
  */
 void WaylandTextInput::Unregister(WaylandWindow* view) noexcept {
     if (keyboard_target_ == view) {
+        repeat_.Cancel();
         ResetCompose();
         keyboard_target_ = nullptr;
     }
@@ -572,17 +577,72 @@ void WaylandTextInput::BindSeat() {
 }
 
 /**
- * @brief Translate the XKB key symbol and optional local compose sequence.
+ * @brief Dispatch a physical key and arm repeats when the XKB keymap permits.
  * @param serial Compositor keyboard serial.
  * @param key Native Wayland evdev key number.
+ * @param state Physical key state sent by the compositor.
  */
-void WaylandTextInput::Key(std::uint32_t serial, std::uint32_t key) {
-    if (!keys_ || !keyboard_target_) {
+void WaylandTextInput::OnKey(std::uint32_t serial, std::uint32_t key, std::uint32_t state) {
+    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+        repeat_.Release(key);
         return;
     }
     auto* view = keyboard_target_;
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !keys_ || !view) {
+        return;
+    }
     view->RecordKeyboardSerial(serial);
-    const auto state = view->GetEditorState();
+    const auto editor = view->GetEditorState();
+    if (!view->IsInputBlocked() && xkb_keymap_key_repeats(xkb_state_get_keymap(keys_), key + 8)) {
+        repeat_.Press(key, editor.focus_session_, WaylandKeyRepeat::Clock::now());
+    }
+    DispatchKey(*view, key, editor);
+}
+
+/**
+ * @brief Bound the current native wait when a physical key is held.
+ * @param timeout Maximum poll time from the application and clipboard.
+ * @return Earlier wait, rounded up to the poll timer's millisecond resolution.
+ */
+std::chrono::milliseconds WaylandTextInput::LimitRepeatWait(
+    std::chrono::milliseconds timeout) const noexcept {
+    if (const auto due = repeat_.GetDeadline()) {
+        const auto remaining =
+            std::chrono::ceil<std::chrono::milliseconds>(*due - WaylandKeyRepeat::Clock::now());
+        return std::min(timeout, std::max(remaining, std::chrono::milliseconds::zero()));
+    }
+    return timeout;
+}
+
+/**
+ * @brief Dispatch a due repeat while the original window and focus session are still active.
+ */
+void WaylandTextInput::DispatchKeyRepeat() {
+    const auto due = repeat_.GetDeadline();
+    if (!due || WaylandKeyRepeat::Clock::now() < *due) {
+        return;
+    }
+    auto* view = keyboard_target_;
+    if (!view || view->IsClosed() || view->IsInputBlocked()) {
+        repeat_.Cancel();
+        return;
+    }
+    const auto editor = view->GetEditorState();
+    if (const auto key = repeat_.Take(WaylandKeyRepeat::Clock::now(), editor.focus_session_)) {
+        DispatchKey(*view, *key, editor);
+    }
+}
+
+/**
+ * @brief Translate a key using the XKB map, current modifiers and optional compose sequence.
+ * @param view Active native keyboard target.
+ * @param key Native Wayland evdev key number.
+ * @param state Current editor context.
+ */
+void WaylandTextInput::DispatchKey(
+    WaylandWindow&        view,
+    std::uint32_t         key,
+    const TextInputState& state) {
     ResetComposeIfFocusChanged(state);
     const auto code   = key + 8;
     const auto symbol = xkb_state_key_get_one_sym(keys_, code);
@@ -591,7 +651,7 @@ void WaylandTextInput::Key(std::uint32_t serial, std::uint32_t key) {
     const bool control =
         xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
     if (const auto command = GetCommand(symbol, control, shift, state.enabled_)) {
-        if (view->ForwardTextInput(
+        if (view.ForwardTextInput(
                 MakeTextCommand(*command, shift || symbol == XKB_KEY_ISO_Left_Tab))) {
             return;
         }
@@ -605,6 +665,7 @@ void WaylandTextInput::Key(std::uint32_t serial, std::uint32_t key) {
         const auto status = xkb_compose_state_get_status(compose_);
         if (status == XKB_COMPOSE_COMPOSING) {
             compose_focus_session_ = state.focus_session_;
+            repeat_.Cancel();
             return;
         }
         if (status == XKB_COMPOSE_COMPOSED) {
@@ -622,7 +683,7 @@ void WaylandTextInput::Key(std::uint32_t serial, std::uint32_t key) {
         TextInputEvent event;
         event.type_ = TextInputEvent::Type::COMMIT;
         event.text_ = ToUtf16(text);
-        view->ForwardTextInput(event);
+        view.ForwardTextInput(event);
     }
 }
 

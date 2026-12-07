@@ -6,6 +6,7 @@
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
+#include "ui/platform/backend/linux/wayland/key-repeat.h"
 #include "ui/platform/utf8-surrounding-text.h"
 #include "ui/platform/window-options.h"
 #include "ui/renderer/tile/tile-cache.h"
@@ -341,6 +342,24 @@ public:
     }
 
     /**
+     * @brief Exercise the platform paint entry point with a controllable submission result.
+     * @param submit True when the test backend should accept the frame.
+     */
+    void PaintForTest(bool submit = true) noexcept {
+        present_test_frame_ = submit;
+        PaintFromNativeCallback(true);
+        present_test_frame_ = true;
+    }
+
+    /**
+     * @brief Return the number of semantic updates sent to the test backend.
+     * @return Count of committed accessibility tree notifications.
+     */
+    [[nodiscard]] int GetAccessibilityUpdateCount() const noexcept {
+        return accessibility_updates_;
+    }
+
+    /**
      * @brief Show how many presses reached the native move implementation.
      * @return Number of native moves attempted.
      */
@@ -398,7 +417,14 @@ private:
      */
     [[nodiscard]] bool Present(const SkPixmap& pixels) override {
         static_cast<void>(pixels);
-        return true;
+        return present_test_frame_;
+    }
+
+    /**
+     * @brief Record the publication of one committed accessibility update.
+     */
+    void OnAccessibilityTreeChanged() noexcept override {
+        ++accessibility_updates_;
     }
 
     /**
@@ -445,6 +471,16 @@ private:
     int moves_ = 0;
 
     /**
+     * @brief Number of committed accessibility tree notifications.
+     */
+    int accessibility_updates_ = 0;
+
+    /**
+     * @brief Whether the headless backend accepts the current test frame.
+     */
+    bool present_test_frame_ = true;
+
+    /**
      * @brief Most recently published test clipboard value.
      */
     std::u16string clipboard_;
@@ -470,6 +506,45 @@ void Require(bool passed, std::string_view issue) {
         std::cerr << issue << '\n';
         std::exit(1);
     }
+}
+
+/**
+ * @brief Check Wayland repeat deadlines and cancellation with a deterministic clock.
+ */
+void CheckWaylandKeyRepeatSchedule() {
+    using namespace std::chrono_literals;
+    Detail::WaylandKeyRepeat repeat;
+    const auto               start = Detail::WaylandKeyRepeat::Clock::time_point{};
+    repeat.Press(14, 1, start);
+    Require(!repeat.GetDeadline(), "wait for compositor preferences before repeating a key");
+
+    repeat.Configure(25, 120, start);
+    repeat.Press(14, 1, start);
+    Require(
+        repeat.GetDeadline() == start + 120ms && !repeat.Take(start + 119ms, 1) &&
+            repeat.Take(start + 120ms, 1) == 14 && repeat.GetDeadline() == start + 160ms,
+        "apply the compositor's initial delay and period");
+    Require(
+        repeat.Take(start + 310ms, 1) == 14 && repeat.GetDeadline() == start + 320ms &&
+            !repeat.Take(start + 310ms, 1),
+        "resume on the original cadence without sending a backlog");
+
+    repeat.Press(30, 1, start + 310ms);
+    repeat.Release(14);
+    Require(repeat.Take(start + 430ms, 1) == 30, "release only the matching held key");
+    repeat.Release(30);
+    Require(!repeat.GetDeadline(), "stop repeating immediately after release");
+    repeat.Press(14, 1, start);
+    Require(
+        !repeat.Take(start + 120ms, 2) && !repeat.GetDeadline(),
+        "discard the held key when the original editor loses focus");
+
+    repeat.Press(14, 2, start);
+    Require(repeat.Take(start + 120ms, 2) == 14, "arm repeats in the new focus session");
+    repeat.Configure(20, 200, start + 140ms);
+    Require(repeat.GetDeadline() == start + 190ms, "honor changed compositor repeat settings");
+    repeat.Configure(0, 200, start + 145ms);
+    Require(!repeat.GetDeadline(), "stop repeating when the compositor disables it");
 }
 
 /**
@@ -515,11 +590,14 @@ void CheckElementTransforms() {
         {},
         error));
     Require(static_cast<bool>(root), error);
-    auto group   = root->FindViewById("group");
-    auto child   = root->FindViewById("target");
-    auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    auto group  = root->FindViewById("group");
+    auto child  = root->FindViewById("target");
+    auto window = std::make_shared<TestWindow>();
+    Require(!window->PickElement({52, 60}), "return no component without a window client");
+    auto host    = ElementHost::Attach(window, root);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
     Require(group && child && host && surface, "attach the transformed scene");
+    Require(!window->PickElement({52, 60}), "return no component before the first layout");
     root->SetTileCaching(true);
     const auto draw = [&] { host->Draw(*surface->getCanvas(), {320, 240, 1}); };
     draw();
@@ -549,8 +627,11 @@ void CheckElementTransforms() {
     });
     group->SetEnabled(false);
     Require(
-        host->PickElement({52, 60}) == child && host->PickElement({67, 60}) == group &&
-            !host->PickElement({320, 60}) && !host->PickElement({-1, 60}) && targetPoint.x() == -1,
+        window->PickElement({52, 60}) == child && host->PickElement({52, 60}) == child &&
+            window->PickElement({67, 60}) == group && !window->PickElement({320, 60}) &&
+            !window->PickElement({-1, 60}) &&
+            !window->PickElement({std::numeric_limits<float>::quiet_NaN(), 60}) &&
+            targetPoint.x() == -1,
         "pick in window coordinates through transforms and disabled ancestors without input");
     group->SetEnabled(true);
     host->OnPointer({PointerEvent::Type::DOWN, 52, 60});
@@ -572,6 +653,13 @@ void CheckElementTransforms() {
         pixels.getColor(52, 60) == SK_ColorWHITE && pixels.getColor(105, 54) == kGreen,
         "clear old tile pixels when transformed content moves");
     Require(
+        child->SetOpacity(0) && window->PickElement({105, 54}) == child,
+        "pick a transparent component for inspection");
+    child->SetVisible(false);
+    Require(window->PickElement({105, 54}) == group, "skip hidden components while picking");
+    child->SetVisible(true);
+    Require(child->SetOpacity(1), "restore opacity for the collapsed-transform check");
+    Require(
         child->SetTransform(SkMatrix::Scale(0, 0)), "accept a singular scaling animation frame");
     draw();
     targetPoint = SkPoint::Make(-1, -1);
@@ -580,6 +668,8 @@ void CheckElementTransforms() {
         pixels.getColor(105, 54) == SK_ColorWHITE && targetPoint.x() == -1 &&
             host->PickElement({105, 54}) == group,
         "exclude collapsed shapes from drawing and hit testing");
+    window->Close();
+    Require(!window->PickElement({105, 54}), "return no component after closing the window");
 }
 
 /**
@@ -616,16 +706,17 @@ void CheckElementStacking(SkSurface& surface) {
     const auto green      = root->FindViewById("green");
     const auto flowFirst  = root->FindViewById("flow-first");
     const auto flowSecond = root->FindViewById("flow-second");
-    const auto host       = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    const auto window     = std::make_shared<TestWindow>();
+    const auto host       = ElementHost::Attach(window, root);
     Require(
         scope && nested && blue && green && flowFirst && flowSecond && host,
         "attach the stacking scene");
 
-    const auto draw = [&] {
+    const auto draw = [&](int x = 120, int y = 100) {
         host->Draw(*surface.getCanvas(), {1024, 1024, 1});
         std::uint32_t  color = 0;
         const SkPixmap pixel(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
-        Require(surface.readPixels(pixel, 120, 100), "read the stacked test pixels");
+        Require(surface.readPixels(pixel, x, y), "read the stacked test pixels");
         return pixel.getColor(0, 0);
     };
     Element* target = nullptr;
@@ -640,7 +731,7 @@ void CheckElementStacking(SkSurface& surface) {
     };
     Require(
         scope->GetZIndex() == -2 && nested->GetZIndex() == 999 && draw() == SK_ColorGREEN &&
-            hit() == green.get() && host->PickElement({120, 100}) == green,
+            hit() == green.get() && window->PickElement({120, 100}) == green,
         "default ties follow sibling insertion order and a nested index cannot escape its parent");
     const auto firstBounds  = flowFirst->GetBounds();
     const auto secondBounds = flowSecond->GetBounds();
@@ -650,7 +741,7 @@ void CheckElementStacking(SkSurface& surface) {
         "accept signed integer indices and preserve the current value on invalid input");
     flowFirst->SetZIndex(500);
     Require(
-        hit() == nested.get() && host->PickElement({120, 100}) == nested &&
+        hit() == nested.get() && window->PickElement({120, 100}) == nested &&
             draw() == SK_ColorRED && flowFirst->GetBounds() == firstBounds &&
             flowSecond->GetBounds() == secondBounds && root->GetChildren().front() == flowFirst,
         "runtime stacking updates pointer and tile order without moving Yoga children");
@@ -669,6 +760,106 @@ void CheckElementStacking(SkSurface& surface) {
     Require(
         scope->SetAttribute("z-index", "auto") && draw() == SK_ColorBLUE && hit() == blue.get(),
         "auto restores the default sibling index");
+
+    const auto repick = [&] {
+        for (int query = 0; query < 10; ++query) {
+            Require(window->PickElement({400, 400}) == root, "pick through an empty region");
+        }
+    };
+    repick();
+    Require(blue->SetTransform(SkMatrix::Translate(200, 0)), "move an indexed child by transform");
+    repick();
+    Require(
+        window->PickElement({320, 100}) == blue && window->PickElement({120, 100}) == nested,
+        "pick at the transformed position and exclude the previous position");
+    Require(blue->SetAttribute("left", "380"), "move the indexed child's layout bounds");
+    draw();
+    repick();
+    Require(
+        window->PickElement({600, 100}) == blue && window->PickElement({320, 100}) == root,
+        "rebuild point candidates after a Yoga geometry change");
+    blue->SetVisible(false);
+    Require(window->PickElement({600, 100}) == root, "exclude hidden children from indexed picks");
+
+    blue->SetVisible(true);
+    Require(blue->SetTransform(SkMatrix::I()), "restore untransformed positions");
+    Require(blue->SetBorder(1, SK_ColorBLACK), "reuse an existing decoration for the shadow");
+    draw();
+    repick();
+    const auto shadow = SkPoint::Make(110, 0);
+    Require(
+        blue->SetShadow(shadow, 0, SK_ColorRED) && draw(500, 100) == SK_ColorRED &&
+            window->PickElement({500, 100}) == root,
+        "draw the new shadow outside the component without extending its input bounds");
+    Require(
+        blue->SetShadow(shadow, 0, SK_ColorTRANSPARENT) && draw(500, 100) == SK_ColorWHITE,
+        "clear the shadow when its indexed paint extent shrinks");
+}
+
+/**
+ * @brief Measure position queries over a stable grid and verify each returned element.
+ * @param output Stream receiving query latency in microseconds.
+ */
+void CheckDensePicking(std::ostream& output) {
+    constexpr int kColumns = 200;
+    constexpr int kRows    = 250;
+    constexpr int kSide    = 8;
+    constexpr int kCount   = kColumns * kRows;
+    constexpr int kSamples = 4096;
+    constexpr int kWidth   = (kColumns + 1) * kSide;
+    constexpr int kHeight  = kRows * kSide;
+    auto          root     = std::make_shared<ElementGroup>();
+    auto          window   = std::make_shared<TestWindow>();
+    auto          host     = ElementHost::Attach(window, root);
+    auto          surface  = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(kWidth, kHeight));
+    Require(host && surface, "attach the dense picking scene");
+    for (int index = 0; index < kCount; ++index) {
+        auto child = std::make_shared<Element>();
+        child->EditLayout([index](YGNodeRef node) {
+            YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+            YGNodeStyleSetPosition(node, YGEdgeLeft, index % kColumns * kSide);
+            YGNodeStyleSetPosition(node, YGEdgeTop, index / kColumns * kSide);
+            YGNodeStyleSetWidth(node, kSide);
+            YGNodeStyleSetHeight(node, kSide);
+        });
+        Require(root->AddChild(child), "insert a dense picking cell");
+    }
+    host->Draw(*surface->getCanvas(), {kWidth, kHeight, 1});
+    using Microseconds = std::chrono::duration<double, std::micro>;
+    const auto gap     = SkPoint::Make(kWidth - 1, kHeight / 2);
+    double     warmup  = 0;
+    for (int query = 0; query < 32; ++query) {
+        const auto begin = Window::Clock::now();
+        const auto hit   = window->PickElement(gap);
+        warmup           = std::max(warmup, Microseconds(Window::Clock::now() - begin).count());
+        Require(hit == root, "pick the root in the empty column");
+    }
+    output << "First 32 queries (us)  max " << warmup << '\n';
+    const auto measure = [&](std::string_view workload, const auto& pick) {
+        std::array<double, kSamples> samples{};
+        for (int sample = 0; sample < kSamples; ++sample) {
+            const auto [point, expected] = pick(sample);
+            const auto begin             = Window::Clock::now();
+            const auto hit               = window->PickElement(point);
+            samples[sample]              = Microseconds(Window::Clock::now() - begin).count();
+            Require(hit.get() == expected, "match the expected dense cell");
+        }
+        std::ranges::sort(samples);
+        output << workload << ", " << kCount << " elements (us)  p50 " << samples[kSamples / 2]
+               << "  p95 " << samples[kSamples * 95 / 100 - 1] << "  max " << samples.back()
+               << '\n';
+    };
+    const auto children = root->GetChildren();
+    measure("Grid picking", [&](int sample) {
+        const int index = (sample * 17203) % kCount;
+        return std::pair(
+            SkPoint::Make(index % kColumns * kSide + 1, index / kColumns * kSide + 1),
+            children[index].get());
+    });
+    measure("Empty column picking", [&](int) { return std::pair(gap, root.get()); });
+    measure("Frontmost sibling picking", [&](int) {
+        return std::pair(SkPoint::Make(kColumns * kSide - 1, kHeight - 1), children.back().get());
+    });
 }
 
 /**
@@ -1108,6 +1299,10 @@ void CheckEditorOutline() {
     canvas.scale(2, 2);
     const auto draw = [&] { host->Draw(canvas, {192, 96, 2, 0}); };
     draw();
+    Require(
+        window->PickElement({40, 20}) == editor && window->PickElement({8, 8}) == root &&
+            !window->PickElement({100, 35}),
+        "pick in logical pixels at Retina scale and respect rounded clipping");
     SkPixmap pixels;
     Require(surface->peekPixels(&pixels), "inspect physical pixels around the editor");
     Require(
@@ -1750,7 +1945,7 @@ void CheckAnchoredPopup() {
     SkPixmap pixels;
     Require(
         surface->peekPixels(&pixels) && pixels.getColor(175, 102) == SK_ColorGREEN &&
-            host->PickElement({175, 102}) == entry && host->PickElement({200, 53}) == anchor,
+            window->PickElement({175, 102}) == entry && window->PickElement({200, 53}) == anchor,
         "composite the popup above the anchor's ancestor clips");
     window->SendPointer({PointerEvent::Type::DOWN, 175, 102});
     window->SendPointer({PointerEvent::Type::UP, 175, 102});
@@ -1774,7 +1969,7 @@ void CheckAnchoredPopup() {
     Require(Popup::Open(*anchor, entry, SkSize::Make(160, 65)), "reuse the detached popup root");
     viewport->ScrollTo(55);
     draw();
-    Require(!Popup::IsOpen(*anchor) && host->PickElement({200, 53}) != anchor,
+    Require(!Popup::IsOpen(*anchor) && window->PickElement({200, 53}) != anchor,
             "apply ancestor scroll offsets when picking and dismiss an out-of-view popup");
     viewport->ScrollTo(0);
     draw();
@@ -2129,6 +2324,72 @@ void CheckSizedListUpdates() {
     Require(
         list.GetScrollOffset() == kRows * 20 + 40 + 20 + 25 + 75 - 100,
         "include all batch deltas in the scroll range");
+}
+
+/**
+ * @brief Verify that semantic changes are coalesced after a successful submission.
+ */
+void CheckAccessibilityUpdates() {
+    const auto window = std::make_shared<TestWindow>();
+    const auto root   = std::make_shared<ElementGroup>();
+    const auto label  = std::make_shared<Label>("Status");
+    const auto list   = std::make_shared<ListView>();
+    const auto create = [] { return std::make_shared<Label>(); };
+    const auto bind   = [](Element& row, std::size_t index) {
+        static_cast<Label&>(row).SetText(std::to_string(index));
+    };
+    list->SetAccessibleRows([](std::size_t index) { return std::to_string(index); });
+    Require(
+        label->SetSize({120, 24}) && list->SetSize({160, 120}) && list->SetRowHeight(20) &&
+            list->SetItems(200000, create, bind) && root->AddChild(label) && root->AddChild(list),
+        "build a model-backed accessibility tree");
+    const auto host = ElementHost::Attach(window, root);
+    Require(
+        host && !window->GetAccessibilityUpdateCount(), "defer the initial accessibility update");
+    window->PaintForTest();
+    Require(window->GetAccessibilityUpdateCount() == 1, "publish the initial accessible scene");
+
+    label->SetText("Updated status");
+    Require(
+        label->SetAttribute("accessibility-label", "Status heading") && list->RefreshItem(160000),
+        "invalidate text and offscreen logical row data");
+    window->PaintForTest(false);
+    Require(
+        window->GetAccessibilityUpdateCount() == 1,
+        "retain the pending update after failed submit");
+    window->PaintForTest();
+    Require(
+        window->GetAccessibilityUpdateCount() == 2, "coalesce changes on the next accepted frame");
+
+    window->SetFrameSubmissionCallback([&](const FrameSubmission&) {
+        window->SetFrameSubmissionCallback({});
+        label->SetText("After submission");
+    });
+    window->PaintForTest();
+    Require(
+        window->GetAccessibilityUpdateCount() == 2,
+        "defer changes made by the submission callback");
+    window->PaintForTest();
+    Require(
+        window->GetAccessibilityUpdateCount() == 3,
+        "publish callback changes with their own frame");
+
+    list->ScrollToIndex(150000);
+    window->PaintForTest();
+    const auto before = window->GetAccessibilityNode(*list);
+    Require(
+        window->GetAccessibilityUpdateCount() == 3 && before && before->list_ &&
+            before->list_->visible_begin_ == 150000,
+        "recycle viewport rows without invalidating the logical accessibility tree");
+    Require(
+        list->SetItems(1, create, bind) && root->RemoveChild(*label),
+        "replace the logical list and remove an accessible control");
+    window->PaintForTest();
+    const auto after = window->GetAccessibilityNode(*list);
+    Require(
+        window->GetAccessibilityUpdateCount() == 4 && after && after->list_ &&
+            after->list_->count_ == 1 && after->list_->generation_ != before->list_->generation_,
+        "announce the replacement after the accessible row identities change");
 }
 
 /**
@@ -2851,6 +3112,43 @@ void CheckAssetsAndEditing() {
 }
 
 /**
+ * @brief Measure grapheme alignment while moving a selection through a large document.
+ * @param output Stream receiving per-selection elapsed time in microseconds.
+ */
+void CheckEditorSelectionBenchmark(std::ostream& output) {
+    /**
+     * @brief Observe selection without timing native context or paragraph shaping.
+     */
+    struct SelectionProbe final : TextField {
+        using TextField::GetTextInputState;
+    };
+
+    constexpr int kRepeats = 8000;
+    constexpr int kSamples = 1024;
+    SelectionProbe field;
+    std::string text;
+    for (int index = 0; index < kRepeats; ++index) {
+        text += "👩‍💻é漢";
+    }
+    Require(field.SetText(text), "load the large editor benchmark document");
+    field.SetSelection(0, 0);
+    std::array<double, kSamples> samples{};
+    for (int sample = 0; sample < kSamples; ++sample) {
+        const auto offset = static_cast<std::size_t>((sample * 7919) % kRepeats * 7);
+        const auto start  = Window::Clock::now();
+        field.SetSelection(offset + 3, offset + 5);
+        samples[sample] = std::chrono::duration<double, std::micro>(Window::Clock::now() - start)
+                              .count();
+        const auto state = field.GetTextInputState();
+        Require(state.anchor_ == offset && state.caret_ == offset + 5, "align selection to emoji");
+    }
+    std::ranges::sort(samples);
+    output << "Editor selection, " << kRepeats * 7 << " UTF-16 units (us)  p50 "
+           << samples[kSamples / 2] << "  p95 " << samples[kSamples * 95 / 100 - 1] << "  max "
+           << samples.back() << '\n';
+}
+
+/**
  * @brief Check native candidate coordinates at the boundaries of shaped emoji clusters.
  */
 void CheckEmojiCaret() {
@@ -2887,8 +3185,42 @@ void CheckEmojiCaret() {
         "use the full grapheme when placing and moving the joined emoji caret");
     input.type_ = TextInputEvent::Type::MARK;
     input.text_ = u"😎😎";
+    input.mark_start_ = 1;
     input.mark_end_ = 4;
     Require(host->OnTextInput(input) && sample().x_ > first.x_, "anchor an IME preedit after emoji");
+    const auto marked = host->GetTextInputState();
+    Require(marked.marked_start_ == 0 && marked.marked_end_ == 4,
+            "align native preedit endpoints to complete UTF-16 scalars");
+    input.replacement_ = std::pair<std::size_t, std::size_t>{1, 2};
+    input.text_ = u"candidate";
+    Require(host->OnTextInput(input) && host->GetTextInputState().marked_ == marked.marked_,
+            "preserve composition when a mark would replace half a surrogate pair");
+    input.replacement_.reset();
+    input.text_ = std::u16string(1, static_cast<char16_t>(0xd800));
+    Require(host->OnTextInput(input) && host->GetTextInputState().marked_ == marked.marked_,
+            "reject malformed UTF-16 preedit without changing the current composition");
+
+    Require(field->SetText("👩💻!"), "place separate emoji on each side of a selection");
+    field->SetSelection(2, 2);
+    input.type_ = TextInputEvent::Type::COMMIT;
+    input.text_ = u"\u200D";
+    Require(
+        host->OnTextInput(input) && field->GetText() == "👩‍💻!" && sample().caret_ == 5,
+        "place the caret after a grapheme formed by joining both sides of an edit");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)) && field->GetText() == "!" &&
+            host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+            field->GetText() == "👩‍💻!" && sample().caret_ == 5 &&
+            host->OnTextInput(MakeTextCommand(TextCommand::REDO)) && field->GetText() == "!" &&
+            sample().caret_ == 0,
+        "delete one joined grapheme and restore its caret through undo and redo");
+
+    Require(field->SetText("abc"), "prepare ordinary scalar boundaries");
+    field->SetSelection(1, 1);
+    Require(sample().caret_ == 1 && field->SetText("e\u0301x"),
+            "replace the document with different boundaries at the same UTF-16 length");
+    field->SetSelection(1, 1);
+    Require(sample().caret_ == 0, "invalidate cached boundaries even for same-length text");
 }
 
 /**
@@ -3868,6 +4200,14 @@ int main(int argc, char** argv) {
         const bool extended = argc == 3 && std::string_view(argv[2]) == "50000";
         return (argc == 2 || extended) && XOS::UI::CheckDensePaint(std::cout, extended) ? 0 : 1;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-picking") {
+        XOS::UI::CheckDensePicking(std::cout);
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-editor-selection") {
+        XOS::UI::CheckEditorSelectionBenchmark(std::cout);
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-dense-native") {
         using namespace XOS::UI;
         const std::string_view size     = argc > 2 ? argv[2] : "50000";
@@ -3912,6 +4252,7 @@ int main(int argc, char** argv) {
     }
     XOS::UI::CheckBuilder();
     XOS::UI::CheckUnavailableWebView();
+    XOS::UI::CheckWaylandKeyRepeatSchedule();
     XOS::UI::CheckElementTransforms();
     const auto stacking = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1024, 1024));
     XOS::UI::Require(static_cast<bool>(stacking), "allocate raster surface for sibling stacking");
@@ -3927,6 +4268,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSizedList();
     XOS::UI::CheckSizedListUpdates();
     XOS::UI::CheckListViewportPainting();
+    XOS::UI::CheckAccessibilityUpdates();
     XOS::UI::CheckMeasuredList();
     XOS::UI::CheckLayoutDirtiness();
     XOS::UI::CheckYogaFlexLines();

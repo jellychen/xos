@@ -79,6 +79,18 @@ constexpr unsigned kForwardTextureUnitCount = 19;
 constexpr GLuint kInstanceBinding = 5;
 
 /**
+ * @brief Select the face to discard without changing the fragment shader's winding classification.
+ * @param side Face selection that describes which surfaces to keep.
+ * @return Native cull selector, or GL_NONE when culling is disabled.
+ */
+constexpr GLenum GlesCulledFace(MaterialSide side) noexcept {
+    if (side == MaterialSide::DOUBLE) {
+        return GL_NONE;
+    }
+    return side == MaterialSide::FRONT ? GL_BACK : GL_FRONT;
+}
+
+/**
  * @brief Serializes EGL display initialization and termination across devices.
  */
 std::mutex displayMutex;
@@ -2050,8 +2062,6 @@ void GlesDevice::DrawWideLines(
     api_.gl_uniform4fv_(program.raster_, 1, glm::value_ptr(controls.raster_));
     api_.gl_uniform4fv_(program.dash_, 1, glm::value_ptr(controls.dash_));
     api_.gl_uniform4fv_(program.projection_, 1, glm::value_ptr(controls.projection_));
-    api_.gl_depth_func_(GL_LEQUAL);
-    api_.gl_depth_mask_(draw.wide_line_.depth_write_ ? GL_TRUE : GL_FALSE);
     api_.gl_draw_arrays_instanced_(
         GL_TRIANGLE_STRIP, 0, 8, static_cast<GLsizei>(draw.geometry_->WideLineSegments().size()));
     api_.gl_bind_vertex_array_(vao_);
@@ -2357,10 +2367,12 @@ void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
     api_.gl_clear_depthf_(1);
     api_.gl_clear_(GL_DEPTH_BUFFER_BIT);
     api_.gl_bind_vertex_array_(vao_);
-    api_.gl_cull_face_(GL_FRONT);
     GLuint vertexBuffer   = 0;
     GLuint elementBuffer  = 0;
     GLuint currentProgram = 0;
+    GLenum selectedCull   = GL_BACK;
+    GLenum winding        = GL_NONE;
+    bool   cullEnabled    = false;
     for (const auto index : plan.casters_) {
         const auto&      item = frame.draws_[index];
         const ShadowDraw shadow{item};
@@ -2374,11 +2386,27 @@ void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
             BindVertexStreams(buffer, *item.geometry_);
             vertexBuffer = buffer;
         }
-        if (shadow.double_sided_) {
-            api_.gl_disable_(GL_CULL_FACE);
+        const GLenum cull = GlesCulledFace(shadow.side_);
+        // Casters share an atlas and can change face policy without changing their shader.
+        if (cull == GL_NONE) {
+            if (cullEnabled) {
+                api_.gl_disable_(GL_CULL_FACE);
+                cullEnabled = false;
+            }
         } else {
-            api_.gl_enable_(GL_CULL_FACE);
-            api_.gl_front_face_(shadow.mirrored_ ? GL_CW : GL_CCW);
+            if (!cullEnabled) {
+                api_.gl_enable_(GL_CULL_FACE);
+                cullEnabled = true;
+            }
+            if (selectedCull != cull) {
+                api_.gl_cull_face_(cull);
+                selectedCull = cull;
+            }
+            const GLenum front = shadow.mirrored_ ? GL_CW : GL_CCW;
+            if (winding != front) {
+                api_.gl_front_face_(front);
+                winding = front;
+            }
         }
         BindSkin(program.skinned_, item);
         BindMorph(program.morph_count_, item);
@@ -2485,7 +2513,8 @@ void GlesDevice::Draw(
     }
     const auto& attachment = frame.targets_[pass.target_];
     const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
-    if (samples > 1 && pass.transmission_start_ && separate_multisample_backdrop_) {
+    if (samples > 1 && pass.transmission_start_ && !pass.transmission_source_ &&
+        separate_multisample_backdrop_) {
         PrepareBackdrop(pass.clip_.Size(), attachment.hdr_);
         if (*pass.transmission_start_ == pass.first_) {
             // With no opaque draws, the backdrop consists entirely of the premultiplied clear.
@@ -2539,7 +2568,7 @@ void GlesDevice::DrawScene(
     api_.gl_scissor_(clip.x_, size.height_ - clip.y_ - clip.height_, clip.width_, clip.height_);
     api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     api_.gl_enable_(GL_DEPTH_TEST);
-    api_.gl_depth_func_(GL_LESS);
+    api_.gl_depth_func_(GL_LEQUAL);
     api_.gl_depth_mask_(GL_TRUE);
     if (!resume) {
         api_.gl_clear_depthf_(1.0f);
@@ -2584,25 +2613,54 @@ void GlesDevice::DrawScene(
     GLuint currentProgram = 0;
     bool   lightingBound  = false;
     // execute() enters drawing with culling disabled; each scene restores that state.
-    GLenum frontWinding = 0;
-    bool   culling      = false;
-    bool   blending     = false;
-    // Lit and unlit draws share the same raster state. Submit only changes to it.
-    const auto setFaces = [&](bool doubleSided, bool mirrored) {
+    GLenum frontWinding  = 0;
+    GLenum culledFace    = GL_NONE;
+    GLenum cullSelection = GL_BACK;
+    bool   blending      = false;
+    bool   depthTesting  = true;
+    bool   depthWritable = true;
+    // Cache both controls because testing and writing can vary independently of blending.
+    const auto setDepth = [&](bool test, bool write) {
+        if (test != depthTesting) {
+            if (test) {
+                api_.gl_enable_(GL_DEPTH_TEST);
+            } else {
+                api_.gl_disable_(GL_DEPTH_TEST);
+            }
+            depthTesting = test;
+        }
+        if (write != depthWritable) {
+            api_.gl_depth_mask_(write ? GL_TRUE : GL_FALSE);
+            depthWritable = write;
+        }
+    };
+    // Track the selected face even while culling is disabled to avoid redundant GL calls.
+    const auto setCull = [&](GLenum face) {
+        if (face == culledFace) {
+            return;
+        }
+        if (face == GL_NONE) {
+            api_.gl_disable_(GL_CULL_FACE);
+        } else {
+            if (culledFace == GL_NONE) {
+                api_.gl_enable_(GL_CULL_FACE);
+            }
+            if (face != cullSelection) {
+                api_.gl_cull_face_(face);
+                cullSelection = face;
+            }
+        }
+        culledFace = face;
+    };
+    // Preserve true facing for normal maps even during the back-face-only submission.
+    const auto setFaces = [&](GLenum culled, bool mirrored) {
         const GLenum winding = mirrored ? GL_CW : GL_CCW;
         // Two-sided lit shaders still use gl_FrontFacing to orient their normals.
         if (winding != frontWinding) {
             api_.gl_front_face_(winding);
             frontWinding = winding;
         }
-        if (culling == doubleSided) {
-            culling = !doubleSided;
-            if (culling) {
-                api_.gl_enable_(GL_CULL_FACE);
-            } else {
-                api_.gl_disable_(GL_CULL_FACE);
-            }
-        }
+        setCull(culled);
     };
     // Previously bound vertex buffer within this scene pass.
     GLuint lastBuffer = 0;
@@ -2623,30 +2681,37 @@ void GlesDevice::DrawScene(
                 // Opaque material setup may have replaced the refraction unit with white.
                 api_.gl_active_texture_(GL_TEXTURE10);
                 api_.gl_bind_texture_(GL_TEXTURE_2D, backdrop_.color_);
+            } else if (pass.transmission_source_) {
+                // Sample the already resolved rear-layer capture and leave this View writable.
+                const auto source = attachments_[*pass.transmission_source_]->framebuffer_;
+                CaptureBackdrop(frame, pass, source);
+                api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, framebuffer);
             } else {
                 CaptureBackdrop(frame, pass, framebuffer);
             }
         }
         const auto& item = frame.draws_[index];
-        if (!blending && item.material_.Transparent()) {
-            // Transparent draws preserve the order prepared by the scene graph.
-            api_.gl_enable_(GL_BLEND);
-            api_.gl_blend_func_(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            api_.gl_depth_mask_(GL_FALSE);
-            blending = true;
+        const bool captureBackface = pass.CapturesBackfacesAt(index);
+        if (captureBackface && !item.CapturesTransmissionBackface()) {
+            continue;
+        }
+        setDepth(item.material_.depth_test_, item.DepthWrite());
+        if (blending != item.material_.Transparent()) {
+            // A glass range can alternate blended and unblended materials without resorting.
+            blending = !blending;
+            if (blending) {
+                api_.gl_enable_(GL_BLEND);
+                api_.gl_blend_func_(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            } else {
+                api_.gl_disable_(GL_BLEND);
+            }
         }
         if (!item.geometry_->WideLineSegments().empty()) {
-            // Stroke quads are visible from either side. Restore the ordinary mesh depth policy
-            // before the following packet, even if it reuses the same vertex buffer.
-            if (culling) {
-                api_.gl_disable_(GL_CULL_FACE);
-                culling = false;
-            }
+            // Stroke quads are visible from either side and own their depth policy.
+            setCull(GL_NONE);
             DrawWideLines(
                 item, MakeWideLineUniforms(item, pass, size, frame.lighting_[pass.lighting_]),
                 ambientGuides);
-            api_.gl_depth_func_(GL_LESS);
-            api_.gl_depth_mask_(blending ? GL_FALSE : GL_TRUE);
             currentProgram = wide_line_programs_[ambientGuides].name_;
             continue;
         }
@@ -2733,21 +2798,14 @@ void GlesDevice::DrawScene(
             }
             bindMap(0, item.material_.map_);
             bindMap(1, item.points_.alpha_map_);
-            if (culling) {
-                api_.gl_disable_(GL_CULL_FACE);
-                culling = false;
-            }
-            api_.gl_depth_func_(GL_LEQUAL);
-            api_.gl_depth_mask_(item.points_.depth_write_ ? GL_TRUE : GL_FALSE);
+            setCull(GL_NONE);
             const auto count = static_cast<GLsizei>(points.size());
             if (unit) {
                 api_.gl_draw_arrays_(GL_POINTS, 0, count);
             } else {
                 api_.gl_draw_arrays_instanced_(GL_TRIANGLE_STRIP, 0, 4, count);
             }
-            // Restore the triangle array and its ordinary depth convention.
-            api_.gl_depth_func_(GL_LESS);
-            api_.gl_depth_mask_(blending ? GL_FALSE : GL_TRUE);
+            // Restore the triangle vertex array for the next mesh packet.
             api_.gl_bind_vertex_array_(vao_);
             currentProgram = program.name_;
             continue;
@@ -2779,6 +2837,10 @@ void GlesDevice::DrawScene(
             BindSkin(lit ? lit->skinned_ : basic->skinned_, item);
             BindMorph(lit ? lit->morph_count_ : basic->morph_count_, item);
         }
+        const bool splitFaces  = !captureBackface && item.SplitsTransparentFaces();
+        const auto firstSide = captureBackface || splitFaces ? MaterialSide::BACK : item.RasterSide();
+        const GLenum firstCull = GlesCulledFace(firstSide);
+        bool mirrored          = false;
         if (lit) {
             if (!lightingBound) {
                 if (!pass.transmission_start_ || index < *pass.transmission_start_) {
@@ -2794,7 +2856,7 @@ void GlesDevice::DrawScene(
             if (settings.parameters_[5].y == 0) {
                 settings.parameters_[5].y = pass.shadows_ && item.receive_shadow_ ? 1.0f : 0.0f;
             }
-            setFaces(settings.double_sided_, settings.normal_matrix_[3][3] < 0);
+            mirrored = settings.normal_matrix_[3][3] < 0;
             api_.gl_uniform4fv_(
                 lit->material_,
                 settings.parameters_.size(),
@@ -2825,8 +2887,7 @@ void GlesDevice::DrawScene(
                 bindMap(18, standard->clearcoat_normal_map_);
             }
         } else {
-            const bool doubleSided = item.material_.DoubleSided();
-            setFaces(doubleSided, !doubleSided && glm::determinant(glm::mat3(item.model_)) < 0);
+            mirrored = firstCull != GL_NONE && glm::determinant(glm::mat3(item.model_)) < 0;
             auto tint = item.material_.UnlitTint();
             if (instanced) {
                 tint = {1, 1, 1, tint.a_};
@@ -2874,34 +2935,26 @@ void GlesDevice::DrawScene(
                 GL_FALSE,
                 glm::value_ptr(ShiftClip(item.transform_, pass.clip_shift_)));
         }
-        const bool line      = item.geometry_->IsLine();
-        const bool wireframe = item.Wireframe();
-        if (line || wireframe) {
-            // Lines retain WebGL's inclusive depth test and a material-owned write switch.
-            api_.gl_depth_func_(GL_LEQUAL);
-            api_.gl_depth_mask_((line ? item.line_depth_write_ : !blending) ? GL_TRUE : GL_FALSE);
+        // Keep both face commands together so other transparent objects cannot interleave.
+        const auto count = static_cast<GLsizei>(instanceCount);
+        setFaces(firstCull, mirrored);
+        DrawGeometry(name, item, lastElementBuffer, count);
+        if (splitFaces) {
+            setCull(GL_BACK);
+            DrawGeometry(name, item, lastElementBuffer, count);
         }
-        const bool depthOverride = item.material_.DepthWrite() == blending;
-        if (!line && depthOverride) {
-            // Some materials keep a depth-write policy independent of the current blend range.
-            api_.gl_depth_mask_(item.material_.DepthWrite() ? GL_TRUE : GL_FALSE);
-        } else if (item.reflection_depth_) {
-            // A surviving mirror fragment remains a depth occluder after transparent blending.
-            api_.gl_depth_mask_(GL_TRUE);
-        }
-        DrawGeometry(name, item, lastElementBuffer, static_cast<GLsizei>(instanceCount));
-        frame.RecordMeshInstances(item, instanceCount);
+        frame.RecordMeshInstances(item, instanceCount, 1 + unsigned(splitFaces));
         index += instanceCount - 1;
-        if (line || wireframe || item.reflection_depth_ || depthOverride) {
-            api_.gl_depth_func_(GL_LESS);
-            api_.gl_depth_mask_(blending ? GL_FALSE : GL_TRUE);
-        }
     }
-    if (culling) {
-        api_.gl_disable_(GL_CULL_FACE);
+    setCull(GL_NONE);
+    if (cullSelection != GL_BACK) {
+        // A rear-only capture can finish with front-face culling selected.
+        // Restore the baseline expected by the next scene pass.
+        api_.gl_cull_face_(GL_BACK);
     }
+    // Restore the scene defaults before a resolve or another pass takes over the shared context.
+    setDepth(true, true);
     if (blending) {
-        api_.gl_depth_mask_(GL_TRUE);
         api_.gl_disable_(GL_BLEND);
     }
     if (samples > 1) {
@@ -3281,6 +3334,7 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) {
     api_.gl_bind_vertex_array_(vao_);
     api_.gl_active_texture_(GL_TEXTURE0);
     api_.gl_disable_(GL_CULL_FACE);
+    api_.gl_cull_face_(GL_BACK);
     api_.gl_disable_(GL_STENCIL_TEST);
     // Track the atlas contents only for the current ordered command stream.
     const ShadowPlan* residentShadow = nullptr;

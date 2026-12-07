@@ -12,28 +12,54 @@ python3 benchmark/run-clean.py --net_proxy_only=y -- xmake test net_proxy_tests/
 
 仓库内用 `add_deps("net-proxy")`。也可以用 `xmake f -P components/net-proxy` 独立配置，随后构建或安装 `net-proxy`。公共头为 `<net-proxy/net-proxy.h>`，命名空间是 `XOS::NetProxy`。
 
+## 安装与下游项目
+
+```sh
+xmake f --net_proxy_only=y -m release
+xmake build net-proxy
+xmake install --installdir=/path/to/net-proxy-sdk net-proxy
+```
+
+在下游用 `cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/net-proxy-sdk` 配置，再把库链接到应用。
+
+```cmake
+find_package(XOSNetProxy 0.1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE XOS::NetProxy)
+```
+
+安装目录可以整体移动。导入目标包含 C++20、公共头路径和当前平台的链接依赖。启用了 GNOME 代理后端的 Linux 或 BSD SDK 需要下游环境提供 `gio-2.0`。Windows 的 Wintun DLL 和移动端宿主签名由应用提供。
+
 ## 系统代理
 
-`SystemProxy::Apply()` 保存原始配置，并使 HTTP 和 HTTPS 目标使用同一个 HTTP 代理。HTTPS 经由代理的 HTTP `CONNECT` 服务。代理地址使用 ASCII 主机名或无方括号的 IP。例外名单沿用目标系统的匹配规则。 [HTTP CONNECT](https://www.rfc-editor.org/rfc/rfc9110.html#name-connect)
+`SystemProxy::Apply(host, port)` 把采用系统设置的应用指向已有的 HTTP 代理，原始设置由返回的对象持有。HTTPS 经由代理的 HTTP `CONNECT` 服务。代理地址使用 ASCII 主机名或无方括号的 IP。 [HTTP CONNECT](https://www.rfc-editor.org/rfc/rfc9110.html#name-connect)
 
 ```cpp
 #include <net-proxy/net-proxy.h>
 
-auto proxy = XOS::NetProxy::SystemProxy::Apply({
-    .host_ = "127.0.0.1",
-    .port_ = 8080,
-    .bypass_ = {"localhost", "127.0.0.1"},
-});
-if (!proxy) {
-    return proxy.GetError();
-}
+#include <iostream>
 
-// 在持有 proxy 期间使用该设置。正常停止时显式检查恢复结果。
-const auto restored = proxy.GetValue().Restore();
-if (!restored) {
-    return restored.GetError();
+int main() {
+    auto proxy = XOS::NetProxy::SystemProxy::Apply("127.0.0.1", 8080);
+    if (!proxy) {
+        std::cerr << "设置代理失败 [" << proxy.GetError() << "] "
+                  << proxy.GetError().message() << '\n';
+        return 1;
+    }
+
+    std::cout << "代理已启用，按回车恢复原设置\n";
+    std::cin.get();
+
+    const auto restored = proxy.GetValue().Restore();
+    if (!restored) {
+        std::cerr << "恢复代理失败 [" << restored.GetError() << "] "
+                  << restored.GetError().message() << '\n';
+        return 1;
+    }
+    return 0;
 }
 ```
+
+两参数形式使用空的绕过列表。使用 `SystemProxy::Apply({.host_ = "127.0.0.1", .port_ = 8080, .bypass_ = {"localhost"}})` 可指定绕过规则，匹配方式沿用操作系统。
 
 同一进程同时持有一个设置更改。重复应用会返回 `device_or_resource_busy`。恢复前比较当前值，检测到外部修改时返回 `state_not_recoverable` 并保留外部设置。对系统设置的比较以原生接口提供的同步能力为限。析构会尽力恢复，显式调用 `Restore()` 可检查或重试常规错误。异常进程退出后，原生配置可能继续生效，应在系统设置中检查。远端代理的数据统计取自提供代理服务的进程。
 
@@ -44,29 +70,78 @@ if (!restored) {
 ```cpp
 #include <net-proxy/net-proxy.h>
 
-#include <array>
-#include <chrono>
+#include <iostream>
 
-auto opened = XOS::NetProxy::VirtualNetwork::Open({
-    .mtu_ = 1500,
-    .address_ = "192.0.2.1/24",
-});
-if (!opened) {
-    return opened.GetError();
-}
+int main() {
+    using namespace XOS::NetProxy;
+    auto opened = VirtualNetwork::Open({.address_ = "192.0.2.1/24"});
+    if (!opened) {
+        std::cerr << "打开网卡失败 [" << opened.GetError() << "] "
+                  << opened.GetError().message() << '\n';
+        return 1;
+    }
 
-auto& network = opened.GetValue();
-std::array<std::byte, 65575> packet;
-const auto deadline = XOS::Common::Deadline::After(std::chrono::milliseconds(100));
-const auto read = network.ReadPacket(packet, deadline);
-if (read) {
-    const auto outgoing = std::span(packet).first(read.GetValue());
-    // 将 outgoing 交给你的转发端。对端返回的完整 IP 包经 WritePacket() 交给系统。
+    auto& network = opened.GetValue();
+    PacketBuffer buffer;
+    const auto packet = network.ReadPacketView(buffer);
+    if (!packet) {
+        if (packet.GetError() == std::errc::timed_out) {
+            std::cout << "本轮没有收到包\n";
+            return 0;
+        }
+        std::cerr << "读取网卡失败 [" << packet.GetError() << "] "
+                  << packet.GetError().message() << '\n';
+        return 1;
+    }
+
+    std::cout << "收到 " << packet.GetValue().size() << " 字节\n";
+    return 0;
 }
-const auto stats = network.GetTrafficStats();
 ```
 
+`PacketBuffer` 可在循环外分配并重复使用。线程栈较小时，可以用 `std::make_unique<PacketBuffer>()` 在堆上创建，再用 `network.ReadPacketView(*buffer)` 读取。读出的视图指向这块缓冲区，有效期到下一次覆盖缓冲区或缓冲区销毁。将视图交给转发端，对端返回的完整 IP 包可以用 `network.WritePacket(reply)` 交给系统。读写默认最多等待一秒，也可传入 `XOS::Common::Deadline::After(...)` 指定自己的截止时间。
+
 `packets_from_system_` 和 `bytes_from_system_` 统计应用从网卡读取的流量，`packets_to_system_` 和 `bytes_to_system_` 统计应用写入系统的流量。只累计通过校验且成功收发的完整 IP 包，包含 IP 首部。并发采样时各计数独立读取。每个实例支持一个读线程和一个写线程，销毁前先结束调用。`timed_out` 表示本轮未完成，可以使用新的截止时间继续。
+
+### 批量收发
+
+`ReadPackets(slots)` 最多处理 64 个槽位。从当前可用的包里取一批，返回的数量可能小于槽位数。只查看本次返回数量以内的槽位，并逐个检查 `error_`。其中一个包损坏或截断时，仍可处理同一批中的其他有效包。
+
+```cpp
+#include <net-proxy/net-proxy.h>
+
+#include <array>
+#include <iostream>
+#include <vector>
+
+void ReceiveBatch(XOS::NetProxy::VirtualNetwork& network) {
+    using namespace XOS::NetProxy;
+    std::vector<PacketBuffer> storage(32);
+    std::array<PacketReadSlot, 32> slots;
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+        slots[index].buffer_ = storage[index];
+    }
+
+    const auto count = network.ReadPackets(slots);
+    if (!count) {
+        std::cerr << "批量读失败 [" << count.GetError() << "]\n";
+        return;
+    }
+    for (const auto& slot : std::span(slots).first(count.GetValue())) {
+        if (slot.error_) {
+            std::cerr << "包读取失败 [" << slot.error_ << "]\n";
+        } else {
+            std::cout << "收到 " << slot.GetPacket().size() << " 字节\n";
+        }
+    }
+}
+```
+
+持续收包时，把缓冲区和槽位放在收包循环外重复使用。`WritePackets(packets)` 接收一组 `PacketView`，返回 `packets_written_` 和 `error_`。发送队列写满后可能只接收批次的前几个包。确认可以重试时，从 `packets.subspan(result.packets_written_)` 继续发送。读写每次最多处理前 64 个槽位或包。
+
+由 `Open()` 创建的 Linux TUN 可以通过 `io_uring` 批量收发。每次调用提交最多 32 包，少于 8 包时走直接读写。读写环分别在首次使用时注册缓冲区，每方向约 2 MiB。内核或权限不允许创建和注册时自动回退。也可以把 `NetworkOptions::enable_native_batching_` 设为 `false` 使用直接读写。内核提交状态无法确认时，受影响方向返回 `state_not_recoverable`，调用方应停止重发并重新打开接口。 [io_uring 链式请求](https://man7.org/linux/man-pages/man7/io_uring_linked_requests.7.html)
+
+Linux 数据报套接字使用 `recvmmsg` 和 `sendmmsg` 批量收发。Apple Packet Tunnel 可以一次提取多个已到达的包。宿主交给 `AdoptDescriptor()` 的 TUN 描述符、Wintun 和其余未提供原生批处理的后端，按同一接口逐包收发。 [recvmmsg](https://man7.org/linux/man-pages/man2/recvmmsg.2.html) · [sendmmsg](https://man7.org/linux/man-pages/man2/sendmmsg.2.html) · [NEPacketTunnelFlow](https://developer.apple.com/documentation/networkextension/nepackettunnelflow)
 
 ## 平台接入
 
@@ -78,7 +153,7 @@ const auto stats = network.GetTrafficStats();
 
 ## 运行验收
 
-默认回归使用内存设备和私有数据报对，覆盖计数、包边界、截止时间、错误码与所有权释放。传入流式套接字或管道时，描述符会关闭并返回错误，数据报被截断时也会返回错误，避免把不完整的内容计入流量。
+默认回归使用内存设备和私有数据报对，覆盖计数、包边界、截止时间、错误码与所有权释放。传入流式套接字或管道时，描述符会关闭并返回错误。桌面 Linux 还会拒绝普通字符设备、TAP 和带 virtio 头的 TUN。接入方须在创建 TUN 时关闭包信息头。读取截断的数据报或桌面 Linux TUN 包会返回错误，避免把不完整的内容计入流量。
 
 Linux 原生验收有单独的 xmake 目标。它需要可用的 `/dev/net/tun` 和创建网络命名空间的权限，目标用自己的路由表验证 IPv4 UDP 双向收发、IPv6 地址设置、流量统计与关闭后移除网卡。创建命名空间失败时退出码为 `77`。
 
@@ -91,3 +166,32 @@ xmake run net_proxy_linux_smoke
 发布验收应分别记录原生运行、兼容层运行、模拟器运行和交叉编译结果。Windows Wintun 驱动及移动端授权应使用目标系统和正式宿主程序验证。WASI 可运行宿主自定义的包设备接口，系统代理和原生 TUN 创建返回 `operation_not_supported`。
 
 Windows、Android、iOS 和 HarmonyOS 的宿主验收程序及配置见 [原生网络验收](../../benchmark/net-proxy/native-acceptance.md)。
+
+### 发行前复核
+
+```sh
+python3 benchmark/net-proxy/release-check.py
+python3 benchmark/net-proxy/release-check.py --archive build/net-proxy-release/sdk.zip
+```
+
+脚本在临时目录构建、运行回归、安装并迁移 SDK，用独立 CMake 项目重新编译和运行，再验证卸载。`--archive` 在运行验证通过后生成 ZIP 并输出 SHA-256。交叉构建可以指定 `--build-only`、相应的 `--xmake-arg` 和 `--cmake-toolchain`，结果只覆盖构建、安装和链接。
+
+## 收发性能
+
+```sh
+python3 benchmark/run-clean.py --net_proxy_only=y -m release -- xmake run net_proxy_packet_bench
+```
+
+基准通过内存设备处理 64 字节 IP 包，输出单独读、单独写和并发读写的中位吞吐，每轮核对包数与字节数。它测量公共封装的开销。系统调用、驱动以及实际转发链路的吞吐应在目标环境中测量。
+
+Linux 上可以用以下命令比较逐包和批量 API。基准在一对私有数据报套接字上收发 64 字节和 1400 字节 IP 包，校验包顺序和流量统计，输出相同负载下的中位吞吐。
+
+```sh
+python3 benchmark/run-clean.py --net_proxy_only=y -m release -- xmake run net_proxy_linux_packet_bench
+```
+
+真实 Linux TUN 基准在私有网络命名空间内反射 UDP，交替测量逐包、通用批量和允许原生批量的三种模式。它核对负载、顺序、截断、超时和双向流量。与原生冒烟测试一样，运行环境需要 `/dev/net/tun` 和创建私有网络命名空间的权限。
+
+```sh
+python3 benchmark/run-clean.py --net_proxy_only=y -m release -- xmake run net_proxy_linux_tun_bench
+```

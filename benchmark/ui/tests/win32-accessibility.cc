@@ -12,10 +12,13 @@
 #include "ui/view/controller/label.h"
 #include "ui/view/controller/text-field.h"
 
+#include "../../../common/functional/scope-exit.h"
+
 #include <windows.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <string_view>
@@ -25,6 +28,91 @@ namespace XOS::UI {
 namespace {
 
 using Microsoft::WRL::ComPtr;
+
+/**
+ * @brief Records native fragment updates reported to the automation client.
+ */
+class StructureObserver final : public IUIAutomationStructureChangedEventHandler {
+public:
+
+    /**
+     * @brief Return a retained interface for COM registration.
+     * @param iid Requested interface identifier.
+     * @param result Output interface pointer.
+     * @return COM status.
+     */
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
+        if (!result) {
+            return E_POINTER;
+        }
+        *result = nullptr;
+        if (iid != __uuidof(IUnknown) &&
+            iid != __uuidof(IUIAutomationStructureChangedEventHandler)) {
+            return E_NOINTERFACE;
+        }
+        *result = static_cast<IUIAutomationStructureChangedEventHandler*>(this);
+        AddRef();
+        return S_OK;
+    }
+
+    /** @brief Retain the observer. @return Updated reference count. */
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return ++references_;
+    }
+
+    /** @brief Release the observer. @return Updated reference count. */
+    ULONG STDMETHODCALLTYPE Release() override {
+        const auto remaining = --references_;
+        if (!remaining) {
+            delete this;
+        }
+        return remaining;
+    }
+
+    /**
+     * @brief Observe a native invalidation of the fragment's children.
+     * @param sender Native event source.
+     * @param changeType Type of structure update.
+     * @param runtimeId Optional affected child identifier.
+     * @return COM success.
+     */
+    HRESULT STDMETHODCALLTYPE HandleStructureChangedEvent(
+        IUIAutomationElement* sender,
+        StructureChangeType   changeType,
+        SAFEARRAY*            runtimeId) override {
+        static_cast<void>(sender);
+        static_cast<void>(runtimeId);
+        if (changeType == StructureChangeType_ChildrenInvalidated) {
+            received_ = true;
+        }
+        return S_OK;
+    }
+
+    /**
+     * @brief Give the UI thread time to commit the changed model and send its notification.
+     * @return True when the native callback arrived before the fixture deadline.
+     */
+    [[nodiscard]] bool Wait() const {
+        using namespace std::chrono_literals;
+        const auto deadline = Window::Clock::now() + 2s;
+        while (!received_ && Window::Clock::now() < deadline) {
+            std::this_thread::sleep_for(5ms);
+        }
+        return received_;
+    }
+
+private:
+
+    /**
+     * @brief COM references shared across the UI Automation client and callback threads.
+     */
+    std::atomic<ULONG> references_{1};
+
+    /**
+     * @brief Whether the callback observed the expected invalidation event.
+     */
+    std::atomic_bool received_ = false;
+};
 
 /**
  * @brief Read the current name through the UI Automation client interface.
@@ -54,7 +142,7 @@ FindChild(IUIAutomationElement& root, IUIAutomationTreeWalker& walker, std::wstr
     if (FAILED(walker.GetFirstChildElement(&root, child.GetAddressOf()))) {
         return {};
     }
-    while (child) {
+    for (std::size_t index = 0; child && index < 64; ++index) {
         if (HasName(*child.Get(), name)) {
             return child;
         }
@@ -73,7 +161,6 @@ FindChild(IUIAutomationElement& root, IUIAutomationTreeWalker& walker, std::wstr
  * @return True when native navigation, actions and password privacy work.
  */
 bool CheckProvider(HWND handle) {
-    using Microsoft::WRL::ComPtr;
     ComPtr<IUIAutomation2> client;
     if (FAILED(CoCreateInstance(
             __uuidof(CUIAutomation),
@@ -94,8 +181,9 @@ bool CheckProvider(HWND handle) {
     const auto label    = FindChild(*root.Get(), *walker.Get(), L"Heading");
     const auto button   = FindChild(*root.Get(), *walker.Get(), L"Apply");
     const auto password = FindChild(*root.Get(), *walker.Get(), L"Secret");
+    const auto note     = FindChild(*root.Get(), *walker.Get(), L"Note");
     const auto list     = FindChild(*root.Get(), *walker.Get(), L"Rows");
-    if (!label || !button || !password || !list) {
+    if (!label || !button || !password || !note || !list) {
         return false;
     }
     BOOL             isPassword = FALSE;
@@ -104,17 +192,55 @@ bool CheckProvider(HWND handle) {
     if (FAILED(password->get_CurrentIsPassword(&isPassword)) || !isPassword || privateValue) {
         return false;
     }
+    ComPtr<IUIAutomationValuePattern> value;
+    if (FAILED(note->GetCurrentPatternAs(
+            UIA_ValuePatternId,
+            __uuidof(IUIAutomationValuePattern),
+            reinterpret_cast<void**>(value.GetAddressOf()))) ||
+        !value) {
+        return false;
+    }
+    const auto replacement = SysAllocString(L"Edited");
+    if (!replacement) {
+        return false;
+    }
+    const auto editResult = value->SetValue(replacement);
+    SysFreeString(replacement);
+    if (FAILED(editResult)) {
+        return false;
+    }
+    ComPtr<IUIAutomationElement> oldRow;
+    if (FAILED(walker->GetLastChildElement(list.Get(), oldRow.GetAddressOf())) || !oldRow ||
+        !HasName(*oldRow.Get(), L"Row 49999")) {
+        return false;
+    }
+    ComPtr<StructureObserver> observer;
+    observer.Attach(new StructureObserver());
+    if (FAILED(client->AddStructureChangedEventHandler(
+            root.Get(), TreeScope_Subtree, nullptr, observer.Get()))) {
+        return false;
+    }
+    const Common::ScopeExit removeObserver(
+        [&]() noexcept { client->RemoveStructureChangedEventHandler(root.Get(), observer.Get()); });
     ComPtr<IUIAutomationInvokePattern> invoke;
     if (FAILED(button->GetCurrentPatternAs(
             UIA_InvokePatternId,
             __uuidof(IUIAutomationInvokePattern),
             reinterpret_cast<void**>(invoke.GetAddressOf()))) ||
-        !invoke || FAILED(invoke->Invoke())) {
+        !invoke || FAILED(invoke->Invoke()) || !observer->Wait()) {
+        return false;
+    }
+    BSTR       staleName   = nullptr;
+    const auto staleResult = oldRow->get_CurrentName(&staleName);
+    const bool staleNameExposed =
+        SUCCEEDED(staleResult) && staleName && SysStringLen(staleName) != 0;
+    SysFreeString(staleName);
+    if (staleNameExposed) {
         return false;
     }
     ComPtr<IUIAutomationElement> row;
     if (FAILED(walker->GetLastChildElement(list.Get(), row.GetAddressOf())) || !row ||
-        !HasName(*row.Get(), L"Row 49999")) {
+        !HasName(*row.Get(), L"Row 50000")) {
         return false;
     }
     BOOL                                   offscreen = FALSE;
@@ -146,21 +272,28 @@ bool CheckWin32Accessibility(Application& app) {
     auto label    = std::make_shared<Label>("Heading");
     auto button   = std::make_shared<Button>("Apply");
     auto password = std::make_shared<TextField>();
+    auto note     = std::make_shared<TextField>();
     auto list     = std::make_shared<ListView>();
     if (!window || !label->SetSize({120, 28}) || !button->SetSize({120, 28}) ||
-        !password->SetSize({120, 28}) || !list->SetSize({200, 100}) ||
+        !password->SetSize({120, 28}) || !note->SetSize({120, 28}) || !list->SetSize({200, 100}) ||
         !password->SetInputType(TextField::InputType::PASSWORD) || !password->SetText("private") ||
         !password->SetAttribute("accessibility-label", "Secret") ||
+        !note->SetAttribute("accessibility-label", "Note") || !note->SetText("Before") ||
         !list->SetAttribute("accessibility-label", "Rows") ||
         !list->SetItems(
             50000, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {}) ||
         !root->AddChild(label) || !root->AddChild(button) || !root->AddChild(password) ||
-        !root->AddChild(list)) {
+        !root->AddChild(note) || !root->AddChild(list)) {
         return false;
     }
     list->SetAccessibleRows([](std::size_t index) { return "Row " + std::to_string(index); });
     unsigned clicks = 0;
-    button->SetOnClick([&] { ++clicks; });
+    button->SetOnClick([&] {
+        if (list->SetItems(
+                50001, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {})) {
+            ++clicks;
+        }
+    });
     const auto host    = ElementHost::Attach(window, root);
     auto*      handle  = FindWindowW(nullptr, L"NXR Win32 accessibility");
     DWORD      process = 0;
@@ -190,7 +323,9 @@ bool CheckWin32Accessibility(Application& app) {
     std::jthread               client(std::move(test));
     while (result.wait_for(0ms) != std::future_status::ready && app.Pump(15ms)) {
     }
-    const bool passed = result.get() && clicks == 1 && list->GetRealizedCount() < 18;
+    const bool passed = result.get() && clicks == 1 && note->GetText() == "Edited" &&
+                        host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                        note->GetText() == "Before" && list->GetRealizedCount() < 18;
     window->Close();
     return passed;
 }

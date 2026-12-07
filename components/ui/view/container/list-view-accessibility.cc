@@ -25,6 +25,7 @@ void ListView::SetAccessibleRows(DescribeRow describe, ActivateRow activate) {
     describe_accessible_row_ = std::move(nameCallback);
     activate_accessible_row_ = std::move(activation);
     ++accessibility_generation_;
+    InvalidateAccessibilityTree();
 }
 
 /**

@@ -16,7 +16,28 @@ target("net_proxy_tests")
     add_tests("net_proxy", {timeout = 15})
 target_end()
 
+target("net_proxy_packet_bench")
+    set_kind("binary")
+    set_languages("cxx20")
+    set_exceptions("cxx")
+    set_default(false)
+    add_deps("net-proxy")
+    add_files("packet-bench.cc")
+    if is_plat("linux", "bsd", "freebsd", "openbsd", "netbsd", "dragonfly") then
+        add_syslinks("pthread")
+    end
+target_end()
+
 if is_plat("linux") then
+    target("net_proxy_linux_packet_bench")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_exceptions("cxx")
+        set_default(false)
+        add_deps("net-proxy")
+        add_files("linux-packet-bench.cc")
+    target_end()
+
     target("net_proxy_linux_smoke")
         set_kind("binary")
         set_languages("cxx20")
@@ -24,6 +45,15 @@ if is_plat("linux") then
         set_default(false)
         add_deps("net-proxy")
         add_files("linux-tun-smoke.cc")
+    target_end()
+
+    target("net_proxy_linux_tun_bench")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_exceptions("cxx")
+        set_default(false)
+        add_deps("net-proxy")
+        add_files("linux-tun-bench.cc")
     target_end()
 end
 

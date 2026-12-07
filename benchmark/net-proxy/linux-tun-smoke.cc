@@ -16,9 +16,12 @@
 #include <string_view>
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
+#include <linux/if_tun.h>
 #include <net/if.h>
 #include <sched.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -37,6 +40,34 @@ void Require(bool condition, std::string_view description) {
     if (!condition) {
         std::cerr << description << '\n';
         std::exit(1);
+    }
+}
+
+/**
+ * @brief Check admission of raw TUN descriptors and rejection of TAP or virtio framing.
+ */
+void VerifyDescriptorAdmission() {
+    for (const auto flags :
+         {IFF_TUN | IFF_NO_PI, IFF_TAP | IFF_NO_PI, IFF_TUN | IFF_NO_PI | IFF_VNET_HDR}) {
+        const int descriptor = open("/dev/net/tun", O_RDWR | O_CLOEXEC);
+        Require(descriptor >= 0, "could not open descriptor fixture");
+        ifreq request{};
+        request.ifr_flags = static_cast<short>(flags);
+        Require(ioctl(descriptor, TUNSETIFF, &request) == 0, "could not create descriptor fixture");
+
+        // The owner must close even the descriptor for a rejected framing mode.
+        const auto expected = flags == (IFF_TUN | IFF_NO_PI);
+        {
+            const auto adopted = VirtualNetwork::AdoptDescriptor(descriptor);
+            if ((expected && !adopted) ||
+                (!expected && (adopted || adopted.GetError() != std::errc::wrong_protocol_type))) {
+                std::cerr << "TUN descriptor framing " << flags << " returned "
+                          << (adopted ? std::error_code{} : adopted.GetError()) << '\n';
+                std::exit(1);
+            }
+        }
+        Require(fcntl(descriptor, F_GETFD) == -1, "TUN descriptor remained open");
+        Require(if_nametoindex(request.ifr_name) == 0, "adopted TUN remained registered");
     }
 }
 
@@ -158,6 +189,7 @@ int main() {
                   << std::error_code(errno, std::generic_category()).message() << '\n';
         return 77;
     }
+    VerifyDescriptorAdmission();
     {
         auto opened = VirtualNetwork::Open(
             {.name_ = "xos-test4", .address_ = "192.0.2.1/24", .driver_path_ = {}});

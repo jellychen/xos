@@ -15,6 +15,7 @@
 
 #include <array>
 #include <map>
+#include <unordered_map>
 
 namespace XOS::Nerion::Detail {
 
@@ -85,7 +86,8 @@ public:
         std::span<const Detail::Draw> draws,
         bool                          shadows,
         VkSampleCountFlagBits         samples,
-        unsigned                      guideMode = 0);
+        unsigned                      guideMode = 0,
+        bool                          backFacesOnly = false);
 
     /**
      * @brief Prepare the depth pipelines used by this view's casters and return their pass.
@@ -150,10 +152,26 @@ private:
         unsigned              facing,
         bool                  vertexColors,
         PrimitiveTopology     topology,
+        bool                  depthTest,
         bool                  depthWrite,
         VkPipeline&           pipeline,
         unsigned              guideMode,
-        bool                  instanced = false);
+        bool                  instanced = false,
+        bool                  backFaces = false);
+
+    /**
+     * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
+     * @param raster Destination color, sample and guide variant.
+     * @param variant Shader and facing variant within that raster format.
+     * @param blended Whether color blending is enabled.
+     * @param depthTest Whether to test the camera depth buffer.
+     * @param depthWrite Whether a passing fragment updates the camera depth buffer.
+     * @param backFaces Whether the pipeline draws only back faces.
+     * @return Slot owned by this device and initially empty on first use.
+     */
+    [[nodiscard]] VkPipeline& MeshColorPipeline(
+        unsigned raster, unsigned variant, bool blended, bool depthTest, bool depthWrite,
+        bool backFaces = false);
 
     /**
      * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
@@ -210,33 +228,38 @@ private:
     /**
      * @brief Forward pipelines by shaders, blend, facing, vertex colors and receiver depth.
      */
-    std::array<std::array<VkPipeline, 560>, raster_count_> pipelines_{};
+    std::array<std::array<VkPipeline, 480>, raster_count_> pipelines_{};
+
+    /**
+     * @brief Lazily retain alternate depth and face policies without expanding the dense cache.
+     */
+    std::unordered_map<unsigned, VkPipeline> alternate_raster_pipelines_;
 
     /**
      * @brief Unlit line pipelines by topology, material and depth policy.
      */
-    std::array<std::array<VkPipeline, 64>, raster_count_> line_pipelines_{};
+    std::array<std::array<VkPipeline, 128>, raster_count_> line_pipelines_{};
 
     /**
      * @brief Depth-fading mirror pipelines by framebuffer and front-face orientation.
      */
-    std::array<std::array<VkPipeline, 4>, raster_count_> depth_mirror_pipelines_{};
+    std::array<std::array<VkPipeline, 24>, raster_count_> depth_mirror_pipelines_{};
 
     /**
-     * @brief Instanced wide-line pipelines by target format, blending and depth-write policy.
+     * @brief Instanced wide-line pipelines by target format, blending and depth policy.
      */
-    std::array<std::array<VkPipeline, 4>, raster_count_> wide_line_pipelines_{};
+    std::array<std::array<VkPipeline, 8>, raster_count_> wide_line_pipelines_{};
 
     /**
-     * @brief Point pipelines indexed by color format, topology, maps, blend and depth write.
+     * @brief Point pipelines indexed by color format, topology, maps, blend and depth policy.
      */
-    std::array<std::array<VkPipeline, 64>, raster_count_> point_pipelines_{};
+    std::array<std::array<VkPipeline, 128>, raster_count_> point_pipelines_{};
 
     /**
      * @brief Depth-only variants selected by topology, material, deformation and culling.
      */
     VkRenderPass                shadow_pass_{VK_NULL_HANDLE};
-    std::array<VkPipeline, 180> shadow_pipelines_{};
+    std::array<VkPipeline, 300> shadow_pipelines_{};
 
     /**
      * @brief Descriptor layout for immutable geometry and mapped frame pose storage.

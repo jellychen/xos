@@ -5,6 +5,7 @@
 
 #include "../posix/readiness.h"
 
+#include <array>
 #include <cerrno>
 
 #include <sys/epoll.h>
@@ -64,13 +65,19 @@ public:
      * @return Empty on success or interruption, or a native wait error.
      */
     std::error_code Wait(int timeoutMs, std::uintptr_t& id, unsigned& mask) override {
-        epoll_event entry{};
-        const int   count = epoll_wait(queue_, &entry, 1, timeoutMs);
-        if (count < 0 && errno != EINTR) {
-            return {errno, std::generic_category()};
+        if (next_ == count_) {
+            const int count =
+                epoll_wait(queue_, ready_.data(), static_cast<int>(ready_.size()), timeoutMs);
+            if (count < 0 && errno != EINTR) {
+                return {errno, std::generic_category()};
+            }
+            next_  = 0;
+            count_ = count > 0 ? static_cast<std::size_t>(count) : 0;
         }
-        if (count == 1) {
-            id   = static_cast<std::uintptr_t>(entry.data.u64);
+        if (next_ != count_) {
+            // Each event carries a generation so a cached event cannot target a reused socket.
+            const auto& entry = ready_[next_++];
+            id                = static_cast<std::uintptr_t>(entry.data.u64);
             mask = ((entry.events & EPOLLIN) ? 1U : 0U) | ((entry.events & EPOLLOUT) ? 2U : 0U);
             if (entry.events & (EPOLLERR | EPOLLHUP)) {
                 mask = 3;
@@ -81,7 +88,25 @@ public:
 
 private:
 
-    int queue_;  ///< Owned epoll descriptor.
+    /**
+     * @brief Owned epoll descriptor.
+     */
+    int queue_;
+
+    /**
+     * @brief Readiness events retained from one kernel wait.
+     */
+    std::array<epoll_event, 64> ready_;
+
+    /**
+     * @brief First unconsumed event in the current batch.
+     */
+    std::size_t next_ = 0;
+
+    /**
+     * @brief Events placed in the current batch.
+     */
+    std::size_t count_ = 0;
 };
 
 }  // namespace

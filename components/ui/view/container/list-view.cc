@@ -185,6 +185,9 @@ void ListView::SetModel(std::shared_ptr<Model> model) {
     scroll_motion_.Cancel();
     ++accessibility_generation_;
     model_ = std::move(model);
+    if (describe_accessible_row_) {
+        InvalidateAccessibilityTree();
+    }
     ReconcileRows();
     Invalidate();
 }
@@ -199,6 +202,9 @@ bool ListView::AppendSizedItem(float height) {
         return false;
     }
     ++model_->count_;
+    if (describe_accessible_row_) {
+        InvalidateAccessibilityTree();
+    }
     ReconcileRows();
     Invalidate();
     return true;
@@ -264,6 +270,9 @@ bool ListView::RefreshItems(std::size_t first, std::size_t count) {
     if (!model_ || model_ != realized_model_ || first > model_->count_ ||
         count > model_->count_ - first || reconciling_) {
         return false;
+    }
+    if (count != 0 && describe_accessible_row_) {
+        InvalidateAccessibilityTree();
     }
     const auto end   = first + count;
     auto       found = rows_.lower_bound(first);

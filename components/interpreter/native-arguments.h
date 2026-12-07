@@ -7,6 +7,7 @@
 #define COMPONENTS_INTERPRETER_NATIVE_ARGUMENTS_H
 
 #include "data-conversion.h"
+#include "native-object.h"
 
 #include <array>
 #include <cstdint>
@@ -22,9 +23,10 @@ class ObjectHandle;
 class Runtime;
 
 /**
- * @brief Data, a persistent object, or bytes borrowed for synchronous publication.
+ * @brief Data, a persistent object, native ownership, or bytes for synchronous publication.
  */
-using NativeValue = std::variant<Value, std::shared_ptr<ObjectHandle>, std::span<const std::byte>>;
+using NativeValue =
+    std::variant<Value, std::shared_ptr<ObjectHandle>, std::span<const std::byte>, NativeObject>;
 
 /**
  * @brief Borrows one V8 callback's arguments and their native data scratch space.
@@ -70,6 +72,15 @@ public:
      * @return Persistent handle that can outlive the native call.
      */
     [[nodiscard]] std::shared_ptr<ObjectHandle> ReadHandle(std::size_t index) const;
+
+    /**
+     * @brief Share ownership of the C++ instance wrapped by this argument.
+     * @param index Argument position, already validated against Size.
+     * @param nativeType Exact registered C++ type expected by the callback.
+     * @return Shared native ownership or an empty pointer for a nullish argument.
+     */
+    [[nodiscard]] std::shared_ptr<void> ReadNativeObject(std::size_t index, const void* nativeType)
+        const;
 
     /**
      * @brief Convert every argument into data in JavaScript order.

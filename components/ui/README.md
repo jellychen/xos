@@ -208,7 +208,7 @@ XML 支持 `matrix(a,b,c,d,e,f)`、`translate`、`translateX/Y`、`rotate`、`sc
 
 Skia 元素可用 XML `z-index` 或 C++ `SetZIndex()` 设置同一父容器内的叠放顺序。数值越大，绘制层级越高，重叠时越先接受指针命中。同值时，父容器当前子元素列表中位置靠后的元素在上层。默认值和 `auto` 均为 `0`。Yoga 布局和键盘导航按子元素列表顺序处理。原生 WebView 的系统合成层由各平台后端管理。
 
-`ElementHost::PickElement({x, y})` 使用以客户区左上角为原点的逻辑像素坐标，返回最前面、最深层的组件。它使用当前布局、变换、滚动偏移、父级裁剪和同窗弹层，不派发输入事件。禁用和透明组件仍可拾取，隐藏组件和客户区外的坐标会跳过。原生工具窗的坐标属于它自己的宿主窗口。
+在 UI 线程调用 `window->PickElement({x, y})` 或 `host->PickElement({x, y})`。坐标使用逻辑像素，以各自窗口的客户区左上角为原点。接口返回命中层级中最前面、最深层的组件，遵循最近一次布局、组件变换、滚动偏移、父级裁剪和同窗弹层，不派发输入事件。隐藏组件会跳过，透明和禁用组件仍可拾取。窗口关闭、尚未布局或坐标超出客户区时返回空。拾取原生工具窗中的组件时，使用工具窗自身的窗口和客户区坐标。
 
 ### 交互状态与透明度
 
@@ -389,6 +389,8 @@ Ant Design 6.7.2 的组件和行为逐项记录在 [组件验收清单](../../be
 
 `xmake run ui_tests --benchmark-dense` 在 1600×800 逻辑像素、2× 的 Skia 光栅表面上分别绘制两万个实色元素和两万个每帧改变颜色的自绘元素。每个场景测量 160 帧，校验各元素的绘制结果，并统计超过 16.67 ms 的帧数。`xmake run ui_chat_demo --benchmark` 另行测量每张列表 20 万条记录时的滚动和批量刷新。两项基准的计时范围是 CPU 上的布局、更新或光栅化。
 
+`xmake run ui_tests --benchmark-picking` 测量 5 万个同级元素下的组件拾取，分别统计首次查询、网格命中、空白区域和最上层命中。固定位置容器可在拾取与局部 tile 重录时共享空间索引。布局和层级变化会使索引失效，频繁变化时继续使用逆绘制顺序查询。组件变换与自定义容器偏移仍走精确的命中判断。
+
 ```sh
 xmake run ui_tests --benchmark-dense-native 20000 gpu
 xmake run ui_tests --benchmark-dense-native 50000 gpu
@@ -551,7 +553,11 @@ sh benchmark/ui/tests/wayland-ime.sh /path/to/ui_tests \
 
 服务端检查候选选区的 UTF-8 字节索引、带周边删除的批量提交、原生 Ctrl+Z、回执晚到时的方向键更新，以及切换编辑器后的旧候选隔离。服务端也检查密码框不发送周边文本，长文本最多发送 4000 个字节并保留完整的 Unicode 字符。
 
+Wayland 的长按输入使用合成器下发的重复延迟和速率，并遵守 XKB 键表对各按键的设定。松键、窗口失焦和编辑器切换会结束当前重复。独立协议测试每次只发送一次物理按下，校验连续输入、连续退格，以及松键、切换输入框和原生窗口失焦后的停止。 [Wayland 键盘协议](https://python-wayland.org/wayland/wl_keyboard/)
+
 修复延迟回执时的变更来源后，Linux ARM64 上连续三次通过协议回归，每次校验四次编辑会话激活。相同环境的 5 万条变高列表 CPU 缩放回归完成 80 次尺寸变更，配置到提交的 p95 为 2.20 ms，峰值常驻内存为 49.32 MiB。
+
+引入长按重复后，Ubuntu 24.04 ARM64 的 Release 构建通过 `ui_tests`，并连续三次通过 `wayland-ime.sh`。每次在真实 `TextField` 上核对了五次编辑会话激活和 22 次上下文提交。同轮 CPU 缩放回归使用 5 万条逻辑数据，80 次缩放从收到配置到提交的 p95 为 1.88 ms，最多实例化 23 行，峰值常驻内存为 49.34 MiB。测量使用独立测试合成器。
 
 `sh benchmark/ui/tests/wayland-configure.sh /path/to/ui_tests /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml gpu` 启动独立的 Wayland 协议测试服务。该服务使用 v3 表面，验证 GPU 请求会回退到 CPU 绘制。末尾可用 `cpu` 验证显式的 CPU 路径。客户端挂载 5 万条动态行高列表。测试占满三个共享缓冲区，在切换到 2× 后释放一个缓冲并检查恢复的画面，然后进行 80 次连续缩放，中途切回 1×。服务端验证每批最新尺寸、缓冲区标记像素、在释放前一直保持的像素内容和共享内存池分配次数。客户端检查最后一个 `wl_surface.frame` 回调，并报告各阶段耗时和峰值常驻内存。
 
@@ -605,11 +611,15 @@ AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输�
 
 AppKit 的原生键盘基准会在开始编辑采样前取得键盘焦点，并在基准窗口内限定采样按键的来源。两张各 5 万条数据的列表同时滚动、更新和处理输入时，本轮 Metal 和 CPU 分别每秒提交 59.98 和 60.23 帧，按键分发到提交的 p95 分别为 1.18 和 2.63 ms。
 
-macOS 的控件无障碍树由 AppKit 原生接口提供，覆盖标签、按钮、复选框、单选按钮、开关、单行与多行输入框、密码输入框和虚拟列表。组件可以通过 XML 的 `accessibility-label` 或 `SetAttribute("accessibility-label", …)` 设置名称。无障碍操作走现有按钮事件与编辑器撤销路径，密码字段仅暴露安全输入框的角色。平台适配当前覆盖 AppKit。 [Apple 自绘控件无障碍接口](https://developer.apple.com/documentation/Accessibility/integrating-accessibility-into-your-app)
+macOS 的控件无障碍树由 AppKit 原生接口提供，覆盖标签、按钮、复选框、单选按钮、开关、单行与多行输入框、密码输入框和虚拟列表。组件可以通过 XML 的 `accessibility-label` 或 `SetAttribute("accessibility-label", …)` 设置名称。无障碍操作走现有按钮事件与编辑器撤销路径，密码字段仅暴露安全输入框的角色。 [Apple 自绘控件无障碍接口](https://developer.apple.com/documentation/Accessibility/integrating-accessibility-into-your-app)
+
+Win32 通过 `WM_GETOBJECT` 公开 Windows UI Automation 树，使用同一组控件名称、焦点、屏幕坐标和行标识。UI Automation 客户端可激活按钮、切换复选框、编辑公开文本、按坐标命中和定位虚拟行。平台回调在窗口所属的 STA 上执行。`xmake run ui_tests --native-win32-accessibility` 从独立客户端线程检查标准控件、密码值保护、可撤销的编辑和 5 万行列表定位。 [Microsoft UI Automation 服务端](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
 
 `ListView::SetAccessibleRows(describe, activate)` 接收按绝对索引读取行名称的回调，以及可选的行激活回调。AppKit 可以读取总行数、当前可见行和指定的屏幕外行。读取行名称直接访问数据源，实际滚动才绑定视口附近的组件。逻辑行对象在滚动复用和内容刷新时维持身份，重新设置数据源或语义回调时撤销旧行句柄。`xmake run ui_tests --native-appkit-accessibility` 覆盖 20 万行列表的随机查询、定位、激活以及模型替换。 [AppKit 无障碍列表接口](https://developer.apple.com/documentation/appkit/nsaccessibilitylist)
 
 AppKit 的无障碍位置查询优先交给命中的原生子视图。Skia 控件按绘制层级、变换和父级裁剪查找。虚拟列表用累计行高直接定位逻辑行，位置查询无需读取行名称、绑定组件或预先枚举无障碍树。
+
+AppKit 和 Win32 在成功提交界面后发布无障碍树更新。控件增删、显隐、名称变化以及虚拟列表换数据等同一帧内的修改合并为一次通知。提交失败时保留待发更新，正常滚动复用行视图时保留原有逻辑行标识。Win32 的原生测试订阅 UI Automation 结构事件，并检查模型替换后旧行句柄已失效。
 
 Win32 在切换编辑器或丢失原生键盘焦点时取消原有 IMM 组合，并丢弃尚未配对的 UTF-16 代理项。
 

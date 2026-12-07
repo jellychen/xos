@@ -18,7 +18,7 @@ namespace XOS::Nerion::Detail {
 class LodHistory;
 
 /**
- * @brief Append visible meshes in traversal order and capture the view's world-space lights.
+ * @brief Append camera-sorted draw queues and capture the view's world-space lights.
  * @param scene Scene graph to traverse.
  * @param camera Camera controlling projection, layers and LOD.
  * @param aspect Width divided by height for the current viewport.

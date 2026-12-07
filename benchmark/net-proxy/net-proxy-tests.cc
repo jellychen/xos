@@ -53,6 +53,13 @@ class TestDevice final : public PacketDevice {
 public:
 
     /**
+     * @brief Set the packet returned by reads.
+     * @param packet Borrowed immutable data that outlives the device.
+     */
+    explicit TestDevice(std::span<const std::byte> packet = kPacket) noexcept : packet_(packet) {
+    }
+
+    /**
      * @brief Return a stable test-device name.
      * @return Name backed by static storage.
      */
@@ -69,11 +76,11 @@ public:
     Result<std::size_t> ReadPacket(std::span<std::byte> buffer, Deadline deadline) noexcept
         override {
         static_cast<void>(deadline);
-        if (buffer.size() < kPacket.size()) {
+        if (buffer.size() < packet_.size()) {
             return Result<std::size_t>::Failure(std::make_error_code(std::errc::message_size));
         }
-        std::ranges::copy(kPacket, buffer.begin());
-        return Result<std::size_t>::Success(kPacket.size());
+        std::ranges::copy(packet_, buffer.begin());
+        return Result<std::size_t>::Success(packet_.size());
     }
 
     /**
@@ -92,6 +99,11 @@ public:
     }
 
 private:
+
+    /**
+     * @brief Borrowed input for every read.
+     */
+    std::span<const std::byte> packet_;
 
     /**
      * @brief Whether the successful write has already occurred.
@@ -150,6 +162,82 @@ void TestVirtualNetwork() {
 }
 
 /**
+ * @brief Exercise the simplified calls with the largest supported IPv6 packet.
+ */
+void TestPacketView() {
+    // IPv6 stores a 65535-byte payload length separately from its 40-byte base header.
+    // Keep both maximum-size buffers off the stack on small-stack hosts such as WASI.
+    auto packet  = std::make_unique<PacketBuffer>();
+    (*packet)[0] = std::byte{0x60};
+    (*packet)[4] = std::byte{0xff};
+    (*packet)[5] = std::byte{0xff};
+    auto opened  = VirtualNetwork::Adopt(std::make_unique<TestDevice>(*packet));
+    Expect(static_cast<bool>(opened), "maximum-length packet device adoption failed");
+    auto& network = opened.GetValue();
+
+    auto       buffer   = std::make_unique<PacketBuffer>();
+    const auto tooSmall = network.ReadPacketView(std::span(*buffer).first(buffer->size() - 1));
+    Expect(!tooSmall && tooSmall.GetError() == std::errc::message_size, "view lost read error");
+    const auto received = network.ReadPacketView(*buffer);
+    Expect(
+        received && received.GetValue().data() == buffer->data() &&
+            std::ranges::equal(received.GetValue(), *packet),
+        "view did not point to the received IPv6 packet");
+    Expect(static_cast<bool>(network.WritePacket(received.GetValue())), "default write failed");
+    const auto stats = network.GetTrafficStats();
+    Expect(
+        stats.packets_from_system_ == 1 && stats.bytes_from_system_ == packet->size() &&
+            stats.packets_to_system_ == 1 && stats.bytes_to_system_ == packet->size(),
+        "view counted incorrect traffic");
+}
+
+/**
+ * @brief Exercise portable batches, their bounds and errors after partial progress.
+ */
+void TestPacketBatch() {
+    auto opened = VirtualNetwork::Adopt(std::make_unique<TestDevice>());
+    Expect(static_cast<bool>(opened), "batch device adoption failed");
+    auto& network = opened.GetValue();
+
+    // Reuse separate destination storage and verify the unprocessed slot is untouched.
+    std::array<std::array<std::byte, 64>, kMaximumPacketBatchSize + 1> buffers;
+    std::array<PacketReadSlot, buffers.size()>                         slots;
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+        slots[index].buffer_ = buffers[index];
+    }
+    const auto emptyRead  = network.ReadPackets({});
+    const auto emptyWrite = network.WritePackets({});
+    Expect(
+        emptyRead && emptyRead.GetValue() == 0 && emptyWrite.packets_written_ == 0 &&
+            !emptyWrite.error_,
+        "empty batch was not a no-op");
+    const auto received = network.ReadPackets(slots);
+    Expect(received && received.GetValue() == kMaximumPacketBatchSize, "wrong batch size limit");
+    for (const auto& slot : std::span(slots).first(received.GetValue())) {
+        Expect(
+            std::ranges::equal(slot.GetPacket(), kPacket), "batch read returned incorrect bytes");
+    }
+    Expect(slots.back().GetPacket().empty(), "batch modified a slot beyond its limit");
+
+    const std::array<PacketView, 2> invalid{kPacket, PacketView(kPacket).first(19)};
+    const auto                      rejected = network.WritePackets(invalid);
+    Expect(
+        rejected.packets_written_ == 0 && rejected.error_ == std::errc::message_size,
+        "batch sent packets before validating all inputs");
+    const std::array<PacketView, 2> valid{kPacket, kPacket};
+    const auto                      partial = network.WritePackets(valid);
+    Expect(
+        partial.packets_written_ == 1 && partial.error_ == std::errc::no_buffer_space,
+        "batch lost the successfully written prefix or the backend error");
+    const auto stats = network.GetTrafficStats();
+    Expect(
+        stats.packets_from_system_ == kMaximumPacketBatchSize &&
+            stats.bytes_from_system_ == kMaximumPacketBatchSize * kPacket.size() &&
+            stats.packets_to_system_ == 1 && stats.bytes_to_system_ == kPacket.size(),
+        "batch statistics included unsent or invalid packets");
+}
+
+/**
  * @brief Check that unsafe or invalid system proxy input is rejected before native changes.
  */
 void TestProxyValidation() {
@@ -159,6 +247,14 @@ void TestProxyValidation() {
     Expect(
         !missingPort && missingPort.GetError() == std::errc::invalid_argument,
         "proxy accepted zero port");
+    const auto outOfRangePort = SystemProxy::Apply("proxy.local", 65537);
+    Expect(
+        !outOfRangePort && outOfRangePort.GetError() == std::errc::invalid_argument,
+        "shortcut silently narrowed a port outside the allowed range");
+    const auto emptyHost = SystemProxy::Apply("", 8080);
+    Expect(
+        !emptyHost && emptyHost.GetError() == std::errc::invalid_argument,
+        "shortcut accepted an empty proxy host");
     options.port_             = 8080;
     options.bypass_           = {"localhost;*"};
     const auto invalidPattern = SystemProxy::Apply(options);
@@ -177,27 +273,139 @@ void TestProxyValidation() {
 
 #if defined(XOS_NET_PROXY_TEST_POSIX)
 /**
+ * @brief Verify batch boundaries, error isolation and ordering on real private datagram sockets.
+ */
+void TestDescriptorBatch() {
+    std::array<int, 2> sockets{};
+    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "batch socketpair failed");
+    auto reader = VirtualNetwork::AdoptDescriptor(sockets[0]);
+    Expect(static_cast<bool>(reader), "batch descriptor adoption failed");
+
+    // One valid packet, a bad IP version, a truncated datagram and another valid packet.
+    auto first   = kPacket;
+    auto invalid = kPacket;
+    invalid[0]   = std::byte{0x75};
+    std::array<std::byte, 21> oversized{};
+    std::ranges::copy(kPacket, oversized.begin());
+    auto last = kPacket;
+    last[4]   = std::byte{42};
+    Expect(
+        write(sockets[1], first.data(), first.size()) == 20 &&
+            write(sockets[1], invalid.data(), invalid.size()) == 20 &&
+            write(sockets[1], oversized.data(), oversized.size()) == 21 &&
+            write(sockets[1], last.data(), last.size()) == 20,
+        "unable to inject test datagrams");
+
+    std::array<std::array<std::byte, 20>, 5> buffers;
+    std::array<PacketReadSlot, 5>            slots;
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+        slots[index].buffer_ = buffers[index];
+    }
+    const auto received = reader.GetValue().ReadPackets(slots);
+    Expect(received && received.GetValue() == 4, "datagram batch waited for a full set");
+    Expect(
+        std::ranges::equal(slots[0].GetPacket(), first) &&
+            slots[1].error_ == std::errc::protocol_not_supported && slots[1].GetPacket().empty() &&
+            slots[2].error_ == std::errc::message_size && slots[2].GetPacket().empty() &&
+            std::ranges::equal(slots[3].GetPacket(), last),
+        "batch hid a datagram error or lost a valid packet");
+    const auto stats = reader.GetValue().GetTrafficStats();
+    Expect(
+        stats.packets_from_system_ == 2 && stats.bytes_from_system_ == 40,
+        "bad datagrams were counted");
+
+    const std::array<PacketView, 2> outgoing{slots[3].GetPacket(), slots[0].GetPacket()};
+    const auto                      sent = reader.GetValue().WritePackets(outgoing);
+    Expect(sent.packets_written_ == 2 && !sent.error_, "two-packet socket write failed");
+    std::array<std::byte, 21> wire;
+    Expect(
+        recv(sockets[1], wire.data(), wire.size(), MSG_DONTWAIT) == 20 &&
+            std::ranges::equal(std::span(wire).first(20), last) &&
+            recv(sockets[1], wire.data(), wire.size(), MSG_DONTWAIT) == 20 &&
+            std::ranges::equal(std::span(wire).first(20), first),
+        "batch merged datagrams or changed their order");
+
+    // A separate short wait after draining the queue should return a batch-level timeout.
+    const auto empty =
+        reader.GetValue().ReadPackets(slots, Deadline::After(std::chrono::milliseconds(2)));
+    Expect(!empty && empty.GetError() == std::errc::timed_out, "batch wait did not time out");
+    static_cast<void>(close(sockets[1]));
+}
+
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+/**
+ * @brief Verify that a full Linux send queue reports exactly the datagrams already sent.
+ */
+void TestLinuxBatchBackpressure() {
+    std::array<int, 2> sockets{};
+    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "batch queue pair failed");
+    const int sendBuffer = 4096;
+    Expect(
+        setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &sendBuffer, sizeof(sendBuffer)) == 0,
+        "could not bound the send queue");
+    auto sender = VirtualNetwork::AdoptDescriptor(sockets[0]);
+    auto reader = VirtualNetwork::AdoptDescriptor(sockets[1]);
+    Expect(sender && reader, "queue endpoint adoption failed");
+
+    // Distinct markers prove that the retries start at the first unsent packet.
+    std::array<std::array<std::byte, 20>, kMaximumPacketBatchSize> inputs;
+    std::array<std::array<std::byte, 20>, kMaximumPacketBatchSize> outputs;
+    std::array<PacketView, inputs.size()>                          packets;
+    std::array<PacketReadSlot, outputs.size()>                     slots;
+    for (std::size_t index = 0; index < packets.size(); ++index) {
+        inputs[index]        = kPacket;
+        inputs[index][4]     = static_cast<std::byte>(index);
+        packets[index]       = inputs[index];
+        slots[index].buffer_ = outputs[index];
+    }
+    constexpr Deadline noWait(Deadline::TimePoint::min());
+    std::size_t        offset = 0;
+    while (offset < packets.size()) {
+        const auto sent =
+            sender.GetValue().WritePackets(std::span(packets).subspan(offset), noWait);
+        Expect(sent.packets_written_ != 0 && !sent.error_, "native batch made no send progress");
+        if (offset == 0) {
+            Expect(sent.packets_written_ < packets.size(), "send queue did not apply backpressure");
+        }
+        const auto read = reader.GetValue().ReadPackets(slots, noWait);
+        Expect(read && read.GetValue() == sent.packets_written_, "kernel sent an unexpected count");
+        for (std::size_t index = 0; index < read.GetValue(); ++index) {
+            Expect(
+                std::ranges::equal(slots[index].GetPacket(), packets[offset + index]),
+                "send retry duplicated or skipped a packet");
+        }
+        offset += sent.packets_written_;
+    }
+    const auto stats = sender.GetValue().GetTrafficStats();
+    Expect(
+        stats.packets_to_system_ == packets.size() &&
+            stats.bytes_to_system_ == packets.size() * kPacket.size(),
+        "batch counters lost a partial native write");
+}
+#endif
+
+/**
  * @brief Exercise real nonblocking descriptor I/O over a private packet pair.
  */
 void TestDescriptor() {
     std::array<int, 2> sockets{};
     Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "socketpair failed");
-    const auto deadline = Deadline::After(std::chrono::milliseconds(50));
     {
-        auto adopted = VirtualNetwork::AdoptDescriptor(sockets[0], "pair");
+        auto adopted = VirtualNetwork::AdoptDescriptor(sockets[0]);
         Expect(static_cast<bool>(adopted), "descriptor adoption failed");
         auto& network = adopted.GetValue();
+        Expect(network.GetName() == "tun", "descriptor default name was lost");
         Expect((fcntl(sockets[0], F_GETFD) & FD_CLOEXEC) != 0, "descriptor inherited by children");
         Expect((fcntl(sockets[0], F_GETFL) & O_NONBLOCK) != 0, "descriptor remained blocking");
 
         std::array<std::byte, 64> buffer{};
-        const auto                empty =
-            network.ReadPacket(buffer, Deadline::After(std::chrono::milliseconds(2)));
+        const auto                empty = network.ReadPacketView(buffer);
         Expect(!empty && empty.GetError() == std::errc::timed_out, "empty queue did not time out");
 
+        const auto                deadline = Deadline::After(std::chrono::milliseconds(50));
         std::array<std::byte, 40> ipv6{std::byte{0x60}};
         Expect(write(sockets[1], ipv6.data(), ipv6.size()) == 40, "writing test packet failed");
-        const auto read = network.ReadPacket(buffer, deadline);
+        const auto read = network.ReadPacket(buffer);
         Expect(read && read.GetValue() == 40, "IPv6 descriptor read failed");
         Expect(
             static_cast<bool>(network.WritePacket(kPacket, deadline)), "descriptor write failed");
@@ -245,6 +453,16 @@ void TestDescriptor() {
         !brokenPipe && brokenPipe.GetError() == std::errc::wrong_protocol_type, "adopted a pipe");
     Expect(fcntl(sockets[1], F_GETFD) == -1, "rejected pipe descriptor remained open");
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+    const int character = open("/dev/null", O_RDWR | O_CLOEXEC);
+    Expect(character >= 0, "unable to open character device fixture");
+    const auto rejected = VirtualNetwork::AdoptDescriptor(character);
+    Expect(
+        !rejected && rejected.GetError() == std::errc::wrong_protocol_type,
+        "adopted a character device without packet boundaries");
+    Expect(fcntl(character, F_GETFD) == -1, "rejected character descriptor remained open");
+#endif
+
     // Where Unix sequenced-packet sockets exist, closing the peer must produce an I/O error.
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets.data()) == 0) {
         auto adopted = VirtualNetwork::AdoptDescriptor(sockets[0], "disconnected");
@@ -255,7 +473,7 @@ void TestDescriptor() {
                 "failed to configure a sequenced-packet descriptor");
         } else {
             auto&      network = adopted.GetValue();
-            const auto written = network.WritePacket(kPacket, deadline);
+            const auto written = network.WritePacket(kPacket);
             Expect(
                 !written && network.GetTrafficStats().packets_to_system_ == 0,
                 "closed peer recorded a successful send");
@@ -273,8 +491,14 @@ void TestDescriptor() {
 int main() {
     TestProxyValidation();
     TestVirtualNetwork();
+    TestPacketView();
+    TestPacketBatch();
 #if defined(XOS_NET_PROXY_TEST_POSIX)
     TestDescriptor();
+    TestDescriptorBatch();
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+    TestLinuxBatchBackpressure();
+#endif
 #endif
     std::cout << "net-proxy tests passed\n";
     return 0;

@@ -35,6 +35,38 @@ if (Os::Supports("os.getenv")) {
 
 原生接口的语义参考 [Python os](https://docs.python.org/3.14/library/os.html) 和 [Python os.path](https://docs.python.org/3.14/library/os.path.html)。
 
+## 端口和进程
+
+```cpp
+#include <os/os.h>
+#include <iostream>
+
+namespace OS = XOS::OS;
+
+int main() {
+    auto port = OS::GetPortUsage(8080);  // 默认 TCP，UDP 传入 OS::PortProtocol::UDP
+    if (!port) {
+        std::cerr << port.GetError().message() << '\n';
+        return 1;
+    }
+    std::cout << (port.GetValue().occupied_ ? "端口已占用\n" : "端口可用\n");
+    for (auto pid : port.GetValue().process_ids_) {
+        if (auto process = OS::GetProcessInfo(pid)) {
+            std::cout << pid << ' ' << process.GetValue().name_.value_or("未知进程") << '\n';
+        }
+    }
+}
+```
+
+- `IsPortOccupied(port)` 只查端口是否占用。`GetPortUsage(port)` 同时返回可见的占用 PID，涵盖当前网络命名空间的 IPv4 和 IPv6。`owners_complete_ == false` 时，仍可使用已经识别的 PID。受保护进程、内核套接字或尚未出现在系统所有权表中的套接字可能没有可返回的 PID。
+- 同一进程内可并发查询端口。查询仍是瞬时快照，后续绑定时应检查系统返回值。Linux 在内核开放套接字诊断时，也可识别已绑定、尚未开始监听或连接的 TCP 套接字。诊断不可用时，系统仍可报告已确认的占用状态和其他可见的 PID。
+- `ListProcesses()` 返回当前有权限看到的进程快照，按 PID 排序。`GetProcessInfo(pid)` 查询名称、可执行路径、父 PID、启动时间、线程数、内存、累计 CPU 时间、I/O 和其他可读资源。内存以字节计，权限不足或平台缺少的字段返回空 `optional`。
+- `GetParentProcessInfo(pid)` 根据子进程 PID 返回其当前父进程的详情。只需父 PID 时可读 `GetProcessInfo(pid)` 结果中的 `parent_pid_`。
+- `ForceTerminateProcess(pid)` 强制结束一个正 PID 对应的进程。系统接受请求后立即返回，退出可能稍后完成。PID 会被系统复用，使用旧列表中的 PID 前应重新核对进程身份。
+- 能力名与接口对应，包括 `is_port_occupied`、`get_port_usage`、`get_port_owners`、`list_processes`、`get_process_info`、`get_parent_process_info` 和 `force_terminate_process`。`IsUnsupported(result.GetError())` 可识别缺少能力的情况，参数无效和权限错误使用各自的错误码。
+
+Linux、macOS 和 Windows 提供端口归属和系统进程枚举。FreeBSD 和 NetBSD 提供原生进程枚举与资源查询。其他 POSIX 后端可检测端口占用、读取当前进程的基础资源和请求终止。Android 和 HarmonyOS 的可见进程与端口归属取决于 procfs、应用权限和沙箱。WASI、Emscripten 和通用后端返回 `unsupported`。
+
 ## 系统信息与偏好
 
 - `GetSystemName()` 和 `GetSystemVersion()` 查询产品名称和系统版本。Linux 优先使用发行版信息，其他 POSIX 后端可返回内核版本。WebAssembly 运行时报告运行环境名称，宿主未公开的系统版本返回 `unsupported`。
@@ -50,6 +82,7 @@ if (Os::Supports("os.getenv")) {
 
 ```sh
 python3 benchmark/run-clean.py --os_only=y -- xmake test os_tests/os
+python3 benchmark/run-clean.py --os_only=y -- xmake test os_inspection_tests/inspection
 python3 benchmark/run-clean.py --os_only=y --os_backend=generic -- xmake test os_tests/os
 ```
 

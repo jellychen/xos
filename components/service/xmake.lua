@@ -7,47 +7,114 @@ local windows = targets_os("windows", "mingw")
 local epoll = targets_os("linux", "android", "harmony")
 local kqueue = targets_os("macosx", "iphoneos", "appletvos", "watchos", "applexros",
     "bsd", "freebsd", "netbsd", "openbsd", "dragonfly")
-local posix = targets_os("aix", "solaris", "haiku", "cygwin", "msys", "qnx", "illumos", "hurd")
+local posix = targets_os("posix", "aix", "solaris", "haiku", "cygwin", "msys", "qnx", "illumos", "hurd")
 
-local native = windows or epoll or kqueue or posix
-local tls = native and has_config("service_tls")
-local openssl_root = get_config("service_openssl_root") or ""
-if tls and openssl_root == "" then
-    add_requires("openssl3 >=3.0", {alias = "service_openssl"})
+local protocols = {"http", "websocket", "dns", "smtp", "ntp", "mqtt", "imap", "pop3", "ssh", "sftp"}
+local selection = get_config("service_protocols") or ""
+local selected = {}
+local invalid_protocol
+for part in selection:gmatch("[^,]+") do
+    local name = part:match("^%s*(.-)%s*$"):lower()
+    if table.contains(protocols, name) then
+        selected[name] = true
+    else
+        invalid_protocol = name
+    end
 end
 
+local function enabled(protocol)
+    return (selection == "" or selected[protocol]) and has_config("service_" .. protocol)
+end
+
+local native = windows or epoll or kqueue or posix
+local apple_security = targets_os("macosx", "iphoneos", "appletvos", "watchos", "applexros")
+local tls = (apple_security or windows) and has_config("service_tls") and
+    (enabled("http") or enabled("websocket") or enabled("smtp") or enabled("imap") or enabled("pop3"))
+local ssh = (apple_security or windows) and (enabled("ssh") or enabled("sftp"))
+
 target("service")
+    on_load(function ()
+        if invalid_protocol then
+            raise("Unknown service protocol: %s", invalid_protocol)
+        end
+    end)
     set_kind("static")
     set_basename("xos_service")
     set_languages("cxx20")
     add_includedirs("..", {public = true})
-    add_headerfiles("(service.h)", "(endpoint.h)", "(listen-result.h)", "(http-request.h)",
-        "(http-response.h)", "(websocket-event.h)", "(dns-question.h)", "(dns-reply.h)",
-        "(dns-answer.h)", "(tls-options.h)", {prefixdir = "service"})
-    add_files("dns-reply.cc", "http-request.cc")
+    add_headerfiles("(service.h)", {prefixdir = "service"})
+    add_files("protocol/dns/dns-reply.cc", "protocol/http/http-request.cc", "protocol/http/http-response.cc")
     if not native then
         add_files("backend/portable/unsupported.cc")
+        target_end()
         return
     end
     set_exceptions("cxx")
-    add_files("service.cc", "event-loop-impl.cc", "http-parser.cc", "websocket.cc", "dns-wire.cc")
-    add_deps("common")
-    if tls then
-        add_files("backend/tls/openssl-context.cc", "backend/tls/openssl-session.cc")
-        if openssl_root ~= "" then
-            add_sysincludedirs(path.join(openssl_root, "include"))
-            add_linkdirs(path.join(openssl_root, "lib"), path.join(openssl_root, "lib64"), {public = true})
-            if windows and os.isfile(path.join(openssl_root, "lib", "libssl.lib")) then
-                add_links("libssl", "libcrypto", {public = true})
-            else
-                add_links("ssl", "crypto", {public = true})
-            end
-            if windows then
-                add_syslinks("crypt32", "bcrypt", "advapi32", "user32", {public = true})
-            end
+    add_files("service.cc", "detail/event-loop-impl.cc")
+    for _, protocol in ipairs(protocols) do
+        add_defines("XOS_SERVICE_" .. protocol:upper() .. "=" .. (enabled(protocol) and "1" or "0"))
+    end
+    if enabled("http") or enabled("websocket") then
+        add_files("protocol/http/http-parser.cc")
+    end
+    if enabled("websocket") then
+        add_files("protocol/websocket/websocket.cc")
+    end
+    if enabled("dns") then
+        add_files("protocol/dns/dns-wire.cc")
+    end
+    if enabled("smtp") then
+        add_files("protocol/smtp/smtp.cc")
+    end
+    if enabled("ntp") then
+        add_files("protocol/ntp/ntp.cc")
+    end
+    if enabled("mqtt") then
+        add_files("protocol/mqtt/mqtt.cc")
+    end
+    if enabled("websocket") or enabled("mqtt") then
+        add_files("../../common/strings/utf8.cc")
+    end
+    if enabled("imap") or enabled("pop3") then
+        add_files("protocol/mailbox/mailbox.cc")
+    end
+    if enabled("imap") then
+        add_files("protocol/imap/imap.cc")
+    end
+    if enabled("pop3") then
+        add_files("protocol/pop3/pop3.cc")
+    end
+    add_defines("XOS_SERVICE_NATIVE_SSH=" .. (ssh and "1" or "0"))
+    add_defines("XOS_SERVICE_NATIVE_TLS=" .. (tls and "1" or "0"))
+    if apple_security and (tls or ssh) then
+        add_files("backend/macos/identity.cc")
+        add_frameworks("Security", "CoreFoundation", {public = true})
+        add_cxflags("-Wno-deprecated-declarations", {tools = {"clang", "clangxx"}})
+    end
+    if ssh or enabled("websocket") then
+        add_files("../../common/strings/base64.cc")
+    end
+    if ssh then
+        add_files("protocol/ssh/server.cc", "protocol/ssh/pem-key.cc")
+        if windows then
+            add_files("backend/windows/ssh-context.cc", "backend/windows/ssh-crypto.cc")
+            add_syslinks("bcrypt", {public = true})
         else
-            add_packages("service_openssl", {public = true})
+            add_files("backend/macos/ssh-context.cc", "backend/macos/ssh-crypto.cc")
         end
+        if enabled("sftp") then
+            add_files("protocol/sftp/sftp.cc")
+        end
+    end
+    if windows and (tls or ssh) then
+        add_files("backend/windows/identity.cc")
+        add_syslinks("crypt32", "ncrypt", {public = true})
+    end
+    if tls and apple_security then
+        add_files("backend/macos/tls-context.cc", "backend/macos/tls-session.cc")
+    elseif tls and windows then
+        add_files("backend/windows/tls-context.cc", "backend/windows/tls-session.cc")
+        add_syslinks("secur32", {public = true})
     else
         add_files("backend/portable/no-tls.cc")
     end

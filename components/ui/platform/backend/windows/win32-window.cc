@@ -1089,6 +1089,15 @@ void Win32Window::OnAccessibilityFocusChanged() {
 }
 
 /**
+ * @brief Announce a committed semantic update if the provider was requested.
+ */
+void Win32Window::OnAccessibilityTreeChanged() noexcept {
+    if (accessibility_) {
+        accessibility_->NotifyTreeChanged();
+    }
+}
+
+/**
  * @brief Execute a caption operation while leaving activation and sizing to Win32.
  * @param action Requested frame operation.
  * @return True when invoked on a live HWND.

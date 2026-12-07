@@ -40,9 +40,9 @@ struct ShadowDraw {
     std::shared_ptr<const Texture> displacement_map_;
 
     /**
-     * @brief Draw front and back faces when the surface enables both sides.
+     * @brief Side of the surface rendered into the light's depth image.
      */
-    bool double_sided_{true};
+    MaterialSide side_{MaterialSide::DOUBLE};
 
     /**
      * @brief Use clockwise front faces for a mirrored model transform.
@@ -59,8 +59,9 @@ struct ShadowDraw {
      * @param draw Caster with its material and model transform.
      */
     explicit ShadowDraw(const Draw& draw) : alpha_map_(draw.material_.AlphaMap()) {
-        double_sided_ = draw.Wireframe() || draw.material_.DoubleSided();
-        mirrored_     = !double_sided_ && glm::determinant(glm::mat3(draw.model_)) < 0;
+        side_ = draw.Topology() == PrimitiveTopology::TRIANGLES
+                    ? draw.material_.ShadowSide() : MaterialSide::DOUBLE;
+        mirrored_ = side_ != MaterialSide::DOUBLE && glm::determinant(glm::mat3(draw.model_)) < 0;
         const auto* surface = draw.material_.Surface();
         if (surface) {
             coverage_         = {draw.material_.color_.a_, surface->alpha_test_};

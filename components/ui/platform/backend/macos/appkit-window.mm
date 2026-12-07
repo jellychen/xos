@@ -1189,6 +1189,15 @@ void AppKitWindow::OnAccessibilityFocusChanged() {
 }
 
 /**
+ * @brief Notify assistive clients that the committed scene has changed.
+ */
+void AppKitWindow::OnAccessibilityTreeChanged() noexcept {
+    if (auto* view = window_.contentView) {
+        NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
+    }
+}
+
+/**
  * @brief Re-arm a window-scoped wait once the native window needs a display-scoped clock.
  */
 void AppKitWindow::OnOcclusionChanged() noexcept {

@@ -272,14 +272,12 @@ float LineAnalyticCoverage(int flags) {
         vec2 span = clamp(vec2(-along, segmentLength - along) / extent, -0.5, 0.5);
         return LineBandCoverage(side, halfWidth, normal) * LineDashCoverage(span);
     }
-    float beyondEnd = along - clamp(along, 0.0, segmentLength);
-    if (beyondEnd == 0.0) {
+    // Far from either end, use the exact and cheaper intersection with a straight strip.
+    float extent = 0.5 * (abs(direction.x) + abs(direction.y));
+    if (along >= extent && along <= segmentLength - extent) {
         return LineBandCoverage(side, halfWidth, normal);
     }
-    // Use the circle's local tangent to estimate partial coverage at a round cap.
-    vec2 fromEnd = side * normal + beyondEnd * direction;
-    float distance = length(fromEnd);
-    return LineBandCoverage(distance, halfWidth, fromEnd / max(distance, 1e-6));
+    return NxrCapsuleCoverage(pixel, strokeStart.xy, strokeEnd.xy, halfWidth);
 }
 
 void main() {

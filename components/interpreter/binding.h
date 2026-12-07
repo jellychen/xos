@@ -41,6 +41,16 @@ public:
     Binding(std::string_view name, const Object& object);
 
     /**
+     * @brief Prepare a property referencing an instance of a registered C++ class.
+     * @param name Property name copied into the binding.
+     * @param object Smart pointer supplying the instance. Move unique pointers.
+     */
+    template <Detail::NativePointer T>
+    Binding(std::string_view name, T&& object)
+        : name_(name), item_(Detail::MakeNativeValue(std::forward<T>(object))) {
+    }
+
+    /**
      * @brief Prepare a JavaScript property from typed C++ data.
      * @param name Property name copied into the binding.
      * @param value Optional, array, map or enum converted into owned data.
@@ -65,7 +75,7 @@ public:
      */
     template <Detail::NativeCallable F>
     Binding(std::string_view name, F&& function)
-        : name_(name), item_(Detail::AdaptFunction(std::function(std::forward<F>(function)))) {
+        : name_(name), item_(Detail::AdaptFunction(std::forward<F>(function))) {
     }
 
 private:
