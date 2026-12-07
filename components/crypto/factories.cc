@@ -5,7 +5,7 @@
 
 #include "factories.h"
 
-#include "detail/key-access.h"
+#include "key-access.h"
 
 namespace XOS::Crypto {
 

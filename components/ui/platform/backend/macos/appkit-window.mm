@@ -35,6 +35,7 @@ using XOS::UI::Detail::AppKitWindow;
 using XOS::UI::MakeTextCommand;
 using XOS::UI::TextCommand;
 using XOS::UI::TextInputEvent;
+using XOS::UI::TextInputQuery;
 using XOS::UI::TextInputState;
 
 namespace {
@@ -62,8 +63,9 @@ std::u16string CopyString(id input) {
 std::pair<std::size_t, std::size_t> GetMarkedReplacement(const TextInputState& state) {
     const auto range = state.marked_replacement_.value_or(
         std::pair(std::min(state.anchor_, state.caret_), std::max(state.anchor_, state.caret_)));
-    const auto first = std::min(range.first, state.text_.size());
-    return {first, std::clamp(range.second, first, state.text_.size())};
+    const auto length = state.GetTextLength();
+    const auto first  = std::min(range.first, length);
+    return {first, std::clamp(range.second, first, length)};
 }
 
 /**
@@ -79,14 +81,15 @@ std::optional<std::pair<std::size_t, std::size_t>> GetReplacement(
         return {};
     }
     const auto [first, last] = GetMarkedReplacement(state);
+    const auto markedLength  = state.GetMarkedLength();
     const auto displaySize =
-        state.text_.size() - (state.marked_.empty() ? 0 : last - first) + state.marked_.size();
+        state.GetTextLength() - (markedLength == 0 ? 0 : last - first) + markedLength;
     const auto begin = std::min<std::size_t>(range.location, displaySize);
     const auto end   = begin + std::min<std::size_t>(range.length, displaySize - begin);
-    if (state.marked_.empty()) {
+    if (markedLength == 0) {
         return std::pair(begin, end);
     }
-    const auto markEnd = first + state.marked_.size();
+    const auto markEnd = first + markedLength;
     if (end <= first) {
         return std::pair(begin, end);
     }
@@ -485,7 +488,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @return YES during an available preedit.
  */
 - (BOOL)hasMarkedText {
-    return owner_ && !owner_->GetEditorState().marked_.empty();
+    return owner_ && owner_->GetEditorState().GetMarkedLength() != 0;
 }
 
 /**
@@ -493,10 +496,10 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  * @return UTF-16 range or NSNotFound.
  */
 - (NSRange)markedRange {
-    const auto state = owner_ ? owner_->GetEditorState() : TextInputState{};
-    return state.marked_.empty()
-               ? NSMakeRange(NSNotFound, 0)
-               : NSMakeRange(GetMarkedReplacement(state).first, state.marked_.size());
+    const auto state  = owner_ ? owner_->GetEditorState() : TextInputState{};
+    const auto length = state.GetMarkedLength();
+    return length == 0 ? NSMakeRange(NSNotFound, 0)
+                       : NSMakeRange(GetMarkedReplacement(state).first, length);
 }
 
 /**
@@ -510,7 +513,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     }
     const auto first = std::min(state.anchor_, state.caret_);
     const auto last  = std::max(state.anchor_, state.caret_);
-    if (!state.marked_.empty()) {
+    if (state.GetMarkedLength() != 0) {
         const auto start = std::min(state.marked_start_, state.marked_end_);
         const auto end   = std::max(state.marked_start_, state.marked_end_);
         return NSMakeRange(GetMarkedReplacement(state).first + start, end - start);
@@ -534,11 +537,11 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
  */
 - (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range
                                                actualRange:(NSRangePointer)actualRange {
-    const auto state = owner_ ? owner_->GetEditorState() : TextInputState{};
+    auto state = owner_ ? owner_->GetEditorState(TextInputQuery::TEXT) : TextInputState{};
     if (!state.enabled_ || state.password_ || range.location == NSNotFound) {
         return nil;
     }
-    auto contents = state.text_;
+    auto& contents = state.text_;
     if (!state.marked_.empty()) {
         const auto [first, last] = GetMarkedReplacement(state);
         contents.replace(first, last - first, state.marked_);
@@ -564,7 +567,7 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     if (actualRange) {
         *actualRange = range;
     }
-    const auto state   = owner_ ? owner_->GetEditorState() : TextInputState{};
+    const auto state   = owner_ ? owner_->GetEditorState(TextInputQuery::CARET) : TextInputState{};
     const auto logical = NSMakeRect(state.x_, state.y_, 1, std::max(1.f, state.height_));
     return [self.window convertRectToScreen:[self convertRect:logical toView:nil]];
 }
@@ -580,9 +583,9 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     if (!state.enabled_ || state.password_) {
         return NSNotFound;
     }
-    return state.marked_.empty() ? state.caret_
-                                 : GetMarkedReplacement(state).first +
-                                       std::min(state.marked_end_, state.marked_.size());
+    const auto length = state.GetMarkedLength();
+    return length == 0 ? state.caret_
+                       : GetMarkedReplacement(state).first + std::min(state.marked_end_, length);
 }
 
 /**
@@ -1042,15 +1045,16 @@ bool AppKitWindow::ForwardTextInput(const TextInputEvent& event) {
 
 /**
  * @brief Return the current NSTextInputClient context.
+ * @param query Requested text and candidate geometry.
  * @return Portable editor snapshot.
  */
-TextInputState AppKitWindow::GetEditorState() const {
+TextInputState AppKitWindow::GetEditorState(TextInputQuery query) const {
     auto* view = static_cast<NXRDesktopView*>(window_.contentView);
     if (!editor_session_ || !window_.keyWindow || discarding_composition_ ||
         (view && view->interpreting_session_ && view->interpreting_session_ != editor_session_)) {
         return {};
     }
-    auto state = QueryTextInput();
+    auto state = QueryTextInput(query);
     if (!state.enabled_ || state.focus_session_ != *editor_session_) {
         return {};
     }
@@ -1098,6 +1102,14 @@ bool AppKitWindow::SetNativeClipboardText(std::u16string_view text) {
 bool AppKitWindow::RequestNativeClipboardText(ClipboardTextCallback callback) {
     callback(ReadAppKitClipboard(NSPasteboard.generalPasteboard));
     return true;
+}
+
+/**
+ * @brief Expose the focus session for unsolicited updates without resolving the caret.
+ * @return Metadata query suitable for NSTextInputContext invalidation.
+ */
+TextInputQuery AppKitWindow::GetTextInputUpdateQuery() const noexcept {
+    return TextInputQuery::SUMMARY;
 }
 
 /**

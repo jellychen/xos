@@ -91,6 +91,13 @@ bool CheckEstimatedHeightBatches() {
  * @return True when the cumulative geometry agrees with the reference model.
  */
 bool CheckListHeightIndex() {
+    const float            tallBlocks[]{40000.f, 60000.f};
+    Detail::ListRowHeights textIndex(100000.f);
+    Detail::ListRowHeights regularIndex;
+    if (regularIndex.Assign(tallBlocks) || !textIndex.Assign(tallBlocks) ||
+        textIndex.Find(55000, false) != 1 || textIndex.GetTop(2) != 100000) {
+        return false;
+    }
     constexpr std::size_t  kRows = 1025;
     Detail::ListRowHeights index;
     std::vector<float>     heights(kRows, 20.25f);

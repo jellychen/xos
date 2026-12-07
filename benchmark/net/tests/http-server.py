@@ -187,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             for _ in range(blocks):
                 self.wfile.write(block)
+        elif path.endswith("/callback-block-large"):
+            self.respond(200, CALLBACK_BLOCK_BODY * 4)
         elif path.endswith("/callback-block"):
             self.respond(200, CALLBACK_BLOCK_BODY)
         elif path.endswith("/callback-pressure"):
@@ -276,6 +278,15 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200 if self.parallel.wait(2) else 503)
         elif path.endswith("/parallel-second"):
             self.parallel.set()
+            self.respond(200)
+        elif path.endswith("/ping-blocked"):
+            self.server.ping_started.set()
+            self.server.ping_released.wait(3)
+            self.respond(200)
+        elif path.endswith("/ping-ready"):
+            self.respond(200 if self.server.ping_started.wait(2) else 503)
+        elif path.endswith("/ping-release"):
+            self.server.ping_released.set()
             self.respond(200)
         elif path.endswith("/slow"):
             time.sleep(0.75)
@@ -525,6 +536,8 @@ def run_server(tls=None):
         server.receive_condition = threading.Condition()
         server.active_receives = 0
         server.receive_released = threading.Event()
+        server.ping_started = threading.Event()
+        server.ping_released = threading.Event()
         server.cancel_condition = threading.Condition()
         server.cancel_started = server.cancel_closed = 0
         if tls is not None:

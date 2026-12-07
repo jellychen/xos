@@ -1,0 +1,6 @@
+option("clipboard_backend")
+    set_default("auto")
+    set_values("auto", "none")
+    set_showmenu(true)
+    set_description("Use the native system clipboard or build the portable API only")
+option_end()

@@ -8,6 +8,8 @@
 
 #include "../../core/color.h"
 #include "basic-options.h"
+#include "blend-mode.h"
+#include "depth-function.h"
 #include "side.h"
 #include "../texture.h"
 
@@ -89,6 +91,26 @@ struct MeshBasicMaterial {
      * @details By default a single-sided material casts from the opposite face.
      */
     std::optional<MaterialSide> shadow_side_{};
+
+    /**
+     * @brief Choose the fixed-function operation used after shading the fragment.
+     * @details Additive, subtractive and multiply surfaces are sorted after opaque geometry.
+     * NONE disables destination blending while preserving the material's coverage and depth policy.
+     */
+    MaterialBlendMode blending_{MaterialBlendMode::NORMAL};
+
+    /**
+     * @brief Camera depth comparison used when depth_test_ is enabled.
+     * @details ALWAYS permits a fragment to write depth. Disabling depth_test_ suppresses writes.
+     */
+    DepthFunction depth_func_{DepthFunction::LESS_EQUAL};
+
+    /**
+     * @brief Allow camera draws to update the target's red, green, blue and alpha channels.
+     * @details Set false on an early draw with depth writing enabled to occlude later draws
+     * without changing existing color. Depth testing, alpha cutouts and shadows remain active.
+     */
+    bool color_write_{true};
 };
 
 }  // namespace XOS::Nerion

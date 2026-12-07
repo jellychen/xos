@@ -27,6 +27,14 @@ Progress Transfer::GetProgress() const {
 }
 
 /**
+ * @brief Reads the saved path from the shared transfer result.
+ * @return Absolute payload path, or an empty path before successful completion.
+ */
+std::filesystem::path Transfer::GetOutputPath() const {
+    return job_->GetOutputPath();
+}
+
+/**
  * @brief Waits indefinitely for the transfer's download result.
  */
 void Transfer::Wait() const {
@@ -43,7 +51,7 @@ bool Transfer::WaitFor(std::chrono::milliseconds timeout) const {
 }
 
 /**
- * @brief Queues cancellation while the client is still active.
+ * @brief Signals cancellation to the transfer workers.
  */
 void Transfer::Cancel() const {
     job_->Cancel();

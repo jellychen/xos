@@ -300,11 +300,54 @@ TaskQueue::Task TaskQueue::TryTake() {
 }
 
 /**
+ * @brief Claim a native timer deadline without holding the queue lock during its callbacks.
+ * @return True if the owner dispatched the timer source.
+ */
+bool TaskQueue::TryDispatchNativeTimer() {
+    Detail::TaskDispatch work;
+    {
+        const std::lock_guard lock(state_->mutex_);
+        work = TakeNativeTimerLocked();
+    }
+    if (!work) {
+        return false;
+    }
+    work.timer_dispatch_(work.timer_context_);
+    return true;
+}
+
+/**
+ * @brief Claim a ready timer while preserving dispatch order for any earlier task.
+ * @return Borrowed dispatch or empty work if the timer is not next.
+ */
+Detail::TaskDispatch TaskQueue::TakeNativeTimerLocked() noexcept {
+    const auto& due = state_->native_timer_due_;
+    if (!due || *due > state_->NowLocked()) {
+        return {};
+    }
+    const auto next = state_->NextDispatchable();
+    if (next && next->first <= *due) {
+        return {};
+    }
+    state_->native_timer_due_.reset();
+    return {
+        .timer_context_  = state_->native_timer_context_,
+        .timer_dispatch_ = state_->native_timer_dispatch_,
+    };
+}
+
+/**
  * @brief Wait until a ready task is available or no more tasks will run.
  * @return Task or an empty callback on shutdown.
  */
 TaskQueue::Task TaskQueue::WaitTake() {
-    return WaitTakeImpl(false).callback_;
+    for (;;) {
+        auto work = WaitTakeImpl(false);
+        if (!work.timer_dispatch_) {
+            return std::move(work.callback_);
+        }
+        work.timer_dispatch_(work.timer_context_);
+    }
 }
 
 /**
@@ -319,6 +362,11 @@ Detail::TaskDispatch TaskQueue::WaitTakeImpl(bool trackWorker) {
         std::optional<TimePoint> nextIncrease;
         const bool               canTake = !compensated || state_->CanStartWorkerTask(nextIncrease);
         if (canTake) {
+            if (!trackWorker) {
+                if (auto timer = TakeNativeTimerLocked()) {
+                    return timer;
+                }
+            }
             if (auto work = TakeLocked(trackWorker)) {
                 return work;
             }
@@ -329,6 +377,13 @@ Detail::TaskDispatch TaskQueue::WaitTakeImpl(bool trackWorker) {
         }
 
         const auto next = state_->NextDispatchable();
+        if (const auto timerDue = state_->native_timer_due_; !trackWorker && timerDue &&
+                                                             (!next || *timerDue < next->first) &&
+                                                             *timerDue != TimePoint::max()) {
+            // The task loop waits until it is notified or the next timer is due.
+            state_->ready_.wait_until(lock, *timerDue);
+            continue;
+        }
         if (next && state_->virtual_now_) {
             // In a virtual owner loop, work can become ready as soon as the queue is idle.
             *state_->virtual_now_ = next->first;
@@ -473,8 +528,7 @@ TaskQueue::TakeVirtualUntil(TimePoint limit, bool advanceToLimit, bool canTake) 
  */
 std::optional<TaskQueue::TimePoint> TaskQueue::NextDeadline() const noexcept {
     const std::lock_guard lock(state_->mutex_);
-    const auto            next = state_->NextDispatchable();
-    return next ? std::optional(next->first) : std::nullopt;
+    return state_->NextDeadlineLocked();
 }
 
 /**
@@ -506,6 +560,7 @@ void TaskQueue::CloseImpl(bool discardReady) {
             state->closed_after_ = state->NowLocked();
         }
         state->discard_ready_ = discardReady;
+        state->native_timer_due_.reset();
         state->WakeNativeLocked();
     }
     state->ready_.notify_all();

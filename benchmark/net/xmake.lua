@@ -55,6 +55,7 @@ if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
         set_default(false)
         set_languages("cxx20")
         add_defines("NXR_NET_PORTABLE_STOP_TOKEN")
+        add_includedirs("../..")
         add_files("tests/stop-token-test.cc")
         if is_plat("linux", "bsd") then
             add_syslinks("pthread")

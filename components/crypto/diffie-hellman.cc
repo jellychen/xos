@@ -7,7 +7,7 @@
 
 // The compatibility class exposes independent DH parameter and key-component setters.
 #define OPENSSL_SUPPRESS_DEPRECATED
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <array>
 #include <limits>

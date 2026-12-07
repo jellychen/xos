@@ -7,7 +7,7 @@
 
 // The compatibility API permits selecting an explicit number of Miller-Rabin rounds.
 #define OPENSSL_SUPPRESS_DEPRECATED
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <algorithm>
 #include <stdexcept>

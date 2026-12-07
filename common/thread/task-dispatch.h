@@ -18,13 +18,15 @@ struct TaskDispatch {
     TaskQueue::Task                    callback_;
     std::shared_ptr<TaskSequenceState> sequence_;
     TaskShutdownBehavior               shutdown_behavior_ = TaskShutdownBehavior::BLOCK_SHUTDOWN;
+    void* timer_context_           = nullptr;  ///< Borrowed owner-loop timer source.
+    void (*timer_dispatch_)(void*) = nullptr;  ///< Owner-thread timer invocation.
 
     /**
      * @brief Check whether a pending callback was removed.
      * @return True for a dispatch containing work.
      */
     [[nodiscard]] explicit operator bool() const noexcept {
-        return static_cast<bool>(callback_);
+        return callback_ || timer_dispatch_;
     }
 };
 

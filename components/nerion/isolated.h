@@ -97,6 +97,18 @@ public:
     void SetOutputTransform(OutputTransform transform);
 
     /**
+     * @brief Install a fullscreen curve for ToneMapping::CUSTOM.
+     * @details Set the output transform to CUSTOM to run this program at the output stage.
+     *          The program reads scene-linear premultiplied RGBA through the ShaderPass
+     *          bindings. Unpremultiply RGB before remapping it into the unit display range,
+     *          then restore the input alpha and premultiply the result. The renderer supplies
+     *          exposure in nxrParams[7].w and applies the configured transfer function afterward.
+     * @param options Program and immutable inputs. Pass empty options to restore the identity curve.
+     * @throws std::invalid_argument If an installed program has a nonfinite uniform.
+     */
+    void SetCustomToneMapping(const ShaderOptions& options);
+
+    /**
      * @brief Replace the ordered effect stack run after View Tree composition.
      * @param effects Full-frame effects. Place OUTPUT where conversion should occur, or omit it to
      * use display color throughout the stack. An empty list skips the effects.

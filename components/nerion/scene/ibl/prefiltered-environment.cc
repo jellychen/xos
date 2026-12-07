@@ -4,13 +4,12 @@
  */
 
 #include "prefiltered-environment.h"
-
 #include "cube-level.h"
+#include "../../core/parallel-work.h"
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec4.hpp>
-#include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
 #include <array>
@@ -145,7 +144,7 @@ std::vector<CubeLevel> BakeSource(const std::function<glm::vec3(const glm::vec3&
     auto& base = mips.emplace_back(kBaseSize);
 
     // Subpixel samples retain sharp sources during equirectangular-to-cube reprojection.
-    oneapi::tbb::parallel_for(0, 6 * kBaseSize, [&](int row) {
+    ParallelFor(0, 6 * kBaseSize, [&](int row) {
         const int            face = row / kBaseSize;
         const int            y    = row % kBaseSize;
         constexpr std::array offsets{
@@ -170,7 +169,7 @@ std::vector<CubeLevel> BakeSource(const std::function<glm::vec3(const glm::vec3&
         const auto& previous = mips[level - 1];
         const int   size     = previous.Size() / 2;
         auto&       mip      = mips.emplace_back(size);
-        oneapi::tbb::parallel_for(0, 6 * size, [&](int row) {
+        ParallelFor(0, 6 * size, [&](int row) {
             const int face = row / size;
             const int y    = row % size;
             for (int x = 0; x < size; ++x) {
@@ -260,7 +259,7 @@ void PackLevel(Image& atlas, int level, const CubeLevel& cube) {
     const int left        = level < 2 ? 0 : 3 * (kBaseSize / 2 + 2);
     const int lowerOffset = level < 2 ? 0 : 2 * (kBaseSize / 2 - 2 * size + 2 * (level - 2));
     const int top         = level == 0 ? 0 : 2 * (kBaseSize + 2) + lowerOffset;
-    oneapi::tbb::parallel_for(0, 6 * tile, [&](int row) {
+    ParallelFor(0, 6 * tile, [&](int row) {
         const int  face    = row / tile;
         const int  y       = row % tile;
         const int  outputY = top + (face / 3) * tile + y;
@@ -318,7 +317,7 @@ std::shared_ptr<const Texture> BakeEnvironment(
             sharp ? ImportanceSamples(roughness) : std::array<EnvironmentTap, kSamples>{};
         const int size = kBaseSize >> level;
         CubeLevel filtered{size};
-        oneapi::tbb::parallel_for(0, 6 * size, [&](int row) {
+        ParallelFor(0, 6 * size, [&](int row) {
             const int face = row / size;
             const int y    = row % size;
             for (int x = 0; x < size; ++x) {

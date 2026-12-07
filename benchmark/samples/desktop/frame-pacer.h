@@ -21,12 +21,14 @@ public:
      * @brief Configure the maximum display rate and GPU execution share.
      * @param framesPerSecond Upper preview rate, or zero for no fixed limit.
      * @param gpuPercent GPU duty target as a percentage, or zero to ignore GPU timing.
-     * @param cpuPercent Process CPU target as a percentage of one core, or zero to ignore it.
+     * @param cpuPercent Process CPU target as a percentage of the supplied CPU capacity, or zero.
+     * @param cpuCores Number of logical cores used to interpret the process CPU target.
      */
-    FramePacer(unsigned framesPerSecond, unsigned gpuPercent, unsigned cpuPercent)
+    FramePacer(unsigned framesPerSecond, unsigned gpuPercent, unsigned cpuPercent,
+               unsigned cpuCores = 1)
         : display_interval_(framesPerSecond == 0 ? 0 : 1.0 / framesPerSecond),
           gpu_share_(gpuPercent * 0.009),
-          cpu_share_(cpuPercent * 0.009) {
+          cpu_share_(cpuPercent * 0.009 * cpuCores) {
     }
 
     /**

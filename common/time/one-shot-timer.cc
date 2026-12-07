@@ -15,6 +15,13 @@ OneShotTimer::OneShotTimer(RunLoop& loop) noexcept : scheduler_(loop, false) {
 }
 
 /**
+ * @brief Bind an idle timer to the native event loop.
+ * @param loop Native scheduling loop on the calling thread.
+ */
+OneShotTimer::OneShotTimer(EventLooper& loop) noexcept : scheduler_(loop, false) {
+}
+
+/**
  * @brief Schedule one move-only callback without an adapter allocation.
  * @param delay Relative time to eligibility.
  * @param callback Callback transferred only on success.

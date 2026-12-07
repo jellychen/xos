@@ -15,10 +15,13 @@
 namespace XOS::Common {
 
 namespace Detail {
+class HarmonyHostEventLooper;
 class TaskReservation;
+class TimerScheduler;
 }
 
 class AppleRunLoop;
+class EventLooper;
 class PosixIoRunLoop;
 class RunLoop;
 class WindowsIoRunLoop;
@@ -90,11 +93,14 @@ private:
 
     friend class TaskRunner;
     friend class AppleRunLoop;
+    friend class EventLooper;
     friend class PosixIoRunLoop;
     friend class RunLoop;
     friend class WindowsIoRunLoop;
     friend class WindowsRunLoop;
+    friend class Detail::HarmonyHostEventLooper;
     friend class Detail::TaskReservation;
+    friend class Detail::TimerScheduler;
 
     /**
      * @brief Submit a task to this sequence while reserving a reply on its origin sequence.

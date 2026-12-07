@@ -5,7 +5,7 @@
 
 #include "key-object.h"
 
-#include "detail/key-access.h"
+#include "key-access.h"
 #include "random.h"
 
 #include <algorithm>
@@ -146,6 +146,58 @@ Bytes EncodeRaw(EVP_PKEY* key, bool privateKey) {
     Detail::Check(get(key, bytes.data(), &size), "export raw key");
     bytes.resize(size);
     return bytes;
+}
+
+/**
+ * @brief Encodes selected key material with an optional private-key password.
+ * @param key Provider key.
+ * @param selection Public components or the complete key pair.
+ * @param encoded PEM or DER encoding.
+ * @param structure OpenSSL encoding structure.
+ * @param cipher Optional password-based cipher.
+ * @param passphrase Password bytes for encrypted output.
+ * @return Owned key material in the selected encoding.
+ */
+Bytes Encode(
+    EVP_PKEY*        key,
+    int              selection,
+    const char*      encoded,
+    const char*      structure,
+    std::string_view cipher,
+    ByteView         passphrase) {
+    const Detail::Handle<OSSL_ENCODER_CTX, OSSL_ENCODER_CTX_free> context(
+        OSSL_ENCODER_CTX_new_for_pkey(key, selection, encoded, structure, nullptr));
+    const Detail::Bio bio(BIO_new(BIO_s_mem()));
+    if (!context || !bio) {
+        Detail::Fail("allocate key encoder");
+    }
+    if (!cipher.empty()) {
+        const auto name = Detail::Name(cipher);
+        Detail::Check(
+            OSSL_ENCODER_CTX_set_cipher(context.get(), name.c_str(), nullptr),
+            "configure key encryption");
+        Detail::Check(
+            OSSL_ENCODER_CTX_set_passphrase(
+                context.get(), Detail::Data(passphrase), passphrase.size()),
+            "set key passphrase");
+    }
+    Detail::Check(OSSL_ENCODER_to_bio(context.get(), bio.get()), "encode key");
+    return Detail::ReadMemory(bio.get());
+}
+
+/**
+ * @brief Extracts only the public component, including algorithm parameters.
+ * @param key Provider key that may contain private material.
+ * @return A fresh provider key constructed from public data.
+ */
+Detail::Key PublicPart(EVP_PKEY* key) {
+    // The decoder may supply both components. Serialize only public data before reuse.
+    const auto der    = Encode(key, EVP_PKEY_PUBLIC_KEY, "DER", "SubjectPublicKeyInfo", {}, {});
+    auto       result = Decode(der, "DER", "SubjectPublicKeyInfo", EVP_PKEY_PUBLIC_KEY, {});
+    if (!result) {
+        Detail::Fail("isolate public key");
+    }
+    return result;
 }
 
 }  // namespace
@@ -348,11 +400,16 @@ Bytes KeyObject::Export(
     Detail::Begin();
     auto*      key        = state_->key_.get();
     const bool privateKey = Type() == KeyType::PRIVATE;
-    if (format == "RAW" || format == "raw") {
+    const bool rawPrivate = format == "raw-private";
+    const bool rawPublic  = format == "raw-public";
+    if (format == "RAW" || format == "raw" || rawPrivate || rawPublic) {
+        if (rawPrivate && !privateKey) {
+            throw std::invalid_argument("raw-private export requires a private key");
+        }
         if (!cipher.empty() || !passphrase.empty() || !type.empty()) {
             throw std::invalid_argument("raw asymmetric keys cannot use encryption or structure");
         }
-        return EncodeRaw(key, privateKey);
+        return EncodeRaw(key, privateKey && !rawPublic);
     }
     const auto* encoded = Encoding(format);
     if ((!privateKey && !cipher.empty()) || (cipher.empty() && !passphrase.empty())) {
@@ -365,24 +422,7 @@ Bytes KeyObject::Export(
     const auto* structure =
         Structure(type.empty() ? (privateKey ? "pkcs8" : "spki") : type, privateKey);
     const int selection = privateKey ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY;
-    const Detail::Handle<OSSL_ENCODER_CTX, OSSL_ENCODER_CTX_free> context(
-        OSSL_ENCODER_CTX_new_for_pkey(key, selection, encoded, structure, nullptr));
-    const Detail::Bio bio(BIO_new(BIO_s_mem()));
-    if (!context || !bio) {
-        Detail::Fail("allocate key encoder");
-    }
-    if (!cipher.empty()) {
-        const auto name = Detail::Name(cipher);
-        Detail::Check(
-            OSSL_ENCODER_CTX_set_cipher(context.get(), name.c_str(), nullptr),
-            "configure key encryption");
-        Detail::Check(
-            OSSL_ENCODER_CTX_set_passphrase(
-                context.get(), Detail::Data(passphrase), passphrase.size()),
-            "set key passphrase");
-    }
-    Detail::Check(OSSL_ENCODER_to_bio(context.get(), bio.get()), "encode key");
-    return Detail::ReadMemory(bio.get());
+    return Encode(key, selection, encoded, structure, cipher, passphrase);
 }
 
 /**
@@ -408,7 +448,7 @@ KeyObject CreatePrivateKey(
     std::string_view type,
     ByteView         passphrase) {
     Detail::Begin();
-    const bool raw = format == "RAW" || format == "raw";
+    const bool raw = format == "RAW" || format == "raw" || format == "raw-private";
     auto       decoded =
         raw ? DecodeRaw(key, type, true)
                   : Decode(key, Encoding(format), Structure(type, true), EVP_PKEY_KEYPAIR, passphrase);
@@ -429,28 +469,21 @@ KeyObject CreatePrivateKey(
 KeyObject
 CreatePublicKey(ByteView key, std::string_view format, std::string_view type, ByteView passphrase) {
     Detail::Begin();
-    if (format == "RAW" || format == "raw") {
+    if (format == "RAW" || format == "raw" || format == "raw-public") {
         return Detail::KeyAccess::Adopt(DecodeRaw(key, type, false), KeyType::PUBLIC);
     }
     const auto* encoding = Encoding(format);
     if (type != "pkcs8" && type != "sec1") {
         if (auto decoded =
                 Decode(key, encoding, Structure(type, false), EVP_PKEY_PUBLIC_KEY, passphrase)) {
-            // An encoder round-trip strips private material even from permissive decoders.
-            auto publicDer =
-                Detail::KeyAccess::Adopt(std::move(decoded), KeyType::PUBLIC).Export("DER", "spki");
-            decoded = Decode(publicDer, "DER", "SubjectPublicKeyInfo", EVP_PKEY_PUBLIC_KEY, {});
-            if (!decoded) {
-                Detail::Fail("isolate public key");
-            }
-            return Detail::KeyAccess::Adopt(std::move(decoded), KeyType::PUBLIC);
+            return Detail::KeyAccess::Adopt(PublicPart(decoded.get()), KeyType::PUBLIC);
         }
     }
     Detail::Begin();
     if (type != "spki") {
         if (auto decoded =
                 Decode(key, encoding, Structure(type, true), EVP_PKEY_KEYPAIR, passphrase)) {
-            return CreatePublicKey(Detail::KeyAccess::Adopt(std::move(decoded), KeyType::PRIVATE));
+            return Detail::KeyAccess::Adopt(PublicPart(decoded.get()), KeyType::PUBLIC);
         }
     }
     if (type.empty()) {
@@ -476,16 +509,12 @@ CreatePublicKey(ByteView key, std::string_view format, std::string_view type, By
  * @return Public-only key object.
  */
 KeyObject CreatePublicKey(const KeyObject& key) {
-    static_cast<void>(Detail::KeyAccess::Get(key));
+    auto* native = Detail::KeyAccess::Get(key);
     if (key.Type() == KeyType::PUBLIC) {
         return key;
     }
     Detail::Begin();
-    auto* native = Detail::KeyAccess::Get(key);
-    Detail::Check(EVP_PKEY_up_ref(native), "retain key for public export");
-    const auto encoded = Detail::KeyAccess::Adopt(Detail::Key(native), KeyType::PUBLIC);
-    const auto der     = encoded.Export("DER", "spki");
-    return CreatePublicKey(der, "DER", "spki");
+    return Detail::KeyAccess::Adopt(PublicPart(native), KeyType::PUBLIC);
 }
 
 /**

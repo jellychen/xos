@@ -16,45 +16,79 @@
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Maximum size of a metadata message, excluding its extension header. */
+/**
+ * @brief Maximum size of a metadata message, excluding its extension header.
+ */
 inline constexpr std::size_t kMetadataLimit = 8 * 1024 * 1024;
 
-/** @brief One file in the logical torrent byte stream. */
+/**
+ * @brief One file in the logical torrent byte stream.
+ */
 struct File {
-    /** @brief Validated path relative to the download directory. */
+    /**
+     * @brief Validated path relative to the download directory.
+     */
     std::filesystem::path path_;
-    /** @brief Absolute byte offset in the torrent stream. */
+    /**
+     * @brief Absolute byte offset in the torrent stream.
+     */
     std::int64_t offset_;
-    /** @brief File length in bytes. */
+    /**
+     * @brief File length in bytes.
+     */
     std::int64_t size_;
-    /** @brief Padding is represented by zeros instead of an on-disk file. */
+    /**
+     * @brief Padding is represented by zeros instead of an on-disk file.
+     */
     bool padding_;
 };
 
-/** @brief Validated immutable layout after publication to the peer workers. */
+/**
+ * @brief Validated immutable layout after publication to the peer workers.
+ */
 class Metainfo {
 public:
 
-    /** @brief Exact bencoded info dictionary, also sent to magnet peers. */
+    /**
+     * @brief Exact bencoded info dictionary, also sent to magnet peers.
+     */
     std::string info_;
-    /** @brief v1 info hash used for swarm identification. */
+    /**
+     * @brief v1 info hash used for swarm identification.
+     */
     Digest hash_;
-    /** @brief Concatenated SHA-1 digests, one per piece in stream order. */
+    /**
+     * @brief Concatenated SHA-1 digests, one per piece in stream order.
+     */
     std::string hashes_;
-    /** @brief Files ordered by offset within the logical payload. */
+    /**
+     * @brief Files ordered by offset within the logical payload.
+     */
     std::vector<File> files_;
-    /** @brief Tracker addresses advertised by the torrent. */
+    /**
+     * @brief Tracker addresses advertised by the torrent.
+     */
     std::vector<std::string> trackers_;
-    /** @brief Size of one full piece in bytes. */
+    /**
+     * @brief Size of one full piece in bytes.
+     */
     std::uint32_t piece_length_ = 0;
-    /** @brief Full logical length including any padding. */
+    /**
+     * @brief Full logical length including any padding.
+     */
     std::int64_t size_ = 0;
-    /** @brief Sum of non-padding file sizes. */
+    /**
+     * @brief Sum of non-padding file sizes.
+     */
     std::int64_t payload_size_ = 0;
-    /** @brief Private torrents only advertise their torrent tracker. */
+    /**
+     * @brief Private torrents only advertise their torrent tracker.
+     */
     bool private_ = false;
 
-    /** @brief Returns the number of v1 pieces. */
+    /**
+     * @brief Returns the number of v1 pieces.
+     */
     [[nodiscard]] std::size_t PieceCount() const noexcept;
 
     /**

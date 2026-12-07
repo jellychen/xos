@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace XOS::Interpreter::Test {
 
@@ -81,6 +82,7 @@ namespace {
 using XOS::Interpreter::Class;
 using XOS::Interpreter::Interpreter;
 using XOS::Interpreter::Object;
+using XOS::Interpreter::ScriptException;
 using XOS::Interpreter::Value;
 
 /**
@@ -329,6 +331,104 @@ void CheckSharedContexts() {
     Check(
         second.GetMemoryStats().native_contexts_ == 2 && Counter::GetLive() == 0,
         "closing transient siblings retained their contexts or native instances");
+}
+
+/**
+ * @brief Observe uncaught script errors by context without altering exception propagation.
+ */
+void CheckExceptionHandler() {
+    std::vector<ScriptException> reports;
+    Interpreter                  interpreter;
+    auto                         sibling = interpreter.CreateContext();
+    interpreter.SetExceptionHandler(
+        [&](const ScriptException& error) { reports.push_back(error); });
+
+    /** @brief Each operation must still report the original error to native callers. */
+    const auto failsWith = [](auto&& operation, std::string_view expected) {
+        try {
+            operation();
+        } catch (const std::runtime_error& error) {
+            return std::string_view(error.what()).find(expected) != std::string_view::npos;
+        }
+        return false;
+    };
+
+    interpreter.Run(
+        "globalThis.fail = function fail() {\n  throw new TypeError('bad node');\n};",
+        "handlers.js");
+    Check(
+        failsWith(
+            [&] { interpreter.Call<void>("fail"); }, "handlers.js:2: Uncaught TypeError: bad node"),
+        "the observer changed the original exception text");
+    Check(
+        reports.size() == 1 && reports.back().message_.find("bad node") != std::string::npos &&
+            reports.back().source_name_ == "handlers.js" && reports.back().line_ == 2 &&
+            reports.back().column_ == 3 &&
+            reports.back().stack_.find("fail") != std::string::npos &&
+            reports.back().stack_.find("handlers.js:2:") != std::string::npos,
+        "runtime exception diagnostics were incomplete");
+
+    Check(
+        failsWith([&] { interpreter.Run("\nconst = 1;", "broken.js"); }, "SyntaxError"),
+        "syntax error did not reach the host");
+    Check(
+        reports.size() == 2 && reports.back().source_name_ == "broken.js" &&
+            reports.back().line_ == 2,
+        "syntax error did not reach its context observer");
+
+    interpreter.Bind("hostFailure", [] { throw std::runtime_error("host failure"); });
+    Check(
+        failsWith([&] { interpreter.Run("hostFailure();", "host.js"); }, "host failure"),
+        "native callback error did not propagate as a JavaScript exception");
+    Check(
+        reports.size() == 3 && reports.back().source_name_ == "host.js",
+        "converted native callback error did not notify its context observer");
+
+    interpreter.Bind("nestedFailure", [&] { interpreter.Run("throw 'nested error'"); });
+    interpreter.Run("try { nestedFailure(); } catch (e) {}");
+    Check(
+        failsWith([&] { sibling.Run("throw 'sibling error'"); }, "sibling error") &&
+            failsWith([&] { interpreter.Call<void>("missing"); }, "not callable") &&
+            reports.size() == 3,
+        "handled, sibling or host-only errors notified the wrong observer");
+
+    const auto accessor = interpreter.EvaluateObject(
+        "({ get node() { throw new Error('getter failure'); } })", "accessors.js");
+    Check(
+        failsWith([&] { static_cast<void>(accessor.Get<int>("node")); }, "getter failure") &&
+            reports.size() == 4 && reports.back().source_name_ == "accessors.js",
+        "property getter errors did not reach the exception observer");
+
+    interpreter.Run("globalThis.stackReads = 0;");
+    Check(
+        failsWith(
+            [&] {
+                interpreter.Run(R"JS(
+                  const failure = new Error('original error');
+                  Object.defineProperty(failure, 'stack', {
+                      get() { ++stackReads; throw new Error('secondary error'); },
+                  });
+                  throw failure;
+              )JS");
+            },
+            "original error") &&
+            interpreter.Get<int>("stackReads") == 0 && reports.size() == 5,
+        "collecting the stack executed a script-defined getter");
+
+    auto                     capture       = std::make_shared<int>(0);
+    const std::weak_ptr<int> observerState = capture;
+    int                      observerCalls = 0;
+    interpreter.SetExceptionHandler([&, capture = std::move(capture)](const ScriptException&) {
+        observerCalls = ++*capture;
+        interpreter.SetExceptionHandler({});
+        throw std::runtime_error("observer failure");
+    });
+    Check(
+        failsWith(
+            [&] { interpreter.Run("throw new Error('primary failure')"); }, "primary failure") &&
+            failsWith([&] { interpreter.Run("throw new Error('after clear')"); }, "after clear") &&
+            observerCalls == 1 && observerState.expired(),
+        "replacing a failing observer changed script errors");
 }
 
 /**
@@ -1337,6 +1437,7 @@ int main() {
         CheckParallelStartup();
         CheckInstanceLifetime();
         CheckSharedContexts();
+        CheckExceptionHandler();
         CheckBindings();
         CheckSimpleBindings();
         CheckTypedData();

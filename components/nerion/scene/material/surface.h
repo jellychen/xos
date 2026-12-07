@@ -525,11 +525,31 @@ public:
     }
 
     /**
-     * @brief Decide whether the draw blends over previously rendered color.
-     * @return True when the surface uses authored blend alpha or uniform opacity is below one.
+     * @brief Decide whether the draw needs the depth-sorted transparent queue.
+     * @return True for authored alpha, partial opacity, or a non-normal blend over opaque color.
      */
     [[nodiscard]] bool Transparent() const noexcept {
-        return (transparent_ || opacity_ < 1.0f) && !PacksDepth();
+        return (transparent_ || opacity_ < 1.0f ||
+                (blending_ > MaterialBlendMode::NORMAL && blending_ <= MaterialBlendMode::MULTIPLY)) &&
+               !PacksDepth();
+    }
+
+    /**
+     * @brief Resolve hardware blending independently of the material's depth and queue policy.
+     * @return NONE for masked color, packed depth, opaque normal coverage or explicit replacement.
+     */
+    [[nodiscard]] MaterialBlendMode RasterBlendMode() const noexcept {
+        if (!color_write_ || !Transparent() || blending_ == MaterialBlendMode::NONE) {
+            return MaterialBlendMode::NONE;
+        }
+        switch (blending_) {
+        case MaterialBlendMode::ADDITIVE:
+        case MaterialBlendMode::SUBTRACTIVE:
+        case MaterialBlendMode::MULTIPLY:
+            return blending_;
+        default:
+            return MaterialBlendMode::NORMAL;
+        }
     }
 
 private:

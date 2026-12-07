@@ -6,7 +6,7 @@
 #ifndef XOS_SERVICE_BACKEND_WINDOWS_TLS_SESSION_H
 #define XOS_SERVICE_BACKEND_WINDOWS_TLS_SESSION_H
 
-#include "../../detail/tls-session.h"
+#include "../../tls-session.h"
 
 #ifndef SECURITY_WIN32
 #define SECURITY_WIN32

@@ -5,6 +5,9 @@
 
 #include "transforms.h"
 #include "../adapter/morph-deltas.h"
+#include "../core/parallel-work.h"
+#include "../renderable/gaussian-splats.h"
+#include "../renderable/gaussian-projection-cache.h"
 #include "../renderable/instanced-mesh.h"
 #include "../renderable/line.h"
 #include "../renderable/line-2.h"
@@ -25,9 +28,6 @@
 #include "light/point.h"
 #include "light/probe.h"
 #include "light/spot.h"
-
-#include <oneapi/tbb/blocked_range.h>
-#include <oneapi/tbb/parallel_for.h>
 
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -508,6 +508,7 @@ std::optional<Matrix> SpriteModel(
  * @param lighting Lighting inputs used for the current pass.
  * @param shadows Shadow resources or configuration for the scene.
  * @param frustum Conservative camera culling planes, when offscreen geometry can be skipped.
+ * @param targetSize Full physical raster extent for projecting Gaussian covariance.
  * @param groupOrder Priority inherited from the closest Group on one of the camera's layers.
  * @param coverageOnly Whether to collect drawable silhouettes independently of opacity.
  * @param reflected Whether to exclude mirror surfaces from a planar capture.
@@ -524,6 +525,7 @@ void Collect(
     SceneLighting&       lighting,
     ShadowPlan*          shadows,
     const CameraFrustum* frustum,
+    PixelSize            targetSize,
     float                groupOrder,
     bool                 coverageOnly,
     bool                 reflected,
@@ -580,6 +582,11 @@ void Collect(
                     draw.material_ = MeshBasicMaterial{{0, 0, 0, 1}};
                     draw.material_.opacity_ = opacity;
                     draw.material_.transparent_ = transparent;
+                    draw.material_.blending_ = mesh->material_.blending_;
+                    draw.material_.depth_test_ = mesh->material_.depth_test_;
+                    draw.material_.depth_func_ = mesh->material_.depth_func_;
+                    draw.material_.depth_write_override_ = mesh->material_.depth_write_override_;
+                    draw.material_.color_write_ = mesh->material_.color_write_;
                     draw.material_.side_ = mesh->material_.side_;
                     draw.material_.shadow_side_ = mesh->material_.shadow_side_;
                     draw.material_.force_single_pass_ = mesh->material_.force_single_pass_;
@@ -593,6 +600,18 @@ void Collect(
                 }
             } else {
                 append(world, {1, 1, 1}, 0);
+            }
+        }
+    } else if (const auto* cloud = dynamic_cast<const GaussianSplats*>(&node); cloud && match) {
+        if (!coverageOnly && nodeOpacity > 0) {
+            auto geometry = GaussianProjectionCache::Project(*cloud, lighting.world_to_clip_ * world,
+                                                            lighting.world_to_view_ * world, targetSize);
+            if (geometry) {
+                MeshMaterial material{MeshBasicMaterial{}};
+                material.transparent_ = true;
+                material.opacity_ = nodeOpacity;
+                draws.push_back({std::move(geometry), std::move(material), world, world});
+                draws.back().object_ = cloud;
             }
         }
     } else if (const auto* sprite = dynamic_cast<const Sprite*>(&node); sprite && match) {
@@ -617,10 +636,13 @@ void Collect(
         MeshMaterial material{style.color_, nullptr};
         material.fog_        = style.fog_;
         material.depth_test_ = style.depth_test_;
+        material.depth_func_ = style.depth_func_;
+        material.color_write_ = style.color_write_;
         material.opacity_    = style.opacity_;
         material.opacity_    = material.Opacity() * nodeOpacity;
         // Fractional edge coverage needs the color of opaque objects behind the stroke.
         material.transparent_ = style.transparent_ || style.antialias_;
+        material.blending_    = style.blending_;
         if ((coverageOnly || material.opacity_ > 0) && style.width_ > 0 &&
             std::isfinite(style.width_)) {
             // A zero-length period cannot be reduced modulo the cumulative path distance.
@@ -656,8 +678,11 @@ void Collect(
         MeshMaterial material{authored.color_, authored.map_};
         material.fog_         = authored.fog_;
         material.depth_test_  = authored.depth_test_;
+        material.depth_func_  = authored.depth_func_;
+        material.color_write_ = authored.color_write_;
         material.opacity_     = authored.opacity_;
         material.transparent_ = authored.transparent_;
+        material.blending_    = authored.blending_;
         material.opacity_ = material.Opacity() * nodeOpacity;
         // A cloud is one sortable draw. Point instances preserve their input order within it.
         if ((coverageOnly || material.opacity_ > 0) && authored.size_ > 0 &&
@@ -699,6 +724,7 @@ void Collect(
                     lighting,
                     shadows,
                     frustum,
+                    targetSize,
                     groupOrder,
                     coverageOnly,
                     reflected,
@@ -720,6 +746,7 @@ void Collect(
                             lighting,
                             shadows,
                             frustum,
+                            targetSize,
                             groupOrder,
                             coverageOnly,
                             reflected,
@@ -754,6 +781,7 @@ void Collect(
             lighting,
             shadows,
             frustum,
+            targetSize,
             groupOrder,
             coverageOnly,
             reflected);
@@ -885,6 +913,7 @@ std::optional<std::size_t> AppendSceneDraws(
         lighting,
         shadowPlan.get(),
         preserveOffscreen ? nullptr : &frustum,
+        targetSize,
         0.0f,
         coverageOnly,
         reflected != nullptr);
@@ -931,9 +960,7 @@ std::optional<std::size_t> AppendSceneDraws(
     if (draws.size() - first < 256) {
         apply(first, draws.size());
     } else {
-        oneapi::tbb::parallel_for(
-            oneapi::tbb::blocked_range<std::size_t>{first, draws.size(), 128},
-            [&](const auto& range) { apply(range.begin(), range.end()); });
+        ParallelForRanges(first, draws.size(), 128, apply);
     }
     // Every surviving fragment stamps the same coverage bit. There is no blend ordering.
     if (coverageOnly) {
@@ -1077,6 +1104,19 @@ std::optional<SceneBounds> SceneBounds::From(const Object3D& root) {
             } else {
                 // This sprite's real size depends on the viewing camera. Bound its anchor.
                 extend({});
+            }
+        } else if (const auto* gaussians = dynamic_cast<const GaussianSplats*>(node)) {
+            // A bounding sphere around each ellipsoid stays conservative under object rotation.
+            for (const auto& splat : gaussians->Splats()) {
+                const float radius = 3 * std::max({splat.scale_.x_, splat.scale_.y_, splat.scale_.z_});
+                const auto& p = splat.position_;
+                for (const float x : {-radius, radius}) {
+                    for (const float y : {-radius, radius}) {
+                        for (const float z : {-radius, radius}) {
+                            extend({p.x_ + x, p.y_ + y, p.z_ + z});
+                        }
+                    }
+                }
             }
         } else if (const auto* cloud = dynamic_cast<const Points*>(node)) {
             // World bounds describe the point centers; sprite size is in camera pixels.

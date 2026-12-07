@@ -1,4 +1,4 @@
-"""Build the Vulkan stages in the custom image-pass benchmark."""
+"""Build the Vulkan stages in the custom fullscreen benchmarks."""
 
 import argparse
 from pathlib import Path
@@ -13,13 +13,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", default="glslangValidator")
     parser.add_argument("--validator", default="spirv-val")
+    parser.add_argument("--fixture", choices=("shader-pass", "tone-mapping"), default="shader-pass")
     args = parser.parse_args()
     fixture = Path(__file__).resolve().parent
-    sources = (fixture / "shader-pass-fixture.h").read_text()
+    stem = f"{args.fixture}-fixture"
+    symbol = "kShaderFixture" if args.fixture == "shader-pass" else "kToneMappingFixture"
+    stages = (("vert", "Vertex"), ("frag", "Fragment"))
+    if args.fixture == "tone-mapping":
+        stages = stages[1:]
+    sources = (fixture / f"{stem}.h").read_text()
     declarations = []
     with TemporaryDirectory(prefix="nxr-shader-fixture-") as directory:
-        for stage, name in (("vert", "Vertex"), ("frag", "Fragment")):
-            text = re.search(rf'kShaderFixture{name} = R"glsl\((.*?)\)glsl";', sources, re.S)[1]
+        for stage, name in stages:
+            text = re.search(rf'{symbol}{name} = R"glsl\((.*?)\)glsl";', sources, re.S)[1]
             shader = Path(directory) / f"fixture.{stage}"
             shader.write_text(text.replace("#version 300 es", "#version 450\n#define NXR_VULKAN 1"))
             binary = shader.with_suffix(".spv")
@@ -31,14 +37,15 @@ def main():
                 "    " + ", ".join(f"0x{word:08x}" for word in words[i:i + 8]) + ","
                 for i in range(0, len(words), 8)
             ]
-            declarations.append(f"inline constexpr std::uint32_t kShaderFixture{name}Spirv[] = {{\n"
+            declarations.append(f"inline constexpr std::uint32_t {symbol}{name}Spirv[] = {{\n"
                                 + "\n".join(rows) + "\n};\n")
-    (fixture / "shader-pass-fixture-spirv.h").write_text(
-        "/**\n * @file shader-pass-fixture-spirv.h\n"
+    guard = f"NXR_BENCHMARK_{stem.replace('-', '_').upper()}_SPIRV_H"
+    (fixture / f"{stem}-spirv.h").write_text(
+        f"/**\n * @file {stem}-spirv.h\n"
         " * @brief Generated Vulkan shader stages. Run generate-shader-pass-fixture.py to update.\n"
         " */\n\n"
-        "#ifndef NXR_BENCHMARK_SHADER_PASS_FIXTURE_SPIRV_H\n"
-        "#define NXR_BENCHMARK_SHADER_PASS_FIXTURE_SPIRV_H\n\n"
+        f"#ifndef {guard}\n"
+        f"#define {guard}\n\n"
         "#include <cstdint>\n\nnamespace XOS::Nerion::Benchmark {\n\n"
         + "\n".join(declarations) + "\n}  // namespace XOS::Nerion::Benchmark\n#endif\n")
 

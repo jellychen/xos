@@ -7,6 +7,8 @@
 #define NXR_RENDERABLE_LINE_MATERIAL_H
 
 #include "../core/color.h"
+#include "../scene/material/blend-mode.h"
+#include "../scene/material/depth-function.h"
 
 namespace XOS::Nerion {
 
@@ -90,6 +92,22 @@ struct LineMaterial {
      * @brief Test scene depth when drawing the stroke. False also prevents writing scene depth.
      */
     bool depth_test_{true};
+
+    /**
+     * @brief Select how premultiplied stroke fragments combine with scene color.
+     */
+    MaterialBlendMode blending_{MaterialBlendMode::NORMAL};
+
+    /**
+     * @brief Comparison used against the View's depth buffer.
+     */
+    DepthFunction depth_func_{DepthFunction::LESS_EQUAL};
+
+    /**
+     * @brief Allow the stroke to update the camera color target.
+     * @details Disable while keeping depth_write_ to make the stroke a depth-only occluder.
+     */
+    bool color_write_{true};
 };
 
 }  // namespace XOS::Nerion

@@ -146,6 +146,9 @@ struct Draw {
             return points_.depth_write_;
         case PrimitiveTopology::WIDE_LINES:
             return wide_line_.depth_write_;
+        case PrimitiveTopology::GAUSSIAN_SPLATS:
+            // A translucent ellipse tests opaque depth but never masks subsequent coverage.
+            return false;
         case PrimitiveTopology::LINE_SEGMENTS:
         case PrimitiveTopology::LINE_STRIP:
         case PrimitiveTopology::LINE_LOOP:

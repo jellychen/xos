@@ -76,6 +76,13 @@ public:
     void Update(WaylandWindow* view, const TextInputState& state);
 
     /**
+     * @brief Check whether a window's next update needs bounded surrounding text.
+     * @param view Window originating the update.
+     * @return True for the compositor's active text-input-v3 target.
+     */
+    [[nodiscard]] bool NeedsEditorContext(const WaylandWindow* view) const noexcept;
+
+    /**
      * @brief Respect the next held-key deadline when blocking in the native event loop.
      * @param timeout Maximum wait requested by application and connection work.
      * @return Maximum wait rounded up to the poll timer's millisecond resolution.

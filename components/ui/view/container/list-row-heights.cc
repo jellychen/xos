@@ -24,15 +24,22 @@ std::size_t BlockSize(std::size_t index) noexcept {
     return index & (std::size_t{0} - index);
 }
 
+}
+
+/**
+ * @brief Store the upper bound used to validate all indexed heights.
+ * @param maximumHeight Maximum supported row height in logical pixels.
+ */
+ListRowHeights::ListRowHeights(float maximumHeight) noexcept : maximum_height_(maximumHeight) {
+}
+
 /**
  * @brief Validate an indexed row height.
  * @param height Proposed logical height.
- * @return True when finite and within the supported bounds.
+ * @return True when finite and within the configured bounds.
  */
-bool IsHeightValid(float height) noexcept {
-    return height >= 1 && height <= 32767;
-}
-
+bool ListRowHeights::IsHeightValid(float height) const noexcept {
+    return height >= 1 && height <= maximum_height_ && std::isfinite(height);
 }
 
 /**
@@ -150,7 +157,7 @@ std::optional<std::size_t> ListRowHeights::SetRange(
     std::size_t            first,
     std::span<const float> heights) noexcept {
     if (first > heights_.size() || heights.size() > heights_.size() - first ||
-        !std::ranges::all_of(heights, IsHeightValid)) {
+        !std::ranges::all_of(heights, [this](float height) { return IsHeightValid(height); })) {
         return std::nullopt;
     }
     if (heights.empty()) {

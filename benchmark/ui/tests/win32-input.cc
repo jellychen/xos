@@ -12,6 +12,7 @@
 #include "../../../common/functional/scope-exit.h"
 
 #include <windows.h>
+#include <imm.h>
 
 namespace XOS::UI {
 
@@ -27,7 +28,7 @@ bool CheckWin32Input(Application& app) {
         return false;
     }
     const XOS::Common::ScopeExit closeWindow([&]() noexcept { window->Close(); });
-    const auto native = FindWindowW(nullptr, L"NXR native text focus check");
+    const auto                   native = FindWindowW(nullptr, L"NXR native text focus check");
     if (!native) {
         return false;
     }
@@ -74,7 +75,44 @@ bool CheckWin32Input(Application& app) {
         return false;
     }
     SendMessageW(native, WM_KEYDOWN, VK_BACK, 0);
-    return second->GetText().empty();
+    if (!second->GetText().empty() || !second->SetText("keep")) {
+        return false;
+    }
+
+    // An isolated IMM context has never received a result or cursor position from a keyboard.
+    const auto context = ImmCreateContext();
+    if (!context) {
+        return false;
+    }
+    const auto                   previousContext = ImmAssociateContext(native, context);
+    const XOS::Common::ScopeExit restoreContext([&]() noexcept {
+        ImmAssociateContext(native, previousContext);
+        ImmDestroyContext(context);
+    });
+    second->SetSelection(1, 3);
+    SendMessageW(native, WM_IME_COMPOSITION, 0, GCS_RESULTSTR);
+    auto state = host->QueryTextInputState(TextInputQuery::TEXT);
+    if (state.text_ != u"keep" || state.anchor_ != 1 || state.caret_ != 3) {
+        return false;
+    }
+
+    TextInputEvent composing;
+    composing.type_     = TextInputEvent::Type::MARK;
+    composing.text_     = u"候補";
+    composing.mark_end_ = 1;
+    if (!host->OnTextInput(composing)) {
+        return false;
+    }
+    SendMessageW(native, WM_IME_COMPOSITION, 0, GCS_CURSORPOS);
+    state = host->QueryTextInputState(TextInputQuery::TEXT);
+    if (state.marked_ != composing.text_ || state.text_ != u"keep") {
+        return false;
+    }
+    SetFocus(nullptr);
+    SetFocus(native);
+    state = host->QueryTextInputState(TextInputQuery::TEXT);
+    return GetFocus() == native && state.enabled_ && state.marked_.empty() &&
+           state.text_ == u"keep" && state.anchor_ == 1 && state.caret_ == 3;
 }
 
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify 2x EGL rendering and frame recovery under the same native compositor.
+# Verify 2x rendering, frame coalescing and recovery under a native compositor.
 set -eu
 
 if [ "$#" -ne 1 ]; then
@@ -35,6 +35,7 @@ exec xvfb-run -a -s '-noreset -screen 0 2300x1500x24 -nolisten tcp' sh -eu -c '
         tail -40 "$XDG_RUNTIME_DIR/protocol.log" >&2
         exit 1
     fi
+    timeout 10s "$1" --native-frame-coalescing wayland
     for phase in swap-initial swap-mapped bind-mapped; do
         timeout 10s "$1" --native-egl-recovery wayland "$phase"
     done

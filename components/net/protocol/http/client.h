@@ -19,6 +19,7 @@
 
 #include <chrono>
 #include <concepts>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string_view>
@@ -308,9 +309,14 @@ private:
     friend class Detail::HttpReactor;
     friend class DnsClient;
     friend class HttpDownloader;
+    friend class PingClient;
     class Impl;
 
     Client(ClientOptions options, bool downloadWorker);
+
+    /** @brief Deliver an internal HEAD result without occupying application callback workers. */
+    void HeadWithHandler(std::string_view url, RequestOptions options,
+                         std::function<void(Response, std::exception_ptr)> handler);
 
     /**
      * @brief Shared session state kept alive by in-flight transfers.

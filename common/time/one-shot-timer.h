@@ -1,6 +1,6 @@
 /**
  * @file one-shot-timer.h
- * @brief Schedules a single cancellation-safe callback on a RunLoop.
+ * @brief Schedules a single cancellation-safe callback on a task or native loop.
  */
 
 #ifndef COMMON_TIME_ONE_SHOT_TIMER_H
@@ -11,7 +11,7 @@
 namespace XOS::Common {
 
 /**
- * @brief A restartable one-shot timer tied to an owner-thread RunLoop.
+ * @brief A restartable one-shot timer tied to an owner-thread loop.
  * @details Use and destroy the timer on the loop's owning thread. The timer can outlive the
  *          loop. Canceling, replacing, or destroying a timer releases pending work. A callback
  *          already executing may start the timer again or destroy it.
@@ -24,6 +24,12 @@ public:
      * @param loop Scheduling loop on the calling thread.
      */
     explicit OneShotTimer(RunLoop& loop) noexcept;
+
+    /**
+     * @brief Create an idle timer dispatched by an operating system event loop.
+     * @param loop Native scheduling loop on the calling thread.
+     */
+    explicit OneShotTimer(EventLooper& loop) noexcept;
 
     /**
      * @brief Schedule a callback, replacing a pending invocation when accepted.

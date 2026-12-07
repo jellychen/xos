@@ -8,6 +8,8 @@
 #include "../../clip-shift.h"
 #include "../../gpu-frame-times.h"
 #include "../../lit-draw.h"
+#include "../../depth-function-index.h"
+#include "../../material-blend-state.h"
 #include "../../material-data-cache.h"
 #include "../../morph-deltas.h"
 #include "../../wireframe-indices.h"
@@ -39,6 +41,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -211,6 +214,14 @@ private:
     [[nodiscard]] id<MTLFunction> Function(NSString* name);
 
     /**
+     * @brief Reuse a native depth state for the requested camera comparison and write policy.
+     * @param function Material depth comparison.
+     * @param write Whether a fragment that passes can write its depth.
+     * @return Cached device-owned state.
+     */
+    [[nodiscard]] id<MTLDepthStencilState> SceneDepthState(DepthFunction function, bool write);
+
+    /**
      * @brief Make a fixed pipeline from shader functions already available in the device cache.
      * @param vertex Vertex shader or vertex data consumed by the operation.
      * @param fragment Fragment shader or fragment-stage input.
@@ -221,6 +232,8 @@ private:
      * @param lightingBlend Blend configuration for the lighting pass.
      * @param samples Raster samples per pixel in the render attachments.
      * @param accumulate Add weighted color and alpha into the current attachment.
+     * @param materialBlend Scene material factors, if drawing a blended surface.
+     * @param colorWrite Whether to store any fragment color outputs.
      * @return The Metal render pipeline for the requested configuration.
      */
     [[nodiscard]] id<MTLRenderPipelineState> Pipeline(
@@ -232,7 +245,18 @@ private:
         unsigned                         screenOutputs = 0,
         std::optional<MTLBlendOperation> lightingBlend = std::nullopt,
         unsigned                         samples       = 1,
-        bool                             accumulate    = false);
+        bool                             accumulate    = false,
+        MaterialBlendMode                materialBlend = MaterialBlendMode::NONE,
+        bool                             colorWrite    = true);
+
+    /**
+     * @brief Select the standard or masked Metal state for one fixed pipeline configuration.
+     * @param standard Stable slot owning the ordinary color-writing pipeline.
+     * @param colorWrite Whether the draw updates color attachments.
+     * @return Device-owned slot for the selected pipeline.
+     */
+    [[nodiscard]] id<MTLRenderPipelineState> __strong& ColorPipeline(
+        id<MTLRenderPipelineState> __strong& standard, bool colorWrite);
 
     /**
      * @brief Select or compile the lit variant that needs precisely the requested coverage and
@@ -246,11 +270,13 @@ private:
      * @param substrateEffects Whether anisotropy, iridescence or sheen can contribute.
      * @param screenOutputs Resolved screen textures available to the pass.
      * @param samples Raster samples per pixel in the render attachments.
+     * @param instanced Whether the vertex function indexes per-placement inputs.
+     * @param colorWrite Whether to store any fragment color outputs.
      * @return The Metal render pipeline for the requested configuration.
      */
     [[nodiscard]] id<MTLRenderPipelineState> LitPipeline(
         bool     hdr,
-        bool     blend,
+        MaterialBlendMode blend,
         bool     alphaTest,
         bool     transmission,
         bool     receivingShadows,
@@ -258,7 +284,8 @@ private:
         bool     substrateEffects,
         unsigned screenOutputs,
         unsigned samples,
-        bool     instanced = false);
+        bool     instanced,
+        bool     colorWrite);
     /**
      * @brief Rasterize the depth atlas into a texture readable by the color pass.
      * @param frame Recorded frame and the resources referenced by its passes.
@@ -594,7 +621,12 @@ private:
     /**
      * @brief Basic pipeline variants indexed by HDR, deformation, and blending bits.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 8>, 4> basic_pipelines_{};
+    std::array<std::array<id<MTLRenderPipelineState>, 4 * kMaterialBlendModes>, 4> basic_pipelines_{};
+
+    /**
+     * @brief Lazily retained color-masked states keyed by the address of each regular array slot.
+     */
+    std::unordered_map<const void*, id<MTLRenderPipelineState>> masked_color_pipelines_;
 
     /**
      * @brief Opaque full-raster instance pipelines keyed by sample count, guide attachments and HDR.
@@ -624,15 +656,11 @@ private:
     /**
      * @brief Lit shader variants specialized further by blending and render target format.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 2048>, 4> lit_pipelines_{};
-    // Inclusive depth testing for color draws, with and without depth writes.
-    id<MTLDepthStencilState> depth_state_;
-    id<MTLDepthStencilState> depth_read_state_;
-
+    std::array<std::array<id<MTLRenderPipelineState>, 1024 * kMaterialBlendModes>, 4> lit_pipelines_{};
     /**
-     * @brief Accept overlays at any depth while keeping the camera depth buffer unchanged.
+     * @brief States by comparison and depth-write enablement, independent of the color pipeline.
      */
-    id<MTLDepthStencilState> depth_disabled_state_;
+    std::array<std::array<id<MTLDepthStencilState>, 2>, kDepthFunctions> depth_states_{};
 
     /**
      * @brief Strict depth comparison for the light-space atlas.
@@ -656,7 +684,7 @@ private:
     /**
      * @brief Blended mirror pipelines indexed by retained coverage and color format.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 4>, 4> depth_mirror_pipelines_{};
+    std::array<std::array<id<MTLRenderPipelineState>, 4 * kMaterialBlendModes>, 4> depth_mirror_pipelines_{};
     /**
      * @brief Fullscreen reflection resolve for linear byte and floating-point targets.
      */
@@ -774,12 +802,17 @@ private:
     /**
      * @brief Point variants by deformation, topology, screen outputs, color format and blending.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 128>, 4> point_pipelines_{};
+    std::array<std::array<id<MTLRenderPipelineState>, 64 * kMaterialBlendModes>, 4> point_pipelines_{};
+
+    /**
+     * @brief Gaussian pipelines cached by sample count and attachment precision.
+     */
+    std::array<std::array<id<MTLRenderPipelineState>, 2>, 4> gaussian_pipelines_{};
 
     /**
      * @brief Wide-line pipelines by screen outputs, destination format and blending.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 32>, 4> wide_line_pipelines_{};
+    std::array<std::array<id<MTLRenderPipelineState>, 16 * kMaterialBlendModes>, 4> wide_line_pipelines_{};
 
     /**
      * @brief Halftone atlas writer, independent of the resolve's destination format.
@@ -875,16 +908,7 @@ MetalDevice::MetalDevice(bool enableGpuTiming)
             Pipeline(compositeVertex, compositeFragment, false, true, MTLPixelFormatRGBA16Float);
         output_ = Pipeline(compositeVertex, Function(@"OutputFragment"), false, false);
         // Keep the light-space compare independent of ordered color draws.
-        auto* depth                = [MTLDepthStencilDescriptor new];
-        depth.depthCompareFunction = MTLCompareFunctionLess;
-        depth.depthWriteEnabled    = YES;
-        shadow_depth_state_        = [device_ newDepthStencilStateWithDescriptor:depth];
-        depth.depthCompareFunction = MTLCompareFunctionLessEqual;
-        depth_state_               = [device_ newDepthStencilStateWithDescriptor:depth];
-        depth.depthWriteEnabled    = NO;
-        depth_read_state_          = [device_ newDepthStencilStateWithDescriptor:depth];
-        depth.depthCompareFunction = MTLCompareFunctionAlways;
-        depth_disabled_state_      = [device_ newDepthStencilStateWithDescriptor:depth];
+        shadow_depth_state_ = SceneDepthState(DepthFunction::LESS, true);
         white_                     = GetTexture(
             {1, 1}, MTLPixelFormatRGBA8Unorm, MTLTextureUsageShaderRead, MTLStorageModeShared);
         // Opaque white pixel in RGBA8 storage.
@@ -894,6 +918,31 @@ MetalDevice::MetalDevice(bool enableGpuTiming)
                     withBytes:&white
                   bytesPerRow:4];
     }
+}
+
+/**
+ * @brief Create depth states only for comparisons requested by a draw.
+ * @param function How the fragment depth is compared with its target.
+ * @param write Whether a passing fragment writes its depth.
+ * @return A retained device-local depth state.
+ */
+id<MTLDepthStencilState> MetalDevice::SceneDepthState(DepthFunction function, bool write) {
+    const auto index = DepthFunctionIndex(function);
+    auto& state = depth_states_[index][unsigned(write)];
+    if (!state) {
+        constexpr std::array<MTLCompareFunction, kDepthFunctions> kDepth{
+            MTLCompareFunctionNever, MTLCompareFunctionLess, MTLCompareFunctionEqual,
+            MTLCompareFunctionLessEqual, MTLCompareFunctionGreater, MTLCompareFunctionNotEqual,
+            MTLCompareFunctionGreaterEqual, MTLCompareFunctionAlways};
+        auto* descriptor = [MTLDepthStencilDescriptor new];
+        descriptor.depthCompareFunction = kDepth[index];
+        descriptor.depthWriteEnabled = write;
+        state = [device_ newDepthStencilStateWithDescriptor:descriptor];
+        if (!state) {
+            throw MetalError("Creating Metal depth state failed");
+        }
+    }
+    return state;
 }
 
 /**
@@ -925,6 +974,8 @@ id<MTLFunction> MetalDevice::Function(NSString* name) {
  * @param lightingBlend Blend configuration for the lighting pass.
  * @param samples Raster samples per pixel in the render attachments.
  * @param accumulate Add weighted color and alpha into the current attachment.
+ * @param materialBlend Scene material factors, if drawing a blended surface.
+ * @param colorWrite Whether to store any fragment color outputs.
  * @return The Metal render pipeline for the requested configuration.
  */
 id<MTLRenderPipelineState> MetalDevice::Pipeline(
@@ -936,7 +987,9 @@ id<MTLRenderPipelineState> MetalDevice::Pipeline(
     unsigned                         screenOutputs,
     std::optional<MTLBlendOperation> lightingBlend,
     unsigned                         samples,
-    bool                             accumulate) {
+    bool                             accumulate,
+    MaterialBlendMode                materialBlend,
+    bool                             colorWrite) {
     // Pipeline configuration for one vertex/fragment pair.
     auto* descriptor                      = [MTLRenderPipelineDescriptor new];
     descriptor.vertexFunction             = vertex;
@@ -944,9 +997,10 @@ id<MTLRenderPipelineState> MetalDevice::Pipeline(
     descriptor.rasterSampleCount          = samples;
     NSError* error                        = nil;
     descriptor.depthAttachmentPixelFormat = depth ? depthFormat : MTLPixelFormatInvalid;
-    // Blend and output state for the one color attachment.
+    // Preserve the attachment layout and coverage shader even when color writes are disabled.
     auto* attachment                = descriptor.colorAttachments[0];
     attachment.pixelFormat          = format;
+    attachment.writeMask            = colorWrite ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
     attachment.blendingEnabled      = blend || lightingBlend.has_value() || accumulate;
     attachment.rgbBlendOperation    = lightingBlend.value_or(MTLBlendOperationAdd);
     attachment.sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -955,15 +1009,28 @@ id<MTLRenderPipelineState> MetalDevice::Pipeline(
     attachment.sourceAlphaBlendFactor = lightingBlend ? MTLBlendFactorZero : MTLBlendFactorOne;
     attachment.destinationAlphaBlendFactor =
         lightingBlend || accumulate ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
+    if (materialBlend != MaterialBlendMode::NONE) {
+        constexpr std::array<MTLBlendFactor, 5> kFactors{
+            MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorOneMinusSourceAlpha,
+            MTLBlendFactorOneMinusSourceColor, MTLBlendFactorDestinationColor};
+        const auto factors = MaterialBlendFactors(materialBlend);
+        attachment.blendingEnabled = YES;
+        attachment.sourceRGBBlendFactor = kFactors[std::size_t(factors.source_rgb_)];
+        attachment.destinationRGBBlendFactor = kFactors[std::size_t(factors.destination_rgb_)];
+        attachment.sourceAlphaBlendFactor = kFactors[std::size_t(factors.source_alpha_)];
+        attachment.destinationAlphaBlendFactor = kFactors[std::size_t(factors.destination_alpha_)];
+    }
     if (screenOutputs != 0) {
         descriptor.colorAttachments[1].pixelFormat = screenSurfaceFormat;
+        descriptor.colorAttachments[1].writeMask   = attachment.writeMask;
         unsigned attachmentIndex                   = 2;
         // Pack only enabled responses into consecutive color slots to conserve tile storage on
         // Apple GPUs.
         for (unsigned index = 0; index < screenResponseFormats.size(); ++index) {
             if ((screenOutputs & (1u << index)) != 0) {
-                descriptor.colorAttachments[attachmentIndex++].pixelFormat =
-                    screenResponseFormats[index];
+                auto* response        = descriptor.colorAttachments[attachmentIndex++];
+                response.pixelFormat  = screenResponseFormats[index];
+                response.writeMask    = attachment.writeMask;
             }
         }
     }
@@ -978,9 +1045,20 @@ id<MTLRenderPipelineState> MetalDevice::Pipeline(
 }
 
 /**
+ * @brief Keep normal draws on their direct array cache and allocate masked states on demand.
+ * @param standard Stable slot owning the corresponding color-writing pipeline.
+ * @param colorWrite Whether the draw updates color attachments.
+ * @return Device-owned slot for the selected pipeline.
+ */
+id<MTLRenderPipelineState> __strong& MetalDevice::ColorPipeline(
+    id<MTLRenderPipelineState> __strong& standard, bool colorWrite) {
+    return colorWrite ? standard : masked_color_pipelines_[&standard];
+}
+
+/**
  * @brief Cache a forward pipeline for the resources that this draw actually reads.
  * @param hdr Whether the view stores HDR color.
- * @param blend Whether the draw blends premultiplied color.
+ * @param blend Native blend mode for the scene color attachment.
  * @param alphaTest Whether the shader tests alpha coverage.
  * @param transmission Whether the shader reads an opaque backdrop.
  * @param receivingShadows Whether the shader reads the light's depth atlas.
@@ -989,11 +1067,12 @@ id<MTLRenderPipelineState> MetalDevice::Pipeline(
  * @param screenOutputs Mask of the required screen-space lighting responses.
  * @param samples Raster samples per pixel in the render attachments.
  * @param instanced Whether the specialized vertex entry indexes per-placement data.
+ * @param colorWrite Whether to store any fragment color outputs.
  * @return Cached Metal pipeline state.
  */
 id<MTLRenderPipelineState> MetalDevice::LitPipeline(
     bool     hdr,
-    bool     blend,
+    MaterialBlendMode blend,
     bool     alphaTest,
     bool     transmission,
     bool     receivingShadows,
@@ -1001,15 +1080,16 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
     bool     substrateEffects,
     unsigned screenOutputs,
     unsigned samples,
-    bool     instanced) {
+    bool     instanced,
+    bool     colorWrite) {
     // A feature only creates a shader after a draw requests that combination. HDR and blend
     // variants reuse the same specialized function.
     const unsigned features = unsigned(alphaTest) | (unsigned(transmission) << 1) |
                               (unsigned(receivingShadows) << 2) | (screenOutputs << 3) |
                               (unsigned(clearcoat) << 6) | (unsigned(substrateEffects) << 7);
-    const unsigned key      = features | (unsigned(blend) << 8) | (unsigned(hdr) << 9) |
-                              (unsigned(instanced) << 10);
-    auto&          pipeline = lit_pipelines_[std::countr_zero(samples)][key];
+    const unsigned key      = features | (unsigned(hdr) << 8) | (unsigned(instanced) << 9) |
+                              (unsigned(blend) << 10);
+    auto& pipeline = ColorPipeline(lit_pipelines_[std::countr_zero(samples)][key], colorWrite);
     if (!pipeline) {
         auto& fragment = lit_fragments_[features];
         if (!fragment) {
@@ -1031,11 +1111,14 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
             Function(instanced ? @"InstancedLitVertex" : @"LitVertex"),
             fragment,
             true,
-            blend,
+            false,
             format,
             screenOutputs,
             std::nullopt,
-            samples);
+            samples,
+            false,
+            blend,
+            colorWrite);
     }
     return pipeline;
 }
@@ -2166,8 +2249,9 @@ void MetalDevice::DrawSceneRange(
                 continue;
             }
             // Depth policy is shared by meshes, wireframes, points and wide lines.
-            const auto depth = !item.material_.depth_test_ ? depth_disabled_state_ :
-                (item.DepthWrite() ? depth_state_ : depth_read_state_);
+            const auto comparison = item.material_.depth_test_ ? item.material_.depth_func_
+                                                               : DepthFunction::ALWAYS;
+            const auto depth = SceneDepthState(comparison, item.DepthWrite());
             if (depth != currentDepth) {
                 [encoder setDepthStencilState:depth];
                 currentDepth = depth;
@@ -2175,13 +2259,32 @@ void MetalDevice::DrawSceneRange(
             // Both vertex attributes and any triangle indices use the same GPU allocation.
             id<MTLBuffer> buffer = GetGeometry(item.geometry_);
             [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+            const auto gaussians = item.geometry_->GaussianInstances();
+            if (!gaussians.empty()) {
+                auto& pipeline = gaussian_pipelines_[sampleIndex][unsigned(hdr)];
+                if (!pipeline) {
+                    pipeline = Pipeline(Function(@"GaussianVertex"), Function(@"GaussianFragment"),
+                        true, true, hdr ? MTLPixelFormatRGBA16Float : colorFormat,
+                        0, std::nullopt, samples);
+                }
+                if (pipeline != currentPipeline) {
+                    [encoder setRenderPipelineState:pipeline];
+                    currentPipeline = pipeline;
+                }
+                [encoder setCullMode:MTLCullModeNone];
+                const glm::vec4 controls{pass.clip_shift_, item.material_.Opacity(), 0};
+                [encoder setVertexBytes:&controls length:sizeof(controls) atIndex:1];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                            vertexStart:0 vertexCount:4 instanceCount:gaussians.size()];
+                continue;
+            }
             const auto segments = item.geometry_->WideLineSegments();
             if (!segments.empty()) {
-                const bool blended = item.material_.Transparent();
+                const auto blend = item.material_.RasterBlendMode();
                 auto&      pipeline =
                     wide_line_pipelines_[sampleIndex]
-                                        [screenOutputs * 4 + unsigned(hdr) * 2 +
-                                         unsigned(blended)];
+                                        [kMaterialBlendModes * (screenOutputs * 2 + unsigned(hdr)) +
+                                         unsigned(blend)];
                 if (!pipeline) {
                     NSString* fragment =
                         screenOutputs == 0
@@ -2189,9 +2292,9 @@ void MetalDevice::DrawSceneRange(
                             : [NSString stringWithFormat:@"ScreenWideLineFragment%d",
                                                          std::popcount(screenOutputs)];
                     pipeline = Pipeline(
-                        Function(@"WideLineVertex"), Function(fragment), true, blended,
+                        Function(@"WideLineVertex"), Function(fragment), true, false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat, screenOutputs,
-                        std::nullopt, samples);
+                        std::nullopt, samples, false, blend);
                 }
                 if (pipeline != currentPipeline) {
                     [encoder setRenderPipelineState:pipeline];
@@ -2204,17 +2307,18 @@ void MetalDevice::DrawSceneRange(
                 [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
                 [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
                             vertexStart:0
-                            vertexCount:8
+                            vertexCount:WideLineVertexCount(controls)
                           instanceCount:segments.size()];
                 continue;
             }
             const auto points = item.geometry_->PointVertices();
             if (!points.empty()) {
-                const bool blended = item.material_.Transparent();
+                const auto blend   = item.material_.RasterBlendMode();
                 const bool unit    = item.points_.native_unit_;
                 const bool morphed = !item.morph_.empty();
-                const auto key = unsigned(morphed) * 64 + unsigned(unit) * 32 + screenOutputs * 4 +
-                                 unsigned(hdr) * 2 + unsigned(blended);
+                const auto key = kMaterialBlendModes *
+                    (unsigned(morphed) * 32 + unsigned(unit) * 16 + screenOutputs * 2 + unsigned(hdr)) +
+                    unsigned(blend);
                 auto& pipeline = point_pipelines_[sampleIndex][key];
                 if (!pipeline) {
                     NSString* fragment =
@@ -2229,11 +2333,11 @@ void MetalDevice::DrawSceneRange(
                         Function(vertex),
                         Function(fragment),
                         true,
-                        blended,
+                        false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
                         screenOutputs,
                         std::nullopt,
-                        samples);
+                        samples, false, blend);
                 }
                 [encoder setRenderPipelineState:pipeline];
                 [encoder setCullMode:MTLCullModeNone];
@@ -2282,7 +2386,7 @@ void MetalDevice::DrawSceneRange(
                 [encoder setVertexBytes:glm::value_ptr(transform) length:sizeof(Matrix) atIndex:1];
             }
             const bool  lit         = item.material_.UsesSurfaceShader();
-            const bool  transparent = item.material_.Transparent();
+            const auto  blend       = item.material_.RasterBlendMode();
             const bool  deformed    = !item.palette_.empty() || !item.morph_.empty();
             const auto* standard    = item.material_.Standard();
             const bool  coated      = standard && standard->clearcoat_ > 0;
@@ -2301,7 +2405,7 @@ void MetalDevice::DrawSceneRange(
                 const bool  alphaTest = cutoff > std::min(0.0f, item.material_.color_.a_);
                 pipeline              = LitPipeline(
                     hdr,
-                    transparent,
+                    blend,
                     alphaTest,
                     item.material_.Transmissive(),
                     shadows && item.receive_shadow_ && item.material_.ReceivesShadows(),
@@ -2325,17 +2429,18 @@ void MetalDevice::DrawSceneRange(
             } else if (item.reflection_depth_) {
                 // This path is reached in the blended range after any opaque lighting resolve.
                 auto& cached =
-                    depth_mirror_pipelines_[sampleIndex][unsigned(hdr) + 2 * unsigned(deformed)];
+                    depth_mirror_pipelines_[sampleIndex][4 * unsigned(blend) +
+                        unsigned(hdr) + 2 * unsigned(deformed)];
                 if (!cached) {
                     cached = Pipeline(
                         Function(deformed ? @"DeformedMeshVertex" : @"MeshVertex"),
                         Function(@"DepthMirrorFragment"),
                         true,
-                        true,
+                        false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
                         0,
                         std::nullopt,
-                        samples);
+                        samples, false, blend);
                 }
                 pipeline = cached;
             } else if (screenOutputs != 0) {
@@ -2356,18 +2461,18 @@ void MetalDevice::DrawSceneRange(
                 // A new opacity value updates uniforms. Only crossing into blending needs a
                 // different pipeline, which is cached independently of the value itself.
                 const auto key = unsigned(hdr) | (unsigned(deformed) << 1) |
-                                 (unsigned(transparent) << 2);
+                                 (unsigned(blend) << 2);
                 auto& cached = basic_pipelines_[sampleIndex][key];
                 if (!cached) {
                     cached = Pipeline(
                         Function(deformed ? @"DeformedMeshVertex" : @"MeshVertex"),
                         Function(@"MeshFragment"),
                         true,
-                        transparent,
+                        false,
                         hdr ? MTLPixelFormatRGBA16Float : colorFormat,
                         0,
                         std::nullopt,
-                        samples);
+                        samples, false, blend);
                 }
                 pipeline = cached;
             }

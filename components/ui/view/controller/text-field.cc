@@ -5,6 +5,7 @@
 
 #include "text-field.h"
 
+#include "text-block-layout.h"
 #include "../../attr/attributes.h"
 #include "../../renderer/text/text-layout.h"
 #include "../../renderer/paint-border-style.h"
@@ -77,9 +78,29 @@ constexpr float kCaretHeightScale = 1.25f;
 constexpr std::chrono::milliseconds kCaretPhase{500};
 
 /**
- * @brief Maximum number of stored undo or redo states.
+ * @brief Maximum number of retained committed edits.
  */
 constexpr std::size_t kUndoLimit = 64;
+
+/**
+ * @brief Default committed UTF-16 limit for an ordinary single-line editor.
+ */
+constexpr std::size_t kSingleLineLimit = 65536;
+
+/**
+ * @brief Default committed UTF-16 limit for a multiline editor.
+ */
+constexpr std::size_t kMultilineLimit = 1048576;
+
+/**
+ * @brief Maximum explicit UTF-16 capacity, including room for large document editors.
+ */
+constexpr std::size_t kExplicitTextLimit = 8 * kMultilineLimit;
+
+/**
+ * @brief Maximum search distance for a hard break that bounds local grapheme context.
+ */
+constexpr std::size_t kGraphemeContext = 4096;
 
 /**
  * @brief Collect caret stops for a UTF-16 string using ICU grapheme segmentation.
@@ -104,6 +125,15 @@ std::vector<std::uint32_t> FindGraphemeBreaks(std::u16string_view text) {
         }
     }
     return breaks;
+}
+
+/**
+ * @brief Identify common characters whose Unicode grapheme break property is Other.
+ * @param unit UTF-16 code unit next to a proposed boundary.
+ * @return True for printable ASCII and basic unified ideographs.
+ */
+bool IsSimpleGrapheme(char16_t unit) noexcept {
+    return (unit >= u' ' && unit <= u'~') || (unit >= u'\u4e00' && unit <= u'\u9fff');
 }
 
 /**
@@ -191,11 +221,12 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
         std::size_t size   = 0;
         const auto* end    = value.data() + value.size();
         const auto  parsed = std::from_chars(value.data(), end, size);
-        if (parsed.ec != std::errc{} || parsed.ptr != end || size > 1048576 ||
+        if (parsed.ec != std::errc{} || parsed.ptr != end || size > kExplicitTextLimit ||
             edit_.text_.size() > size) {
             return false;
         }
-        max_length_ = size;
+        max_length_         = size;
+        has_explicit_limit_ = true;
         undo_.clear();
         redo_.clear();
         return true;
@@ -255,12 +286,13 @@ bool TextField::SetText(std::string_view text) {
     if ((!text.empty() && value.empty()) || !IsValid(value)) {
         return false;
     }
+    CancelTextComposition();
+    document_revision_ += edit_.text_ != value;
     edit_.text_  = std::move(value);
     edit_.caret_ = edit_.anchor_ = edit_.text_.size();
     std::vector<std::uint32_t>().swap(grapheme_breaks_);
     undo_.clear();
     redo_.clear();
-    CancelTextComposition();
     InvalidateText();
     return true;
 }
@@ -308,6 +340,9 @@ bool TextField::SetMultiline(bool multiline) {
         multiline_ = previous;
         return false;
     }
+    if (!has_explicit_limit_) {
+        max_length_ = multiline ? kMultilineLimit : std::max(kSingleLineLimit, edit_.text_.size());
+    }
     undo_.clear();
     redo_.clear();
     if (previous != multiline_) {
@@ -324,13 +359,10 @@ bool TextField::SetMultiline(bool multiline) {
  * @param caret Moving endpoint in UTF-16 code units.
  */
 void TextField::SetSelection(std::size_t anchor, std::size_t caret) {
-    const auto& breaks = GetGraphemeBreaks();
-    ++revision_;
-    edit_.anchor_ = ClampBoundary(breaks, anchor);
-    edit_.caret_  = ClampBoundary(breaks, caret);
+    edit_.anchor_ = AlignOffset(anchor);
+    edit_.caret_  = AlignOffset(caret);
     CancelTextComposition();
-    reveal_caret_ = true;
-    ResetCaretBlink();
+    InvalidateSelection();
 }
 
 /**
@@ -368,6 +400,7 @@ void TextField::OnFocusChanged(bool focused) {
     reveal_caret_ = focused;
     ++revision_;
     if (!focused_) {
+        surrounding_context_.reset();
         dragging_ = false;
         CancelTextComposition();
     }
@@ -409,10 +442,15 @@ bool TextField::HasMarkedText() const noexcept {
  */
 bool TextField::OnPointer(const PointerEvent& event) {
     if (event.type_ == PointerEvent::Type::SCROLL) {
-        const auto available = std::max(0.f, GetBounds().height() - 2 * kInset);
-        if (multiline_ && paragraph_ && paragraph_->getHeight() > available) {
-            const auto next =
-                std::clamp(scroll_.y() + event.scroll_y_, 0.f, paragraph_->getHeight() - available);
+        if (!multiline_) {
+            return false;
+        }
+        const auto bounds = GetBounds();
+        LayoutText(std::max(1.f, bounds.width() - 2 * kInset));
+        const auto available = std::max(0.f, bounds.height() - 2 * kInset);
+        const auto total     = GetTextHeight();
+        if (total > available) {
+            const auto next = std::clamp(scroll_.y() + event.scroll_y_, 0.f, total - available);
             if (next != scroll_.y()) {
                 scroll_.fY    = next;
                 reveal_caret_ = false;
@@ -451,6 +489,15 @@ bool TextField::OnTextInput(const TextInputEvent& event) {
     const auto last  = std::max(edit_.anchor_, edit_.caret_);
     const auto range =
         event.replacement_.value_or(marked_.empty() ? std::pair(first, last) : marked_range_);
+    const auto updateMarkedSelection = [&](std::u16string_view marked) {
+        const auto align = [&](std::size_t index) {
+            index = std::min(index, marked.size());
+            return Detail::IsUtf16Boundary(marked, index) ? index : index - 1;
+        };
+        marked_anchor_       = align(event.mark_start_);
+        marked_caret_        = align(event.mark_end_);
+        marked_caret_hidden_ = event.hide_mark_caret_;
+    };
     switch (event.type_) {
     case TextInputEvent::Type::MARK: {
         if (event.text_.empty()) {
@@ -462,19 +509,39 @@ bool TextField::OnTextInput(const TextInputEvent& event) {
         if (event.text_.size() <= max_length_ && Detail::IsWellFormedUtf16(event.text_) &&
             Detail::IsUtf16Boundary(edit_.text_, markFirst) &&
             Detail::IsUtf16Boundary(edit_.text_, markLast)) {
-            const auto markOffset = [&](std::size_t index) {
-                index = std::min(index, event.text_.size());
-                return Detail::IsUtf16Boundary(event.text_, index) ? index : index - 1;
-            };
-            marked_range_        = {markFirst, markLast};
-            marked_              = event.text_;
-            marked_anchor_       = markOffset(event.mark_start_);
-            marked_caret_        = markOffset(event.mark_end_);
-            marked_caret_hidden_ = event.hide_mark_caret_;
-            InvalidateText();
+            const auto markedRange    = std::pair(markFirst, markLast);
+            const bool displayChanged = marked_range_ != markedRange || marked_ != event.text_;
+            if (displayChanged) {
+                auto       candidate     = event.text_;
+                const auto erased        = markLast - markFirst;
+                const auto displayLength = edit_.text_.size() - erased + candidate.size();
+                // A full-layout preedit is already materialized in the paragraph index.
+                const bool local = use_block_layout_ && focused_ &&
+                                   (marked_.empty() || block_layout_->HasPreedit()) &&
+                                   displayLength >= Detail::kLargeEditorTextLength &&
+                                   block_layout_->SetPreedit(markFirst, erased, candidate);
+                marked_       = std::move(candidate);
+                marked_range_ = markedRange;
+                updateMarkedSelection(marked_);
+                if (local) {
+                    display_length_ = displayLength;
+                    InvalidateSelection();
+                } else {
+                    InvalidateText();
+                }
+            } else {
+                updateMarkedSelection(marked_);
+                InvalidateSelection();
+            }
         }
         return true;
     }
+    case TextInputEvent::Type::MARK_SELECTION:
+        if (!marked_.empty()) {
+            updateMarkedSelection(marked_);
+            InvalidateSelection();
+        }
+        return true;
     case TextInputEvent::Type::UNMARK: CancelTextComposition(); return true;
     case TextInputEvent::Type::CONFIRM_MARKED:
         if (!marked_.empty()) {
@@ -500,6 +567,15 @@ bool TextField::OnTextInput(const TextInputEvent& event) {
  * @return Portable context with password values omitted.
  */
 TextInputState TextField::GetTextInputState() const {
+    return QueryTextInputState(TextInputQuery::FULL);
+}
+
+/**
+ * @brief Resolve only the parts of the editor snapshot requested by the native operation.
+ * @param query Requested text and candidate geometry.
+ * @return Portable context with password values omitted.
+ */
+TextInputState TextField::QueryTextInputState(TextInputQuery query) const {
     TextInputState state;
     state.revision_  = revision_;
     state.enabled_   = focused_;
@@ -507,8 +583,13 @@ TextInputState TextField::GetTextInputState() const {
     state.numeric_   = input_type_ == InputType::NUMBER || input_type_ == InputType::INTEGER;
     state.password_  = input_type_ == InputType::PASSWORD;
     if (!state.password_) {
-        state.text_         = edit_.text_;
-        state.marked_       = marked_;
+        state.document_revision_ = document_revision_;
+        state.text_length_       = edit_.text_.size();
+        state.marked_length_     = marked_.size();
+        if (query == TextInputQuery::FULL || query == TextInputQuery::TEXT) {
+            state.text_   = edit_.text_;
+            state.marked_ = marked_;
+        }
         state.marked_start_ = marked_anchor_;
         state.marked_end_   = marked_caret_;
         state.anchor_       = edit_.anchor_;
@@ -516,13 +597,26 @@ TextInputState TextField::GetTextInputState() const {
         if (!marked_.empty()) {
             state.marked_replacement_ = marked_range_;
         }
+        if (focused_ && (query == TextInputQuery::SURROUNDING ||
+                         query == TextInputQuery::VISIBLE_SURROUNDING)) {
+            if (!surrounding_context_) {
+                surrounding_context_ = Detail::MakeUtf8SurroundingText(
+                    edit_.text_, state, Detail::kNativeSurroundingLimit);
+            }
+            state.surrounding_ = surrounding_context_;
+        }
     }
-    if (focused_) {
-        const auto bounds   = GetBounds();
-        const auto geometry = ResolveTextGeometry(SkRect::MakeWH(bounds.width(), bounds.height()));
-        state.x_            = geometry.caret_.left();
-        state.y_            = geometry.caret_.top();
-        state.height_       = geometry.caret_.height();
+    if (focused_ && query != TextInputQuery::SUMMARY && query != TextInputQuery::TEXT) {
+        const auto bounds = GetBounds();
+        const bool exactCaret =
+            query != TextInputQuery::VISIBLE_CARET && query != TextInputQuery::VISIBLE_SURROUNDING;
+        const auto geometry =
+            ResolveTextGeometry(SkRect::MakeWH(bounds.width(), bounds.height()), exactCaret);
+        if (exactCaret || SkRect::Intersects(geometry.caret_, geometry.viewport_)) {
+            state.x_      = geometry.caret_.left();
+            state.y_      = geometry.caret_.top();
+            state.height_ = geometry.caret_.height();
+        }
     }
     return state;
 }
@@ -588,45 +682,63 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     SkPaint paint;
     paint.setAntiAlias(true);
 
-    const auto geometry = ResolveTextGeometry(bounds);
+    const auto geometry = ResolveTextGeometry(bounds, false);
     caret_rect_         = geometry.caret_;
     if (geometry.viewport_.isEmpty()) {
         return;
     }
+    scroll_ = geometry.scroll_;
     if (focused_) {
-        scroll_       = geometry.scroll_;
         reveal_caret_ = false;
     }
     const auto          x = geometry.origin_.x();
     const auto          y = geometry.origin_.y();
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.clipRect(geometry.viewport_);
-    if (focused_ && edit_.anchor_ != edit_.caret_ && marked_.empty()) {
-        paint.setColor(SkColorSetA(accent_, 80));
-        const auto start = GetDisplayOffset(std::min(edit_.anchor_, edit_.caret_));
-        const auto end   = GetDisplayOffset(std::max(edit_.anchor_, edit_.caret_));
-        for (const auto& box : paragraph_->getRectsForRange(
-                 start, end, RectHeightStyle::kMax, RectWidthStyle::kTight)) {
-            canvas.drawRect(box.rect.makeOffset(x, y), paint);
+    const auto start      = GetDisplayOffset(std::min(edit_.anchor_, edit_.caret_));
+    const auto end        = GetDisplayOffset(std::max(edit_.anchor_, edit_.caret_));
+    const auto paintBlock = [&](Detail::TextBlockLayout::Block block) {
+        auto&      paragraph = *block.paragraph_->Get();
+        const auto top       = y + block.top_;
+        if (focused_ && start < end && marked_.empty() && start < block.last_ &&
+            end > block.first_) {
+            const auto [first, last] = Detail::GetVisibleSelectionRange(
+                paragraph,
+                std::max(start, block.first_) - block.first_,
+                std::min(end, block.last_) - block.first_,
+                geometry.viewport_.top() - top,
+                geometry.viewport_.bottom() - top);
+            paint.setColor(SkColorSetA(accent_, 80));
+            for (const auto& box : paragraph.getRectsForRange(
+                     first, last, RectHeightStyle::kMax, RectWidthStyle::kTight)) {
+                canvas.drawRect(box.rect.makeOffset(x, top), paint);
+            }
         }
-    }
-    paragraph_->paint(&canvas, x, y);
+        block.paragraph_->Paint(canvas, x, top);
 
-    if (!marked_.empty() && input_type_ != InputType::PASSWORD) {
-        paint.setColor(accent_);
-        paint.setStrokeWidth(1);
-        for (const auto& box : paragraph_->getRectsForRange(
-                 marked_range_.first,
-                 marked_range_.first + marked_.size(),
-                 RectHeightStyle::kTight,
-                 RectWidthStyle::kTight)) {
-            canvas.drawLine(
-                box.rect.left() + x,
-                box.rect.bottom() + y,
-                box.rect.right() + x,
-                box.rect.bottom() + y,
-                paint);
+        const auto markEnd = marked_range_.first + marked_.size();
+        if (!marked_.empty() && input_type_ != InputType::PASSWORD &&
+            marked_range_.first < block.last_ && markEnd > block.first_) {
+            paint.setColor(accent_);
+            paint.setStrokeWidth(1);
+            for (const auto& box : paragraph.getRectsForRange(
+                     std::max(marked_range_.first, block.first_) - block.first_,
+                     std::min(markEnd, block.last_) - block.first_,
+                     RectHeightStyle::kTight,
+                     RectWidthStyle::kTight)) {
+                canvas.drawLine(
+                    box.rect.left() + x,
+                    box.rect.bottom() + top,
+                    box.rect.right() + x,
+                    box.rect.bottom() + top,
+                    paint);
+            }
         }
+    };
+    if (use_block_layout_) {
+        block_layout_->Visit(geometry.viewport_.top() - y, geometry.viewport_.height(), paintBlock);
+    } else {
+        paintBlock({&paragraph_, 0, display_length_, 0});
     }
     if (caret_visible_) {
         paint.setColor(text_color_);
@@ -680,6 +792,40 @@ const std::vector<std::uint32_t>& TextField::GetGraphemeBreaks() const {
 }
 
 /**
+ * @brief Align a caret to an ICU grapheme boundary using the minimum safe context.
+ * @param offset Requested UTF-16 position.
+ * @param forward True to choose the following boundary when inside a grapheme.
+ * @return Safe committed position.
+ */
+std::size_t TextField::AlignOffset(std::size_t offset, bool forward) const {
+    offset = std::min(offset, edit_.text_.size());
+    if (offset == 0 || offset == edit_.text_.size() ||
+        (IsSimpleGrapheme(edit_.text_[offset - 1]) && IsSimpleGrapheme(edit_.text_[offset]))) {
+        return offset;
+    }
+    const auto align = [&](const auto& breaks, std::size_t position) {
+        return forward ? *std::lower_bound(breaks.begin(), breaks.end(), position)
+                       : ClampBoundary(breaks, position);
+    };
+    if (block_layout_) {
+        const auto first  = offset - std::min(offset, kGraphemeContext);
+        const auto nearby = std::u16string_view(edit_.text_).substr(first, 2 * kGraphemeContext);
+        const auto local  = offset - first;
+        const auto before = nearby.find_last_of(Detail::kTextHardBreaks, local - 1);
+        const auto after  = nearby.find_first_of(Detail::kTextHardBreaks, local);
+        if ((first == 0 || before != std::u16string_view::npos) &&
+            (first + nearby.size() == edit_.text_.size() || after != std::u16string_view::npos)) {
+            // Hard breaks bound the grapheme context. Keep both units if the caret is inside CRLF.
+            const auto begin  = before == std::u16string_view::npos ? 0 : before;
+            const auto end    = after == std::u16string_view::npos ? nearby.size() : after + 1;
+            const auto breaks = FindGraphemeBreaks(nearby.substr(begin, end - begin));
+            return first + begin + align(breaks, local - begin);
+        }
+    }
+    return align(GetGraphemeBreaks(), offset);
+}
+
+/**
  * @brief Replace a selection or native IME range in one reversible edit.
  * @param first Initial code unit of the requested range.
  * @param last End code unit of the requested range.
@@ -700,50 +846,104 @@ bool TextField::Replace(
             return false;
         }
     } else {
-        const auto& breaks = GetGraphemeBreaks();
-        first              = ClampBoundary(breaks, first);
-        last               = ClampBoundary(breaks, std::max(first, last));
+        first = AlignOffset(first);
+        last  = AlignOffset(std::max(first, last));
     }
     const auto retained = edit_.text_.size() - (last - first);
     if (text.size() > max_length_ - retained) {
         CancelTextComposition();
         return false;
     }
-    auto next = edit_.text_;
-    next.replace(first, last - first, text);
-    CancelTextComposition();
-    if (!IsValid(next)) {
+    // Numeric grammar spans the whole value. Ordinary text only needs to validate the insertion.
+    auto           proposed = text;
+    std::u16string numeric;
+    if (input_type_ == InputType::NUMBER || input_type_ == InputType::INTEGER) {
+        numeric = edit_.text_;
+        numeric.replace(first, last - first, text);
+        proposed = numeric;
+    }
+    if (!IsValid(proposed)) {
+        CancelTextComposition();
         return false;
     }
-    const bool changed = next != edit_.text_;
+
+    auto       previous = std::u16string_view(edit_.text_).substr(first, last - first);
+    const auto prefix   = std::ranges::mismatch(previous, text).in1 - previous.begin();
+    previous.remove_prefix(prefix);
+    auto       insertion = text.substr(prefix);
+    const bool changed   = !previous.empty() || !insertion.empty();
     if (changed) {
-        // Passwords remain only in the current edit buffer.
-        if (input_type_ != InputType::PASSWORD) {
-            if (undo_.size() >= kUndoLimit) {
+        // Native replacements can include unchanged surrounding text on both sides.
+        const auto suffix =
+            std::mismatch(previous.rbegin(), previous.rend(), insertion.rbegin(), insertion.rend())
+                .first -
+            previous.rbegin();
+        previous.remove_suffix(suffix);
+        insertion.remove_suffix(suffix);
+        auto* history = input_type_ == InputType::PASSWORD ? nullptr : &undo_;
+        ReplaceCommittedSpan(first + prefix, previous.size(), insertion, history);
+        if (history) {
+            if (undo_.size() > kUndoLimit) {
                 undo_.pop_front();
             }
-            undo_.push_back(edit_);
             redo_.clear();
         }
-        edit_.text_ = std::move(next);
-        grapheme_breaks_.clear();
     }
-    edit_.anchor_ = edit_.caret_ = first + text.size();
+
+    const auto caret = first + text.size();
+    // Confirmation can borrow the marked string, so clear it after copying the replacement.
+    CancelTextComposition();
     if (selectionAfter) {
-        const auto& breaks = GetGraphemeBreaks();
-        edit_.anchor_      = ClampBoundary(breaks, selectionAfter->first);
-        edit_.caret_       = ClampBoundary(breaks, selectionAfter->second);
-    } else if (edit_.caret_ > 0 && edit_.caret_ < edit_.text_.size()) {
+        edit_.anchor_ = AlignOffset(selectionAfter->first);
+        edit_.caret_  = AlignOffset(selectionAfter->second);
+    } else {
         // Insertion or deletion can join characters on both sides of the edit.
-        const auto& breaks = GetGraphemeBreaks();
-        edit_.anchor_      = edit_.caret_ =
-            *std::lower_bound(breaks.begin(), breaks.end(), edit_.caret_);
+        edit_.anchor_ = edit_.caret_ = AlignOffset(caret, true);
     }
-    InvalidateText();
     if (changed) {
+        InvalidateText();
         NotifyChanged();
+    } else {
+        InvalidateSelection();
     }
     return true;
+}
+
+/**
+ * @brief Replace only the changed span and keep the document and history in sync on failure.
+ * @param offset Start of the replacement in UTF-16 code units.
+ * @param eraseCount Number of code units to replace.
+ * @param text Code units inserted at the offset.
+ * @param history Stack receiving the operation that restores the displaced text and selection.
+ */
+void TextField::ReplaceCommittedSpan(
+    std::size_t            offset,
+    std::size_t            eraseCount,
+    std::u16string_view    text,
+    std::deque<EditDelta>* history) {
+    if (history) {
+        history->push_back({
+            .text_        = edit_.text_.substr(offset, eraseCount),
+            .offset_      = offset,
+            .erase_count_ = text.size(),
+            .anchor_      = edit_.anchor_,
+            .caret_       = edit_.caret_,
+        });
+    }
+    try {
+        edit_.text_.replace(offset, eraseCount, text);
+    } catch (...) {
+        if (history) {
+            history->pop_back();
+        }
+        throw;
+    }
+    if (use_block_layout_ && (marked_.empty() || block_layout_->HasPreedit()) &&
+        (focused_ || inactive_caption_.empty())) {
+        block_layout_->UpdateSpan(offset, eraseCount, text);
+    }
+    ++document_revision_;
+    grapheme_breaks_.clear();
 }
 
 /**
@@ -763,10 +963,11 @@ bool TextField::Execute(TextCommand command, bool extend) {
         auto& from = command == TextCommand::UNDO ? undo_ : redo_;
         auto& to   = command == TextCommand::UNDO ? redo_ : undo_;
         if (!from.empty()) {
-            to.push_back(std::move(edit_));
-            edit_ = std::move(from.back());
+            const auto& delta = from.back();
+            ReplaceCommittedSpan(delta.offset_, delta.erase_count_, delta.text_, &to);
+            edit_.anchor_ = delta.anchor_;
+            edit_.caret_  = delta.caret_;
             from.pop_back();
-            grapheme_breaks_.clear();
             CancelTextComposition();
             InvalidateText();
             NotifyChanged();
@@ -789,20 +990,21 @@ bool TextField::Execute(TextCommand command, bool extend) {
     case TextCommand::RIGHT:
     case TextCommand::BACKSPACE:
     case TextCommand::DELETE_FORWARD: {
-        const auto& breaks = GetGraphemeBreaks();
-        const auto  prev   = std::lower_bound(breaks.begin(), breaks.end(), caret);
-        const auto  next   = std::upper_bound(breaks.begin(), breaks.end(), caret);
-        const auto  left   = prev == breaks.begin() ? 0 : *std::prev(prev);
-        const auto  right  = next == breaks.end() ? edit_.text_.size() : *next;
-        if (command == TextCommand::BACKSPACE || command == TextCommand::DELETE_FORWARD) {
-            if (first != last) {
-                return Replace(first, last, {});
-            }
-            return command == TextCommand::BACKSPACE ? Replace(left, caret, {})
-                                                     : Replace(caret, right, {});
+        const bool deleting = command == TextCommand::BACKSPACE || command == TextCommand::DELETE_FORWARD;
+        const bool backward = command == TextCommand::LEFT || command == TextCommand::BACKSPACE;
+        if (deleting && first != last) {
+            return Replace(first, last, {});
         }
-        caret = command == TextCommand::LEFT ? (!extend && first != last ? first : left)
-                                             : (!extend && first != last ? last : right);
+        if (!deleting && !extend && first != last) {
+            caret = backward ? first : last;
+            break;
+        }
+        const auto adjacent = AlignOffset(
+            backward ? caret - (caret > 0) : caret + (caret < edit_.text_.size()), !backward);
+        if (deleting) {
+            return backward ? Replace(adjacent, caret, {}) : Replace(caret, adjacent, {});
+        }
+        caret = adjacent;
         break;
     }
     case TextCommand::HOME: {
@@ -837,8 +1039,17 @@ bool TextField::Execute(TextCommand command, bool extend) {
  * @brief Clear the current paragraph so paint can rebuild it from edited text.
  */
 void TextField::InvalidateText() noexcept {
+    paragraph_.Reset();
+    use_block_layout_ = false;
+    InvalidateSelection();
+}
+
+/**
+ * @brief Refresh the candidate and caret after an operation that leaves display text unchanged.
+ */
+void TextField::InvalidateSelection() noexcept {
     ++revision_;
-    paragraph_.reset();
+    surrounding_context_.reset();
     reveal_caret_ = true;
     ResetCaretBlink();
 }
@@ -860,7 +1071,13 @@ void TextField::CancelTextComposition() noexcept {
         marked_anchor_       = 0;
         marked_caret_        = 0;
         marked_caret_hidden_ = false;
-        InvalidateText();
+        if (use_block_layout_ && block_layout_->HasPreedit()) {
+            block_layout_->ClearPreedit();
+            display_length_ = edit_.text_.size();
+            InvalidateSelection();
+        } else {
+            InvalidateText();
+        }
     }
 }
 
@@ -868,12 +1085,17 @@ void TextField::CancelTextComposition() noexcept {
  * @brief Emit the committed edit while preserving password privacy.
  */
 void TextField::NotifyChanged() {
-    const auto       callback = changed_;
-    ViewEvent::Value payload;
-    if (input_type_ != InputType::PASSWORD) {
-        payload = GetText();
+    const auto callback = changed_;
+    if (HasEventSubscriber("text-changed")) {
+        ViewEvent::Value payload;
+        if (input_type_ != InputType::PASSWORD) {
+            payload = GetText();
+        }
+        if (!EmitEvent("text-changed", std::move(payload))) {
+            return;
+        }
     }
-    if (EmitEvent("text-changed", std::move(payload)) && callback) {
+    if (callback) {
         (*callback)(*this);
     }
 }
@@ -884,26 +1106,39 @@ void TextField::NotifyChanged() {
  */
 void TextField::LayoutText(float width) const {
     const auto direction = GetWritingDirection();
-    if (paragraph_ && width == text_width_ && paragraph_direction_ == direction) {
+    if ((paragraph_.Get() || use_block_layout_) && width == text_width_ &&
+        paragraph_direction_ == direction) {
         return;
     }
-    paragraph_.reset();
+    if (paragraph_.Get() && multiline_ && paragraph_direction_ == direction) {
+        // Skia can reuse the immutable paragraph's glyph runs when only the wrap width changes.
+        paragraph_.Layout(width);
+        text_width_ = width;
+        return;
+    }
+    if (use_block_layout_ && paragraph_direction_ == direction && block_layout_->Reflow(width)) {
+        text_width_ = width;
+        return;
+    }
+    paragraph_.Reset();
+    use_block_layout_    = false;
     paragraph_direction_ = direction;
     text_width_          = width;
-    std::u16string display;
+    std::u16string ownedDisplay;
+    const auto*    display = &edit_.text_;
     if (input_type_ == InputType::PASSWORD) {
-        display.assign(GetGraphemeBreaks().size() - 1, u'\u2022');
+        ownedDisplay.assign(GetGraphemeBreaks().size() - 1, u'\u2022');
+        display = &ownedDisplay;
     } else if (marked_.empty() && !focused_ && !inactive_caption_.empty()) {
-        display = inactive_caption_;
-    } else {
-        display = edit_.text_;
-        if (!marked_.empty()) {
-            display.replace(
-                marked_range_.first, marked_range_.second - marked_range_.first, marked_);
-        }
+        display = &inactive_caption_;
+    } else if (!marked_.empty()) {
+        ownedDisplay = edit_.text_;
+        ownedDisplay.replace(
+            marked_range_.first, marked_range_.second - marked_range_.first, marked_);
+        display = &ownedDisplay;
     }
-    display_length_        = display.size();
-    const bool placeholder = display.empty() && !placeholder_.empty();
+    display_length_        = display->size();
+    const bool placeholder = display->empty() && !placeholder_.empty();
     TextStyle  textStyle;
     textStyle.setFontSize(font_size_);
     textStyle.setColor(
@@ -917,53 +1152,117 @@ void TextField::LayoutText(float width) const {
     const bool rtl = direction == YGDirectionRTL;
     style.setTextDirection(rtl ? TextDirection::kRtl : TextDirection::kLtr);
     style.setTextAlign(rtl && multiline_ ? TextAlign::kRight : TextAlign::kLeft);
-    auto builder = ParagraphBuilder::make(style, Detail::GetTextFonts(), Detail::GetTextUnicode());
+    alignment_x_ = 0;
+    if (multiline_ && !placeholder && display->size() >= Detail::kLargeEditorTextLength) {
+        if (!block_layout_) {
+            block_layout_ = std::make_unique<Detail::TextBlockLayout>();
+        }
+        if (block_layout_->Prepare(*display, width, style)) {
+            use_block_layout_ = true;
+            return;
+        }
+    }
+    block_layout_.reset();
+    auto builder = ParagraphBuilder::make(
+        style,
+        Detail::GetTextFonts(display->size() < Detail::kLargeEditorTextLength),
+        Detail::GetTextUnicode());
     if (!builder) {
         return;
     }
-    builder->addText(placeholder ? placeholder_ : display);
-    paragraph_             = builder->Build();
+    builder->addText(placeholder ? placeholder_ : *display);
+    paragraph_.Reset(builder->Build());
     const auto layoutWidth = multiline_ ? width : std::max(width, 1048576.f);
-    paragraph_->layout(layoutWidth);
-    alignment_x_ = rtl && !multiline_ ? std::max(0.f, width - paragraph_->getLongestLine() - 1) : 0;
+    paragraph_.Layout(layoutWidth);
+    alignment_x_ =
+        rtl && !multiline_ ? std::max(0.f, width - paragraph_.Get()->getLongestLine() - 1) : 0;
+}
+
+/**
+ * @brief Read the current height of shaped and estimated text.
+ * @return Logical text extent.
+ */
+float TextField::GetTextHeight() const noexcept {
+    if (use_block_layout_) {
+        return block_layout_->GetHeight();
+    }
+    auto* paragraph = paragraph_.Get();
+    return paragraph ? paragraph->getHeight() : 0;
 }
 
 /**
  * @brief Compute the geometry of the next frame using the current editor state.
  * @param bounds Last resolved bounds in editor-local logical pixels.
+ * @param exactCaret True to resolve an explicit native caret query even outside the viewport.
  * @return Candidate placement and the scroll offset that paint will commit.
  */
-Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds) const {
+Detail::TextFieldGeometry TextField::ResolveTextGeometry(const SkRect& bounds, bool exactCaret)
+    const {
     const auto viewport = bounds.makeInset(kInset, GetTextInsetY());
     if (viewport.isEmpty()) {
         return {};
     }
     LayoutText(viewport.width());
-    if (!paragraph_) {
+    if (!paragraph_.Get() && !use_block_layout_) {
         return {};
     }
 
-    const auto index  = marked_.empty() || input_type_ == InputType::PASSWORD
-                            ? GetDisplayOffset(edit_.caret_)
-                            : marked_range_.first + marked_caret_;
-    const auto caret  = GetCaret(index);
-    auto       scroll = scroll_;
-    if (focused_ && reveal_caret_) {
+    const auto index        = marked_.empty() || input_type_ == InputType::PASSWORD
+                                  ? GetDisplayOffset(edit_.caret_)
+                                  : marked_range_.first + marked_caret_;
+    const bool revealCaret  = focused_ && reveal_caret_;
+    const bool resolveCaret = focused_ && (exactCaret || revealCaret || !use_block_layout_);
+    auto       caret        = resolveCaret ? GetCaret(index) : SkRect::MakeEmpty();
+    auto       scroll       = scroll_;
+    const auto reveal       = [&] {
         // Preview the scroll so an immediate native query sees the same point as the next paint.
         if (caret.left() < scroll.x()) {
             scroll.fX = caret.left();
         } else if (caret.right() - scroll.x() > viewport.width()) {
             scroll.fX = caret.right() - viewport.width();
         }
-        if (caret.top() < scroll.y()) {
+        if (caret.top() < scroll.y() || caret.height() >= viewport.height()) {
             scroll.fY = caret.top();
         } else if (caret.bottom() - scroll.y() > viewport.height()) {
             scroll.fY = caret.bottom() - viewport.height();
+        }
+        if (use_block_layout_) {
+            scroll.fY =
+                std::clamp(scroll.y(), 0.f, std::max(0.f, GetTextHeight() - viewport.height()));
+        }
+    };
+    if (revealCaret) {
+        reveal();
+    }
+    if (use_block_layout_) {
+        for (;;) {
+            const auto requestedY = scroll.y();
+            scroll.fY             = block_layout_->PrepareViewport(requestedY, viewport.height());
+            if (!resolveCaret) {
+                break;
+            }
+            caret = GetCaret(index);
+            if (!revealCaret) {
+                break;
+            }
+            const auto preparedY = scroll.y();
+            reveal();
+            if (scroll.y() == preparedY || scroll.y() == requestedY) {
+                break;
+            }
+            // A measured block can shift the caret into a new viewport. Measure that viewport
+            // before committing the scroll so paint does not move the caret after positioning it.
         }
     }
 
     const auto origin =
         SkPoint::Make(kInset + alignment_x_ - scroll.x(), GetTextOriginY(scroll.y()));
+    // Scrolling can leave the caret in an oversized paragraph far from the visible blocks.
+    if (focused_ && !resolveCaret &&
+        block_layout_->IsBlockVisible(
+            index, viewport.top() - origin.y(), viewport.bottom() - origin.y())) {
+        caret = GetCaret(index);
+    }
     auto candidate = caret.makeOffset(origin.x(), origin.y());
     if (IsCenteredSingleLine()) {
         const auto height = std::min(font_size_ * kCaretHeightScale, viewport.height());
@@ -1010,17 +1309,17 @@ float TextField::GetTextInsetY() const noexcept {
 float TextField::GetTextOriginY(float scrollY) const noexcept {
     const float inset     = GetTextInsetY();
     const float alignment = vertical_alignment_.value_or(multiline_ ? 0.f : .5f);
-    if (alignment == 0 || !paragraph_) {
+    if (alignment == 0 || (!paragraph_.Get() && !use_block_layout_)) {
         return inset - scrollY;
     }
-    const auto blockHeight = std::max(paragraph_->getHeight(), font_size_ * kCaretHeightScale);
+    const auto blockHeight = std::max(GetTextHeight(), font_size_ * kCaretHeightScale);
     const auto height      = GetBounds().height();
     const auto spare       = height - 2 * inset - blockHeight;
     if (spare <= 0) {
         return inset - scrollY;
     }
-    if (IsCenteredSingleLine() && cap_height_) {
-        const auto baseline = paragraph_->getAlphabeticBaseline();
+    if (IsCenteredSingleLine() && cap_height_ && paragraph_.Get()) {
+        const auto baseline = paragraph_.Get()->getAlphabeticBaseline();
         if (std::isfinite(baseline) && baseline > 0) {
             // Align the typeface's cap band, which remains stable as the user edits the string.
             const auto centered = (height + *cap_height_) / 2 - baseline;
@@ -1036,27 +1335,32 @@ float TextField::GetTextOriginY(float scrollY) const noexcept {
  * @return Logical paragraph-local caret rectangle.
  */
 SkRect TextField::GetCaret(std::size_t index) const {
-    const auto height = font_size_ * kCaretHeightScale;
-    if (!paragraph_ || display_length_ == 0) {
+    const auto height    = font_size_ * kCaretHeightScale;
+    const auto block     = use_block_layout_
+                               ? block_layout_->GetBlockAt(index)
+                               : Detail::TextBlockLayout::Block{&paragraph_, 0, display_length_, 0};
+    auto*      paragraph = block.paragraph_ ? block.paragraph_->Get() : nullptr;
+    if (!paragraph || block.first_ == block.last_) {
         const auto x = paragraph_direction_ == YGDirectionRTL
                            ? std::max(0.f, text_width_ - alignment_x_ - 1)
                            : 0.f;
-        return SkRect::MakeXYWH(x, 0, 1, height);
+        return SkRect::MakeXYWH(x, block.top_, 1, height);
     }
-    index            = std::min(index, display_length_);
-    const bool after = index == display_length_;
+    index            = std::clamp(index, block.first_, block.last_) - block.first_;
+    const bool after = index == block.last_ - block.first_;
     // A one-code-unit selection can cut a surrogate pair or a joined emoji cluster.
     Paragraph::GlyphInfo glyph;
-    if (paragraph_->getGlyphInfoAtUTF16Offset(after ? index - 1 : index, &glyph)) {
+    if (paragraph->getGlyphInfoAtUTF16Offset(after ? index - 1 : index, &glyph)) {
         const auto& bounds = glyph.fGraphemeLayoutBounds;
         const bool  right  = after == (glyph.fDirection == TextDirection::kLtr);
         return SkRect::MakeXYWH(
             right ? bounds.right() : bounds.left(),
-            bounds.top(),
+            bounds.top() + block.top_,
             1,
             std::max(height, bounds.height()));
     }
-    return SkRect::MakeXYWH(0, std::max(0.f, paragraph_->getHeight() - height), 1, height);
+    return SkRect::MakeXYWH(
+        0, block.top_ + std::max(0.f, paragraph->getHeight() - height), 1, height);
 }
 
 /**
@@ -1066,17 +1370,22 @@ SkRect TextField::GetCaret(std::size_t index) const {
  * @return Closest committed UTF-16 grapheme boundary.
  */
 std::size_t TextField::HitIndex(float x, float y) const {
-    if (!paragraph_ || display_length_ == 0) {
-        return 0;
+    y -= GetTextOriginY(scroll_.y());
+    const auto block     = use_block_layout_
+                               ? block_layout_->GetBlockAtY(y)
+                               : Detail::TextBlockLayout::Block{&paragraph_, 0, display_length_, 0};
+    auto*      paragraph = block.paragraph_ ? block.paragraph_->Get() : nullptr;
+    if (!paragraph || block.first_ == block.last_) {
+        return block.first_;
     }
-    const auto glyph = paragraph_->getGlyphPositionAtCoordinate(
-        x - kInset - alignment_x_ + scroll_.x(), y - GetTextOriginY(scroll_.y()));
-    const auto  index  = static_cast<std::size_t>(std::max(0, glyph.position));
-    const auto& breaks = GetGraphemeBreaks();
+    const auto glyph = paragraph->getGlyphPositionAtCoordinate(
+        x - kInset - alignment_x_ + scroll_.x(), y - block.top_);
+    const auto index = block.first_ + static_cast<std::size_t>(std::max(0, glyph.position));
     if (input_type_ == InputType::PASSWORD) {
+        const auto& breaks = GetGraphemeBreaks();
         return breaks[std::min(index, breaks.size() - 1)];
     }
-    return ClampBoundary(breaks, index);
+    return AlignOffset(index);
 }
 
 /**
@@ -1085,8 +1394,8 @@ std::size_t TextField::HitIndex(float x, float y) const {
  */
 AccessibilityRole TextField::GetAccessibilityRole() const noexcept {
     return input_type_ == InputType::PASSWORD ? AccessibilityRole::PASSWORD_FIELD
-                                              : multiline_ ? AccessibilityRole::TEXT_AREA
-                                                           : AccessibilityRole::TEXT_FIELD;
+           : multiline_                       ? AccessibilityRole::TEXT_AREA
+                                              : AccessibilityRole::TEXT_FIELD;
 }
 
 /**
@@ -1096,8 +1405,27 @@ AccessibilityRole TextField::GetAccessibilityRole() const noexcept {
 void TextField::DescribeAccessibility(AccessibilityNode& node) const {
     node.name_ = Detail::ToUtf8(placeholder_);
     if (input_type_ != InputType::PASSWORD) {
-        node.value_ = GetText();
+        node.text_ =
+            AccessibilityText{edit_.text_.size(), std::minmax(edit_.anchor_, edit_.caret_)};
+        if (node.query_ == AccessibilityQuery::FULL) {
+            node.value_ = GetText();
+        }
     }
+}
+
+/**
+ * @brief Read a substring of the public committed value without shaping or converting the document.
+ * @param first First UTF-16 code unit to read.
+ * @param count UTF-16 length of the span.
+ * @return Owned UTF-16 span, or no value if the editor is private or the range is invalid.
+ */
+std::optional<std::u16string> TextField::ReadAccessibilityText(std::size_t first, std::size_t count)
+    const {
+    if (input_type_ == InputType::PASSWORD || first > edit_.text_.size() ||
+        count > edit_.text_.size() - first) {
+        return {};
+    }
+    return edit_.text_.substr(first, count);
 }
 
 }

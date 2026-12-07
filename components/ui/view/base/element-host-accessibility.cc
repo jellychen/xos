@@ -89,6 +89,18 @@ AccessibilityHit ElementHost::HitTestAccessibility(SkPoint position) const {
  * @return Current properties of a visible control, or empty if the handle is stale.
  */
 std::optional<AccessibilityNode> ElementHost::GetAccessibilityNode(const Element& element) const {
+    return QueryAccessibilityNode(element, AccessibilityQuery::FULL);
+}
+
+/**
+ * @brief Describe live semantics after validating visibility and ownership.
+ * @param element Candidate element borrowed for the query.
+ * @param query Properties needed by the adapter.
+ * @return Current properties of a visible control, or empty for an unavailable handle.
+ */
+std::optional<AccessibilityNode> ElementHost::QueryAccessibilityNode(
+    const Element&     element,
+    AccessibilityQuery query) const {
     const auto role   = element.GetAccessibilityRole();
     auto       bounds = GetAccessibilityBounds(element);
     if (role == AccessibilityRole::NONE || !bounds.intersect(SkRect::MakeSize(viewport_))) {
@@ -108,11 +120,31 @@ std::optional<AccessibilityNode> ElementHost::GetAccessibilityNode(const Element
         element.IsEnabled() && (role == AccessibilityRole::LABEL ||
                                 role == AccessibilityRole::LIST || element.CanReceiveFocus());
     node.focused_ = HasActiveKeyboardFocus(element);
+    node.query_   = query;
     element.DescribeAccessibility(node);
     if (element.accessibility_label_) {
         node.name_ = *element.accessibility_label_;
     }
     return node;
+}
+
+/**
+ * @brief Read a validated span without serializing the rest of the editable value.
+ * @param element Borrowed candidate editor.
+ * @param first First UTF-16 code unit to read.
+ * @param count UTF-16 length of the span.
+ * @return Owned UTF-16 substring or no value for an invalid target or range.
+ */
+std::optional<std::u16string> ElementHost::GetAccessibilityTextRange(
+    const Element& element,
+    std::size_t    first,
+    std::size_t    count) const {
+    const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
+    if (!node || node->role_ == AccessibilityRole::PASSWORD_FIELD || !node->text_ ||
+        first > node->text_->length_ || count > node->text_->length_ - first) {
+        return {};
+    }
+    return element.ReadAccessibilityText(first, count);
 }
 
 /**
@@ -170,7 +202,8 @@ bool ElementHost::PerformAccessibilityRowAction(
 std::shared_ptr<Element> ElementHost::GetAccessibleFocus() const {
     auto element = focused_.lock();
     if (element) {
-        if (const auto node = GetAccessibilityNode(*element); node && node->focused_) {
+        if (const auto node = QueryAccessibilityNode(*element, AccessibilityQuery::METADATA);
+            node && node->focused_) {
             return element;
         }
     }
@@ -188,7 +221,7 @@ bool ElementHost::PerformAccessibilityAction(
     Element&            element,
     AccessibilityAction action,
     std::u16string_view text) {
-    const auto node = GetAccessibilityNode(element);
+    const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
     if (!node || !node->enabled_ || node->role_ == AccessibilityRole::LABEL) {
         return false;
     }
@@ -207,13 +240,13 @@ bool ElementHost::PerformAccessibilityAction(
             !element.RequestFocus() || focused_.lock().get() != &element) {
             return false;
         }
-        const auto state = element.GetTextInputState();
+        const auto state = element.QueryTextInputState(TextInputQuery::SUMMARY);
         if (!state.enabled_ || state.password_) {
             return false;
         }
         TextInputEvent edit;
         edit.type_        = TextInputEvent::Type::REPLACE;
-        edit.replacement_ = std::pair(std::size_t{0}, state.text_.size());
+        edit.replacement_ = std::pair(std::size_t{0}, state.GetTextLength());
         edit.text_        = text;
         return OnTextInput(edit);
     }

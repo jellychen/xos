@@ -6,10 +6,11 @@
 #include "peer-transfer.h"
 
 #include "bencode.h"
+#include "piece-batch.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
-#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -17,7 +18,11 @@ namespace XOS::Torrent::Detail {
 
 namespace {
 
-/** @brief Opens a connection and checks that the remote peer uses the requested info hash. */
+using namespace std::chrono_literals;
+
+/**
+ * @brief Opens a connection and checks that the remote peer uses the requested info hash.
+ */
 Socket OpenPeer(
     const Peer&   endpoint,
     const Digest& hash,
@@ -34,14 +39,30 @@ Socket OpenPeer(
     return socket;
 }
 
-/** @brief Reads a named integer from an extension header, or returns minus one when absent. */
+/**
+ * @brief Reads a named integer from an extension header, or returns minus one when absent.
+ */
 std::int64_t Integer(const Bencode& message, std::size_t entry, std::string_view name) {
     const auto& value = message.At(message.Find(entry, name));
     return value.kind_ == Kind::INTEGER ? value.integer_ : -1;
 }
 
-/** @brief Applies choke and availability messages to the state of an outgoing peer. */
-void ApplyControl(std::string_view frame, std::string& bits, bool& choked, std::size_t pieces) {
+/**
+ * @brief Updates peer availability, choke state, and its BEP 10 request limit.
+ * @param frame Control or extension message.
+ * @param bits Remote piece availability.
+ * @param choked Whether the peer accepts requests.
+ * @param pieces Valid piece count.
+ * @param window Current number of outstanding requests the peer accepts.
+ * @param windowLimit Local ceiling for the peer's request queue.
+ */
+void ApplyControl(
+    std::string_view frame,
+    std::string&     bits,
+    bool&            choked,
+    std::size_t      pieces,
+    std::size_t&     window,
+    std::size_t      windowLimit) {
     if (frame.empty()) {
         return;
     }
@@ -56,51 +77,63 @@ void ApplyControl(std::string_view frame, std::string& bits, bool& choked, std::
         }
     } else if (frame.front() == 5 && frame.size() == bits.size() + 1) {
         bits.assign(frame.substr(1));
-    }
-}
-
-/** @brief Receives one piece into a reused buffer using pipelined block requests. */
-void ReadPiece(
-    Wire&           wire,
-    std::uint32_t   index,
-    std::span<char> data,
-    std::string&    bits,
-    bool&           choked,
-    std::size_t     pieces) {
-    const auto size   = static_cast<std::uint32_t>(data.size());
-    const auto blocks = (size + kBlockLength - 1) / kBlockLength;
-    for (std::uint32_t first = 0; first < blocks;) {
-        constexpr std::uint32_t kWindow = 32;
-        const auto              last    = std::min(first + kWindow, blocks);
-        wire.Request(index, first, last, size);
-        std::uint32_t received = 0;
-        const auto    expected = (std::uint64_t{1} << (last - first)) - 1;
-        while (received != expected) {
-            const auto frame = wire.Read();
-            if (frame.size() < 9 || frame.front() != 7) {
-                ApplyControl(frame, bits, choked, pieces);
-                if (choked) {
-                    throw std::runtime_error("Peer choked an active request window");
-                }
-                continue;
-            }
-            const auto offset = LoadU32(frame.data() + 5);
-            const auto block  = offset / kBlockLength;
-            if (LoadU32(frame.data() + 1) != index || offset % kBlockLength != 0 || block < first ||
-                block >= last || frame.size() != 9 + std::min(kBlockLength, size - offset)) {
-                continue;
-            }
-            const auto flag = std::uint32_t{1} << (block - first);
-            if ((received & flag) == 0) {
-                std::memcpy(data.data() + offset, frame.data() + 9, frame.size() - 9);
-                received |= flag;
-            }
+    } else if (frame.size() >= 2 && frame[0] == 20 && frame[1] == 0) {
+        const Bencode hello(frame.substr(2));
+        const auto    advertised = Integer(hello, 1, "reqq");
+        if (advertised > 0) {
+            window = static_cast<std::size_t>(std::min<std::int64_t>(advertised, windowLimit));
         }
-        first = last;
     }
 }
 
-/** @brief Replies to a valid ut_metadata request, using the peer's advertised id. */
+/**
+ * @brief Refills the request window as responses arrive and writes verified pieces immediately.
+ * @param wire Peer socket and framing.
+ * @param batch Storage and duplicate tracking for claimed pieces.
+ * @param requests All block coordinates for the batch.
+ * @param job Transfer receiving verified progress.
+ * @param bits Remote piece availability.
+ * @param choked Whether the remote peer accepts more requests.
+ * @param pieces Valid piece count.
+ * @param window Advertised maximum outstanding requests.
+ * @param windowLimit Local ceiling for the peer's request queue.
+ */
+void ReadBatch(
+    Wire&                         wire,
+    PieceBatch&                   batch,
+    std::span<const BlockRequest> requests,
+    Job&                          job,
+    std::string&                  bits,
+    bool&                         choked,
+    std::size_t                   pieces,
+    std::size_t&                  window,
+    std::size_t                   windowLimit) {
+    std::size_t next     = 0;
+    auto        deadline = std::chrono::steady_clock::now() + 60s;
+    while (!choked && (next < requests.size() || batch.Outstanding() != 0)) {
+        // Refill in groups to limit writes while keeping useful blocks in flight.
+        const auto outstanding = batch.Outstanding();
+        if (next < requests.size() && outstanding <= window / 2) {
+            const auto count = std::min(window - outstanding, requests.size() - next);
+            wire.Request(requests.subspan(next, count));
+            batch.Sent(count);
+            next += count;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            throw std::runtime_error("Peer stopped making progress on requested blocks");
+        }
+        const auto frame = wire.Read();
+        if (batch.Accept(frame, job)) {
+            deadline = std::chrono::steady_clock::now() + 60s;
+        } else {
+            ApplyControl(frame, bits, choked, pieces, window, windowLimit);
+        }
+    }
+}
+
+/**
+ * @brief Replies to a valid ut_metadata request, using the peer's advertised id.
+ */
 void ServeInfo(Wire& wire, std::string_view frame, char extension, std::string_view info) {
     const Bencode request(frame.substr(2));
     const auto    index = Integer(request, 1, "piece");
@@ -117,12 +150,10 @@ void ServeInfo(Wire& wire, std::string_view frame, char extension, std::string_v
 
 }
 
-/** @brief Obtains the magnet metadata and validates its exact v1 SHA-1 digest. */
-std::string FetchInfo(
-    const Peer&             endpoint,
-    const Digest&           hash,
-    const Digest&           id,
-    const std::atomic_bool& stop) {
+/**
+ * @brief Obtains the magnet metadata and validates its exact v1 SHA-1 digest.
+ */
+std::string FetchInfo(const Peer& endpoint, const Digest& hash, const Digest& id, StopSignal stop) {
     bool extensions = false;
     auto socket     = OpenPeer(endpoint, hash, id, stop, extensions);
     if (!extensions) {
@@ -181,8 +212,20 @@ std::string FetchInfo(
     return result;
 }
 
-/** @brief Downloads verified pieces offered by an outgoing peer. */
-void DownloadPieces(const Peer& endpoint, const Digest& id, Swarm& swarm, Job& job) {
+/**
+ * @brief Downloads verified pieces offered by an outgoing peer.
+ * @param endpoint Remote address and port.
+ * @param id Local peer identity.
+ * @param swarm Shared scheduler and destination.
+ * @param job Transfer state receiving verified progress.
+ * @param windowLimit Local ceiling for the peer's request queue.
+ */
+void DownloadPieces(
+    const Peer&   endpoint,
+    const Digest& id,
+    Swarm&        swarm,
+    Job&          job,
+    std::size_t   windowLimit) {
     bool             extensions = false;
     const StopSignal stop(job.StopFlag(), &swarm.DoneFlag());
     auto             socket = OpenPeer(endpoint, swarm.meta_.hash_, id, stop, extensions);
@@ -193,40 +236,36 @@ void DownloadPieces(const Peer& endpoint, const Digest& id, Swarm& swarm, Job& j
     wire.Send(2);
     const auto  pieces = swarm.meta_.PieceCount();
     std::string bits((pieces + 7) / 8, '\0');
-    std::string payload;
+    PieceBatch  batch(swarm);
     bool        choked = true;
     std::size_t cursor = 0;
+    // Keep a modest queue for peers that do not advertise a limit.
+    std::size_t window = std::min(kDefaultBlockRequests, windowLimit);
 
     job.AddPeer(1);
+    auto unchokeDeadline = std::chrono::steady_clock::now() + 60s;
     try {
-        while (!job.StopFlag().load() && !swarm.IsComplete()) {
-            const auto index = choked ? std::nullopt : swarm.Claim(bits, cursor);
-            if (!index) {
-                if (!choked && bits.find_first_not_of('\0') != bits.npos) {
-                    break;
+        while (!stop.IsSet()) {
+            if (choked) {
+                if (std::chrono::steady_clock::now() >= unchokeDeadline) {
+                    throw std::runtime_error("Peer did not resume accepting requests");
                 }
-                ApplyControl(wire.Read(), bits, choked, pieces);
+                ApplyControl(wire.Read(), bits, choked, pieces, window, windowLimit);
                 continue;
             }
-            try {
-                payload.resize(swarm.meta_.PieceSize(*index));
-                ReadPiece(wire, *index, payload, bits, choked, pieces);
-                if (!swarm.meta_.Verify(*index, payload)) {
-                    throw std::runtime_error("Torrent peer sent a corrupt piece");
-                }
-                if (job.StopFlag().load()) {
-                    swarm.Release(*index);
+            const auto requests = batch.Begin(bits, cursor, window);
+            if (requests.empty()) {
+                if (bits.find_first_not_of('\0') != bits.npos) {
                     break;
                 }
-                try {
-                    swarm.Save(job, *index, payload);
-                } catch (...) {
-                    job.Close(std::current_exception());
-                    throw;
-                }
-            } catch (...) {
-                swarm.Release(*index);
-                throw;
+                ApplyControl(wire.Read(), bits, choked, pieces, window, windowLimit);
+                continue;
+            }
+            ReadBatch(wire, batch, requests, job, bits, choked, pieces, window, windowLimit);
+            if (choked) {
+                // A normal choke discards pending requests. Keep the connection for its next turn.
+                batch.Release();
+                unchokeDeadline = std::chrono::steady_clock::now() + 60s;
             }
         }
     } catch (...) {
@@ -236,7 +275,9 @@ void DownloadPieces(const Peer& endpoint, const Digest& id, Swarm& swarm, Job& j
     job.AddPeer(-1);
 }
 
-/** @brief Exchanges metadata and serves bounded blocks for a held seed. */
+/**
+ * @brief Exchanges metadata and serves bounded blocks for a held seed.
+ */
 void SeedPeer(
     Socket&&                socket,
     const Handshake&        handshake,

@@ -48,6 +48,25 @@ int main() {
 
 `Bind()` 接收常量、普通函数、具名参数类型的 lambda 或一组对象属性。数据和函数可以放在同一个花括号列表里。每个新绑定都是只读、不可删除的自有属性。绑定使用同名属性时会抛出异常。
 
+## 启动时挂载扩展
+
+在宿主的 xmake 目标中使用 `add_deps("interpreter_binding")`。创建解释器后、运行应用脚本前，调用 `InstallAll(js)` 注册全部扩展，也可以用 `Console::Install(js)` 和 `Performance::Install(js)` 按需挂载。通过 `CreateContext()` 创建的上下文独立选择扩展。每个上下文中，同一扩展只需挂载一次。
+
+```cpp
+#include <components/interpreter-binding/interpreter-binding.h>
+#include <components/interpreter/interpreter.h>
+
+int main() {
+    XOS::Interpreter::Interpreter js;
+    XOS::InterpreterBinding::InstallAll(js);
+    js.Run("console.log('启动耗时', performance.now(), 'ms');");
+}
+```
+
+`console` 支持 `debug`、`log`、`info`、`warn` 和 `error`。默认将 `warn` 和 `error` 写入标准错误，其余写入标准输出。`InstallAll()` 和 `Console::Install()` 都支持传入接收 `(level, message)` 的宿主回调。宿主消息将各参数转换为字符串并用空格连接，V8 仍接收原始参数。
+
+`performance.now()` 返回从挂载起累计的单调毫秒数。`performance.timeOrigin` 返回挂载时的 Unix 时间戳，单位同样为毫秒。
+
 ## 绑定 C++ 类
 
 ```cpp
@@ -301,6 +320,39 @@ auto copy = object.GetValue<Panel>();
 ```
 
 将 JS 对象直接读成结构体时，只访问顶层映射登记的属性，嵌套数据按普通值转换。缺失的 `std::optional` 字段为空，缺失的必填字段或类型不匹配会报错。需要自定义单向转换时，仍可提供 `ValueConverter<T>::ToValue` 或 `FromValue`。
+
+## 异常回调
+
+用 `SetExceptionHandler()` 接收同步执行时传到 C++ 的 JS 异常。回调会收到错误消息、实际脚本名、行列号和可用的 JS 堆栈。即使回调本身抛出异常，原来的 C++ 调用仍会以 `std::runtime_error` 报告原始 JS 错误。
+
+```cpp
+#include <components/interpreter/interpreter.h>
+
+#include <iostream>
+#include <stdexcept>
+
+int main() {
+    XOS::Interpreter::Interpreter js;
+    js.SetExceptionHandler([](const XOS::Interpreter::ScriptException& error) {
+        std::cerr << error.source_name_ << ':' << error.line_ << ':' << error.column_
+                  << ' ' << error.message_ << '\n';
+        if (!error.stack_.empty()) {
+            std::cerr << error.stack_ << '\n';
+        }
+    });
+
+    try {
+        js.Run("throw new Error('无法打开文档');", "document.js");
+    } catch (const std::runtime_error&) {
+        return 1;
+    }
+    return 0;
+}
+```
+
+- 每个 context 单独设置回调，回调在解释器线程上同步执行。再次设置会替换当前回调，传入空回调 `js.SetExceptionHandler({})` 会清除它。
+- 语法错误、执行错误、函数和属性访问中传到 C++ 的异常都会通知。JS 自己捕获的异常不会通知。异步 Promise 拒绝由 JS 的 `.catch()` 处理。
+- 行号和列号从 1 开始，未知时为 0。堆栈不可用时为空。需要在回调返回后保留诊断时，可复制 `ScriptException`。
 
 ## GC 和内存统计
 

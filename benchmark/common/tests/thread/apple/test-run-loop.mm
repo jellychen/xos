@@ -3,7 +3,10 @@
  * @brief Validates native wakeups, delayed tasks and bounded dispatch on the Apple run loop.
  */
 
-#include "../../../../../common/thread/apple/run-loop.h"
+#include "../../../../../common/thread/backend/apple/run-loop.h"
+#include "../../../../../common/thread/event-looper.h"
+#include "../../../../../common/time/one-shot-timer.h"
+#include "../../../../../common/timer/timer.h"
 #include "../detail/test-native-task-runner.h"
 #include "../../../../../common/thread/post-task-and-reply.h"
 #include "../../../../../common/diagnostics/check.h"
@@ -199,6 +202,94 @@ void CheckNestedLoop() {
     CHECK(nestedTimerFired);
 }
 
+/**
+ * @brief Verify hosted timers dispatch and that stopping Common leaves the host running.
+ */
+void CheckEventLooperHostTimer() {
+    auto created = EventLooper::Create(EventLooper::Mode::HOST, 1);
+    CHECK(created);
+    auto&      loop   = *created.GetValue();
+    const auto runner = EventLooper::CurrentTaskRunner();
+    CHECK(runner.TryPostAt(
+        OnceCallback<void()>([] { CHECK(false); }), Deadline::After(3s).GetTimePoint()));
+    bool timerFired = false;
+    CHECK(Timer::Current()->SetTimeout(
+        [&] {
+            CHECK(EventLooper::Current() == &loop && runner.RunsTasksInCurrentSequence());
+            timerFired = true;
+            loop.Quit();
+        },
+        5));
+    CHECK(PumpUntil([&] { return timerFired; }));
+    CHECK(!loop.GetTaskRunner().TryPost(OnceCallback<void()>([] { CHECK(false); })));
+
+    bool                  hostFired = false;
+    CFRunLoopTimerContext context{};
+    context.info     = &hostFired;
+    const auto timer = CFRunLoopTimerCreate(
+        nullptr,
+        CFAbsoluteTimeGetCurrent(),
+        0,
+        0,
+        0,
+        [](CFRunLoopTimerRef, void* data) { *static_cast<bool*>(data) = true; },
+        &context);
+    CHECK(timer);
+    const ScopeExit dispose([timer]() noexcept {
+        CFRunLoopTimerInvalidate(timer);
+        CFRelease(timer);
+    });
+    CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopDefaultMode);
+    CHECK(PumpUntil([&] { return hostFired; }));
+}
+
+/**
+ * @brief Verify shutdown reaches the owned pump after a nested native activation returns.
+ */
+void CheckEventLooperNestedStop() {
+    std::thread owner([] {
+        auto created = EventLooper::Create();
+        CHECK(created);
+        auto&         loop = *created.GetValue();
+        OneShotTimer  taskTimer(loop);
+        WaitableEvent nested(WaitableEvent::ResetMode::MANUAL);
+        std::thread   producer([&] {
+            CHECK(nested.WaitUntil(Deadline::After(3s)));
+            loop.Quit();
+        });
+        CHECK(taskTimer.Start(1ms, OnceCallback<void()>([&] {
+                                  nested.Signal();
+                                  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1, true);
+                              })));
+
+        // A native watchdog still fires if Quit clears the Common queue but loses its wake.
+        bool                  timedOut = false;
+        CFRunLoopTimerContext context{};
+        context.info        = &timedOut;
+        const auto watchdog = CFRunLoopTimerCreate(
+            nullptr,
+            CFAbsoluteTimeGetCurrent() + 3,
+            0,
+            0,
+            0,
+            [](CFRunLoopTimerRef, void* data) {
+                *static_cast<bool*>(data) = true;
+                CFRunLoopStop(CFRunLoopGetCurrent());
+            },
+            &context);
+        CHECK(watchdog);
+        const ScopeExit dispose([watchdog]() noexcept {
+            CFRunLoopTimerInvalidate(watchdog);
+            CFRelease(watchdog);
+        });
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), watchdog, kCFRunLoopDefaultMode);
+        const auto exit = loop.Run();
+        producer.join();
+        CHECK(exit && exit.GetValue() == 0 && !timedOut);
+    });
+    owner.join();
+}
+
 }  // namespace
 
 /**
@@ -211,6 +302,8 @@ void TestAppleRunLoop() {
     CheckNativeTaskRunnerLifetime(std::make_unique<AppleRunLoop>(2));
     CheckBoundedDispatch();
     CheckNestedLoop();
+    CheckEventLooperHostTimer();
+    CheckEventLooperNestedStop();
 }
 
 }  // namespace XOS::Common::Tests

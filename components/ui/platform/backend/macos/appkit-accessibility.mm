@@ -10,6 +10,7 @@
 
 using XOS::UI::AccessibilityAction;
 using XOS::UI::AccessibilityNode;
+using XOS::UI::AccessibilityQuery;
 using XOS::UI::AccessibilityRole;
 using XOS::UI::AccessibilityRowId;
 using XOS::UI::Element;
@@ -97,6 +98,13 @@ bool CanSetText(AccessibilityRole role) {
 - (std::optional<AccessibilityNode>)ReadNode;
 
 /**
+ * @brief Resolve semantics for an accessor that may require the editable value.
+ * @param query Properties requested by the native accessor.
+ * @return Live node or no value for a stale control.
+ */
+- (std::optional<AccessibilityNode>)ReadNodeForQuery:(AccessibilityQuery)query;
+
+/**
  * @brief Resolve one native row identity for an issued model generation.
  * @param row Logical generation and absolute index.
  * @return Current or stale native handle, suitable for an immutable array snapshot.
@@ -111,13 +119,22 @@ bool CanSetText(AccessibilityRole role) {
  * @return Current semantic node, or an empty value when the native handle is stale.
  */
 - (std::optional<AccessibilityNode>)ReadNode {
+    return [self ReadNodeForQuery:AccessibilityQuery::METADATA];
+}
+
+/**
+ * @brief Validate ownership and resolve the requested set of live attributes.
+ * @param query Properties needed by the current AppKit call.
+ * @return Live semantic node, or an empty value for a stale handle.
+ */
+- (std::optional<AccessibilityNode>)ReadNodeForQuery:(AccessibilityQuery)query {
     const auto window  = window_.lock();
     const auto element = element_.lock();
     if (!window || !element) {
         return {};
     }
     return row_ ? window->GetAccessibilityRow(*element, *row_)
-                : window->GetAccessibilityNode(*element);
+                : window->QueryAccessibilityNode(*element, query);
 }
 
 /**
@@ -173,7 +190,7 @@ bool CanSetText(AccessibilityRole role) {
  * @return Native string, boxed checked state, or nil without a public value.
  */
 - (id)accessibilityValue {
-    if (const auto node = [self ReadNode]) {
+    if (const auto node = [self ReadNodeForQuery:AccessibilityQuery::FULL]) {
         if (const auto* checked = std::get_if<bool>(&node->value_)) {
             return @(*checked);
         }
@@ -185,11 +202,58 @@ bool CanSetText(AccessibilityRole role) {
 }
 
 /**
+ * @brief Report the public text length without reading the editor's contents.
+ * @return Number of committed UTF-16 code units.
+ */
+- (NSInteger)accessibilityNumberOfCharacters {
+    const auto node = [self ReadNode];
+    return node && node->text_ ? static_cast<NSInteger>(node->text_->length_) : 0;
+}
+
+/**
+ * @brief Report the current selection in UTF-16 document coordinates.
+ * @return Selected span, or NSNotFound for an unavailable public editor.
+ */
+- (NSRange)accessibilitySelectedTextRange {
+    const auto node = [self ReadNode];
+    if (!node || !node->text_) {
+        return NSMakeRange(NSNotFound, 0);
+    }
+    const auto [first, last] = node->text_->selection_;
+    return NSMakeRange(first, last - first);
+}
+
+/**
+ * @brief Read an editable text span without encoding unrelated characters.
+ * @param range Requested location and length in UTF-16 code units.
+ * @return Native text, or nil when the span is unavailable.
+ */
+- (NSString*)accessibilityStringForRange:(NSRange)range {
+    const auto window  = window_.lock();
+    const auto element = element_.lock();
+    if (row_ || !window || !element || range.location == NSNotFound) {
+        return nil;
+    }
+    const auto text = window->GetAccessibilityTextRange(*element, range.location, range.length);
+    return text ? [[NSString alloc] initWithCharacters:reinterpret_cast<const unichar*>(text->data())
+                                                 length:text->size()]
+                : nil;
+}
+
+/**
+ * @brief Read the committed text in the current selection only.
+ * @return Native selected text, or nil when the editor is unavailable.
+ */
+- (NSString*)accessibilitySelectedText {
+    return [self accessibilityStringForRange:self.accessibilitySelectedTextRange];
+}
+
+/**
  * @brief Route a native text replacement through the editor's ordinary edit and undo path.
  * @param value Native string supplied by the accessibility client.
  */
 - (void)setAccessibilityValue:(id)value {
-    const auto before  = [self ReadNode];
+    const auto before  = [self ReadNodeForQuery:AccessibilityQuery::FULL];
     const auto window  = window_.lock();
     const auto element = element_.lock();
     if (!before || !before->enabled_ || !CanSetText(before->role_) || !window || !element ||
@@ -203,7 +267,8 @@ bool CanSetText(AccessibilityRole role) {
                         range:NSMakeRange(0, text.size())];
     }
     if (window->PerformAccessibilityAction(*element, AccessibilityAction::SET_TEXT, text)) {
-        if (const auto after = [self ReadNode]; after && before->value_ != after->value_) {
+        if (const auto after = [self ReadNodeForQuery:AccessibilityQuery::FULL];
+            after && before->value_ != after->value_) {
             NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
         }
     }
@@ -420,6 +485,13 @@ bool CanSetText(AccessibilityRole role) {
     if (selector == @selector(setAccessibilitySelectedText:) ||
         selector == @selector(setAccessibilitySelectedTextRange:)) {
         return NO;
+    }
+    if (selector == @selector(accessibilityNumberOfCharacters) ||
+        selector == @selector(accessibilitySelectedTextRange) ||
+        selector == @selector(accessibilitySelectedText) ||
+        selector == @selector(accessibilityStringForRange:)) {
+        const auto node = [self ReadNode];
+        return node && node->text_.has_value();
     }
     if (selector == @selector(accessibilityPerformPress) || selector == @selector
                                                                 (setAccessibilityFocused:)) {

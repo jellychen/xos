@@ -141,8 +141,11 @@ std::optional<TextCommand> GetCommand(xkb_keysym_t key, bool control, bool shift
  * @return True when the text and range still identify the same bytes.
  */
 bool SameSurrounding(const TextInputState& left, const TextInputState& right) {
-    return left.text_ == right.text_ && left.anchor_ == right.anchor_ &&
-           left.caret_ == right.caret_ && left.marked_replacement_ == right.marked_replacement_;
+    const auto sameText = left.document_revision_ && right.document_revision_
+                              ? left.document_revision_ == right.document_revision_
+                              : left.text_ == right.text_;
+    return sameText && left.anchor_ == right.anchor_ && left.caret_ == right.caret_ &&
+           left.marked_replacement_ == right.marked_replacement_;
 }
 
 /**
@@ -152,10 +155,11 @@ bool SameSurrounding(const TextInputState& left, const TextInputState& right) {
  * @return True when native input method options or coordinates changed.
  */
 bool Changed(const TextInputState& left, const TextInputState& right) {
+    const bool cursorMoved = right.height_ > 0 && (left.x_ != right.x_ || left.y_ != right.y_ ||
+                                                   left.height_ != right.height_);
     return left.enabled_ != right.enabled_ || left.multiline_ != right.multiline_ ||
-           left.numeric_ != right.numeric_ || left.password_ != right.password_ ||
-           !SameSurrounding(left, right) || left.x_ != right.x_ || left.y_ != right.y_ ||
-           left.height_ != right.height_;
+           left.numeric_ != right.numeric_ || left.password_ != right.password_ || cursorMoved ||
+           !SameSurrounding(left, right);
 }
 
 /**
@@ -427,6 +431,15 @@ void WaylandTextInput::Update(WaylandWindow* view, const TextInputState& state) 
 }
 
 /**
+ * @brief Identify updates that require surrounding text and a candidate rectangle.
+ * @param view Window originating the update.
+ * @return True for an active compositor context outside an input transaction.
+ */
+bool WaylandTextInput::NeedsEditorContext(const WaylandWindow* view) const noexcept {
+    return input_ && input_target_ == view && !dispatching_;
+}
+
+/**
  * @brief Send changed native state, starting a fresh session for a different editor.
  * @param view Native editor window.
  * @param state Current editor snapshot.
@@ -436,7 +449,7 @@ void WaylandTextInput::SubmitState(
     WaylandWindow*        view,
     const TextInputState& state,
     bool                  fromInputMethod) {
-    if (!input_ || input_target_ != view || dispatching_ || view->IsClosed()) {
+    if (!NeedsEditorContext(view) || view->IsClosed()) {
         return;
     }
     const bool newEditor = state.enabled_ && (!submitted_.enabled_ ||
@@ -457,11 +470,16 @@ void WaylandTextInput::SubmitState(
         deferred_external_change_ = false;
         return;
     }
-    constexpr std::size_t kSurroundingLimit = 4000;
-    auto surrounding = state.enabled_ ? (newEditor || !SameSurrounding(submitted_, state)
-                                             ? MakeUtf8SurroundingText(state, kSurroundingLimit)
-                                             : surrounding_)
-                                      : std::nullopt;
+    const auto encode = [&] {
+        if (state.surrounding_ || state.GetTextLength() != state.text_.size()) {
+            return state.surrounding_;
+        }
+        return MakeUtf8SurroundingText(state, kNativeSurroundingLimit);
+    };
+    auto surrounding =
+        state.enabled_
+            ? (newEditor || !SameSurrounding(submitted_, state) ? encode() : surrounding_)
+            : std::nullopt;
     if (!state.enabled_) {
         wl_proxy_marshal_flags(input_, 2, nullptr, 1, 0);
         ClearInputState();
@@ -502,18 +520,21 @@ void WaylandTextInput::SubmitState(
                 static_cast<int>(surrounding->anchor_));
             surrounding_serial_ = serial_ + 1;
         }
-        wl_proxy_marshal_flags(
-            input_,
-            6,
-            nullptr,
-            1,
-            0,
-            static_cast<int>(state.x_),
-            static_cast<int>(state.y_),
-            1,
-            std::max(1, static_cast<int>(state.height_)));
+        if (state.height_ > 0) {
+            wl_proxy_marshal_flags(
+                input_,
+                6,
+                nullptr,
+                1,
+                0,
+                static_cast<int>(state.x_),
+                static_cast<int>(state.y_),
+                1,
+                std::max(1, static_cast<int>(state.height_)));
+        }
     }
-    submitted_   = state;
+    submitted_ = state;
+    submitted_.surrounding_.reset();
     surrounding_ = std::move(surrounding);
     deferred_ime_state_.reset();
     deferred_external_change_ = false;
@@ -539,7 +560,7 @@ void WaylandTextInput::BindSeat() {
             self.input_target_ = static_cast<WaylandWindow*>(wl_surface_get_user_data(surface));
             self.ClearInputState();
             if (auto* view = self.input_target_) {
-                self.Update(view, view->GetEditorState());
+                self.Update(view, view->GetEditorState(TextInputQuery::VISIBLE_SURROUNDING));
             }
         }),
         reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*, wl_surface*) {
@@ -592,7 +613,7 @@ void WaylandTextInput::OnKey(std::uint32_t serial, std::uint32_t key, std::uint3
         return;
     }
     view->RecordKeyboardSerial(serial);
-    const auto editor = view->GetEditorState();
+    const auto editor = view->GetEditorState(TextInputQuery::SUMMARY);
     if (!view->IsInputBlocked() && xkb_keymap_key_repeats(xkb_state_get_keymap(keys_), key + 8)) {
         repeat_.Press(key, editor.focus_session_, WaylandKeyRepeat::Clock::now());
     }
@@ -627,7 +648,7 @@ void WaylandTextInput::DispatchKeyRepeat() {
         repeat_.Cancel();
         return;
     }
-    const auto editor = view->GetEditorState();
+    const auto editor = view->GetEditorState(TextInputQuery::SUMMARY);
     if (const auto key = repeat_.Take(WaylandKeyRepeat::Clock::now(), editor.focus_session_)) {
         DispatchKey(*view, *key, editor);
     }
@@ -706,11 +727,11 @@ void WaylandTextInput::Done(std::uint32_t serial) {
         return;
     }
 
-    auto       state    = view->GetEditorState();
+    auto       state    = view->GetEditorState(TextInputQuery::SUMMARY);
     const auto focus    = submitted_.focus_session_;
     const auto password = submitted_.password_;
     if (!state.enabled_ || state.focus_session_ != focus || state.password_ != password) {
-        SubmitState(view.get(), state, false);
+        SubmitState(view.get(), view->GetEditorState(TextInputQuery::VISIBLE_SURROUNDING), false);
         return;
     }
 
@@ -724,6 +745,11 @@ void WaylandTextInput::Done(std::uint32_t serial) {
         SameSurrounding(state, submitted_)) {
         context = &*surrounding_;
     }
+    if (!result && context && state.marked_replacement_ && context->first_ != context->last_ &&
+        context->GetReplacementRange(before, after)) {
+        // A deletion-only transaction must keep committed text covered by the preedit.
+        state = view->GetEditorState(TextInputQuery::TEXT);
+    }
     const auto edit = MakeUtf8SurroundingEdit(
         state,
         context,
@@ -732,7 +758,7 @@ void WaylandTextInput::Done(std::uint32_t serial) {
         result ? std::optional<std::string_view>(*result) : std::nullopt);
     const bool hasPreedit = preedit && !preedit->empty();
     if (!edit && !composing_ && !hasPreedit) {
-        SubmitState(view.get(), state, true);
+        SubmitState(view.get(), view->GetEditorState(TextInputQuery::VISIBLE_SURROUNDING), true);
         return;
     }
     {
@@ -749,7 +775,7 @@ void WaylandTextInput::Done(std::uint32_t serial) {
         if (input_target_ != view.get() || view->IsClosed()) {
             return;
         }
-        state = view->GetEditorState();
+        state = view->GetEditorState(TextInputQuery::SUMMARY);
         const bool sameEditor =
             state.enabled_ && state.focus_session_ == focus && state.password_ == password;
         composing_ = sameEditor && hasPreedit;
@@ -761,11 +787,10 @@ void WaylandTextInput::Done(std::uint32_t serial) {
             event.mark_end_        = GetUtf16Offset(*preedit, end).value_or(event.text_.size());
             event.hide_mark_caret_ = start == -1 && end == -1;
             view->ForwardTextInput(event);
-            state = view->GetEditorState();
         }
     }
     if (input_target_ == view.get() && !view->IsClosed()) {
-        SubmitState(view.get(), state, true);
+        SubmitState(view.get(), view->GetEditorState(TextInputQuery::VISIBLE_SURROUNDING), true);
     }
 }
 

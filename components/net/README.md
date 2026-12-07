@@ -92,7 +92,7 @@ auto response = client.Get("https://example.com/");
 
 `--net_production=y` 会在编译时要求 libcurl 8.23.0 或更新版本，并在网络初始化时检查实际链接版本、异步 DNS、TLS、HTTPS 和 WSS。常规构建接入外部 libcurl 的 API 兼容下限为 8.16。[curl 安全公告](https://curl.se/docs/security.html)
 
-交付静态库给其他项目时，可以安装库和公开头文件。消费端链接 `net`、`common` 和启用的协议依赖。
+交付静态库给其他项目时，可以安装库和公开头文件。消费端链接 `net`、`common`、`link-probe` 和启用的协议依赖。
 
 ```sh
 xmake install -o ./net-sdk common
@@ -151,6 +151,16 @@ python3 benchmark/net/tests/http-server.py build/appletvos/arm64/release/net_dow
 
 URLSession 默认使用 Apple 系统证书，可用 `ca_file_` 指定应用的 PEM 信任根。Cookie 保存在会话内存中，可新建一个 `Client` 开启独立会话。总超时包含排队时间，`connect_timeout_` 在该配置下作为网络空闲超时。显式允许跨源跳转时会移除调用方请求头，需要转发上传体的跨源跳转会以传输错误结束。明文 HTTP 和应用前后台网络行为遵循系统策略。
 
+## 网络连通性
+
+包含 `<net/net.h>`，用 `Net::PingClient` 检查业务实际依赖的目标。`Ping(target)` 同步返回，`PingAsync(target)` 返回 future，两者的结果都用 `IsReachable()` 判断。默认每个目标等 1.5 秒，末尾可传入 `std::chrono::milliseconds` 自定义超时。
+
+`PingAll({ip, url})` 同时提交多个目标，完成后按输入顺序返回结果。`PingAllAsync({ip, url})` 可继续使用 future 读取结果。`PingAsync(target, callback)` 和 `PingAllAsync({ip, url}, callback)` 则在每项完成时直接交付结果。批量回调收到输入序号及结果，调用顺序由完成时机决定。回调版本返回的 future 可用于等待派发结束或接收异常，也可以直接忽略。ICMP 复用现有 Link Probe 调度，没有空闲诊断工作线程时返回 `PingStatus::BUSY`。
+
+裸 IPv4 或 IPv6 使用 ICMP Echo，带 `http://` 或 `https://` 的目标使用 HEAD。收到 HTTP 响应即代表目标可达，具体状态码在 `http_status_`。需要判断服务健康时，可继续检查状态码。HTTPS 验证证书链和主机名，使用私有 CA 时可在构造客户端时传入 PEM 文件路径。
+
+`Close()` 或析构会取消未完成的探测。关闭后的新请求返回 `CANCELLED`。IP 探测的 `UNAVAILABLE` 表示本机缺少能力或权限。watchOS 的裸 IP 探测直接返回 `UNAVAILABLE`，判断跨平台业务连通性时可用业务的 HTTPS 地址。超时和不可达只描述本次探测的目标。[Apple watchOS 网络限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)
+
 ## HTTP 与 Cookie
 
 ### libcurl Cookie 持久化
@@ -178,7 +188,7 @@ api.ClearCookies();
 
 ### 异步回调与请求选项
 
-HTTP 也提供后台回调接口。
+Net 的 HTTP、Ping、WebSocket 和异步抓包回调在进程内共用同一个后台线程，逐个执行。回调应尽快返回。等待另一个回调结束会阻塞该线程。UI 更新可交回应用的主线程。
 
 ```cpp
 #include <iostream>
@@ -193,7 +203,7 @@ auto dispatched = api.GetWithCallbacks("/profile", {
 });
 ```
 
-- `RequestWithCallbacks`、`GetWithCallbacks`、`PostWithCallbacks` 和 `PostJsonWithCallbacks` 在共享回调池上派发。返回的 future 在回调结束后完成，并保留请求或回调抛出的异常。回调参数在调用期间有效。已提交的回调可以在客户端销毁后继续执行。
+- `RequestWithCallbacks`、`GetWithCallbacks`、`PostWithCallbacks` 和 `PostJsonWithCallbacks` 在 Net 共用的回调线程上派发。返回的 future 在回调结束后完成，并保留请求或回调抛出的异常。回调参数在调用期间有效。已提交的回调可以在客户端销毁后继续执行。
 - 全进程的排队中和传输中 HTTP 请求共用 128 MiB 输入预算，计入请求 URL、请求体、按请求设置的请求头和查询参数。预算满时通过 future 和已设置的错误回调报告 `BACKPRESSURE`。完成或取消后，在交付结果前返还预算。
 - 排队和传输中的 HTTP 请求合计最多 8,192 项，包含 DoH 请求。每个 HTTP I/O 分片最多同时打开 2,048 个 libcurl 连接。到达连接上限时，已接收的请求等待可用连接，等待时间计入总超时。请求数上限耗尽时，新请求报告 `BACKPRESSURE`。
 - 全进程同时接收最多 8,192 个尚未完成派发的 HTTP 回调请求。超过容量时，提交调用会抛出 `Net::ErrorKind::BACKPRESSURE`。
@@ -255,7 +265,7 @@ const auto query = url.Query();
 
 ## WebSocket
 
-异步接口在共享 I/O 线程上完成握手和收发。回调由独立的线程池执行，同一连接的事件按顺序交付。
+异步接口在共享 I/O 线程上完成握手和收发。同一连接的事件在 Net 共用的回调线程按顺序交付。
 
 ```cpp
 #include <net/net.h>
@@ -378,7 +388,7 @@ auto completed = std::move(capture).CaptureAsync(
 completed.get();
 ```
 
-`Interfaces()` 返回可传给 `Open()` 的接口名。`OpenFile()` 同步载入有内存上限的快照，随后关闭文件。`Next()` 和 `NextAsync()` 都读取一条记录，实时来源可以设置单次等待超时。`Capture()` 在调用线程逐条交付，`CaptureAsync()` 接管抓包对象，在独立回调池按每批最多 32 条调度，同一来源仍按顺序逐条调用处理函数。回调批次完成后会直接唤醒 I/O 线程。达到期限或收到停止请求后，当前处理函数执行结束时完成。同一抓包来源已经在读取时，并发读取或回调内再次读取会报告 `BACKPRESSURE`。回调参数在回调期间有效。
+`Interfaces()` 返回可传给 `Open()` 的接口名。`OpenFile()` 同步载入有内存上限的快照，随后关闭文件。`Next()` 和 `NextAsync()` 都读取一条记录，实时来源可以设置单次等待超时。`Capture()` 在调用线程逐条交付，`CaptureAsync()` 接管抓包对象，在 Net 共用的回调线程按每批最多 32 条调度，同一来源仍按顺序逐条调用处理函数。回调批次完成后会直接唤醒 I/O 线程。达到期限或收到停止请求后，当前处理函数执行结束时完成。同一抓包来源已经在读取时，并发读取或回调内再次读取会报告 `BACKPRESSURE`。回调参数在回调期间有效。
 
 `PacketDecoder::DecodeEthernet()` 和 `DecodeIp()` 直接处理应用提供的帧或 IP 包，使用 `std::span` 借用输入，返回拥有字段的结果。两者随 Net 默认构建，无需 libpcap。
 
@@ -440,7 +450,7 @@ xmake run net_secure_transfer_test
 
 ## 并发压测
 
-HTTP 客户端按分片共享四个 libcurl Multi I/O 工作线程，各实例保留自己的 Cookie。异步 WebSocket 使用另外四个 I/O 线程统一轮询套接字。HTTP 和 WebSocket 各有四个应用回调线程。两个回调池独立调度。
+HTTP 客户端按分片共享四个 libcurl Multi I/O 工作线程，各实例保留自己的 Cookie。异步 WebSocket 使用另外四个 I/O 线程统一轮询套接字。应用回调共用一个后台线程。
 
 压测服务逐批确认 HTTP 请求到达，等待超时的短期限请求在其余连接就绪后开始。服务在峰值处确认 HTTP 连接仍然打开，直到每条 WebSocket 都完成一次消息交换才放行 HTTP 响应。默认使用 3,000 个独立 HTTP 客户端和 400 条 WebSocket，每条连接验证五次往返。
 

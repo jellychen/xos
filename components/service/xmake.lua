@@ -41,16 +41,19 @@ target("service")
     set_kind("static")
     set_basename("xos_service")
     set_languages("cxx20")
-    add_includedirs("..", {public = true})
-    add_headerfiles("(service.h)", {prefixdir = "service"})
-    add_files("protocol/dns/dns-reply.cc", "protocol/http/http-request.cc", "protocol/http/http-response.cc")
+    add_includedirs("..", "../..", {public = true})
+    add_headerfiles("(service.h)", "(system-support.h)", {prefixdir = "service"})
+    add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
+    add_files("system-support.cc", "protocol/dns/dns-reply.cc", "protocol/http/http-request.cc",
+              "protocol/http/http-response.cc")
     if not native then
         add_files("backend/portable/unsupported.cc")
         target_end()
         return
     end
     set_exceptions("cxx")
-    add_files("service.cc", "detail/event-loop-impl.cc")
+    add_defines("XOS_SERVICE_NATIVE")
+    add_files("service.cc", "event-loop-impl.cc")
     for _, protocol in ipairs(protocols) do
         add_defines("XOS_SERVICE_" .. protocol:upper() .. "=" .. (enabled(protocol) and "1" or "0"))
     end

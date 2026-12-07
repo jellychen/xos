@@ -4,11 +4,11 @@
  */
 
 #include "specular-integration.h"
+#include "../../core/parallel-work.h"
 
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
-#include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
 #include <array>
@@ -87,7 +87,7 @@ std::shared_ptr<const Texture> MakeIntegrationTexture() {
         {resolution, resolution},
         std::vector<std::uint8_t>(resolution * resolution * 4)
     };
-    oneapi::tbb::parallel_for(0, resolution, [&](int y) {
+    ParallelFor(0, resolution, [&](int y) {
         for (int x = 0; x < resolution; ++x) {
             const auto result =
                 Integrate((x + 0.5f) / resolution, (y + 0.5f) / resolution, azimuth);

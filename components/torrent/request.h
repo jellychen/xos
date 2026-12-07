@@ -18,11 +18,17 @@ namespace XOS::Torrent::Detail {
  * @brief Inputs copied from the caller before a download is queued.
  */
 struct Request {
-    /** @brief Local metadata or magnet link. */
+    /**
+     * @brief Local metadata or magnet link.
+     */
     Source source_;
-    /** @brief Directory to check and write for this torrent. */
+    /**
+     * @brief Directory to check and write for this torrent.
+     */
     std::filesystem::path destination_;
-    /** @brief Additional endpoints to try at startup. */
+    /**
+     * @brief Additional endpoints to try at startup.
+     */
     std::vector<Peer> peers_;
 };
 

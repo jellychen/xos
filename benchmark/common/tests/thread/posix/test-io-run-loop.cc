@@ -3,8 +3,8 @@
  * @brief Exercises descriptor lifetime, task fairness and cross-thread native wakeups.
  */
 
-#include "../../../../../common/thread/posix/io-run-loop.h"
-#include "../../../../../common/thread/posix/io-poller.h"
+#include "../../../../../common/thread/backend/posix/io-run-loop.h"
+#include "../../../../../common/thread/backend/posix/io-poller.h"
 #include "../detail/test-native-task-runner.h"
 #include "../../../../../common/diagnostics/check.h"
 #include "../../../../../common/functional/scope-exit.h"

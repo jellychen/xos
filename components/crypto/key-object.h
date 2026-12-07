@@ -66,7 +66,8 @@ public:
 
     /**
      * @brief Exports raw secret bytes or an encoded asymmetric key.
-     * @param format PEM, DER or RAW. Omit to export a secret key as bytes.
+     * @param format PEM, DER, RAW, raw-public or raw-private. Omit for a secret key.
+     *     The explicit raw formats require provider support for the requested key material.
      * @param type Optional OpenSSL structure, such as pkcs1, pkcs8, spki or sec1.
      * @param cipher Optional password encryption cipher for a private key.
      * @param passphrase Password bytes when using cipher.
@@ -102,8 +103,8 @@ private:
 /**
  * @brief Decodes a private key or loads a raw private key of a named type.
  * @param key Encoded private key.
- * @param format PEM, DER or RAW.
- * @param type Optional encoding structure for PEM/DER, or the algorithm for RAW.
+ * @param format PEM, DER, RAW or raw-private.
+ * @param type Optional encoding structure for PEM/DER, or the algorithm for raw input.
  * @param passphrase Password bytes for encrypted private keys.
  * @return Private key object.
  */
@@ -116,8 +117,8 @@ private:
 /**
  * @brief Decodes a public key or extracts a public key from a private key or certificate.
  * @param key Encoded key material.
- * @param format PEM, DER or RAW.
- * @param type Optional encoding structure for PEM/DER, or the algorithm for RAW.
+ * @param format PEM, DER, RAW or raw-public.
+ * @param type Optional encoding structure for PEM/DER, or the algorithm for raw input.
  * @param passphrase Password bytes if decoding a private key.
  * @return Public-only key object.
  */

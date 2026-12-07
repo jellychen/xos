@@ -7,6 +7,13 @@ target("ui_demo")
         path.join(os.scriptdir(), "samples", "assets"):gsub("\\", "/") .. '"')
 target_end()
 
+target("ui_text_demo")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/large-editor.cc")
+target_end()
+
 target("ui_web_demo")
     set_kind("binary")
     set_default(false)
@@ -59,7 +66,8 @@ target("ui_tests")
     set_kind("binary")
     set_default(false)
     add_deps("ui")
-    add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc")
+    add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc",
+        "tests/large-editor-native.cc")
     if is_plat("macosx") then
         add_files("tests/appkit-*.mm")
         add_mxflags("-fobjc-arc", {force = true})

@@ -338,6 +338,22 @@ bool Element::EmitEvent(std::string_view type, ViewEvent::Value value) {
 }
 
 /**
+ * @brief Check the target and ancestors before creating an event payload.
+ * @param type Case-sensitive event name.
+ * @return True when at least one live listener subscribes to the event.
+ */
+bool Element::HasEventSubscriber(std::string_view type) const noexcept {
+    for (const auto* view = this; view; view = view->parent_) {
+        if (std::ranges::any_of(view->listeners_, [&](const auto& entry) {
+                return entry.second.type_ == type;
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Deliver matching listeners in registration order while honoring removal.
  * @param event Dispatch-local event.
  * @param phase Phase for matching listener registration.
@@ -609,6 +625,16 @@ bool Element::ExposesAccessibleDescendants() const noexcept {
  */
 TextInputState Element::GetTextInputState() const {
     return {};
+}
+
+/**
+ * @brief Fall back to the original state provider for controls without scoped queries.
+ * @param query Requested text and candidate geometry.
+ * @return Full editor context or a disabled snapshot.
+ */
+TextInputState Element::QueryTextInputState(TextInputQuery query) const {
+    static_cast<void>(query);
+    return GetTextInputState();
 }
 
 /**

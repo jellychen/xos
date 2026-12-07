@@ -1,6 +1,6 @@
 /**
  * @file repeating-timer.h
- * @brief Schedules recurring callbacks on an owner-thread RunLoop.
+ * @brief Schedules recurring callbacks on an owner-thread task or native loop.
  */
 
 #ifndef COMMON_TIME_REPEATING_TIMER_H
@@ -30,6 +30,12 @@ public:
      * @param loop Scheduling loop on the calling thread.
      */
     explicit RepeatingTimer(RunLoop& loop) noexcept;
+
+    /**
+     * @brief Create an idle timer dispatched by an operating system event loop.
+     * @param loop Native scheduling loop on the calling thread.
+     */
+    explicit RepeatingTimer(EventLooper& loop) noexcept;
 
     /**
      * @brief Start a periodic callback or replace the pending invocation.

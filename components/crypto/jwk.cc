@@ -5,7 +5,7 @@
 
 #include "jwk.h"
 
-#include "detail/key-access.h"
+#include "key-access.h"
 
 #include <array>
 #include <stdexcept>
@@ -302,7 +302,7 @@ KeyObject ImportJwk(const Jwk& jwk) {
     }
     const KeyBytes privateBytes{FromBase64Url(Required(jwk, "d"))};
     auto           key = CreatePrivateKey(privateBytes.bytes_, "raw", curve);
-    if (CreatePublicKey(key).Export("raw") != publicBytes) {
+    if (key.Export("raw-public") != publicBytes) {
         throw std::invalid_argument("inconsistent OKP JWK public and private keys");
     }
     return key;
@@ -362,9 +362,9 @@ Jwk ExportJwk(const KeyObject& key) {
                 {"kty", "OKP"},
                 {"crv", curve}
     };
-    result.emplace("x", Base64Url(CreatePublicKey(key).Export("raw")));
+    result.emplace("x", Base64Url(key.Export("raw-public")));
     if (privateKey) {
-        const KeyBytes bytes{key.Export("raw")};
+        const KeyBytes bytes{key.Export("raw-private")};
         result.emplace("d", Base64Url(bytes.bytes_));
     }
     return result;

@@ -16,7 +16,9 @@
 #include <system_error>
 
 namespace XOS::Common {
+class EventLooper;
 class RunLoop;
+class SequencedTaskRunner;
 }
 
 namespace XOS::Common::Detail {
@@ -33,6 +35,13 @@ public:
      * @param repeating True when the timer requires a strictly future deadline.
      */
     TimerScheduler(RunLoop& loop, bool repeating) noexcept;
+
+    /**
+     * @brief Bind to the task queue of a native event loop.
+     * @param loop Native event loop on the calling thread.
+     * @param repeating True when the timer requires a strictly future deadline.
+     */
+    TimerScheduler(EventLooper& loop, bool repeating) noexcept;
 
     /**
      * @brief Prevent rearming during destruction and release the queued callback.
@@ -98,6 +107,13 @@ public:
     void SetScheduleError(std::errc error) noexcept;
 
 private:
+
+    /**
+     * @brief Borrow the dispatch queue of an owner-thread task runner.
+     * @param runner Posting handle obtained from an owner-thread loop.
+     * @param repeating True when the timer requires a strictly future deadline.
+     */
+    TimerScheduler(const SequencedTaskRunner& runner, bool repeating) noexcept;
 
     // The weak queue and thread identity remain usable after the loop is destroyed.
     std::weak_ptr<TaskQueueState> queue_;

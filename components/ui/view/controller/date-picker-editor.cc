@@ -153,7 +153,16 @@ void DatePickerEditor::OnFocusChanged(bool focused) {
  * @return Portable native input state.
  */
 TextInputState DatePickerEditor::GetTextInputState() const {
-    return owner_ && owner_->CanEdit() ? TextField::GetTextInputState() : TextInputState{};
+    return QueryTextInputState(TextInputQuery::FULL);
+}
+
+/**
+ * @brief Honor calendar-only mode for scoped as well as full input queries.
+ * @param query Requested text and candidate geometry.
+ * @return Current editor context or disabled input.
+ */
+TextInputState DatePickerEditor::QueryTextInputState(TextInputQuery query) const {
+    return owner_ && owner_->CanEdit() ? TextField::QueryTextInputState(query) : TextInputState{};
 }
 
 }

@@ -60,6 +60,14 @@ toml::table ParseDocument(std::string_view text, std::string_view source = {}) {
 }  // namespace
 
 /**
+ * @brief Report support for the bundled TOML parser.
+ * @return Full support on every build target.
+ */
+SystemSupport Toml::IsCurrentSystemSupported() noexcept {
+    return SystemSupport::SUPPORTED;
+}
+
+/**
  * @brief Construct a configuration by reading a file.
  * @param path Path to the TOML file.
  * @return The parsed configuration.

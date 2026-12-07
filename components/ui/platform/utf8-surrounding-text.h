@@ -7,11 +7,19 @@
 #define NXR_UI_PLATFORM_UTF8_SURROUNDING_TEXT_H
 
 #include "text-input-event.h"
-#include "text-input-state.h"
 
 #include <string_view>
 
+namespace XOS::UI {
+struct TextInputState;
+}
+
 namespace XOS::UI::Detail {
+
+/**
+ * @brief UTF-8 byte limit accepted by Wayland text-input-v3.
+ */
+inline constexpr std::size_t kNativeSurroundingLimit = 4000;
 
 /**
  * @brief Maps the advertised UTF-8 text and selection back to the UTF-16 document.
@@ -68,6 +76,18 @@ struct Utf8SurroundingText {
  * selection.
  */
 [[nodiscard]] std::optional<Utf8SurroundingText> MakeUtf8SurroundingText(
+    const TextInputState& state,
+    std::size_t           maxBytes);
+
+/**
+ * @brief Encode the bounded surrounding text directly from a borrowed editor value.
+ * @param text Committed UTF-16 document valid for the duration of this call.
+ * @param state Selection, editor mode and preedit replacement metadata.
+ * @param maxBytes Maximum UTF-8 bytes accepted by the native protocol.
+ * @return Scalar-aligned surrounding context, or no value when it cannot be advertised.
+ */
+[[nodiscard]] std::optional<Utf8SurroundingText> MakeUtf8SurroundingText(
+    std::u16string_view   text,
     const TextInputState& state,
     std::size_t           maxBytes);
 

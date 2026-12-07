@@ -5,5 +5,6 @@ target("toml")
     add_includedirs("../..", {public = true})
     add_headerfiles("(toml.h)", "(toml-error.h)", "(vendor/toml.hpp)",
         {prefixdir = "components/toml"})
+    add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     add_files("toml.cc")
 target_end()

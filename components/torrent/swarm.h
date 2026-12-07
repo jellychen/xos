@@ -9,49 +9,82 @@
 #include "job.h"
 #include "storage.h"
 
-#include <optional>
+#include <span>
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Owns a torrent layout, piece schedule, and mapped file storage. */
+/**
+ * @brief Owns a torrent layout, piece schedule, and mapped file storage.
+ */
 class Swarm {
 public:
 
-    /** @brief Takes ownership of the validated layout for the destination directory. */
+    /**
+     * @brief Takes ownership of the validated layout for the destination directory.
+     */
     Swarm(Metainfo&& meta, const std::filesystem::path& destination);
 
-    /** @brief Checks existing blocks before scheduling downloads for missing pieces. */
+    /**
+     * @brief Checks existing blocks before scheduling downloads for missing pieces.
+     */
     void Check(Job& job);
 
-    /** @brief Claims a missing piece offered by this peer, advancing its search cursor. */
-    [[nodiscard]] std::optional<std::uint32_t> Claim(std::string_view bits, std::size_t& cursor);
+    /**
+     * @brief Claims offered pieces with one pass and one lock acquisition.
+     * @param bits Remote bitfield.
+     * @param cursor Search position, updated to the next candidate.
+     * @param claimed Destination for the claimed indices.
+     * @return Number of indices written.
+     */
+    [[nodiscard]] std::size_t
+    Claim(std::string_view bits, std::size_t& cursor, std::span<std::uint32_t> claimed);
 
-    /** @brief Returns an unfinished claim to the pool. */
+    /**
+     * @brief Returns an unfinished claim to the pool.
+     */
     void Release(std::uint32_t index);
 
-    /** @brief Writes a verified piece and publishes its completion. */
+    /**
+     * @brief Writes a verified piece and publishes its completion.
+     */
     void Save(Job& job, std::uint32_t index, std::span<const char> bytes);
 
-    /** @brief Returns true after every piece has been verified and written. */
+    /**
+     * @brief Returns true after every piece has been verified and written.
+     */
     [[nodiscard]] bool IsComplete() const noexcept;
 
-    /** @brief Returns the flag used to interrupt losing peer connections on completion. */
+    /**
+     * @brief Returns the flag used to interrupt losing peer connections on completion.
+     */
     [[nodiscard]] const std::atomic_bool& DoneFlag() const noexcept;
 
-    /** @brief Immutable metadata for this transfer. */
+    /**
+     * @brief Immutable metadata for this transfer.
+     */
     const Metainfo meta_;
-    /** @brief File I/O for this payload. */
+    /**
+     * @brief File I/O for this payload.
+     */
     Storage storage_;
 
 private:
 
-    /** @brief Protects piece claims across peer connections. */
+    /**
+     * @brief Protects piece claims across peer connections.
+     */
     std::mutex mutex_;
-    /** @brief One state per piece. Zero is missing, one claimed, two verified. */
+    /**
+     * @brief One state per piece. Zero is missing, one claimed, two verified.
+     */
     std::vector<std::uint8_t> pieces_;
-    /** @brief Number of pieces still missing or in flight. */
+    /**
+     * @brief Number of pieces still missing or in flight.
+     */
     std::size_t remaining_;
-    /** @brief Interrupts pending peer reads after the last piece is published. */
+    /**
+     * @brief Interrupts pending peer reads after the last piece is published.
+     */
     std::atomic_bool done_ = false;
 };
 

@@ -9,6 +9,7 @@
 #include "progress.h"
 
 #include <chrono>
+#include <filesystem>
 #include <memory>
 
 namespace XOS::Torrent {
@@ -29,9 +30,16 @@ public:
 
     /**
      * @brief Reads the current transfer progress.
-     * @return A snapshot of progress, rates, peers, and any failure.
+     * @return A snapshot of progress, peers, and any failure.
      */
     [[nodiscard]] Progress GetProgress() const;
+
+    /**
+     * @brief Reads the completed payload's location without waiting for the download.
+     * @return Absolute file or top-level directory path. Empty until successful completion.
+     * @details The path stays available after seeding stops or the client is destroyed.
+     */
+    [[nodiscard]] std::filesystem::path GetOutputPath() const;
 
     /**
      * @brief Waits until the payload is verified and ready to seed.
@@ -48,7 +56,7 @@ public:
     [[nodiscard]] bool WaitFor(std::chrono::milliseconds timeout) const;
 
     /**
-     * @brief Queues a stop for the transfer, including any seeding, and preserves the files.
+     * @brief Requests a stop for the transfer, including any seeding, and preserves the files.
      * @details A completed download remains successful. Calling Cancel again is safe.
      */
     void Cancel() const;
@@ -61,7 +69,9 @@ private:
      */
     explicit Transfer(std::shared_ptr<Detail::Job>&& job);
 
-    /** @brief Keeps the download result available after the client is destroyed. */
+    /**
+     * @brief Keeps the download result available after the client is destroyed.
+     */
     std::shared_ptr<Detail::Job> job_;
 
     friend class Client;

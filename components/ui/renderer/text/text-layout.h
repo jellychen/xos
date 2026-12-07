@@ -13,11 +13,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 class SkUnicode;
 
 namespace skia::textlayout {
 class FontCollection;
+class Paragraph;
 class TextStyle;
 }
 
@@ -70,10 +72,27 @@ void ApplyTextAppearance(skia::textlayout::TextStyle& style, const TextAppearanc
 [[nodiscard]] float GetTextCapHeight(const skia::textlayout::TextStyle& style);
 
 /**
+ * @brief Limit editor selection geometry to lines that can intersect the text viewport.
+ * @param paragraph Laid-out editor paragraph with default line height behavior.
+ * @param first Inclusive selection start in paragraph-local UTF-16 units.
+ * @param last Exclusive selection end in paragraph-local UTF-16 units.
+ * @param top Inclusive viewport top relative to the paragraph.
+ * @param bottom Exclusive viewport bottom relative to the paragraph.
+ * @return Selection offsets narrowed only across whole wrapped lines.
+ */
+[[nodiscard]] std::pair<std::size_t, std::size_t> GetVisibleSelectionRange(
+    skia::textlayout::Paragraph& paragraph,
+    std::size_t                  first,
+    std::size_t                  last,
+    float                        top,
+    float                        bottom);
+
+/**
  * @brief Get the shared system font collection and fallback cache.
+ * @param cacheParagraphs True to keep shaped paragraphs in Skia's shared cache.
  * @return Font collection shared by text views.
  */
-[[nodiscard]] sk_sp<skia::textlayout::FontCollection> GetTextFonts();
+[[nodiscard]] sk_sp<skia::textlayout::FontCollection> GetTextFonts(bool cacheParagraphs = true);
 
 /**
  * @brief Get the Unicode provider used for shaping and grapheme segmentation.

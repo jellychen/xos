@@ -79,24 +79,24 @@ float NxrCapsuleCoverage(float2 a, float2 b, float radius) {
     float2 direction = segmentLength > 1e-6 ? delta / segmentLength : float2(1.0, 0.0);
     float first = max(-0.5, a.x - radius);
     float last = min(0.5, b.x + radius);
-    float step = max(0.0, last - first) / 12.0;
+    float step = max(0.0, last - first) / 8.0;
     float area = 0.0;
-    for (int slice = 0; slice < 12; ++slice) {
+    for (int slice = 0; slice < 8; ++slice) {
         area += NxrCapsuleSlice(first + (float(slice) + 0.5) * step,
             a, b, direction, segmentLength, radius);
     }
     return clamp(area * step, 0.0, 1.0);
 }
 
-float NxrSolidLineCoverage(float2 a, float2 b, float radius) {
+float NxrSolidLineCoverage(float2 a, float2 b, float radius, bool joinedStart, bool joinedEnd) {
     float2 axis = b - a;
     float segmentLength = length(axis);
     if (segmentLength > 1e-6) {
         float2 direction = axis / segmentLength;
         float along = dot(-a, direction);
         float extent = 0.5 * (abs(direction.x) + abs(direction.y));
-        // A pixel entirely between the ends only needs the closed-form strip coverage.
-        if (along >= extent && along <= segmentLength - extent) {
+        // The rasterizer owns an internal join. Only real endpoints use a circular distance.
+        if ((joinedStart || along >= extent) && (joinedEnd || along <= segmentLength - extent)) {
             float2 normal = float2(direction.y, -direction.x);
             return NxrLineBandCoverage(dot(-a, normal), radius, normal);
         }

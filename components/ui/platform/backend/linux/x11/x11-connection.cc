@@ -9,6 +9,7 @@
 
 #include "x11-window.h"
 #include "../backends.h"
+#include "../../../../../../common/thread/event-looper.h"
 
 #include <EGL/eglext.h>
 #include <xcb/present.h>
@@ -16,6 +17,7 @@
 #include <xcb/randr.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <clocale>
@@ -290,6 +292,10 @@ EGLDisplay X11Connection::GetEglDisplay() noexcept {
  * @return False on connection loss.
  */
 bool X11Connection::Pump(std::chrono::milliseconds timeout) {
+    using XOS::Common::EventLooper;
+    if (auto* looper = EventLooper::Current(); looper && looper->DispatchHostEvents()) {
+        timeout = std::chrono::milliseconds::zero();
+    }
     clipboard_->Expire();
     xcb_flush(connection_);
 
@@ -322,10 +328,20 @@ bool X11Connection::Pump(std::chrono::milliseconds timeout) {
         if (hadWork || pass == 1 || timeout.count() == 0 || xcb_connection_has_error(connection_)) {
             break;
         }
-        pollfd fd{xcb_get_file_descriptor(connection_), POLLIN, 0};
-        poll(&fd, 1, static_cast<int>(clipboard_->GetWait(timeout).count()));
-        if (fd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+        auto* const           host = EventLooper::Current();
+        std::array descriptors{
+            pollfd{xcb_get_file_descriptor(connection_), POLLIN, 0},
+            pollfd{host ? host->GetHostDescriptor() : -1, POLLIN, 0},
+        };
+        poll(
+            descriptors.data(),
+            descriptors.size(),
+            static_cast<int>(clipboard_->GetWait(timeout).count()));
+        if (descriptors[0].revents & (POLLHUP | POLLERR | POLLNVAL)) {
             return false;
+        }
+        if (host && (descriptors[1].revents & POLLIN)) {
+            host->DispatchHostEvents();
         }
     }
     clipboard_->Expire();

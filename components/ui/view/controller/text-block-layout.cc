@@ -1,0 +1,474 @@
+/**
+ * @file text-block-layout.cc
+ * @brief Shapes and paints bounded portions of a large multiline document.
+ */
+
+#include "text-block-layout.h"
+
+#include "../../renderer/text/text-layout.h"
+
+#include "modules/skparagraph/include/FontCollection.h"
+#include "modules/skparagraph/include/ParagraphBuilder.h"
+#include "modules/skunicode/include/SkUnicode.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
+#include <new>
+#include <ranges>
+
+namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Approximate number of hard lines to shape in a single block.
+ */
+constexpr std::size_t kBlockLines = 16;
+
+/**
+ * @brief Start another block at the next hard break after this many code units.
+ */
+constexpr std::size_t kBlockTarget = 768;
+
+/**
+ * @brief Keep a logical paragraph above this size in its own block.
+ */
+constexpr std::size_t kIsolatedParagraphLength = 4096;
+
+/**
+ * @brief Breaks that also reset the shaping context of a bidirectional paragraph.
+ */
+constexpr std::u16string_view kParagraphBreaks = u"\r\n\u2029";
+
+/**
+ * @brief Maximum number of recent shaped blocks retained per editor.
+ */
+constexpr std::size_t kShapeLimit = 32;
+
+/**
+ * @brief Allow a visible oversized shape and a second oversized shape for caret or scroll queries.
+ */
+constexpr std::size_t kLargeShapeLimit = 2;
+
+/**
+ * @brief Estimate block extent before Skia measures its wrapped lines.
+ * @param length UTF-16 length of the block.
+ * @param hardLines Minimum line count from explicit breaks.
+ * @param lineHeight Estimated line height in logical pixels.
+ * @param unitsPerLine Estimated UTF-16 capacity of one wrapped line.
+ * @return Estimated logical height used by the scroll index.
+ */
+float EstimateBlockHeight(
+    std::size_t length,
+    std::size_t hardLines,
+    float       lineHeight,
+    double      unitsPerLine) noexcept {
+    const auto wrapped = std::ceil(static_cast<double>(length) / unitsPerLine);
+    return static_cast<float>(std::max(wrapped, static_cast<double>(hardLines)) * lineHeight);
+}
+
+}
+
+/**
+ * @brief Reindex existing line breaks, retaining heights outside the edited text.
+ * @param text Borrowed display text.
+ * @param width Logical wrap width.
+ * @param style Skia paragraph style for all blocks.
+ * @return True for a document with multiple independently shaped blocks.
+ */
+bool TextBlockLayout::Prepare(
+    std::u16string_view                     text,
+    float                                   width,
+    const skia::textlayout::ParagraphStyle& style) {
+    ClearPreedit();
+    const bool sameStyle  = style_ == style;
+    const bool sameLayout = sameStyle && width_ == width;
+    if (sameStyle && !ranges_.empty() && text_ == text) {
+        return Reflow(width);
+    }
+    decltype(ranges_)      ranges;
+    decltype(line_counts_) lineCounts;
+    std::vector<float>     estimates;
+    const auto             fontSize     = style.getTextStyle().getFontSize();
+    const auto             lineHeight   = std::max(1.f, fontSize * 1.25f);
+    const auto             unitsPerLine = std::max(1.f, width) / (fontSize * .8);
+    std::size_t            first        = 0;
+    std::size_t            previousEnd  = 0;
+    std::size_t            count        = 0;
+    const auto             append       = [&](std::size_t last) {
+        ranges.emplace_back(first, last);
+        lineCounts.push_back(static_cast<std::uint8_t>(count));
+        estimates.push_back(EstimateBlockHeight(last - first, count, lineHeight, unitsPerLine));
+        count = 0;
+    };
+    for (std::size_t line = 0;;) {
+        const auto separator = text.find_first_of(kParagraphBreaks, line);
+        const auto end       = std::min(separator, text.size());
+        // Keep long paragraphs intact. A mandatory line break alone need not reset bidi state.
+        if (end - line > kIsolatedParagraphLength && count != 0) {
+            append(previousEnd);
+            first = line;
+        }
+        ++count;
+        if (separator == std::u16string_view::npos || count == kBlockLines ||
+            end - first >= kBlockTarget) {
+            append(end);
+        }
+        if (separator == std::u16string_view::npos) {
+            break;
+        }
+        line = end + 1;
+        if (text[end] == u'\r' && line < text.size() && text[line] == u'\n') {
+            ++line;
+        }
+        if (count == 0) {
+            first = line;
+        }
+        previousEnd = end;
+    }
+    if (ranges.size() == 1) {
+        return false;
+    }
+
+    if (!sameStyle) {
+        shapes_.clear();
+    }
+    if (sameLayout && !ranges_.empty()) {
+        const auto prefix =
+            static_cast<std::size_t>(std::ranges::mismatch(text_, text).in2 - text.begin());
+        const auto suffix = static_cast<std::size_t>(
+            std::mismatch(
+                text_.rbegin(), text_.rend() - prefix, text.rbegin(), text.rend() - prefix)
+                .first -
+            text_.rbegin());
+        std::size_t left = 0;
+        while (left < ranges.size() && left < ranges_.size() && ranges[left] == ranges_[left] &&
+               ranges[left].second <= prefix) {
+            estimates[left] = heights_.GetHeight(left);
+            ++left;
+        }
+        for (std::size_t oldEnd = ranges_.size(), end = ranges.size();
+             oldEnd > left && end > left;) {
+            const auto [oldFirst, oldLast] = ranges_[--oldEnd];
+            const auto [newFirst, newLast] = ranges[--end];
+            if (text_.size() - oldFirst > suffix ||
+                text_.size() - oldFirst != text.size() - newFirst ||
+                text_.size() - oldLast != text.size() - newLast) {
+                break;
+            }
+            estimates[end] = heights_.GetHeight(oldEnd);
+        }
+    }
+
+    ListRowHeights next(std::numeric_limits<float>::max());
+    if (!next.Assign(estimates)) {
+        return false;
+    }
+    text_.assign(text);
+    ranges_      = std::move(ranges);
+    line_counts_ = std::move(lineCounts);
+    heights_     = std::move(next);
+    width_       = width;
+    style_       = style;
+    return true;
+}
+
+/**
+ * @brief Rebuild only the width-dependent geometry for already indexed text.
+ * @param width Logical paragraph wrap width.
+ * @return True when the estimated extent is ready for lazy measurement.
+ */
+bool TextBlockLayout::Reflow(float width) {
+    if (width == width_) {
+        return true;
+    }
+    const auto         fontSize     = style_.getTextStyle().getFontSize();
+    const auto         lineHeight   = std::max(1.f, fontSize * 1.25f);
+    const auto         unitsPerLine = std::max(1.f, width) / (fontSize * .8);
+    std::vector<float> estimates;
+    estimates.reserve(ranges_.size());
+    for (std::size_t index = 0; index < ranges_.size(); ++index) {
+        const auto [first, last] = ranges_[index];
+        estimates.push_back(
+            EstimateBlockHeight(last - first, line_counts_[index], lineHeight, unitsPerLine));
+    }
+    float committedHeight = 0;
+    if (preedit_) {
+        auto& height    = estimates[preedit_->index_];
+        committedHeight = height;
+        height          = EstimateBlockHeight(
+            preedit_->text_.size(), line_counts_[preedit_->index_], lineHeight, unitsPerLine);
+    }
+    if (!heights_.Assign(estimates)) {
+        return false;
+    }
+    if (preedit_) {
+        preedit_->committed_height_ = committedHeight;
+    }
+    width_ = width;
+    return true;
+}
+
+/**
+ * @brief Build a candidate block while retaining the original document and block boundaries.
+ * @param offset Inclusive UTF-16 start in the indexed base document.
+ * @param erased Number of committed code units covered by the candidate.
+ * @param inserted Borrowed candidate text.
+ * @return True when one ordinary block can represent the replacement.
+ */
+bool TextBlockLayout::SetPreedit(
+    std::size_t         offset,
+    std::size_t         erased,
+    std::u16string_view inserted) {
+    if (ranges_.empty() || offset > text_.size() || erased > text_.size() - offset ||
+        inserted.size() > kIsolatedParagraphLength ||
+        inserted.find_first_of(kTextHardBreaks) != std::u16string_view::npos) {
+        return false;
+    }
+    const auto index         = FindBaseBlock(offset);
+    const auto [first, last] = ranges_[index];
+    if (offset + erased > last || last - first > kIsolatedParagraphLength ||
+        last - first - erased + inserted.size() > kIsolatedParagraphLength ||
+        std::u16string_view(text_).substr(offset, erased).find_first_of(kTextHardBreaks) !=
+            std::u16string_view::npos) {
+        return false;
+    }
+
+    // Allocate the entire new block before replacing the previous overlay.
+    auto replacement = text_.substr(first, last - first);
+    replacement.replace(offset - first, erased, inserted);
+    if (preedit_ && preedit_->index_ != index) {
+        ClearPreedit();
+    }
+    const auto base = preedit_ ? preedit_->committed_height_ : heights_.GetHeight(index);
+    preedit_        = TextBlockPreedit{index, std::move(replacement), base};
+    return true;
+}
+
+/**
+ * @brief Identify whether the display text is composed over a committed paragraph index.
+ * @return True when a local candidate is active.
+ */
+bool TextBlockLayout::HasPreedit() const noexcept {
+    return preedit_.has_value();
+}
+
+/**
+ * @brief Restore the original row height and release the candidate's display text.
+ */
+void TextBlockLayout::ClearPreedit() noexcept {
+    if (preedit_) {
+        static_cast<void>(
+            heights_.SetRange(preedit_->index_, std::span(&preedit_->committed_height_, 1)));
+        preedit_.reset();
+    }
+}
+
+/**
+ * @brief Preserve block boundaries and measured extent for a replacement within one hard line.
+ * @param offset Inclusive UTF-16 start in the previous display text.
+ * @param erased Number of removed UTF-16 code units.
+ * @param inserted Replacement text.
+ */
+void TextBlockLayout::UpdateSpan(
+    std::size_t         offset,
+    std::size_t         erased,
+    std::u16string_view inserted) noexcept {
+    ClearPreedit();
+    if (ranges_.empty() || offset > text_.size() || erased > text_.size() - offset ||
+        inserted.size() > kIsolatedParagraphLength ||
+        inserted.find_first_of(kTextHardBreaks) != std::u16string_view::npos) {
+        return;
+    }
+    const auto next = std::ranges::upper_bound(
+        ranges_, offset, {}, [](const auto& range) { return range.first; });
+    const auto     current     = std::prev(next);
+    const auto     length      = current->second - current->first;
+    constexpr auto kBlockLimit = kBlockTarget + kIsolatedParagraphLength;
+    if (offset + erased > current->second ||
+        (length <= kBlockLimit && length - erased + inserted.size() > kBlockLimit) ||
+        std::u16string_view(text_).substr(offset, erased).find_first_of(kTextHardBreaks) !=
+            std::u16string_view::npos) {
+        return;
+    }
+
+    // Keep the old index intact on allocation failure. Prepare can rebuild from the editor value.
+    try {
+        text_.replace(offset, erased, inserted);
+    } catch (const std::bad_alloc&) {
+        return;
+    }
+    current->second = current->second - erased + inserted.size();
+    if (erased != inserted.size()) {
+        for (auto range = next; range != ranges_.end(); ++range) {
+            range->first  = range->first - erased + inserted.size();
+            range->second = range->second - erased + inserted.size();
+        }
+    }
+}
+
+/**
+ * @brief Reuse recently shaped text or shape one block and index its measured height.
+ * @param index Block to access in document order.
+ * @return Borrowed shape with current bounds.
+ */
+TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
+    auto [first, end] = ranges_[index];
+    auto text         = std::u16string_view(text_).substr(first, end - first);
+    if (preedit_) {
+        if (index == preedit_->index_) {
+            text = preedit_->text_;
+        } else if (index > preedit_->index_) {
+            const auto [baseFirst, baseLast] = ranges_[preedit_->index_];
+            first = first - (baseLast - baseFirst) + preedit_->text_.size();
+        }
+    }
+    const auto last = first + text.size();
+    const auto hit =
+        std::ranges::find_if(shapes_, [&](const auto& shape) { return shape.first == text; });
+    const auto layoutWidth = style_.getApplyRoundingHack() ? std::floor(width_) : width_;
+    if (hit != shapes_.end()) {
+        if (hit->second.Get()->getMaxWidth() != layoutWidth) {
+            hit->second.Layout(width_);
+        }
+        shapes_.splice(shapes_.begin(), shapes_, hit);
+    } else {
+        auto builder = skia::textlayout::ParagraphBuilder::make(
+            style_, GetTextFonts(text.size() < kLargeEditorTextLength), GetTextUnicode());
+        if (!builder) {
+            return {nullptr, first, last, static_cast<float>(heights_.GetTop(index))};
+        }
+        std::u16string owned(text);
+        builder->addText(owned);
+        auto paragraph = builder->Build();
+        paragraph->layout(width_);
+        shapes_.emplace_front(std::move(owned), std::move(paragraph));
+        if (text.size() >= kLargeEditorTextLength) {
+            // A text edit can produce many versions of the same oversized paragraph.
+            std::size_t large = 0;
+            for (auto shape = shapes_.begin(); shape != shapes_.end();) {
+                if (shape->first.size() >= kLargeEditorTextLength && ++large > kLargeShapeLimit) {
+                    shape = shapes_.erase(shape);
+                } else {
+                    ++shape;
+                }
+            }
+        }
+        if (shapes_.size() > kShapeLimit) {
+            shapes_.pop_back();
+        }
+    }
+    auto&      paragraph = shapes_.front().second;
+    const auto height =
+        std::max({1.f, paragraph.Get()->getHeight(), style_.getTextStyle().getFontSize() * 1.25f});
+    if (heights_.GetHeight(index) != height) {
+        static_cast<void>(heights_.SetRange(index, std::span(&height, 1)));
+    }
+    return {&paragraph, first, last, static_cast<float>(heights_.GetTop(index))};
+}
+
+/**
+ * @brief Read the current logical scroll extent.
+ * @return Height including estimates for blocks that have not been laid out.
+ */
+float TextBlockLayout::GetHeight() const noexcept {
+    return static_cast<float>(heights_.GetTop(ranges_.size()));
+}
+
+/**
+ * @brief Locate a block without creating or measuring a Skia paragraph.
+ * @param position UTF-16 offset in the display text.
+ * @return Index of the containing block in document order.
+ */
+std::size_t TextBlockLayout::FindBlock(std::size_t position) const noexcept {
+    if (preedit_) {
+        const auto [first, last] = ranges_[preedit_->index_];
+        const auto displayEnd    = first + preedit_->text_.size();
+        if (position > displayEnd) {
+            position = position - displayEnd + last;
+        } else if (position >= first) {
+            return preedit_->index_;
+        }
+    }
+    return FindBaseBlock(position);
+}
+
+/**
+ * @brief Locate the base document range containing a position.
+ * @param position UTF-16 offset before applying preedit.
+ * @return Index of the containing block in document order.
+ */
+std::size_t TextBlockLayout::FindBaseBlock(std::size_t position) const noexcept {
+    const auto next = std::ranges::upper_bound(
+        ranges_, position, {}, [](const auto& range) { return range.first; });
+    return static_cast<std::size_t>(next - ranges_.begin() - 1);
+}
+
+/**
+ * @brief Test viewport overlap using existing measured or estimated block bounds.
+ * @param position UTF-16 offset in the display text.
+ * @param top Inclusive viewport top in document coordinates.
+ * @param bottom Exclusive viewport bottom in document coordinates.
+ * @return True when the block overlaps the viewport.
+ */
+bool TextBlockLayout::IsBlockVisible(std::size_t position, float top, float bottom) const noexcept {
+    const auto index = FindBlock(position);
+    return heights_.GetTop(index) < bottom && heights_.GetTop(index + 1) > top;
+}
+
+/**
+ * @brief Locate a shaped block by its committed display position.
+ * @param position UTF-16 offset in the display text.
+ * @return Shaped block with the current measured bounds.
+ */
+TextBlockLayout::Block TextBlockLayout::GetBlockAt(std::size_t position) {
+    return Shape(FindBlock(position));
+}
+
+/**
+ * @brief Locate a shaped block by its vertical coordinate.
+ * @param y Logical document coordinate.
+ * @return Shaped block containing the coordinate, clamped to the document.
+ */
+TextBlockLayout::Block TextBlockLayout::GetBlockAtY(float y) {
+    return Shape(std::min(heights_.Find(std::max(0.f, y), false), ranges_.size() - 1));
+}
+
+/**
+ * @brief Measure visible blocks while keeping the starting block anchored.
+ * @param y Proposed vertical offset.
+ * @param height Viewport height in logical pixels.
+ * @return Corrected viewport offset after measurement.
+ */
+float TextBlockLayout::PrepareViewport(float y, float height) {
+    y                 = std::clamp(y, 0.f, std::max(0.f, GetHeight() - height));
+    const auto index  = std::min(heights_.Find(y, false), ranges_.size() - 1);
+    const auto within = std::max(0., y - heights_.GetTop(index));
+    const auto first  = Shape(index);
+    y                 = first.top_ +
+        static_cast<float>(std::min(within, std::max(0., heights_.GetHeight(index) - 1.)));
+    for (auto next = index + 1; next < ranges_.size() && heights_.GetTop(next) < y + height;
+         ++next) {
+        static_cast<void>(Shape(next));
+    }
+    return std::clamp(y, 0.f, std::max(0.f, GetHeight() - height));
+}
+
+/**
+ * @brief Visit only blocks intersecting a viewport in document order.
+ * @param y Top of the viewport in document coordinates.
+ * @param height Logical viewport height.
+ * @param visit Callback receiving each borrowed shape.
+ */
+void TextBlockLayout::Visit(float y, float height, const std::function<void(Block)>& visit) {
+    for (auto index = heights_.Find(std::max(0.f, y), false);
+         index < ranges_.size() && heights_.GetTop(index) < y + height;
+         ++index) {
+        if (const auto block = Shape(index); block.paragraph_) {
+            visit(block);
+        }
+    }
+}
+
+}

@@ -49,6 +49,7 @@ run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c
         if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
             "$1" --native-x11
             "$1" --native-x11-window
+            "$1" --native-frame-coalescing x11
             for phase in swap-initial swap-mapped bind-mapped; do
                 "$1" --native-egl-recovery x11 "$phase"
             done

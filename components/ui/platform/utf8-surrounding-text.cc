@@ -5,6 +5,7 @@
 
 #include "utf8-surrounding-text.h"
 
+#include "text-input-state.h"
 #include "unicode.h"
 
 #include <algorithm>
@@ -96,7 +97,20 @@ std::optional<std::pair<std::size_t, std::size_t>> Utf8SurroundingText::GetRepla
 std::optional<Utf8SurroundingText> MakeUtf8SurroundingText(
     const TextInputState& state,
     std::size_t           maxBytes) {
-    const std::u16string_view text(state.text_);
+    return MakeUtf8SurroundingText(state.text_, state, maxBytes);
+}
+
+/**
+ * @brief Encode nearby text without first copying or encoding the complete document.
+ * @param text Borrowed committed UTF-16 value.
+ * @param state Selection and preedit replacement metadata.
+ * @param maxBytes Maximum length of the resulting UTF-8 message.
+ * @return Bounded context when the selection can be safely represented.
+ */
+std::optional<Utf8SurroundingText> MakeUtf8SurroundingText(
+    std::u16string_view   text,
+    const TextInputState& state,
+    std::size_t           maxBytes) {
     const auto [first, last] = state.marked_replacement_.value_or(
         std::pair{std::min(state.anchor_, state.caret_), std::max(state.anchor_, state.caret_)});
     if (!state.enabled_ || state.password_ || first > last || !IsUtf16Boundary(text, first) ||
@@ -179,8 +193,22 @@ std::optional<TextInputEvent> MakeUtf8SurroundingEdit(
             event.replacement_       = range;
             event.exact_replacement_ = true;
             if (!committed) {
-                const auto selected    = surrounding->last_ - surrounding->first_;
-                event.text_            = state.text_.substr(surrounding->first_, selected);
+                const auto selected = surrounding->last_ - surrounding->first_;
+                if (selected && state.marked_replacement_) {
+                    // The advertised text omits the committed span covered by preedit.
+                    if (surrounding->last_ > state.text_.size()) {
+                        return {};
+                    }
+                    event.text_ = state.text_.substr(surrounding->first_, selected);
+                } else if (selected) {
+                    const auto [first, last] =
+                        std::minmax(surrounding->cursor_, surrounding->anchor_);
+                    event.text_ =
+                        ToUtf16(std::string_view(surrounding->text_).substr(first, last - first));
+                    if (event.text_.size() != selected) {
+                        return {};
+                    }
+                }
                 const auto end         = range->first + selected;
                 event.selection_after_ = state.anchor_ > state.caret_
                                              ? std::pair{end, range->first}

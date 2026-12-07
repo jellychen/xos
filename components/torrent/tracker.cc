@@ -6,6 +6,7 @@
 #include "tracker.h"
 
 #include "bencode.h"
+#include "compact-peer.h"
 #include "metainfo.h"
 #include "wire.h"
 
@@ -21,7 +22,9 @@ namespace {
 
 using namespace std::chrono_literals;
 
-/** @brief Percent-encodes every byte of a tracker identity string. */
+/**
+ * @brief Percent-encodes every byte of a tracker identity string.
+ */
 std::string Escape(const Digest& digest) {
     constexpr std::string_view kHex = "0123456789ABCDEF";
     std::string                text;
@@ -34,44 +37,26 @@ std::string Escape(const Digest& digest) {
     return text;
 }
 
-/** @brief Parses compact tracker endpoints while ignoring invalid zero ports. */
+/**
+ * @brief Parses compact tracker endpoints while ignoring invalid zero ports.
+ */
 void ReadCompact(std::vector<Peer>& peers, std::string_view bytes, unsigned length) {
     const auto stride = length + 2;
     if (bytes.size() % stride != 0) {
         throw std::runtime_error("Invalid compact tracker peer response");
     }
     while (bytes.size() >= stride && peers.size() < 256) {
-        std::string address;
-        if (length == 4) {
-            for (unsigned index = 0; index < length; ++index) {
-                if (index != 0) {
-                    address += '.';
-                }
-                address += std::to_string(static_cast<unsigned char>(bytes[index]));
-            }
-        } else {
-            for (unsigned index = 0; index < length; index += 2) {
-                char       word[4];
-                const auto value = static_cast<unsigned char>(bytes[index]) * 256 +
-                                   static_cast<unsigned char>(bytes[index + 1]);
-                const auto token = std::to_chars(word, word + sizeof(word), value, 16);
-                if (index != 0) {
-                    address += ':';
-                }
-                address.append(word, token.ptr);
-            }
-        }
-        const auto port = static_cast<std::uint16_t>(
-            static_cast<unsigned char>(bytes[length]) * 256 +
-            static_cast<unsigned char>(bytes[length + 1]));
-        if (port != 0) {
-            peers.push_back({std::move(address), port});
+        auto peer = DecodePeer(bytes.substr(0, stride));
+        if (peer.port_ != 0) {
+            peers.push_back(std::move(peer));
         }
         bytes.remove_prefix(stride);
     }
 }
 
-/** @brief Converts a bencoded HTTP tracker response to endpoints. */
+/**
+ * @brief Converts a bencoded HTTP tracker response to endpoints.
+ */
 std::vector<Peer> DecodeReply(std::string_view body) {
     const Bencode response(body);
     if (response.At(1).kind_ != Kind::DICTIONARY || response.Find(1, "failure reason") != 0) {
@@ -99,7 +84,9 @@ std::vector<Peer> DecodeReply(std::string_view body) {
     return peers;
 }
 
-/** @brief Removes HTTP chunk framing from a bounded tracker body. */
+/**
+ * @brief Removes HTTP chunk framing from a bounded tracker body.
+ */
 std::string ReadChunks(std::string_view body) {
     std::string result;
     while (!body.empty()) {
@@ -127,7 +114,9 @@ std::string ReadChunks(std::string_view body) {
     throw std::runtime_error("Invalid chunked tracker reply");
 }
 
-/** @brief Performs one HTTP announce and validates the bounded response. */
+/**
+ * @brief Performs one HTTP announce and validates the bounded response.
+ */
 std::vector<Peer> AnnounceHttp(
     std::string_view        authority,
     std::string_view        path,
@@ -139,7 +128,13 @@ std::vector<Peer> AnnounceHttp(
     query += path.find('?') == path.npos ? '?' : '&';
     query += "info_hash=" + Escape(state.hash_) + "&peer_id=" + Escape(state.peer_) +
              "&port=" + std::to_string(state.port_) + "&left=" + std::to_string(state.left_) +
-             "&uploaded=0&downloaded=0&compact=1&numwant=80";
+             "&uploaded=0&downloaded=" + std::to_string(state.downloaded_) +
+             "&compact=1&numwant=80";
+    if (state.event_ == AnnounceEvent::STARTED) {
+        query += "&event=started";
+    } else if (state.event_ == AnnounceEvent::COMPLETED) {
+        query += "&event=completed";
+    }
     const auto request = "GET " + query + " HTTP/1.0\r\nHost: " + std::string(authority) +
                          "\r\nConnection: close\r\nUser-Agent: XOS-Torrent/0.1\r\n\r\n";
     socket.Write(request, stop);
@@ -173,7 +168,9 @@ std::vector<Peer> AnnounceHttp(
     return DecodeReply(body);
 }
 
-/** @brief Performs BEP 15 connection and announce exchanges with matched transaction ids. */
+/**
+ * @brief Performs BEP 15 connection and announce exchanges with matched transaction ids.
+ */
 std::vector<Peer>
 AnnounceUdp(const Peer& endpoint, const Announce& state, const std::atomic_bool& stop) {
     auto                 socket = Socket::Connect(endpoint, stop, true, false);
@@ -197,7 +194,9 @@ AnnounceUdp(const Peer& endpoint, const Announce& state, const std::atomic_bool&
     StoreU32(announce.data() + 12, second);
     std::copy(state.hash_.begin(), state.hash_.end(), announce.begin() + 16);
     std::copy(state.peer_.begin(), state.peer_.end(), announce.begin() + 36);
+    StoreU64(announce.data() + 56, state.downloaded_);
     StoreU64(announce.data() + 64, state.left_);
+    StoreU32(announce.data() + 80, static_cast<std::uint32_t>(state.event_));
     StoreU32(announce.data() + 88, static_cast<std::uint32_t>(random()));
     StoreU32(announce.data() + 92, 80);
     announce[96] = static_cast<char>(state.port_ >> 8);
@@ -214,7 +213,9 @@ AnnounceUdp(const Peer& endpoint, const Announce& state, const std::atomic_bool&
 
 }
 
-/** @brief Selects the supported tracker transport and parses its URL authority. */
+/**
+ * @brief Selects the supported tracker transport and parses its URL authority.
+ */
 std::vector<Peer>
 Discover(std::string_view url, const Announce& state, const std::atomic_bool& stop) {
     const bool udp = url.starts_with("udp://");

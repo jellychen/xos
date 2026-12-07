@@ -85,7 +85,7 @@ if desktop_viewer then
     target("viewer")
         set_kind("binary")
         add_deps("nerion")
-        add_files("samples/desktop/main.mm")
+        add_files("samples/desktop/main.mm", "samples/desktop/model-orbit.cc")
         add_defines('NXR_DESKTOP_ASSETS="' .. desktop_assets .. '"')
         add_mxflags("-fobjc-arc", {force = true})
         add_frameworks("Cocoa", "IOKit")

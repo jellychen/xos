@@ -5,6 +5,10 @@
 
 #include "system-support.h"
 
+#if defined(XOS_ICMP_TRACER_LINK_PROBE)
+#include <link-probe/system-support.h>
+#endif
+
 namespace XOS::NetIcmpTracer {
 
 /**
@@ -13,8 +17,8 @@ namespace XOS::NetIcmpTracer {
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(XOS_ICMP_TRACER_NATIVE)
-    return SystemSupport::SUPPORTED;
+#if defined(XOS_ICMP_TRACER_LINK_PROBE)
+    return LinkProbe::IsCurrentSystemSupported();
 #else
     return SystemSupport::UNSUPPORTED;
 #endif

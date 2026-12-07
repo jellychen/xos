@@ -44,6 +44,22 @@ public:
     [[nodiscard]] Hash Copy(std::optional<std::size_t> outputLength = {}) const;
 
     /**
+     * @brief Gets the configured digest length in bytes.
+     * @return Number of bytes needed for finalization.
+     * @throws std::logic_error If this hash has been moved from.
+     */
+    [[nodiscard]] std::size_t DigestSize() const;
+
+    /**
+     * @brief Finalizes the digest into the start of a caller-owned buffer.
+     * @param output Destination with capacity of at least DigestSize() bytes.
+     * @return Number of bytes written. Remaining bytes are untouched.
+     * @throws std::length_error If the buffer is too small. The hash remains active.
+     * @throws std::logic_error If this hash has been moved from or finalized.
+     */
+    std::size_t DigestInto(std::span<std::uint8_t> output);
+
+    /**
      * @brief Finalizes the digest once.
      * @return Raw digest bytes.
      */
@@ -71,6 +87,21 @@ private:
  */
 [[nodiscard]] Bytes
 HashData(std::string_view algorithm, ByteView data, std::optional<std::size_t> outputLength = {});
+
+/**
+ * @brief Computes a digest directly into a caller-owned buffer.
+ * @param algorithm OpenSSL digest name or alias.
+ * @param data Message to hash.
+ * @param output Destination with capacity for the digest.
+ * @param outputLength Optional XOF length in bytes. The buffer size does not select this length.
+ * @return Number of bytes written. Remaining bytes are untouched.
+ * @throws std::length_error If the destination cannot hold the requested digest.
+ */
+std::size_t HashDataInto(
+    std::string_view           algorithm,
+    ByteView                   data,
+    std::span<std::uint8_t>    output,
+    std::optional<std::size_t> outputLength = {});
 
 }  // namespace XOS::Crypto
 

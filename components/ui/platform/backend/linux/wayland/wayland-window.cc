@@ -5,6 +5,7 @@
 
 #include "wayland-window.h"
 
+#include "frame-timestamp.h"
 #include "wayland-clipboard.h"
 
 #include "shm-buffer.h"
@@ -234,10 +235,11 @@ void WaylandWindow::OnKeyboardFocusChanged(bool focused) noexcept {
 
 /**
  * @brief Return the view editor state for protocol context and candidate placement.
+ * @param query Requested text and candidate geometry.
  * @return Current editor state.
  */
-TextInputState WaylandWindow::GetEditorState() const {
-    return QueryTextInput();
+TextInputState WaylandWindow::GetEditorState(TextInputQuery query) const {
+    return QueryTextInput(query);
 }
 
 /**
@@ -292,6 +294,15 @@ bool WaylandWindow::SetNativeClipboardText(std::u16string_view text) {
  */
 bool WaylandWindow::RequestNativeClipboardText(ClipboardTextCallback callback) {
     return backend_.Clipboard().RequestText(std::move(callback));
+}
+
+/**
+ * @brief Request surrounding text only when the seat can submit it to the compositor.
+ * @return Bounded or metadata context for the active input path.
+ */
+TextInputQuery WaylandWindow::GetTextInputUpdateQuery() const noexcept {
+    return backend_.GetTextInput().NeedsEditorContext(this) ? TextInputQuery::VISIBLE_SURROUNDING
+                                                            : TextInputQuery::SUMMARY;
 }
 
 /**
@@ -481,11 +492,10 @@ void WaylandWindow::OnLeave(void* data, wl_surface* surface, wl_output* output) 
  * @param time Compositor timestamp, which can wrap and has an unspecified origin.
  */
 void WaylandWindow::OnFrame(void* data, wl_callback* callback, std::uint32_t time) {
-    static_cast<void>(time);
     auto& self = *static_cast<WaylandWindow*>(data);
     wl_callback_destroy(callback);
     self.frame_ = nullptr;
-    self.SignalVSync();
+    self.SignalVSync({}, UpdateWaylandFrameTimestamp(self.compositor_frame_ms_, time));
     if (!self.needs_geometry_frame_) {
         self.PaintFromNativeCallback();
     }

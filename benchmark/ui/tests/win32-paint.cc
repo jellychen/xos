@@ -4,6 +4,7 @@
  */
 
 #include "ui/platform/application.h"
+#include "ui/platform/backend/windows/vertical-blank.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
@@ -23,12 +24,15 @@ namespace XOS::UI {
  */
 bool CheckWin32WindowActions(Application& app) {
     auto window = app.OpenWindow({.title_ = "NXR Win32 frame actions", .always_on_top_ = true});
-    const auto native = FindWindowW(nullptr, L"NXR Win32 frame actions");
-    const auto topmost = [native] { return (GetWindowLongPtrW(native, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; };
-    const bool valid = window && native && topmost() && window->SetAlwaysOnTop(false) && !topmost() &&
-                       window->BringToTop() && window->Minimize() && IsIconic(native) &&
-                       window->Restore() && !IsIconic(native) && window->Maximize() &&
-                       IsZoomed(native) && window->Restore() && !IsZoomed(native);
+    const auto native  = FindWindowW(nullptr, L"NXR Win32 frame actions");
+    const auto topmost = [native] {
+        return (GetWindowLongPtrW(native, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    };
+    const bool valid = window && native && topmost() && window->SetAlwaysOnTop(false) &&
+                       !topmost() && window->BringToTop() && window->Minimize() &&
+                       IsIconic(native) && window->Restore() && !IsIconic(native) &&
+                       window->Maximize() && IsZoomed(native) && window->Restore() &&
+                       !IsZoomed(native);
     return window && window->RequestClose() && valid;
 }
 
@@ -52,6 +56,11 @@ struct PaintObserver {
      * @brief True while WM_PAINT is on the native procedure's stack.
      */
     bool painting_ = false;
+
+    /**
+     * @brief True when the next native wait result should report a display clock failure.
+     */
+    bool fail_display_tick_ = false;
 };
 
 /**
@@ -63,10 +72,14 @@ struct PaintObserver {
  * @return Result from the backend window procedure.
  */
 LRESULT CALLBACK ObservePaint(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
-    auto& observer = *static_cast<PaintObserver*>(GetPropW(window, kPaintObserver));
+    auto&      observer    = *static_cast<PaintObserver*>(GetPropW(window, kPaintObserver));
     const bool wasPainting = observer.painting_;
     observer.painting_     = wasPainting || message == WM_PAINT;
-    const auto result = CallWindowProcW(observer.original_, window, message, wParam, lParam);
+    if (message == Detail::kVerticalBlankResult && observer.fail_display_tick_) {
+        observer.fail_display_tick_ = false;
+        lParam                      = 0;
+    }
+    const auto result  = CallWindowProcW(observer.original_, window, message, wParam, lParam);
     observer.painting_ = wasPainting;
     return result;
 }
@@ -79,15 +92,15 @@ LRESULT CALLBACK ObservePaint(HWND window, UINT message, WPARAM wParam, LPARAM l
  */
 bool CheckWindowPaint(Application& app, bool layered) {
     using namespace std::chrono_literals;
-    const auto* title = layered ? "NXR layered paint check" : "NXR opaque paint check";
+    const auto* title       = layered ? "NXR layered paint check" : "NXR opaque paint check";
     const auto* nativeTitle = layered ? L"NXR layered paint check" : L"NXR opaque paint check";
-    auto window = app.OpenWindow({
-        .title_ = title, .width_ = 320, .height_ = 240, .borderless_ = true, .layered_ = layered});
+    auto        window      = app.OpenWindow(
+        {.title_ = title, .width_ = 320, .height_ = 240, .borderless_ = true, .layered_ = layered});
     if (!window) {
         return false;
     }
     const XOS::Common::ScopeExit closeWindow([&]() noexcept { window->Close(); });
-    const auto native = FindWindowW(nullptr, nativeTitle);
+    const auto                   native = FindWindowW(nullptr, nativeTitle);
     if (!native) {
         return false;
     }
@@ -114,53 +127,66 @@ bool CheckWindowPaint(Application& app, bool layered) {
     const auto host = ElementHost::Attach(window, root);
     window->SetVSyncEnabled(false);
     std::size_t submissions = 0;
-    bool         paintValid  = true;
-    RenderMode   lastMode    = RenderMode::CPU;
+    bool        paintValid  = true;
+    RenderMode  lastMode    = RenderMode::CPU;
+    bool        lastPaced   = false;
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         ++submissions;
-        lastMode = frame.render_mode_;
+        lastMode          = frame.render_mode_;
+        lastPaced         = frame.display_paced_;
         const auto bounds = child->GetBounds();
-        paintValid &= observer.painting_ &&
-                      frame.gpu_readback_ == Window::Clock::duration::zero() &&
-                      (!layered || lastMode == RenderMode::CPU) &&
-                      std::abs(bounds.width() * frame.metrics_.scale_ * 2 -
-                               frame.metrics_.pixel_width_) <= 2 &&
-                      std::abs(bounds.height() * frame.metrics_.scale_ -
-                               frame.metrics_.pixel_height_) <= 2;
+        paintValid &=
+            observer.painting_ && frame.gpu_readback_ == Window::Clock::duration::zero() &&
+            (!layered || lastMode == RenderMode::CPU) &&
+            std::abs(bounds.width() * frame.metrics_.scale_ * 2 - frame.metrics_.pixel_width_) <=
+                2 &&
+            std::abs(bounds.height() * frame.metrics_.scale_ - frame.metrics_.pixel_height_) <= 2;
     });
     const XOS::Common::ScopeExit detach([&]() noexcept { window->SetFrameSubmissionCallback({}); });
 
-    bool timerFired = false;
-    const auto timer = app.StartTimer(10ms, false, [&] { timerFired = true; });
+    bool                         timerFired = false;
+    const auto                   timer = app.StartTimer(10ms, false, [&] { timerFired = true; });
     const XOS::Common::ScopeExit cancelTimer([&]() noexcept { app.CancelTimer(timer); });
     if (!timer) {
         return false;
     }
-    // Drive only Win32 messages to verify the Common wake also works from a nested host pump.
-    const auto limit = Window::Clock::now() + 2s;
-    while ((!timerFired || !submissions) && Window::Clock::now() < limit) {
-        if (MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
-            WAIT_FAILED) {
-            return false;
-        }
-        MSG message{};
-        for (int index = 0; index < 64 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);
-             ++index) {
-            if (message.message == WM_QUIT) {
-                PostQuitMessage(static_cast<int>(message.wParam));
+    const auto pumpNativeUntil = [&](const auto& ready) {
+        const auto limit = Window::Clock::now() + 2s;
+        while (!ready() && Window::Clock::now() < limit) {
+            if (MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+                WAIT_FAILED) {
                 return false;
             }
-            DispatchMessageW(&message);
+            MSG message{};
+            for (int index = 0; index < 64 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);
+                 ++index) {
+                if (message.message == WM_QUIT) {
+                    PostQuitMessage(static_cast<int>(message.wParam));
+                    return false;
+                }
+                DispatchMessageW(&message);
+            }
         }
-    }
-    if (!host || !timerFired || !submissions || !paintValid) {
+        return ready();
+    };
+    // Drive only Win32 messages to verify the Common wake also works from a nested host pump.
+    if (!host || !pumpNativeUntil([&] { return timerFired && submissions != 0; }) || !paintValid) {
         return false;
     }
 
-    for (const auto size : {SIZE{470, 315}, SIZE{380, 270}}) {
+    for (const auto size : {
+             SIZE{470, 315},
+             SIZE{380, 270}
+    }) {
         const auto before = submissions;
         if (!SetWindowPos(
-                native, nullptr, 0, 0, size.cx, size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+                native,
+                nullptr,
+                0,
+                0,
+                size.cx,
+                size.cy,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
             return false;
         }
         // UpdateWindow dispatches WM_PAINT synchronously if geometry invalidated the client.
@@ -173,7 +199,7 @@ bool CheckWindowPaint(Application& app, bool layered) {
     }
     if (const auto drawable = FindWindowExW(native, nullptr, L"NXR.WglDrawable", nullptr)) {
         // Use the native handle to force loss of an actual WGL drawable without a driver shim.
-        const auto dc = GetDC(native);
+        const auto dc      = GetDC(native);
         const bool gdiHost = dc && GetPixelFormat(dc) == 0;
         if (dc) {
             ReleaseDC(native, dc);
@@ -186,7 +212,19 @@ bool CheckWindowPaint(Application& app, bool layered) {
         const auto fallbackLimit = Window::Clock::now() + 2s;
         while (submissions == before && Window::Clock::now() < fallbackLimit && app.Pump(10ms)) {
         }
-        if (submissions == before || !paintValid || lastMode != RenderMode::CPU || !IsWindow(native)) {
+        if (submissions == before || !paintValid || lastMode != RenderMode::CPU ||
+            !IsWindow(native)) {
+            return false;
+        }
+    }
+    if (!layered && window->HasVSync()) {
+        const auto before           = submissions;
+        observer.fail_display_tick_ = true;
+        window->SetVSyncEnabled(true);
+        window->RequestFrame();
+        if (!pumpNativeUntil(
+                [&] { return !observer.fail_display_tick_ && submissions > before; }) ||
+            window->HasVSync() || lastPaced || !paintValid) {
             return false;
         }
     }

@@ -42,6 +42,8 @@ layout(location=1) in vec3 endPosition;
 layout(location=2) in vec4 startColor;
 layout(location=3) in vec4 endColor;
 layout(location=4) in vec2 endpointDistances;
+layout(location=5) in vec4 previousPosition;
+layout(location=6) in vec4 nextPosition;
 NXR_VARYING(0) out vec2 shape;
 NXR_VARYING(1) out float lineDistance;
 NXR_VARYING(2) out vec4 vertexColor;
@@ -56,17 +58,60 @@ vec3 LineEyePosition(vec4 clip, bool ortho) {
     return vec3((clip.xy - lineProjection.zw * clip.w) / lineProjection.xy, -clip.w);
 }
 
+// Generate the same miter and validity flag from either side of an internal join.
+vec3 LineJoin(vec2 incoming, vec2 outgoing) {
+    float shorter = min(length(incoming), length(outgoing));
+    if (shorter <= 1e-5) {
+        return vec3(0.0);
+    }
+    vec2 u = normalize(incoming);
+    vec2 v = normalize(outgoing);
+    float cosine = dot(u, v);
+    if (cosine < 0.0) {
+        return vec3(0.0);
+    }
+    vec2 miter = vec2(u.y + v.y, -u.x - v.x) / (1.0 + cosine);
+    // Keep neighboring miter rows in order when two joins are close together.
+    return shorter > 2.0 * (lineRaster.z + 2.0) * abs(dot(miter, u)) ?
+        vec3(miter, 1.0) : vec3(0.0);
+}
+
+// Work in the tangent plane of the shared view ray so both 3D strips meet at the same row.
+vec3 LineWorldJoin(vec3 incoming, vec3 outgoing, vec3 ray, float extent) {
+    vec3 before = cross(incoming, ray);
+    vec3 after = cross(outgoing, ray);
+    vec2 lengths = vec2(length(before), length(after));
+    float shorter = min(lengths.x, lengths.y);
+    if (shorter <= 1e-7) {
+        return vec3(0.0);
+    }
+    vec3 n = before / lengths.x;
+    vec3 m = after / lengths.y;
+    float cosine = dot(n, m);
+    if (cosine < 0.0) {
+        return vec3(0.0);
+    }
+    vec3 join = (n + m) / (1.0 + cosine);
+    // Preserve row order when the curve turns nearly along the view ray.
+    float advance = max(abs(dot(join, normalize(incoming))), abs(dot(join, normalize(outgoing))));
+    return shorter > 2.0 * extent * advance ? join : vec3(0.0);
+}
+
 void main() {
     #ifdef NXR_VULKAN
     int id = gl_VertexIndex;
     #else
     int id = gl_VertexID;
     #endif
+    int flags = int(lineRaster.w);
+    // A flat, single-tint solid can use the two outer cap rows as one quad.
+    if ((flags & 128) != 0 && id >= 2) {
+        id += 4;
+    }
     int row = id / 2;
     bool start = row < 2;
     bool cap = row == 0 || row == 3;
     float side = (id & 1) == 0 ? -1.0 : 1.0;
-    int flags = int(lineRaster.w);
     bool dashed = (flags & 1) != 0;
     bool world = (flags & 2) != 0;
     bool ortho = (flags & 16) != 0;
@@ -128,8 +173,36 @@ void main() {
         float pixel = 2.0 * max(lineRaster.x / abs(lineProjection.x),
                                lineRaster.y / abs(lineProjection.y));
         float extent = halfWidth + (antialias ? pixel * (ortho ? 1.0 : clip.w) : 0.0);
-        eyePosition = (start ? u : v) - extent * side * normal;
-        if (!dashed) {
+        vec3 joinA = vec3(0.0);
+        vec3 joinB = vec3(0.0);
+        if (antialias && !trimA && !trimB) {
+            if (previousPosition.w != 0.0) {
+                vec4 prev = lineTransform * vec4(previousPosition.xyz, 1.0);
+                if (prev.z >= 0.0) {
+                    vec3 jointRay = ortho ? ray : normalize(u);
+                    joinA = LineWorldJoin(u - LineEyePosition(prev, ortho), delta,
+                                          jointRay, halfWidth + pixel * a.w);
+                }
+            }
+            if (nextPosition.w != 0.0) {
+                vec4 next = lineTransform * vec4(nextPosition.xyz, 1.0);
+                if (next.z >= 0.0) {
+                    vec3 jointRay = ortho ? ray : normalize(v);
+                    joinB = LineWorldJoin(delta, LineEyePosition(next, ortho) - v,
+                                          jointRay, halfWidth + pixel * b.w);
+                }
+            }
+        }
+        bool joinedA = dot(joinA, joinA) > 0.0;
+        bool joinedB = dot(joinB, joinB) > 0.0;
+        bool joined = start ? joinedA : joinedB;
+        if (antialias) {
+            // Every vertex of this primitive carries the same two internal endpoint bits.
+            shape.y = float(int(joinedA) | (int(joinedB) << 1));
+        }
+        vec3 edge = joined ? (start ? joinA : joinB) : normal;
+        eyePosition = (start ? u : v) - extent * side * edge;
+        if (!dashed && !joined) {
             eyePosition += extent *
                 ((start ? -1.0 : 1.0) * dir + (cap ? -1.0 : 1.0) * forward);
         } else if (antialias) {
@@ -152,16 +225,38 @@ void main() {
             // between the two triangles when the endpoints have different depths.
             strokeStart.xy = (a.xy / a.w + 1.0) * 0.5 / lineRaster.xy;
             strokeEnd.xy = strokeStart.xy + 0.5 * delta;
+            vec3 joinA = vec3(0.0);
+            vec3 joinB = vec3(0.0);
+            if (!trimA && !trimB) {
+                if (previousPosition.w != 0.0) {
+                    vec4 prev = lineTransform * vec4(previousPosition.xyz, 1.0);
+                    if (prev.z >= 0.0) {
+                        joinA = LineJoin((a.xy / a.w - prev.xy / prev.w) / lineRaster.xy, delta);
+                    }
+                }
+                if (nextPosition.w != 0.0) {
+                    vec4 next = lineTransform * vec4(nextPosition.xyz, 1.0);
+                    if (next.z >= 0.0) {
+                        joinB = LineJoin(delta, (next.xy / next.w - b.xy / b.w) / lineRaster.xy);
+                    }
+                }
+            }
+            strokeStart.z = joinA.z;
+            strokeEnd.z = joinB.z;
+            vec3 join = start ? joinA : joinB;
             float sideWidth = lineRaster.z + 2.0;
             float capWidth = dashed ? 2.0 : sideWidth;
-            clip.xy += (side * normal * sideWidth + capSign * dir * capWidth) *
-                       lineRaster.xy * clip.w;
-            // Extend the endpoint phase with its screen-space slope so derivative quads at
-            // the flat ends see the same approximate dash footprint as the adjacent body.
-            if (dashed && capSign != 0.0) {
+            // An internal join shares its edge with the adjacent strip. Only exposed caps
+            // extend past the anchor to shade the fractional pixels outside the shape.
+            vec2 offset = join.z != 0.0 ? side * join.xy * sideWidth
+                                        : side * normal * sideWidth + capSign * dir * capWidth;
+            clip.xy += offset * lineRaster.xy * clip.w;
+            if (dashed) {
                 float otherW = start ? b.w : a.w;
-                dashDistance += (distances.y - distances.x) * (capSign * capWidth / pixelLength) *
-                                (clip.w / otherW);
+                float advance = join.z != 0.0 ? dot(offset, dir) : capSign * capWidth;
+                // Advance phase along the centerline, including the longitudinal offset of
+                // the miter vertices, so adjacent sections keep the same dash timing.
+                dashDistance += (distances.y - distances.x) * (advance / pixelLength) * (clip.w / otherW);
             }
         } else {
             clip.xy += (side * normal + capSign * dir) * lineRaster.xy * lineRaster.z * clip.w;
@@ -190,18 +285,21 @@ NXR_VARYING(4) flat in vec3 strokeStart;
 NXR_VARYING(5) flat in vec3 strokeEnd;
 layout(location=0) out vec4 outputColor;
 
-float LineWorldDistance(bool ortho) {
+float LineWorldDistance(bool ortho, int joined) {
     vec3 delta = strokeEnd - strokeStart;
     if (ortho) {
-        float t = clamp(dot(eyePosition.xy - strokeStart.xy, delta.xy) /
-                        max(dot(delta.xy, delta.xy), 1e-14), 0.0, 1.0);
+        float t = dot(eyePosition.xy - strokeStart.xy, delta.xy) /
+                  max(dot(delta.xy, delta.xy), 1e-14);
+        t = (joined & 1) == 0 ? max(0.0, t) : t;
+        t = (joined & 2) == 0 ? min(1.0, t) : t;
         return length(eyePosition.xy - (strokeStart.xy + delta.xy * t));
     }
     vec3 ray = normalize(eyePosition);
     float along = dot(delta, ray);
     float plane = dot(delta, delta) - along * along;
-    float t = clamp((dot(strokeStart, ray) * along - dot(strokeStart, delta)) /
-                    max(plane, 1e-14), 0.0, 1.0);
+    float t = (dot(strokeStart, ray) * along - dot(strokeStart, delta)) / max(plane, 1e-14);
+    t = (joined & 1) == 0 ? max(0.0, t) : t;
+    t = (joined & 2) == 0 ? min(1.0, t) : t;
     vec3 point = strokeStart + t * delta;
     return length(point - ray * max(0.0, dot(point, ray)));
 }
@@ -227,22 +325,29 @@ float LineAnalyticCoverage(int flags) {
     float halfWidth = 0.5 * lineRaster.z;
     bool dashed = (flags & 1) != 0;
     bool ortho = (flags & 16) != 0;
-    float phase = lineDistance * lineDash.x + lineDash.y;
-    vec2 phaseGradient = vec2(dFdx(phase), dFdy(phase));
     float period = lineDash.z + lineDash.w;
-    float footprint = abs(phaseGradient.x) + abs(phaseGradient.y);
-    phase = dashed ? mod(phase, period) : 0.0;
+    float phase = 0.0;
+    float footprint = 0.0;
+    vec2 phaseGradient = vec2(0.0);
+    // Style flags are uniform across the draw. Solids need no varying phase or derivatives.
+    if (dashed) {
+        phase = lineDistance * lineDash.x + lineDash.y;
+        phaseGradient = vec2(dFdx(phase), dFdy(phase));
+        footprint = abs(phaseGradient.x) + abs(phaseGradient.y);
+        phase = mod(phase, period);
+    }
     if ((flags & 2) != 0) {
+        int joined = int(shape.y + 0.5);
         if (ortho && !dashed) {
             // An isotropic orthographic projection preserves the cap's circle in pixel space.
             vec2 scale = abs(lineProjection.xy) * 0.5 / lineRaster.xy;
             if (abs(scale.x - scale.y) <= 1e-4 * scale.x) {
                 return NxrSolidLineCoverage((strokeStart.xy - eyePosition.xy) * scale,
                                             (strokeEnd.xy - eyePosition.xy) * scale,
-                                            halfWidth * scale.x);
+                                            halfWidth * scale.x, (joined & 1) != 0, (joined & 2) != 0);
             }
         }
-        float distance = dashed ? shape.x : LineWorldDistance(ortho);
+        float distance = dashed ? shape.x : LineWorldDistance(ortho, joined);
         vec2 gradient = vec2(dFdx(distance), dFdy(distance));
         float body = NxrLineBandCoverage(distance, halfWidth, gradient);
         return body * (dashed ? LineDashCoverage(phase, footprint, vec2(-0.5, 0.5)) : 1.0);
@@ -253,7 +358,8 @@ float LineAnalyticCoverage(int flags) {
     phaseGradient.y = -phaseGradient.y;
     #endif
     if (!dashed) {
-        return NxrSolidLineCoverage(strokeStart.xy - pixel, strokeEnd.xy - pixel, halfWidth);
+        return NxrSolidLineCoverage(strokeStart.xy - pixel, strokeEnd.xy - pixel, halfWidth,
+                                    strokeStart.z != 0.0, strokeEnd.z != 0.0);
     }
     vec2 fromStart = pixel - strokeStart.xy;
     vec2 delta = strokeEnd.xy - strokeStart.xy;
@@ -263,7 +369,10 @@ float LineAnalyticCoverage(int flags) {
     float side = dot(fromStart, normal);
     float along = dot(fromStart, direction);
     float extent = abs(direction.x) + abs(direction.y);
-    vec2 span = vec2(-along, segmentLength - along);
+    // Rasterization already assigns each internal miter to one segment. Shading it as two
+    // fractional caps would blend the background back into a continuous dash.
+    vec2 span = vec2(strokeStart.z != 0.0 ? -extent : -along,
+                     strokeEnd.z != 0.0 ? extent : segmentLength - along);
     float slope = dot(phaseGradient, direction);
     if (lineDash.w == 0.0 || abs(slope) * extent < period) {
         return NxrScreenDashCoverage(direction, side, halfWidth, span,
@@ -290,7 +399,7 @@ void main() {
             discard;
         }
     } else if ((flags & 2) != 0) {
-        if (LineWorldDistance((flags & 16) != 0) > 0.5 * lineRaster.z) {
+        if (LineWorldDistance((flags & 16) != 0, 0) > 0.5 * lineRaster.z) {
             discard;
         }
     } else if (abs(shape.y) > 1.0) {

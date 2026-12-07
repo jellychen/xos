@@ -250,6 +250,10 @@ void TestBindPostTask();
  */
 void TestRunLoop();
 /**
+ * @brief Run the unified native loop and timer regression group.
+ */
+void TestEventLooper();
+/**
  * @brief Run task deadline, cancellation and lifecycle regressions.
  */
 void TestTaskTickets();
@@ -368,6 +372,7 @@ void RunCommonTests(char* executable) {
     XOS::Common::Tests::TestPostTaskAndReply();
     XOS::Common::Tests::TestBindPostTask();
     XOS::Common::Tests::TestRunLoop();
+    XOS::Common::Tests::TestEventLooper();
     XOS::Common::Tests::TestTaskTickets();
 #ifdef COMMON_HAS_POSIX_IO_RUN_LOOP
     XOS::Common::Tests::TestPosixIoRunLoop();

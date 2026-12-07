@@ -1,8 +1,8 @@
 # Service
 
-一个 C++20 头文件和一个事件循环。每次调用 `Listen…()` 增加一个监听器，调用一次 `Run()` 即可让所有服务器同线程并行处理连接。协议实现位于 `protocol/<协议>/`，操作系统 I/O 和原生加密位于 `backend/`。
+`service` 用一个 C++20 事件循环运行多个网络服务。对外接口在 `<service/service.h>`，事件循环的共享实现放在模块根目录，协议实现位于 `protocol/<协议>/`，平台后端位于 `backend/`。
 
-## 启动 HTTP
+## 构建与运行
 
 ```sh
 xmake f --service_only=y -m release
@@ -10,6 +10,8 @@ xmake build service
 ```
 
 在应用的 xmake 目标中添加 `add_deps("service")`。与项目其他模块一起构建时使用 `--service=y`。
+
+只需要一个 HTTP 服务时，可以直接调用 `ServeHttp()`。它会在当前线程运行并返回启动或运行错误。
 
 ```cpp
 #include <service/service.h>
@@ -28,29 +30,388 @@ int main() {
 }
 ```
 
-打开 `http://127.0.0.1:8080/` 即可访问。这个入口负责启动监听、运行事件循环和返回错误。
+下文每个 `Listen…()` 示例都可以替换以下模板里的 `const auto server = …`。示例会在启动成功后打印实际端口。
 
-需要同时运行多个协议时，创建一个 `EventLoop`，依次调用各个 `Listen…()`，检查每个 `ListenResult`，最后调用一次 `Run()`。建监听前可调用 `loop.Supports(Protocol::HTTPS)` 等方法检测协议是否已编译且有系统后端。端口占用、证书读取和密钥验证仍由监听入口返回。
+```cpp
+#include <service/service.h>
 
-省略地址时监听 IPv4 回环。传 `{0}` 自动分配端口，实际端口在 `result.port_`。传 `{8080, "::1"}` 监听 IPv6 回环，IPv4 和 IPv6 独立配置。已有主循环时用 `Poll()`，用 `Stop()` 结束 `Run()`，用 `Close(result.id_)` 关闭一个监听器。除 `Stop()` 外，操作和回调都在事件循环线程执行。
+#include <iostream>
 
-## 常用入口
+int main() {
+    using namespace XOS::Service;
+    EventLoop loop;
 
-- Web 服务用 `ListenHttp({8080}, handleRequest)` 或 `ListenHttps({8443}, identity, handleRequest)`。可再传一个 WebSocket 回调来复用端口，也可单独调用 `ListenWebSocket({8081}, handleEvent)` 或 `ListenWss({8444}, identity, handleEvent)`。用 `SendWebSocket(id, bytes)` 回发文本，第三个参数传 `true` 发送二进制。
-- DNS 用 `ListenDns({5353}, answerQuestion)`，同端口监听 UDP 和 TCP。返回 `DnsReply`，用 `AddA({127, 0, 0, 1})` 或 `AddAaaa(…)` 加地址记录。对时用 `ListenNtp({123})`，从本机 UTC 时钟生成 NTPv3/v4 单播应答。
-- 邮件接收用 `ListenSmtp({2525}, deliver)` 或 `ListenSmtps({465}, identity, deliver)`。回调收到信封地址和完整邮件，返回 `true` 表示接受。可传入收件地址检查函数。使用 `ListenImap()`、`ListenPop3()` 或其隐式 TLS 版本 `ListenImaps()`、`ListenPop3s()` 读取邮箱。认证回调按用户名和密码返回应用持有的只读 `MailboxEntry` 快照。应用负责持久化和邮件投递策略。
-- MQTT 用 `ListenMqtt({1883})`。可再传用户名和密码检查函数。服务支持 MQTT 3.1.1 清理会话、通配订阅、取消订阅、入站 QoS 0/1 和出站 QoS 0。
-- SSH 用 `ListenSsh({2222}, identity, authenticate, runCommand)`。命令回调返回 `SshResult`，由应用决定可运行的命令和结果。SFTP 用 `ListenSftp({2223}, identity, authenticate, {{"/hello.txt", "Hello!\n"}})`，提供只读的内存虚拟文件。两者均使用持久的 ECDSA P-256 主机身份。
+    const auto server = loop.ListenNtp({9123});
 
-`TlsOptions identity{"server.p12", "bundle-password"};` 使用 PKCS#12 容器。容器包含服务器私钥和证书链。SSH 和 SFTP 可使用这个容器，也可以直接传入 `TlsOptions{"host.pem"}`。用 `ssh-keygen -t ecdsa -b 256 -m PEM -N '' -f host.pem` 可生成所需的主机密钥。所有入口返回 `ListenResult`，只有启动成功时才有监听 ID 和端口。Windows 如果已经在当前用户的个人证书存储中配置了服务器身份，可以只设置 `identity.windows_thumbprint_`。Schannel 在部分系统配置下要求使用证书存储中的持久私钥。 [Microsoft Schannel 文档](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting)
+    if (!server) {
+        std::cerr << server.error_.message() << '\n';
+        return 1;
+    }
+    std::cout << "Listening on port " << server.port_ << std::endl;
+    if (const auto error = loop.Run()) {
+        std::cerr << error.message() << '\n';
+        return 1;
+    }
+}
+```
 
-可用 `SetErrorHandler()` 收集运行中的错误。单个会话失败只会关闭该会话，监听器暂时不能继续接收时会间隔重试。事件队列自身发生错误时，`Run()` 返回相应的错误码。
+同时运行多个服务时，在同一个 `EventLoop` 上调用多个 `Listen…()`，逐个检查结果，最后调用一次 `Run()`。已有主循环时用 `Poll()`，用 `Stop()` 结束 `Run()`，用 `Close(result.id_)` 关闭一个监听器。除 `Stop()` 外，操作与回调都在事件循环所属线程执行。
+
+`{端口}` 默认绑定 IPv4 回环 `127.0.0.1`。传 `{0}` 可以让系统分配端口，通过 `result.port_` 读取实际端口。传 `{8080, "::1"}` 可绑定 IPv6 回环，传 `{8080, "0.0.0.0"}` 可绑定所有本机 IPv4 地址。以下示例均使用回环地址。
+
+可以用 `loop.Supports(Protocol::HTTPS)` 等接口检查协议是否已编译且有对应后端。端口占用和身份文件错误通过 `ListenResult::error_` 返回。传入 `SetErrorHandler()` 的回调可以收集运行错误。单个会话失败只会关闭该会话，监听器暂时无法接收时会间隔重试，事件队列故障通过 `Run()` 返回。
+
+## TLS 身份准备
+
+HTTPS、WSS、SMTPS、IMAPS 和 POP3S 都接收一个 `TlsOptions`。以下命令为本地测试生成带主机名和回环 IP 的自签名证书，并将证书和私钥装入 PKCS#12 容器。测试客户端使用 `localhost.crt` 指定信任证书。
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
+  -keyout localhost.key -out localhost.crt -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1'
+openssl pkcs12 -export -inkey localhost.key -in localhost.crt \
+  -out localhost.p12 -passout pass:demo-password
+```
+
+业务环境中将示例容器替换为实际的服务器私钥和证书链。Windows 如果已经在当前用户的个人证书存储中配置了服务器身份，可以改用 `TlsOptions{.windows_thumbprint_ = "证书指纹"}`。有些 Schannel 配置要求使用证书存储中的持久私钥。[Microsoft Schannel 文档](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting)
+
+## HTTP、HTTPS 与 WebSocket
+
+### HTTP
+
+回调接收 `HttpRequest`。可通过 `method_`、`target_`、`GetHeader()` 和 `body_` 读取请求。返回 `HttpResponse`，可以指定状态码、响应头和正文。
+
+```cpp
+const auto server = loop.ListenHttp({8080}, [](const HttpRequest& request) {
+    if (request.target_ == "/health") {
+        return HttpResponse::Text("ok\n");
+    }
+    return HttpResponse::Text("not found\n", 404);
+});
+```
+
+```sh
+curl http://127.0.0.1:8080/health
+```
+
+### HTTPS
+
+回调与 HTTP 相同，增加 TLS 身份即可。
+
+```cpp
+const auto server = loop.ListenHttps(
+    {8443}, {"localhost.p12", "demo-password"}, [](const HttpRequest&) {
+        return HttpResponse::Text("Hello over TLS!\n");
+    });
+```
+
+```sh
+curl --cacert localhost.crt https://127.0.0.1:8443/
+```
+
+### WebSocket
+
+先在 `main()` 内准备事件回调。回调会收到连接 ID、事件类型和借用的数据。可用 `SendWebSocket()` 发送文本或二进制消息，第三个参数为 `true` 时发送二进制。
+
+```cpp
+const auto echo = [&](std::uintptr_t id, WebSocketEvent event, std::string_view data) {
+    if (event == WebSocketEvent::TEXT || event == WebSocketEvent::BINARY) {
+        if (const auto error = loop.SendWebSocket(id, data, event == WebSocketEvent::BINARY)) {
+            std::cerr << error.message() << '\n';
+        }
+    }
+};
+```
+
+```cpp
+const auto server = loop.ListenWebSocket({8081}, echo, [](const HttpRequest& request) {
+    return request.target_ == "/echo";
+});
+```
+
+用 WebSocket 客户端连接 `ws://127.0.0.1:8081/echo` 后发送文本或二进制消息，即可收到回显。可选的最后一个参数用来检查升级请求，例如限制路径或来源。省略时使用默认升级处理。
+
+### WSS
+
+复用上面的 `echo`，增加 TLS 身份。使用信任该证书的 WebSocket 客户端连接 `wss://127.0.0.1:8444/echo`。
+
+```cpp
+const auto server = loop.ListenWss(
+    {8444}, {"localhost.p12", "demo-password"}, echo, [](const HttpRequest& request) {
+        return request.target_ == "/echo";
+    });
+```
+
+### HTTP 与 WebSocket 共用端口
+
+把 WebSocket 回调传给 `ListenHttp()` 或 `ListenHttps()`。普通 HTTP 请求进入 HTTP 回调，符合条件的升级请求进入 WebSocket 回调。以下示例在一个端口提供 HTTPS 和 WSS。
+
+```cpp
+const auto server = loop.ListenHttps(
+    {8443},
+    {"localhost.p12", "demo-password"},
+    [](const HttpRequest&) { return HttpResponse::Text("HTTP and WebSocket\n"); },
+    echo,
+    [](const HttpRequest& request) { return request.target_ == "/echo"; });
+```
+
+## DNS、NTP 与 MQTT
+
+### DNS
+
+一次调用会在同一端口启动 UDP 和 TCP 监听。问题名称以小写绝对域名传入，末尾带点。用 `AddA()` 和 `AddAaaa()` 返回地址，也可自定义 `DnsAnswer` 的类型、TTL 和线格式 RDATA。
+
+```cpp
+const auto server = loop.ListenDns({5353}, [](const DnsQuestion& question) {
+    DnsReply reply;
+    if (question.name_ != "example.test.") {
+        reply.code_ = 3;
+    } else if (question.class_ == 1 && question.type_ == 1) {
+        reply.AddA({127, 0, 0, 1}, 60);
+    } else if (question.class_ == 1 && question.type_ == 28) {
+        reply.AddAaaa({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 60);
+    }
+    return reply;
+});
+```
+
+```sh
+dig @127.0.0.1 -p 5353 example.test A
+dig @127.0.0.1 -p 5353 example.test AAAA +tcp
+```
+
+### NTP
+
+无需提供回调。服务用宿主系统的 UTC 时钟回答 NTPv3/v4 单播请求。示例监听非特权端口 `9123`。
+
+```cpp
+const auto server = loop.ListenNtp({9123});
+```
+
+用 Python 3 发送一个 NTPv4 请求并查看服务器时间：
+
+```python
+import datetime
+import socket
+import struct
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+    client.settimeout(3)
+    timestamp = struct.pack("!II", int(datetime.datetime.now().timestamp()) + 2208988800, 0)
+    client.sendto(bytes([0x23]) + bytes(39) + timestamp, ("127.0.0.1", 9123))
+    response, _ = client.recvfrom(512)
+    assert len(response) == 48 and response[0] & 7 == 4
+    seconds, fraction = struct.unpack_from("!II", response, 40)
+    utc = seconds - 2208988800 + fraction / 2**32
+    print(datetime.datetime.fromtimestamp(utc, datetime.timezone.utc))
+```
+
+### MQTT
+
+`ListenMqtt()` 启动 MQTT 3.1.1 Broker。可选的第二个参数是用户名和密码检查回调。示例只监听回环地址，省略了认证回调。
+
+```cpp
+const auto server = loop.ListenMqtt({1883});
+```
+
+在两个终端分别运行订阅和发布命令：
+
+```sh
+mosquitto_sub -h 127.0.0.1 -p 1883 -V mqttv311 -t 'demo/#'
+mosquitto_pub -h 127.0.0.1 -p 1883 -V mqttv311 -t demo/status -m ready
+```
+
+## 邮件服务
+
+### SMTP
+
+收件人检查可选。完整邮件交给投递回调，其中 `sender_` 和 `recipients_` 是 SMTP 信封，`data_` 是完整的 RFC 5322 消息。回调返回 `true` 确认接收，业务应用可以在保存成功后再确认。
+
+```cpp
+const auto server = loop.ListenSmtp(
+    {2525},
+    [](const MailMessage& mail) {
+        std::cout << "Received a message from " << mail.sender_ << '\n';
+        std::cout << mail.data_;
+        return true;
+    },
+    [](std::string_view address) { return address == "alice@example.test"; });
+```
+
+```python
+from smtplib import SMTP
+
+with SMTP("127.0.0.1", 2525, timeout=3) as client:
+    client.sendmail("sender@example.test", ["alice@example.test"],
+                    "Subject: SMTP test\r\n\r\nHello!\r\n")
+```
+
+### SMTPS
+
+`ListenSmtps()` 使用隐式 TLS，客户端连接后立即进行 TLS 握手。投递和收件人回调与 SMTP 相同。
+
+```cpp
+const auto server = loop.ListenSmtps(
+    {2465},
+    {"localhost.p12", "demo-password"},
+    [](const MailMessage& mail) {
+        std::cout << mail.data_;
+        return true;
+    },
+    [](std::string_view address) { return address == "alice@example.test"; });
+```
+
+```python
+import ssl
+from smtplib import SMTP_SSL
+
+trust = ssl.create_default_context(cafile="localhost.crt")
+with SMTP_SSL("127.0.0.1", 2465, context=trust, timeout=3) as client:
+    client.sendmail("sender@example.test", ["alice@example.test"],
+                    "Subject: SMTPS test\r\n\r\nHello!\r\n")
+```
+
+### IMAP、IMAPS、POP3 和 POP3S 共用的邮箱回调
+
+先在 `main()` 内定义登录回调。登录失败返回空指针，登录成功时返回由应用持有的只读 INBOX 快照。条目的 UID 需为非零且按严格递增顺序排列。示例凭据和邮件仅用于本地测试，业务应用可从自己的存储加载快照。
+
+```cpp
+const auto openMailbox = [](std::string_view user, std::string_view password)
+    -> std::shared_ptr<const std::vector<MailboxEntry>> {
+    if (user != "alice" || password != "demo-password") {
+        return {};
+    }
+    return std::make_shared<const std::vector<MailboxEntry>>(
+        std::vector<MailboxEntry>{{1, "Subject: Demo message\r\n\r\nHello!\r\n"}});
+};
+```
+
+### IMAP
+
+```cpp
+const auto server = loop.ListenImap({1143}, openMailbox);
+```
+
+```python
+from imaplib import IMAP4
+
+with IMAP4("127.0.0.1", 1143, timeout=3) as client:
+    client.login("alice", "demo-password")
+    print(client.select("INBOX", readonly=True))
+    print(client.search(None, "ALL"))
+```
+
+### IMAPS
+
+```cpp
+const auto server = loop.ListenImaps({1993}, {"localhost.p12", "demo-password"}, openMailbox);
+```
+
+```python
+import ssl
+from imaplib import IMAP4_SSL
+
+trust = ssl.create_default_context(cafile="localhost.crt")
+with IMAP4_SSL("127.0.0.1", 1993, ssl_context=trust, timeout=3) as client:
+    client.login("alice", "demo-password")
+    print(client.select("INBOX", readonly=True))
+```
+
+### POP3
+
+```cpp
+const auto server = loop.ListenPop3({1110}, openMailbox);
+```
+
+```python
+from poplib import POP3
+
+client = POP3("127.0.0.1", 1110, timeout=3)
+try:
+    client.user("alice")
+    client.pass_("demo-password")
+    print(client.list())
+finally:
+    client.quit()
+```
+
+### POP3S
+
+```cpp
+const auto server = loop.ListenPop3s({1995}, {"localhost.p12", "demo-password"}, openMailbox);
+```
+
+```python
+import ssl
+from poplib import POP3_SSL
+
+trust = ssl.create_default_context(cafile="localhost.crt")
+client = POP3_SSL("127.0.0.1", 1995, context=trust, timeout=3)
+try:
+    client.user("alice")
+    client.pass_("demo-password")
+    print(client.list())
+finally:
+    client.quit()
+```
+
+## SSH 与 SFTP
+
+先生成用于本地测试的 P-256 主机密钥。PEM 文件使用 SEC1 格式和命名曲线 `prime256v1`。也可以使用包含 P-256 主机私钥的 PKCS#12 容器。
+
+```sh
+(
+  umask 077
+  openssl ecparam -name prime256v1 -genkey -noout -out host.pem
+)
+```
+
+在 `main()` 内为两种服务准备登录回调：
+
+```cpp
+const auto authenticate = [](std::string_view user, std::string_view password) {
+    return user == "alice" && password == "demo-password";
+};
+```
+
+### SSH
+
+`ListenSsh()` 将 exec 请求交给应用。命令回调返回标准输出和退出状态。示例只接受 `hello`。
+
+```cpp
+const auto server = loop.ListenSsh(
+    {2222}, {"host.pem"}, authenticate, [](std::string_view user, std::string_view command) {
+        if (command == "hello") {
+            return SshResult{"Hello, " + std::string(user) + "!\n", 0};
+        }
+        return SshResult{"Unknown command\n", 1};
+    });
+```
+
+```sh
+ssh -p 2222 -o PreferredAuthentications=password alice@127.0.0.1 hello
+```
+
+### SFTP
+
+`ListenSftp()` 把绝对虚拟路径映射到文件内容。示例提供一个只读文件，客户端可列目录和下载。
+
+```cpp
+const auto server = loop.ListenSftp(
+    {2223}, {"host.pem"}, authenticate, {{"/greeting.txt", "Hello over SFTP!\n"}});
+```
+
+```sh
+sftp -P 2223 -o PreferredAuthentications=password alice@127.0.0.1
+```
+
+连接后在 `sftp>` 提示符输入 `ls` 和 `get greeting.txt`。
 
 ## 按协议裁剪构建
 
 `--service_http`、`--service_websocket`、`--service_dns`、`--service_smtp`、`--service_ntp`、`--service_mqtt`、`--service_imap`、`--service_pop3`、`--service_ssh`、`--service_sftp` 默认开启。传 `=n` 移除协议实现。TLS 单独由 `--service_tls` 控制。WebSocket 会保留 HTTP 握手解析，SFTP 会保留 SSH 传输层。
 
-例如只构建 DNS 和 NTP，用逗号分隔协议名：
+只构建 DNS 和 NTP 时，可以用逗号分隔协议名：
 
 ```sh
 xmake f --service_only=y --service_protocols=dns,ntp -m release
@@ -59,16 +420,16 @@ xmake build service
 
 ## 平台和协议范围
 
-- Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。其他已列入构建的 POSIX 平台走 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，未单列但具备 BSD 套接字和 `poll` 的系统可以指定 `--target_os=posix`。
-- 加密后端使用目标系统提供的密码学接口。TLS 1.2 在 macOS 15+、iOS/iPadOS 和 tvOS 18+、watchOS 11+、visionOS 2+ 使用 Apple Security，在 Windows 使用 Schannel。SSH 和 SFTP 在这些 Apple 目标使用 Apple Security，在 Windows 8.1 及以上使用 CNG。Apple 移动和嵌入式目标的监听仍受系统权限和前后台策略限制。Linux、Android 和其余未提供原生加密后端的构建，加密监听会返回 `operation_not_supported`，明文服务仍可启动。浏览器和无原生入站套接字的 Wasm 运行时也返回该错误。
-- 内置 HTTP 每个连接处理一个请求，支持分块请求体和 `100 Continue`。DNS 是单问题非递归应答。SMTP 提供明文及隐式 TLS 接收，IMAP/POP3 提供只读 INBOX。NTP 使用宿主系统时钟，服务库不负责校准宿主。SSH 支持密码认证和由应用处理的 exec 请求，SFTP v3 支持列出及读取虚拟文件。
-- 默认最多保留 1024 个 TCP 会话，空闲超时为 60 秒。HTTP 请求体和 WebSocket 单条消息上限为 1 MiB。SMTP 单封 10 MiB，最多 100 个收件人。
+- Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。其他已列入构建的 POSIX 平台走 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，具备 BSD 套接字和 `poll` 的其他系统可指定 `--target_os=posix`。
+- TLS 1.2 在 macOS 15+、iOS/iPadOS 和 tvOS 18+、watchOS 11+、visionOS 2+ 使用 Apple Security，在 Windows 使用 Schannel。SSH 和 SFTP 在这些 Apple 目标使用 Apple Security，在 Windows 8.1 及以上使用 CNG。Apple 移动和嵌入式目标的监听受系统权限和前后台策略限制。缺少加密后端的 Linux、Android 等构建，以及缺少入站套接字的 Wasm 运行时，会在对应监听调用中返回 `operation_not_supported`。
+- HTTP 每连接处理一个请求，支持分块请求体和 `100 Continue`。DNS 提供非递归的单问题应答。邮件服务提供 SMTP 接收及 IMAP/POP3 只读访问。NTP 使用宿主系统时钟。MQTT 支持清理会话、通配订阅、取消订阅、入站 QoS 0/1 和出站 QoS 0。SSH 支持密码认证和由应用处理的 exec，SFTP v3 支持列目录和下载。
+- 默认最多保留 1024 个 TCP 会话，空闲超时 60 秒。HTTP 请求体和 WebSocket 单条消息上限为 1 MiB。SMTP 单封 10 MiB，最多 100 个收件人。
 
 协议参考 [HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html)、[WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html)、[DNS over TCP](https://www.rfc-editor.org/rfc/rfc7766.html)、[SMTP](https://www.rfc-editor.org/rfc/rfc5321.html)、[NTP](https://www.rfc-editor.org/rfc/rfc5905.html)、[MQTT](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html) 和 [SSH](https://www.rfc-editor.org/rfc/rfc4253.html)。
 
 ## 验证
 
-测试需要 Python 3。macOS 安全协议测试还使用本机 `openssl` 命令生成临时证书，以及系统 `ssh`、`sftp` 客户端。库本身无需这些命令或第三方库。
+测试需要 Python 3。macOS 安全协议测试使用本机 `openssl` 生成临时证书，并调用系统提供的 `ssh` 和 `sftp`。这些工具只用于测试。
 
 ```sh
 python3 benchmark/run-clean.py --service_only=y -m release -- xmake test -g service-release

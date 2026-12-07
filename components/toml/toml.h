@@ -13,6 +13,8 @@
 #include "vendor/toml.hpp"
 #undef TOML_HEADER_ONLY
 
+#include <common/types/system-support.h>
+
 #include <cstddef>
 #include <filesystem>
 #include <optional>
@@ -35,6 +37,12 @@ public:
      * @brief Read-only borrowed view of a TOML value, table or array.
      */
     using NodeView = toml::node_view<const toml::node>;
+
+    /**
+     * @brief Query the TOML parsing capabilities of the current system and build.
+     * @return The component's system support level.
+     */
+    [[nodiscard]] static SystemSupport IsCurrentSystemSupported() noexcept;
 
     /**
      * @brief Open a TOML configuration in one expression.

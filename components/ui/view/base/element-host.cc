@@ -573,7 +573,8 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
         return true;
     }
     if (command && popup_ && event.command_ == TextCommand::ESCAPE) {
-        if (view && !view->GetTextInputState().marked_.empty() && view->OnTextInput(event)) {
+        if (view && view->QueryTextInputState(TextInputQuery::SUMMARY).GetMarkedLength() != 0 &&
+            view->OnTextInput(event)) {
             window_->UpdateTextInput();
         } else {
             ClosePopup();
@@ -615,7 +616,9 @@ void ElementHost::CancelTextComposition() noexcept {
  * @return True if the editor consumed the command.
  */
 bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Element>& view) {
-    const auto state = view->GetTextInputState();
+    const auto query =
+        command == TextCommand::PASTE ? TextInputQuery::SUMMARY : TextInputQuery::TEXT;
+    const auto state = view->QueryTextInputState(query);
     if (!state.enabled_) {
         return false;
     }
@@ -632,7 +635,8 @@ bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Ele
             auto editor = target.lock();
             if (!text || text->empty() || !owner || !editor || owner->window_->IsInputBlocked() ||
                 owner->paste_request_ != request || owner->focused_.lock() != editor ||
-                !owner->GetTransformToWindow(*editor) || editor->GetTextInputState().revision_ != revision) {
+                !owner->GetTransformToWindow(*editor) ||
+                editor->QueryTextInputState(TextInputQuery::SUMMARY).revision_ != revision) {
                 return;
             }
             // Normalize desktop line endings and keep pasted text valid for single-line controls.
@@ -662,7 +666,7 @@ bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Ele
     const auto selection = std::u16string_view(state.text_).substr(first, last - first);
     if (window_->SetClipboardText(selection) && command == TextCommand::CUT &&
         focused_.lock() == view && GetTransformToWindow(*view) &&
-        view->GetTextInputState().revision_ == state.revision_) {
+        view->QueryTextInputState(TextInputQuery::SUMMARY).revision_ == state.revision_) {
         TextInputEvent edit;
         edit.type_        = TextInputEvent::Type::REPLACE;
         edit.replacement_ = std::pair(first, last);
@@ -678,10 +682,25 @@ bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Ele
  * @return Editing state of the live focused view.
  */
 TextInputState ElementHost::GetTextInputState() const {
+    return QueryTextInputState(TextInputQuery::FULL);
+}
+
+/**
+ * @brief Return the requested editor state, mapping any candidate rectangle into the window.
+ * @param query Requested text and candidate geometry.
+ * @return Editing state of the live focused view.
+ */
+TextInputState ElementHost::QueryTextInputState(TextInputQuery query) const {
     if (auto view = focused_.lock()) {
         if (const auto transform = GetTransformToWindow(*view)) {
-            auto state           = view->GetTextInputState();
+            auto state           = query == TextInputQuery::FULL ? view->GetTextInputState()
+                                                                 : view->QueryTextInputState(query);
             state.focus_session_ = focus_session_;
+            if (query == TextInputQuery::SUMMARY || query == TextInputQuery::TEXT ||
+                (state.height_ <= 0 && (query == TextInputQuery::VISIBLE_CARET ||
+                                        query == TextInputQuery::VISIBLE_SURROUNDING))) {
+                return state;
+            }
             if (transform->isTranslate()) {
                 state.x_ += transform->getTranslateX();
                 state.y_ += transform->getTranslateY();
@@ -787,16 +806,7 @@ bool ElementHost::FocusNext(bool backwards) {
  * @param host Optional host used to convert window coordinates.
  */
 void ElementHost::DispatchEvent(ViewEvent& event, const ElementHost* host) {
-    const auto listens = [&](const Element& view) {
-        return std::any_of(view.listeners_.begin(), view.listeners_.end(), [&](const auto& entry) {
-            return entry.second.type_ == event.GetType();
-        });
-    };
-    const auto* subscriber = &event.GetTarget();
-    while (subscriber && !listens(*subscriber)) {
-        subscriber = subscriber->parent_;
-    }
-    if (!subscriber) {
+    if (!event.GetTarget().HasEventSubscriber(event.GetType())) {
         return;
     }
 

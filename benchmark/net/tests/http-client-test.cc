@@ -574,34 +574,33 @@ void TestHttpCallbackOwner(const ClientOptions& options) {
 }
 
 /**
- * @brief Saturate HTTP callbacks and verify payload backpressure and WebSocket isolation.
+ * @brief Verify callback backpressure and one dispatch thread across HTTP and WebSocket.
  * @param options Settings for the loopback HTTP fixture.
  * @param wsOrigin Origin for the loopback WebSocket fixture.
  */
 void TestHttpCallbackPressure(const ClientOptions& options, std::string_view wsOrigin) {
     std::promise<void>             unblock;
     const auto                     hold    = unblock.get_future().share();
-    auto                           started = std::make_shared<std::promise<void>>();
-    auto                           count   = std::make_shared<std::atomic<int>>(0);
+    auto                           started = std::make_shared<std::promise<std::thread::id>>();
     auto                           running = started->get_future();
-    std::vector<std::future<void>> blocked;
+    std::future<void>              blocked;
     std::future<void>              rejectedError;
     Client                         client(options);
+    auto received = std::make_shared<std::promise<std::pair<std::thread::id, std::string>>>();
+    auto message = received->get_future();
+    WebSocketClient socket({.headers_ = {{"X-Test", "websocket"}}, .ca_file_ = options.ca_file_});
+    std::thread::id dispatcher;
     try {
-        for (int i = 0; i < 4; ++i) {
-            blocked.push_back(client.GetWithCallbacks(
-                "/callback-block",
-                {.on_response_ = [started, count, hold](const Response& response) {
+        blocked = client.GetWithCallbacks(
+                "/callback-block-large",
+                {.on_response_ = [started, hold](const Response& response) {
                     Expect(
-                        response.body_.size() == 12 * 1024 * 1024,
+                        response.body_.size() == 48 * 1024 * 1024,
                         "blocked response was truncated");
-                    if (++*count == 4) {
-                        started->set_value();
-                    }
+                    started->set_value(std::this_thread::get_id());
                     hold.wait();
-                }}));
-        }
-        Take(running, "HTTP callback workers did not all start");
+                }}, {.max_response_body_bytes_ = 48 * 1024 * 1024});
+        dispatcher = Take(running, "HTTP callback did not start");
         auto rejected =
             client.GetWithCallbacks("/callback-pressure", {.on_response_ = [](const Response&) {}});
         ExpectError(
@@ -622,31 +621,29 @@ void TestHttpCallbackPressure(const ClientOptions& options, std::string_view wsO
             client.Get("/inspect", {.timeout_ = 1s}).status_ == 200,
             "slow HTTP callbacks prevented ordinary HTTP transfers");
 
-        auto            received = std::make_shared<std::promise<std::string>>();
-        auto            message  = received->get_future();
-        WebSocketClient socket(
-            {.headers_ = {{"X-Test", "websocket"}}, .ca_file_ = options.ca_file_});
         auto opened = socket.ConnectAsync(
             std::string(wsOrigin) + "/ws",
             {.on_message_ = [received](const WebSocketMessage& value) {
-                received->set_value(value.data_);
+                received->set_value({std::this_thread::get_id(), value.data_});
             }});
         Take(opened, "WebSocket upgrade stalled with blocked HTTP callbacks");
         auto sent = socket.SendTextAsync("healthy websocket");
         Take(sent, "WebSocket send stalled with blocked HTTP callbacks");
-        Expect(
-            Take(message, "HTTP callbacks prevented WebSocket dispatch") == "healthy websocket",
-            "WebSocket echo was corrupted");
-        auto closed = socket.CloseAsync();
-        Take(closed, "WebSocket close stalled with blocked HTTP callbacks");
+        auto pong = socket.PingAsync();
+        Take(pong, "Shared callback dispatcher stalled WebSocket I/O");
+        Expect(message.wait_for(0ms) == std::future_status::timeout,
+               "WebSocket dispatched while the shared callback thread was occupied");
     } catch (...) {
         unblock.set_value();
         throw;
     }
     unblock.set_value();
-    for (auto& result : blocked) {
-        Take(result, "blocked HTTP callback did not finish after release");
-    }
+    Take(blocked, "blocked HTTP callback did not finish after release");
+    const auto [socketDispatcher, echo] = Take(message, "WebSocket callback did not resume");
+    Expect(socketDispatcher == dispatcher && echo == "healthy websocket",
+           "WebSocket and HTTP used different callback threads or corrupted the echo");
+    auto closed = socket.CloseAsync();
+    Take(closed, "WebSocket close stalled after releasing the dispatcher");
     ExpectError(
         [&] { Take(rejectedError, "HTTP error backpressure callback stalled"); },
         ErrorKind::BACKPRESSURE);
@@ -689,7 +686,7 @@ void TestWebSocketCallbackPressure(const ClientOptions& options, std::string_vie
                 endpoint, {.on_message_ = [started, count, hold](const WebSocketMessage& message) {
                     Expect(
                         message.data_.size() == 8 * 1024 * 1024, "blocked message was truncated");
-                    if (++*count == 4) {
+                    if (++*count == 1) {
                         started->set_value();
                     }
                     hold.wait();
@@ -697,15 +694,14 @@ void TestWebSocketCallbackPressure(const ClientOptions& options, std::string_vie
             Take(opened, "callback pressure socket did not connect");
             auto sent = blocked.back()->SendTextAsync("large");
             Take(sent, "callback pressure socket could not request a large message");
+            auto ping = blocked.back()->PingAsync();
+            Take(ping, "large message did not reach the shared callback queue");
         }
-        Take(running, "WebSocket callback workers did not all start");
+        Take(running, "WebSocket callback did not start");
 
         Client client(options);
-        auto   http = client.GetWithCallbacks(
-            "/inspect", {.on_response_ = [](const Response& response) {
-                Expect(response.status_ == 200, "HTTP failed with blocked WebSocket callbacks");
-            }});
-        Take(http, "WebSocket callbacks prevented HTTP dispatch");
+        Expect(client.Get("/inspect").status_ == 200,
+               "WebSocket callbacks prevented HTTP I/O");
 
         auto cancelled = std::make_unique<WebSocketClient>(socketOptions);
         auto opened    = cancelled->ConnectAsync(

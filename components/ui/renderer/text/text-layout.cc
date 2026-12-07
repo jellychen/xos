@@ -11,9 +11,11 @@
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkTypeface.h"
 #include "modules/skparagraph/include/FontCollection.h"
+#include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/TextStyle.h"
 #include "modules/skunicode/include/SkUnicode_icu.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 
@@ -109,16 +111,76 @@ float GetTextCapHeight(const skia::textlayout::TextStyle& style) {
 }
 
 /**
+ * @brief Binary search line baselines before asking Skia for selection rectangles.
+ * @param paragraph Laid-out editor paragraph with default line height behavior.
+ * @param first Inclusive selection start in paragraph-local UTF-16 units.
+ * @param last Exclusive selection end in paragraph-local UTF-16 units.
+ * @param top Inclusive viewport top relative to the paragraph.
+ * @param bottom Exclusive viewport bottom relative to the paragraph.
+ * @return Selection range with offscreen lines omitted.
+ */
+std::pair<std::size_t, std::size_t> GetVisibleSelectionRange(
+    skia::textlayout::Paragraph& paragraph,
+    std::size_t                  first,
+    std::size_t                  last,
+    float                        top,
+    float                        bottom) {
+    const auto lines = static_cast<int>(paragraph.lineNumber());
+    if (last <= first || last - first < 4096 || lines < 64) {
+        return {first, last};
+    }
+
+    const auto findLine = [&](float y) {
+        int lo = 0;
+        int hi = lines;
+        while (lo < hi) {
+            const auto                    line = lo + (hi - lo) / 2;
+            skia::textlayout::LineMetrics metrics;
+            if (!paragraph.getLineMetricsAt(line, &metrics) || !std::isfinite(metrics.fBaseline)) {
+                return -1;
+            }
+            if (metrics.fBaseline < y) {
+                lo = line + 1;
+            } else {
+                hi = line;
+            }
+        }
+        return lo;
+    };
+    const auto                    head = findLine(top - 1);
+    const auto                    tail = findLine(bottom + 1);
+    skia::textlayout::LineMetrics headMetrics;
+    skia::textlayout::LineMetrics tailMetrics;
+    // A line can meet the clip above or below its baseline. Include both edge lines and
+    // give pixel rounding space on either side of the viewport.
+    if (head < 0 || tail < head ||
+        !paragraph.getLineMetricsAt(std::max(0, head - 1), &headMetrics) ||
+        !paragraph.getLineMetricsAt(std::min(lines - 1, tail), &tailMetrics)) {
+        return {first, last};
+    }
+    const auto start = std::max(first, headMetrics.fStartIndex);
+    const auto end   = std::min(last, tailMetrics.fEndIncludingNewline);
+    return {start, std::max(start, end)};
+}
+
+/**
  * @brief Reuse a Skia font collection backed by the desktop's installed fonts.
+ * @param cacheParagraphs True to use Skia's shared cache of shaped paragraphs.
  * @return Shared font collection.
  */
-sk_sp<skia::textlayout::FontCollection> GetTextFonts() {
-    static const auto kFonts = [] {
+sk_sp<skia::textlayout::FontCollection> GetTextFonts(bool cacheParagraphs) {
+    const auto create = [](bool cache) {
         auto collection = sk_make_sp<skia::textlayout::FontCollection>();
         collection->setDefaultFontManager(GetSystemFontManager());
+        collection->getParagraphCache()->turnOn(cache);
         return collection;
-    }();
-    return kFonts;
+    };
+    if (cacheParagraphs) {
+        static const auto kFonts = create(true);
+        return kFonts;
+    }
+    static const auto kLargeParagraphFonts = create(false);
+    return kLargeParagraphFonts;
 }
 
 /**

@@ -16,17 +16,21 @@
 namespace XOS::UI::Detail {
 
 /**
+ * @brief Private HWND message carrying the generation and result of a DXGI wait.
+ */
+inline constexpr UINT kVerticalBlankResult = WM_APP + 0x4e;
+
+/**
  * @brief Owns a lazy native display wait thread for a Win32 window.
  */
 class VerticalBlank final {
 public:
 
     /**
-     * @brief Store the window and message used for UI-thread frame delivery.
+     * @brief Store the window used for UI-thread frame delivery.
      * @param window Live HWND that outlives this wait thread.
-     * @param message Private Win32 window message.
      */
-    VerticalBlank(HWND window, UINT message);
+    explicit VerticalBlank(HWND window);
 
     /**
      * @brief Join the wait thread before the HWND is destroyed.
@@ -51,11 +55,6 @@ private:
      * @brief Borrowed HWND used solely for PostMessage.
      */
     HWND window_ = nullptr;
-
-    /**
-     * @brief Proxy message identifying a native vertical blank result.
-     */
-    UINT message_ = 0;
 
     /**
      * @brief Synchronizes the job and shutdown state.

@@ -4,7 +4,7 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 独立使用网络库请参阅 [Net 快速开始](components/net/README.md#快速开始)，可以直接运行本机示例和协议验收。
 
-[ICMP 路由追踪](components/net-icmp-tracer/README.md) 提供 IPv4 和 IPv6 的同步、异步逐跳探测接口。
+[Link Probe](components/link-probe/README.md) 是项目的网络诊断入口，提供 IPv4/IPv6 Ping、逐跳追踪和 TCP 端口探测，支持同步和异步调用。
 
 [LanHello](components/lanhello/README.md) 提供 IPv4 和 IPv6 局域网设备发布，以及支持超时和取消的同步、异步发现接口。
 
@@ -29,13 +29,35 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 ## 组件平台支持
 
-各组件提供独立的 `system-support.h` 和 `IsCurrentSystemSupported() noexcept`。例如链接 `dll` 后，调用 `XOS::Dll::IsCurrentSystemSupported()`。网络组件使用现有的 `Net::IsCurrentSystemSupported()` 命名空间。
+各组件提供 `IsCurrentSystemSupported() noexcept`，通常声明在组件的 `system-support.h` 中。例如链接 `dll` 后，调用 `XOS::Dll::IsCurrentSystemSupported()`。Net 使用 `Net::IsCurrentSystemSupported()`。INI 和 TOML 在各自的公开头文件中声明静态方法 `XOS::Ini::IsCurrentSystemSupported()` 和 `XOS::Toml::IsCurrentSystemSupported()`。
 
 - `XOS::SystemSupport::SUPPORTED` 表示当前系统和构建包含组件的主要能力。
 - `XOS::SystemSupport::PARTIALLY_SUPPORTED` 表示组件可用，但有功能依赖未提供的系统或构建能力。
 - `XOS::SystemSupport::UNSUPPORTED` 表示组件的主要操作没有可用实现。
 
 查询使用当前构建的后端和相关系统限制，无需打开设备或请求授权。设备、权限、会话以及单项操作的状态以各 API 的结果为准。尚未接入视频后端的 `video_support` 目标返回 `UNSUPPORTED`。
+
+## Clipboard 剪贴板与拖放
+
+`clipboard` 提供跨系统的多格式剪贴板读写和原生拖放适配。在 xmake 应用目标中添加 `add_deps("clipboard")`，或在 CMake 中链接 `XOS::Clipboard`。
+
+在应用的复制和粘贴事件中调用同步接口。
+
+```cpp
+#include <components/clipboard/clipboard.h>
+
+namespace Clipboard = XOS::Clipboard;
+
+std::error_code OnCopy(std::string_view text) {
+    return Clipboard::WriteText(text);
+}
+
+Clipboard::TextResult OnPaste() {
+    return Clipboard::ReadText();
+}
+```
+
+`OnCopy()` 返回空错误码表示写入成功。`OnPaste()` 成功时，`GetValue()` 返回可选的 UTF-8 文本，失败时用 `GetError()` 获取错误。工作线程可用 `ReadTextAsync()` 和 `WriteTextAsync()`。浏览器应在主线程的复制或粘贴手势中发起读写。[异步读写、富文本和各平台接入示例](components/clipboard/README.md)
 
 ## Barcode 二维码扫描
 
@@ -171,13 +193,19 @@ py -3 benchmark/ipc/try-ipc.py
 
 用 `TaskEnvironment` 测试延时任务。从 `GetRunLoop()` 取得可注入的普通 `RunLoop` 接口，再用 `TryPostDelayed` 或 `TryPostCancelableDelayed` 按该循环的时钟投递。需要绝对截止时间时，用 `RunLoop::NowTicks()` 计算。`AdvanceClock()` 只移动虚拟时钟，`RunUntilIdle()` 只执行当前已到期的任务，`FastForwardBy()` 逐个经过截止时间并执行到期任务。驱动方法可指定最多执行的回调数，超限时返回 `std::errc::resource_unavailable_try_again`，下一项仍留在队列。虚拟时间的作用域是该环境的单线程循环。
 
-`OneShotTimer` 和 `RepeatingTimer` 绑定一个 `RunLoop`，随循环使用真实或虚拟单调时钟。`Reset()` 从当前时刻重新计算已有等待，复用队列槽位。`Stop()` 和析构取消待执行的回调。重复定时器从实际派发时刻开始计下一次间隔，跳过已经错过的周期。其 `RepeatingCallback` 共享可调用对象，支持移动专用捕获，复制回调句柄时只增加引用计数。定时器的操作和析构都在循环所属线程进行。若从其他线程请求退出循环，被丢弃的任务捕获会在请求退出的线程上释放。
+`OneShotTimer` 和 `RepeatingTimer` 可绑定 `RunLoop` 或 `EventLooper`。定时器沿用所属循环的时钟，支持 `TaskEnvironment` 的虚拟时钟。`Reset()` 从当前时刻重新计算已有等待，复用队列槽位。`Stop()` 和析构取消待执行的回调。重复定时器从实际派发时刻开始计下一次间隔，跳过已经错过的周期。其 `RepeatingCallback` 共享可调用对象，支持移动专用捕获，复制回调句柄时只增加引用计数。定时器的操作和析构都在循环所属线程进行。若从其他线程请求退出循环，被丢弃的任务捕获会在请求退出的线程上释放。
 
-在 Apple 宿主的 UI 线程上创建 `AppleRunLoop`，再通过宿主现有的事件循环驱动任务。跨线程投递、事件交付和任务回执都能唤醒宿主。延时任务由原生计时器调度，每轮只执行一批任务，以让宿主继续处理事件。直接调用适配器的线程须在销毁前退出，`GetTaskRunner()` 句柄可以继续留在其他线程并安全拒绝后续投递。接口位于 `<common/thread/apple/run-loop.h>`。
+`<common/thread/event-looper.h>` 提供 `XOS::Common::EventLooper`。在 GUI 所属线程上用 `Create(EventLooper::Mode::HOST)` 接入，由宿主消息循环分发任务和定时器。OpenHarmony / HarmonyOS 的 ArkTS 应用从原生回调取当前线程的 `napi_env`，调用 `<common/thread/backend/harmony/event-looper.h>` 中的 `CreateHarmonyEventLooper(env)`。普通工作线程用 `Mode::TASKS`，在任务信号或最近的定时器截止时间到来时醒来。要自行驱动系统消息或监听文件描述符时，用默认的 `Mode::OWNED` 和 `Run()`。不支持的原生模式返回 `operation_not_supported`。
 
-在 Win32 宿主线程上创建 `WindowsRunLoop`，由宿主通过 `DispatchMessageW` 驱动其消息专用窗口。任务投递、事件交付和回执共享唤醒消息。消息队列短时满载时会自动重试，连续任务分批让出处理机会，延时任务到达单调时钟截止时间后才可运行。`Quit()` 丢弃队列中的工作，`QuitWhenIdle()` 只排空关闭时已就绪的任务，宿主继续处理自己的消息。依赖 `common` 的目标可用 `COMMON_HAS_WINDOWS_RUN_LOOP` 检查接口可用性。接口位于 `<common/thread/windows/run-loop.h>`。
+每个线程可注册一个 `EventLooper`。线程内用 `EventLooper::Current()` 访问循环，用 `CurrentTaskRunner()` 取得可跨线程使用的投递句柄。包含 `<common/timer/timer.h>` 后，可通过 `Timer::Current()` 取得该线程的定时器并调用 `SetTimeout()`、`SetInterval()` 和 `Cancel()`。循环负责在到期时调用 `Tick()`。独立创建的 `Timer` 仍可手动驱动。
 
-在 Windows I/O 线程上创建 `WindowsIoRunLoop`，用 `RegisterHandle()` 注册支持重叠 I/O 的句柄，再用 `Submit()` 发起原生请求。回调在 `Run()` 所在的线程接收完成包中的字节数和系统错误。调用方保留句柄所有权，缓冲区可由回调捕获并保留到完成包出队。`Cancel()` 针对单个请求，回调仍会收到取消和正常完成竞争后的实际结果。`Quit()` 停止接收任务和请求，取消并排空余下的原生请求，再释放待派发的回调。可通过 `COMMON_HAS_WINDOWS_IO_RUN_LOOP` 检查接口可用性，通过 `GetTaskRunner()` 获取跨线程任务句柄。接口位于 `<common/thread/windows/io-run-loop.h>`。
+在 Win32 上，消息专用窗口接收跨线程投递的消息和系统定时器消息。macOS 通过 `NSTimer` 唤醒 AppKit 的 RunLoop。iOS、tvOS、watchOS 和 visionOS 使用 `CFRunLoopTimer`。Linux 和 Android / Wear OS 的独立循环结合 `epoll` 的等待超时与 `eventfd` 唤醒，宿主模式用 `timerfd` 表示最近截止时间。Linux X11 和 Wayland 把 `GetHostDescriptor()` 加到显示连接的同一组等待描述符中，并在就绪后调用 `DispatchHostEvents()`。Android / Wear OS 将该描述符注册到当前线程已有的 `ALooper`。尚未创建 `ALooper` 的线程返回 `operation_not_supported`。OpenHarmony 宿主模式通过 Node-API 线程安全函数将唤醒送回 ArkTS 所在线程，环境退出时关闭队列。BSD 和 OpenHarmony 的独立循环使用 `poll` 和非阻塞唤醒管道。Linux、Android、OpenHarmony 和 BSD 的独立循环支持 `WatchDescriptor()`。
+
+在 Apple 宿主的 UI 线程上创建 `AppleRunLoop`，再通过宿主现有的事件循环驱动任务。跨线程投递、事件交付和任务回执都能唤醒宿主。延时任务由原生计时器调度，每轮只执行一批任务，以让宿主继续处理事件。直接调用适配器的线程须在销毁前退出，`GetTaskRunner()` 句柄可以继续留在其他线程并安全拒绝后续投递。接口位于 `<common/thread/backend/apple/run-loop.h>`。
+
+在 Win32 宿主线程上创建 `WindowsRunLoop`，由宿主通过 `DispatchMessageW` 驱动其消息专用窗口。任务投递、事件交付和回执共享唤醒消息。消息队列短时满载时会自动重试，连续任务分批让出处理机会，延时任务到达单调时钟截止时间后才可运行。`Quit()` 丢弃队列中的工作，`QuitWhenIdle()` 只排空关闭时已就绪的任务，宿主继续处理自己的消息。依赖 `common` 的目标可用 `COMMON_HAS_WINDOWS_RUN_LOOP` 检查接口可用性。接口位于 `<common/thread/backend/windows/run-loop.h>`。
+
+在 Windows I/O 线程上创建 `WindowsIoRunLoop`，用 `RegisterHandle()` 注册支持重叠 I/O 的句柄，再用 `Submit()` 发起原生请求。回调在 `Run()` 所在的线程接收完成包中的字节数和系统错误。调用方保留句柄所有权，缓冲区可由回调捕获并保留到完成包出队。`Cancel()` 针对单个请求，回调仍会收到取消和正常完成竞争后的实际结果。`Quit()` 停止接收任务和请求，取消并排空余下的原生请求，再释放待派发的回调。可通过 `COMMON_HAS_WINDOWS_IO_RUN_LOOP` 检查接口可用性，通过 `GetTaskRunner()` 获取跨线程任务句柄。接口位于 `<common/thread/backend/windows/io-run-loop.h>`。
 
 以下示例从调用方已经以 `FILE_FLAG_OVERLAPPED` 打开的 `file` 读取数据。`buffer` 生命周期覆盖整个循环。
 
@@ -211,7 +239,7 @@ if (const auto registration = loop.RegisterHandle(file); registration) {
 
 `WindowsIoRunLoop::RegisterJobObject()` 可在同一完成端口接收 Job Object 的进程加入、退出、活动进程归零等通知。`WindowsJobNotification::ProcessId()` 只解码带进程 ID 的消息，原始消息和值仍可直接读取。循环保留一份 Job 句柄，直到注销或关闭。`UnregisterJobObject()` 会立即撤销回调，已经排队的旧消息会被丢弃。系统缺少解绑能力时返回 `std::errc::operation_not_supported`。系统按尽力原则投递通知，等待特定进程退出仍应使用进程句柄。[Windows Job Object 完成通知](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_associate_completion_port)
 
-在负责 I/O 的线程上创建 `PosixIoRunLoop`，用 `Watch` 注册非阻塞管道或套接字后调用 `Run`。Apple 平台使用 `kqueue`，Linux 和 Android 使用 `epoll` 与 `eventfd`，BSD 构建使用 `poll` 和带 close-on-exec 的非阻塞唤醒管道。原生队列不支持的描述符也通过 `poll` 等待，例如 Linux 上的普通文件。用 `Unwatch` 主动移除监听，或用 `WatchMode::ONCE` 在首次回调前自动释放名额，让回调能够当场重新注册。事件循环持有描述符副本，回调收到的描述符在本次调用期间有效。其他线程可以用 `GetTaskRunner()` 投递和取消任务，或通过 `Quit` 唤醒并关闭循环。依赖 `common` 的目标可用 `COMMON_HAS_POSIX_IO_RUN_LOOP` 检查接口可用性。
+在负责 I/O 的线程上创建 `PosixIoRunLoop`，用 `Watch` 注册非阻塞管道或套接字后调用 `Run`。Apple 平台使用 `kqueue`，Linux 和 Android 使用 `epoll` 与 `eventfd`，BSD 和 OpenHarmony 构建使用 `poll` 和带 close-on-exec 的非阻塞唤醒管道。原生队列不支持的描述符也通过 `poll` 等待，例如 Linux 上的普通文件。用 `Unwatch` 主动移除监听，或用 `WatchMode::ONCE` 在首次回调前自动释放名额，让回调能够当场重新注册。事件循环持有描述符副本，回调收到的描述符在本次调用期间有效。其他线程可以用 `GetTaskRunner()` 投递和取消任务，或通过 `Quit` 唤醒并关闭循环。依赖 `common` 的目标可用 `COMMON_HAS_POSIX_IO_RUN_LOOP` 检查接口可用性。
 
 用 `TraceRecorder` 创建容量固定的进程内记录器。在同一个线程内用 `Begin` 记录作用域耗时，用 `RecordInstant` 记录瞬时事件，用 `RecordCounter` 采样整数指标。`ExportChromeTrace()` 导出 JSON，`ExportPerfettoTrace()` 导出可直接导入 Perfetto 的 `.pftrace` 二进制快照。两种格式都记录缓冲区覆盖次数。同步作用域应按内层到外层的顺序结束，存在交叉区间时二进制导出返回 `std::errc::operation_not_supported`。接口位于 `<common/diagnostics/trace-recorder.h>`。[Perfetto TrackEvent 生成说明](https://perfetto.dev/docs/reference/synthetic-track-event)
 
@@ -275,6 +303,8 @@ const auto line = XOS::Common::Replace(text, value, "debug");
 ```sh
 python3 benchmark/run-clean.py --common_only=y -m release -- xmake test common_tests/common
 ```
+
+Common 回归对每种可运行的循环模式同时注册 32,768 个定时器，并由四个线程共投递 4,096 个任务。用 `xmake run event_looper_window_tests` 在有桌面会话的 macOS 或 Windows 运行窗口测试。macOS 进入 AppKit 的事件跟踪模式并打印投递延迟和定时器到期偏差。Windows 通过 `SC_MOVE` 和 `SC_SIZE` 进入系统模态循环，要求投递和定时器均在循环退出前执行。Linux 构建同名目标后，使用 [run-window-tracking.sh](benchmark/common/tests/thread/linux/run-window-tracking.sh) 指定测试二进制。脚本在独立 Xvfb 会话中用窗口管理器拖动 X11 窗口，统计鼠标按住期间执行的任务和定时器回调。
 
 Android、OpenHarmony、iOS、watchOS、tvOS 和 visionOS 也提供 `common_tests` 构建目标。交叉编译后，在对应模拟器或设备环境中运行测试。Android 和 Wear OS 使用同一套 NDK 后端。运行 Android 原生测试需要同 ABI 的 `libc++_shared.so`、有执行权限的目录，以及可写的 `TMPDIR`。Android 测试验证子进程启动失败、参数、等待和退出。Apple 移动平台测试检查子进程启动返回 `operation_not_supported`，并验证 Core Foundation 和 POSIX I/O 循环。跨进程共享内存测试目前在桌面 POSIX 平台运行。
 
@@ -888,7 +918,7 @@ python3 benchmark/run-clean.py -m release --viewer=y --angle_headers=/path/to/an
 
 ### CPU 和 GPU 呈现预算
 
-桌面预览对静态场景按需重绘。连续预览默认最高 60 FPS，并以 30% 的进程 CPU 和 GPU 执行占比作为提交频率的目标。CPU 以单核为 100%，GPU 占比通过已完成帧的命令耗时估算。控制器预留波动空间，并按测量结果调整帧率。
+桌面预览对静态场景按需重绘，最高 60 FPS，并以 30% 的 CPU 和 GPU 执行占比作为提交频率的目标。静态导入模型的鼠标预览默认按整机逻辑核心数计 CPU，连续样例及显式指定的 `--cpu-budget` 按单核计。GPU 占比通过已完成帧的命令耗时估算。控制器预留波动空间，并按测量结果调整帧率。
 
 ```sh
 xmake run viewer --backend=metal --dragon=/path/to/DragonAttenuation.glb --profile --frames=360
@@ -1119,6 +1149,10 @@ view.SetFilters({XOS::Nerion::ViewFilter::Opacity(0.5f)}); // 合成时调节整
 
 ### 渲染顺序
 
+通过 `material_.blending_ = XOS::Nerion::MaterialBlendMode::ADDITIVE` 可切换材质混合模式。网格、精灵、点、细线和粗线支持 `NONE`、`NORMAL`、`ADDITIVE`、`SUBTRACTIVE`、`MULTIPLY`。各模式按 Three.js r187 的预乘 Alpha 规则处理线性颜色。加法累加 Alpha，减色和正片叠底保留背景 Alpha。Nerion 将三种特殊混合模式自动加入透明队列；已有的不透明度和深度选项仍可独立配置。 [Three.js r187 WebGL 混合规则](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLState.js)
+
+用 `render_tests --material-blending --output=blend.ppm` 采集不透明和半透明底色上的混合对照，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --material-blending blend.ppm` 核对 RGB。原生测试同时检查 Alpha 和在同一设备上切换材质混合模式。
+
 每个相机按不透明、透射、混合透明的顺序提交。设置 `object->render_order_` 可控制它在所属阶段的优先级，值越小越早。设置 `group->render_order_` 会给后代提供优先于对象自身的排序键。最近一个属于相机可见层的 Group 生效，嵌套 Group 可以用自己的优先级覆盖父级。[Three.js r187 渲染列表](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLRenderLists.js)
 
 透射或混合透明对象的优先级相同时，按几何包围中心的相机空间深度从远到近绘制，精灵使用锚点，深度相同时按对象创建顺序。不透明对象在优先级相同时保留提交顺序，便于相邻实例批合。共面物体采用允许相等深度的测试。用 `render_tests --render-order --output=order.ppm` 采集对象、Group、共面物体及混合玻璃场景。
@@ -1126,6 +1160,12 @@ view.SetFilters({XOS::Nerion::ViewFilter::Opacity(0.5f)}); // 合成时调节整
 设置 `mesh->material_.depth_test_ = false` 后，网格可覆盖已有深度，绘制时也不会改写相机深度。配合 `render_order_` 可以将 3D 标记排在同一渲染阶段的末尾。保留深度测试并设置 `depth_write_override_ = false` 可让网格接受前方遮挡，同时允许后续绘制继续使用原有深度。设置为 `true` 可让透明网格主动写深度。`depth_write_override_.reset()` 恢复材质的默认写入规则。这些选项控制相机绘制，阴影投射仍由场景、灯光和物体的阴影开关控制。 [Three.js r187 深度选项](https://github.com/mrdoob/three.js/blob/r187/src/materials/Material.js)
 
 用 `render_tests --depth-controls --output=depth.ppm` 采集测试画面，再用 `three-reference.mjs /path/to/three-r187 --depth-controls depth.ppm` 对照。原生测试还检查精灵、点、细线、粗线和网格线框遵循各自材质的 `depth_test_`。
+
+网格、精灵、点和线都可以通过材质的 `depth_func_` 设置深度比较。例如 `mesh->material_.depth_func_ = XOS::Nerion::DepthFunction::GREATER` 只接受比已有片元更远的片元。默认 `LESS_EQUAL` 允许共面片元通过。开启 `depth_test_` 和 `depth_write_` 时，`ALWAYS` 会无条件通过并写入深度。关闭 `depth_test_` 会同时停止深度写入。阴影贴图保留自身的深度比较设置。
+
+用 `render_tests --depth-functions --output=depth-functions.ppm` 采集八种比较函数的测试图，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --depth-functions depth-functions.ppm` 对照 [Three.js r187](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLState.js)。
+
+在 macOS Apple M4 上，Metal、GLES／ANGLE 和 Vulkan／MoltenVK 的 256×160 测试图与 Three.js r187 的 ANGLE Metal 和 SwiftShader 参考逐字节一致。五行分别验证较近、等深、较远、关闭深度测试和启用深度写入。
 
 双面透明网格在自己的排序位置先画背面，再画正面。两个绘制命令共享几何、材质、深度缓冲和 View 目标。草片等平面网格可设置 `material_.force_single_pass_ = true` 来节省一次绘制。用 `render_tests --transparent-faces --output=faces.ppm` 采集，再用 `three-reference.mjs /path/to/three-r187 --transparent-faces faces.ppm` 对照索引和非索引几何、镜像缩放、遮挡、透明叠加以及背面法线。 [Three.js r187 双面透明渲染](https://github.com/mrdoob/three.js/blob/r187/src/renderers/WebGLRenderer.js)
 
@@ -1171,7 +1211,7 @@ const auto asset = XOS::Nerion::GLTFLoader{}.Load(
 
 给 `scene.environment_` 赋值即可启用 IBL。`Environment::Studio()` 提供棚拍光源，`Environment::LoadHdr(path)` 加载 Radiance HDR 全景图。CPU 在导入时生成六级立方体反射贴图，从每面 256×256 的镜面级到每面 8×8 的漫反射级。较锐利的级别按 GGX 分布和采样立体角选择源 mip，较粗糙的级别对低分辨率源立方体积分。各级用相邻面的边缘 texel 做滤波，打包至一张纹理供三个后端复用。常量环境只占一个 texel。`environment_intensity_` 和 `environment_rotation_` 控制强度和方向。当前 RGBM 图集的线性辐射值范围是 0–16。 [Three.js r187 PMREM](https://github.com/mrdoob/three.js/blob/r187/src/extras/PMREMGenerator.js)
 
-`renderer.SetOutputTransform({XOS::Nerion::ToneMapping::AGX, 1.0f, true})` 启用 AgX、默认曝光和 sRGB 输出。也可选择 `LINEAR`、`REINHARD`、`CINEON`、`ACES_FILMIC` 或 Khronos PBR `NEUTRAL`。选择 `NONE` 时跳过曲线和曝光，sRGB 传递函数独立开关。开启曲线后以 RGBA16F 合成整棵 View Tree，再转换到窗口或离屏输出。所有曲线共用已有的输出 Pass。输出保持预乘 Alpha。 [Three.js r187 色调映射源码](https://github.com/mrdoob/three.js/blob/r187/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js)
+`renderer.SetOutputTransform({XOS::Nerion::ToneMapping::AGX, 1.0f, true})` 启用 AgX、默认曝光和 sRGB 输出。也可选择 `LINEAR`、`REINHARD`、`CINEON`、`ACES_FILMIC` 或 Khronos PBR `NEUTRAL`。选择 `NONE` 时跳过曲线和曝光，sRGB 传递函数独立开关。开启曲线后以 RGBA16F 合成整棵 View Tree，再转换到窗口或离屏输出。内置曲线共用一个输出 Pass。输出保持预乘 Alpha。 [Three.js r187 色调映射源码](https://github.com/mrdoob/three.js/blob/r187/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js)
 
 ### Toon 材质
 
@@ -1212,9 +1252,19 @@ scene.Add(std::make_shared<XOS::Nerion::Mesh>(
 
 使用 `render_tests --backend=vulkan --hdr-output --output=/tmp/NXR-Vulkan-HDR.ppm` 导出 HDR 对照。同一选项可用于 Metal 和 GLES。`node benchmark/tests/three-reference.mjs /path/to/three-r187 --hdr-output /tmp/NXR-Vulkan-HDR.ppm` 使用 Three.js r187 的 HalfFloat 目标、原生 `OutputPass` 和 FXAA 对比像素。
 
-使用 `render_tests --backend=metal --tone-mapping --output=/tmp/NXR-Curves.ppm` 导出全部内置曲线的色阶图。`node benchmark/tests/three-reference.mjs /path/to/three-r187 --tone-mapping /tmp/NXR-Curves.ppm` 使用相同的半浮点 HDR 色阶，逐条比较原版 `OutputPass` 的 sRGB 和线性输出。可在同一对照命令中追加 GLES 和 Vulkan 的 PPM。自定义色调映射着色器接口仍待实现。 [Three.js r187 OutputPass](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/OutputPass.js)
+用 `SetCustomToneMapping` 安装应用曲线，再将输出模式设为 `ToneMapping::CUSTOM`。曲线和 `ShaderPass` 共用同一套原生着色器、纹理和参数绑定。着色器从场景线性预乘 RGBA 取样，解除 RGB 预乘后把颜色映射到线性显示范围 `[0, 1]`，再用原 Alpha 预乘。曝光来自 `nxrParams[7].w`，其余应用参数可照常使用。输出阶段在曲线处理后执行选定的 sRGB 编码。调用 `SetCustomToneMapping({})` 恢复恒等曲线。
 
-在 macOS Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 的色阶图与 Chromium 的 ANGLE Metal、SwiftShader 参考逐字节相同。
+```cpp
+XOS::Nerion::ShaderOptions curve;
+curve.program_ = program;  // 以 FullscreenShader 提供 GLES、Metal 或 Vulkan 原生片段
+curve.uniforms_[0][0] = 0.75f;
+renderer.SetCustomToneMapping(curve);
+renderer.SetOutputTransform({XOS::Nerion::ToneMapping::CUSTOM, 1.0f, true});
+```
+
+使用 `render_tests --backend=metal --tone-mapping --output=/tmp/NXR-Curves.ppm` 导出内置曲线和自定义曲线的色阶图。`node benchmark/tests/three-reference.mjs /path/to/three-r187 --tone-mapping /tmp/NXR-Curves.ppm` 使用相同的半浮点 HDR 色阶，对照 r187 `OutputPass` 的 sRGB 和线性输出。可在同一命令追加 GLES 和 Vulkan 的 PPM。 [Three.js r187 OutputPass](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/OutputPass.js)
+
+在 macOS Apple M4 上，三个 Nerion 后端的内置曲线与 Chromium 的 ANGLE Metal、SwiftShader 参考逐字节相同。自定义曲线在线性输出时也逐字节相同，sRGB 输出的最大单通道差为 `1/255`。
 
 画面参考固定为 [Three.js r187 WebGLRenderer](https://github.com/mrdoob/three.js/releases/tag/r187)。基准使用 320×240 线性 RGBA8 目标，涵盖变换、深度遮挡、线性和 sRGB 纹理，以及标准 PBR 和 Phong 的受光画面。脚本检查平均 RGB 字节误差及最大通道误差超过 8/255 的像素占比，有光照场景还逐个检查材质与贴图区块。
 
@@ -1887,7 +1937,9 @@ const auto image = renderer.RenderToImage(root, {1600, 900});
 
 `ClearViewOffset()` 恢复全幅投影。透视相机会保留设置分块时的完整画面宽高比，用 `SetAspectRatio(std::nullopt)` 可恢复跟随 View。`SetFilmGauge(32)` 和 `SetFilmOffset(2.5f)` 可水平偏移透视镜头，单位一致时会与分块和缩放叠加。
 
-原生测试将四个不等尺寸的 View 拼接后与同一台相机一次绘制的全幅图比较。macOS Apple M4 上，Metal、ANGLE GLES、Vulkan/MoltenVK 与 Three.js r187 的 ANGLE Metal 参考逐像素一致。SwiftShader 参考有 15 个轮廓覆盖像素不同，其余像素一致。将下面的 `--backend=metal` 换成已启用的 `gles` 或 `vulkan` 可采集对应后端的画面。
+透视相机支持用镜头焦距设置视场角。`SetFocalLength(28, aspect)` 设定 28 mm 焦距，`FocalLength(aspect)` 用同一宽高比反向换算，`EffectiveFov()` 返回结合缩放的全幅垂直视场角。`ViewBounds()` 和 `ViewSize()` 查询指定距离处的实际取景范围，包含镜头偏移和分块。相机跟随 View 时，传入该 View 的宽高比。 [Three.js r187 PerspectiveCamera](https://github.com/mrdoob/three.js/blob/r187/src/cameras/PerspectiveCamera.js)
+
+原生测试将四个不等尺寸的 View 拼接后与同一台相机一次绘制的全幅图比较。macOS Apple M4 上，Metal、ANGLE GLES、Vulkan/MoltenVK 与 Three.js r187 的 ANGLE Metal 参考逐像素一致。SwiftShader 参考有 2 个轮廓覆盖像素不同，其余像素一致。将下面的 `--backend=metal` 换成已启用的 `gles` 或 `vulkan` 可采集对应后端的画面。
 
 ```sh
 python3 benchmark/run-clean.py -m release -- sh -ec '
@@ -1983,7 +2035,9 @@ stroke.gap_size_ = 0.125f;
 scene.Add(std::make_shared<XOS::Nerion::Line2>(XOS::Nerion::Line2::CreateGeometry(points), stroke));
 ```
 
-设置 `antialias_` 后，单采样 View 也能绘制平滑边缘。着色器估算每个像素被线身、端帽和虚线覆盖的面积，然后使用预乘 Alpha 混合。该模式复用同一个 View 渲染目标，遵循 `depth_write_`，并与其他半透明对象一起排序。默认关闭，以保留 Three.js r187 单采样默认材质的像素覆盖。粗线投影和硬件 Alpha-to-Coverage 待验收。
+设置 `antialias_` 后，单采样 View 也能绘制平滑边缘。着色器计算线身的像素覆盖，积分圆端帽与平头虚线的边缘，随后使用预乘 Alpha 混合。像素线宽和世界线宽的连续路径在相邻线段间共享接边，避免内部端帽在实线和虚线上留下黑纹。该模式复用同一个 View 渲染目标，遵循 `depth_write_`，并与其他半透明对象一起排序。默认关闭，以保留 Three.js r187 单采样默认材质的像素覆盖。粗线投影和硬件 Alpha-to-Coverage 待验收。
+
+启用桌面 viewer 后运行 `xmake run viewer --fatline --backend=metal`。在透视场景里拖动鼠标环绕观察，按 W 切换像素线宽与世界线宽，按 D 切换实线与虚线。可用 `--fatline-overhead --fatline-world --fatline-dashed` 直接查看俯视虚线，或用 `--fatline-flat` 对照原始覆盖和单采样抗锯齿。 [Three.js Fat Lines 示例](https://threejs.org/examples/webgl_lines_fat.html)
 
 下面的采集命令可以对 `metal`、`gles`、`vulkan` 分别执行。基础夹具覆盖端帽、遮挡、双倍 DPR、虚线相位、透明叠加、透视与正交世界线宽，以及跨近裁剪面的线段。DPR 场景允许两行互换采样规则，同时验证线宽和边缘颜色。单采样抗锯齿夹具将每个像素与原版 Three.js r187 的 16 × 16 子像素积分比较，并独立检查 0.25 像素线宽、遮挡和透明 View 的 alpha。
 
@@ -1995,6 +2049,9 @@ xmake run render_tests --backend=metal --wide-lines-aa --output="$reference_dir/
 node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" --wide-lines-aa \
     "$reference_dir/metal-lines-aa.ppm"
 ```
+
+性能基准用 `xmake run render_tests --backend=metal --wide-lines-bench=1000000` 提交一百万条独立线段。
+它在 768 × 512 单采样目标上测量像素线宽实线、像素线宽虚线和世界线宽虚线，输出首次渲染与读回以及预热后的 p50 / p90。使用 `--wide-lines-bench` 可采集 32,768 条较长粗线的像素覆盖负载。
 
 ### 真实无光照贴图模型
 
@@ -2115,6 +2172,28 @@ xmake run render_tests --michelle="$reference_dir/Michelle.glb" --pose=0.45 \
 ```
 
 模型客户端默认启用棚拍 IBL、ACES 和 sRGB。可用 `--environment=/path/studio.hdr`、`--no-ibl` 和 `--exposure=1.1` 调整。`--tone-mapping=none|linear|reinhard|cineon|aces|agx|neutral` 选择一条曲线，`--no-tone-mapping` 等效于选择 `none`。离屏基准保留线性颜色，添加 `--ibl` 可单独检验环境光。
+
+### 3D Gaussian Splatting
+
+`GaussianSplatLoader` 返回可加入场景的 `GaussianSplats` 节点，支持普通节点的平移、旋转、缩放与不透明度。`ModelLoader` 也可按扩展名载入同一资产。
+
+```cpp
+auto cloud = XOS::Nerion::GaussianSplatLoader{}.Load("capture.ply");
+scene.Add(cloud);
+```
+
+支持训练导出的 Graphdeco PLY（ASCII、大小端二进制与最高三阶球谐）和每条记录 32 字节的 `.splat`。`.3dgs` 文件使用相同的 PLY 内容。文件颜色默认按 sRGB 解码，线性颜色资产可显式传入 `TextureColorSpace::LINEAR`。[Graphdeco PLY](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/scene/gaussian_model.py) [打包格式](https://github.com/antimatter15/splat/blob/main/main.js)
+
+每个 View 投影并按中心深度排序云内的椭圆。像素滤波扩大亚像素椭圆时会相应降低峰值不透明度，保留原有的覆盖量。高斯体受不透明物体遮挡，其透明合成不会写入深度缓冲。多个云节点与其他透明对象按现有的对象级透明队列合成。桌面示例可直接打开资产，按住鼠标左键拖动可环绕观察，滚轮可缩放。
+
+Nerion 默认使用 oneTBB 并行计算高斯投影和深度排序、场景变换、环境光预滤波及材质纹理预处理。用 `xmake f --nerion_parallel=n` 构建单线程版，或用 `--nerion_parallel=y` 恢复 oneTBB。两个版本都按源顺序处理等深度高斯体。用 `render_tests --gaussian-orbit-bench=/path/to/capture.splat` 测量连续 36 帧的投影和排序，以及包含 GPU 离屏渲染与读回的帧时间。
+
+`sceneView.SetResolutionScale(0.5f)` 将该 View 的宽和高减半，保持布局、相机视野和其他 View 的分辨率。桌面样例对较大的高斯资产在拖动和滚轮操作期间使用半分辨率和最多 49,152 个实例的预览节点。操作结束后恢复原始高斯体和全分辨率。`viewer --model=/path/to/capture.splat --profile-orbit=full --frames=120` 可测量全分辨率的上屏帧率，改用 `--profile-orbit=half` 测量交互预览。
+
+```sh
+python3 benchmark/samples/desktop/make-gaussian-ringed-world.py build/Ringed-World.ply
+xmake run viewer --model=build/Ringed-World.ply --no-ibl --no-tone-mapping
+```
 
 ## 优先验收项
 

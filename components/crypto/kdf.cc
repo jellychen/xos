@@ -5,7 +5,7 @@
 
 #include "kdf.h"
 
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <algorithm>
 #include <stdexcept>

@@ -535,6 +535,17 @@ void X11Window::HandleKey(XKeyEvent& event) {
 }
 
 /**
+ * @brief Request candidate geometry only for an attached positioned preedit context.
+ * @return Appropriate focus and candidate query for the negotiated XIM style.
+ */
+TextInputQuery X11Window::GetTextInputUpdateQuery() const noexcept {
+    return HasNativeKeyboardFocus() && input_context_ &&
+                   (backend_.input_style_ & XIMPreeditPosition)
+               ? TextInputQuery::VISIBLE_CARET
+               : TextInputQuery::SUMMARY;
+}
+
+/**
  * @brief Update the input method focus and a positioned preedit anchor.
  * @param state Current client editor context.
  */
@@ -558,7 +569,7 @@ void X11Window::UpdateNativeTextInput(const TextInputState& state) {
             XUnsetICFocus(input_context_);
         }
     }
-    if (enabled && (backend_.input_style_ & XIMPreeditPosition)) {
+    if (enabled && state.height_ > 0 && (backend_.input_style_ & XIMPreeditPosition)) {
         XPoint spot{
             static_cast<short>(std::clamp(state.x_ * metrics_.scale_, -32768.f, 32767.f)),
             static_cast<short>(

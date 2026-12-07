@@ -8,7 +8,9 @@ target("barcode")
         set_exceptions("no-cxx")
     end
     add_includedirs("../..", {public = true})
-    add_headerfiles("(barcode.h)", {prefixdir = "components/barcode"})
+    add_headerfiles("(barcode.h)", "(system-support.h)", {prefixdir = "components/barcode"})
+    add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     add_files("barcode.cc", "binarize.cc", "qr-finder.cc", "qr-sample.cc",
-              "qr-decode.cc", "reed-solomon.cc", "qr-payload.cc", "qr-encoding.cc")
+              "qr-decode.cc", "reed-solomon.cc", "qr-payload.cc", "qr-encoding.cc",
+              "system-support.cc")
 target_end()

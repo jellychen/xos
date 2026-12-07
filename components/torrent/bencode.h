@@ -12,17 +12,29 @@
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Bencoded value or missing lookup result. */
+/**
+ * @brief Bencoded value or missing lookup result.
+ */
 enum class Kind {
-    /** @brief Missing dictionary key. */
+    /**
+     * @brief Missing dictionary key.
+     */
     NONE,
-    /** @brief Length-prefixed byte sequence. */
+    /**
+     * @brief Length-prefixed byte sequence.
+     */
     STRING,
-    /** @brief Decimal signed integer. */
+    /**
+     * @brief Decimal signed integer.
+     */
     INTEGER,
-    /** @brief Ordered list of values. */
+    /**
+     * @brief Ordered list of values.
+     */
     LIST,
-    /** @brief Sequence of key/value pairs. */
+    /**
+     * @brief Sequence of key/value pairs.
+     */
     DICTIONARY
 };
 
@@ -30,15 +42,25 @@ enum class Kind {
  * @brief One entry in the parser's flat preorder tree.
  */
 struct Node {
-    /** @brief Value type. */
+    /**
+     * @brief Value type.
+     */
     Kind kind_ = Kind::NONE;
-    /** @brief String contents without length prefix. */
+    /**
+     * @brief String contents without length prefix.
+     */
     std::string_view text_;
-    /** @brief Decoded integer. */
+    /**
+     * @brief Decoded integer.
+     */
     std::int64_t integer_ = 0;
-    /** @brief Index of the following entry outside this subtree. */
+    /**
+     * @brief Index of the following entry outside this subtree.
+     */
     std::size_t next_ = 0;
-    /** @brief Complete wire representation, including any delimiters. */
+    /**
+     * @brief Complete wire representation, including any delimiters.
+     */
     std::string_view encoded_;
 };
 
@@ -78,7 +100,9 @@ private:
      */
     void Parse(std::string_view& input, unsigned depth);
 
-    /** @brief Entries indexed from one. Zero is a sentinel for missing values. */
+    /**
+     * @brief Entries indexed from one. Zero is a sentinel for missing values.
+     */
     std::vector<Node> nodes_;
 };
 

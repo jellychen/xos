@@ -6,7 +6,7 @@
 #ifndef XOS_CRYPTO_DECIPHERIV_H
 #define XOS_CRYPTO_DECIPHERIV_H
 
-#include "detail/cipher-context.h"
+#include "cipher-context.h"
 
 namespace XOS::Crypto {
 

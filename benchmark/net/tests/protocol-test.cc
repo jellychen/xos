@@ -9,12 +9,14 @@
 
 #ifdef NXR_NET_TEST_CAPTURE
 #include "../../../components/net/protocol/capture/packet-sniffer.h"
+#include "../../../components/net/protocol/ping/ping-client.h"
 #endif
 
 #include <array>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace Net {
 namespace {
@@ -289,9 +291,15 @@ void VerifyCapture(const char* ethernet, const char* loopback) {
     auto detached = PacketSniffer::OpenFile(ethernet).NextAsync(1s, cancelled.get_token());
     Expect(!detached.get(), "pre-cancelled asynchronous read returned a packet");
 
+    std::thread::id dispatcher;
+    PingClient ping;
+    ping.PingAsync("unsupported://probe", [&](PingResult) {
+        dispatcher = std::this_thread::get_id();
+    }).get();
     unsigned int count = 0;
     auto         read  = PacketSniffer::OpenFile(loopback).CaptureAsync(
         [&](const CapturedPacket& packet) {
+            Expect(std::this_thread::get_id() == dispatcher, "Capture and Ping used different callback threads");
             const auto& icmp = std::get<IcmpPacket>(packet.payload_);
             Expect(icmp.source_ip_[0] == 192 && icmp.sequence_ == count, "capture packet out of order");
             ++count;

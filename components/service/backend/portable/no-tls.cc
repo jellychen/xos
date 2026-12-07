@@ -3,7 +3,7 @@
  * @brief Reports that TLS is unavailable when the target lacks a configured system provider.
  */
 
-#include "../../detail/tls-context.h"
+#include "../../tls-context.h"
 
 namespace XOS::Service::Detail {
 

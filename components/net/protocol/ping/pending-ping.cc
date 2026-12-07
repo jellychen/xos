@@ -1,0 +1,96 @@
+/**
+ * @file pending-ping.cc
+ * @brief Publishes ping results and dispatches application callbacks on the existing Net pool.
+ */
+
+#include "pending-ping.h"
+#include "../../core/callback-pool.h"
+
+#include <utility>
+
+namespace Net::Detail {
+
+/**
+ * @brief Retain the application handler until the callback dispatcher invokes it.
+ * @param callback Handler transferred from the asynchronous ping submission.
+ * @throws std::bad_alloc If the completion state cannot be allocated.
+ */
+PendingPing::Delivery::Delivery(PingCallback callback) : callback_(std::move(callback)) {
+}
+
+/**
+ * @brief Initialize publication state before arming cancellation, which may run immediately.
+ * @param stop Shared cancellation token from the submitting client.
+ * @param delivery Callback state, or empty for a result-only future.
+ * @throws std::bad_alloc If result or registration state cannot be allocated.
+ */
+PendingPing::PendingPing(const StopToken& stop, const std::shared_ptr<Delivery>& delivery)
+    : result_(delivery ? std::nullopt : std::optional<std::promise<PingResult>>(std::in_place)),
+      delivery_(delivery),
+      cancellation_(stop, [this]() noexcept { Complete(PingStatus::CANCELLED); }) {
+}
+
+/**
+ * @brief Transfer the future for a result-only subscription to the caller.
+ * @return Future settled by the first probe outcome.
+ */
+std::future<PingResult> PendingPing::GetFuture() {
+    return result_->get_future();
+}
+
+/**
+ * @brief Return the reference time for the per-probe deadline.
+ * @return Monotonic timestamp recorded before the probe was submitted.
+ */
+std::chrono::steady_clock::time_point PendingPing::GetStartTime() const noexcept {
+    return start_;
+}
+
+/**
+ * @brief Resolve the operation and move application callbacks off I/O and cancellation threads.
+ * @param status Terminal outcome of the probe.
+ * @param httpStatus Status received from an HTTP endpoint, or zero.
+ */
+void PendingPing::Complete(PingStatus status, long httpStatus) {
+    if (completed_.exchange(true)) {
+        return;
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start_);
+    const PingResult result{status, elapsed, httpStatus};
+    if (!delivery_) {
+        result_->set_value(result);
+        return;
+    }
+
+    // The delivery can outlive the client and needs only the result and the owned handler.
+    try {
+        CallbackPool::Http().Post([delivery = delivery_, result] {
+            try {
+                delivery->callback_(result);
+                delivery->promise_.set_value();
+            } catch (...) {
+                delivery->promise_.set_exception(std::current_exception());
+            }
+        });
+    } catch (...) {
+        delivery_->promise_.set_exception(std::current_exception());
+    }
+}
+
+/**
+ * @brief Resolve the selected future with an infrastructure failure if it is still pending.
+ * @param failure Original exception raised during dispatch or transport setup.
+ */
+void PendingPing::Fail(std::exception_ptr failure) {
+    if (completed_.exchange(true)) {
+        return;
+    }
+    if (delivery_) {
+        delivery_->promise_.set_exception(std::move(failure));
+    } else {
+        result_->set_exception(std::move(failure));
+    }
+}
+
+}  // namespace Net::Detail

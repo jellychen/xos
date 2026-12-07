@@ -3,6 +3,8 @@
  * @brief Exercises semantic controls through the native AppKit accessibility interface.
  */
 
+#include "../large-editor-document.h"
+
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
@@ -13,6 +15,8 @@
 #include "ui/view/controller/label.h"
 #include "ui/view/controller/text-field.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <iostream>
 
@@ -99,6 +103,73 @@ bool CheckVirtualRows(
            ![far accessibilityPerformPress] && !action.handler() &&
            nativeList.accessibilityRowCount == 1 && nativeList.accessibilityRows[0] != first &&
            activated == 150000;
+}
+
+/**
+ * @brief Verify native UTF-16 range reads and measure metadata cost for a large editor.
+ * @param window Live platform window supplying semantic snapshots.
+ * @param field Public editor mounted in the content view.
+ * @param native Native accessibility wrapper for the editor.
+ * @param secret Native wrapper for a password field.
+ * @return True when native accessors can read public text and preserve password privacy.
+ */
+bool CheckLargeAccessibleText(
+    Window&             window,
+    TextField&          field,
+    id<NSAccessibility> native,
+    id<NSAccessibility> secret) {
+    auto document = Benchmark::BuildLargeEditorDocument({});
+    document.text_ += "A😎Z";
+    if (!field.SetMultiline(true) || !field.SetText(document.text_)) {
+        return false;
+    }
+    auto*      expected = [[NSString alloc] initWithBytes:document.text_.data()
+                                              length:document.text_.size()
+                                            encoding:NSUTF8StringEncoding];
+    const auto units    = expected.length;
+    if (!expected || units < 4) {
+        return false;
+    }
+    const auto range = NSMakeRange(units - 3, 2);
+    field.SetSelection(units - 1, units - 3);
+
+    const auto  metadata = window.QueryAccessibilityNode(field, AccessibilityQuery::METADATA);
+    const auto  full     = window.GetAccessibilityNode(field);
+    const auto* value    = full ? std::get_if<std::string>(&full->value_) : nullptr;
+    if (!metadata || !metadata->text_ || metadata->text_->length_ != units ||
+        !std::holds_alternative<std::monostate>(metadata->value_) || !value ||
+        *value != document.text_ ||
+        native.accessibilityNumberOfCharacters != static_cast<NSInteger>(units) ||
+        !NSEqualRanges(native.accessibilitySelectedTextRange, range) ||
+        ![native.accessibilitySelectedText isEqual:@"😎"] ||
+        ![[native accessibilityStringForRange:range] isEqual:@"😎"] ||
+        [native accessibilityStringForRange:NSMakeRange(units, 1)] ||
+        ![native.accessibilityValue isEqual:expected] || secret.accessibilityNumberOfCharacters ||
+        secret.accessibilitySelectedText ||
+        [secret accessibilityStringForRange:NSMakeRange(0, 1)]) {
+        return false;
+    }
+
+    constexpr std::size_t kSamples = 64;
+    for (const auto query : {AccessibilityQuery::FULL, AccessibilityQuery::METADATA}) {
+        std::array<double, kSamples> samples{};
+        for (auto& sample : samples) {
+            const auto begin = Window::Clock::now();
+            const auto node  = window.QueryAccessibilityNode(field, query);
+            sample =
+                std::chrono::duration<double, std::micro>(Window::Clock::now() - begin).count();
+            if (!node || !node->text_ || node->text_->length_ != units ||
+                (query == AccessibilityQuery::FULL) !=
+                    std::holds_alternative<std::string>(node->value_)) {
+                return false;
+            }
+        }
+        std::ranges::sort(samples);
+        std::cout << "Accessibility " << (query == AccessibilityQuery::FULL ? "full" : "metadata")
+                  << " (us) p50 " << samples[kSamples / 2] << " p95 "
+                  << samples[kSamples * 95 / 100 - 1] << '\n';
+    }
+    return true;
 }
 }
 
@@ -245,17 +316,21 @@ bool CheckAppKitAccessibility(Application& app) {
             !FindControl(view, @"Apply") && clicks == 1 &&
             [view accessibilityHitTest:screenPoint] == FindControl(view, @"Underneath");
         const bool logicalRows = CheckVirtualRows(view, *list, rowActivated, bound, describedRows);
+        const bool textRanges  = CheckLargeAccessibleText(*window, *field, notes, secret) &&
+                                root->RemoveChild(*field) && !notes.isAccessibilityElement &&
+                                ![notes accessibilityStringForRange:NSMakeRange(0, 1)];
         window->Close();
         if (!described || !positioned || !nativePriority || !focused || !edited || !activated ||
-            !disabled || !invalidated || !logicalRows) {
+            !disabled || !invalidated || !logicalRows || !textRanges) {
             std::cerr << "AppKit accessibility: described=" << described
                       << " positioned=" << positioned << " native priority=" << nativePriority
                       << " focused=" << focused << " edited=" << edited
                       << " activated=" << activated << " disabled=" << disabled
-                      << " invalidated=" << invalidated << " logical rows=" << logicalRows << '\n';
+                      << " invalidated=" << invalidated << " logical rows=" << logicalRows
+                      << " text ranges=" << textRanges << '\n';
         }
-        return described && positioned && nativePriority && focused && edited && activated && disabled && invalidated &&
-               logicalRows;
+        return described && positioned && nativePriority && focused && edited && activated &&
+               disabled && invalidated && logicalRows && textRanges;
     }
 }
 

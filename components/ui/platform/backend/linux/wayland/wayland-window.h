@@ -81,9 +81,10 @@ public:
 
     /**
      * @brief Query the editor context of this Wayland window.
+     * @param query Requested text and candidate geometry.
      * @return Current editor context.
      */
-    [[nodiscard]] TextInputState GetEditorState() const;
+    [[nodiscard]] TextInputState GetEditorState(TextInputQuery query) const;
 
     /**
      * @brief Record genuine keyboard input for clipboard and activation requests.
@@ -211,6 +212,12 @@ private:
      * @param state Current editor state.
      */
     void UpdateNativeTextInput(const TextInputState& state) override;
+
+    /**
+     * @brief Choose the editor context needed by the active Wayland input path.
+     * @return Bounded context for text-input-v3, summary for local keyboard composition.
+     */
+    [[nodiscard]] TextInputQuery GetTextInputUpdateQuery() const noexcept override;
 
     /**
      * @brief Update the native title property.
@@ -404,6 +411,11 @@ private:
      * @brief Outstanding one-shot frame callback.
      */
     wl_callback* frame_ = nullptr;
+
+    /**
+     * @brief Extended frame timestamp in compositor milliseconds, for diagnostics only.
+     */
+    std::optional<std::uint64_t> compositor_frame_ms_;
 
     /**
      * @brief Outputs intersecting the surface, borrowed from the registry.

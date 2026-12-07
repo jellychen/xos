@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -175,6 +176,14 @@ void Compositor::Begin(PixelSize size, float ratio, bool hdr, bool preview) {
 }
 
 /**
+ * @brief Replace the curve used by subsequent frame and View exports.
+ * @param options Program settings to retain, or null for the identity curve.
+ */
+void Compositor::SetCustomToneMapping(std::shared_ptr<const ShaderOptions> options) noexcept {
+    custom_tone_mapping_ = std::move(options);
+}
+
+/**
  * @brief Plan presentation or readback. With update disabled only completed images are sampled.
  * @param root Root of the scene or view tree to traverse.
  * @param size Physical dimensions in pixels.
@@ -243,7 +252,26 @@ const Frame& Compositor::Build(
         encoded = output.srgb_ && !masked;
         const auto converted =
             afterOutput.empty() && !masked ? 0 : AddTarget({.size_ = size, .image_ = {}});
-        frame_.passes_.emplace_back(OutputPass{target, converted, output});
+        const bool custom = output.tone_mapping_ == ToneMapping::CUSTOM;
+        if (custom && custom_tone_mapping_) {
+            // Linear output needs a single draw. For sRGB, preserve fractional linear values
+            // until the existing transfer pass encodes them, using the shared scratch pool.
+            const auto linearColor = output.srgb_
+                ? AcquireScratch(frame_, size, true, std::array{target, converted})
+                : converted;
+            frame_.passes_.emplace_back(
+                ShaderPass{target, linearColor, custom_tone_mapping_, output.exposure_});
+            if (output.srgb_) {
+                frame_.passes_.emplace_back(
+                    OutputPass{linearColor, converted, OutputTransform{.srgb_ = true}});
+            }
+        } else {
+            if (custom) {
+                // r187 uses the identity curve until an application installs its own function.
+                output.tone_mapping_ = ToneMapping::NONE;
+            }
+            frame_.passes_.emplace_back(OutputPass{target, converted, output});
+        }
         target = masked ? mask.Apply(
                               frame_,
                               target,
@@ -642,6 +670,7 @@ void Compositor::Visit(
     const bool              paints = update_ && (scene || dynamic_cast<const CanvasView*>(&view) ||
                                     (skia && skia->GetPainter()));
     const bool              screenScene = screenRoot && scene && !local && view.Filters().empty();
+    float rasterRatio = scene ? pixel_ratio_ * scene->ResolutionScale() : pixel_ratio_;
     std::optional<unsigned>        source;
     std::optional<DepthProjection> projection;
     std::span<const OutlineMask>   outlineMasks;
@@ -668,6 +697,14 @@ void Compositor::Visit(
             Visit(transition->To(), bounds, region, std::nullopt);
         }
     } else if (paints) {
+        // The raster can be smaller than the arranged rectangle. Preserve the logical camera
+        // aspect, and composite the finished texture into the original placement below.
+        auto raster = rasterRatio == pixel_ratio_ ? region : ToPixels(bounds, rasterRatio);
+        if (raster.width_ == 0 || raster.height_ == 0) {
+            // Already tiny Views keep their existing pixel grid rather than dropping coverage.
+            raster = region;
+            rasterRatio = pixel_ratio_;
+        }
         const auto background = scene ? scene->GetScene().background_ : std::nullopt;
         hasBackdrop           = screenScene && parentTarget.has_value() && !background;
         if (scene) {
@@ -698,7 +735,7 @@ void Compositor::Visit(
             // The history belongs to one projection, one pixel grid and one cleared backdrop.
             const auto& camera   = scene->Camera();
             const auto [eye, aim, up] = camera.Pose();
-            const auto  viewport = AsClip(bounds, region, pixel_ratio_);
+            const auto  viewport = AsClip(bounds, raster, rasterRatio);
             taaInput             = TaaInput{
                             .scene_    = &scene->GetScene(),
                             .revision_ = scene->taa_revision_,
@@ -739,9 +776,10 @@ void Compositor::Visit(
         const bool resume = masksReady && selectionsReady &&
                             (!needsOcclusionGuide || backing.occlusion_guide_) && taaInput &&
                             backing.taa_ && backing.taa_->input_ == *taaInput &&
-                            backing.target_.size_ == region.Size() &&
+                            backing.target_.size_ == raster.Size() &&
                             backing.target_.sample_depth_ == (sampleDepth || retainedSsrDepth) &&
-                            backing.pixel_ratio_ == pixel_ratio_;
+                            backing.pixel_ratio_ == pixel_ratio_ &&
+                            backing.raster_ratio_.value_or(pixel_ratio_) == rasterRatio;
         if (resume && backing.taa_->completed_ == TaaHistory::sample_limit_) {
             // A stationary View has already integrated all offsets. Keep composing its image
             // without collecting scene draws or allocating accumulation targets.
@@ -755,7 +793,7 @@ void Compositor::Visit(
                 colorScene && (pixelated || outlines || taa || scene->Ssaa().samples_ > 1);
             source                  = BeginPaint(
                 backing,
-                region.Size(),
+                raster.Size(),
                 skia != nullptr,
                 hasBackdrop,
                 projection,
@@ -770,10 +808,13 @@ void Compositor::Visit(
                      bounds.y_ * pixel_ratio_ - region.y_});
             } else {
                 auto& staged = pending_.back().second;
+                staged.layout_size_ = region.Size();
+                staged.raster_ratio_ = rasterRatio;
                 if (taaInput) {
                     staged.taa_ = resume ? *backing.taa_ : TaaHistory{.input_ = *taaInput};
                 }
-                AppendContent(view, bounds, {*source, region}, clearColor, effects, backing, staged);
+                AppendContent(
+                    view, bounds, {*source, raster}, rasterRatio, clearColor, effects, backing, staged);
                 outlineMasks = staged.outline_masks_;
                 occlusionGuide = staged.occlusion_guide_ ? &*staged.occlusion_guide_ : nullptr;
             }
@@ -783,6 +824,7 @@ void Compositor::Visit(
     } else if (parentTarget) {
         if (const auto* image = Find(view, false); image && image->target_.image_) {
             source      = AddTarget(image->target_);
+            rasterRatio = image->raster_ratio_.value_or(pixel_ratio_);
             hasBackdrop = image->includes_backdrop_;
             projection  = image->projection_;
             outlineMasks = image->outline_masks_;
@@ -795,7 +837,7 @@ void Compositor::Visit(
             // The full-screen scene already composited against the renderer's background.
             std::get<ClearPass>(frame_.passes_.front()).color_ = transparent;
         }
-        PostMask mask{pixel_ratio_};
+        PostMask mask{rasterRatio};
         const auto filtered = AppendPostEffects(
             frame_,
             *source,
@@ -824,6 +866,7 @@ void Compositor::Visit(
  * @param view View being painted, exported or located in the compositor cache.
  * @param bounds Resolved view bounds used to clip and position drawing commands.
  * @param target Destination selected for this pass.
+ * @param rasterRatio Physical target pixels per logical point.
  * @param clearColor Initial straight linear color before painting.
  * @param effects Effective stack requesting additional scene inputs for this View.
  * @param previous Previous completed image for this View.
@@ -833,6 +876,7 @@ void Compositor::AppendContent(
     const View&                 view,
     Rect                        bounds,
     CompositionTarget           target,
+    float                       rasterRatio,
     Color                       clearColor,
     std::span<const PostEffect> effects,
     const ViewImage&            previous,
@@ -852,11 +896,11 @@ void Compositor::AppendContent(
             scene->GetScene(),
             scene->Camera(),
             bounds.width_ / bounds.height_,
-            AsClip(bounds, target.region_, pixel_ratio_),
+            AsClip(bounds, target.region_, rasterRatio),
             clip.Size(),
             frame_.targets_[target.index_].size_,
             preserveOffscreen,
-            pixel_ratio_,
+            rasterRatio,
             frame_.draws_,
             lighting,
             shadows,
@@ -977,13 +1021,13 @@ void Compositor::AppendContent(
             transmissionStart,
             screenLighting,
             shadowPlan,
-            pixel_ratio_,
+            rasterRatio,
             bounds.height_,
             clearColor};
         draw.transmission_backfaces_enabled_ = scene->GetScene().transmission_backfaces_enabled_;
         if (!inspectDepth) {
             AppendPlanarReflections(frame_, scene->GetScene(), scene->Camera(), draw,
-                bounds.width_ / bounds.height_, AsClip(bounds, target.region_, pixel_ratio_));
+                bounds.width_ / bounds.height_, AsClip(bounds, target.region_, rasterRatio));
         }
         if (needsOcclusionGuide) {
             // The mirror belongs to the beauty/depth pass and is hidden from SSR's normal render.
@@ -998,7 +1042,7 @@ void Compositor::AppendContent(
                 draw,
                 scene->Camera(),
                 bounds.width_ / bounds.height_,
-                AsClip(bounds, target.region_, pixel_ratio_),
+                AsClip(bounds, target.region_, rasterRatio),
                 previous.occlusion_guide_ ? &*previous.occlusion_guide_ : nullptr,
                 beautyDepth,
                 ambientGuide);
@@ -1084,9 +1128,9 @@ void Compositor::AppendContent(
                 bounds.y_ + shape.bounds_.y_,
                 shape.bounds_.width_,
                 shape.bounds_.height_};
-            const auto visible = ClipTo(rectangle, target.region_, pixel_ratio_);
+            const auto visible = ClipTo(rectangle, target.region_, rasterRatio);
             if (visible.width_ > 0 && visible.height_ > 0) {
-                const auto [width, height, x, y] = AsClip(rectangle, target.region_, pixel_ratio_);
+                const auto [width, height, x, y] = AsClip(rectangle, target.region_, rasterRatio);
                 frame_.canvas_.push_back({
                     {x - width, y + height, 2 * width, -2 * height},
                     shape.color_

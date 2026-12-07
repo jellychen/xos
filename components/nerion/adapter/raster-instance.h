@@ -95,6 +95,8 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
         const auto& candidate = draws[count];
         if (candidate.instance_group_ != first.instance_group_ ||
             candidate.geometry_ != first.geometry_ || !CanBatchRasterInstance(candidate) ||
+            candidate.material_.depth_func_ != first.material_.depth_func_ ||
+            candidate.material_.color_write_ != first.material_.color_write_ ||
             (glm::determinant(glm::mat3(candidate.model_)) < 0) != mirrored) {
             break;
         }

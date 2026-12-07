@@ -65,6 +65,11 @@ struct ViewImage {
      * @brief Centered mesh and receiver guides for the View's occlusion and reflection passes.
      */
     std::optional<OcclusionGuide> occlusion_guide_;
+
+    /**
+     * @brief Pixels per logical point in the retained raster, before upscaling for composition.
+     */
+    std::optional<float> raster_ratio_;
 };
 
 }  // namespace XOS::Nerion::Detail

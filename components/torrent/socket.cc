@@ -13,6 +13,9 @@
 #include <utility>
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
@@ -44,10 +47,14 @@ constexpr auto kInvalid = -1;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-/** @brief Caps wait per network idle operation. */
-constexpr auto kIoTimeout = 8s;
+/**
+ * @brief Caps wait per network idle operation.
+ */
+constexpr auto kIoTimeout = 15s;
 
-/** @brief Returns the last platform socket error. */
+/**
+ * @brief Returns the last platform socket error.
+ */
 int LastError() {
 #ifdef _WIN32
     return WSAGetLastError();
@@ -56,7 +63,9 @@ int LastError() {
 #endif
 }
 
-/** @brief Recognizes a socket operation that can be retried after readiness. */
+/**
+ * @brief Recognizes a socket operation that can be retried after readiness.
+ */
 bool IsPending(int error) {
 #ifdef _WIN32
     return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS || error == WSAEINTR;
@@ -65,12 +74,16 @@ bool IsPending(int error) {
 #endif
 }
 
-/** @brief Reports the current native socket error with an operation name. */
+/**
+ * @brief Reports the current native socket error with an operation name.
+ */
 [[noreturn]] void Fail(const char* operation, int error = LastError()) {
     throw std::system_error(error, std::system_category(), operation);
 }
 
-/** @brief Closes an open native socket. */
+/**
+ * @brief Closes an open native socket.
+ */
 void Close(Handle handle) noexcept {
     if (handle != kInvalid) {
 #ifdef _WIN32
@@ -81,7 +94,9 @@ void Close(Handle handle) noexcept {
     }
 }
 
-/** @brief Initializes Winsock once when required by the platform. */
+/**
+ * @brief Initializes Winsock once when required by the platform.
+ */
 void Initialize() {
 #ifdef _WIN32
     static const int necessary = [] {
@@ -94,8 +109,12 @@ void Initialize() {
 #endif
 }
 
-/** @brief Sets nonblocking mode and the platform's no-signal option. */
-void Configure(Handle socket) {
+/**
+ * @brief Configures interruptible sockets and low-latency writes on TCP connections.
+ * @param socket Open native socket.
+ * @param tcp Whether this is a TCP connection rather than a listener or datagram socket.
+ */
+void Configure(Handle socket, bool tcp = false) {
 #ifdef _WIN32
     unsigned long enabled = 1;
     if (ioctlsocket(socket, FIONBIO, &enabled) != 0) {
@@ -112,6 +131,16 @@ void Configure(Handle socket) {
     setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
 #endif
 #endif
+    if (tcp) {
+        // Requests are already batched by the wire layer. Flush short control and refill messages.
+        const int enabled = 1;
+        setsockopt(
+            socket,
+            IPPROTO_TCP,
+            TCP_NODELAY,
+            reinterpret_cast<const char*>(&enabled),
+            sizeof(enabled));
+    }
 }
 
 /**
@@ -177,26 +206,36 @@ auto Resolve(const Peer& endpoint, int type, int flags) {
 
 }
 
-/** @brief Takes ownership of a native socket. */
+/**
+ * @brief Takes ownership of a native socket.
+ */
 Socket::Socket(std::uintptr_t handle) noexcept : handle_(handle) {
 }
 
-/** @brief Closes the socket if still owned. */
+/**
+ * @brief Closes the socket if still owned.
+ */
 Socket::~Socket() {
     Close(static_cast<Handle>(handle_));
 }
 
-/** @brief Moves the native descriptor out of the donor. */
+/**
+ * @brief Moves the native descriptor out of the donor.
+ */
 Socket::Socket(Socket&& other) noexcept : handle_(std::exchange(other.handle_, kInvalid)) {
 }
 
-/** @brief Swaps ownership so the donor releases the old socket. */
+/**
+ * @brief Swaps ownership so the donor releases the old socket.
+ */
 Socket& Socket::operator=(Socket&& other) noexcept {
     std::swap(handle_, other.handle_);
     return *this;
 }
 
-/** @brief Resolves and binds the requested numeric listener address. */
+/**
+ * @brief Resolves and binds the requested numeric listener address.
+ */
 Socket Socket::Listen(const Peer& endpoint) {
     if (endpoint.address_.empty()) {
         try {
@@ -231,7 +270,9 @@ Socket Socket::Listen(const Peer& endpoint) {
     Fail("Listen for torrent peers");
 }
 
-/** @brief Tries the resolved addresses using a shared connection deadline. */
+/**
+ * @brief Tries the resolved addresses using a shared connection deadline.
+ */
 Socket Socket::Connect(const Peer& endpoint, StopSignal stop, bool datagram, bool numeric) {
     const auto deadline = Clock::now() + 3s;
     const auto addresses =
@@ -245,7 +286,7 @@ Socket Socket::Connect(const Peer& endpoint, StopSignal stop, bool datagram, boo
             continue;
         }
         Socket socket(static_cast<std::uintptr_t>(socketHandle));
-        Configure(socketHandle);
+        Configure(socketHandle, !datagram);
         if (connect(socketHandle, address->ai_addr, static_cast<Size>(address->ai_addrlen)) == 0) {
             return socket;
         }
@@ -263,14 +304,16 @@ Socket Socket::Connect(const Peer& endpoint, StopSignal stop, bool datagram, boo
     throw std::runtime_error("Cannot connect to " + endpoint.address_);
 }
 
-/** @brief Accepts a ready socket and configures it for interruptible I/O. */
+/**
+ * @brief Accepts a ready socket and configures it for interruptible I/O.
+ */
 Socket Socket::Accept(StopSignal stop) const {
     const auto handle = static_cast<Handle>(handle_);
     if (Wait(handle, POLLIN, stop, Clock::now() + 100ms)) {
         const auto connected = accept(handle, nullptr, nullptr);
         if (connected != kInvalid) {
             Socket result(static_cast<std::uintptr_t>(connected));
-            Configure(connected);
+            Configure(connected, true);
             return result;
         }
         if (!IsPending(LastError())) {
@@ -280,7 +323,9 @@ Socket Socket::Accept(StopSignal stop) const {
     return {};
 }
 
-/** @brief Reads the IPv4 or IPv6 local port. */
+/**
+ * @brief Reads the IPv4 or IPv6 local port.
+ */
 std::uint16_t Socket::Port() const {
     sockaddr_storage address{};
     Size             size = sizeof(address);
@@ -294,12 +339,16 @@ std::uint16_t Socket::Port() const {
     return ntohs(reinterpret_cast<const sockaddr_in*>(&address)->sin_port);
 }
 
-/** @brief Reports whether the socket contains a live descriptor. */
+/**
+ * @brief Reports whether the socket contains a live descriptor.
+ */
 bool Socket::IsOpen() const noexcept {
     return static_cast<Handle>(handle_) != kInvalid;
 }
 
-/** @brief Checks the selected address family, including DNS-selected UDP endpoints. */
+/**
+ * @brief Checks the selected address family, including DNS-selected UDP endpoints.
+ */
 bool Socket::IsIPv6() const {
     sockaddr_storage address{};
     Size             size = sizeof(address);
@@ -310,10 +359,14 @@ bool Socket::IsIPv6() const {
     return address.ss_family == AF_INET6;
 }
 
-/** @brief Sends all bytes, retrying short writes until the deadline. */
+/**
+ * @brief Sends all bytes, retrying short writes until the deadline.
+ */
 void Socket::Write(std::span<const char> bytes, StopSignal stop) const {
     const auto handle   = static_cast<Handle>(handle_);
-    const auto deadline = Clock::now() + kIoTimeout;
+    const auto deadline = Clock::now() + kIoTimeout +
+                          std::chrono::seconds(std::min<std::size_t>(bytes.size() / 512, 45));
+    auto idleDeadline = Clock::now() + kIoTimeout;
 #ifdef MSG_NOSIGNAL
     constexpr int kSendFlags = MSG_NOSIGNAL;
 #else
@@ -322,10 +375,11 @@ void Socket::Write(std::span<const char> bytes, StopSignal stop) const {
     while (!bytes.empty() && !stop.IsSet() && Clock::now() < deadline) {
         const auto count = send(handle, bytes.data(), static_cast<int>(bytes.size()), kSendFlags);
         if (count > 0) {
-            bytes = bytes.subspan(static_cast<std::size_t>(count));
+            bytes        = bytes.subspan(static_cast<std::size_t>(count));
+            idleDeadline = Clock::now() + kIoTimeout;
         } else if (count == 0 || !IsPending(LastError())) {
             Fail("Write torrent socket");
-        } else if (!Wait(handle, POLLOUT, stop, deadline)) {
+        } else if (!Wait(handle, POLLOUT, stop, std::min(idleDeadline, deadline))) {
             break;
         }
     }
@@ -334,7 +388,9 @@ void Socket::Write(std::span<const char> bytes, StopSignal stop) const {
     }
 }
 
-/** @brief Reads a complete frame without extending its deadline after short reads. */
+/**
+ * @brief Reads a complete frame without extending its deadline after short reads.
+ */
 void Socket::Read(std::span<char> bytes, StopSignal stop) const {
     const auto deadline = Clock::now() + kIoTimeout;
     while (!bytes.empty()) {
@@ -347,7 +403,9 @@ void Socket::Read(std::span<char> bytes, StopSignal stop) const {
     }
 }
 
-/** @brief Waits for and reads the next available bytes. */
+/**
+ * @brief Waits for and reads the next available bytes.
+ */
 std::size_t
 Socket::ReadSome(std::span<char> bytes, StopSignal stop, std::chrono::milliseconds timeout) const {
     const auto handle   = static_cast<Handle>(handle_);

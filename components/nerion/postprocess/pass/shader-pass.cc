@@ -23,6 +23,10 @@ std::array<float, 32> ShaderPass::Controls(PixelSize input) const noexcept {
         // Keep vector alignment identical to a GLSL std430 or Metal constant array.
         output = std::ranges::copy(vector, output).out;
     }
+    if (tone_mapping_exposure_) {
+        // Do not mutate shared application uniforms when the output exposure changes.
+        result.back() = *tone_mapping_exposure_;
+    }
     return result;
 }
 

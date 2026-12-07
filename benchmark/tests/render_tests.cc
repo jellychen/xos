@@ -27,10 +27,13 @@
 #include "nerion/asset/gltf/gltf-loader.h"
 #include "nerion/asset/fbx/fbx-loader.h"
 #include "nerion/asset/model/loader.h"
+#include "../../components/nerion/asset/gaussian/gaussian-splat-loader.h"
+#include "../../components/nerion/renderable/gaussian-projection-cache.h"
 #include "nerion/asset/obj/obj-loader.h"
 #include "nerion/animation/mixer.h"
 #include "benchmark/samples/desktop/dragon-gallery.h"
 #include "benchmark/samples/desktop/dragon-scene.h"
+#include "../samples/desktop/fatline-spatial.h"
 #include "nerion/renderable/instanced-mesh.h"
 #include "draco-fixture.h"
 #include "mesh-instance-bench.h"
@@ -48,6 +51,8 @@
 #include "../../components/nerion/scene/scene-bounds.h"
 #include "shader-pass-fixture.h"
 #include "shader-pass-fixture-spirv.h"
+#include "tone-mapping-fixture.h"
+#include "tone-mapping-fixture-spirv.h"
 #if defined(NXR_HAS_SKIA)
 #include "benchmark/samples/desktop/samba-showcase.h"
 #include "include/core/SkCanvas.h"
@@ -56,11 +61,16 @@
 #include "include/core/SkPathBuilder.h"
 #endif
 
+#include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
+
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -7035,10 +7045,39 @@ XOS::Nerion::Image TestCameraViewOffset(XOS::Nerion::Isolated& renderer) {
     PerspectiveCamera perspective{55, 0.1f, 12};
     perspective.SetFilmGauge(32);
     perspective.SetFilmOffset(2.5f);
+    // A camera following its View can resolve the film gate before it draws its first frame.
+    Expect(perspective.FilmWidth(2) == 32 && perspective.FilmHeight(2) == 16,
+           "The landscape film gate did not follow the View aspect");
     // A cleared perspective crop keeps the full-image aspect, as in Three.js.
     perspective.SetViewOffset(112, 144, 0, 0, 112, 144);
     perspective.ClearViewOffset();
     Expect(perspective.AspectRatio() == 112.0f / 144.0f, "View offset lost the full-image aspect");
+    const auto close = [](float actual, float expected) {
+        return std::abs(actual - expected) < 2e-5f;
+    };
+    // These numbers come from the stock r187 PerspectiveCamera with the same lens and tile.
+    Expect(close(perspective.FilmWidth(2), 24.888889f) && perspective.FilmHeight(2) == 32 &&
+           close(perspective.FocalLength(), 30.735714f),
+           "The portrait film gate or derived focal length diverged from r187");
+    perspective.SetFocalLength(28);
+    auto lens = perspective;
+    lens.SetZoom(1.15f);
+    lens.SetViewOffset(112, 144, 63, 57, 49, 87);
+    Expect(close(lens.Fov(), 59.489763f) && close(lens.EffectiveFov(), 52.845049f) &&
+           close(lens.FocalLength(), 28), "Focal length, FOV and zoom must remain distinct");
+    const auto section = lens.ViewBounds(3.25f);
+    const auto extent  = lens.ViewSize(3.25f);
+    Expect(close(section[0], 0.483456f) && close(section[1], 1.582490f) &&
+           close(section[2], -1.614907f) && close(section[3], 0.336439f) &&
+           close(extent.x_, 1.099034f) && close(extent.y_, 1.951346f),
+           "Focal length, zoom, shift and tile returned the wrong view rectangle");
+    bool invalidLens = false;
+    try {
+        lens.SetFocalLength(0);
+    } catch (const std::invalid_argument&) {
+        invalidLens = true;
+    }
+    Expect(invalidLens && lens.ViewBounds(3.25f) == section, "Invalid focal length changed the projection");
     auto       atlas             = capture(perspective);
     const auto orthographicFrame = capture(OrthographicCamera{-2.25f, 1.6f, 2.7f, -2.3f, 0.1f, 12});
 
@@ -7058,7 +7097,7 @@ XOS::Nerion::Image TestCameraViewOffset(XOS::Nerion::Isolated& renderer) {
 
     atlas.size_.height_ *= 2;
     atlas.pixels_.insert(atlas.pixels_.end(), orthographicFrame.pixels_.begin(), orthographicFrame.pixels_.end());
-    std::cout << "Perspective and orthographic tiles, film shift, overscan and reset passed\n";
+    std::cout << "Perspective lens and view bounds, camera tiles, film shift, overscan and reset passed\n";
     return atlas;
 }
 
@@ -7501,6 +7540,159 @@ XOS::Nerion::Image TestRenderOrder(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Capture five blend modes over opaque and translucent scene backdrops.
+ * @param renderer Backend used for RGBA readback.
+ * @return The same top-down swatch grid drawn by the Three.js reference.
+ */
+XOS::Nerion::Image TestMaterialBlending(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr std::array kModes{MaterialBlendMode::NONE, MaterialBlendMode::NORMAL,
+        MaterialBlendMode::ADDITIVE, MaterialBlendMode::SUBTRACTIVE, MaterialBlendMode::MULTIPLY};
+    constexpr std::array<Pixel, 5> kOpaque{{
+        {64, 32, 96, 128}, {96, 96, 143, 255}, {128, 159, 191, 255},
+        {48, 112, 60, 255}, {48, 80, 84, 255},
+    }};
+    constexpr std::array<Pixel, 5> kTranslucent{{
+        {64, 32, 96, 128}, {80, 64, 120, 191}, {96, 96, 143, 255},
+        {24, 56, 30, 128}, {24, 40, 42, 128},
+    }};
+    constexpr PixelSize kExtent{200, 80};
+    Scene scene;
+    const auto background = Geometry::Plane(0.9f, 0.9f);
+    const auto foreground = Geometry::Plane(0.7f, 0.7f);
+    for (std::size_t column = 0; column < kModes.size(); ++column) {
+        for (const bool translucent : {false, true}) {
+            const float x = static_cast<float>(column) - 2;
+            const float y = translucent ? -0.5f : 0.5f;
+            auto base = std::make_shared<Mesh>(background,
+                MeshBasicMaterial{{0.25f, 0.5f, 0.375f, 1}, {}, translucent ? 0.5f : 1.0f, translucent});
+            auto front = std::make_shared<Mesh>(foreground,
+                MeshBasicMaterial{{0.5f, 0.25f, 0.75f, 1}, {}, 0.5f, true});
+            front->material_.blending_ = kModes[column];
+            base->position_.Set(x, y, 0);
+            front->position_.Set(x, y, 0.5f);
+            scene.Add(base);
+            scene.Add(front);
+        }
+    }
+    OrthographicCamera camera{-2.5f, 2.5f, 1, -1, 0.1f, 10};
+    camera.position_.Set(0, 0, 4);
+    renderer.SetOutputTransform({});
+    renderer.SetTransparentBackground(true);
+    auto image = renderer.RenderToImage(SceneView{scene, camera}, kExtent);
+    for (int i = 0; i < int(kModes.size()); ++i) {
+        ExpectPixel(image, 20 + 40 * i, 20, kOpaque[i], 2);
+        ExpectPixel(image, 20 + 40 * i, 60, kTranslucent[i], 2);
+    }
+    ExpectPixel(image, 0, 0, {0, 0, 0, 0});
+
+    // Lit and unlit pipelines have independent caches. A normal material shows the quad's +Z.
+    Scene lit;
+    MeshNormalMaterial material;
+    material.opacity_ = 0.5f;
+    material.blending_ = MaterialBlendMode::ADDITIVE;
+    auto normal = std::make_shared<Mesh>(foreground, material);
+    lit.Add(normal);
+    const SceneView litView{lit, camera};
+    ExpectPixel(renderer.RenderToImage(litView, kExtent), 100, 40, {64, 64, 128, 128}, 1);
+    normal->material_.blending_ = MaterialBlendMode::MULTIPLY;
+    ExpectPixel(renderer.RenderToImage(litView, kExtent), 100, 40, {0, 0, 0, 0}, 1);
+    renderer.SetTransparentBackground(false);
+    return image;
+}
+
+/**
+ * @brief Capture all camera depth functions against closer, equal, and farther fragments.
+ * @param renderer Selected backend for RGBA readback.
+ * @return Depth-test swatches shared with Three.js r187.
+ */
+XOS::Nerion::Image TestDepthFunctions(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr std::array kFunctions{DepthFunction::NEVER, DepthFunction::LESS, DepthFunction::EQUAL,
+        DepthFunction::LESS_EQUAL, DepthFunction::GREATER, DepthFunction::NOT_EQUAL,
+        DepthFunction::GREATER_EQUAL, DepthFunction::ALWAYS};
+    constexpr std::array kPasses{
+        0b10101010u, // Nearer fragments pass less, less-equal, not-equal, and always.
+        0b11001100u, // Equal fragments pass equal, less-equal, greater-equal, and always.
+        0b11110000u, // Farther fragments pass greater, not-equal, greater-equal, and always.
+    };
+    constexpr PixelSize kExtent{256, 160};
+    // Use pixel-aligned edges so coverage rounding cannot obscure depth differences.
+    const auto panel = Geometry::Plane(0.875f, 0.875f);
+    const auto overlay = Geometry::Plane(0.75f, 0.75f);
+    const auto probe = Geometry::Plane(0.5f, 0.5f);
+    constexpr Color kBlue{0, 0, 1, 1};
+    constexpr Color kGreen{0, 1, 0, 1};
+    constexpr Color kRed{1, 0, 0, 1};
+    const auto mesh = [](const std::shared_ptr<const Geometry>& geometry, Color color,
+                         float x, float y, float z, float order) {
+        auto surface = std::make_shared<Mesh>(geometry, MeshBasicMaterial{color});
+        surface->position_.Set(x, y, z);
+        surface->render_order_ = order;
+        return surface;
+    };
+
+    Scene scene;
+    for (std::size_t column = 0; column < kFunctions.size(); ++column) {
+        for (int row = 0; row < 5; ++row) {
+            const float x = float(column) - 3.5f;
+            const float y = 2.0f - float(row);
+            scene.Add(mesh(panel, kBlue, x, y, 0, 0));
+            auto green = mesh(overlay, kGreen, x, y, float(std::max(1 - row, -1)), 1);
+            green->material_.depth_test_ = row != 3;
+            green->material_.depth_write_override_ = true;
+            green->material_.depth_func_ = kFunctions[column];
+            scene.Add(green);
+            if (row >= 3) {
+                // This probe passes only after the farther green fragment changed stored depth.
+                auto red = mesh(probe, kRed, x, y, -0.5f, 2);
+                red->material_.depth_func_ = DepthFunction::LESS;
+                scene.Add(red);
+            }
+        }
+    }
+    OrthographicCamera camera{-4, 4, 2.5f, -2.5f, 0.5f, 12};
+    camera.position_.z_ = 4;
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+    renderer.SetPostEffects({});
+    const auto image = renderer.RenderToImage(SceneView{scene, camera}, kExtent);
+    for (int column = 0; column < int(kFunctions.size()); ++column) {
+        const auto bit = 1u << unsigned(column);
+        constexpr Pixel kBluePixel{0, 0, 255, 255};
+        constexpr Pixel kGreenPixel{0, 255, 0, 255};
+        constexpr Pixel kRedPixel{255, 0, 0, 255};
+        for (int row = 0; row < 3; ++row) {
+            ExpectPixel(image, 16 + 32 * column, 16 + 32 * row,
+                        kPasses[row] & bit ? kGreenPixel : kBluePixel);
+        }
+        ExpectPixel(image, 16 + 32 * column, 112, kGreenPixel);
+        ExpectPixel(image, 16 + 32 * column, 144,
+                    kPasses.back() & bit ? kRedPixel : kBluePixel);
+    }
+
+    // Native instancing must retain the requested comparison when it batches two placements.
+    Scene batched;
+    batched.Add(mesh(Geometry::Plane(6, 3), kBlue, 0, 0, 0, 0));
+    auto instances = std::make_shared<InstancedMesh>(overlay, MeshBasicMaterial{kGreen}, 2);
+    instances->position_.z_ = -1;
+    instances->render_order_ = 1;
+    instances->material_.depth_func_ = DepthFunction::GREATER;
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto matrix = instances->GetMatrixAt(i);
+        matrix[12] = i == 0 ? -1 : 1;
+        instances->SetMatrixAt(i, matrix);
+    }
+    batched.Add(instances);
+    const auto batch = renderer.RenderToImage(SceneView{batched, camera}, kExtent);
+    ExpectPixel(batch, 96, 80, {0, 255, 0, 255});
+    ExpectPixel(batch, 160, 80, {0, 255, 0, 255});
+    std::cout << "Eight depth comparisons, disabled depth, writes and instanced depth passed\n";
+    return image;
+}
+
+/**
  * @brief Verify independent camera depth testing and writing in forward rendering.
  * @param renderer Native renderer under regression.
  * @return Four matched WebGLRenderer cases stacked vertically.
@@ -7636,6 +7828,53 @@ XOS::Nerion::Image TestDepthControls(XOS::Nerion::Isolated& renderer) {
             }
         }
         Expect(visibleWire, "A wireframe with disabled depth test remained hidden");
+
+        // Each primitive now adds over blue. A pipeline that ignored the mode would replace it.
+        wire->material_.blending_   = MaterialBlendMode::ADDITIVE;
+        sprite->material_.blending_ = MaterialBlendMode::ADDITIVE;
+        line->material_.blending_   = MaterialBlendMode::ADDITIVE;
+        stroke->material_.blending_ = MaterialBlendMode::ADDITIVE;
+        dots->material_.blending_   = MaterialBlendMode::ADDITIVE;
+        const auto added = renderer.RenderToImage(view, kCell);
+        ExpectPixel(added, 25, 19, {255, 0, 255, 255});
+        ExpectPixel(added, 39, 19, {0, 255, 255, 255});
+        ExpectPixel(added, 39, 28, {0, 255, 255, 255});
+        const auto lineBlended = [](Pixel pixel) { return pixel[1] == 255 && pixel[2] == 255; };
+        // The wireframe can cover the line's sample on drivers with different line edge rules.
+        // Green identifies the line, and blue confirms the original background survived.
+        Expect(lineBlended(ReadPixel(added, 25, 27)) || lineBlended(ReadPixel(added, 25, 28)),
+               "A native line lost its additive blend state");
+        bool additiveWire = false;
+        for (int y = 13; y < 36; ++y) {
+            for (int x = 30; x < 47; ++x) {
+                additiveWire |= ReadPixel(added, x, y) == Pixel{255, 0, 255, 255};
+            }
+        }
+        Expect(additiveWire, "A wireframe pipeline lost its additive blend state");
+
+        // All five primitives start farther than the blue depth. Read it without modifying it.
+        wire->material_.depth_write_override_ = false;
+        sprite->material_.depth_write_override_ = false;
+        line->depth_write_ = false;
+        stroke->material_.depth_write_ = false;
+        dots->material_.depth_write_ = false;
+        const auto setCompare = [&](DepthFunction compare) {
+            const auto apply = [compare](auto& material) {
+                material.depth_test_ = true;
+                material.depth_func_ = compare;
+            };
+            apply(wire->material_);
+            apply(sprite->material_);
+            apply(line->material_);
+            apply(stroke->material_);
+            apply(dots->material_);
+        };
+        setCompare(DepthFunction::GREATER);
+        Expect(renderer.RenderToImage(view, kCell).pixels_ == added.pixels_,
+               "A specialized primitive did not pass its greater-than depth comparison");
+        setCompare(DepthFunction::NEVER);
+        Expect(renderer.RenderToImage(view, kCell).pixels_ == blocked.pixels_,
+               "A specialized primitive passed its never depth comparison");
     }
     std::cout << "Camera depth testing, independent writes and primitive overlays passed\n";
     return sheet;
@@ -8721,8 +8960,315 @@ XOS::Nerion::Image TestWideLineAntialias(XOS::Nerion::Isolated& renderer) {
     const auto hard = renderer.RenderToImage(view, kSize);
     ExpectPixel(hard, 64, 47, kBack);
     ExpectPixel(hard, 64, 48, kBack);
-    std::cout << "Single-sample wide line coverage, subpixel width, occlusion and alpha passed\n";
+
+    // Splitting a visible stroke into depth-varying segments must preserve coverage and opacity.
+    Scene joinScene;
+    joinScene.SetMsaaSamples(1);
+    style.world_units_ = false;
+    style.color_       = {0.25f, 1, 0.5f, 1};
+    style.width_       = 4.5f;
+    style.dash_size_   = 24;
+    style.gap_size_    = 12;
+    style.dash_offset_ = 0;
+    style.opacity_     = 0.55f;
+    const PointVertex first{{17.25f, 12.25f, -0.4625f}};
+    const PointVertex join{{63.5f, 12.25f, 0}};
+    const PointVertex last{{111.75f, 12.25f, 0.4825f}};
+    const std::array singlePath{first, last};
+    const std::array splitPath{first, join, last};
+    const auto unsplitGeometry = Line2::CreateGeometry(singlePath);
+    const auto joinedGeometry  = Line2::CreateGeometry(splitPath);
+    auto single = std::make_shared<Line2>(unsplitGeometry, style);
+    auto split  = std::make_shared<Line2>(joinedGeometry, style);
+    joinScene.Add(single);
+    joinScene.Add(split);
+    const SceneView joinView{joinScene, camera};
+    // Exercise each coverage branch with the same authored screen projection.
+    for (const auto [worldUnits, dashed] :
+         {std::pair{false, false}, std::pair{false, true}, std::pair{true, false}, std::pair{true, true}}) {
+        single->material_.world_units_ = worldUnits;
+        split->material_.world_units_  = worldUnits;
+        single->material_.dashed_ = dashed;
+        split->material_.dashed_  = dashed;
+        single->visible_ = true;
+        split->visible_  = false;
+        const auto unsplit = renderer.RenderToImage(joinView, kSize);
+        single->visible_ = false;
+        split->visible_  = true;
+        const auto joined = renderer.RenderToImage(joinView, kSize);
+        Expect(ReadPixel(unsplit, 63, 83)[1] > 120, "The connection must lie on the visible stroke");
+        for (std::uint32_t y = 80; y <= 87; ++y) {
+            for (std::uint32_t x = 61; x <= 66; ++x) {
+                const auto expected = ReadPixel(unsplit, x, y);
+                const auto actual   = ReadPixel(joined, x, y);
+                for (std::size_t channel = 0; channel < 4; ++channel) {
+                    Expect(std::abs(actual[channel] - expected[channel]) <= 1,
+                           "A continuous stroke changed coverage at an internal join");
+                }
+            }
+        }
+    }
+    std::cout << "Single-sample wide line coverage, joins, subpixel width, occlusion and alpha passed\n";
     return smoothed;
+}
+
+/**
+ * @brief Capture a Gaussian asset with the fixed camera used by the WebGL comparison.
+ * @param renderer Backend under test.
+ * @param path Trained PLY or packed Gaussian asset.
+ * @param hdr Preserve floating-point precision during transparency blending.
+ * @return Display-sRGB pixels over a neutral background.
+ */
+XOS::Nerion::Image CaptureGaussianReference(
+    XOS::Nerion::Isolated& renderer, const std::filesystem::path& path, bool hdr) {
+    using namespace XOS::Nerion;
+    Scene scene;
+    scene.Add(GaussianSplatLoader{}.Load(path));
+    PerspectiveCamera camera{32, 0.2f, 200};
+    camera.position_.Set(0.84f, -1.70f, 0.82f);
+    camera.LookAt(-0.12f, 0, 0);
+    renderer.SetClearColor({0.035f, 0.055f, 0.08f, 1});
+    renderer.SetOutputTransform({.srgb_ = true, .linear_hdr_ = hdr});
+    return renderer.RenderToImage(SceneView{scene, camera}, {960, 640});
+}
+
+/**
+ * @brief Measure unique camera poses without reusing either of the cached Gaussian projections.
+ * @param renderer GPU backend used for the synchronous offscreen frame timings.
+ * @param path Gaussian asset to rotate through the same camera path on each build.
+ */
+void BenchmarkGaussianOrbit(XOS::Nerion::Isolated& renderer, const std::filesystem::path& path) {
+    using namespace XOS::Nerion;
+    using Clock = std::chrono::steady_clock;
+
+    constexpr PixelSize kSize{1920, 1280};
+    constexpr unsigned kWarmup = 6;
+    constexpr unsigned kFrames = 36;
+    const auto cloud = GaussianSplatLoader{}.Load(path);
+    const glm::vec3 target{-0.12f, 0, 0};
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(32.0f), 1.5f, 0.2f, 200.0f);
+    PerspectiveCamera camera{32, 0.2f, 200};
+    camera.LookAt(target.x, target.y, target.z);
+    Scene scene;
+    scene.Add(cloud);
+    SceneView view{scene, camera};
+    renderer.SetClearColor({0.035f, 0.055f, 0.08f, 1});
+    renderer.SetOutputTransform({.srgb_ = true});
+
+    // Use the same physical pixel size and camera path for the CPU and offscreen measurements.
+    for (const float scale : {0.0f, 1.0f, 0.5f}) {
+        const bool submit = scale > 0;
+        if (submit) {
+            view.SetResolutionScale(scale);
+        }
+        std::vector<double> elapsed;
+        std::size_t instances = 0;
+        double cpuMilliseconds = 0;
+        for (unsigned i = 0; i < kWarmup + kFrames; ++i) {
+            const float azimuth = 0.30f + 0.032f * float(i);
+            const glm::vec3 position = target +
+                glm::vec3{1.85f * std::sin(azimuth), -1.0f, 1.85f * std::cos(azimuth)};
+            const auto start = Clock::now();
+            const auto cpuStart = std::clock();
+            if (submit) {
+                camera.position_.Set(position.x, position.y, position.z);
+                static_cast<void>(renderer.RenderToImage(view, kSize));
+            } else {
+                const auto eye = glm::lookAtRH(position, target, glm::vec3{0, 1, 0});
+                const auto geometry = GaussianProjectionCache::Project(
+                    *cloud, projection * eye, eye, kSize);
+                instances += geometry ? geometry->GaussianInstances().size() : 0;
+            }
+            if (i >= kWarmup) {
+                elapsed.push_back(
+                    std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+                cpuMilliseconds += 1000.0 * double(std::clock() - cpuStart) / CLOCKS_PER_SEC;
+            }
+        }
+        std::ranges::sort(elapsed);
+        const char* label = !submit ? "CPU projection and sort"
+            : (scale == 1 ? "Full-size View plus readback" : "Half-resolution View plus readback");
+        std::cout << label
+                  << ", p50 " << elapsed[kFrames / 2]
+                  << " ms, p95 " << elapsed[(kFrames - 1) * 95 / 100]
+                  << " ms, mean CPU " << cpuMilliseconds / kFrames << " ms";
+        if (!submit) {
+            std::cout << ", average visible splats " << instances / (kWarmup + kFrames);
+        }
+        std::cout << '\n';
+    }
+}
+
+/**
+ * @brief Verify Gaussian file decoding, covariance, sorting, and opaque depth occlusion.
+ * @param renderer Backend used to read back the targeted scene.
+ * @return Scene image used for comparing native devices.
+ */
+XOS::Nerion::Image TestGaussianSplats(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    const auto temporary = XOS::Common::TemporaryDirectory::Create();
+    Expect(static_cast<bool>(temporary), "Could not create the Gaussian test directory");
+    const auto& directory = temporary.GetValue().Path();
+    const auto packedPath = directory / "model.splat";
+    const auto plyPath = directory / "model.ply";
+    {
+        std::ofstream stream{packedPath, std::ios::binary};
+        const auto number = [&](float value) {
+            const auto bits = std::bit_cast<std::uint32_t>(value);
+            for (unsigned i = 0; i < 4; ++i) {
+                stream.put(static_cast<char>((bits >> (8 * i)) & 255u));
+            }
+        };
+        // Give the nearer red splat first in the file so missing depth sorting changes the pixel.
+        for (const bool front : {true, false}) {
+            for (const float value : {0.0f, 0.0f, front ? 0.35f : -0.35f, 0.32f, 0.10f, 0.10f}) {
+                number(value);
+            }
+            const std::array<unsigned char, 8> fields{
+                static_cast<unsigned char>(front ? 255 : 0), 0,
+                static_cast<unsigned char>(front ? 0 : 255), 128, 246, 128, 128, 177};
+            stream.write(reinterpret_cast<const char*>(fields.data()), fields.size());
+        }
+        Expect(bool(stream), "Could not write the packed Gaussian fixture");
+    }
+    {
+        std::ofstream stream{plyPath, std::ios::binary};
+        stream << "ply\nformat ascii 1.0\nelement vertex 1\n";
+        for (const auto* field : {"y", "z", "x", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
+             "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "f_rest_0",
+             "f_rest_1", "f_rest_2", "f_rest_3", "f_rest_4", "f_rest_5", "f_rest_6",
+             "f_rest_7", "f_rest_8"}) {
+            stream << "property float " << field << '\n';
+        }
+        stream << "end_header\n2 3 1 0 0 0 0 -1 -2 -3 2 0 0 0 0 0 0 0 0 0 0 0 0\n";
+    }
+    const auto ply = GaussianSplatLoader{}.Load(plyPath, TextureColorSpace::LINEAR);
+    const auto& parsed = ply->Splats().front();
+    Expect(ply->Splats().size() == 1 && parsed.position_.x_ == 1 &&
+               parsed.position_.y_ == 2 && parsed.position_.z_ == 3 &&
+               std::abs(parsed.scale_.x_ - std::exp(-1.f)) < 1e-5f &&
+               parsed.rotation_[0] == 1 && parsed.color_.a_ == 0.5f,
+           "PLY field order or Gaussian parameter decoding is incorrect");
+    Expect(ModelLoader{}.Load(plyPath).scene_->Children().size() == 1,
+           "ModelLoader did not expose the trained cloud as a scene node");
+    const auto cloud = GaussianSplatLoader{}.Load(packedPath, TextureColorSpace::LINEAR);
+    Expect(cloud->Splats().size() == 2 && cloud->Splats()[0].position_.z_ > 0 &&
+               cloud->Splats()[1].color_.b_ == 1,
+           "Packed Gaussian fields were decoded in the wrong order");
+    const auto previewCloud = cloud->CreatePreview(1);
+    Expect(previewCloud->Splats().size() == 1 && cloud->Splats().size() == 2 &&
+               previewCloud->Splats()[0].scale_.x_ > cloud->Splats()[0].scale_.x_,
+           "Gaussian preview changed the source or lost its instance budget");
+    Scene scene;
+    scene.Add(cloud);
+    auto blocker = std::make_shared<Mesh>(
+        Geometry::Plane(0.14f, 0.5f), MeshBasicMaterial{{0, 1, 0, 1}});
+    blocker->position_.Set(-0.17f, 0, 0.8f);
+    scene.Add(blocker);
+    OrthographicCamera camera{-2, 2, 2, -2, 0.1f, 20};
+    camera.position_.z_ = 5;
+    SceneView view{scene, camera};
+    renderer.SetTransparentBackground(true);
+    renderer.SetPostEffects({});
+    renderer.SetOutputTransform({});
+    auto image = renderer.RenderToImage(view, {128, 128});
+    ExpectPixel(image, 64, 64, {126, 0, 63, 189}, 3);
+    ExpectPixel(image, 58, 64, {0, 255, 0, 255}, 1);
+    ExpectPixel(image, 5, 5, {0, 0, 0, 0}, 0);
+    Expect(ReadPixel(image, 74, 54)[3] > 70 && ReadPixel(image, 74, 74)[3] < 10,
+           "The Gaussian covariance was not rotated within the camera plane");
+    Expect(renderer.RenderToImage(view, {128, 128}).pixels_ == image.pixels_,
+           "An unchanged Gaussian view produced an unstable draw");
+
+    // Preview resolution changes the raster, while composition retains the original view size.
+    view.SetResolutionScale(0.5f);
+    const auto preview = renderer.RenderToImage(view, {128, 128});
+    Expect(preview.size_ == image.size_ && preview.pixels_ != image.pixels_,
+           "Reduced SceneView raster did not preserve layout while changing sampling");
+    ExpectPixel(preview, 58, 64, {0, 255, 0, 255}, 1);
+    view.SetResolutionScale(1);
+    Expect(renderer.ComposeToImage(view, {128, 128}).pixels_ == preview.pixels_,
+           "Compose-only changed the retained preview when the requested scale changed");
+    Expect(renderer.RenderToImage(view, {128, 128}).pixels_ == image.pixels_,
+           "An updated full-resolution view did not restore the previous image");
+
+    // At a pixel center, a 0.256-pixel sigma loses peak opacity but keeps its integrated coverage.
+    Scene subpixel;
+    const auto cloudlet = std::make_shared<GaussianSplats>(std::vector<GaussianSplat>{{
+        .position_ = {0.015625f, -0.015625f, 0},
+        .scale_ = {0.008f, 0.008f, 0.008f},
+        .color_ = {1, 1, 1, 0.8f},
+    }});
+    subpixel.Add(cloudlet);
+    const auto filtered = renderer.RenderToImage(SceneView{subpixel, camera}, {128, 128});
+    ExpectPixel(filtered, 64, 64, {37, 37, 37, 37}, 1);
+    renderer.SetTransparentBackground(false);
+    std::cout << "Gaussian PLY and .splat, ellipse rotation, depth, alpha and subpixel filtering passed\n";
+    return image;
+}
+
+/**
+ * @brief Time warmed, instanced FatLine frames and the same readback on each native backend.
+ * @param renderer Offscreen renderer used by the benchmark.
+ * @param count Number of submitted line segments.
+ */
+void BenchmarkWideLines(XOS::Nerion::Isolated& renderer, std::size_t count) {
+    using namespace XOS::Nerion;
+    using Clock = std::chrono::steady_clock;
+    constexpr PixelSize kSize{768, 512};
+    const bool dense = count >= 1000000;
+    const unsigned samples = dense ? 13 : 25;
+    const float length = dense ? 2.25f : 26.25f;
+    const float rise = dense ? 1.75f : 11.75f;
+    std::vector<LineSegment> segments;
+    segments.reserve(count);
+    // Keep geometry and stroke placement deterministic across runs and shader revisions.
+    for (std::size_t i = 0; i < count; ++i) {
+        const float x = float((i * 73 + i / 488) % 738) + 0.25f;
+        const float y = float((i * 53 + i / 738) % 488) + 0.25f;
+        const float z = -float(i % 7) * 0.03125f;
+        segments.push_back({{x, y, z}, {x + length, y + (i % 2 ? rise : -rise), z}});
+    }
+    const auto geometry = std::make_shared<const Geometry>(std::move(segments));
+    LineMaterial style;
+    style.color_       = {0.6f, 0.8f, 0.4f, 1};
+    style.width_       = dense ? 1.75f : 9.25f;
+    style.dash_size_   = dense ? 1.25f : 9.5f;
+    style.gap_size_    = dense ? 0.875f : 4.25f;
+    style.antialias_   = true;
+    style.depth_write_ = false;
+    Scene scene;
+    scene.SetMsaaSamples(1);
+    const auto lines = std::make_shared<Line2>(geometry, style);
+    scene.Add(lines);
+    OrthographicCamera camera{0, 768, 512, 0, 0.1f, 20};
+    camera.position_.z_ = 4;
+    const SceneView view{scene, camera};
+    const auto started = Clock::now();
+    static_cast<void>(renderer.RenderToImage(view, kSize));
+    const auto first = std::chrono::duration<double, std::milli>(Clock::now() - started);
+    std::cout << "FatLine " << count << " first render and readback " << first.count()
+              << " ms (includes native initialization and geometry upload), "
+              << geometry->WideLineSegments().size_bytes() << " geometry bytes\n";
+    for (const auto [worldUnits, dashed] :
+         {std::pair{false, false}, std::pair{false, true}, std::pair{true, true}}) {
+        lines->material_.world_units_ = worldUnits;
+        lines->material_.dashed_      = dashed;
+        for (unsigned i = 0; i < 5; ++i) {
+            static_cast<void>(renderer.RenderToImage(view, kSize));
+        }
+        std::vector<double> elapsed(samples);
+        for (auto& sample : elapsed) {
+            const auto start = Clock::now();
+            static_cast<void>(renderer.RenderToImage(view, kSize));
+            sample = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        }
+        std::ranges::sort(elapsed);
+        std::cout << "FatLine " << count << " segments at 768x512 " << (worldUnits ? "world" : "screen")
+                  << (dashed ? " dashed" : " solid") << " render + readback p50 "
+                  << elapsed[samples / 2] << " ms, p90 " << elapsed[samples * 9 / 10]
+                  << " ms, " << samples << " samples\n";
+    }
 }
 
 /**
@@ -8859,12 +9405,55 @@ CaptureFbxAnimation(XOS::Nerion::Isolated& renderer, const std::filesystem::path
 }
 
 /**
- * @brief Capture all stock output curves against log-spaced HDR swatches and two transfers.
+ * @brief Check custom output coverage, masked conversion and the identity fallback.
+ * @param renderer Device used to execute the custom curve.
+ */
+void TestCustomToneMappingCoverage(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize kSize{16, 8};
+    Canvas2D canvas;
+    canvas.FillRect({0, 0, 12, 8}, {4, 2, 0.5f, 0.5f});
+    const CanvasView view{canvas};
+    renderer.SetTransparentBackground(true);
+    renderer.SetPostEffects({});
+    renderer.SetOutputTransform({ToneMapping::CUSTOM, 1, false});
+    const auto linear = renderer.RenderToImage(view, kSize);
+    ExpectPixel(linear, 2, 4, {128, 98, 25, 128}, 1);
+    ExpectPixel(linear, 14, 4, {0, 0, 0, 0}, 0);
+
+    Scene maskScene;
+    auto maskPlate = std::make_shared<Mesh>(Geometry::Plane(6, 8), MeshBasicMaterial{});
+    maskPlate->position_.Set(3, 4, 0);
+    maskScene.Add(std::move(maskPlate));
+    OrthographicCamera camera{0, 16, 8, 0, 0.1f, 20};
+    camera.position_.z_ = 4;
+    // Output-stage masking must retain the original HDR input outside the selected region.
+    renderer.SetPostEffects({PostEffect::Mask(maskScene, camera), PostEffect::OUTPUT});
+    renderer.SetOutputTransform({ToneMapping::CUSTOM, 1, true});
+    const auto encoded = renderer.ComposeToImage(view, kSize);
+    ExpectPixel(encoded, 2, 4, {128, 114, 61, 128}, 1);
+    ExpectPixel(encoded, 9, 4, {255, 255, 64, 128}, 1);
+    ExpectPixel(encoded, 14, 4, {0, 0, 0, 0}, 0);
+
+    renderer.SetCustomToneMapping({});
+    renderer.SetPostEffects({});
+    renderer.SetOutputTransform({ToneMapping::CUSTOM, 0, false});
+    const auto identity = renderer.ComposeToImage(view, kSize);
+    renderer.SetOutputTransform({.linear_hdr_ = true});
+    Expect(identity.pixels_ == renderer.ComposeToImage(view, kSize).pixels_,
+           "An empty custom curve must use the same output as the HDR identity transform");
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+}
+
+/**
+ * @brief Capture stock and custom output curves against log-spaced HDR swatches.
  * @param renderer Device used to recompose the same retained linear-HDR View.
  * @return Image with one row of swatches per exposure and output curve.
  */
 XOS::Nerion::Image CaptureToneMapping(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
+    using namespace XOS::Nerion::Benchmark;
 
     // Each curve sees the same four hue ramps. All swatches are exactly representable in RGBA16F.
     constexpr std::array kRamps{
@@ -8880,7 +9469,8 @@ XOS::Nerion::Image CaptureToneMapping(XOS::Nerion::Isolated& renderer) {
         ToneMapping::CINEON,
         ToneMapping::ACES_FILMIC,
         ToneMapping::AGX,
-        ToneMapping::NEUTRAL};
+        ToneMapping::NEUTRAL,
+        ToneMapping::CUSTOM};
     constexpr int       kColumns = 40;
     constexpr int       kCellW   = 8;
     constexpr int       kCellH   = 6;
@@ -8904,6 +9494,14 @@ XOS::Nerion::Image CaptureToneMapping(XOS::Nerion::Isolated& renderer) {
     const CanvasView view{hdr};
     renderer.SetOutputTransform({.linear_hdr_ = true});
     renderer.UpdateView(view, kTile);
+    ShaderOptions custom;
+    custom.program_ = std::make_shared<const FullscreenShader>(ShaderSources{
+        kToneMappingFixtureFragment,
+        kToneMappingFixtureMetalFragment,
+        {std::begin(kToneMappingFixtureFragmentSpirv), std::end(kToneMappingFixtureFragmentSpirv)}});
+    custom.uniforms_[0][0] = 0.75f;
+    custom.uniforms_[6][3] = 42.0f;
+    renderer.SetCustomToneMapping(custom);
     Image atlas{
         {kTile.width_, kTile.height_ * static_cast<int>(kCurves.size()) * kVariants},
         {}
@@ -8921,8 +9519,8 @@ XOS::Nerion::Image CaptureToneMapping(XOS::Nerion::Isolated& renderer) {
         const auto linear = renderer.ComposeToImage(view, kTile);
         atlas.pixels_.insert(atlas.pixels_.end(), linear.pixels_.begin(), linear.pixels_.end());
     }
-    renderer.SetPostEffects({});
-    renderer.SetOutputTransform({});
+    TestCustomToneMappingCoverage(renderer);
+    std::cout << "Custom tone mapping, exposure, masked output and transparent coverage passed\n";
     return atlas;
 }
 
@@ -9924,16 +10522,26 @@ int main(int argc, char** argv) {
         bool                    gltfCameraGlb = false;
         bool                    linesGlb = false;
         bool                    wideLinesCapture = false;
+        bool                    gaussianCapture = false;
+        // Optional real asset for the fixed-pose WebGL comparison.
+        std::filesystem::path   gaussianReference;
+        // Asset for continuously changing camera workloads.
+        std::filesystem::path   gaussianOrbitBench;
+        bool                    gaussianHdr = false;
+        std::size_t             wideLineBench{};
         bool                    wireframeCapture = false;
         bool                    shadowMaterialCapture = false;
         bool                    depthMaterialCapture = false;
         bool                    spriteCapture = false;
         bool                    renderOrderCapture = false;
+        bool                    materialBlendingCapture = false;
         bool                    depthControlsCapture = false;
+        bool                    depthFunctionsCapture = false;
         bool                    transparentFacesCapture = false;
         bool                    transmissionBackfacesCapture = false;
         bool                    materialSidesCapture = false;
         bool                    wideLineAntialiasCapture = false;
+        std::optional<bool>     wideLineSpatialCapture;
         bool                    msaaCapture = false;
         bool                    ssaaCapture = false;
         bool                    taaCapture = false;
@@ -10117,6 +10725,20 @@ int main(int argc, char** argv) {
                 linesGlb = true;
             } else if (argument == "--wide-lines") {
                 wideLinesCapture = true;
+            } else if (argument == "--gaussian-splats") {
+                gaussianCapture = true;
+            } else if (argument.starts_with("--gaussian-reference=")) {
+                gaussianReference = argument.substr(std::string_view{"--gaussian-reference="}.size());
+            } else if (argument == "--gaussian-hdr") {
+                gaussianHdr = true;
+            } else if (argument.starts_with("--gaussian-orbit-bench=")) {
+                gaussianOrbitBench = argument.substr(std::string_view{"--gaussian-orbit-bench="}.size());
+            } else if (argument == "--wide-lines-bench") {
+                wideLineBench = 32768;
+            } else if (argument == "--wide-lines-bench=1000000") {
+                wideLineBench = 1000000;
+            } else if (argument == "--wide-lines-spatial" || argument == "--wide-lines-spatial-dashed") {
+                wideLineSpatialCapture = argument == "--wide-lines-spatial-dashed";
             } else if (argument == "--wireframe") {
                 wireframeCapture = true;
             } else if (argument == "--shadow-material") {
@@ -10127,8 +10749,12 @@ int main(int argc, char** argv) {
                 spriteCapture = true;
             } else if (argument == "--render-order") {
                 renderOrderCapture = true;
+            } else if (argument == "--material-blending") {
+                materialBlendingCapture = true;
             } else if (argument == "--depth-controls") {
                 depthControlsCapture = true;
+            } else if (argument == "--depth-functions") {
+                depthFunctionsCapture = true;
             } else if (argument == "--transparent-faces") {
                 transparentFacesCapture = true;
             } else if (argument == "--transmission-backfaces") {
@@ -10482,6 +11108,42 @@ int main(int argc, char** argv) {
             WritePpm(CaptureGltfInstancing(renderer, instancingGlb)[*instancingCapture], output);
             return 0;
         }
+        if (!gaussianReference.empty()) {
+            Expect(!output.empty(), "Gaussian reference capture requires --output=FILE.ppm");
+            WritePpm(CaptureGaussianReference(renderer, gaussianReference, gaussianHdr), output);
+            return 0;
+        }
+        if (!gaussianOrbitBench.empty()) {
+            BenchmarkGaussianOrbit(renderer, gaussianOrbitBench);
+            return 0;
+        }
+        if (gaussianCapture) {
+            auto image = TestGaussianSplats(renderer);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
+            return 0;
+        }
+        if (wideLineBench) {
+            BenchmarkWideLines(renderer, wideLineBench);
+            return 0;
+        }
+        if (wideLineSpatialCapture) {
+            Expect(!output.empty(), "Spatial wide lines capture requires --output=FILE");
+            XOS::Nerion::Scene scene;
+            XOS::Nerion::PerspectiveCamera camera{40};
+            XOS::Nerion::sample::FatlineSpatialShowcase showcase{scene};
+            showcase.Orbit(camera, -36, 66);
+            showcase.ToggleWorldUnits();
+            if (*wideLineSpatialCapture) {
+                showcase.ToggleDashes();
+            }
+            renderer.SetClearColor({0.006f, 0.012f, 0.022f, 1});
+            renderer.SetOutputTransform({.srgb_ = true});
+            const XOS::Nerion::SceneView view{scene, camera};
+            WritePpm(renderer.RenderToImage(view, {1920, 1280}, 2), output);
+            return 0;
+        }
         if (meshInstanceBench) {
             XOS::Nerion::test::VerifyMeshBatches(renderer, true);
             return 0;
@@ -10491,9 +11153,23 @@ int main(int argc, char** argv) {
             WritePpm(TestRenderOrder(renderer), output);
             return 0;
         }
+        if (materialBlendingCapture) {
+            const auto image = TestMaterialBlending(renderer);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
+            return 0;
+        }
         if (depthControlsCapture) {
             Expect(!output.empty(), "Depth controls reference capture requires --output=FILE");
             WritePpm(TestDepthControls(renderer), output);
+            return 0;
+        }
+        if (depthFunctionsCapture) {
+            const auto image = TestDepthFunctions(renderer);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
             return 0;
         }
         if (transparentFacesCapture) {
@@ -10786,7 +11462,9 @@ int main(int argc, char** argv) {
             XOS::Nerion::test::VerifyMeshBatches(renderer, false);
             TestLineShadow(renderer);
             static_cast<void>(TestRenderOrder(renderer));
+            static_cast<void>(TestMaterialBlending(renderer));
             static_cast<void>(TestDepthControls(renderer));
+            static_cast<void>(TestDepthFunctions(renderer));
             static_cast<void>(TestTransparentFaces(renderer));
             static_cast<void>(TestTransmissionBackfaces(renderer));
             static_cast<void>(TestMaterialSides(renderer));
@@ -11026,7 +11704,9 @@ int main(int argc, char** argv) {
         XOS::Nerion::test::VerifyMeshBatches(renderer, false);
         TestLineShadow(renderer);
         static_cast<void>(TestRenderOrder(renderer));
+        static_cast<void>(TestMaterialBlending(renderer));
         static_cast<void>(TestDepthControls(renderer));
+        static_cast<void>(TestDepthFunctions(renderer));
         static_cast<void>(TestTransparentFaces(renderer));
         static_cast<void>(TestTransmissionBackfaces(renderer));
         static_cast<void>(TestMaterialSides(renderer));

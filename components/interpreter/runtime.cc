@@ -95,6 +95,14 @@ struct ContextScope {
         --runtime_.isolate_state_->scope_depth_;
     }
 
+    /**
+     * @brief Format the caught error and notify the context's observer when applicable.
+     * @param sourceName Fallback name used when V8 reports no script origin.
+     * @param fallback Native diagnostic used when V8 reports no message.
+     * @return Formatted error preserving the existing C++ exception text.
+     */
+    [[nodiscard]] std::string DescribeError(std::string_view sourceName, const char* fallback);
+
     /** @brief Runtime kept alive by the parent operation. */
     Runtime& runtime_;
 
@@ -219,36 +227,25 @@ void DefineBinding(
 }
 
 /**
- * @brief Format a JavaScript exception as an error with source location.
- * @param scope Active V8 context and catcher.
+ * @brief Read the exception's stack without executing script-defined formatting code.
+ * @param scope Active V8 context and catcher that holds the original exception.
  * @param isolate Entered isolate.
- * @param sourceName Fallback script name when V8 did not attach a source location.
- * @param fallback Native error message when there is no JavaScript exception.
- * @return Owned diagnostic message.
+ * @return Stack string, or empty if unavailable or reading it requires JS execution.
  */
-std::string DescribeError(
-    ContextScope&    scope,
-    v8::Isolate*     isolate,
-    std::string_view sourceName,
-    const char*      fallback) {
-    /** @brief Script origin used if V8 does not provide a resource name. */
-    std::string location(sourceName);
-
-    /** @brief V8's exception message, which can be empty on native failures. */
-    const auto message = scope.errors_.Message();
-    if (message.IsEmpty()) {
-        return location + ": " + fallback;
+std::string ReadExceptionStack(ContextScope& scope, v8::Isolate* isolate) noexcept {
+    /** @brief Keep any error raised while reading stack separate from the primary exception. */
+    v8::TryCatch                                  stackError(isolate);
+    v8::Isolate::DisallowJavascriptExecutionScope disallow(
+        isolate, v8::Isolate::DisallowJavascriptExecutionScope::THROW_ON_FAILURE);
+    v8::Local<v8::Value> stack;
+    if (scope.errors_.StackTrace(scope.context_).ToLocal(&stack) && stack->IsString()) {
+        try {
+            return ReadString(isolate, stack.As<v8::String>());
+        } catch (...) {
+            // Stack text is optional. Keep the primary exception available to the observer.
+        }
     }
-
-    /** @brief Origin of the actual failing script and its one-based line number. */
-    const auto resource = message->GetScriptResourceName();
-    if (!resource.IsEmpty() && resource->IsString()) {
-        location = ReadString(isolate, resource.As<v8::String>());
-    }
-    if (const auto line = message->GetLineNumber(scope.context_).FromMaybe(0); line > 0) {
-        location += ":" + std::to_string(line);
-    }
-    return location + ": " + ReadString(isolate, message->Get());
+    return {};
 }
 
 /**
@@ -281,6 +278,55 @@ void DisposeIsolate(v8::Isolate* isolate) {
 }
 
 }  // namespace
+
+/**
+ * @brief Preserve V8 diagnostics and deliver each error once at the host boundary.
+ * @param sourceName Fallback name used when V8 reports no script origin.
+ * @param fallback Native diagnostic used when V8 reports no message.
+ * @return Error text compatible with existing C++ callers.
+ */
+std::string ContextScope::DescribeError(std::string_view sourceName, const char* fallback) {
+    /** @brief Diagnostic copied while the V8 handles are still alive. */
+    auto* const     isolate = runtime_.isolate_;
+    const auto      message = errors_.Message();
+    ScriptException report{
+        .message_ = message.IsEmpty() ? std::string(fallback) : ReadString(isolate, message->Get()),
+        .source_name_ = std::string(sourceName),
+    };
+    if (!message.IsEmpty()) {
+        const auto resource = message->GetScriptResourceName();
+        if (!resource.IsEmpty() && resource->IsString()) {
+            report.source_name_ = ReadString(isolate, resource.As<v8::String>());
+        }
+        report.line_      = message->GetLineNumber(context_).FromMaybe(0);
+        const auto column = message->GetStartColumn(context_).FromMaybe(-1);
+        if (report.line_ > 0 && column >= 0 && column < std::numeric_limits<int>::max()) {
+            report.column_ = column + 1;
+        }
+    }
+
+    /** @brief Maintain the existing source:line: message layout for C++ exceptions. */
+    auto diagnostic = report.source_name_;
+    if (report.line_ > 0) {
+        diagnostic += ":" + std::to_string(report.line_);
+    }
+    diagnostic += ": " + report.message_;
+
+    // A nested call may fail inside a native callback and still be caught by JavaScript.
+    if (runtime_.isolate_state_->scope_depth_ == 1 && errors_.HasCaught() &&
+        errors_.CanContinue()) {
+        if (const auto handler = runtime_.exception_handler_) {
+            report.stack_ = ReadExceptionStack(*this, isolate);
+            errors_.Reset();
+            try {
+                (*handler)(report);
+            } catch (...) {
+                // Reporting must preserve the original exception even if a host handler fails.
+            }
+        }
+    }
+    return diagnostic;
+}
 
 /**
  * @brief Run a callback with lazy access to its JavaScript arguments.
@@ -425,6 +471,15 @@ void Runtime::CollectGarbage() {
 }
 
 /**
+ * @brief Replace this context's observer while keeping any active notification valid.
+ * @param handler Callback owned by this runtime, or empty to unregister it.
+ */
+void Runtime::SetExceptionHandler(Interpreter::ExceptionHandler handler) {
+    exception_handler_ =
+        handler ? std::make_shared<Interpreter::ExceptionHandler>(std::move(handler)) : nullptr;
+}
+
+/**
  * @brief Capture V8 heap accounting and native binding counts without running a collection.
  * @return Per-isolate memory snapshot.
  */
@@ -487,7 +542,7 @@ Value Runtime::Evaluate(
         const auto result = RunScript(isolate_, scope.context_, script, sourceName);
         return copyResult ? FromJavaScript(isolate_, scope.context_, result, fields) : Value{};
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, sourceName, error.what()));
+        throw std::runtime_error(scope.DescribeError(sourceName, error.what()));
     }
 }
 
@@ -505,7 +560,7 @@ Object Runtime::EvaluateObject(std::string_view script, std::string_view sourceN
         auto object = RetainObject(RunScript(isolate_, scope.context_, script, sourceName));
         return object;
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, sourceName, error.what()));
+        throw std::runtime_error(scope.DescribeError(sourceName, error.what()));
     }
 }
 
@@ -527,7 +582,7 @@ std::shared_ptr<void> Runtime::EvaluateNative(
         return UnwrapNativeObject(
             RunScript(isolate_, scope.context_, script, sourceName), nativeType);
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, sourceName, error.what()));
+        throw std::runtime_error(scope.DescribeError(sourceName, error.what()));
     }
 }
 
@@ -568,7 +623,7 @@ Object Runtime::ResolveObject(std::string_view name, const ObjectHandle* target)
         return RetainObject(RequireLocal(ResolveTarget(scope.context_, target)
                                              ->Get(scope.context_, MakeString(isolate_, name))));
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, name, error.what()));
+        throw std::runtime_error(scope.DescribeError(name, error.what()));
     }
 }
 
@@ -619,7 +674,7 @@ Value Runtime::ReadProperty(
                              ->Get(scope.context_, MakeString(isolate_, name))),
             fields);
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, name, error.what()));
+        throw std::runtime_error(scope.DescribeError(name, error.what()));
     }
 }
 
@@ -643,8 +698,7 @@ std::shared_ptr<void> Runtime::ReadNative(
                      : v8::Local<v8::Value>(receiver);
         return UnwrapNativeObject(value, nativeType);
     } catch (const std::exception& error) {
-        throw std::runtime_error(
-            DescribeError(scope, isolate_, property.value_or("<object>"), error.what()));
+        throw std::runtime_error(scope.DescribeError(property.value_or("<object>"), error.what()));
     }
 }
 
@@ -783,7 +837,7 @@ Value Runtime::ReadObject(const ObjectHandle& target, FieldSelection fields) {
     try {
         return FromJavaScript(isolate_, scope.context_, target.object_.Get(isolate_), fields);
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, "<object>", error.what()));
+        throw std::runtime_error(scope.DescribeError("<object>", error.what()));
     }
 }
 
@@ -800,7 +854,7 @@ Object Runtime::CreateObject(const Value& data) {
     try {
         return RetainObject(ToJavaScript(isolate_, scope.context_, data));
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, "<to object>", error.what()));
+        throw std::runtime_error(scope.DescribeError("<to object>", error.what()));
     }
 }
 
@@ -840,7 +894,7 @@ std::string Runtime::StringifyObject(const ObjectHandle& target, unsigned indent
         }
         return text;
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, "<to JSON>", error.what()));
+        throw std::runtime_error(scope.DescribeError("<to JSON>", error.what()));
     }
 }
 
@@ -932,8 +986,7 @@ Value Runtime::CallValue(
             copyResult ? FromJavaScript(isolate_, scope.context_, result, fields) : Value{};
         return value;
     } catch (const std::exception& error) {
-        throw std::runtime_error(
-            DescribeError(scope, isolate_, method.value_or("<call>"), error.what()));
+        throw std::runtime_error(scope.DescribeError(method.value_or("<call>"), error.what()));
     }
 }
 
@@ -959,8 +1012,8 @@ Object Runtime::CallObject(
             RetainObject(InvokeJavaScript(scope.context_, target, method, arguments, construct));
         return object;
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(
-            scope, isolate_, method.value_or(construct ? "<new>" : "<call>"), error.what()));
+        throw std::runtime_error(
+            scope.DescribeError(method.value_or(construct ? "<new>" : "<call>"), error.what()));
     }
 }
 
@@ -984,8 +1037,7 @@ std::shared_ptr<void> Runtime::CallNative(
         return UnwrapNativeObject(
             InvokeJavaScript(scope.context_, target, method, arguments), nativeType);
     } catch (const std::exception& error) {
-        throw std::runtime_error(
-            DescribeError(scope, isolate_, method.value_or("<call>"), error.what()));
+        throw std::runtime_error(scope.DescribeError(method.value_or("<call>"), error.what()));
     }
 }
 
@@ -1018,7 +1070,7 @@ void Runtime::AssignValue(
             throw std::runtime_error("JavaScript property assignment was rejected");
         }
     } catch (const std::exception& error) {
-        throw std::runtime_error(DescribeError(scope, isolate_, name, error.what()));
+        throw std::runtime_error(scope.DescribeError(name, error.what()));
     }
 }
 

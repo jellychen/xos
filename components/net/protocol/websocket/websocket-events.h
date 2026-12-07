@@ -14,7 +14,7 @@
 namespace Net {
 
 /**
- * @brief Optional events delivered in order by the shared callback pool.
+ * @brief Optional events delivered in order on the single shared Net callback thread.
  *
  * Callback arguments can be used for the duration of the call. Callbacks may submit asynchronous
  * operations, and the I/O worker can complete them while application callbacks are active.

@@ -126,7 +126,9 @@ EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
     for (std::size_t index = 0; index < opaque.size(); ++index) {
         const auto& draw    = opaque[index];
         const auto* surface = Surface(draw);
-        if (!surface || surface->emissive_map_ || !RigidOpaque(draw, surface)) {
+        // Masked color can still block visibility but must not seed indirect radiance.
+        if (!draw.material_.color_write_ || !surface || surface->emissive_map_ ||
+            !RigidOpaque(draw, surface)) {
             continue;
         }
         const auto& color    = surface->emissive_;

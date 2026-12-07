@@ -3,7 +3,7 @@
  * @brief Acquires Schannel credentials from an existing system identity or PKCS#12.
  */
 
-#include "../../detail/tls-context.h"
+#include "../../tls-context.h"
 #include "identity.h"
 #include "tls-session.h"
 

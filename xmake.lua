@@ -57,6 +57,18 @@ option("target_os")
     set_description("Name the target OS when configuring a generic cross toolchain")
 option_end()
 
+option("clipboard_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the clipboard and drag-and-drop component")
+option_end()
+
+if has_config("clipboard_only") then
+    includes("components/clipboard/xmake.lua")
+    includes("benchmark/clipboard/xmake.lua")
+    return
+end
+
 option("hooker_only")
     set_default(false)
     set_showmenu(true)
@@ -134,6 +146,18 @@ if has_config("ipc_only") then
     return
 end
 
+option("link_probe_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the network diagnostics library and its tests")
+option_end()
+
+if has_config("link_probe_only") then
+    includes("components/link-probe/xmake.lua")
+    includes("benchmark/link-probe/xmake.lua")
+    return
+end
+
 option("net_icmp_tracer_only")
     set_default(false)
     set_showmenu(true)
@@ -147,6 +171,7 @@ option("net_icmp_tracer_stub")
 option_end()
 
 if has_config("net_icmp_tracer_only") then
+    includes("components/link-probe/xmake.lua")
     includes("components/net-icmp-tracer/xmake.lua")
     includes("benchmark/net-icmp-tracer/xmake.lua")
     return
@@ -237,6 +262,7 @@ option_end()
 if has_config("interpreter_only") then
     includes("components/val/xmake.lua")
     includes("components/interpreter/xmake.lua")
+    includes("components/interpreter-binding/xmake.lua")
     includes("benchmark/interpreter/xmake.lua")
     return
 end
@@ -277,10 +303,28 @@ if has_config("toml_only") then
     return
 end
 
+option("timer_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the Common timer and its tests")
+option_end()
+
+if has_config("timer_only") then
+    includes("common/timer/xmake.lua")
+    includes("benchmark/timer/xmake.lua")
+    return
+end
+
 option("tbb_root")
     set_default("")
     set_showmenu(true)
     set_description("Use an existing oneTBB installation")
+option_end()
+
+option("nerion_parallel")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Use oneTBB for Nerion CPU work. Disable for a serial Nerion build.")
 option_end()
 
 option("common_onetbb")
@@ -763,6 +807,7 @@ if has_config("rof_only") then
 end
 
 includes("benchmark/common/xmake.lua")
+includes("benchmark/timer/xmake.lua")
 
 if has_config("capture") or has_config("capture_only") then
     includes("components/capture/xmake.lua")
@@ -788,6 +833,9 @@ end
 
 if has_config("net") or has_config("net_only") or has_config("net_full") or has_config("net_native_downloads") or
    has_config("audio") or has_config("audio_only") then
+    if has_config("net_only") or has_config("audio_only") then
+        includes("components/link-probe/xmake.lua")
+    end
     includes("components/net/xmake.lua")
     includes("benchmark/net/xmake.lua")
 end
@@ -800,6 +848,7 @@ end
 if has_config("net_only") or has_config("audio_only") then
     if has_config("net_only") then
         set_policy("run.autobuild", true)
+        includes("benchmark/link-probe/xmake.lua")
     end
     return
 end
@@ -834,6 +883,8 @@ includes("benchmark/subscriber/xmake.lua")
 
 includes("components/dll/xmake.lua")
 includes("benchmark/dll/xmake.lua")
+includes("components/link-probe/xmake.lua")
+includes("benchmark/link-probe/xmake.lua")
 includes("components/net-icmp-tracer/xmake.lua")
 includes("benchmark/net-icmp-tracer/xmake.lua")
 includes("components/net-proxy/xmake.lua")
@@ -854,16 +905,20 @@ if has_config("usb") then
 end
 includes("components/barcode/xmake.lua")
 includes("benchmark/barcode/xmake.lua")
+includes("components/clipboard/xmake.lua")
+includes("benchmark/clipboard/xmake.lua")
 includes("components/hooker/xmake.lua")
 includes("benchmark/hooker/xmake.lua")
 includes("components/video/xmake.lua")
 
 if has_config("interpreter") or has_config("interpreter_inspector") then
     includes("components/interpreter/xmake.lua")
+    includes("components/interpreter-binding/xmake.lua")
     includes("benchmark/interpreter/xmake.lua")
 end
 
 local tbb_root = get_config("tbb_root")
+local nerion_parallel = has_config("nerion_parallel")
 local glm_root = get_config("glm_root")
 local stb_root = get_config("stb_root")
 local skia_root = get_config("skia_root")
@@ -876,7 +931,7 @@ local gles_link = get_config("gles_link") or "auto"
 if gles_link == "auto" then
     gles_link = is_plat("android") and "system" or "dynamic"
 end
-if (not tbb_root or tbb_root == "") and not has_config("common_onetbb") then
+if nerion_parallel and (not tbb_root or tbb_root == "") and not has_config("common_onetbb") then
     add_requires("tbb 2022.1.0")
 end
 if not glm_root or glm_root == "" then
@@ -959,6 +1014,7 @@ target("nerion")
     -- The wrappers compile each template separately with 8-bit and 16-bit sample storage.
     remove_files(avif_vendor .. "dav1d/src/*_tmpl.c")
     add_headerfiles("components/(nerion/asset/model/*.h)",
+        "components/(nerion/asset/gaussian/*.h)",
         "components/(nerion/asset/gltf/gltf-loader.h)", "components/(nerion/asset/gltf/gltf-asset.h)",
         "components/(nerion/asset/fbx/fbx-loader.h)", "components/(nerion/asset/obj/obj-loader.h)",
         "components/(nerion/animation/*.h)", "components/(nerion/postprocess/post-effect.h)",
@@ -1007,15 +1063,18 @@ target("nerion")
         add_links(get_config("skia_libs"):split(","), {public = true})
         add_files("components/nerion/adapter/skia/*.cc")
     end
-    if tbb_root and tbb_root ~= "" then
-        add_includedirs(path.join(tbb_root, "include"))
-        add_linkdirs(path.join(tbb_root, "lib"), {public = true})
-        add_links("tbb", {public = true})
-        if not is_plat("windows") then
-            add_rpathdirs(path.join(tbb_root, "lib"), {public = true})
+    if nerion_parallel then
+        add_defines("NXR_NERION_PARALLEL")
+        if tbb_root and tbb_root ~= "" then
+            add_includedirs(path.join(tbb_root, "include"))
+            add_linkdirs(path.join(tbb_root, "lib"), {public = true})
+            add_links("tbb", {public = true})
+            if not is_plat("windows") then
+                add_rpathdirs(path.join(tbb_root, "lib"), {public = true})
+            end
+        else
+            add_packages("tbb", {public = true})
         end
-    else
-        add_packages("tbb", {public = true})
     end
     if glm_root and glm_root ~= "" then
         add_includedirs(path.join(glm_root, "include"))

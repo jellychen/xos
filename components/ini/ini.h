@@ -6,6 +6,8 @@
 #ifndef NXR_COMPONENTS_INI_INI_H
 #define NXR_COMPONENTS_INI_INI_H
 
+#include <common/types/system-support.h>
+
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -20,6 +22,12 @@ namespace XOS {
  */
 class Ini final {
 public:
+
+    /**
+     * @brief Query the INI parsing capabilities of the current system and build.
+     * @return The component's system support level.
+     */
+    [[nodiscard]] static SystemSupport IsCurrentSystemSupported() noexcept;
 
     /**
      * @brief Construct an empty configuration without allocating.

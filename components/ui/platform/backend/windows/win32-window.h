@@ -152,6 +152,12 @@ private:
     void UpdateNativeTextInput(const TextInputState& state) override;
 
     /**
+     * @brief Query candidate placement for IMM updates.
+     * @return Caret geometry and session metadata.
+     */
+    [[nodiscard]] TextInputQuery GetTextInputUpdateQuery() const noexcept override;
+
+    /**
      * @brief Handle a native composing or committed string.
      * @param flags GCS flags supplied by WM_IME_COMPOSITION.
      * @return True when the focused editor handled it.

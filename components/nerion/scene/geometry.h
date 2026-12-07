@@ -9,6 +9,7 @@
 #include "../core/color.h"
 #include "../renderable/point-vertex.h"
 #include "../renderable/line-segment.h"
+#include "../renderable/projected-gaussian.h"
 #include "vertex.h"
 #include "skin-vertex.h"
 #include "morph-target.h"
@@ -80,6 +81,29 @@ public:
      */
     [[nodiscard]] std::span<const LineSegment> WideLineSegments() const noexcept {
         return wide_segments_;
+    }
+
+    /**
+     * @brief Return the local axes that vary between the endpoints of any wide line segment.
+     * @return A bit mask with X, Y and Z in bits zero through two.
+     */
+    [[nodiscard]] unsigned WideLineVaryingAxes() const noexcept {
+        return wide_line_varying_axes_;
+    }
+
+    /**
+     * @brief Own compact splat instances sorted by the receiving camera.
+     * @param splats Projected, visible instances, farthest first.
+     * @param center Object-space sort center of the cloud.
+     */
+    Geometry(std::vector<ProjectedGaussian>&& splats, Vec3 center);
+
+    /**
+     * @brief Borrow this geometry's Gaussian instance stream.
+     * @return Empty for other primitive types.
+     */
+    [[nodiscard]] std::span<const ProjectedGaussian> GaussianInstances() const noexcept {
+        return gaussians_;
     }
 
     /**
@@ -344,6 +368,14 @@ private:
      * @brief Instance records used only by wide-line draws.
      */
     std::vector<LineSegment> wide_segments_;
+
+    /**
+     * @brief Packed, visible Gaussian instances for the receiving View.
+     */
+    std::vector<ProjectedGaussian> gaussians_;
+
+    /** @brief Local axes with at least one nonconstant wide line segment. */
+    unsigned wide_line_varying_axes_{};
 
     /**
      * @brief Midpoint of non-triangle bounds used for transparent sorting.

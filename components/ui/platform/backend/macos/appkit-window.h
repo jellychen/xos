@@ -68,9 +68,10 @@ public:
 
     /**
      * @brief Query the current AppKit input context.
-     * @return Portable text and current candidate anchor.
+     * @param query Requested text and candidate geometry.
+     * @return Context for the active Cocoa editor session.
      */
-    [[nodiscard]] TextInputState GetEditorState() const;
+    [[nodiscard]] TextInputState GetEditorState(TextInputQuery query = TextInputQuery::SUMMARY) const;
 
     /**
      * @brief Make the new native client size or backing scale eligible for rendering.
@@ -181,6 +182,12 @@ private:
      * @param state Latest editor state.
      */
     void UpdateNativeTextInput(const TextInputState& state) override;
+
+    /**
+     * @brief Limit unsolicited Cocoa updates to the current editor session and selection.
+     * @return Summary query; Cocoa asks separately for text or geometry when needed.
+     */
+    [[nodiscard]] TextInputQuery GetTextInputUpdateQuery() const noexcept override;
 
     /**
      * @brief Update the AppKit title.

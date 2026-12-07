@@ -62,6 +62,7 @@ def main():
     stages.add_argument("--planar-only", action="store_true")
     stages.add_argument("--points-only", action="store_true")
     stages.add_argument("--wide-lines-only", action="store_true")
+    stages.add_argument("--gaussians-only", action="store_true")
     stages.add_argument("--bokeh-only", action="store_true")
     stages.add_argument("--render-pixelated-only", action="store_true")
     stages.add_argument("--outline-only", action="store_true")
@@ -300,6 +301,13 @@ def main():
          literal(wide, "glslWideLineFragment"),
          "wide-line-fragment-spirv.h"),
     )
+    gaussian = (backend.parents[2] / "glsl-gaussian.h").read_text()
+    gaussian_variants = tuple(
+        (f"gaussian{name}", stage, literal(gaussian, f"glslGaussian{name}").replace(
+            "#version 300 es", "#version 450\n#define NXR_VULKAN", 1),
+         f"gaussian-{name.lower()}-spirv.h")
+        for name, stage in (("Vertex", "vert"), ("Fragment", "frag"))
+    )
     # An unlit surface can block another's samples, but removes no light from its own color.
     unlit_guides = """
 layout(location=1) out vec4 guideNormal;
@@ -382,6 +390,8 @@ void main() {
     elif options.wide_lines_only:
         variants = wide_variants + tuple(
             variant for variant in ambient_mesh_variants if variant[0] == "ambientWideLineFragment")
+    elif options.gaussians_only:
+        variants = gaussian_variants
     elif options.ambient_only:
         variants = ambient_mesh_variants + ambient_pass_variants
     elif options.instances_only:
@@ -393,7 +403,7 @@ void main() {
     else:
         variants = (mesh_variants + color_variants + instance_variants + canvas_variants + output_variants
                     + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
-                    + point_variants + wide_variants
+                    + point_variants + wide_variants + gaussian_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants
                     + reflection_variants + mirror_variants)
     # Stage complete headers on the destination filesystem so interruption cannot truncate

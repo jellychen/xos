@@ -97,9 +97,9 @@ auto tool = app->OpenWindow({
 
 Windows 下设置 `WindowOptions::layered_ = true` 可启用无边框逐像素透明窗口，支持 Skia 绘制的圆角、半透明区域和自定义外形。完全透明的像素会让鼠标命中下方的窗口，因此需要拖动或缩放的区域应保留可命中的像素。Skia 直接绘制到复用的 Win32 位图，系统合成器接收整帧。通过 `xmake run ui_chat_demo --layered` 体验，或追加 `--preview FILE` 导出带 Alpha 的预览。 [Microsoft Win32 分层窗口](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows)
 
-Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。尺寸变化立即使客户区失效，系统可以在拖动缩放循环中重绘。普通窗口的 WGL 像素格式设置在独立子窗口上，主窗口保留 GDI 绘制能力。GPU 上下文或绘制表面失效时，先释放子窗口，再请求一轮新的 `WM_PAINT`，由 CPU 绘制到原有主窗口。常规动画仍由 DXGI 的垂直空白信号驱动。应用定时器和帧调度接入 `common/thread/windows/run-loop.h`，因此只分发 Win32 消息的宿主循环也能推进应用工作。绘制前检查逻辑视口、方向和 Yoga 的布局脏标记，纯绘制更新跳过布局。 [Win32 像素格式规则](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setpixelformat)
+Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。尺寸变化立即使客户区失效，系统可以在拖动缩放循环中重绘。普通窗口的 WGL 像素格式设置在独立子窗口上，主窗口保留 GDI 绘制能力。GPU 上下文或绘制表面失效时，先释放子窗口，再请求一轮新的 `WM_PAINT`，由 CPU 绘制到原有主窗口。常规动画仍由 DXGI 的垂直空白信号驱动。应用定时器和帧调度接入 `common/thread/backend/windows/run-loop.h`，因此只分发 Win32 消息的宿主循环也能推进应用工作。绘制前检查逻辑视口、方向和 Yoga 的布局脏标记，纯绘制更新跳过布局。 [Win32 像素格式规则](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setpixelformat)
 
-Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普通窗口、分层窗口、宿主消息循环和焦点切换。有 WGL 直呈时，测试会销毁 GPU 子窗口并验证同一个主窗口下一轮能以 CPU 提交。完整的 `xmake run ui_tests --native` 还会校验 DXGI 显示回调。`xmake run ui_tests --native-gpu` 另外验证在 GPU 绘制中关闭所有者并进入嵌套事件循环时，原生绘制资源会保留到当前帧退出，随后按子窗口、所有者的顺序释放。
+Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普通窗口、分层窗口、宿主消息循环和焦点切换。有 WGL 直呈时，测试会销毁 GPU 子窗口并验证同一个主窗口下一轮能以 CPU 提交。有 DXGI 输出时，测试还会让一次垂直空白等待报告失败，只分发 Win32 消息，验证等待中的画面会立即转由无节拍的 `WM_PAINT` 提交。完整的 `xmake run ui_tests --native` 还会校验 DXGI 正常显示回调。`xmake run ui_tests --native-gpu` 另外验证在 GPU 绘制中关闭所有者并进入嵌套事件循环时，原生绘制资源会保留到当前帧退出，随后按子窗口、所有者的顺序释放。
 
 自绘标题栏可在 XML 中加 `window-drag="true"`。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。支持调整尺寸的无边框 Wayland 窗口会把边缘按下交给合成器。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。
 
@@ -448,6 +448,8 @@ AppKit 在临时的 60 Hz 系统显示输出上走 Metal，物理客户区为 19
 
 AppKit 上，同一基准还会在最大化之前按原生显示节拍执行 80 次客户区尺寸变化，从 980×670 逻辑像素缩到 900×630，再回到原尺寸。每一步核对提交尺寸与布局，并分别报告尺寸请求到提交、表面获取、绘制和原生提交的时间。显示回调发出的尺寸变更纳入当前帧的几何快照。绘制期间发生的新变更仍会作废旧尺寸的帧。修复前，80 次更新都在后续帧才提交，尺寸请求到提交的 p95 为 5.95–6.63 ms。修复后，80 次更新均在本次显示节拍内提交，p95 为 4.30 ms。回归同时覆盖绘制途中改变尺寸的情况。
 
+`xmake run ui_tests --native-frame-coalescing` 用原生窗口和 5 万条虚拟列表回归重绘合并。显示回调修改列表并请求重绘时，AppKit 的节拍内提交次数由两次降到一次。绘制过程中再次请求重绘时，第二帧仍会提交。测试使用随后两个只请求时钟、不请求绘制的节拍检查额外提交，并可在 Linux 追加 `x11` 或 `wayland` 参数。同轮 AppKit CPU 严格验收在 60 Hz 下通过，双列表滚动、批量更新和键盘输入并发时每秒提交 60.34 帧，输入到提交的 p95 为 3.08 ms。80 次缩放均在对应节拍提交，p95 为 2.97 ms。
+
 X11 使用独立的 XCB 连接发出同样的 80 次尺寸请求，检查窗口管理器和 X Server 的异步配置最终得到对应尺寸的帧。报告另列等待新尺寸期间提交的其他帧，以及从收到原生几何事件到提交的时间。
 
 Win32 按显示节拍调整现有 HWND 的客户区，使用与 AppKit 和 X11 相同的 80 步序列。Wayland 的连续缩放使用下方的独立 `wayland-configure.sh` 验证，由测试合成器发送 `xdg_toplevel.configure`。
@@ -533,6 +535,10 @@ xmake run ui_chat_demo --benchmark-native wayland
 
 `--native-x11-window` 覆盖窗口状态、在 Present 回调中启动嵌套事件循环并关闭窗口，以及缩放和切换 VSync 后由 X Server 实际返回的像素。
 
+Wayland 的帧统计记录合成器在 `wl_callback.done` 中发送的毫秒时间戳。框架处理 32 位回绕，跳过时钟中断的一个样本，并在基准里报告相邻原生通知的间隔。该时间用于比较合成器回调节拍，事件循环和帧调度继续使用本地单调时钟。 [Wayland 帧回调协议](https://raw.githubusercontent.com/wayland-mirror/wayland/main/protocol/wayland.xml)
+
+Ubuntu 24.04.5 ARM64 虚拟机通过 X11 和 Wayland 原生回归。Wayland 输入法单测连续三轮均核对了 5 次会话激活和 22 次上下文提交。80 次 Wayland 连续缩放从配置到提交的 p95 为 1.61 ms，模拟 GPU 初始化受限并回退到 CPU 时为 1.88 ms。Mesa 软件驱动下，两张各 5 万条数据的列表在滚动、批量更新和打字并发时，X11 和 Weston 分别每秒提交 59.88 帧和 59.84 帧。Weston 原生回调间隔的 p95 为 17 ms，帧统计来自嵌套合成器。
+
 在独立的 Xvfb 会话中可以验证已排队的缩放事件。测试从另一条 X11 连接连续发出 12 次尺寸变化及曝光事件，然后检查应用提交的帧数和最终布局尺寸。修复前提交了 24 帧。修复后，X11 在同一有界事件批次内合并曝光并使用最后的尺寸和所属输出绘制。三轮都只提交了最终尺寸的一帧。
 
 ```sh
@@ -609,11 +615,39 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 
 同一份已提交文本的选区移动、点击定位和密码掩码共用字素边界。输入或删除连接符使相邻字符合并时，光标移到新字素之后，退格和撤销按完整字素恢复。`xmake run ui_tests --benchmark-editor-selection` 测量长文本上重复对齐选区的耗时。同机 macOS ARM64 Release 基准使用 56,000 个 UTF-16 代码单元和 1,024 次查询，选区对齐的 p95 从 436.21 µs 降到 0.125 µs。计时范围是已预热的 `SetSelection()` 调用。
 
+撤销与重做记录保存实际改动的文本片段和选区的两个端点，保留最近 64 次已提交编辑。密码字段不保存编辑历史。`xmake run ui_tests --benchmark-editor-history` 在一份 95 万 UTF-16 代码单元的文档上追加 80 个字符，并核对全部可撤销和可重做的结果。同机 macOS ARM64 Release 基准中，进程峰值常驻内存从 134.58 MiB 降到 19.03 MiB，追加耗时的 p95 从 4.99 ms 降到 2.94 ms。耗时从编辑器接收提交开始，记录到文本变更通知返回。
+
+多行编辑器默认接受 1,048,576 个 UTF-16 代码单元，`max-length` 可以显式提高至 8,388,608。较大的文档按原有段落边界分块，只为视口内的块计算精确排版。屏幕外的块使用独立的高度估计，滚动进入视口时修正尺寸并保留当前锚点。同一行内的编辑会保留其他块的排版和实测高度。连续缩放及常规的输入法同步也会跳过完全在视口外的光标块。输入法仍可同步选区和周边文本，显式查询光标位置或键盘操作把光标带回视口时会解析精确坐标。一个超长段落一旦需要排版，Skia 仍按完整段落处理，以保留自动换行和双向文本规则。窗口宽度改变时复用段落边界、硬换行数量和已生成的字形，只重算块高估计及可见行的换行位置。
+
+`xmake run ui_tests --benchmark-large-editor` 用 50 万个汉字验证首帧、滚动、插入、撤销、退格、连续缩放、文档首尾跳转和分块边界上的输入法。加 `single-paragraph` 测一个超长段落，加 `mixed-paragraph` 测中间夹有超长段落的文档，并检查跳转和点击定位。计时覆盖编辑器接收事件到 Skia CPU 绘制完成，内存统计采用整个测试进程的峰值常驻集。
+
+`xmake run ui_text_demo` 打开使用同一份数据的可编辑窗口，可切换分段、混合和单段文档，直接跳转到开头、段内或结尾。加 `--5m` 载入 500 万字。切换文档会载入新的测试数据。标题栏显示实际使用的 Skia 渲染后端，可加 `--cpu` 强制 CPU 绘制。
+
+`xmake run ui_tests --benchmark-large-editor --5m` 测 10 万行、500 万汉字。macOS ARM64 Release 下，三轮缩放并绘制的中位耗时为 0.160–0.164 ms，复用段落索引前同一用例为 2.65 ms。三轮滚动并绘制为 0.36–0.37 ms，最慢样本低于 0.58 ms，峰值常驻内存约 186 MiB。加 `single-paragraph` 测相同字数的一个无换行段落，首帧排版和绘制为 1.68 秒，插入一个字并重绘为 1.77 秒，峰值常驻内存约 2.21 GiB。
+
+`xmake run ui_tests --native-large-editor` 驱动原生窗口滚动同一份分段文档。加 `cpu` 选择 CPU 路径。本轮 AppKit 在 1800×1240、30 Hz 输出上，Metal 和 CPU 均完成 120 次原生节拍提交，分别为每秒 29.99 和 29.97 次。提交间隔 p95 分别为 34.47 和 34.13 ms。测量涵盖 UI 滚动事件到应用提交，画面呈现时间由系统合成器决定。
+
+长段落首次绘制时为 Skia 原始绘制指令建立空间索引。之后按画布裁剪区重放可见指令，仍使用原段落做选区、命中测试和光标定位。间距、双向文字及表情经过 2× 像素对照，覆盖段落头部、中间、末尾和重新换行。连续缩放时，每个新宽度的首帧直接绘制，宽度稳定后再建立索引。500 万字单段落在 macOS ARM64 Release 下，滚动并绘制的中位耗时从 14.16 ms 降到 0.155–0.164 ms，三轮最慢样本不超过 0.25 ms。首次排版和插入仍使用 Skia 的完整段落布局，实测约 1.8–2.0 秒。索引版本的峰值常驻内存约 2.24 GiB。
+
+`xmake run ui_tests --native-large-editor single-paragraph` 驱动同一单段落的原生滚动。1800×1240、30 Hz 输出上，Metal 和 CPU 均完成 120 次原生节拍提交，每秒分别提交 29.97 和 29.95 帧，提交间隔 p95 分别为 33.73 和 33.98 ms。Metal 可绘制对象恢复与 CPU 回退回归也通过。
+
+同机 macOS ARM64 Release 测试中，分段文档的首帧由 231 ms 降至 26 ms，插入并绘制的中位耗时由 212 ms 降至 0.62 ms，峰值常驻内存由 409 MiB 降至 49 MiB。后来加入的混合段落基准把中间的超长段落留在屏幕外，首帧由 252 ms 降至 25 ms，插入并绘制的中位耗时由 200 ms 降至 0.60 ms，缩放并绘制的中位耗时为 0.33 ms。整份文档只有一个超长段落时，插入并绘制的中位耗时为 176 ms，缩放并绘制为 20 ms。
+
+混合段落基准还覆盖先把光标移入超长段落，再滚回短段落并交替以 640 和 720 逻辑像素宽度绘制的情况。macOS ARM64 Release 下，缩放并绘制的中位耗时从 9.65 ms 降到 0.32–0.48 ms，三轮最慢样本低于 0.69 ms。Ubuntu ARM64 虚拟机上同一用例的中位耗时为 0.38 ms。测试同时验证了屏外光标的选区和周边文本、显式查询返回的屏外坐标，以及光标重回视口时的准确位置。
+
+超长段落的选区按视口查找行范围，再交给 Skia 计算高亮矩形。选择、复制和撤销仍使用完整的 UTF-16 选区。原生替换文本相同时，只更新选区与光标。输入法候选的内容和替换范围相同时，候选光标移动也复用已有排版。macOS ARM64 的 50 万字单段落基准中，全选后滚动并绘制的中位耗时为 1.89 ms，候选光标移动并绘制为 1.56 ms。实际插入仍涉及完整段落排版，本轮实测中位耗时为 185 ms。高亮回归对照了混合左右向文字、表情、尾随空格和 CRLF 的可见像素。
+
 AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输入时结束当前转换。焦点切换后，同一按键触发的旧会话回调作废。Cocoa 请求确认候选文本时，编辑器将整段替换计为一次撤销。可用 `xmake run ui_tests --native-appkit-ime-sessions` 验证切换、晚到回调和撤销。 [Cocoa 转换取消接口](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext%28%29) · [Cocoa 候选确认接口](https://developer.apple.com/documentation/appkit/nstextinputclient/unmarktext%28%29)
+
+原生输入适配器按需读取会话、选区、文本和候选位置。AppKit 的普通输入和选区查询只取长度与 UTF-16 偏移，系统请求候选位置时才解析几何。Win32 IMM 和 X11 XIM 更新候选位置时无需复制正文，Wayland 本地 XKB 组合只读取会话状态。启用 Wayland text-input-v3 的编辑器继续提供协议所需的周边文本。密码输入在所有查询中省略文本、长度和选区。
+
+`xmake run ui_tests --benchmark-appkit-input-context` 在真实 NSTextInputClient 上对比完整快照和按需快照，检查 50 万字文档中包含表情的替换范围、候选、选区和周边文本。一次同机测量中，Cocoa 提交回调从 134 ms 降至 0.038 ms，随后立刻请求候选坐标仍花费 147 ms。该成本来自超长单段落的排版。
 
 AppKit 的原生键盘基准会在开始编辑采样前取得键盘焦点，并在基准窗口内限定采样按键的来源。两张各 5 万条数据的列表同时滚动、更新和处理输入时，本轮 Metal 和 CPU 分别每秒提交 59.98 和 60.23 帧，按键分发到提交的 p95 分别为 1.18 和 2.63 ms。
 
 macOS 的控件无障碍树由 AppKit 原生接口提供，覆盖标签、按钮、复选框、单选按钮、开关、单行与多行输入框、密码输入框和虚拟列表。组件可以通过 XML 的 `accessibility-label` 或 `SetAttribute("accessibility-label", …)` 设置名称。无障碍操作走现有按钮事件与编辑器撤销路径，密码字段仅暴露安全输入框的角色。 [Apple 自绘控件无障碍接口](https://developer.apple.com/documentation/Accessibility/integrating-accessibility-into-your-app)
+
+AppKit 和 Win32 查询编辑器角色、名称、焦点和位置时，均使用 `AccessibilityQuery::METADATA`，由显式读取值的接口提供全文。AppKit 另支持读取 UTF-16 字符数、选区和指定范围，密码字段不返回这些信息。`xmake run ui_tests --native-appkit-accessibility` 核对 50 万汉字编辑器中的反向选区、表情范围、密码保护和控件移除后的句柄失效。同机 Release 的进程内查询 p95，从含全文的约 2.88 ms 降到元数据的 0.084 µs。该计时覆盖共享控件快照，不包含系统跨进程传输。 [AppKit 文本范围查询](https://developer.apple.com/documentation/appkit/nsaccessibilityprotocol/accessibilitystring%28for%3A%29?language=objc)
 
 Win32 通过 `WM_GETOBJECT` 公开 Windows UI Automation 树，使用同一组控件名称、焦点、屏幕坐标和行标识。UI Automation 客户端可激活按钮、切换复选框、编辑公开文本、按坐标命中和定位虚拟行。平台回调在窗口所属的 STA 上执行。`xmake run ui_tests --native-win32-accessibility` 从独立客户端线程检查标准控件、密码值保护、可撤销的编辑和 5 万行列表定位。 [Microsoft UI Automation 服务端](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
 
@@ -623,7 +657,7 @@ AppKit 的无障碍位置查询优先交给命中的原生子视图。Skia 控�
 
 AppKit 和 Win32 在成功提交界面后发布无障碍树更新。控件增删、显隐、名称变化以及虚拟列表换数据等同一帧内的修改合并为一次通知。提交失败时保留待发更新，正常滚动复用行视图时保留原有逻辑行标识。Win32 的原生测试订阅 UI Automation 结构事件，并检查模型替换后旧行句柄已失效。
 
-Win32 在切换编辑器或丢失原生键盘焦点时取消原有 IMM 组合，并丢弃尚未配对的 UTF-16 代理项。
+Win32 在切换编辑器或丢失原生键盘焦点时取消原有 IMM 组合，并丢弃尚未配对的 UTF-16 代理项。IMM 仅报告候选光标变化时，编辑器保留候选文字并更新 UTF-16 选区。读取不到结果时保留已提交文本和选区。Win32 窗口回归使用独立 IMM 上下文检查缺失结果、仅游标变化以及焦点丢失后清除预编辑。 [Microsoft 的 IMM 组合消息说明](https://learn.microsoft.com/en-us/windows/win32/intl/wm-ime-composition)
 
 X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的序列绑定到发起组合的编辑器，独立于合成器的 text-input-v3 会话。
 
@@ -637,10 +671,12 @@ X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的
 
 `xmake run ui_tests --benchmark-tiles` 比较同一组绘制指令的直接绘制、稳定缓存和内容变化成本。连续变化的内容会先直接画入目标，再根据后续帧是否复用决定重新生成 tile。`xmake run ui_tests --benchmark-dense 50000` 单独测量 5 万个元素同时可见的光栅绘制成本。
 
-macOS 通过 `common/thread/apple/run-loop.h` 将应用定时器和帧调度接入 AppKit 主循环。AppKit 在原生显示回调内执行 CPU 和 Metal 的布局、Skia 绘制及提交。CPU 窗口仍通过 `updateLayer` 处理需要独立绘制的尺寸变化，事件跟踪模式下也会重排。X11 在 Expose 和 Present 完成事件中绘制，Wayland 在配置与合成器帧回调中绘制。窗口尺寸变化允许立即重排，已注册的 VSync 回调仍由原生显示信号触发。
+macOS 通过 `common/thread/backend/apple/run-loop.h` 将应用定时器和帧调度接入 AppKit 主循环。AppKit 在原生显示回调内执行 CPU 和 Metal 的布局、Skia 绘制及提交。CPU 窗口仍通过 `updateLayer` 处理需要独立绘制的尺寸变化，事件跟踪模式下也会重排。X11 在 Expose 和 Present 完成事件中绘制，Wayland 在配置与合成器帧回调中绘制。窗口尺寸变化允许立即重排，已注册的 VSync 回调仍由原生显示信号触发。
 
 AppKit 的 CPU 路径用 Core Graphics 数据提供器保留不可变的 Skia 快照。后续绘制可直接替换整张光栅背板，旧帧的像素由数据提供器保留到渲染系统释放。
 
 Wayland 在合成器支持 xdg-decoration 时请求服务端装饰，并使用整数倍输出缩放。GPU 帧通过 EGL 窗口缓冲提交。CPU 窗口保留最多三个共享内存槽，只在收到 `wl_buffer.release` 后才重新写入对应的存储。尺寸变化时复用已释放的共享池，必要时扩大池，大幅缩小时重新分配较小的池。 [Wayland 共享内存池与缓冲区释放协议](https://wayland.freedesktop.org/docs/html/apa.html)
 
 Wayland 的 text-input-v3 按 UTF-8 字节发送上下文。编辑器按字符边界截取至多 4000 字节，并把同一批删除和候选提交合并为一步撤销。切换同一窗口内的输入框会重新建立输入法会话，密码框省略周边文本。同一输入框收到较旧回执时仍处理其中的编辑，等待匹配回执后再发送新的上下文。等待期间由键盘或应用产生的文本和选区变化会随上下文标为外部变更。 [Wayland text-input-v3 协议](https://github.com/wayland-mirror/wayland-protocols/blob/1.36/unstable/text-input/text-input-unstable-v3.xml)
+
+编辑器直接从原文编码这个范围，滚动和缩放复用已编码的周边文本。提交的正文变更会更新文档版本，即使修改发生在周边范围外，也能识别过期删除请求。只有输入法要求删除候选两侧且必须保留候选底下原有的已提交文字时，才请求完整文本。`xmake run ui_tests --benchmark-bounded-input-context` 可对比同一份 50 万字符文档的完整查询和有界查询。在 macOS ARM64 的共享编辑器基准中，查询 p95 从 141 µs 降至 5.6 µs，核对了绝对位置、反向选区、表情两侧删除和单步撤销。

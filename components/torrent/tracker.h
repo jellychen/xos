@@ -16,16 +16,52 @@
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Values shared by BEP 3 and BEP 15 announce requests. */
+/**
+ * @brief Announce events with values matching the UDP tracker protocol.
+ */
+enum class AnnounceEvent : std::uint32_t {
+    /**
+     * @brief Periodic update for an existing transfer.
+     */
+    UPDATE = 0,
+    /**
+     * @brief The client downloaded the remaining payload.
+     */
+    COMPLETED = 1,
+    /**
+     * @brief The client joined the swarm.
+     */
+    STARTED = 2
+};
+
+/**
+ * @brief Values shared by BEP 3 and BEP 15 announce requests.
+ */
 struct Announce {
-    /** @brief Swarm id on the wire. */
+    /**
+     * @brief Swarm id on the wire.
+     */
     const Digest& hash_;
-    /** @brief Client's peer id. */
+    /**
+     * @brief Client's peer id.
+     */
     const Digest& peer_;
-    /** @brief Local inbound port. */
+    /**
+     * @brief Local inbound port.
+     */
     std::uint16_t port_;
-    /** @brief Payload bytes still missing. */
+    /**
+     * @brief Payload bytes still missing.
+     */
     std::uint64_t left_;
+    /**
+     * @brief Verified bytes downloaded during this transfer.
+     */
+    std::uint64_t downloaded_ = 0;
+    /**
+     * @brief Lifecycle event carried by this announce.
+     */
+    AnnounceEvent event_ = AnnounceEvent::UPDATE;
 };
 
 /**

@@ -6,19 +6,17 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_TEXT_FIELD_H
 #define NXR_UI_VIEW_CONTROLLER_TEXT_FIELD_H
 
+#include "../../renderer/text/text-paragraph.h"
 #include "../base/element.h"
 
 #include <cstdint>
 #include <deque>
 #include <vector>
 
-namespace skia::textlayout {
-class Paragraph;
-}
-
 namespace XOS::UI {
 
 namespace Detail {
+class TextBlockLayout;
 struct TextAppearance;
 struct TextFieldGeometry;
 }
@@ -124,6 +122,15 @@ protected:
     void DescribeAccessibility(AccessibilityNode& node) const override;
 
     /**
+     * @brief Read only the requested part of the committed editor value.
+     * @param first First UTF-16 code unit to read.
+     * @param count UTF-16 length of the span.
+     * @return Owned UTF-16 characters, or no value for private or invalid ranges.
+     */
+    [[nodiscard]] std::optional<std::u16string> ReadAccessibilityText(
+        std::size_t first, std::size_t count) const override;
+
+    /**
      * @brief Show the system text insertion pointer over this editor.
      * @return TEXT cursor.
      */
@@ -174,6 +181,13 @@ protected:
     [[nodiscard]] TextInputState GetTextInputState() const override;
 
     /**
+     * @brief Return selection metadata with optional text and local candidate geometry.
+     * @param query Requested text and candidate geometry.
+     * @return Current editor context with private data withheld.
+     */
+    [[nodiscard]] TextInputState QueryTextInputState(TextInputQuery query) const override;
+
+    /**
      * @brief Supply default logical editor dimensions to Yoga.
      * @return Natural editor size.
      */
@@ -202,11 +216,11 @@ protected:
 private:
 
     /**
-     * @brief Stores one reversible committed editor state.
+     * @brief Holds the current committed document and directional selection.
      */
     struct EditState {
         /**
-         * @brief Committed snapshot text.
+         * @brief Committed document text.
          */
         std::u16string text_;
 
@@ -217,6 +231,36 @@ private:
 
         /**
          * @brief Caret endpoint at this edit.
+         */
+        std::size_t caret_ = 0;
+    };
+
+    /**
+     * @brief Inverse of a committed change, applied in UTF-16 code units.
+     */
+    struct EditDelta {
+        /**
+         * @brief Text to restore at the change offset.
+         */
+        std::u16string text_;
+
+        /**
+         * @brief Start of the changed span in the document.
+         */
+        std::size_t offset_ = 0;
+
+        /**
+         * @brief Number of code units to erase before restoring the text.
+         */
+        std::size_t erase_count_ = 0;
+
+        /**
+         * @brief Selection anchor to restore after applying the change.
+         */
+        std::size_t anchor_ = 0;
+
+        /**
+         * @brief Moving selection endpoint to restore after applying the change.
          */
         std::size_t caret_ = 0;
     };
@@ -235,6 +279,14 @@ private:
     [[nodiscard]] const std::vector<std::uint32_t>& GetGraphemeBreaks() const;
 
     /**
+     * @brief Resolve a requested UTF-16 position to a valid committed grapheme boundary.
+     * @param offset Requested code-unit offset.
+     * @param forward True to prefer the following boundary for an insertion caret.
+     * @return Valid code-unit offset in the current document.
+     */
+    [[nodiscard]] std::size_t AlignOffset(std::size_t offset, bool forward = false) const;
+
+    /**
      * @brief Replace a committed text range and emit the resulting value change.
      * @param first Replacement start in UTF-16 code units.
      * @param last Replacement end in UTF-16 code units.
@@ -251,6 +303,19 @@ private:
         bool                                               exact          = false);
 
     /**
+     * @brief Apply a validated change and optionally save its inverse before modifying the text.
+     * @param offset Start of the changed span in UTF-16 code units.
+     * @param eraseCount Number of code units to remove.
+     * @param text Replacement code units. Only the resulting document must be scalar-aligned.
+     * @param history Destination for the inverse edit, or null for a private field.
+     */
+    void ReplaceCommittedSpan(
+        std::size_t            offset,
+        std::size_t            eraseCount,
+        std::u16string_view    text,
+        std::deque<EditDelta>* history);
+
+    /**
      * @brief Navigate or manipulate the current committed value.
      * @param command Portable edit command.
      * @param extend True to preserve the anchor while moving.
@@ -262,6 +327,11 @@ private:
      * @brief Invalidate the paragraph and request an update.
      */
     void InvalidateText() noexcept;
+
+    /**
+     * @brief Publish new selection geometry while retaining the current paragraph.
+     */
+    void InvalidateSelection() noexcept;
 
     /**
      * @brief Restart the visible interval after an input or focus change.
@@ -285,11 +355,19 @@ private:
     void LayoutText(float width) const;
 
     /**
+     * @brief Read the current height of shaped and estimated document blocks.
+     * @return Logical text extent.
+     */
+    [[nodiscard]] float GetTextHeight() const noexcept;
+
+    /**
      * @brief Resolve the paragraph, candidate rectangle and any pending scroll without painting.
      * @param bounds Current editor-local bounds supplied by layout.
+     * @param exactCaret True when a native query requests geometry even outside the viewport.
      * @return Geometry shared by native input queries and the next Skia paint.
      */
-    [[nodiscard]] Detail::TextFieldGeometry ResolveTextGeometry(const SkRect& bounds) const;
+    [[nodiscard]] Detail::TextFieldGeometry
+    ResolveTextGeometry(const SkRect& bounds, bool exactCaret) const;
 
     /**
      * @brief Convert a committed UTF-16 offset to a display offset in the shaped paragraph.
@@ -338,6 +416,16 @@ private:
     std::uint64_t revision_ = 0;
 
     /**
+     * @brief Generation incremented only when committed text changes.
+     */
+    std::uint64_t document_revision_ = 0;
+
+    /**
+     * @brief Current byte-addressed context, reused while scrolling or resizing.
+     */
+    mutable std::optional<Detail::Utf8SurroundingText> surrounding_context_;
+
+    /**
      * @brief Current committed value and selection state.
      */
     EditState edit_;
@@ -345,12 +433,12 @@ private:
     /**
      * @brief Bounded undo history for committed edits.
      */
-    std::deque<EditState> undo_;
+    std::deque<EditDelta> undo_;
 
     /**
      * @brief Bounded redo history after undo.
      */
-    std::deque<EditState> redo_;
+    std::deque<EditDelta> redo_;
 
     /**
      * @brief Native preedit text to render over the active committed range.
@@ -398,6 +486,11 @@ private:
     std::size_t max_length_ = 65536;
 
     /**
+     * @brief True when the application supplied a text limit explicitly.
+     */
+    bool has_explicit_limit_ = false;
+
+    /**
      * @brief True when wrapping and explicit newlines are allowed.
      */
     bool multiline_ = false;
@@ -435,7 +528,17 @@ private:
     /**
      * @brief Shaped paragraph reused until its text, style or viewport width changes.
      */
-    mutable std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
+    mutable Detail::TextParagraph paragraph_;
+
+    /**
+     * @brief Reusable shaped blocks for large multiline text.
+     */
+    mutable std::unique_ptr<Detail::TextBlockLayout> block_layout_;
+
+    /**
+     * @brief True while the current display text is served by the block layout.
+     */
+    mutable bool use_block_layout_ = false;
 
     /**
      * @brief Last available logical width used to shape the paragraph.
@@ -522,7 +625,6 @@ private:
      */
     std::shared_ptr<std::function<void(TextField&)>> changed_;
 };
-
 }
 
 #endif

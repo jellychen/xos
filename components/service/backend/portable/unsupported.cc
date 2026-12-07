@@ -308,13 +308,4 @@ bool EventLoop::IsSupported() const noexcept {
     return false;
 }
 
-/**
- * @brief Report protocol availability on a target without native sockets.
- * @param protocol Unused requested listener.
- * @return False for every listener.
- */
-bool EventLoop::Supports(Protocol /*protocol*/) const noexcept {
-    return false;
-}
-
 }  // namespace XOS::Service

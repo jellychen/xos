@@ -4,7 +4,7 @@
  */
 
 #include "service.h"
-#include "detail/event-loop-impl.h"
+#include "event-loop-impl.h"
 
 namespace XOS::Service {
 
@@ -439,47 +439,6 @@ void EventLoop::Stop() noexcept {
  */
 bool EventLoop::IsSupported() const noexcept {
     return impl_->backend_ != nullptr;
-}
-
-/**
- * @brief Query protocol availability without opening a listening socket.
- * @param protocol Requested protocol, including any security requirement.
- * @return True when compiled in and backed by the native facilities in this process.
- */
-bool EventLoop::Supports(Protocol protocol) const noexcept {
-    if (!IsSupported()) {
-        return false;
-    }
-
-    bool nativeSecurity = true;
-#if defined(__APPLE__)
-    if (__builtin_available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)) {
-        nativeSecurity = true;
-    } else {
-        nativeSecurity = false;
-    }
-#endif
-    const bool tls = nativeSecurity && XOS_SERVICE_NATIVE_TLS;
-    const bool ssh = nativeSecurity && XOS_SERVICE_NATIVE_SSH;
-
-    switch (protocol) {
-    case Protocol::HTTP:      return XOS_SERVICE_HTTP;
-    case Protocol::HTTPS:     return XOS_SERVICE_HTTP && tls;
-    case Protocol::WEBSOCKET: return XOS_SERVICE_WEBSOCKET;
-    case Protocol::WSS:       return XOS_SERVICE_WEBSOCKET && tls;
-    case Protocol::DNS:       return XOS_SERVICE_DNS;
-    case Protocol::NTP:       return XOS_SERVICE_NTP;
-    case Protocol::MQTT:      return XOS_SERVICE_MQTT;
-    case Protocol::SMTP:      return XOS_SERVICE_SMTP;
-    case Protocol::SMTPS:     return XOS_SERVICE_SMTP && tls;
-    case Protocol::IMAP:      return XOS_SERVICE_IMAP;
-    case Protocol::IMAPS:     return XOS_SERVICE_IMAP && tls;
-    case Protocol::POP3:      return XOS_SERVICE_POP3;
-    case Protocol::POP3S:     return XOS_SERVICE_POP3 && tls;
-    case Protocol::SSH:       return XOS_SERVICE_SSH && ssh;
-    case Protocol::SFTP:      return XOS_SERVICE_SFTP && ssh;
-    }
-    return false;
 }
 
 }  // namespace XOS::Service

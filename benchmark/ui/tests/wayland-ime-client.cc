@@ -151,6 +151,13 @@ bool CheckWaylandIme() {
         !wait("redrawn caret for the long document", [&] { return frames > beforeFocusReturn; })) {
         return false;
     }
+    const auto context = host->QueryTextInputState(TextInputQuery::SURROUNDING);
+    if (!context.text_.empty() || !context.surrounding_ ||
+        context.surrounding_->text_.size() != Detail::kNativeSurroundingLimit ||
+        context.surrounding_->first_ != kImeDocumentScalars) {
+        std::cerr << "Wayland IME client did not retain bounded context at the document offset\n";
+        return false;
+    }
     window->SetTitle("ime:large");
     const auto half = MakeImeDocument(kImeDocumentScalars / 2 - 1);
     if (!wait("two-sided scalar deletion at the center of bounded context", [&] {

@@ -47,6 +47,35 @@ struct WideLineUniforms {
 static_assert(sizeof(WideLineUniforms) == 128);
 
 /**
+ * @brief Select the number of vertices per instance from the packed shader controls.
+ * @param controls Uniforms shared by the native draw and the vertex shader.
+ * @return Four for a single quad or eight when intermediate cap rows carry attributes.
+ */
+[[nodiscard]] inline unsigned WideLineVertexCount(const WideLineUniforms& controls) noexcept {
+    return (unsigned(controls.raster_.w) & 128u) != 0 ? 4u : 8u;
+}
+
+/**
+ * @brief Detect constant depth and tint across the moving vertices of each screen-space stroke.
+ * @param draw Recorded line style and clip transform.
+ * @return True when a two-triangle quad preserves the strip's fragment inputs.
+ */
+[[nodiscard]] inline bool WideLineCanUseQuad(const Draw& draw) noexcept {
+    const auto& style = draw.wide_line_;
+    if (!style.antialias_ || style.world_units_ || style.vertex_colors_ || style.dashed_) {
+        return false;
+    }
+    const unsigned axes = draw.geometry_->WideLineVaryingAxes();
+    for (int axis = 0; axis < 3; ++axis) {
+        const auto& column = draw.transform_[axis];
+        if ((axes & (1u << axis)) != 0 && (column.z != 0 || column.w != 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Pack one line's raster parameters for a native scene pass.
  * @param draw Recorded appearance, geometry and model transform.
  * @param pass Scene View supplying its logical-to-physical pixel scale.
@@ -68,7 +97,8 @@ static_assert(sizeof(WideLineUniforms) == 128);
                            (unsigned(authoredAlpha) << 3) |
                            (unsigned(lighting.eye_direction_.w != 0) << 4) |
                            (unsigned(style.antialias_) << 5) |
-                           (unsigned(!draw.material_.fog_) << 6);
+                           (unsigned(!draw.material_.fog_) << 6) |
+                           (unsigned(WideLineCanUseQuad(draw)) << 7);
     const float width = style.world_units_ ? style.width_ : style.width_ * pass.pixel_ratio_;
     return {
         ShiftClip(draw.transform_, pass.clip_shift_),

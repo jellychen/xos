@@ -315,7 +315,9 @@ public:
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             const auto element = element_.lock();
-            const auto node    = element ? window->GetAccessibilityNode(*element) : std::nullopt;
+            const auto node =
+                element ? window->QueryAccessibilityNode(*element, AccessibilityQuery::METADATA)
+                        : std::nullopt;
             if (!IsRoot() && !MatchesTarget(node)) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
@@ -387,7 +389,8 @@ public:
         }
         return Guard([&]() -> HRESULT {
             const auto element = element_.lock();
-            if (!element || !MatchesTarget(window->GetAccessibilityNode(*element))) {
+            if (!element || !MatchesTarget(window->QueryAccessibilityNode(
+                                *element, AccessibilityQuery::METADATA))) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
             const auto bits = [](std::uint64_t value) {
@@ -625,7 +628,7 @@ public:
         }
         *output = nullptr;
         return Guard([&]() -> HRESULT {
-            const auto node = ReadNode();
+            const auto node = ReadNode(AccessibilityQuery::FULL);
             if (!node) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
@@ -685,16 +688,18 @@ private:
 
     /**
      * @brief Read semantic properties from the current window client.
+     * @param query Attributes needed by the UI Automation operation.
      * @return Live element or logical row data.
      */
-    [[nodiscard]] std::optional<AccessibilityNode> ReadNode() const {
+    [[nodiscard]] std::optional<AccessibilityNode> ReadNode(
+        AccessibilityQuery query = AccessibilityQuery::METADATA) const {
         const auto window  = LockWindow();
         const auto element = element_.lock();
         if (!window || !element) {
             return {};
         }
         return row_ ? window->GetAccessibilityRow(*element, *row_)
-                    : window->GetAccessibilityNode(*element);
+                    : window->QueryAccessibilityNode(*element, query);
     }
 
     /**
@@ -743,7 +748,7 @@ private:
             if (!window || !element) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }
-            const auto node = window->GetAccessibilityNode(*element);
+            const auto node = window->QueryAccessibilityNode(*element, AccessibilityQuery::METADATA);
             if (!MatchesTarget(node)) {
                 return UIA_E_ELEMENTNOTAVAILABLE;
             }

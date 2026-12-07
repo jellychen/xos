@@ -20,9 +20,13 @@ namespace XOS::Torrent::Detail {
 class Socket {
 public:
 
-    /** @brief Creates an empty socket owner. */
+    /**
+     * @brief Creates an empty socket owner.
+     */
     Socket() = default;
-    /** @brief Releases the OS socket. */
+    /**
+     * @brief Releases the OS socket.
+     */
     ~Socket();
 
     /**
@@ -62,13 +66,19 @@ public:
      */
     [[nodiscard]] Socket Accept(StopSignal stop) const;
 
-    /** @brief Returns the endpoint port in host byte order. */
+    /**
+     * @brief Returns the endpoint port in host byte order.
+     */
     [[nodiscard]] std::uint16_t Port() const;
 
-    /** @brief Returns true when this object owns an open socket. */
+    /**
+     * @brief Returns true when this object owns an open socket.
+     */
     [[nodiscard]] bool IsOpen() const noexcept;
 
-    /** @brief Returns true when the local socket uses an IPv6 address. */
+    /**
+     * @brief Returns true when the local socket uses an IPv6 address.
+     */
     [[nodiscard]] bool IsIPv6() const;
 
     /**
@@ -103,7 +113,9 @@ private:
      */
     explicit Socket(std::uintptr_t handle) noexcept;
 
-    /** @brief Native descriptor or the common invalid sentinel. */
+    /**
+     * @brief Native descriptor or the common invalid sentinel.
+     */
     std::uintptr_t handle_ = static_cast<std::uintptr_t>(-1);
 };
 

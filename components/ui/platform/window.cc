@@ -136,9 +136,40 @@ AccessibilityHit Window::HitTestAccessibility(SkPoint position) const {
  * @return Live properties, or empty when no longer accessible.
  */
 std::optional<AccessibilityNode> Window::GetAccessibilityNode(const Element& element) const {
+    return QueryAccessibilityNode(element, AccessibilityQuery::FULL);
+}
+
+/**
+ * @brief Resolve live attributes while honoring the requested editable text scope.
+ * @param element Candidate previously returned to the adapter.
+ * @param query Properties needed by the adapter.
+ * @return Live properties, or empty when no longer accessible.
+ */
+std::optional<AccessibilityNode> Window::QueryAccessibilityNode(
+    const Element&     element,
+    AccessibilityQuery query) const {
     if (!IsClosed() && !IsInputBlocked()) {
         if (const auto client = client_.lock()) {
-            return client->GetAccessibilityNode(element);
+            return client->QueryAccessibilityNode(element, query);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Forward a bounded public text read to the live window client.
+ * @param element Borrowed candidate editor.
+ * @param first First UTF-16 code unit to read.
+ * @param count UTF-16 length of the requested span.
+ * @return Owned text, or empty when the control or range is unavailable.
+ */
+std::optional<std::u16string> Window::GetAccessibilityTextRange(
+    const Element& element,
+    std::size_t    first,
+    std::size_t    count) const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibilityTextRange(element, first, count);
         }
     }
     return {};
@@ -369,7 +400,7 @@ WindowMetrics Window::GetMetrics() const noexcept {
  */
 void Window::UpdateTextInput() {
     if (!IsClosed()) {
-        UpdateNativeTextInput(QueryTextInput());
+        UpdateNativeTextInput(QueryTextInput(GetTextInputUpdateQuery()));
     }
 }
 
@@ -401,16 +432,25 @@ void Window::CancelTextComposition() noexcept {
 
 /**
  * @brief Snapshot the focused editor's state.
+ * @param query Requested text and candidate geometry.
  * @return Active client context, or a disabled context.
  */
-TextInputState Window::QueryTextInput() const {
+TextInputState Window::QueryTextInput(TextInputQuery query) const {
     if (IsInputBlocked()) {
         return {};
     }
     if (auto client = client_.lock()) {
-        return client->GetTextInputState();
+        return client->QueryTextInputState(query);
     }
     return {};
+}
+
+/**
+ * @brief Preserve the full update contract for an unspecialized native backend.
+ * @return Full text context, including candidate placement.
+ */
+TextInputQuery Window::GetTextInputUpdateQuery() const noexcept {
+    return TextInputQuery::FULL;
 }
 
 /**
@@ -962,8 +1002,7 @@ void Window::PaintFrame(bool exposed) {
         displayPaced && std::exchange(vsync_callbacks_delivered_, false);
     const bool tickPaint =
         displayPaced && !callbacksDelivered && std::exchange(vsync_paint_requested_, false);
-    const bool needsDraw = std::exchange(dirty_, false) || geometry_dirty_ || exposed || tickPaint;
-    if (needsDraw) {
+    if (dirty_ || geometry_dirty_ || exposed || tickPaint) {
         scheduled_frame_.reset();
     }
     std::optional<DisplayTick> displayTick;
@@ -973,12 +1012,10 @@ void Window::PaintFrame(bool exposed) {
             DispatchVSyncCallbacks();
         }
     }
-    if (!needsDraw) {
-        if (!dirty_ && !geometry_dirty_) {
-            return;
-        }
-        // A callback that invalidated content supplies the damage for this paint.
-        dirty_ = false;
+    // Changes from the display callbacks belong to this frame even when damage was
+    // already pending. Only invalidations during or after drawing should queue another.
+    if (!std::exchange(dirty_, false) && !geometry_dirty_ && !exposed && !tickPaint) {
+        return;
     }
     // Geometry notifications from the tick are part of this snapshot. A later change while
     // acquiring or drawing the surface must still prevent submission of the old geometry.

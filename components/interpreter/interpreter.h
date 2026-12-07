@@ -11,8 +11,10 @@
 #include "json.h"
 #include "memory-stats.h"
 #include "object.h"
+#include "script-exception.h"
 
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 
 namespace XOS::Interpreter {
@@ -30,6 +32,11 @@ class Runtime;
  */
 class Interpreter final {
 public:
+
+    /**
+     * @brief Receives owned diagnostics by reference for the duration of the notification.
+     */
+    using ExceptionHandler = std::function<void(const ScriptException&)>;
 
     /**
      * @brief Start an isolated JavaScript environment, initializing V8 once per process.
@@ -61,6 +68,16 @@ public:
      * @return Per-interpreter snapshot, with memory quantities measured in bytes.
      */
     [[nodiscard]] MemoryStats GetMemoryStats() const;
+
+    /**
+     * @brief Observe JavaScript exceptions escaping synchronous host calls.
+     * @details Runs on the owning thread before the C++ call throws. The handler may be replaced
+     *          while it runs. Any C++ exception thrown by the handler leaves the original
+     *          JavaScript diagnostic in place.
+     * @param handler Callback retained by this context, or empty to remove it.
+     * @return This interpreter for chaining.
+     */
+    Interpreter& SetExceptionHandler(ExceptionHandler handler);
 
     /**
      * @brief Prevent copying an interpreter.

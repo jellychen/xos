@@ -20,7 +20,7 @@ struct OutputTransform {
     ToneMapping tone_mapping_{ToneMapping::NONE};
 
     /**
-     * @brief Nonnegative brightness multiplier applied by the curve. NONE bypasses exposure.
+     * @brief Nonnegative brightness multiplier passed to the curve. NONE bypasses exposure.
      */
     float exposure_{1};
 

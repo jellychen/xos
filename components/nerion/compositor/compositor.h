@@ -29,6 +29,12 @@ class Compositor final {
 public:
 
     /**
+     * @brief Retain the custom output curve for subsequent presentation and exports.
+     * @param options Validated program settings, or null for the identity curve.
+     */
+    void SetCustomToneMapping(std::shared_ptr<const ShaderOptions> options) noexcept;
+
+    /**
      * @brief Plan presentation or readback. With update disabled only completed images are sampled.
      * @return Plan borrowed until the next operation on this compositor.
      */
@@ -146,6 +152,7 @@ private:
      * @param view View being updated.
      * @param bounds Resolved receiving bounds in logical coordinates.
      * @param target Destination attachment and physical raster region.
+     * @param rasterRatio Physical target pixels per logical point.
      * @param clearColor Initial straight linear color before painting.
      * @param effects Effective stack requesting additional scene inputs for this View.
      * @param previous Previous completed View image and its camera selections.
@@ -155,6 +162,7 @@ private:
         const View&                 view,
         Rect                        bounds,
         CompositionTarget           target,
+        float                       rasterRatio,
         Color                       clearColor,
         std::span<const PostEffect> effects,
         const ViewImage&            previous,
@@ -201,6 +209,11 @@ private:
      * @brief Post-effect checkpoints shared across this renderer's View and frame stacks.
      */
     SavedTargets saved_;
+
+    /**
+     * @brief Program and application bindings for the renderer's selected custom curve.
+     */
+    std::shared_ptr<const ShaderOptions> custom_tone_mapping_;
 
     /**
      * @brief Retained images keyed by View lifetime on this renderer.

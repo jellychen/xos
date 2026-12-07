@@ -13,9 +13,12 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Borrow source bytes in the exact order expected by native draw layouts.
  * @param geometry Source whose lifetime must cover the buffer upload.
- * @return Packed wide segments, compact points, or standard interleaved vertices.
+ * @return Packed Gaussian, wide line, point or interleaved mesh records.
  */
 [[nodiscard]] inline std::span<const std::byte> VertexBytes(const Geometry& geometry) noexcept {
+    if (!geometry.GaussianInstances().empty()) {
+        return std::as_bytes(geometry.GaussianInstances());
+    }
     if (!geometry.WideLineSegments().empty()) {
         return std::as_bytes(geometry.WideLineSegments());
     }

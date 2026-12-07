@@ -14,7 +14,7 @@
 namespace Net {
 
 /**
- * @brief Optional response and error handlers run by the HTTP callback pool.
+ * @brief Optional response and error handlers run on the single shared Net callback thread.
  *
  * Handler arguments are borrowed until the callback returns. Immediate submission failures,
  * including a full dispatch queue, are reported by the submitting call.

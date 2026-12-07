@@ -82,6 +82,22 @@ public:
     }
 
     /**
+     * @brief Set the next paint's raster resolution relative to this View's arranged size.
+     * @param scale Finite fraction in (0, 1]. Use one to restore full resolution.
+     * @details Layout, composition and other Views are kept at their original sizes.
+     * @throws std::invalid_argument If the scale falls outside the supported range.
+     */
+    void SetResolutionScale(float scale);
+
+    /**
+     * @brief Return the raster scale requested for the next scene paint.
+     * @return One for native resolution, or a fraction for reduced-resolution rendering.
+     */
+    [[nodiscard]] float ResolutionScale() const noexcept {
+        return resolution_scale_;
+    }
+
+    /**
      * @brief Override or inherit the Scene's multisampling request.
      * @param samples One to disable, 2, 4 or 8 to request samples, or std::nullopt to inherit.
      * @throws std::invalid_argument If a supplied count is outside the allowed values.
@@ -209,6 +225,11 @@ private:
      * @brief Whether to sample the GPU depth attachment into this View's color image.
      */
     bool visualize_depth_{};
+
+    /**
+     * @brief Relative physical render resolution, independent of the arranged bounds.
+     */
+    float resolution_scale_{1};
 
     /**
      * @brief Local sample count. An empty value uses the Scene's request.

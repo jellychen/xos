@@ -12,6 +12,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <system_error>
 
 namespace XOS::Torrent::Detail {
 
@@ -197,12 +198,16 @@ Digest DecodeHash(std::string_view text) {
 
 }
 
-/** @brief Returns the size of the piece hash table. */
+/**
+ * @brief Returns the size of the piece hash table.
+ */
 std::size_t Metainfo::PieceCount() const noexcept {
     return hashes_.size() / Digest{}.size();
 }
 
-/** @brief Returns the actual length of the piece at the supplied index. */
+/**
+ * @brief Returns the actual length of the piece at the supplied index.
+ */
 std::size_t Metainfo::PieceSize(std::size_t index) const noexcept {
     return static_cast<std::size_t>(std::min<std::int64_t>(
         piece_length_, size_ - static_cast<std::int64_t>(index) * piece_length_));
@@ -229,14 +234,20 @@ bool Metainfo::Verify(std::size_t index, std::string_view data) const noexcept {
  */
 Metainfo ReadTorrent(const fs::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
-    const auto    length = file.tellg();
+    if (!file) {
+        const auto error =
+            fs::exists(path) ? std::errc::io_error : std::errc::no_such_file_or_directory;
+        throw fs::filesystem_error("Open torrent metadata", path, std::make_error_code(error));
+    }
+    const auto length = file.tellg();
     if (length <= 0 || length > static_cast<std::streamoff>(kMetadataLimit)) {
         throw std::invalid_argument("Cannot read torrent file or its metadata exceeds the limit");
     }
     std::string bytes(static_cast<std::size_t>(length), '\0');
     file.seekg(0);
     if (!file.read(bytes.data(), length)) {
-        throw std::runtime_error("Cannot read torrent file");
+        throw fs::filesystem_error(
+            "Read torrent metadata", path, std::make_error_code(std::errc::io_error));
     }
     const Bencode tree(bytes);
     const auto&   info = Require(tree, 1, "info", Kind::DICTIONARY);
@@ -279,13 +290,17 @@ Metainfo ReadInfo(std::string&& info) {
     if (interval <= 0 || interval > 16 * 1024 * 1024) {
         throw std::invalid_argument("Torrent piece length is outside the supported range");
     }
-    meta.piece_length_  = static_cast<std::uint32_t>(interval);
-    const auto rootPath = DecodeName(Require(tree, 1, "name", Kind::STRING).text_);
-    const auto files    = tree.Find(1, "files");
+    meta.piece_length_   = static_cast<std::uint32_t>(interval);
+    const auto& utf8Name = tree.At(tree.Find(1, "name.utf-8"));
+    const auto  name     = utf8Name.kind_ == Kind::STRING ? utf8Name.text_
+                                                          : Require(tree, 1, "name", Kind::STRING).text_;
+    const auto  rootPath = DecodeName(name);
+    const auto  files    = tree.Find(1, "files");
     if (tree.At(files).kind_ == Kind::LIST) {
         for (auto entry = files + 1; entry < tree.At(files).next_; entry = tree.At(entry).next_) {
             auto       path  = rootPath;
-            const auto parts = tree.Find(entry, "path");
+            const auto utf8  = tree.Find(entry, "path.utf-8");
+            const auto parts = tree.At(utf8).kind_ == Kind::LIST ? utf8 : tree.Find(entry, "path");
             if (tree.At(parts).kind_ != Kind::LIST || tree.At(parts).next_ == parts + 1) {
                 throw std::invalid_argument("Invalid torrent path");
             }

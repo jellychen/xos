@@ -28,6 +28,11 @@ public:
     Storage(const Metainfo& meta, const std::filesystem::path& root);
 
     /**
+     * @brief Releases the exclusive payload path after closing open files.
+     */
+    ~Storage();
+
+    /**
      * @brief Reads a logical block from existing files.
      * @param offset Absolute logical offset.
      * @param bytes Destination, including synthesized padding.
@@ -45,8 +50,9 @@ public:
 
     /**
      * @brief Sets final file lengths and releases pending output.
+     * @return Absolute file path or top-level payload directory once finalization succeeds.
      */
-    void Finish();
+    [[nodiscard]] std::filesystem::path Finish();
 
     /**
      * @brief Calculates the number of non-padding bytes in a verified piece.
@@ -80,20 +86,46 @@ private:
      */
     [[nodiscard]] std::filesystem::path CheckPath(const File& file) const;
 
-    /** @brief Layout owned by the parent swarm. */
+    /**
+     * @brief Layout owned by the parent swarm.
+     */
     const Metainfo& meta_;
-    /** @brief Root selected by the caller. */
+    /**
+     * @brief Root selected by the caller.
+     */
     const std::filesystem::path root_;
-    /** @brief Serializes seek and I/O on the reused stream. */
+    /**
+     * @brief Serializes seek and I/O on the reused stream.
+     */
     std::mutex mutex_;
-    /** @brief Stream for the file accessed most recently. */
+    /**
+     * @brief Stream for the file accessed most recently.
+     */
     std::fstream stream_;
-    /** @brief Index of the file currently opened, or the sentinel. */
+    /**
+     * @brief Index of the file currently opened, or the sentinel.
+     */
     std::size_t open_index_ = static_cast<std::size_t>(-1);
-    /** @brief Most recent absent file, so checks of successive pieces avoid reopening it. */
+    /**
+     * @brief Most recent absent file, so checks of successive pieces avoid reopening it.
+     */
     std::size_t missing_index_ = static_cast<std::size_t>(-1);
-    /** @brief Whether the open stream can write. */
+    /**
+     * @brief Whether the open stream can write.
+     */
     bool writable_ = false;
+    /**
+     * @brief Next byte in the current stream direction, or minus one after open or failure.
+     */
+    std::int64_t stream_offset_ = -1;
+    /**
+     * @brief Whether the last operation wrote to the stream.
+     */
+    bool writing_ = false;
+    /**
+     * @brief Canonical path key held by this transfer until I/O has stopped.
+     */
+    const std::u8string target_;
 };
 
 }

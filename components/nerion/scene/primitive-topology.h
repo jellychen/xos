@@ -36,6 +36,10 @@ enum class PrimitiveTopology {
      * @brief Instanced wide segments formed from packed LineSegment records.
      */
     WIDE_LINES,
+    /**
+     * @brief Instanced Gaussian ellipses projected independently for a camera.
+     */
+    GAUSSIAN_SPLATS,
 };
 
 }  // namespace XOS::Nerion

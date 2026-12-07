@@ -20,8 +20,19 @@ class ListRowHeights final {
 public:
 
     /**
+     * @brief Create an index with the standard list row height limit.
+     */
+    ListRowHeights() = default;
+
+    /**
+     * @brief Configure an index for a different range of layout extents.
+     * @param maximumHeight Maximum accepted finite height in logical pixels.
+     */
+    explicit ListRowHeights(float maximumHeight) noexcept;
+
+    /**
      * @brief Install heights and build the cumulative index in linear time.
-     * @param heights Logical heights between 1 and 32767 inclusive.
+     * @param heights Logical heights from one pixel to the configured limit.
      * @return True after successful installation.
      */
     [[nodiscard]] bool Assign(std::span<const float> heights);
@@ -47,7 +58,7 @@ public:
 
     /**
      * @brief Append a height and extend the cumulative index.
-     * @param height Logical height between 1 and 32767 inclusive.
+     * @param height Logical height from one pixel to the configured limit.
      * @return True when the new height is valid.
      */
     [[nodiscard]] bool Append(float height);
@@ -103,6 +114,13 @@ public:
 private:
 
     /**
+     * @brief Validate a proposed row height against the current limit.
+     * @param height Candidate in logical pixels.
+     * @return True for an accepted finite height.
+     */
+    [[nodiscard]] bool IsHeightValid(float height) const noexcept;
+
+    /**
      * @brief Apply a validated batch to the known sums and, for estimated lists, measured counts.
      * @tparam Estimated True when unknown rows use a shared estimate.
      * @param first Index of the first replacement.
@@ -148,6 +166,11 @@ private:
      * @brief Current height used for unknown rows, or zero for an explicitly sized model.
      */
     double estimate_ = 0;
+
+    /**
+     * @brief Maximum supported height for one indexed row.
+     */
+    float maximum_height_ = 32767.f;
 };
 
 }

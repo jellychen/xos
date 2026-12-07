@@ -3,7 +3,7 @@
  * @brief Exercises kernel I/O completions, cancellation, and task scheduling on Windows.
  */
 
-#include "../../../../../common/thread/windows/io-run-loop.h"
+#include "../../../../../common/thread/backend/windows/io-run-loop.h"
 #include "../detail/test-native-task-runner.h"
 #include "../../../../../common/diagnostics/check.h"
 

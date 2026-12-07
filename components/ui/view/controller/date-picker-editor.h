@@ -83,6 +83,13 @@ private:
     [[nodiscard]] TextInputState GetTextInputState() const override;
 
     /**
+     * @brief Query this editor while its owning date picker permits text input.
+     * @param query Requested text and candidate geometry.
+     * @return Current editing context, or a disabled snapshot.
+     */
+    [[nodiscard]] TextInputState QueryTextInputState(TextInputQuery query) const override;
+
+    /**
      * @brief Borrowed composite, cleared before destruction.
      */
     DatePicker* owner_;

@@ -199,6 +199,20 @@ private:
     void SetNativeWake(void* context, void (*wake)(void*) noexcept) noexcept;
 
     /**
+     * @brief Dispatch the native timer source if its deadline precedes regular ready work.
+     * @return True if the timer source was claimed and invoked on the owner.
+     * @throws Any exception raised by a timer callback.
+     */
+    [[nodiscard]] bool TryDispatchNativeTimer();
+
+    /**
+     * @brief Claim the owner-thread timer source when its deadline is ready.
+     * @return Borrowed timer dispatcher or empty work if a task should run first.
+     * @pre The caller holds the queue mutex.
+     */
+    [[nodiscard]] Detail::TaskDispatch TakeNativeTimerLocked() noexcept;
+
+    /**
      * @brief Deadline and insertion number identifying one accepted task.
      */
     using Key = std::pair<TimePoint, std::uint64_t>;

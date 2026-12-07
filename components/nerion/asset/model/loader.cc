@@ -5,8 +5,10 @@
 
 #include "loader.h"
 #include "../fbx/fbx-loader.h"
+#include "../gaussian/gaussian-splat-loader.h"
 #include "../gltf/gltf-loader.h"
 #include "../obj/obj-loader.h"
+#include "../../scene/group.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,7 +17,7 @@
 namespace XOS::Nerion {
 
 /**
- * @brief Dispatch to the FBX, glTF/GLB, or Wavefront OBJ importer by file extension.
+ * @brief Dispatch to a mesh or Gaussian importer by file extension.
  * @param path Filesystem path to the local asset or output file.
  * @return Imported model asset with its scene, materials and any supported animations.
  */
@@ -32,6 +34,11 @@ ModelAsset ModelLoader::Load(const std::filesystem::path& path) const {
     }
     if (extension == ".obj") {
         return {OBJLoader{}.Load(path), {}};
+    }
+    if (extension == ".ply" || extension == ".splat" || extension == ".3dgs") {
+        auto root = std::make_shared<Group>();
+        root->Add(GaussianSplatLoader{}.Load(path));
+        return {std::move(root), {}};
     }
     throw std::invalid_argument("Unsupported model format: " + path.extension().string());
 }

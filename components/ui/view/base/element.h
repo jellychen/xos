@@ -419,6 +419,13 @@ public:
 protected:
 
     /**
+     * @brief Check whether an event would reach a listener on its current propagation path.
+     * @param type Case-sensitive event name.
+     * @return True when the target or an ancestor subscribes to the event.
+     */
+    [[nodiscard]] bool HasEventSubscriber(std::string_view type) const noexcept;
+
+    /**
      * @brief Read an override for controls that paint their own fill.
      * @return The current state background, or no value to use the control's default.
      */
@@ -613,6 +620,19 @@ protected:
     virtual void DescribeAccessibility(AccessibilityNode& node) const;
 
     /**
+     * @brief Read a public editable UTF-16 span without describing the entire control.
+     * @param first First UTF-16 code unit to read.
+     * @param count UTF-16 length of the span.
+     * @return Owned text, or no value for non-editors or invalid ranges.
+     */
+    [[nodiscard]] virtual std::optional<std::u16string> ReadAccessibilityText(
+        std::size_t first, std::size_t count) const {
+        static_cast<void>(first);
+        static_cast<void>(count);
+        return {};
+    }
+
+    /**
      * @brief Mark semantic data dirty when this branch belongs to the exposed tree.
      */
     void InvalidateAccessibilityTree() noexcept;
@@ -663,6 +683,13 @@ protected:
      * @return Disabled context for non-editor views.
      */
     [[nodiscard]] virtual TextInputState GetTextInputState() const;
+
+    /**
+     * @brief Request the parts of the editor context needed for a particular operation.
+     * @param query Requested text and candidate geometry.
+     * @return Context or a disabled snapshot.
+     */
+    [[nodiscard]] virtual TextInputState QueryTextInputState(TextInputQuery query) const;
 
     /**
      * @brief Advance time-dependent content before a frame.

@@ -11,7 +11,9 @@
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Binary SHA-1 digest or 20-byte peer identifier. */
+/**
+ * @brief Binary SHA-1 digest or 20-byte peer identifier.
+ */
 using Digest = std::array<char, 20>;
 
 /**

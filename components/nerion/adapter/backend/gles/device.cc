@@ -21,6 +21,7 @@
 #include "shader/postprocess/color-effects.h"
 #include "shader/postprocess/halftone.h"
 #include "shader/points.h"
+#include "../../glsl-gaussian.h"
 #include "point-program.h"
 #include "../../point-uniforms.h"
 #include "shader/postprocess/bokeh.h"
@@ -42,6 +43,8 @@
 #include "shadow-program.h"
 #include "wide-line-program.h"
 #include "../../lit-draw.h"
+#include "../../depth-function-index.h"
+#include "../../material-blend-state.h"
 #include "../../material-data-cache.h"
 #include "../../morph-deltas.h"
 #include "../../wireframe-indices.h"
@@ -442,6 +445,13 @@ private:
         bool                             ambientGuides);
 
     /**
+     * @brief Draw sorted Gaussian quads into the current transparent scene range.
+     * @param draw Camera-projected Gaussian instances and node opacity.
+     * @param shift Subpixel offset of the current camera sample.
+     */
+    void DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 shift);
+
+    /**
      * @brief Upload an active palette and select rigid or skinned vertex processing.
      * @param location Shader uniform or binding location to update.
      * @param item Recorded item processed by this operation.
@@ -807,6 +817,13 @@ private:
      * @brief Wide line programs with ordinary color or color and empty AO guides.
      */
     std::array<GlesWideLineProgram, 2> wide_line_programs_{};
+
+    /**
+     * @brief Lazily linked Gaussian program, quad attributes and its clip-shift uniform.
+     */
+    GLuint gaussian_program_{};
+    GLuint gaussian_vao_{};
+    GLint gaussian_controls_{-1};
 
     /**
      * @brief Streamed rectangle instances for the current frame.
@@ -1178,6 +1195,8 @@ void GlesDevice::Reset() noexcept {
                 api_.gl_delete_vertex_arrays_(1, &program.vao_);
                 api_.gl_delete_program_(program.name_);
             }
+            api_.gl_delete_vertex_arrays_(1, &gaussian_vao_);
+            api_.gl_delete_program_(gaussian_program_);
             for (const auto& [owner, name] : lookups_) {
                 api_.gl_delete_textures_(1, &name);
             }
@@ -1219,6 +1238,8 @@ void GlesDevice::Reset() noexcept {
     halftone_atlas_program_ = 0;
     point_programs_ = {};
     wide_line_programs_ = {};
+    gaussian_program_ = gaussian_vao_ = 0;
+    gaussian_controls_ = -1;
     morph_textures_.clear();
     backdrop_ = {};
     vao_ = canvas_vao_ = canvas_buffer_ = 0;
@@ -2020,6 +2041,12 @@ void GlesDevice::DrawWideLines(
     const XOS::Nerion::Detail::Draw& draw,
     const WideLineUniforms&  controls,
     bool                     ambientGuides) {
+    constexpr std::array widths{3, 3, 4, 4, 2, 4, 4};
+    constexpr std::array offsets{
+        offsetof(LineSegment, start_), offsetof(LineSegment, end_),
+        offsetof(LineSegment, start_color_), offsetof(LineSegment, end_color_),
+        offsetof(LineSegment, start_distance_),
+        offsetof(LineSegment, previous_), offsetof(LineSegment, next_)};
     auto& program = wide_line_programs_[ambientGuides];
     if (!program.name_) {
         const auto vertex   = GlesWideLineSource(glslWideLineVertex);
@@ -2038,7 +2065,7 @@ void GlesDevice::DrawWideLines(
         program.projection_ = api_.gl_get_uniform_location_(program.name_, "lineProjection");
         api_.gl_gen_vertex_arrays_(1, &program.vao_);
         api_.gl_bind_vertex_array_(program.vao_);
-        for (GLuint attribute = 0; attribute < 5; ++attribute) {
+        for (GLuint attribute = 0; attribute < widths.size(); ++attribute) {
             api_.gl_enable_vertex_attrib_array_(attribute);
             api_.gl_vertex_attrib_divisor_(attribute, 1);
         }
@@ -2046,11 +2073,6 @@ void GlesDevice::DrawWideLines(
     api_.gl_use_program_(program.name_);
     api_.gl_bind_vertex_array_(program.vao_);
     api_.gl_bind_buffer_(GL_ARRAY_BUFFER, Buffer(draw.geometry_));
-    constexpr std::array widths{3, 3, 4, 4, 2};
-    constexpr std::array offsets{
-        offsetof(LineSegment, start_), offsetof(LineSegment, end_),
-        offsetof(LineSegment, start_color_), offsetof(LineSegment, end_color_),
-        offsetof(LineSegment, start_distance_)};
     // One divisor advances the entire segment after all eight corners have read it.
     for (GLuint attribute = 0; attribute < widths.size(); ++attribute) {
         api_.gl_vertex_attrib_pointer_(
@@ -2063,7 +2085,40 @@ void GlesDevice::DrawWideLines(
     api_.gl_uniform4fv_(program.dash_, 1, glm::value_ptr(controls.dash_));
     api_.gl_uniform4fv_(program.projection_, 1, glm::value_ptr(controls.projection_));
     api_.gl_draw_arrays_instanced_(
-        GL_TRIANGLE_STRIP, 0, 8, static_cast<GLsizei>(draw.geometry_->WideLineSegments().size()));
+        GL_TRIANGLE_STRIP, 0, static_cast<GLsizei>(WideLineVertexCount(controls)),
+        static_cast<GLsizei>(draw.geometry_->WideLineSegments().size()));
+    api_.gl_bind_vertex_array_(vao_);
+}
+
+/**
+ * @brief Submit one instance per visible Gaussian using the already-ordered camera buffer.
+ * @param draw Material opacity and packed projection data.
+ * @param shift Current temporal or supersampling shift, in normalized device coordinates.
+ */
+void GlesDevice::DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 shift) {
+    if (!gaussian_program_) {
+        gaussian_program_ = Program(glslGaussianVertex, glslGaussianFragment);
+        gaussian_controls_ = api_.gl_get_uniform_location_(gaussian_program_, "controls");
+        api_.gl_gen_vertex_arrays_(1, &gaussian_vao_);
+        api_.gl_bind_vertex_array_(gaussian_vao_);
+        for (GLuint attribute = 0; attribute < 3; ++attribute) {
+            api_.gl_enable_vertex_attrib_array_(attribute);
+            api_.gl_vertex_attrib_divisor_(attribute, 1);
+        }
+    }
+    api_.gl_use_program_(gaussian_program_);
+    api_.gl_bind_vertex_array_(gaussian_vao_);
+    api_.gl_bind_buffer_(GL_ARRAY_BUFFER, Buffer(draw.geometry_));
+    constexpr std::array offsets{
+        offsetof(ProjectedGaussian, center_), offsetof(ProjectedGaussian, axes_),
+        offsetof(ProjectedGaussian, color_)};
+    for (GLuint attribute = 0; attribute < offsets.size(); ++attribute) {
+        api_.gl_vertex_attrib_pointer_(attribute, 4, GL_FLOAT, GL_FALSE, sizeof(ProjectedGaussian),
+            reinterpret_cast<const void*>(offsets[attribute]));
+    }
+    api_.gl_uniform4f_(gaussian_controls_, shift.x, shift.y, draw.material_.Opacity(), 0);
+    api_.gl_draw_arrays_instanced_(GL_TRIANGLE_STRIP, 0, 4,
+        static_cast<GLsizei>(draw.geometry_->GaussianInstances().size()));
     api_.gl_bind_vertex_array_(vao_);
 }
 
@@ -2616,11 +2671,13 @@ void GlesDevice::DrawScene(
     GLenum frontWinding  = 0;
     GLenum culledFace    = GL_NONE;
     GLenum cullSelection = GL_BACK;
-    bool   blending      = false;
+    auto   blending      = MaterialBlendMode::NONE;
     bool   depthTesting  = true;
     bool   depthWritable = true;
-    // Cache both controls because testing and writing can vary independently of blending.
-    const auto setDepth = [&](bool test, bool write) {
+    GLenum depthFunction = GL_LEQUAL;
+    bool   colorWritable = true;
+    // Cache each depth control independently of the current material blend state.
+    const auto setDepth = [&](bool test, bool write, DepthFunction compare) {
         if (test != depthTesting) {
             if (test) {
                 api_.gl_enable_(GL_DEPTH_TEST);
@@ -2632,6 +2689,24 @@ void GlesDevice::DrawScene(
         if (write != depthWritable) {
             api_.gl_depth_mask_(write ? GL_TRUE : GL_FALSE);
             depthWritable = write;
+        }
+        if (test) {
+            constexpr std::array<GLenum, kDepthFunctions> kDepth{
+                GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS};
+            const auto function = kDepth[DepthFunctionIndex(compare)];
+            if (depthFunction != function) {
+                api_.gl_depth_func_(function);
+                depthFunction = function;
+            }
+        }
+    };
+
+    // Mask every draw buffer together so the color and screen-space guides agree.
+    const auto setColorWrite = [&](bool write) {
+        if (write != colorWritable) {
+            const GLboolean enabled = write ? GL_TRUE : GL_FALSE;
+            api_.gl_color_mask_(enabled, enabled, enabled, enabled);
+            colorWritable = write;
         }
     };
     // Track the selected face even while culling is disabled to avoid redundant GL calls.
@@ -2695,16 +2770,31 @@ void GlesDevice::DrawScene(
         if (captureBackface && !item.CapturesTransmissionBackface()) {
             continue;
         }
-        setDepth(item.material_.depth_test_, item.DepthWrite());
-        if (blending != item.material_.Transparent()) {
-            // A glass range can alternate blended and unblended materials without resorting.
-            blending = !blending;
-            if (blending) {
-                api_.gl_enable_(GL_BLEND);
-                api_.gl_blend_func_(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        setDepth(item.material_.depth_test_, item.DepthWrite(), item.material_.depth_func_);
+        setColorWrite(item.material_.color_write_);
+        const auto mode = item.material_.RasterBlendMode();
+        if (blending != mode) {
+            // Keep the sorted draw order when adjacent materials use different native factors.
+            if (mode != MaterialBlendMode::NONE) {
+                if (blending == MaterialBlendMode::NONE) {
+                    api_.gl_enable_(GL_BLEND);
+                }
+                constexpr std::array<GLenum, 5> kFactors{
+                    GL_ZERO, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR};
+                const auto factors = MaterialBlendFactors(mode);
+                api_.gl_blend_func_separate_(
+                    kFactors[std::size_t(factors.source_rgb_)], kFactors[std::size_t(factors.destination_rgb_)],
+                    kFactors[std::size_t(factors.source_alpha_)], kFactors[std::size_t(factors.destination_alpha_)]);
             } else {
                 api_.gl_disable_(GL_BLEND);
             }
+            blending = mode;
+        }
+        if (!item.geometry_->GaussianInstances().empty()) {
+            setCull(GL_NONE);
+            DrawGaussians(item, pass.clip_shift_);
+            currentProgram = gaussian_program_;
+            continue;
         }
         if (!item.geometry_->WideLineSegments().empty()) {
             // Stroke quads are visible from either side and own their depth policy.
@@ -2953,8 +3043,9 @@ void GlesDevice::DrawScene(
         api_.gl_cull_face_(GL_BACK);
     }
     // Restore the scene defaults before a resolve or another pass takes over the shared context.
-    setDepth(true, true);
-    if (blending) {
+    setDepth(true, true, DepthFunction::LESS_EQUAL);
+    setColorWrite(true);
+    if (blending != MaterialBlendMode::NONE) {
         api_.gl_disable_(GL_BLEND);
     }
     if (samples > 1) {

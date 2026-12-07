@@ -384,6 +384,14 @@ std::optional<std::string_view> Ini::Snapshot::Get(std::string_view section, std
 }
 
 /**
+ * @brief Report support for the portable INI parser.
+ * @return Full support on every build target.
+ */
+SystemSupport Ini::IsCurrentSystemSupported() noexcept {
+    return SystemSupport::SUPPORTED;
+}
+
+/**
  * @brief Construct an empty configuration.
  */
 Ini::Ini() noexcept = default;

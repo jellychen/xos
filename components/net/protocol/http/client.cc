@@ -44,6 +44,11 @@ std::future<Response> Client::RequestAsync(
     return impl_->RequestAsync(method, url, body, std::move(options));
 }
 
+void Client::HeadWithHandler(std::string_view url, RequestOptions options,
+                             std::function<void(Response, std::exception_ptr)> handler) {
+    impl_->RequestWithHandler(Method::HEAD, url, {}, std::move(options), std::move(handler));
+}
+
 /**
  * @brief Submit a request and dispatch its result on the shared callback pool.
  * @param method HTTP method.

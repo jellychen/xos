@@ -33,9 +33,19 @@ struct LineSegment {
      */
     float start_distance_{};
     float end_distance_{};
+
+    /**
+     * @brief Adjacent positions for a continuous path's screen-space joins.
+     * @details Each presence flag occupies the fourth component of its GPU vertex attribute.
+     *          Independent segments and open path endpoints leave the respective flag at zero.
+     */
+    Vec3 previous_;
+    float has_previous_{};
+    Vec3 next_;
+    float has_next_{};
 };
 
-static_assert(sizeof(LineSegment) == 16 * sizeof(float));
+static_assert(sizeof(LineSegment) == 24 * sizeof(float));
 
 }  // namespace XOS::Nerion
 #endif

@@ -5,6 +5,7 @@
 
 #include "timer-scheduler.h"
 #include "../diagnostics/check.h"
+#include "../thread/event-looper.h"
 #include "../thread/sequence-token.h"
 #include "../thread/run-loop.h"
 
@@ -18,7 +19,25 @@ namespace XOS::Common::Detail {
  * @param repeating Whether the timer requires a positive delay.
  */
 TimerScheduler::TimerScheduler(RunLoop& loop, bool repeating) noexcept
-    : queue_(loop.queue_.state_), owning_thread_(loop.owning_thread_), repeating_(repeating) {
+    : TimerScheduler(loop.GetTaskRunner(), repeating) {
+}
+
+/**
+ * @brief Borrow the native loop's task queue.
+ * @param loop Native event loop on the calling thread.
+ * @param repeating Whether the timer requires a positive delay.
+ */
+TimerScheduler::TimerScheduler(EventLooper& loop, bool repeating) noexcept
+    : TimerScheduler(loop.GetTaskRunner(), repeating) {
+}
+
+/**
+ * @brief Record the thread and weak queue shared with the posting handle.
+ * @param runner Handle to an owner-thread dispatch queue.
+ * @param repeating Whether the timer requires a positive delay.
+ */
+TimerScheduler::TimerScheduler(const SequencedTaskRunner& runner, bool repeating) noexcept
+    : queue_(runner.queue_), owning_thread_(runner.owning_thread_), repeating_(repeating) {
     CheckThread();
 }
 

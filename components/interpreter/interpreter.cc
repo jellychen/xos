@@ -54,6 +54,16 @@ MemoryStats Interpreter::GetMemoryStats() const {
 }
 
 /**
+ * @brief Set the observer for JavaScript exceptions escaping this context.
+ * @param handler Callback moved into the context, or empty to stop observing.
+ * @return This interpreter for chaining.
+ */
+Interpreter& Interpreter::SetExceptionHandler(ExceptionHandler handler) {
+    runtime_->SetExceptionHandler(std::move(handler));
+    return *this;
+}
+
+/**
  * @brief Run JavaScript within this instance.
  * @param script Borrowed UTF-8 source.
  * @param sourceName Borrowed name displayed in script errors.

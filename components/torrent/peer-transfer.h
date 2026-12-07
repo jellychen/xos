@@ -11,14 +11,30 @@
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Fetches and verifies the info dictionary via BEP 9 from one peer. */
+/**
+ * @brief Fetches and verifies the info dictionary via BEP 9 from one peer.
+ */
 [[nodiscard]] std::string
-FetchInfo(const Peer& endpoint, const Digest& hash, const Digest& id, const std::atomic_bool& stop);
+FetchInfo(const Peer& endpoint, const Digest& hash, const Digest& id, StopSignal stop);
 
-/** @brief Uses an outgoing peer connection to download available pieces. */
-void DownloadPieces(const Peer& endpoint, const Digest& id, Swarm& swarm, Job& job);
+/**
+ * @brief Uses an outgoing peer connection to download available pieces.
+ * @param endpoint Remote peer endpoint.
+ * @param id Local peer identity.
+ * @param swarm Shared piece scheduler and storage.
+ * @param job Transfer receiving progress and failures.
+ * @param windowLimit Local queue ceiling derived from the transfer's memory budget.
+ */
+void DownloadPieces(
+    const Peer&   endpoint,
+    const Digest& id,
+    Swarm&        swarm,
+    Job&          job,
+    std::size_t   windowLimit);
 
-/** @brief Serves the complete payload and metadata on a verified incoming connection. */
+/**
+ * @brief Serves the complete payload and metadata on a verified incoming connection.
+ */
 void SeedPeer(
     Socket&&                socket,
     const Handshake&        handshake,

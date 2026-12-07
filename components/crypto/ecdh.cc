@@ -9,7 +9,7 @@
 
 // The classic EC API supports the full SEC 1 point-format surface.
 #define OPENSSL_SUPPRESS_DEPRECATED
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <openssl/ec.h>
 #include <openssl/objects.h>

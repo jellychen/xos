@@ -7,7 +7,7 @@
 
 // ENGINE is available only for builds that retain the OpenSSL 3 compatibility interface.
 #define OPENSSL_SUPPRESS_DEPRECATED
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <algorithm>
 #include <array>

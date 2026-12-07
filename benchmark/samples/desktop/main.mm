@@ -7,16 +7,19 @@
 #include "nerion/isolated.h"
 #include "nerion/postprocess/color-lut.h"
 #include "nerion/asset/model/loader.h"
+#include "../../../components/nerion/renderable/gaussian-splats.h"
 #include "nerion/animation/mixer.h"
 #include "nerion/scene/light/ambient.h"
 #include "nerion/scene/light/directional.h"
 #include "dragon-gallery.h"
 #include "dragon-scene.h"
 #include "fatline-showcase.h"
+#include "fatline-spatial.h"
 #include "frame-pacer.h"
 #include "frosted-glass-scene.h"
 #include "indirect-light-scene.h"
 #include "model-camera.h"
+#include "model-orbit.h"
 #include "point-showcase.h"
 #include "morph-showcase.h"
 
@@ -48,6 +51,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -76,11 +80,68 @@ struct GlfwSession {
 };
 
 /**
+ * @brief Input state borrowed by the native window callbacks.
+ */
+class PreviewWindowInput final {
+public:
+
+    /**
+     * @brief Retrieve the state installed by Run before registering callbacks.
+     * @param window Native window where the input event occurred.
+     * @return The state borrowed by this window.
+     */
+    static PreviewWindowInput& From(GLFWwindow* window) noexcept {
+        return *static_cast<PreviewWindowInput*>(glfwGetWindowUserPointer(window));
+    }
+
+    /**
+     * @brief Request a draw and extend the short preview period while the camera moves.
+     */
+    void CameraMoved() noexcept {
+        dirty_ = true;
+        if (preview_cloud_) {
+            preview_until_ = glfwGetTime() + 0.12;
+        }
+    }
+
+    /**
+     * @brief Request one full-resolution draw after the last interactive update.
+     */
+    void Settle() noexcept {
+        if (preview_until_ > 0) {
+            preview_until_ = 0;
+            dirty_ = true;
+        }
+    }
+
+    /**
+     * @brief Whether the presentation needs a new frame.
+     */
+    bool dirty_{true};
+
+    /**
+     * @brief Orbit controls used by directly imported model previews.
+     */
+    std::optional<XOS::Nerion::sample::ModelOrbit> orbit_;
+
+    /**
+     * @brief Full and reduced-density nodes share the same imported group and camera.
+     */
+    std::shared_ptr<XOS::Nerion::GaussianSplats> full_cloud_;
+    std::shared_ptr<XOS::Nerion::GaussianSplats> preview_cloud_;
+
+    /**
+     * @brief Time of the next native-resolution update after the last pointer motion.
+     */
+    double preview_until_{};
+};
+
+/**
  * @brief Mark a static window dirty when the host requests a refresh.
  * @param window Native GLFW window associated with the input or rendering callback.
  */
 void OnWindowRefresh(GLFWwindow* window) {
-    *static_cast<bool*>(glfwGetWindowUserPointer(window)) = true;
+    PreviewWindowInput::From(window).dirty_ = true;
 }
 
 /**
@@ -170,6 +231,10 @@ void Run(int argc, char** argv) {
     unsigned frameRate = 60;
     unsigned gpuBudget = 30;
     unsigned cpuBudget = 30;
+    // Keep the legacy one-core scale when a caller supplies an explicit CPU budget.
+    bool     cpuBudgetSpecified = false;
+    // Replay moving camera poses for native presentation profiling.
+    std::optional<float> orbitProfileScale;
     bool     profile   = false;
     // Deterministic sprite count for the point cloud sample, zero for other scenes.
     unsigned pointCount{};
@@ -196,6 +261,10 @@ void Run(int argc, char** argv) {
     bool                glass            = true;
     bool                frostedGlass     = false;
     bool                fatlineShowcase  = false;
+    bool                fatlineFlat      = false;
+    bool                fatlineWorld     = false;
+    bool                fatlineDashed    = false;
+    bool                fatlineOverhead  = false;
     bool                indirectDemo     = false;
     bool                enableGi         = true;
     bool                enableAo         = true;
@@ -270,6 +339,14 @@ void Run(int argc, char** argv) {
             frostedGlass = true;
         } else if (argument == "--fatline") {
             fatlineShowcase = true;
+        } else if (argument == "--fatline-flat") {
+            fatlineFlat = true;
+        } else if (argument == "--fatline-world") {
+            fatlineShowcase = fatlineWorld = true;
+        } else if (argument == "--fatline-dashed") {
+            fatlineShowcase = fatlineDashed = true;
+        } else if (argument == "--fatline-overhead") {
+            fatlineShowcase = fatlineOverhead = true;
         } else if (argument == "--indirect-light") {
             indirectDemo = true;
         } else if (argument == "--no-gi") {
@@ -332,6 +409,9 @@ void Run(int argc, char** argv) {
             checkSurfaceSize = true;
         } else if (argument == "--profile") {
             profile = true;
+        } else if (argument == "--profile-orbit=full" || argument == "--profile-orbit=half") {
+            orbitProfileScale = argument.ends_with("half") ? 0.5f : 1.0f;
+            profile = true;
         } else if (argument.starts_with("--fps=")) {
             const auto value = argument.substr(6);
             const auto result =
@@ -341,7 +421,9 @@ void Run(int argc, char** argv) {
                 throw std::invalid_argument("Frame rate must be between 0 and 240");
             }
         } else if (argument.starts_with("--gpu-budget=") || argument.starts_with("--cpu-budget=")) {
-            auto&      budget = argument.starts_with("--cpu") ? cpuBudget : gpuBudget;
+            const bool cpuOption = argument.starts_with("--cpu");
+            auto&      budget = cpuOption ? cpuBudget : gpuBudget;
+            cpuBudgetSpecified |= cpuOption;
             const auto value  = argument.substr(13);
             const auto result = std::from_chars(value.data(), value.data() + value.size(), budget);
             if (result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
@@ -384,8 +466,9 @@ void Run(int argc, char** argv) {
         frameLimit = std::max(frameLimit, 24u);
     }
 
-    // Window callbacks borrow the invalidation flag for the lifetime of the native window.
-    bool dirty = true;
+    // Keep the state alive until after the native window and its callbacks are gone.
+    PreviewWindowInput input;
+    bool& dirty = input.dirty_;
     // Opens the test window system and outlives the native window.
     GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -441,10 +524,25 @@ void Run(int argc, char** argv) {
     XOS::Nerion::PerspectiveCamera                    camera;
     XOS::Nerion::AnimationMixer                       mixer;
     std::optional<XOS::Nerion::sample::MorphShowcase> face;
+    std::optional<XOS::Nerion::sample::FatlineSpatialShowcase> fatline;
     // Shared textured mesh animated by the sample.
     std::shared_ptr<XOS::Nerion::Mesh> mesh;
     std::shared_ptr<XOS::Nerion::Points> points;
     if (fatlineShowcase) {
+        fatline.emplace(scene);
+        camera = XOS::Nerion::PerspectiveCamera{40};
+        fatline->Orbit(camera, fatlineOverhead ? -36 : 0, fatlineOverhead ? 66 : 0);
+        if (fatlineWorld) {
+            fatline->ToggleWorldUnits();
+        }
+        if (fatlineDashed) {
+            fatline->ToggleDashes();
+        }
+        renderer.SetClearColor({0.006f, 0.012f, 0.022f, 1});
+        renderer.SetOutputTransform({.srgb_ = true});
+        glfwSetWindowTitle(window.get(), "Nerion FatLine 3D — 拖动旋转 · W 线宽单位 · D 实线／虚线");
+        glfwFocusWindow(window.get());
+    } else if (fatlineFlat) {
         camera = XOS::Nerion::sample::ConfigureFatlineShowcase(scene);
         renderer.SetClearColor({0.006f, 0.012f, 0.022f, 1});
         renderer.SetOutputTransform({.srgb_ = true});
@@ -541,6 +639,17 @@ void Run(int argc, char** argv) {
     } else if (!emptyScene) {
         const auto asset = XOS::Nerion::ModelLoader{}.Load(modelPath);
         scene.Add(asset.scene_);
+        // A Gaussian asset adds one cloud to its imported group.
+        if (asset.scene_->Children().size() == 1) {
+            input.full_cloud_ = std::dynamic_pointer_cast<XOS::Nerion::GaussianSplats>(
+                asset.scene_->Children().front());
+        }
+        constexpr std::size_t kPreviewSplats = 49152;
+        if (input.full_cloud_ && input.full_cloud_->Splats().size() > 2 * kPreviewSplats) {
+            input.preview_cloud_ = input.full_cloud_->CreatePreview(kPreviewSplats);
+            input.preview_cloud_->visible_ = false;
+            asset.scene_->Add(input.preview_cloud_);
+        }
         if (!clipName.empty() || !asset.animations_.empty()) {
             const auto clip = clipName.empty() ? asset.animations_.begin()
                                                : std::ranges::find_if(
@@ -559,6 +668,7 @@ void Run(int argc, char** argv) {
         } else {
             camera = XOS::Nerion::sample::FitModelCamera(*asset.scene_);
         }
+        input.orbit_.emplace(camera);
         renderer.SetOutputTransform({XOS::Nerion::ToneMapping::ACES_FILMIC, exposure, true});
         renderer.SetClearColor({0.035f, 0.055f, 0.08f, 1});
         if (useEnvironment) {
@@ -577,7 +687,8 @@ void Run(int argc, char** argv) {
         scene.Add(fill);
         scene.Add(std::make_shared<XOS::Nerion::AmbientLight>(XOS::Nerion::Color{0.72f, 0.81f, 1, 1}, 0.65f));
         const auto title = std::string{"Nerion — "} + modelPath.stem().string() +
-                           (clipName.empty() ? "" : " — " + std::string{clipName});
+                           (clipName.empty() ? "" : " — " + std::string{clipName}) +
+                           " · 拖动旋转 · 滚轮缩放";
         glfwSetWindowTitle(window.get(), title.c_str());
         glfwFocusWindow(window.get());
         std::cout << "Loaded " << modelPath.filename().string() << ' ' << clipName << std::endl;
@@ -602,6 +713,9 @@ void Run(int argc, char** argv) {
     auto* sambaStage = sambaShowcase ? &renderer.CreateView<XOS::Nerion::SkiaView>() : nullptr;
 #endif
     [[maybe_unused]] auto& sceneView = renderer.CreateView<XOS::Nerion::SceneView>(scene, camera);
+    if (orbitProfileScale && !input.orbit_) {
+        throw std::invalid_argument("Orbit profiling requires a directly loaded --model");
+    }
     if (bokehFocus || unrealBloom || afterimage) {
         // Apply lens effects and the temporal trail in order while leaving the HUD untouched.
         std::vector<XOS::Nerion::PostEffect> effects;
@@ -657,13 +771,75 @@ void Run(int argc, char** argv) {
     }
 
     // Static previews keep the last drawable until the window system asks for another frame.
-    glfwSetWindowUserPointer(window.get(), &dirty);
+    glfwSetWindowUserPointer(window.get(), &input);
     glfwSetWindowRefreshCallback(window.get(), OnWindowRefresh);
     glfwSetFramebufferSizeCallback(window.get(), OnFramebufferSize);
     glfwSetWindowContentScaleCallback(window.get(), OnContentScale);
+    std::optional<std::array<double, 2>> fatlineDrag;
+    constexpr std::array fatlineKeys{GLFW_KEY_W, GLFW_KEY_D};
+    std::array<bool, fatlineKeys.size()> fatlineKeysHeld{};
+    if (input.orbit_) {
+        // Record mouse-down before the first cursor event and cancel a drag if the window loses focus.
+        glfwSetMouseButtonCallback(window.get(), [](GLFWwindow* handle, int button, int action, int) {
+            if (button != GLFW_MOUSE_BUTTON_LEFT) {
+                return;
+            }
+            auto& state = PreviewWindowInput::From(handle);
+            if (action == GLFW_PRESS) {
+                double x, y;
+                glfwGetCursorPos(handle, &x, &y);
+                state.orbit_->BeginDrag({static_cast<float>(x), static_cast<float>(y)});
+            } else {
+                state.orbit_->EndDrag();
+                state.Settle();
+            }
+        });
+        glfwSetWindowFocusCallback(window.get(), [](GLFWwindow* handle, int focused) {
+            if (!focused) {
+                auto& state = PreviewWindowInput::From(handle);
+                state.orbit_->EndDrag();
+                state.Settle();
+            }
+        });
+        // Native callbacks run on the presentation thread. Coalesce input into the next frame.
+        glfwSetCursorPosCallback(window.get(), [](GLFWwindow* handle, double x, double y) {
+            auto& state = PreviewWindowInput::From(handle);
+            if (state.orbit_->Drag({static_cast<float>(x), static_cast<float>(y)})) {
+                state.CameraMoved();
+            }
+        });
+        glfwSetScrollCallback(window.get(), [](GLFWwindow* handle, double, double steps) {
+            auto& state = PreviewWindowInput::From(handle);
+            if (state.orbit_->Zoom(steps)) {
+                state.CameraMoved();
+            }
+        });
+    } else if (fatline) {
+        // Input requests a new frame. A resting inspection camera keeps its last drawable.
+        glfwSetInputMode(window.get(), GLFW_STICKY_KEYS, GLFW_TRUE);
+        glfwSetKeyCallback(window.get(), [](GLFWwindow* handle, int key, int, int, int) {
+            if (key == GLFW_KEY_W || key == GLFW_KEY_D) {
+                OnWindowRefresh(handle);
+            }
+        });
+        glfwSetMouseButtonCallback(window.get(), [](GLFWwindow* handle, int button, int, int) {
+            if (button == GLFW_MOUSE_BUTTON_LEFT) {
+                OnWindowRefresh(handle);
+            }
+        });
+        glfwSetCursorPosCallback(window.get(), [](GLFWwindow* handle, double, double) {
+            if (glfwGetMouseButton(handle, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+                OnWindowRefresh(handle);
+            }
+        });
+    }
     const bool              animated   = mesh || points || !clipName.empty() || simulatePhysics;
     const bool              continuous = animated || face || frameLimit > 0;
-    XOS::Nerion::sample::FramePacer pacer{frameRate, gpuBudget, cpuBudget};
+    // Static model inspection sleeps between input events. Its default budget measures total
+    // host CPU capacity so a parallel camera update does not wait for the equivalent of one core.
+    const unsigned cpuCores = input.orbit_ && (!continuous || orbitProfileScale) && !cpuBudgetSpecified
+        ? std::max(1u, std::thread::hardware_concurrency()) : 1;
+    XOS::Nerion::sample::FramePacer pacer{frameRate, gpuBudget, cpuBudget, cpuCores};
     // Successful frame count, warm-up interval, and drained timing measurements.
     unsigned           frames = 0;
     const unsigned     warmup = std::min(30u, frameLimit / 4);
@@ -707,11 +883,19 @@ void Run(int argc, char** argv) {
     auto   profileCpuStart = lastCpu;
     while (!glfwWindowShouldClose(window.get()) && (frameLimit == 0 || frames < frameLimit)) {
         @autoreleasepool {
+            const double now = glfwGetTime();
+            if (input.preview_until_ > 0 && input.preview_until_ <= now) {
+                input.Settle();
+            }
             if (!dirty && !continuous) {
-                glfwWaitEvents();
+                if (input.preview_until_ > now) {
+                    // Wake once after motion stops so the retained image regains full detail.
+                    glfwWaitEventsTimeout(input.preview_until_ - now);
+                } else {
+                    glfwWaitEvents();
+                }
                 continue;
             }
-            const double now = glfwGetTime();
             if (now < nextFrame) {
                 glfwWaitEventsTimeout(nextFrame - now);
                 continue;
@@ -728,6 +912,43 @@ void Run(int argc, char** argv) {
             float scaleX, scaleY;
             glfwGetWindowContentScale(window.get(), &scaleX, &scaleY);
             renderer.Resize(size, scaleX);
+            if (orbitProfileScale) {
+                input.orbit_->BeginDrag({0, 0});
+                static_cast<void>(input.orbit_->Drag({4, 0}));
+                input.orbit_->EndDrag();
+            }
+            const float rasterScale = orbitProfileScale.value_or(input.preview_until_ > 0 ? 0.5f : 1.0f);
+            if (sceneView.ResolutionScale() != rasterScale) {
+                sceneView.SetResolutionScale(rasterScale);
+                if (input.preview_cloud_) {
+                    input.preview_cloud_->visible_ = rasterScale < 1;
+                    input.full_cloud_->visible_ = !input.preview_cloud_->visible_;
+                }
+            }
+            if (fatline) {
+                for (std::size_t i = 0; i < fatlineKeys.size(); ++i) {
+                    const bool pressed = glfwGetKey(window.get(), fatlineKeys[i]) == GLFW_PRESS;
+                    if (pressed && !fatlineKeysHeld[i]) {
+                        if (fatlineKeys[i] == GLFW_KEY_W) {
+                            fatline->ToggleWorldUnits();
+                        } else {
+                            fatline->ToggleDashes();
+                        }
+                    }
+                    fatlineKeysHeld[i] = pressed;
+                }
+                if (glfwGetMouseButton(window.get(), GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+                    std::array<double, 2> position;
+                    glfwGetCursorPos(window.get(), &position[0], &position[1]);
+                    if (fatlineDrag) {
+                        fatline->Orbit(camera, position[0] - (*fatlineDrag)[0],
+                                              position[1] - (*fatlineDrag)[1]);
+                    }
+                    fatlineDrag = position;
+                } else {
+                    fatlineDrag.reset();
+                }
+            }
             if (face) {
                 auto       selected     = face->Expression();
                 const bool previousLoop = faceLoop;
@@ -798,7 +1019,8 @@ void Run(int argc, char** argv) {
                         hudPaintScale = scaleX;
                         hudPaintSize  = size;
                     }
-                    if (animated || size != scenePaintSize || scenePaintScale != scaleX) {
+                    if (animated || (input.orbit_ && dirty) ||
+                        size != scenePaintSize || scenePaintScale != scaleX) {
                         renderer.UpdateView(sceneView);
                         scenePaintSize  = size;
                         scenePaintScale = scaleX;
@@ -857,6 +1079,11 @@ void Run(int argc, char** argv) {
     glfwSetWindowRefreshCallback(window.get(), nullptr);
     glfwSetFramebufferSizeCallback(window.get(), nullptr);
     glfwSetWindowContentScaleCallback(window.get(), nullptr);
+    glfwSetKeyCallback(window.get(), nullptr);
+    glfwSetMouseButtonCallback(window.get(), nullptr);
+    glfwSetWindowFocusCallback(window.get(), nullptr);
+    glfwSetCursorPosCallback(window.get(), nullptr);
+    glfwSetScrollCallback(window.get(), nullptr);
     glfwSetWindowUserPointer(window.get(), nullptr);
     if (profile && frames > warmup) {
         auto completed = renderer.TakeGpuFrameTimes();

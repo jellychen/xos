@@ -12,6 +12,7 @@
 #include "cursor.h"
 #include "frame-submission.h"
 #include "native-web-view.h"
+#include "text-input-state.h"
 #include "window-frame-action.h"
 #include "window-metrics.h"
 
@@ -40,7 +41,6 @@ class WindowClient;
 class WebView;
 struct PointerEvent;
 struct TextInputEvent;
-struct TextInputState;
 struct ToolPopupPlacement;
 struct WindowOptions;
 
@@ -105,6 +105,25 @@ public:
      */
     [[nodiscard]] std::optional<AccessibilityNode> GetAccessibilityNode(
         const Element& element) const;
+
+    /**
+     * @brief Read a live control with the requested text serialization scope.
+     * @param element Candidate control borrowed for the query.
+     * @param query Properties needed by the adapter.
+     * @return Live properties, or empty for unavailable controls.
+     */
+    [[nodiscard]] std::optional<AccessibilityNode> QueryAccessibilityNode(
+        const Element& element, AccessibilityQuery query) const;
+
+    /**
+     * @brief Read a UTF-16 span without serializing the entire editor.
+     * @param element Borrowed candidate editor.
+     * @param first First UTF-16 code unit to read.
+     * @param count UTF-16 length of the requested span.
+     * @return Owned text or no value for an invalid range, private or unavailable control.
+     */
+    [[nodiscard]] std::optional<std::u16string> GetAccessibilityTextRange(
+        const Element& element, std::size_t first, std::size_t count) const;
 
     /**
      * @brief Query a logical row without requesting its visual realization.
@@ -391,9 +410,16 @@ protected:
 
     /**
      * @brief Inspect the focused editor for the platform's input method.
+     * @param query Requested text and candidate geometry.
      * @return Current client snapshot.
      */
-    [[nodiscard]] TextInputState QueryTextInput() const;
+    [[nodiscard]] TextInputState QueryTextInput(TextInputQuery query = TextInputQuery::FULL) const;
+
+    /**
+     * @brief Choose the context needed for unsolicited native input updates.
+     * @return Parts of the editor state used by UpdateNativeTextInput.
+     */
+    [[nodiscard]] virtual TextInputQuery GetTextInputUpdateQuery() const noexcept;
 
     /**
      * @brief Update the host's native input-method context.

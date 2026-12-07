@@ -1,75 +1,140 @@
 /**
  * @file callback-pool.cc
- * @brief Schedules HTTP and WebSocket application callbacks on separate pools.
+ * @brief Runs all application-facing Net callbacks on a single shared background thread.
  */
 
 #include "callback-pool.h"
+#include "error.h"
+
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <utility>
 
 namespace Net::Detail {
+namespace {
 
 /**
- * @brief Start the shared application callback workers.
+ * @brief Owns the one FIFO dispatcher shared by the Net protocol backends.
  */
-CallbackPool::CallbackPool() {
-    try {
-        for (auto& worker : workers_) {
-            worker = std::thread(&CallbackPool::Run, this);
-        }
-    } catch (...) {
-        Shutdown();
-        throw;
+class CallbackDispatcher final {
+public:
+
+    /**
+     * @brief Start the process-wide callback worker.
+     * @throws std::system_error If the worker cannot start.
+     */
+    CallbackDispatcher() : worker_(&CallbackDispatcher::Run, this) {
     }
-}
+
+    /**
+     * @brief Stop accepting work, drain accepted callbacks, and join the single worker.
+     */
+    ~CallbackDispatcher() {
+        {
+            const std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        ready_.notify_one();
+        worker_.join();
+    }
+
+    /**
+     * @brief Transfer an application callback into the shared FIFO.
+     * @param task Owned callback work item.
+     * @throws Error If dispatch is shutting down.
+     * @throws std::bad_alloc If the queue cannot grow.
+     */
+    void Post(std::function<void()> task) {
+        {
+            const std::lock_guard lock(mutex_);
+            if (stopping_) {
+                throw Error(ErrorKind::CANCELLED, "Net callback dispatcher is shutting down");
+            }
+            tasks_.push_back(std::move(task));
+        }
+        ready_.notify_one();
+    }
+
+private:
+
+    /**
+     * @brief Invoke callbacks serially without holding the queue mutex.
+     */
+    void Run() {
+        for (;;) {
+            std::function<void()> task;
+            {
+                std::unique_lock lock(mutex_);
+                ready_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
+                if (tasks_.empty()) {
+                    return;
+                }
+                task = std::move(tasks_.front());
+                tasks_.pop_front();
+            }
+            task();
+        }
+    }
+
+    /**
+     * @brief Coordination state for producers, the worker, and shutdown.
+     */
+    std::mutex                        mutex_;
+    std::condition_variable           ready_;
+    std::deque<std::function<void()>> tasks_;
+    bool                              stopping_ = false;
+
+    /**
+     * @brief Only thread that invokes application callbacks for Net.
+     */
+    std::thread worker_;
+};
 
 /**
- * @brief Request worker shutdown and let accepted callbacks drain.
+ * @brief Access the single application callback dispatcher for this process.
+ * @return Borrowed dispatcher that outlives the protocol backends that initialize it.
  */
-CallbackPool::~CallbackPool() {
-    Shutdown();
+CallbackDispatcher& Dispatcher() {
+    static CallbackDispatcher dispatcher;
+    return dispatcher;
 }
 
-void CallbackPool::Shutdown() noexcept {
-    {
-        std::lock_guard lock(mutex_);
-        stopping_ = true;
-    }
-    ready_.notify_all();
-    for (auto& worker : workers_) {
-        if (worker.joinable()) {
-            worker.join();
-        }
-    }
-}
+}  // namespace
 
 /**
- * @brief Access the dispatcher for HTTP request completions.
- * @return The process-wide HTTP callback pool.
+ * @brief Access the HTTP payload budget and initialize the shared dispatcher.
+ * @return Process-wide HTTP callback admission state.
  */
 CallbackPool& CallbackPool::Http() {
+    Dispatcher();
     static CallbackPool pool;
     return pool;
 }
 
 /**
- * @brief Access the dispatcher for asynchronous WebSocket events.
- * @return The process-wide WebSocket callback pool.
+ * @brief Access the WebSocket payload budget and initialize the shared dispatcher.
+ * @return Process-wide WebSocket callback admission state.
  */
 CallbackPool& CallbackPool::WebSocket() {
+    Dispatcher();
     static CallbackPool pool;
     return pool;
 }
 
 /**
- * @brief Access the dispatcher for packet capture callbacks.
- * @return The process-wide capture callback pool.
+ * @brief Access packet callback dispatch through the shared worker.
+ * @return Process-wide packet capture callback state.
  */
 CallbackPool& CallbackPool::Capture() {
+    Dispatcher();
     static CallbackPool pool;
     return pool;
 }
 
 /**
- * @brief Reserve space for payload data before queuing a callback.
+ * @brief Reserve space for payload data retained by this protocol's callback.
  * @param bytes Number of payload bytes the callback will retain.
  * @return True if the bytes were reserved.
  */
@@ -78,7 +143,7 @@ bool CallbackPool::TryReservePayload(std::size_t bytes) noexcept {
 }
 
 /**
- * @brief Return reserved space after the callback releases its payload.
+ * @brief Return payload capacity when this protocol's callback releases it.
  * @param bytes Number of previously reserved payload bytes to return.
  */
 void CallbackPool::ReleasePayload(std::size_t bytes) noexcept {
@@ -86,34 +151,13 @@ void CallbackPool::ReleasePayload(std::size_t bytes) noexcept {
 }
 
 /**
- * @brief Queue work for application callback dispatch.
- * @param task Work item to execute on a callback thread.
+ * @brief Queue an application callback on the single shared dispatcher.
+ * @param task Work item to execute on the callback thread.
+ * @throws Error If the dispatcher is shutting down.
+ * @throws std::bad_alloc If work cannot be queued.
  */
 void CallbackPool::Post(std::function<void()> task) {
-    {
-        std::lock_guard lock(mutex_);
-        tasks_.push_back(std::move(task));
-    }
-    ready_.notify_one();
-}
-
-/**
- * @brief Poll or dispatch the work owned by this worker.
- */
-void CallbackPool::Run() {
-    for (;;) {
-        std::function<void()> task;
-        {
-            std::unique_lock lock(mutex_);
-            ready_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
-            if (tasks_.empty()) {
-                return;
-            }
-            task = std::move(tasks_.front());
-            tasks_.pop_front();
-        }
-        task();
-    }
+    Dispatcher().Post(std::move(task));
 }
 
 }  // namespace Net::Detail

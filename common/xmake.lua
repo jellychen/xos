@@ -1,5 +1,9 @@
 local common_apple = is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros")
-local common_posix_io = common_apple or is_plat("linux", "bsd", "android")
+local apple_event_looper_backend = {
+    macosx = "macos", iphoneos = "ios", watchos = "watchos",
+    appletvos = "tvos", applexros = "visionos"
+}
+local common_posix_io = common_apple or is_plat("linux", "bsd", "android", "harmony")
 local common_windows = is_plat("windows", "mingw")
 local tbb_root = get_config("tbb_root") or ""
 local common_onetbb = tbb_root ~= "" or has_config("common_onetbb")
@@ -20,8 +24,9 @@ target("common")
         "(files/enumerator.h)", "(files/enumeration-options.h)", "(files/entry.h)",
         "(files/temporary-directory.h)", "(functional/*.h)", "(json/codec.h)", "(memory/*.h)",
         "(metrics/*.h)", "(numerics/*.h)", "(observer/*.h)", "(path/path.h)", "(process/command-line.h)", "(process/process.h)", "(strings/*.h)",
-        "(thread/bind-post-task.h)", "(thread/post-task-and-reply.h)", "(thread/run-loop.h)",
+        "(thread/bind-post-task.h)", "(thread/event-looper.h)", "(thread/post-task-and-reply.h)", "(thread/run-loop.h)",
         "(thread/scoped-blocking-call.h)", "(thread/sequence-token.h)", "(thread/sequenced-task-runner.h)",
+        "(thread/stop-*.h)",
         "(thread/task-environment.h)", "(thread/task-queue.h)", "(thread/task-runner-options.h)",
         "(thread/task-runner.h)", "(thread/task-ticket.h)", "(thread/task-traits.h)",
         "(thread/waitable-event-watcher.h)", "(thread/waitable-event.h)",
@@ -38,13 +43,14 @@ target("common")
     add_headerfiles("(files/tempfile/*.h)", {prefixdir = "common"})
     add_headerfiles("(files/shutil/shutil.h)", "(files/shutil/archive.h)",
         "(files/shutil/disk-usage.h)", "(files/shutil/tree-options.h)", {prefixdir = "common"})
-    add_headerfiles("(time/timer-scheduler.h)", {prefixdir = "common"})
+    add_headerfiles("(time/timer-scheduler.h)", "(timer/timer.h)", "(timer/timer-handle.h)",
+        {prefixdir = "common"})
     add_headerfiles("(threading/parallel.h)", "(threading/parallel-options.h)",
         {prefixdir = "common"})
     add_files("diagnostics/*.cc", "files/*.cc", "files/shutil/*.cc", "files/tempfile/*.cc",
         "files/filecmp/*.cc", "functional/*.cc", "json/*.cc", "memory/*.cc", "metrics/*.cc",
         "numerics/*.cc", "path/*.cc", "process/*.cc", "random/*.cc", "strings/*.cc", "thread/*.cc",
-        "threading/*.cc", "time/*.cc", "types/*.cc", "uuid/*.cc")
+        "thread/backend/task-event-looper.cc", "threading/*.cc", "time/*.cc", "timer/*.cc", "types/*.cc", "uuid/*.cc")
     if common_onetbb then
         add_defines("COMMON_HAS_ONETBB")
         if tbb_root ~= "" then
@@ -67,21 +73,28 @@ target("common")
         end
     end
     if common_apple then
-        add_headerfiles("(thread/apple/run-loop.h)", {prefixdir = "common"})
-        add_files("thread/apple/run-loop.mm")
+        add_headerfiles("(thread/backend/apple/run-loop.h)", {prefixdir = "common"})
+        add_files("thread/backend/apple/*.mm")
+        local backend = apple_event_looper_backend[get_config("plat") or os.host()]
+        add_files("thread/backend/" .. backend .. "/*.mm")
         add_frameworks("CoreFoundation", {public = true})
+        if is_plat("macosx") then
+            add_frameworks("Foundation", {public = true})
+        end
     end
     if common_posix_io then
-        add_headerfiles("(thread/posix/io-run-loop.h)", {prefixdir = "common"})
-        add_files("thread/posix/io-run-loop.cc", "thread/posix/io-poller*.cc")
+        add_headerfiles("(thread/backend/posix/io-run-loop.h)", {prefixdir = "common"})
+        add_files("thread/backend/posix/*.cc")
         add_defines("COMMON_HAS_POSIX_IO_RUN_LOOP", {public = true})
     end
+    if is_plat("linux", "android") then
+        add_files("thread/backend/linux/*.cc")
+    end
     if common_windows then
-        add_headerfiles("(thread/windows/run-loop.h)", "(thread/windows/io-run-loop.h)",
-            "(thread/windows/job-notification.h)",
+        add_headerfiles("(thread/backend/windows/run-loop.h)", "(thread/backend/windows/io-run-loop.h)",
+            "(thread/backend/windows/job-notification.h)",
             {prefixdir = "common"})
-        add_files("thread/windows/run-loop.cc", "thread/windows/io-run-loop.cc",
-            "thread/windows/job-notification.cc")
+        add_files("thread/backend/windows/*.cc")
         add_syslinks("user32", "bcrypt", "shlwapi", {public = true})
         add_defines("COMMON_HAS_WINDOWS_RUN_LOOP", {public = true})
         add_defines("COMMON_HAS_WINDOWS_IO_RUN_LOOP", {public = true})
@@ -90,7 +103,12 @@ target("common")
         add_syslinks("pthread", {public = true})
     elseif is_plat("android") then
         set_runtimes("c++_shared")
-        add_syslinks("dl", {public = true})
+        add_files("thread/backend/android/*.cc")
+        add_syslinks("android", "dl", {public = true})
+    elseif is_plat("harmony") then
+        add_headerfiles("(thread/backend/harmony/event-looper.h)", {prefixdir = "common"})
+        add_files("thread/backend/harmony/*.cc")
+        add_syslinks("ace_napi.z", {public = true})
     end
     if is_plat("android", "harmony") then
         add_cxflags("-fPIC")

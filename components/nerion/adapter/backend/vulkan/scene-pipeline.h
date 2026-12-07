@@ -7,6 +7,8 @@
 #define NXR_ADAPTER_VULKAN_SCENE_PIPELINE_H
 
 #include "../../frame.h"
+#include "../../depth-function-index.h"
+#include "../../material-blend-state.h"
 #include "buffer.h"
 #include "deformation-frame.h"
 #include "lit-frame.h"
@@ -146,7 +148,7 @@ private:
         bool                  deformed,
         bool                  textured,
         bool                  lit,
-        bool                  blended,
+        MaterialBlendMode      blendMode,
         bool                  glass,
         bool                  shadowed,
         unsigned              facing,
@@ -157,21 +159,30 @@ private:
         VkPipeline&           pipeline,
         unsigned              guideMode,
         bool                  instanced = false,
-        bool                  backFaces = false);
+        bool                  backFaces = false,
+        DepthFunction         compare = DepthFunction::LESS_EQUAL);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
      * @param raster Destination color, sample and guide variant.
      * @param variant Shader and facing variant within that raster format.
-     * @param blended Whether color blending is enabled.
+     * @param blendMode Fixed-function operation for scene color.
      * @param depthTest Whether to test the camera depth buffer.
      * @param depthWrite Whether a passing fragment updates the camera depth buffer.
      * @param backFaces Whether the pipeline draws only back faces.
      * @return Slot owned by this device and initially empty on first use.
      */
     [[nodiscard]] VkPipeline& MeshColorPipeline(
-        unsigned raster, unsigned variant, bool blended, bool depthTest, bool depthWrite,
+        unsigned raster, unsigned variant, MaterialBlendMode blendMode, bool depthTest, bool depthWrite,
         bool backFaces = false);
+
+    /**
+     * @brief Reuse a pipeline slot or select its lazily allocated comparison variant.
+     * @param standard Stable cache slot for this draw with the default comparison.
+     * @param draw Packet supplying depth testing and the authored comparison.
+     * @return Slot with the same configuration and the requested depth function.
+     */
+    [[nodiscard]] VkPipeline& DepthPipeline(VkPipeline& standard, const struct Draw& draw);
 
     /**
      * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
@@ -236,24 +247,34 @@ private:
     std::unordered_map<unsigned, VkPipeline> alternate_raster_pipelines_;
 
     /**
+     * @brief Store alternate comparisons beside their stable default slots only when used.
+     */
+    std::unordered_map<const VkPipeline*, std::array<VkPipeline, kDepthFunctions>> comparison_pipelines_;
+
+    /**
      * @brief Unlit line pipelines by topology, material and depth policy.
      */
-    std::array<std::array<VkPipeline, 128>, raster_count_> line_pipelines_{};
+    std::array<std::array<VkPipeline, 64 * kMaterialBlendModes>, raster_count_> line_pipelines_{};
 
     /**
      * @brief Depth-fading mirror pipelines by framebuffer and front-face orientation.
      */
-    std::array<std::array<VkPipeline, 24>, raster_count_> depth_mirror_pipelines_{};
+    std::array<std::array<VkPipeline, 24 * kMaterialBlendModes>, raster_count_> depth_mirror_pipelines_{};
 
     /**
      * @brief Instanced wide-line pipelines by target format, blending and depth policy.
      */
-    std::array<std::array<VkPipeline, 8>, raster_count_> wide_line_pipelines_{};
+    std::array<std::array<VkPipeline, 4 * kMaterialBlendModes>, raster_count_> wide_line_pipelines_{};
+
+    /**
+     * @brief Gaussian quad pipelines keyed by target format and raster sample count.
+     */
+    std::array<VkPipeline, raster_count_> gaussian_pipelines_{};
 
     /**
      * @brief Point pipelines indexed by color format, topology, maps, blend and depth policy.
      */
-    std::array<std::array<VkPipeline, 128>, raster_count_> point_pipelines_{};
+    std::array<std::array<VkPipeline, 64 * kMaterialBlendModes>, raster_count_> point_pipelines_{};
 
     /**
      * @brief Depth-only variants selected by topology, material, deformation and culling.

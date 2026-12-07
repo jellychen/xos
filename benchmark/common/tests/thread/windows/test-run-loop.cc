@@ -3,7 +3,9 @@
  * @brief Exercises native Win32 message dispatch, wakeups, delays and shutdown.
  */
 
-#include "../../../../../common/thread/windows/run-loop.h"
+#include "../../../../../common/thread/backend/windows/run-loop.h"
+#include "../../../../../common/thread/event-looper.h"
+#include "../../../../../common/timer/timer.h"
 #include "../detail/test-native-task-runner.h"
 #include "../../../../../common/thread/post-task-and-reply.h"
 #include "../../../../../common/diagnostics/check.h"
@@ -67,8 +69,8 @@ void CheckNativeScheduling() {
     WindowsRunLoop loop(4);
     const auto     runner = loop.GetTaskRunner();
     WaitableEvent  sleeping(Mode::MANUAL);
-    const auto     canceled = loop.TryPostCancelableAt(
-        Task([] { CHECK(false); }), Deadline::After(30s).GetTimePoint());
+    const auto     canceled =
+        loop.TryPostCancelableAt(Task([] { CHECK(false); }), Deadline::After(30s).GetTimePoint());
     CHECK(canceled && canceled.IsPending());
     bool delivered = false;
 
@@ -215,6 +217,31 @@ void CheckNativeQueueSaturation() {
     CHECK(PumpUntil([&] { return delivered; }));
 }
 
+/**
+ * @brief Deliver a cross-thread task and timer through the Win32 host's hidden window.
+ */
+void CheckEventLooperHostTimer() {
+    auto created = EventLooper::Create(EventLooper::Mode::HOST);
+    CHECK(created);
+    auto&       loop   = *created.GetValue();
+    const auto  runner = EventLooper::CurrentTaskRunner();
+    bool        fired  = false;
+    std::thread producer([&] {
+        CHECK(EventLooper::Current() == nullptr && Timer::Current() == nullptr);
+        CHECK(runner.TryPost(Task([&] {
+            CHECK(runner.RunsTasksInCurrentSequence() && EventLooper::Current() == &loop);
+            CHECK(Timer::Current()->SetTimeout(
+                [&] {
+                    CHECK(runner.RunsTasksInCurrentSequence());
+                    fired = true;
+                },
+                5));
+        })));
+    });
+    CHECK(PumpUntil([&] { return fired; }));
+    producer.join();
+}
+
 }  // namespace
 
 /**
@@ -228,6 +255,7 @@ void TestWindowsRunLoop() {
     CheckBatchAndShutdown();
     CheckNativeQueueSaturation();
     CheckNativeTaskRunnerLifetime(std::make_unique<WindowsRunLoop>(2));
+    CheckEventLooperHostTimer();
 }
 
 }  // namespace XOS::Common::Tests

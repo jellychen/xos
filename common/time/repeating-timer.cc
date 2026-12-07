@@ -17,6 +17,13 @@ RepeatingTimer::RepeatingTimer(RunLoop& loop) noexcept : scheduler_(loop, true) 
 }
 
 /**
+ * @brief Bind an idle repeating timer to the native event loop.
+ * @param loop Native scheduling loop on the calling thread.
+ */
+RepeatingTimer::RepeatingTimer(EventLooper& loop) noexcept : scheduler_(loop, true) {
+}
+
+/**
  * @brief Queue one invocation that retains the user's callable and interval.
  * @param interval Positive time until eligibility.
  * @param callback User callable to share across invocations.

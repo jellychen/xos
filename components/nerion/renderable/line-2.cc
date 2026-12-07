@@ -36,6 +36,9 @@ Geometry::Geometry(std::vector<LineSegment>&& segments)
     double distance = 0;
     // Distances follow each segment rather than the gap between independent segments.
     for (auto& segment : wide_segments_) {
+        wide_line_varying_axes_ |= unsigned(segment.start_.x_ != segment.end_.x_) |
+                                 (unsigned(segment.start_.y_ != segment.end_.y_) << 1) |
+                                 (unsigned(segment.start_.z_ != segment.end_.z_) << 2);
         for (const auto& endpoint : {segment.start_, segment.end_}) {
             if (!std::isfinite(endpoint.x_) || !std::isfinite(endpoint.y_) ||
                 !std::isfinite(endpoint.z_)) {
@@ -108,7 +111,16 @@ std::shared_ptr<const Geometry> Line2::CreateGeometry(
         const auto  first = i * (pairs ? 2 : 1);
         const auto& start = points[first];
         const auto& end   = points[(first + 1) % points.size()];
-        segments.push_back({start.position_, end.position_, start.color_, end.color_});
+        LineSegment segment{start.position_, end.position_, start.color_, end.color_};
+        if (!pairs && (loop || i != 0)) {
+            segment.previous_     = points[first == 0 ? points.size() - 1 : first - 1].position_;
+            segment.has_previous_ = 1.0f;
+        }
+        if (!pairs && (loop || i + 1 < count)) {
+            segment.next_     = points[(first + 2) % points.size()].position_;
+            segment.has_next_ = 1.0f;
+        }
+        segments.push_back(segment);
     }
     return std::make_shared<Geometry>(std::move(segments));
 }

@@ -3,7 +3,7 @@
  * @brief Imports a PKCS#12 identity in memory through Apple Security.
  */
 
-#include "../../detail/tls-context.h"
+#include "../../tls-context.h"
 #include "tls-session.h"
 #include "identity.h"
 

@@ -98,6 +98,13 @@ public:
     [[nodiscard]] TextInputState GetTextInputState() const override;
 
     /**
+     * @brief Read the required editor context and translate candidate geometry if requested.
+     * @param query Requested text and candidate geometry.
+     * @return Current editor snapshot in native client coordinates.
+     */
+    [[nodiscard]] TextInputState QueryTextInputState(TextInputQuery query) const override;
+
+    /**
      * @brief Collect semantic controls in the visible layout and in-window popup.
      * @return Live controls in their layout order.
      */
@@ -117,6 +124,25 @@ public:
      */
     [[nodiscard]] std::optional<AccessibilityNode> GetAccessibilityNode(
         const Element& element) const override;
+
+    /**
+     * @brief Resolve a visible control without materializing its editable value unless requested.
+     * @param element Candidate previously exposed to native accessibility.
+     * @param query Properties needed by the adapter.
+     * @return Live properties, or no value for a hidden or detached control.
+     */
+    [[nodiscard]] std::optional<AccessibilityNode> QueryAccessibilityNode(
+        const Element& element, AccessibilityQuery query) const override;
+
+    /**
+     * @brief Validate the live control before reading a public UTF-16 span.
+     * @param element Candidate previously exposed to native accessibility.
+     * @param first First UTF-16 code unit to read.
+     * @param count UTF-16 length of the span.
+     * @return Owned text, or no value for an invalid range or target.
+     */
+    [[nodiscard]] std::optional<std::u16string> GetAccessibilityTextRange(
+        const Element& element, std::size_t first, std::size_t count) const override;
 
     /**
      * @brief Read a logical row's current attributes and clipped window geometry.

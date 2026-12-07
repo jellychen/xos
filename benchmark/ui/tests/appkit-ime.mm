@@ -19,6 +19,7 @@
 #import <objc/runtime.h>
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <optional>
@@ -84,6 +85,32 @@ class ImeSessionEditor final : public TextField {
 public:
 
     using TextField::HasMarkedText;
+
+    /**
+     * @brief Exercise scoped queries or require a full snapshot for the comparison run.
+     * @param fullSnapshots True to resolve text and geometry for every request.
+     */
+    void SetFullSnapshots(bool fullSnapshots) noexcept {
+        full_snapshots_ = fullSnapshots;
+    }
+
+protected:
+
+    /**
+     * @brief Return the requested snapshot or the full comparison snapshot.
+     * @param query Scope selected by the native adapter.
+     * @return Current editor context.
+     */
+    TextInputState QueryTextInputState(TextInputQuery query) const override {
+        return TextField::QueryTextInputState(full_snapshots_ ? TextInputQuery::FULL : query);
+    }
+
+private:
+
+    /**
+     * @brief True for the full-snapshot comparison path.
+     */
+    bool full_snapshots_ = false;
 };
 
 /**
@@ -485,6 +512,85 @@ bool CheckAppKitImeSessions(Application& app) {
                       << " resumed=" << resumed << '\n';
         }
         return confirmed && switched && isolated && cleared && resumed;
+    }
+}
+
+/**
+ * @brief Measure AppKit selection and commit callbacks against a half-million-character editor.
+ * @param app Application providing the real NSTextInputClient view.
+ * @param output Destination for callback and candidate layout timings.
+ * @return True if the selection, marked replacement, surrounding text and caret remain correct.
+ */
+bool CheckAppKitLargeInputQueries(Application& app, std::ostream& output) {
+    @autoreleasepool {
+        auto window = app.OpenWindow(
+            {.title_       = "NXR UI integration check",
+             .width_       = 720,
+             .height_      = 480,
+             .render_mode_ = RenderMode::CPU});
+        auto  field = std::make_shared<ImeSessionEditor>();
+        auto  host  = ElementHost::Attach(window, field);
+        auto* view  = static_cast<NSView<NSTextInputClient>*>(GetIntegrationView());
+        if (!host || !view || !FocusWindow(app, view.window) || !field->RequestFocus() ||
+            !field->SetMultiline(true)) {
+            return false;
+        }
+        field->Layout(SkSize::Make(720, 480));
+        std::string tail;
+        tail.reserve(1500000);
+        for (int index = 0; index < 500000; ++index) {
+            tail += "文";
+        }
+        const auto document  = "A😎Z" + tail;
+        const auto committed = "A字Z" + tail;
+        const auto elapsed   = [](Window::Clock::time_point start) {
+            return std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+        };
+        for (const bool full : {true, false}) {
+            field->SetFullSnapshots(full);
+            if (!field->SetText(document)) {
+                return false;
+            }
+            field->SetSelection(1, 3);
+            [view setMarkedText:@"候補候"
+                   selectedRange:NSMakeRange(2, 0)
+                replacementRange:NSMakeRange(1, 2)];
+            const auto range = view.markedRange;
+            if (!view.hasMarkedText || !NSEqualRanges(range, NSMakeRange(1, 3))) {
+                return false;
+            }
+            std::array<double, 64> selection{};
+            for (auto& sample : selection) {
+                const auto selectionStart = Window::Clock::now();
+                const auto selected       = [view selectedRange];
+                sample                    = elapsed(selectionStart);
+                if (!NSEqualRanges(selected, NSMakeRange(3, 0))) {
+                    return false;
+                }
+            }
+            std::ranges::sort(selection);
+            NSRange    returned{};
+            const auto nearby      = [view attributedSubstringForProposedRange:NSMakeRange(0, 5)
+                                                              actualRange:&returned];
+            const auto commitStart = Window::Clock::now();
+            [view insertText:@"字" replacementRange:range];
+            const auto commitMs       = elapsed(commitStart);
+            const auto selected       = view.selectedRange;
+            const auto candidateStart = Window::Clock::now();
+            const auto candidate   = [view firstRectForCharacterRange:selected actualRange:nullptr];
+            const auto candidateMs = elapsed(candidateStart);
+            if (!NSEqualRanges(returned, NSMakeRange(0, 5)) ||
+                ![nearby.string isEqualToString:@"A候補候Z"] || view.hasMarkedText ||
+                !NSEqualRanges(selected, NSMakeRange(2, 0)) || candidate.size.height <= 1 ||
+                field->GetText() != committed) {
+                return false;
+            }
+            output << (full ? "Full" : "Scoped") << " AppKit editor query (ms), selection p50 "
+                   << selection[selection.size() / 2] << ", commit callback " << commitMs
+                   << ", immediate candidate " << candidateMs << '\n';
+        }
+        window->Close();
+        return true;
     }
 }
 

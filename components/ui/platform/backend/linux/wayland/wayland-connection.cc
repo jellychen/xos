@@ -14,6 +14,7 @@
 #include "xdg-shell.h"
 #include "../backends.h"
 #include "../../../pointer-event.h"
+#include "../../../../../../common/thread/event-looper.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -671,6 +672,10 @@ void WaylandConnection::SetPointerCursor(WaylandWindow* window, const Cursor& cu
  * @return True while the server connection is healthy.
  */
 bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
+    using XOS::Common::EventLooper;
+    if (auto* looper = EventLooper::Current(); looper && looper->DispatchHostEvents()) {
+        timeout = std::chrono::milliseconds::zero();
+    }
     const auto dispatchReady = [&] {
         if (wl_display_dispatch_pending(display_) < 0) {
             return false;
@@ -699,8 +704,10 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
         }
         events |= POLLOUT;
     }
+    const auto*         host = EventLooper::Current();
     std::vector<pollfd> descriptors{
-        {wl_display_get_fd(display_), events, 0}
+        {          wl_display_get_fd(display_), events, 0},
+        {host ? host->GetHostDescriptor() : -1, POLLIN, 0},
     };
     clipboard_->Prepare(descriptors, timeout);
     timeout = input_->LimitRepeatWait(timeout);
@@ -718,7 +725,14 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
     if ((result < 0 && pollError != EINTR) || (ready & (POLLERR | POLLHUP | POLLNVAL))) {
         return false;
     }
-    clipboard_->Process(std::span<const pollfd>(descriptors).subspan(1));
+    clipboard_->Process(std::span<const pollfd>(descriptors).subspan(2));
+    // Common callbacks may use Wayland, so deliver them only after read or cancel.
+    if (descriptors[1].revents & POLLIN) {
+        if (auto* looper = EventLooper::Current();
+            looper && looper->GetHostDescriptor() == descriptors[1].fd) {
+            looper->DispatchHostEvents();
+        }
+    }
     return dispatchReady();
 }
 

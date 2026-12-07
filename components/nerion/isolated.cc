@@ -409,6 +409,21 @@ void Isolated::SetOutputTransform(OutputTransform transform) {
 }
 
 /**
+ * @brief Replace the renderer-local curve and snapshot its application inputs.
+ * @param options Program, textures and finite application uniforms for the output pass.
+ * @throws std::invalid_argument If an installed program has a nonfinite uniform.
+ */
+void Isolated::SetCustomToneMapping(const ShaderOptions& options) {
+    impl_->RequireRenderThread();
+    if (!options.program_) {
+        impl_->compositor_.SetCustomToneMapping({});
+        return;
+    }
+    // The shared ShaderPass validator snapshots options before the previous curve is replaced.
+    impl_->compositor_.SetCustomToneMapping(PostEffect::Shader(options).ShaderSettings());
+}
+
+/**
  * @brief Replace the ordered effect stack run after View Tree composition.
  * @param effects Full-frame effects. Place OUTPUT where conversion should occur, or omit it to
  * use display color throughout the stack. An empty list skips the effects.

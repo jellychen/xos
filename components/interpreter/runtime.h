@@ -79,6 +79,12 @@ public:
     [[nodiscard]] MemoryStats GetMemoryStats() const;
 
     /**
+     * @brief Replace the exception observer for this context.
+     * @param handler New callback, or empty to remove the current callback.
+     */
+    void SetExceptionHandler(Interpreter::ExceptionHandler handler);
+
+    /**
      * @brief Compile and run source in the persistent context.
      * @param script Borrowed UTF-8 source.
      * @param sourceName Resource name used for diagnostics.
@@ -581,6 +587,11 @@ private:
      * @brief Original Reflect.set, retained independently of changes to script globals.
      */
     v8::Global<v8::Function> reflect_set_;
+
+    /**
+     * @brief Shares the observer with any notification already in progress.
+     */
+    std::shared_ptr<Interpreter::ExceptionHandler> exception_handler_;
 
     /**
      * @brief Callback storage kept stable until the isolate has been disposed.

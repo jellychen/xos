@@ -8,6 +8,7 @@
 
 #include "accessibility-list.h"
 #include "accessibility-row-id.h"
+#include "accessibility-text.h"
 
 #include "include/core/SkRect.h"
 
@@ -16,6 +17,21 @@
 #include <variant>
 
 namespace XOS::UI {
+
+/**
+ * @brief Scope of an accessibility snapshot.
+ */
+enum class AccessibilityQuery {
+    /**
+     * @brief Fetch geometry, roles and control state without serialized editable text.
+     */
+    METADATA,
+
+    /**
+     * @brief Include the public editable text value if present.
+     */
+    FULL,
+};
 
 /**
  * @brief Semantic roles independent of the native accessibility API.
@@ -70,7 +86,6 @@ enum class AccessibilityRole {
      * @brief A logical list row, whether or not a row view is currently realized.
      */
     ROW,
-
 };
 
 /**
@@ -96,7 +111,6 @@ enum class AccessibilityAction {
      * @brief Bring a logical row into its list's viewport.
      */
     SCROLL_TO_VISIBLE,
-
 };
 
 /**
@@ -142,6 +156,16 @@ struct AccessibilityNode {
      * @brief Whether a logical row has an application activation handler.
      */
     bool row_pressable_ = false;
+
+    /**
+     * @brief Length and selection of a public editable value, including an empty value.
+     */
+    std::optional<AccessibilityText> text_;
+
+    /**
+     * @brief Requested serialization scope passed to the component's description hook.
+     */
+    AccessibilityQuery query_ = AccessibilityQuery::FULL;
 };
 
 }

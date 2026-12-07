@@ -3,7 +3,7 @@
  * @brief Exercises native job completion messages through the shared Windows I/O loop.
  */
 
-#include "../../../../../common/thread/windows/io-run-loop.h"
+#include "../../../../../common/thread/backend/windows/io-run-loop.h"
 #include "../../../../../common/diagnostics/check.h"
 
 #include <array>

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string_view>
 
 namespace XOS::Torrent {
 
@@ -42,6 +43,31 @@ public:
     Client& operator=(const Client&) = delete;
 
     /**
+     * @brief Downloads a torrent and waits until the verified files are available.
+     * @param source A UTF-8 .torrent path or a magnet URI.
+     * @param destination Directory for the files. Defaults to downloads in the working directory.
+     * @param peers Optional peer endpoints for a local or trackerless swarm.
+     * @return The finished transfer. It seeds while the client remains alive.
+     */
+    [[nodiscard]] Transfer Download(
+        std::string_view             source,
+        const std::filesystem::path& destination = "downloads",
+        std::span<const Peer>        peers       = {});
+
+    /**
+     * @brief Starts a torrent download in the background.
+     * @param source A UTF-8 .torrent path or a magnet URI.
+     * @param destination Directory for the files. Defaults to downloads in the working directory.
+     * @param peers Optional peer endpoints for a local or trackerless swarm.
+     * @return A handle for checking progress, waiting, or canceling.
+     * @throws std::exception The input text is invalid, the queue is full, or submission fails.
+     */
+    [[nodiscard]] Transfer DownloadAsync(
+        std::string_view             source,
+        const std::filesystem::path& destination = "downloads",
+        std::span<const Peer>        peers       = {});
+
+    /**
      * @brief Downloads and verifies a torrent on the calling thread's behalf.
      * @param source Local metadata or magnet URI.
      * @param destination Payload directory. Existing data is checked and reused.
@@ -60,6 +86,7 @@ public:
      * @param destination Payload directory, copied before returning.
      * @param peers Optional explicit endpoints, copied before returning.
      * @return A handle that can report progress, wait for completion, or stop the transfer.
+     * @throws std::exception The queue is full or submission fails.
      */
     [[nodiscard]] Transfer DownloadAsync(
         const Source&                source,
@@ -68,9 +95,9 @@ public:
 
     /**
      * @brief Reads the session's listening port.
-     * @return The port, or zero while no socket is listening.
+     * @return Port assigned to this client's listening socket.
      */
-    [[nodiscard]] std::uint16_t ListenPort() const;
+    [[nodiscard]] std::uint16_t ListenPort() const noexcept;
 
 private:
 

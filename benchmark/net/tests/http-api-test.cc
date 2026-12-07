@@ -2,6 +2,7 @@
 
 #include "http-download-test.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 
@@ -187,6 +188,82 @@ void TestUploadLimits(std::string_view origin) {
     Expect(monitor.Get("/queue-release").status_ == 200, "The upload queue fixture did not release");
 }
 
+/**
+ * @brief Verify ping outcomes, callback affinity, and cancellation against the loopback fixture.
+ * @param origin Origin of the HTTP fixture.
+ */
+void TestConnectivity(std::string_view origin) {
+    const std::string base = std::string(origin) + "/api";
+    PingClient ping;
+    auto batch = ping.PingAll({base + "/parallel-first", base + "/parallel-second", base + "/missing"});
+    Expect(batch.size() == 3 && batch[0].http_status_ == 200 && batch[1].http_status_ == 200 &&
+               batch[2].IsReachable() && batch[2].http_status_ == 404,
+           "Parallel ping did not start both requests or lost their order");
+    Expect(ping.Ping(base + "/download-redirect").http_status_ == 302, "Ping followed a redirect");
+    Expect(ping.Ping(base + "/slow", 50ms).status_ == PingStatus::TIMEOUT, "Ping ignored its timeout");
+    Expect(ping.Ping("ftp://127.0.0.1").status_ == PingStatus::INVALID_TARGET &&
+               ping.Ping(base, 0ms).status_ == PingStatus::INVALID_TARGET,
+           "Ping accepted an invalid URL scheme or timeout");
+
+    for (const auto& ip : ping.PingAll({"127.0.0.1", "::1"})) {
+        if (std::getenv("NET_REQUIRE_ICMP") || ip.status_ != PingStatus::UNAVAILABLE) {
+            Expect(ip.IsReachable() && ip.http_status_ == 0, "Loopback ICMP ping failed");
+        }
+    }
+
+    std::thread::id dispatcher;
+    Client http;
+    auto httpCallback = http.GetWithCallbacks(base + "/inspect", {
+        .on_response_ = [&](const Response&) { dispatcher = std::this_thread::get_id(); },
+    });
+    Take(httpCallback, "HTTP callback did not report its thread");
+    Expect(dispatcher != std::this_thread::get_id(), "HTTP used the submitting thread");
+    std::array<int, 3> deliveries{};
+    auto callbacks = ping.PingAllAsync({base + "/inspect", base + "/missing", "127.0.0.1"},
+        [&](std::size_t index, PingResult result) {
+            Expect(std::this_thread::get_id() == dispatcher, "Ping and HTTP used different callback threads");
+            if (index < 2) {
+                Expect(result.IsReachable() && result.http_status_ == (index == 0 ? 200 : 404),
+                       "Ping callback lost its input index or HTTP result");
+            }
+            ++deliveries.at(index);
+        });
+    for (auto& delivery : callbacks) {
+        Take(delivery, "Ping callback did not run");
+    }
+    Expect(deliveries == std::array{1, 1, 1}, "Ping callback did not run once per target");
+
+    auto threw = ping.PingAsync(base + "/inspect", [](PingResult) {
+        throw std::logic_error("Ping callback exception");
+    });
+    ExpectJsonError<std::logic_error>([&] { Take(threw, "Throwing ping callback did not settle"); },
+                                      "Ping callback exception did not reach the future");
+
+    auto pending = ping.PingAllAsync({base + "/ping-blocked", base + "/ping-blocked"}, 10s);
+    Expect(ping.Ping(base + "/ping-ready", 3s).http_status_ == 200, "Ping cancellation fixture did not start");
+    ping.Close();
+    ping.Close();
+    for (auto& probe : pending) {
+        Expect(Take(probe, "Close did not settle a queued ping").status_ == PingStatus::CANCELLED,
+               "Close did not cancel a pending ping");
+    }
+    Expect(ping.Ping(base).status_ == PingStatus::CANCELLED, "Closed client accepted a new ping");
+    auto closed = ping.PingAsync(base, [dispatcher](PingResult result) {
+        Expect(std::this_thread::get_id() == dispatcher && result.status_ == PingStatus::CANCELLED,
+               "Cancellation callback did not use the shared thread");
+    });
+    Take(closed, "Closed ping client did not deliver cancellation");
+    Expect(PingClient{}.Ping(base + "/ping-release").IsReachable(), "Ping cancellation fixture did not release");
+
+    std::future<PingResult> abandoned;
+    {
+        PingClient temporary;
+        abandoned = temporary.PingAsync(base + "/slow", 10s);
+    }
+    Expect(Take(abandoned, "Destroyed client left a pending ping").status_ == PingStatus::CANCELLED,
+           "Destruction did not cancel a pending ping");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -198,6 +275,7 @@ int main(int argc, char** argv) {
         TestJsonValues();
         TestRequests(argv[1]);
         TestUploadLimits(argv[1]);
+        TestConnectivity(argv[1]);
         if (argc == 5) {
             const std::string_view endpoint = argv[3];
             const auto origin = endpoint.starts_with("https://") ? std::string(endpoint)
@@ -206,6 +284,11 @@ int main(int argc, char** argv) {
             auto response = tls.PostJson("/echo", R"({"authenticated":true})");
             const auto body = response.Json();
             Expect(body.Find("authenticated") != nullptr, "HTTPS JSON echo failed");
+            Net::PingClient ping(argv[4]);
+            const auto check = ping.Ping(origin + "/api/inspect");
+            Expect(check.IsReachable() && check.http_status_ == 200, "Trusted HTTPS ping failed");
+            Expect(!Net::PingClient{}.Ping(origin + "/api/inspect").IsReachable(),
+                   "HTTPS ping accepted an untrusted certificate");
 
             auto directory = XOS::Common::TemporaryDirectory::Create();
             Expect(static_cast<bool>(directory), "Could not create a TLS fixture directory");

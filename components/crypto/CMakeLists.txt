@@ -27,8 +27,8 @@ add_library(xos_crypto STATIC
     signature.cc
     system-support.cc
     x509-certificate.cc
-    detail/cipher-context.cc
-    detail/openssl.cc
+    cipher-context.cc
+    openssl-support.cc
 )
 add_library(XOS::crypto ALIAS xos_crypto)
 set_target_properties(xos_crypto PROPERTIES
@@ -56,10 +56,10 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/XOSCrypto
 )
 install(DIRECTORY ./ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/crypto
-    FILES_MATCHING PATTERN "*.h" PATTERN "detail" EXCLUDE PATTERN "cmake" EXCLUDE
+    FILES_MATCHING PATTERN "*.h" PATTERN "cmake" EXCLUDE
+    PATTERN "key-access.h" EXCLUDE PATTERN "openssl-support.h" EXCLUDE
 )
 install(FILES ../../common/types/system-support.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/common/types)
-install(FILES detail/cipher-context.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/crypto/detail)
 
 option(XOS_CRYPTO_BUILD_TESTS "Build the standalone crypto test suite" OFF)
 if(XOS_CRYPTO_BUILD_TESTS)

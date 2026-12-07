@@ -10,7 +10,21 @@
 #include "../postprocess/screen-space-validation.h"
 #include "../scene/scene.h"
 
+#include <stdexcept>
+
 namespace XOS::Nerion {
+
+/**
+ * @brief Validate and store the physical scale for the next paint.
+ * @param scale Finite fraction in (0, 1], with one matching the arranged raster size.
+ * @throws std::invalid_argument If the fraction is invalid.
+ */
+void SceneView::SetResolutionScale(float scale) {
+    if (!(scale > 0 && scale <= 1)) {
+        throw std::invalid_argument("SceneView resolution scale must be in (0, 1]");
+    }
+    resolution_scale_ = scale;
+}
 
 /**
  * @brief Override or inherit the Scene's multisampling request for this View.

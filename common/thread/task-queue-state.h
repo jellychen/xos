@@ -111,6 +111,19 @@ struct TaskQueueState {
     [[nodiscard]] std::optional<Key> NextDispatchable() const noexcept;
 
     /**
+     * @brief Include the native timer when computing the next task wakeup.
+     * @return Earliest eligible task or timer deadline, or an empty value.
+     * @pre The caller holds mutex_.
+     */
+    [[nodiscard]] std::optional<TaskQueue::TimePoint> NextDeadlineLocked() const noexcept {
+        const auto next = NextDispatchable();
+        if (native_timer_due_ && (!next || *native_timer_due_ < next->first)) {
+            return native_timer_due_;
+        }
+        return next ? std::optional(next->first) : std::nullopt;
+    }
+
+    /**
      * @brief Select ready work under the weighted dispatch policy.
      * @param now Steady-clock time used to test readiness.
      * @return Address of a ready task, or an empty value.
@@ -197,6 +210,11 @@ struct TaskQueueState {
     // The native adapter owns the context and clears it under mutex_ before teardown.
     void* native_context_                = nullptr;
     void (*native_wake_)(void*) noexcept = nullptr;
+
+    // One owner-thread timer source shares the native wake mechanism without using a task slot.
+    std::optional<TaskQueue::TimePoint> native_timer_due_;
+    void*                               native_timer_context_ = nullptr;
+    void (*native_timer_dispatch_)(void*)                     = nullptr;
 
     // Capacity includes unpublished tasks. They have separate keys until made ready.
     TaskQueueBucket::PlainTasks     reserved_tasks_;

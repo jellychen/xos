@@ -18,6 +18,8 @@ struct WideLineInstance {
     packed_float4 startColor;
     packed_float4 endColor;
     packed_float2 distances;
+    packed_float4 previous;
+    packed_float4 next;
 };
 
 struct WideLineControls {
@@ -45,15 +47,56 @@ float3 WideLineEyePosition(float4 clip, bool ortho, constant WideLineControls& c
     return float3((clip.xy - controls.projection.zw * clip.w) / controls.projection.xy, -clip.w);
 }
 
+// Generate the same miter and validity flag from either side of an internal join.
+float3 WideLineJoin(float2 incoming, float2 outgoing, float width) {
+    float shorter = min(length(incoming), length(outgoing));
+    if (shorter <= 1e-5) {
+        return float3(0.0);
+    }
+    float2 u = normalize(incoming);
+    float2 v = normalize(outgoing);
+    float cosine = dot(u, v);
+    if (cosine < 0.0) {
+        return float3(0.0);
+    }
+    float2 miter = float2(u.y + v.y, -u.x - v.x) / (1.0 + cosine);
+    // Keep neighboring miter rows in order when two joins are close together.
+    return shorter > 2.0 * (width + 2.0) * abs(dot(miter, u)) ?
+        float3(miter, 1.0) : float3(0.0);
+}
+
+// Work in the tangent plane of the shared view ray so both 3D strips meet at the same row.
+float3 WideLineWorldJoin(float3 incoming, float3 outgoing, float3 ray, float extent) {
+    float3 before = cross(incoming, ray);
+    float3 after = cross(outgoing, ray);
+    float2 lengths = float2(length(before), length(after));
+    float shorter = min(lengths.x, lengths.y);
+    if (shorter <= 1e-7) {
+        return float3(0.0);
+    }
+    float3 n = before / lengths.x;
+    float3 m = after / lengths.y;
+    float cosine = dot(n, m);
+    if (cosine < 0.0) {
+        return float3(0.0);
+    }
+    float3 join = (n + m) / (1.0 + cosine);
+    // Preserve row order when the curve turns nearly along the view ray.
+    float advance = max(abs(dot(join, normalize(incoming))), abs(dot(join, normalize(outgoing))));
+    return shorter > 2.0 * extent * advance ? join : float3(0.0);
+}
+
 vertex WideLineVarying WideLineVertex(
     uint id [[vertex_id]], uint instance [[instance_id]],
     device const WideLineInstance* lines [[buffer(0)]],
     constant WideLineControls& controls [[buffer(1)]]) {
-    uint row = id / 2;
+    int flags = int(controls.raster.w);
+    // A flat, single-tint solid can use the two outer cap rows as one quad.
+    uint corner = (flags & 128) != 0 && id >= 2 ? id + 4 : id;
+    uint row = corner / 2;
     bool start = row < 2;
     bool cap = row == 0 || row == 3;
-    float side = (id & 1) == 0 ? -1.0 : 1.0;
-    int flags = int(controls.raster.w);
+    float side = (corner & 1) == 0 ? -1.0 : 1.0;
     bool dashed = (flags & 1) != 0;
     bool world = (flags & 2) != 0;
     bool ortho = (flags & 16) != 0;
@@ -111,8 +154,36 @@ vertex WideLineVarying WideLineVertex(
         float pixel = 2.0 * max(controls.raster.x / abs(controls.projection.x),
                                controls.raster.y / abs(controls.projection.y));
         float extent = halfWidth + (antialias ? pixel * (ortho ? 1.0 : clip.w) : 0.0);
-        out.eyePosition = (start ? u : v) - extent * side * normal;
-        if (!dashed) {
+        float3 joinA(0.0);
+        float3 joinB(0.0);
+        if (antialias && !trimA && !trimB) {
+            if (segment.previous.w != 0.0) {
+                float4 prev = controls.transform * float4(float3(segment.previous.xyz), 1.0);
+                if (prev.z >= 0.0) {
+                    float3 jointRay = ortho ? ray : normalize(u);
+                    joinA = WideLineWorldJoin(u - WideLineEyePosition(prev, ortho, controls), delta,
+                                              jointRay, halfWidth + pixel * a.w);
+                }
+            }
+            if (segment.next.w != 0.0) {
+                float4 next = controls.transform * float4(float3(segment.next.xyz), 1.0);
+                if (next.z >= 0.0) {
+                    float3 jointRay = ortho ? ray : normalize(v);
+                    joinB = WideLineWorldJoin(delta, WideLineEyePosition(next, ortho, controls) - v,
+                                              jointRay, halfWidth + pixel * b.w);
+                }
+            }
+        }
+        bool joinedA = dot(joinA, joinA) > 0.0;
+        bool joinedB = dot(joinB, joinB) > 0.0;
+        bool joined = start ? joinedA : joinedB;
+        if (antialias) {
+            // Every vertex of this primitive carries the same two internal endpoint bits.
+            out.shape.y = float(int(joinedA) | (int(joinedB) << 1));
+        }
+        float3 edge = joined ? (start ? joinA : joinB) : normal;
+        out.eyePosition = (start ? u : v) - extent * side * edge;
+        if (!dashed && !joined) {
             out.eyePosition += extent *
                 ((start ? -1.0 : 1.0) * dir + (cap ? -1.0 : 1.0) * forward);
         } else if (antialias) {
@@ -133,15 +204,38 @@ vertex WideLineVarying WideLineVertex(
             // Flat interpolation keeps the screen-space distance field continuous across triangles.
             out.strokeStart.xy = (a.xy / a.w + 1.0) * 0.5 / controls.raster.xy;
             out.strokeEnd.xy = out.strokeStart.xy + 0.5 * delta;
+            float3 joinA(0.0);
+            float3 joinB(0.0);
+            if (!trimA && !trimB) {
+                if (segment.previous.w != 0.0) {
+                    float4 prev = controls.transform * float4(float3(segment.previous.xyz), 1.0);
+                    if (prev.z >= 0.0) {
+                        joinA = WideLineJoin((a.xy / a.w - prev.xy / prev.w) / controls.raster.xy,
+                                             delta, controls.raster.z);
+                    }
+                }
+                if (segment.next.w != 0.0) {
+                    float4 next = controls.transform * float4(float3(segment.next.xyz), 1.0);
+                    if (next.z >= 0.0) {
+                        joinB = WideLineJoin(delta, (next.xy / next.w - b.xy / b.w) / controls.raster.xy,
+                                             controls.raster.z);
+                    }
+                }
+            }
+            out.strokeStart.z = joinA.z;
+            out.strokeEnd.z = joinB.z;
+            float3 join = start ? joinA : joinB;
             float sideWidth = controls.raster.z + 2.0;
             float capWidth = dashed ? 2.0 : sideWidth;
-            clip.xy += (side * normal * sideWidth + capSign * dir * capWidth) *
-                       controls.raster.xy * clip.w;
-            // Extend the phase with its local screen slope across the end's antialiasing band.
-            if (dashed && capSign != 0.0) {
+            // Adjacent strips share an interior miter. The flat caps keep their coverage margin.
+            float2 offset = join.z != 0.0 ? side * join.xy * sideWidth
+                                          : side * normal * sideWidth + capSign * dir * capWidth;
+            clip.xy += offset * controls.raster.xy * clip.w;
+            if (dashed) {
                 float otherW = start ? b.w : a.w;
-                dashDistance += (distances.y - distances.x) * (capSign * capWidth / pixelLength) *
-                                (clip.w / otherW);
+                float advance = join.z != 0.0 ? dot(offset, dir) : capSign * capWidth;
+                // Preserve the centerline phase when a miter corner moves along the segment.
+                dashDistance += (distances.y - distances.x) * (advance / pixelLength) * (clip.w / otherW);
             }
         } else {
             clip.xy += (side * normal + capSign * dir) * controls.raster.xy *
@@ -156,18 +250,21 @@ vertex WideLineVarying WideLineVertex(
     return out;
 }
 
-float WideLineWorldDistance(WideLineVarying in, bool ortho) {
+float WideLineWorldDistance(WideLineVarying in, bool ortho, int joined) {
     float3 delta = in.strokeEnd - in.strokeStart;
     if (ortho) {
-        float t = clamp(dot(in.eyePosition.xy - in.strokeStart.xy, delta.xy) /
-                        max(dot(delta.xy, delta.xy), 1e-14), 0.0, 1.0);
+        float t = dot(in.eyePosition.xy - in.strokeStart.xy, delta.xy) /
+                  max(dot(delta.xy, delta.xy), 1e-14);
+        t = (joined & 1) == 0 ? max(0.0, t) : t;
+        t = (joined & 2) == 0 ? min(1.0, t) : t;
         return length(in.eyePosition.xy - (in.strokeStart.xy + delta.xy * t));
     }
     float3 ray = normalize(in.eyePosition);
     float along = dot(delta, ray);
     float plane = dot(delta, delta) - along * along;
-    float t = clamp((dot(in.strokeStart, ray) * along - dot(in.strokeStart, delta)) /
-                    max(plane, 1e-14), 0.0, 1.0);
+    float t = (dot(in.strokeStart, ray) * along - dot(in.strokeStart, delta)) / max(plane, 1e-14);
+    t = (joined & 1) == 0 ? max(0.0, t) : t;
+    t = (joined & 2) == 0 ? min(1.0, t) : t;
     float3 point = in.strokeStart + t * delta;
     return length(point - ray * max(0.0, dot(point, ray)));
 }
@@ -193,22 +290,29 @@ float WideLineAnalyticCoverage(WideLineVarying in, constant WideLineControls& co
     float halfWidth = 0.5 * controls.raster.z;
     bool dashed = (flags & 1) != 0;
     bool ortho = (flags & 16) != 0;
-    float phase = in.lineDistance * controls.dash.x + controls.dash.y;
-    float2 phaseGradient = float2(dfdx(phase), -dfdy(phase));
     float period = controls.dash.z + controls.dash.w;
-    float footprint = abs(phaseGradient.x) + abs(phaseGradient.y);
-    phase = dashed ? phase - period * floor(phase / period) : 0.0;
+    float phase = 0.0;
+    float footprint = 0.0;
+    float2 phaseGradient(0.0);
+    // Style flags are uniform across the draw. Solids need no varying phase or derivatives.
+    if (dashed) {
+        phase = in.lineDistance * controls.dash.x + controls.dash.y;
+        phaseGradient = float2(dfdx(phase), -dfdy(phase));
+        footprint = abs(phaseGradient.x) + abs(phaseGradient.y);
+        phase -= period * floor(phase / period);
+    }
     if ((flags & 2) != 0) {
+        int joined = int(in.shape.y + 0.5);
         if (ortho && !dashed) {
             // An isotropic orthographic projection preserves the cap's circle in pixel space.
             float2 scale = abs(controls.projection.xy) * 0.5 / controls.raster.xy;
             if (abs(scale.x - scale.y) <= 1e-4 * scale.x) {
                 return NxrSolidLineCoverage((in.strokeStart.xy - in.eyePosition.xy) * scale,
                                             (in.strokeEnd.xy - in.eyePosition.xy) * scale,
-                                            halfWidth * scale.x);
+                                            halfWidth * scale.x, (joined & 1) != 0, (joined & 2) != 0);
             }
         }
-        float distance = dashed ? in.shape.x : WideLineWorldDistance(in, ortho);
+        float distance = dashed ? in.shape.x : WideLineWorldDistance(in, ortho, joined);
         float2 gradient = float2(dfdx(distance), dfdy(distance));
         float body = NxrLineBandCoverage(distance, halfWidth, gradient);
         return body * (dashed ? WideLineDashCoverage(phase, footprint, controls.dash, float2(-0.5, 0.5))
@@ -217,7 +321,8 @@ float WideLineAnalyticCoverage(WideLineVarying in, constant WideLineControls& co
     // Convert Metal's top-left fragment position to the centerline's bottom-left pixel space.
     float2 pixel = float2(in.position.x, 1.0 / controls.raster.y - in.position.y);
     if (!dashed) {
-        return NxrSolidLineCoverage(in.strokeStart.xy - pixel, in.strokeEnd.xy - pixel, halfWidth);
+        return NxrSolidLineCoverage(in.strokeStart.xy - pixel, in.strokeEnd.xy - pixel, halfWidth,
+                                    in.strokeStart.z != 0.0, in.strokeEnd.z != 0.0);
     }
     float2 fromStart = pixel - in.strokeStart.xy;
     float2 delta = in.strokeEnd.xy - in.strokeStart.xy;
@@ -227,7 +332,9 @@ float WideLineAnalyticCoverage(WideLineVarying in, constant WideLineControls& co
     float side = dot(fromStart, normal);
     float along = dot(fromStart, direction);
     float extent = abs(direction.x) + abs(direction.y);
-    float2 span = float2(-along, segmentLength - along);
+    // A miter is already owned by one strip. Only exposed ends need a fractional cap.
+    float2 span = float2(in.strokeStart.z != 0.0 ? -extent : -along,
+                         in.strokeEnd.z != 0.0 ? extent : segmentLength - along);
     float slope = dot(phaseGradient, direction);
     if (controls.dash.w == 0.0 || abs(slope) * extent < period) {
         return NxrScreenDashCoverage(direction, side, halfWidth, span,
@@ -255,7 +362,7 @@ float4 SampleWideLine(WideLineVarying in, constant WideLineControls& controls, N
             discard_fragment();
         }
     } else if ((flags & 2) != 0) {
-        if (WideLineWorldDistance(in, (flags & 16) != 0) > 0.5 * controls.raster.z) {
+        if (WideLineWorldDistance(in, (flags & 16) != 0, 0) > 0.5 * controls.raster.z) {
             discard_fragment();
         }
     } else if (abs(in.shape.y) > 1.0) {

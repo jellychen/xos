@@ -108,6 +108,12 @@ private:
     void UpdateNativeTextInput(const TextInputState& state) override;
 
     /**
+     * @brief Query the input context used by XIM.
+     * @return Session metadata and candidate geometry when using positioned preedit.
+     */
+    [[nodiscard]] TextInputQuery GetTextInputUpdateQuery() const noexcept override;
+
+    /**
      * @brief Hand the active primary pointer press to the native window manager.
      * @return True when a native window move was submitted.
      */

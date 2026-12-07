@@ -10,7 +10,7 @@ namespace XOS::Nerion {
 
 /**
  * @brief Select a display-referred tone-mapping operator.
- * @details Values are passed to the final output shader on all backends.
+ * @details Built-in values are passed to the final output shader on all backends.
  */
 enum class ToneMapping {
     /**
@@ -47,6 +47,12 @@ enum class ToneMapping {
      * @brief Apply Khronos PBR Neutral for faithful midtones and compressed highlights.
      */
     NEUTRAL = 6,
+
+    /**
+     * @brief Evaluate the program installed by Isolated::SetCustomToneMapping.
+     * @details If no program is installed, the curve leaves the input color unchanged.
+     */
+    CUSTOM = 7,
 };
 
 }  // namespace XOS::Nerion

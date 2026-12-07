@@ -1,10 +1,10 @@
 local common_apple = is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros")
-local common_posix_io = common_apple or is_plat("linux", "bsd", "android")
+local common_posix_io = common_apple or is_plat("linux", "bsd", "android", "harmony")
 local common_windows = is_plat("windows", "mingw")
 local uikit_test_platforms = {iphoneos = "ios", appletvos = "tvos", applexros = "visionos"}
 local uikit_test_platform = uikit_test_platforms[get_config("plat")]
 
-if common_posix_io or common_windows or is_plat("harmony") then
+if common_posix_io or common_windows then
     target("common_tests")
         set_kind("binary")
         set_default(false)
@@ -15,6 +15,9 @@ if common_posix_io or common_windows or is_plat("harmony") then
         end
         if common_posix_io then
             add_files("tests/thread/posix/test-io-run-loop.cc")
+        end
+        if is_plat("android") then
+            add_files("tests/thread/android/test-event-looper.cc")
         end
         if common_windows then
             add_files("tests/thread/windows/test-run-loop.cc", "tests/thread/windows/test-io-run-loop.cc",
@@ -29,6 +32,43 @@ if common_posix_io or common_windows or is_plat("harmony") then
             add_files("tests/apple/main.mm", "tests/" .. uikit_test_platform .. "/Info.plist")
         else
             add_tests("common")
+        end
+    target_end()
+end
+
+if is_plat("android") then
+    target("event_looper_android_host_tests")
+        set_kind("shared")
+        set_default(false)
+        set_runtimes("c++_shared")
+        add_deps("common")
+        add_files("tests/thread/android/host-probe.cc")
+        add_syslinks("log")
+    target_end()
+elseif is_plat("harmony") then
+    target("event_looper_harmony_host_tests")
+        set_kind("shared")
+        set_default(false)
+        add_deps("common")
+        add_files("tests/thread/harmony/host-probe.cc")
+    target_end()
+end
+
+if is_plat("macosx", "windows", "mingw", "linux") then
+    target("event_looper_window_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("common")
+        if is_plat("macosx") then
+            add_files("tests/thread/apple/test-window-tracking.mm")
+            add_frameworks("AppKit")
+            add_mxflags("-fobjc-arc")
+        elseif is_plat("windows", "mingw") then
+            add_files("tests/thread/windows/test-window-tracking.cc")
+            add_defines("NOMINMAX", "UNICODE", "_UNICODE")
+        else
+            add_files("tests/thread/linux/test-window-tracking.cc")
+            add_syslinks("X11")
         end
     target_end()
 end

@@ -48,6 +48,23 @@ const auto digest = hash.Digest();
 字节。流式对象由单个线程依次使用，密钥可在多个独立操作间共享。AEAD 解密中，只有
 `Final()` 成功后才能信任 `Update()` 返回的数据。密钥和明文导出结果由调用方管理。
 
+重复计算短消息摘要时，可以用 `HashDataInto()` 写入可复用的缓冲区。流式摘要用
+`DigestSize()` 查询所需字节数，再用 `DigestInto()` 写入。缓冲区过小时可以更换后重试。
+
+~~~cpp
+#include <array>
+#include <crypto/crypto.h>
+
+namespace Crypto = XOS::Crypto;
+
+std::array<std::uint8_t, 32> digest;
+Crypto::HashDataInto("sha256", Crypto::AsBytes("hello"), digest);
+~~~
+
+Ed25519、Ed448、X25519 和 X448 等支持原始格式的密钥，可以用 `Export("raw-public")`
+直接取得公钥字节。导入时使用 `CreatePublicKey(bytes, "raw-public", "ed25519")`，
+其中最后一个参数是密钥算法。
+
 参数错误和 provider 失败通过 C++ 异常报告，签名和证书检查返回布尔值或可空值。
 `Submit(scheduler, operation)` 可将耗时操作交给宿主管理的调度器，并返回
 `std::future`。排队任务需持有要处理的数据。

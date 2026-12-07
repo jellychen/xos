@@ -4,8 +4,7 @@
  */
 
 #include "material-data-cache.h"
-
-#include <oneapi/tbb/parallel_for.h>
+#include "../core/parallel-work.h"
 
 #include <cmath>
 #include <cstring>
@@ -66,7 +65,7 @@ void Downsample(const std::uint8_t* input, PixelSize src, std::uint8_t* output, 
         }
     };
     if (std::size_t(dst.width_) * dst.height_ >= 16384) {
-        oneapi::tbb::parallel_for(0, dst.height_, writeRow);
+        ParallelFor(0, dst.height_, writeRow);
     } else {
         for (int row = 0; row < dst.height_; ++row) {
             writeRow(row);

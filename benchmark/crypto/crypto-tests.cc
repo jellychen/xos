@@ -6,6 +6,7 @@
 #include <crypto/crypto.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -71,6 +72,32 @@ void DigestsAndKdfs() {
     Hash shake("shake128", 20);
     Require(shake.Copy().Digest().size() == 16, "SHAKE copy default length");
     Require(HashData("RSA-SHA256", input) == HashData("sha256", input), "digest alias");
+    const auto                   expected = HashData("sha256", input);
+    std::array<std::uint8_t, 40> buffer;
+    buffer.fill(0xa5);
+    Require(
+        HashDataInto("RSA-SHA256", input, buffer) == expected.size() &&
+            std::ranges::equal(expected, std::span(buffer).first(expected.size())) &&
+            buffer.back() == 0xa5,
+        "one-shot digest into caller buffer");
+    Require(
+        HashDataInto("shake128", input, buffer, 20) == 20 &&
+            Hex(std::span(buffer).first(20)) == "5881092dd818bf5cf8a3ddb793fbcba74097d5c5",
+        "XOF digest into caller buffer");
+    Require(HashDataInto("shake128", input, {}, 0) == 0, "empty XOF output");
+    Hash incremental("sha256");
+    incremental.Update(input);
+    const auto small  = std::span(buffer).first(incremental.DigestSize() - 1);
+    const auto before = buffer;
+    Reject([&] { incremental.DigestInto(small); }, "short digest destination");
+    Reject([&] { HashDataInto("sha256", input, small); }, "short one-shot destination");
+    Require(buffer == before, "short destinations are untouched");
+    Require(
+        incremental.DigestInto(buffer) == expected.size() &&
+            std::ranges::equal(expected, std::span(buffer).first(expected.size())) &&
+            buffer.back() == 0xa5,
+        "incremental digest can be retried after a short buffer");
+    Reject([&] { incremental.DigestInto(buffer); }, "finalized digest into buffer");
     Hash original("sha256");
     original.Update(AsBytes("ab"));
     auto copy = original.Copy();
@@ -172,6 +199,24 @@ void Keys() {
     Require(
         CreatePrivateKey(ed.private_key_.Export("RAW"), "RAW", "ed25519").Equals(ed.private_key_),
         "raw Ed25519");
+    const auto publicBytes = ed.private_key_.Export("raw-public");
+    Require(
+        publicBytes == ed.public_key_.Export("raw") &&
+            CreatePublicKey(publicBytes, "raw-public", "ed25519").Equals(ed.public_key_),
+        "explicit raw public key");
+    Require(
+        CreatePrivateKey(ed.private_key_.Export("raw-private"), "raw-private", "ed25519")
+            .Equals(ed.private_key_),
+        "explicit raw private key");
+    Reject([&] { static_cast<void>(ed.public_key_.Export("raw-private")); }, "private export");
+    const auto publicFromPrivate = CreatePublicKey(ed.private_key_.Export("PEM", "pkcs8"));
+    Require(
+        publicFromPrivate.Type() == KeyType::PUBLIC && publicFromPrivate.Equals(ed.public_key_),
+        "public-only import from a private key");
+    const auto unrelated    = GenerateKeyPairSync("ed25519");
+    auto       inconsistent = ExportJwk(ed.private_key_);
+    inconsistent.at("x")    = ExportJwk(unrelated.public_key_).at("x");
+    Reject([&] { static_cast<void>(ImportJwk(inconsistent)); }, "inconsistent OKP JWK");
     Require(ImportJwk(ExportJwk(ed.private_key_)).Equals(ed.private_key_), "OKP JWK");
     Require(ImportJwk(ExportJwk(CreateSecretKey(data))).Equals(CreateSecretKey(data)), "oct JWK");
     const auto passphrase = AsBytes("test-pass");

@@ -5,7 +5,7 @@
 
 #include "x509-certificate.h"
 
-#include "detail/key-access.h"
+#include "key-access.h"
 #include "hash.h"
 
 #include <array>

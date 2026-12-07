@@ -5,7 +5,7 @@
 
 #include "certificate.h"
 
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <openssl/pem.h>
 

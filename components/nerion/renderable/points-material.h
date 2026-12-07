@@ -7,6 +7,8 @@
 #define NXR_RENDERABLE_POINTS_MATERIAL_H
 
 #include "../core/color.h"
+#include "../scene/material/blend-mode.h"
+#include "../scene/material/depth-function.h"
 
 #include <memory>
 
@@ -80,6 +82,22 @@ struct PointsMaterial {
      * @brief Apply the View's scene fog to the covered point color.
      */
     bool fog_{true};
+
+    /**
+     * @brief Select how premultiplied sprite fragments combine with scene color.
+     */
+    MaterialBlendMode blending_{MaterialBlendMode::NORMAL};
+
+    /**
+     * @brief Comparison used against the View's depth buffer.
+     */
+    DepthFunction depth_func_{DepthFunction::LESS_EQUAL};
+
+    /**
+     * @brief Allow covered points to update the camera color target.
+     * @details Disable while keeping depth_write_ to retain just the point coverage in depth.
+     */
+    bool color_write_{true};
 };
 
 }  // namespace XOS::Nerion

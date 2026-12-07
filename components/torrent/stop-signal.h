@@ -10,7 +10,9 @@
 
 namespace XOS::Torrent::Detail {
 
-/** @brief Borrowed flags that remain valid throughout one network operation. */
+/**
+ * @brief Borrowed flags that remain valid throughout one network operation.
+ */
 class StopSignal {
 public:
 
@@ -34,9 +36,13 @@ public:
 
 private:
 
-    /** @brief Primary cancellation flag. */
+    /**
+     * @brief Primary cancellation flag.
+     */
     const std::atomic_bool& primary_;
-    /** @brief Optional completion flag. */
+    /**
+     * @brief Optional completion flag.
+     */
     const std::atomic_bool* secondary_;
 };
 

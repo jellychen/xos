@@ -29,6 +29,7 @@
 #include <climits>
 #include <cmath>
 #include <new>
+#include <optional>
 #include <string>
 
 namespace XOS::UI::Detail {
@@ -38,11 +39,6 @@ namespace {
  * @brief Window class registered in the current Win32 module.
  */
 constexpr wchar_t kWindowClass[] = L"NXR.DesktopWindow";
-
-/**
- * @brief Window-local message posted by the native monitor blank wait thread.
- */
-constexpr UINT kDisplayTick = WM_APP + 0x4e;
 
 /**
  * @brief Convert a portable title for the Unicode window APIs.
@@ -120,22 +116,24 @@ std::optional<TextCommand> GetCommand(WPARAM key, bool editor) {
  * @brief Read a UTF-16 string from the native IME editing context.
  * @param context Borrowed Windows input context.
  * @param kind Native composition or result string selector.
- * @return Owned text or empty for a missing string.
+ * @return Owned text, or no value when IMM cannot provide a complete UTF-16 read.
  */
-std::u16string GetImeString(HIMC context, DWORD kind) {
+std::optional<std::u16string> GetImeString(HIMC context, DWORD kind) {
     const auto size = ImmGetCompositionStringW(context, kind, nullptr, 0);
-    if (size <= 0 || size % sizeof(char16_t) != 0) {
-        return {};
+    if (size < 0 || size % sizeof(char16_t) != 0) {
+        return std::nullopt;
+    }
+    if (size == 0) {
+        return std::u16string{};
     }
     std::u16string value(size / sizeof(char16_t), u'\0');
     const auto     copied = ImmGetCompositionStringW(context, kind, value.data(), size);
     if (copied < 0 || copied > size || copied % sizeof(char16_t) != 0) {
-        return {};
+        return std::nullopt;
     }
     value.resize(static_cast<std::size_t>(copied) / sizeof(char16_t));
     return value;
 }
-
 }
 
 /**
@@ -365,7 +363,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             return MA_NOACTIVATE;
         }
         break;
-    case kDisplayTick:
+    case kVerticalBlankResult:
         if (wParam == display_generation_) {
             if (lParam) {
                 SignalVSync();
@@ -376,6 +374,8 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
                     output_->Release();
                     output_ = nullptr;
                 }
+                // A frame may have been waiting exclusively for the failed native result.
+                RequestFrame();
             }
         }
         return 0;
@@ -463,7 +463,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
     case WM_CLOSE: static_cast<void>(RequestClose()); return 0;
     case WM_IME_SETCONTEXT:
         // IMM can activate its context before the HWND receives WM_SETFOCUS.
-        if (editor_enabled_ || (wParam && QueryTextInput().enabled_)) {
+        if (editor_enabled_ || (wParam && QueryTextInput(TextInputQuery::SUMMARY).enabled_)) {
             lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
         }
         break;
@@ -571,6 +571,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_KILLFOCUS:
         SetNativeKeyboardFocus(false);
+        CancelTextComposition();
         UpdateTextInput();
         [[fallthrough]];
     case WM_CAPTURECHANGED:
@@ -713,6 +714,9 @@ void Win32Window::UpdateOutput(HMONITOR monitor) noexcept {
  * @param blocked True to disable native input.
  */
 void Win32Window::UpdateNativeInputBlocked(bool blocked) {
+    if (blocked) {
+        CancelTextComposition();
+    }
     EnableWindow(handle_, !blocked);
 }
 
@@ -804,6 +808,14 @@ bool Win32Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
 }
 
 /**
+ * @brief Request the candidate position required by IMM.
+ * @return Geometry and session metadata.
+ */
+TextInputQuery Win32Window::GetTextInputUpdateQuery() const noexcept {
+    return HasNativeKeyboardFocus() ? TextInputQuery::VISIBLE_CARET : TextInputQuery::SUMMARY;
+}
+
+/**
  * @brief Update the Win32 composition and candidate placement from the logical caret.
  * @param state Current input method state.
  */
@@ -832,7 +844,8 @@ void Win32Window::UpdateNativeTextInput(const TextInputState& state) {
         const XOS::Common::ScopeExit finish([&]() noexcept { canceling_composition_ = false; });
         ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
     }
-    if (!editor_enabled_ || editor_focus_session_ != state.focus_session_ || handle_ != window) {
+    if (!editor_enabled_ || editor_focus_session_ != state.focus_session_ || handle_ != window ||
+        state.height_ <= 0) {
         return;
     }
 
@@ -860,35 +873,52 @@ bool Win32Window::HandleComposition(LPARAM flags) {
     if (!editor_enabled_) {
         return false;
     }
+    constexpr LPARAM kCompositionData = GCS_COMPSTR | GCS_COMPATTR | GCS_COMPCLAUSE |
+                                        GCS_COMPREADSTR | GCS_COMPREADATTR | GCS_COMPREADCLAUSE |
+                                        GCS_CURSORPOS | GCS_DELTASTART | GCS_RESULTSTR |
+                                        GCS_RESULTCLAUSE | GCS_RESULTREADSTR | GCS_RESULTREADCLAUSE;
+    if (!(flags & kCompositionData)) {
+        CancelTextComposition();
+        return true;
+    }
     const auto session = editor_focus_session_;
     const auto context = ImmGetContext(handle_);
     if (!context) {
         return false;
     }
-    std::u16string result;
-    std::u16string marked;
-    LONG           cursor = 0;
-    if (flags & GCS_RESULTSTR) {
-        result = GetImeString(context, GCS_RESULTSTR);
+    std::optional<std::u16string> result;
+    std::optional<std::u16string> marked;
+    LONG                          cursor = -1;
+    {
+        const auto                   window = handle_;
+        const XOS::Common::ScopeExit release(
+            [&]() noexcept { ImmReleaseContext(window, context); });
+        if (flags & GCS_RESULTSTR) {
+            result = GetImeString(context, GCS_RESULTSTR);
+        }
+        if (flags & GCS_COMPSTR) {
+            marked = GetImeString(context, GCS_COMPSTR);
+        }
+        if (flags & (GCS_COMPSTR | GCS_CURSORPOS)) {
+            cursor = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
+        }
     }
-    if (flags & GCS_COMPSTR) {
-        marked = GetImeString(context, GCS_COMPSTR);
-        cursor = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
-    }
-    ImmReleaseContext(handle_, context);
-    if (flags & GCS_RESULTSTR) {
+    // A missing or empty result must never replace the user's selected text.
+    if (result && !result->empty()) {
         TextInputEvent event;
         event.type_ = TextInputEvent::Type::COMMIT;
-        event.text_ = std::move(result);
+        event.text_ = std::move(*result);
         DispatchTextInput(event);
     }
     // Committing can run a change listener that focuses another editor.
-    if (editor_enabled_ && editor_focus_session_ == session &&
-        ((flags & GCS_COMPSTR) || !(flags & GCS_RESULTSTR))) {
+    if (editor_enabled_ && editor_focus_session_ == session && (marked || cursor >= 0)) {
         TextInputEvent event;
-        event.type_       = TextInputEvent::Type::MARK;
-        event.text_       = std::move(marked);
-        event.mark_start_ = event.mark_end_ = static_cast<std::size_t>(std::max<LONG>(0, cursor));
+        event.type_ = marked ? TextInputEvent::Type::MARK : TextInputEvent::Type::MARK_SELECTION;
+        if (marked) {
+            event.text_ = std::move(*marked);
+        }
+        event.mark_start_ = event.mark_end_ =
+            cursor < 0 ? event.text_.size() : static_cast<std::size_t>(cursor);
         DispatchTextInput(event);
     }
     return true;
@@ -919,7 +949,7 @@ bool Win32Window::ArmVSync() {
         return false;
     }
     if (!vertical_blank_) {
-        vertical_blank_ = std::make_unique<VerticalBlank>(handle_, kDisplayTick);
+        vertical_blank_ = std::make_unique<VerticalBlank>(handle_);
     }
     vertical_blank_->Request(output_, ++display_generation_);
     return true;

@@ -5,7 +5,7 @@
 
 #include "mac.h"
 
-#include "detail/openssl.h"
+#include "openssl-support.h"
 
 #include <stdexcept>
 

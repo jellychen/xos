@@ -5,7 +5,7 @@
 
 #include "signature.h"
 
-#include "detail/key-access.h"
+#include "key-access.h"
 
 #include <stdexcept>
 

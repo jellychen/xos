@@ -2831,7 +2831,7 @@ function CaptureToneMapping() {
     const ramps = [[1, 1, 1], [1, 0.125, 0.015625], [0.0625, 1, 0.25], [0, 0.125, 1]];
     const curves = [THREE.NoToneMapping, THREE.LinearToneMapping, THREE.ReinhardToneMapping,
         THREE.CineonToneMapping, THREE.ACESFilmicToneMapping, THREE.AgXToneMapping,
-        THREE.NeutralToneMapping];
+        THREE.NeutralToneMapping, THREE.CustomToneMapping];
     const variants = [[0.75, THREE.SRGBColorSpace], [1.5, THREE.LinearSRGBColorSpace]];
     const columns = 40;
     const width = columns * 8;
@@ -2854,6 +2854,20 @@ function CaptureToneMapping() {
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
     const output = new THREE.WebGLRenderTarget(width, tileHeight, { depthBuffer: false });
     const pass = new OutputPass();
+    // The shipped r187 custom function is an identity hook. Install the reference curve in
+    // this OutputPass instance to exercise the stock exposure and transfer pipeline.
+    const toneMappingChunk = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+        /vec3\s+CustomToneMapping\(\s*vec3 color\s*\)\s*\{[^}]*\}/,
+        `vec3 CustomToneMapping(vec3 color) {
+            vec3 radiance = max(color * toneMappingExposure, vec3(0.0));
+            float compression = 1.0 + 0.75 * dot(radiance, vec3(0.25, 0.5, 0.25));
+            return min(radiance / compression, vec3(1.0));
+        }`);
+    if (toneMappingChunk === THREE.ShaderChunk.tonemapping_pars_fragment) {
+        throw new Error("The pinned Three.js custom tone-mapping hook was not found");
+    }
+    pass.material.fragmentShader = pass.material.fragmentShader.replace(
+        "#include <tonemapping_pars_fragment>", toneMappingChunk);
     const pixels = new Uint8Array(width * height * 3);
     const rgba = new Uint8Array(width * tileHeight * 4);
     try {
@@ -3036,6 +3050,117 @@ function CaptureRenderOrder() {
         for (const shape of [geometry, offset, backdropGeometry, neutralGeometry]) shape.dispose();
         target.dispose();
         renderer.dispose();
+    }
+}
+
+/**
+ * @brief Read a native WebGL render target as top-down linear RGB.
+ * @param {THREE.Scene} scene Fixture containing the meshes under comparison.
+ * @param {THREE.Camera} camera Fixture projection and pose.
+ * @param {number} width Render target width.
+ * @param {number} height Render target height.
+ * @param {number} clearAlpha Background clear alpha before drawing the fixture.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Linear RGB bytes.
+ */
+function CaptureLinearRaster(scene, camera, width, height, clearAlpha) {
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3);
+    try {
+        renderer.setClearColor(0, clearAlpha);
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+        for (let y = 0; y < height; ++y) {
+            for (let x = 0; x < width; ++x) {
+                const source = ((height - y - 1) * width + x) * 4;
+                pixels.set(rgba.subarray(source, source + 3), (y * width + x) * 3);
+            }
+        }
+        return { width, height, revision: THREE.REVISION, pixels: Array.from(pixels) };
+    } finally {
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/**
+ * @brief Capture the premultiplied material modes over two destination alpha values.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Linear RGB swatches.
+ */
+function CaptureMaterialBlending() {
+    const width = 200, height = 80;
+    const camera = new THREE.OrthographicCamera(-2.5, 2.5, 1, -1, 0.1, 10);
+    camera.position.z = 4;
+    const scene = new THREE.Scene();
+    const background = new THREE.PlaneGeometry(0.9, 0.9);
+    const foreground = new THREE.PlaneGeometry(0.7, 0.7);
+    const modes = [THREE.NoBlending, THREE.NormalBlending, THREE.AdditiveBlending,
+        THREE.SubtractiveBlending, THREE.MultiplyBlending];
+    for (const [column, blending] of modes.entries()) {
+        for (const translucent of [false, true]) {
+            const y = translucent ? -0.5 : 0.5;
+            const base = new THREE.Mesh(background, new THREE.MeshBasicMaterial({
+                color: new THREE.Color(0.25, 0.5, 0.375), premultipliedAlpha: true,
+                opacity: translucent ? 0.5 : 1, transparent: translucent, depthWrite: !translucent,
+            }));
+            const front = new THREE.Mesh(foreground, new THREE.MeshBasicMaterial({
+                color: new THREE.Color(0.5, 0.25, 0.75), premultipliedAlpha: true,
+                opacity: 0.5, transparent: true, depthWrite: false, blending,
+            }));
+            base.position.set(column - 2, y, 0);
+            front.position.set(column - 2, y, 0.5);
+            scene.add(base, front);
+        }
+    }
+    try {
+        return CaptureLinearRaster(scene, camera, width, height, 0);
+    } finally {
+        scene.traverse(node => node.material?.dispose());
+        foreground.dispose();
+        background.dispose();
+    }
+}
+
+/**
+ * @brief Capture the original Three.js depth functions and write behavior in one render target.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Depth swatches.
+ */
+function CaptureDepthFunctions() {
+    const camera = new THREE.OrthographicCamera(-4, 4, 2.5, -2.5, 0.5, 12);
+    camera.position.z = 4;
+    const scene = new THREE.Scene();
+    // Match the native fixture's pixel-aligned edges.
+    const panel = new THREE.PlaneGeometry(0.875, 0.875);
+    const overlay = new THREE.PlaneGeometry(0.75, 0.75);
+    const probe = new THREE.PlaneGeometry(0.5, 0.5);
+    const functions = [THREE.NeverDepth, THREE.LessDepth, THREE.EqualDepth, THREE.LessEqualDepth,
+        THREE.GreaterDepth, THREE.NotEqualDepth, THREE.GreaterEqualDepth, THREE.AlwaysDepth];
+    const add = (geometry, x, y, z, order, settings) => {
+        const surface = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial(settings));
+        surface.position.set(x, y, z);
+        surface.renderOrder = order;
+        scene.add(surface);
+    };
+    for (const [column, depthFunc] of functions.entries()) {
+        for (let row = 0; row < 5; ++row) {
+            const x = column - 3.5, y = 2 - row;
+            add(panel, x, y, 0, 0, { color: 0x0000ff });
+            add(overlay, x, y, Math.max(1 - row, -1), 1,
+                { color: 0x00ff00, depthFunc, depthTest: row !== 3, depthWrite: true });
+            if (row >= 3) {
+                add(probe, x, y, -0.5, 2, { color: 0xff0000, depthFunc: THREE.LessDepth });
+            }
+        }
+    }
+    try {
+        return CaptureLinearRaster(scene, camera, 256, 160, 1);
+    } finally {
+        scene.traverse(node => node.material?.dispose());
+        panel.dispose();
+        overlay.dispose();
+        probe.dispose();
     }
 }
 
@@ -3608,6 +3733,7 @@ function CaptureCameraViewOffset() {
     const perspective = new THREE.PerspectiveCamera(55, width / height, 0.1, 12);
     perspective.filmGauge = 32;
     perspective.filmOffset = 2.5;
+    perspective.setFocalLength(28);
     const cameras = [perspective, new THREE.OrthographicCamera(-2.25, 1.6, 2.7, -2.3, 0.1, 12)];
     const renderer = new THREE.WebGLRenderer({ antialias: false });
     renderer.setClearColor(new THREE.Color().setRGB(16 / 255, 24 / 255, 32 / 255), 1);
@@ -3745,8 +3871,14 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
     if (fixture === "render-order") {
         return CaptureRenderOrder();
     }
+    if (fixture === "material-blending") {
+        return CaptureMaterialBlending();
+    }
     if (fixture === "depth-controls") {
         return CaptureDepthControls();
+    }
+    if (fixture === "depth-functions") {
+        return CaptureDepthFunctions();
     }
     if (fixture === "transparent-faces") {
         return CaptureTransparentFaces();

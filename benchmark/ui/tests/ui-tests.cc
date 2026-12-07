@@ -6,18 +6,26 @@
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
+#include "ui/platform/backend/linux/wayland/frame-timestamp.h"
 #include "ui/platform/backend/linux/wayland/key-repeat.h"
 #include "ui/platform/utf8-surrounding-text.h"
 #include "ui/platform/window-options.h"
+#include "ui/renderer/text/text-layout.h"
+#include "ui/renderer/text/text-paragraph.h"
+#include "ui/view/controller/text-block-layout.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 #include "builder-probe.h"
+#include "../large-editor-document.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
+#include "modules/skparagraph/include/FontCollection.h"
+#include "modules/skparagraph/include/ParagraphBuilder.h"
+#include "modules/skunicode/include/SkUnicode.h"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +38,15 @@
 #include <utility>
 
 namespace XOS::UI {
+
+/**
+ * @brief Measure native display-paced scrolling in a five-million-character editor.
+ * @param app Native desktop session on the current thread.
+ * @param mode Required renderer of the submitted frames.
+ * @param document Empty for numbered lines or "single-paragraph" for one wrapped paragraph.
+ * @return True when the native frame and caret checks pass.
+ */
+bool CheckNativeLargeEditor(Application& app, RenderMode mode, std::string_view document);
 
 /**
  * @brief Measure and verify twenty thousand simultaneous visible draws.
@@ -110,6 +127,14 @@ bool CheckAppKitIme(TextField& field);
  * @return True when late edits cannot reach the next editor and confirmation is undoable.
  */
 bool CheckAppKitImeSessions(Application& app);
+
+/**
+ * @brief Measure native input callbacks on a half-million-character editor.
+ * @param app Application providing the native editor window.
+ * @param output Destination for native callback timings.
+ * @return True when both full and scoped snapshots produce the expected editor state.
+ */
+bool CheckAppKitLargeInputQueries(Application& app, std::ostream& output);
 
 /**
  * @brief Exercise live Skia controls through the native AppKit accessibility protocol.
@@ -321,8 +346,12 @@ public:
     /**
      * @brief Create an in-memory window facade.
      * @param options Common window properties, including the interactive drag policy.
+     * @param updateQuery Context pushed after host frames and editing operations.
      */
-    explicit TestWindow(const WindowOptions& options = {}) : Window(options) {
+    explicit TestWindow(
+        const WindowOptions& options     = {},
+        TextInputQuery       updateQuery = TextInputQuery::FULL)
+        : Window(options), update_query_(updateQuery) {
     }
 
     /**
@@ -434,6 +463,14 @@ private:
     }
 
     /**
+     * @brief Request the configured context for a simulated platform input update.
+     * @return Scope of the editor snapshot pushed by the host.
+     */
+    TextInputQuery GetTextInputUpdateQuery() const noexcept override {
+        return update_query_;
+    }
+
+    /**
      * @brief Record the native move operation selected by the host.
      * @return True to consume the pointer press.
      */
@@ -464,6 +501,11 @@ private:
         read_ = std::move(callback);
         return true;
     }
+
+    /**
+     * @brief Context requested by the simulated platform on input updates.
+     */
+    TextInputQuery update_query_;
 
     /**
      * @brief Count of accepted synthetic native moves.
@@ -506,6 +548,24 @@ void Require(bool passed, std::string_view issue) {
         std::cerr << issue << '\n';
         std::exit(1);
     }
+}
+
+/**
+ * @brief Check compositor timestamp rollover, equal samples and clock discontinuities.
+ */
+void CheckWaylandFrameTimestamp() {
+    std::optional<std::uint64_t> last;
+    const auto                   first =
+        Detail::UpdateWaylandFrameTimestamp(last, std::numeric_limits<std::uint32_t>::max() - 7);
+    const auto wrapped = Detail::UpdateWaylandFrameTimestamp(last, 8);
+    Require(
+        first && wrapped && *wrapped - *first == 16000 &&
+            Detail::UpdateWaylandFrameTimestamp(last, 8) == wrapped,
+        "unwrap Wayland frame milliseconds without inventing extra elapsed time");
+    Require(
+        !Detail::UpdateWaylandFrameTimestamp(last, 7) &&
+            Detail::UpdateWaylandFrameTimestamp(last, 23) == 23000,
+        "omit a discontinuous Wayland sample and resume in the new clock domain");
 }
 
 /**
@@ -3080,9 +3140,19 @@ void CheckAssetsAndEditing() {
     Require(field->RequestFocus(), "focus editor");
     TextInputEvent event;
     event.type_     = TextInputEvent::Type::MARK;
-    event.text_     = u"ni";
+    event.text_     = u"n😀i";
     event.mark_end_ = 2;
     Require(host->OnTextInput(event) && field->GetText().empty(), "stage native preedit");
+    TextInputEvent moveMarked;
+    moveMarked.type_       = TextInputEvent::Type::MARK_SELECTION;
+    moveMarked.mark_start_ = 2;
+    moveMarked.mark_end_   = 10;
+    Require(host->OnTextInput(moveMarked), "move the native selection without replacing preedit");
+    const auto marked = host->QueryTextInputState(TextInputQuery::TEXT);
+    Require(
+        marked.text_.empty() && marked.marked_ == event.text_ && marked.marked_start_ == 1 &&
+            marked.marked_end_ == event.text_.size(),
+        "preserve preedit while aligning a cursor-only update to UTF-16 boundaries");
     event.type_ = TextInputEvent::Type::COMMIT;
     event.text_ = u"你好";
     Require(host->OnTextInput(event) && field->GetText() == "你好", "commit IME candidate");
@@ -3131,7 +3201,7 @@ void CheckEditorSelectionBenchmark(std::ostream& output) {
         text += "👩‍💻é漢";
     }
     Require(field.SetText(text), "load the large editor benchmark document");
-    field.SetSelection(0, 0);
+    field.SetSelection(3, 5);
     std::array<double, kSamples> samples{};
     for (int sample = 0; sample < kSamples; ++sample) {
         const auto offset = static_cast<std::size_t>((sample * 7919) % kRepeats * 7);
@@ -3146,6 +3216,612 @@ void CheckEditorSelectionBenchmark(std::ostream& output) {
     output << "Editor selection, " << kRepeats * 7 << " UTF-16 units (us)  p50 "
            << samples[kSamples / 2] << "  p95 " << samples[kSamples * 95 / 100 - 1] << "  max "
            << samples.back() << '\n';
+}
+
+/**
+ * @brief Measure committed appends and check the history limit on a large text document.
+ * @param output Stream receiving per-append timings in microseconds.
+ */
+void CheckEditorHistoryBenchmark(std::ostream& output) {
+    /**
+     * @brief Send editor operations directly so native routing stays outside the measurement.
+     */
+    struct HistoryProbe final : TextField {
+        using TextField::OnTextInput;
+    };
+
+    constexpr std::size_t kLength    = 950000;
+    constexpr std::size_t kEdits     = 80;
+    constexpr std::size_t kUndoCount = 64;
+    HistoryProbe          field;
+    const std::string     original(kLength, 'x');
+    Require(
+        field.SetAttribute("max-length", "1048576") && field.SetText(original),
+        "load the large undo benchmark document");
+    TextInputEvent append;
+    append.type_              = TextInputEvent::Type::COMMIT;
+    append.text_              = u"z";
+    append.exact_replacement_ = true;
+    std::array<double, kEdits> samples{};
+    for (std::size_t edit = 0; edit < kEdits; ++edit) {
+        append.replacement_ = std::pair{kLength + edit, kLength + edit};
+        const auto begin    = Window::Clock::now();
+        Require(field.OnTextInput(append), "append to the long document");
+        samples[edit] =
+            std::chrono::duration<double, std::micro>(Window::Clock::now() - begin).count();
+    }
+    const auto traverse = [&](TextCommand action) {
+        for (std::size_t command = 0; command < kEdits; ++command) {
+            Require(field.OnTextInput(MakeTextCommand(action)), "traverse editor history");
+        }
+    };
+    traverse(TextCommand::UNDO);
+    Require(
+        field.GetText() == original + std::string(kEdits - kUndoCount, 'z'),
+        "retain exactly 64 reversible edits");
+    traverse(TextCommand::REDO);
+    Require(field.GetText() == original + std::string(kEdits, 'z'), "restore all retained edits");
+    std::ranges::sort(samples);
+    output << "Editor history, " << kLength << " UTF-16 units, " << kEdits << " native appends (us)"
+           << "  p50 " << samples[kEdits / 2] << "  p95 " << samples[kEdits * 95 / 100 - 1]
+           << "  max " << samples.back() << '\n';
+}
+
+/**
+ * @brief Compare viewport-cropped highlighting with full-paragraph highlighting.
+ */
+void CheckVisibleTextSelection() {
+    using namespace skia::textlayout;
+
+    constexpr int  kWidth  = 270;
+    constexpr int  kHeight = 113;
+    std::u16string text;
+    for (int line = 0; line < 256; ++line) {
+        text += u"文 123 👩🏽‍💻 שלום العربية    ";
+        if (line % 7 == 0) {
+            text += u"\r\n\n";
+        }
+    }
+    const auto info     = SkImageInfo::MakeN32Premul(kWidth, kHeight);
+    auto       expected = SkSurfaces::Raster(info);
+    auto       visible  = SkSurfaces::Raster(info);
+    Require(expected && visible, "create CPU surfaces for selection comparison");
+
+    for (const auto direction : {TextDirection::kLtr, TextDirection::kRtl}) {
+        ParagraphStyle style;
+        style.setTextDirection(direction);
+        TextStyle face;
+        face.setFontSize(18.5f);
+        style.setTextStyle(face);
+        auto builder =
+            ParagraphBuilder::make(style, Detail::GetTextFonts(), Detail::GetTextUnicode());
+        Require(builder != nullptr, "create a mixed-script Skia paragraph");
+        builder->addText(text);
+        auto paragraph = builder->Build();
+        paragraph->layout(kWidth);
+
+        const auto rasterize =
+            [&](SkSurface& target, std::size_t first, std::size_t last, float y) {
+                auto& canvas = *target.getCanvas();
+                canvas.clear(SK_ColorWHITE);
+                SkPaint paint;
+                paint.setAntiAlias(true);
+                paint.setColor(0x80428aff);
+                for (const auto& box : paragraph->getRectsForRange(
+                         first, last, RectHeightStyle::kMax, RectWidthStyle::kTight)) {
+                    canvas.drawRect(box.rect.makeOffset(0, -y), paint);
+                }
+            };
+        for (const auto y :
+             {0.f, 280.25f, paragraph->getHeight() * .5f, paragraph->getHeight() - kHeight}) {
+            for (const auto [first, last] :
+                 {std::pair<std::size_t, std::size_t>(0, text.size()),
+                  std::pair<std::size_t, std::size_t>(81, text.size() - 49)}) {
+                const auto [start, end] =
+                    Detail::GetVisibleSelectionRange(*paragraph, first, last, y, y + kHeight);
+                Require(
+                    end >= start && end - start < 512, "bound selection to nearby wrapped lines");
+                rasterize(*expected, first, last, y);
+                rasterize(*visible, start, end, y);
+                SkPixmap reference;
+                SkPixmap result;
+                Require(
+                    expected->peekPixels(&reference) && visible->peekPixels(&result),
+                    "read CPU selection verification pixels");
+                for (int row = 0; row < kHeight; ++row) {
+                    const auto* left  = reference.addr32(0, row);
+                    const auto* right = result.addr32(0, row);
+                    Require(
+                        std::equal(left, left + kWidth, right),
+                        "highlight the same pixels within the viewport");
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Compare indexed replay with direct Skia rendering at clipped document positions.
+ */
+void CheckIndexedParagraphPainting() {
+    using namespace skia::textlayout;
+    std::u16string text;
+    for (int index = 0; index < 900; ++index) {
+        text += u"文 🇨🇳 👩🏽‍💻 A ﬁ é שלום العربية 42 ";
+    }
+
+    const auto info     = SkImageInfo::MakeN32Premul(500, 190);
+    auto       expected = SkSurfaces::Raster(info);
+    auto       actual   = SkSurfaces::Raster(info);
+    Require(expected && actual, "create surfaces for indexed paragraph painting");
+    for (const auto direction : {TextDirection::kLtr, TextDirection::kRtl}) {
+        ParagraphStyle style;
+        style.setTextDirection(direction);
+        style.setTextAlign(direction == TextDirection::kLtr ? TextAlign::kLeft : TextAlign::kRight);
+        TextStyle face;
+        face.setFontSize(19);
+        style.setTextStyle(face);
+        auto builder =
+            ParagraphBuilder::make(style, Detail::GetTextFonts(), Detail::GetTextUnicode());
+        Require(builder != nullptr, "build a long mixed-script paragraph");
+        builder->addText(text);
+        Detail::TextParagraph paragraph(builder->Build());
+        for (const auto width : {228.f, 182.f}) {
+            paragraph.Layout(width);
+            Require(paragraph.Get()->lineNumber() >= 512, "exercise indexed replay at both widths");
+            const auto height = paragraph.Get()->getHeight();
+            for (const auto position : {0.f, 39.25f, height / 2, height - 90}) {
+                const auto raster = [&](SkSurface& surface, bool indexed) {
+                    auto&               canvas = *surface.getCanvas();
+                    SkAutoCanvasRestore restore(&canvas, true);
+                    canvas.clear(SK_ColorWHITE);
+                    canvas.scale(2, 2);
+                    canvas.clipRect(SkRect::MakeLTRB(2, 3, 242, 92));
+                    if (indexed) {
+                        paragraph.Paint(canvas, 3.25f, 5.5f - position);
+                    } else {
+                        paragraph.Get()->paint(&canvas, 3.25f, 5.5f - position);
+                    }
+                };
+                raster(*expected, false);
+                raster(*actual, true);
+                SkPixmap reference;
+                SkPixmap result;
+                Require(
+                    expected->peekPixels(&reference) && actual->peekPixels(&result),
+                    "read the clipped CPU paragraph comparison");
+                for (int row = 0; row < info.height(); ++row) {
+                    const auto* first = reference.addr32(0, row);
+                    Require(
+                        std::equal(first, first + info.width(), result.addr32(0, row)),
+                        "indexed paragraph replay matches direct painting pixel for pixel");
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Verify display offsets through local IME overlays and after restoring committed text.
+ */
+void CheckTextBlockPreedit() {
+    constexpr std::u16string_view kLine = u"abcdef\r\n";
+    std::u16string                text;
+    for (int line = 0; line < 50; ++line) {
+        text += kLine;
+    }
+    Detail::TextBlockLayout          layout;
+    skia::textlayout::ParagraphStyle style;
+    Require(layout.Prepare(text, 240, style), "index a document with multiple text blocks");
+    const auto head = layout.GetBlockAt(0);
+    const auto tail = layout.GetBlockAt(kLine.size() * 30);
+    Require(head.last_ < tail.first_, "locate a downstream committed paragraph block");
+    const std::u16string_view candidate = u"候補😎";
+    const auto                delta     = candidate.size() - 1;
+    Require(layout.SetPreedit(1, 1, candidate), "stage the candidate in the first block");
+    Require(
+        layout.GetBlockAt(0).last_ == head.last_ + delta &&
+            layout.GetBlockAt(tail.first_ + delta).first_ == tail.first_ + delta,
+        "translate both sides of the overlay to display offsets");
+    Require(
+        !layout.SetPreedit(5, 3, candidate) && !layout.SetPreedit(1, 1, u"候\n") &&
+            layout.GetBlockAt(tail.first_ + delta).last_ == tail.last_ + delta,
+        "reject edits that change hard line segmentation without losing the active overlay");
+    Require(
+        layout.SetPreedit(tail.first_ + 1, 4, u"候") && layout.Reflow(140) &&
+            layout.GetBlockAt(0).last_ == head.last_ &&
+            layout.GetBlockAt(tail.first_).last_ == tail.last_ - 3,
+        "retain committed offsets after moving and rewrapping the overlay");
+    layout.ClearPreedit();
+    Require(
+        !layout.HasPreedit() && layout.GetBlockAt(tail.first_).last_ == tail.last_,
+        "restore the original index after cancelling the candidate");
+}
+
+/**
+ * @brief Exercise a hosted editor with a numbered large text fixture.
+ * @param output Stream receiving phase timings and correctness feedback.
+ * @param mode Empty for hard lines, "single-paragraph" or "mixed-paragraph" for soft wrapping.
+ * @param lines Number of numbered lines, each containing 50 Chinese characters.
+ */
+void CheckLargeEditor(std::ostream& output, std::string_view mode, int lines) {
+    constexpr int kSamples     = 8;
+    const auto    fixture      = Benchmark::BuildLargeEditorDocument(mode, lines);
+    const auto&   document     = fixture.text_;
+    const auto    middleOffset = fixture.middle_offset_;
+    auto          field        = std::make_shared<TextField>();
+    auto          window =
+        std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::VISIBLE_SURROUNDING);
+    auto host    = ElementHost::Attach(window, field);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(720, 480));
+    Require(host && surface && field->SetMultiline(true), "attach the long text editor");
+    const auto draw = [&](int width = 720) { host->Draw(*surface->getCanvas(), {width, 480, 1}); };
+    const auto elapsed = [](auto start) {
+        return std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+    };
+    if (lines == Benchmark::kExtendedEditorLines) {
+        Require(
+            !field->SetAttribute("max-length", "8388609") &&
+                field->SetAttribute("max-length", Benchmark::kExtendedEditorCapacity),
+            "opt in to the extended text capacity");
+    }
+    const auto loadStart = Window::Clock::now();
+    Require(field->SetText(document), "load the requested large text fixture");
+    field->SetSelection(0, 0);
+    output << "Large editor load " << lines * Benchmark::kLargeEditorLineLength
+           << " Chinese characters (ms) " << elapsed(loadStart) << std::endl;
+    const auto start = Window::Clock::now();
+    draw();
+    output << "Large editor first draw (ms) " << elapsed(start) << std::endl;
+    Require(field->RequestFocus(), "focus the long text editor");
+    draw();
+    const auto report = [&](std::string_view label, const auto& run) {
+        std::array<double, kSamples> samples{};
+        for (auto& sample : samples) {
+            const auto begin = Window::Clock::now();
+            run();
+            sample = elapsed(begin);
+        }
+        std::ranges::sort(samples);
+        output << label << " (ms) p50 " << samples[kSamples / 2] << "  max " << samples.back()
+               << std::endl;
+    };
+    const auto firstCaret    = host->GetTextInputState();
+    const auto scrollAndDraw = [&] {
+        PointerEvent scroll{PointerEvent::Type::SCROLL, 30, 30};
+        scroll.scroll_y_ = 230.f;
+        host->OnPointer(scroll);
+        draw();
+    };
+    report("Large editor scroll and draw", scrollAndDraw);
+    Require(
+        host->GetTextInputState().y_ < firstCaret.y_ - 10,
+        "scroll the beginning of the long text out of view");
+    field->SetSelection(0, 0);
+    TextInputEvent edit;
+    edit.type_ = TextInputEvent::Type::COMMIT;
+    edit.text_ = u"字";
+    if (mode == "single-paragraph" && lines == Benchmark::kExtendedEditorLines) {
+        const auto editStart = Window::Clock::now();
+        Require(host->OnTextInput(edit), "edit the extended unbroken paragraph");
+        draw();
+        output << "Large editor single insertion and draw (ms) " << elapsed(editStart) << '\n';
+        Require(field->GetText().starts_with("字文"), "retain the insertion in the long paragraph");
+        return;
+    }
+    report("Large editor insert and draw", [&] {
+        Require(host->OnTextInput(edit), "insert into the long document");
+        draw();
+    });
+    Require(field->GetText().starts_with("字字字字字字字字文"), "retain every inserted character");
+    report("Large editor undo and draw", [&] {
+        Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)), "undo a long document edit");
+        draw();
+    });
+    Require(field->GetText() == document, "restore the entire long document");
+    bool narrow = false;
+    report("Large editor resize and draw", [&] {
+        narrow = !narrow;
+        draw(narrow ? 640 : 720);
+    });
+    field->SetSelection(kSamples, kSamples);
+    report("Large editor backspace and draw", [&] {
+        Require(host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)), "delete a character");
+        draw();
+    });
+    Require(field->GetText() == document.substr(kSamples * 3), "delete eight complete characters");
+    for (int index = 0; index < kSamples; ++index) {
+        Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)), "restore deleted text");
+    }
+    Require(field->GetText() == document, "restore the document after backspace");
+    const auto units = host->GetTextInputState().text_.size();
+    field->SetSelection(units, 0);
+    const auto selectionStart = Window::Clock::now();
+    draw();
+    output << "Large editor first selected draw (ms) " << elapsed(selectionStart) << '\n';
+    report("Large editor scroll with full selection and draw", scrollAndDraw);
+    const auto selected = host->GetTextInputState();
+    Require(
+        selected.anchor_ == units && selected.caret_ == 0, "retain the selection while scrolling");
+    if (mode.empty()) {
+        field->SetSelection(1, 3);
+        draw();
+        TextInputEvent candidate;
+        candidate.type_    = TextInputEvent::Type::MARK;
+        std::size_t update = 0;
+        report("Large editor change preedit and draw", [&] {
+            // Different lengths move the display offsets of all blocks after the edit.
+            candidate.text_     = ++update % 2 ? u"候" : u"候補😎";
+            candidate.mark_end_ = candidate.text_.size();
+            Require(host->OnTextInput(candidate), "update the native candidate text");
+            draw();
+        });
+        const auto active = host->GetTextInputState();
+        Require(
+            active.marked_ == candidate.text_ && active.caret_ == 3 && field->GetText() == document,
+            "retain committed offsets while the IME updates the displayed value");
+        Require(
+            host->OnTextInput({.type_ = TextInputEvent::Type::UNMARK}),
+            "cancel the overlay without changing the text");
+        draw();
+        Require(
+            host->GetTextInputState().marked_.empty() && field->GetText() == document &&
+                host->OnTextInput(candidate) &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::CONFIRM_MARKED}) &&
+                field->GetText().starts_with("文候補😎文") &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                field->GetText() == document,
+            "cancel, confirm, and undo a preedit that changes the display offsets");
+        const auto lineEnd     = static_cast<std::size_t>(Benchmark::kLargeEditorLineLength + 1);
+        candidate.replacement_ = std::pair(lineEnd - 1, lineEnd + 1);
+        Require(host->OnTextInput(candidate), "stage preedit across an existing hard break");
+        draw();
+        Require(
+            host->GetTextInputState().marked_ == candidate.text_ &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::UNMARK}) &&
+                field->GetText() == document,
+            "lay out and undo a candidate spanning two hard lines");
+    }
+    if (mode == "single-paragraph") {
+        field->SetSelection(0, 0);
+        const auto editStart = Window::Clock::now();
+        Require(host->OnTextInput(edit), "commit the profiled edit");
+        const auto inputMs      = elapsed(editStart);
+        const auto contextStart = Window::Clock::now();
+        Require(host->GetTextInputState().caret_ == 1, "resolve the profiled edit geometry");
+        const auto contextMs  = elapsed(contextStart);
+        const auto paintStart = Window::Clock::now();
+        draw();
+        output << "Large editor profiled edit (ms) dispatch and IME context " << inputMs
+               << " context reread " << contextMs << " paint " << elapsed(paintStart) << '\n';
+        Require(host->OnTextInput(MakeTextCommand(TextCommand::UNDO)), "undo the profiled edit");
+        TextInputEvent echo;
+        echo.type_              = TextInputEvent::Type::REPLACE;
+        echo.text_              = u"文";
+        echo.replacement_       = std::pair<std::size_t, std::size_t>{0, 1};
+        echo.exact_replacement_ = true;
+        std::size_t nativeCaret = 0;
+        report("Large editor unchanged native replacement and draw", [&] {
+            nativeCaret           = 1 - nativeCaret;
+            echo.selection_after_ = std::pair(std::size_t{0}, nativeCaret);
+            Require(host->OnTextInput(echo), "apply a native selection-only replacement");
+            draw();
+        });
+        field->SetSelection(0, 0);
+        echo       = {};
+        echo.type_ = TextInputEvent::Type::MARK;
+        echo.text_ = u"候補";
+        Require(host->OnTextInput(echo), "shape the initial native preedit");
+        draw();
+        report("Large editor unchanged preedit and draw", [&] {
+            echo.mark_start_ = echo.mark_end_ = 1 - echo.mark_end_;
+            Require(host->OnTextInput(echo), "move the caret within existing preedit");
+            draw();
+        });
+        Require(
+            field->GetText() == document && host->GetTextInputState().marked_ == u"候補",
+            "move the native selection without changing the committed value or preedit");
+    }
+    field->SetSelection(units, units);
+    draw();
+    const auto tail = host->GetTextInputState();
+    Require(
+        tail.caret_ == units && tail.y_ >= 0 && tail.y_ + tail.height_ <= 480,
+        "bring the insertion caret at the end of the document into view");
+    field->SetSelection(0, 0);
+    draw();
+    const auto head = host->GetTextInputState();
+    Require(
+        head.caret_ == 0 && std::abs(head.y_ - firstCaret.y_) < 1,
+        "jump back to the original caret position without accumulating scroll error");
+    if (mode != "single-paragraph") {
+        constexpr int kBoundaryLine = 16;
+        std::size_t   boundary      = 0;
+        for (int index = 0; index < kBoundaryLine; ++index) {
+            boundary += Benchmark::kLargeEditorLineLength + std::to_string(index).size() + 1;
+        }
+        field->SetSelection(boundary, boundary);
+        draw();
+        const auto state = host->GetTextInputState();
+        Require(
+            state.y_ >= 0 && state.y_ + state.height_ <= 480,
+            "keep a caret at a shaped block boundary in the viewport");
+        const auto x = state.x_ + 0.1f;
+        const auto y = state.y_ + state.height_ / 2;
+        host->OnPointer({PointerEvent::Type::DOWN, x, y});
+        host->OnPointer({PointerEvent::Type::UP, x, y});
+        Require(
+            host->GetTextInputState().caret_ == boundary,
+            "map a visible block's pointer location to the original text offset");
+        edit.text_ = u"👩🏽‍💻";
+        Require(host->OnTextInput(edit), "insert a joined emoji at the block boundary");
+        draw();
+        field->SetSelection(boundary + 1, boundary + 1);
+        Require(
+            host->GetTextInputState().caret_ == boundary, "keep the caret before a joined emoji");
+        Require(
+            host->OnTextInput(MakeTextCommand(TextCommand::RIGHT)) &&
+                host->GetTextInputState().caret_ == boundary + edit.text_.size() &&
+                host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)) &&
+                field->GetText() == document,
+            "traverse and delete the full joined emoji in the visible block");
+        edit.text_ = u"\r\n";
+        Require(host->OnTextInput(edit), "insert a hard break within the indexed document");
+        draw();
+        field->SetSelection(boundary + 1, boundary + 1);
+        Require(
+            host->GetTextInputState().caret_ == boundary &&
+                host->OnTextInput(MakeTextCommand(TextCommand::RIGHT)) &&
+                host->GetTextInputState().caret_ == boundary + 2 &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                field->GetText() == document,
+            "move across a CRLF boundary and restore the indexed document");
+        edit.type_     = TextInputEvent::Type::MARK;
+        edit.text_     = u"候";
+        edit.mark_end_ = 1;
+        Require(host->OnTextInput(edit), "stage native preedit at a shaped block boundary");
+        draw();
+        Require(
+            host->GetTextInputState().marked_ == u"候" && field->GetText() == document,
+            "keep the candidate separate from the committed document across blocks");
+    }
+    if (mode == "mixed-paragraph") {
+        field->SetSelection(middleOffset, middleOffset);
+        draw();
+        const auto middle = host->GetTextInputState();
+        Require(
+            middle.caret_ == middleOffset && middle.y_ >= 0 && middle.y_ + middle.height_ <= 480,
+            "reveal the caret inside the isolated paragraph, expected offset " +
+                std::to_string(middleOffset) + ", actual " + std::to_string(middle.caret_) +
+                ", y " + std::to_string(middle.y_));
+        const auto x = middle.x_ + .1f;
+        const auto y = middle.y_ + middle.height_ / 2;
+        host->OnPointer({PointerEvent::Type::DOWN, x, y});
+        host->OnPointer({PointerEvent::Type::UP, x, y});
+        Require(
+            host->GetTextInputState().caret_ == middleOffset,
+            "retain the original code-unit offset when hit testing the isolated paragraph");
+
+        // Keep focus and the caret inside the large paragraph while drawing short lines above it.
+        PointerEvent toTop{PointerEvent::Type::SCROLL, 30, 30};
+        toTop.scroll_y_ = -1e7f;
+        host->OnPointer(toTop);
+        report("Large editor resize with offscreen paragraph and draw", [&] {
+            narrow = !narrow;
+            draw(narrow ? 640 : 720);
+        });
+        const auto passive = host->QueryTextInputState(TextInputQuery::VISIBLE_SURROUNDING);
+        Require(
+            passive.enabled_ && passive.caret_ == middleOffset && passive.height_ == 0 &&
+                passive.surrounding_ && passive.surrounding_->first_ == middleOffset,
+            "synchronize the input method context without positioning the offscreen caret");
+        const auto offscreen = host->GetTextInputState();
+        Require(
+            offscreen.caret_ == middleOffset && offscreen.y_ > 480,
+            "preserve the offscreen caret and resolve exact geometry when requested");
+        field->SetSelection(middleOffset + 1, middleOffset + 1);
+        draw(narrow ? 640 : 720);
+        const auto revealed = host->QueryTextInputState(TextInputQuery::VISIBLE_CARET);
+        Require(
+            revealed.caret_ == middleOffset + 1 && revealed.height_ > 0 && revealed.y_ >= 0 &&
+                revealed.y_ + revealed.height_ <= 480,
+            "measure the paragraph when the caret is revealed again");
+    }
+}
+
+/**
+ * @brief Verify edit deltas restore text, directional selections and redo ownership.
+ */
+void CheckEditorHistory() {
+    auto field = std::make_shared<TextField>();
+    auto host  = ElementHost::Attach(std::make_shared<TestWindow>(), field);
+    Require(host && field->RequestFocus() && field->SetText("A😎Z"), "focus an editor with emoji");
+    const auto key = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
+    const auto selected = [&](std::size_t anchor, std::size_t caret) {
+        const auto state = host->GetTextInputState();
+        return state.anchor_ == anchor && state.caret_ == caret;
+    };
+    unsigned changes = 0;
+    field->SetOnTextChanged([&](TextField&) { ++changes; });
+    field->SetSelection(3, 1);
+    TextInputEvent edit;
+    edit.type_              = TextInputEvent::Type::REPLACE;
+    edit.text_              = u"A🙂Z";
+    edit.replacement_       = std::pair<std::size_t, std::size_t>{0, 4};
+    edit.selection_after_   = std::pair<std::size_t, std::size_t>{1, 3};
+    edit.exact_replacement_ = true;
+    Require(
+        host->OnTextInput(edit) && field->GetText() == "A🙂Z" && selected(1, 3),
+        "apply a native replacement with unchanged text and a shared surrogate prefix");
+    field->SetSelection(4, 3);
+    Require(
+        key(TextCommand::UNDO) && field->GetText() == "A😎Z" && selected(3, 1),
+        "undo a delta and restore the original backward selection");
+    field->SetSelection(0, 1);
+    Require(
+        key(TextCommand::REDO) && field->GetText() == "A🙂Z" && selected(4, 3) &&
+            key(TextCommand::UNDO) && selected(0, 1),
+        "save each selection at the time history is traversed");
+
+    edit.text_ = u"A😎Z";
+    Require(
+        host->OnTextInput(edit) && changes == 4 && selected(1, 3),
+        "leave history intact when native input changes only the selection");
+    edit.text_.assign(1, static_cast<char16_t>(0xd800));
+    Require(
+        host->OnTextInput(edit) && changes == 4 && key(TextCommand::REDO) &&
+            field->GetText() == "A🙂Z" && changes == 5,
+        "preserve redo after rejecting malformed replacement text");
+    Require(key(TextCommand::UNDO), "move to the history branch point");
+    field->SetSelection(4, 4);
+    TextInputEvent input;
+    input.type_ = TextInputEvent::Type::COMMIT;
+    input.text_ = u"!";
+    Require(
+        host->OnTextInput(input) && key(TextCommand::REDO) && field->GetText() == "A😎Z!",
+        "discard the superseded redo branch after a new edit");
+
+    Require(field->SetText("start"), "prepare native confirmation");
+    input.type_ = TextInputEvent::Type::MARK;
+    input.text_ = u"候";
+    Require(host->OnTextInput(input), "retain temporarily marked text");
+    input.type_ = TextInputEvent::Type::CONFIRM_MARKED;
+    input.text_.clear();
+    Require(
+        host->OnTextInput(input) && field->GetText() == "start候" && key(TextCommand::UNDO) &&
+            field->GetText() == "start",
+        "confirm a borrowed preedit and undo it as one edit");
+
+    Require(
+        field->SetText("12.5") && field->SetInputType(TextField::InputType::NUMBER),
+        "prepare a numeric editor");
+    input.type_ = TextInputEvent::Type::COMMIT;
+    input.text_ = u".";
+    Require(
+        host->OnTextInput(input) && field->GetText() == "12.5", "reject a second decimal point");
+    Require(field->SetInputType(TextField::InputType::PASSWORD), "prepare a private editor");
+    input.text_ = u"x";
+    Require(
+        host->OnTextInput(input) && key(TextCommand::UNDO) && field->GetText() == "12.5x",
+        "leave password edits out of history");
+
+    auto parent = std::make_shared<ElementGroup>();
+    auto nested = std::make_shared<TextField>();
+    Require(parent->AddChild(nested), "attach an editor with an ancestor event listener");
+    auto nestedHost = ElementHost::Attach(std::make_shared<TestWindow>(), parent);
+    Require(nestedHost && nested->RequestFocus(), "focus the nested editor");
+    std::string received;
+    bool        callbackCalled = false;
+    parent->AddEventListener("text-changed", EventPhase::BUBBLE, [&](ViewEvent& event) {
+        received = std::get<std::string>(event.GetValue());
+        event.PreventDefault();
+    });
+    nested->SetOnTextChanged([&](TextField&) { callbackCalled = true; });
+    Require(
+        nestedHost->OnTextInput(input) && received == "x" && !callbackCalled,
+        "emit the text payload to ancestors and honor cancellation of the callback");
 }
 
 /**
@@ -3265,6 +3941,20 @@ void CheckImmediateCandidateGeometry() {
     Require(
         marked.marked_ == edit.text_ && marked.x_ > first.x_,
         "candidate placement tracks the current end of marked text before paint");
+    const auto summary = host->QueryTextInputState(TextInputQuery::SUMMARY);
+    const auto caret   = host->QueryTextInputState(TextInputQuery::CARET);
+    const auto text    = host->QueryTextInputState(TextInputQuery::TEXT);
+    Require(
+        summary.text_.empty() && summary.marked_.empty() && summary.height_ == 0 &&
+            summary.GetTextLength() == first.text_.size() && summary.GetMarkedLength() == 3 &&
+            summary.marked_replacement_ == marked.marked_replacement_ &&
+            summary.focus_session_ == marked.focus_session_,
+        "query committed and preedit ranges without copying text or resolving geometry");
+    Require(
+        caret.text_.empty() && caret.marked_.empty() && caret.x_ == marked.x_ &&
+            caret.y_ == marked.y_ && caret.height_ == marked.height_ && text.height_ == 0 &&
+            text.text_ == marked.text_ && text.marked_ == marked.marked_,
+        "resolve native candidate geometry and text through independent queries");
     requirePaintAgreement(marked);
     edit.type_ = TextInputEvent::Type::UNMARK;
     Require(
@@ -3296,6 +3986,23 @@ void CheckImmediateCandidateGeometry() {
         firstLine.caret_ == 0 && firstLine.y_ <= lastLine.y_ && firstLine.x_ == start.x_,
         "report the first line when the insertion point returns above the current scroll");
     requirePaintAgreement(firstLine);
+    Require(
+        field->SetText("secret") && field->SetMultiline(false) &&
+            field->SetInputType(TextField::InputType::PASSWORD),
+        "prepare a password editor for scoped input queries");
+    for (const auto query :
+         {TextInputQuery::SUMMARY,
+          TextInputQuery::TEXT,
+          TextInputQuery::CARET,
+          TextInputQuery::SURROUNDING,
+          TextInputQuery::FULL}) {
+        const auto state = host->QueryTextInputState(query);
+        Require(
+            state.password_ && !state.surrounding_ && !state.document_revision_ &&
+                state.text_.empty() && state.GetTextLength() == 0 && state.GetMarkedLength() == 0 &&
+                state.anchor_ == 0 && state.caret_ == 0,
+            "withhold private context and lengths in every query");
+    }
 }
 
 /**
@@ -3566,11 +4273,15 @@ void CheckByteAddressedIme() {
     const auto            beforeEdit   = host->GetTextInputState();
     constexpr std::size_t kNativeLimit = 4000;
     const auto            surrounding  = Detail::MakeUtf8SurroundingText(beforeEdit, kNativeLimit);
+    const auto            limited      = host->QueryTextInputState(TextInputQuery::SURROUNDING);
     Require(
-        surrounding && surrounding->cursor_ == 4 && surrounding->anchor_ == 8 &&
+        surrounding && limited.text_.empty() &&
+            limited.GetTextLength() == beforeEdit.text_.size() &&
+            limited.surrounding_ == surrounding && limited.x_ == beforeEdit.x_ &&
+            limited.y_ == beforeEdit.y_ && surrounding->cursor_ == 4 && surrounding->anchor_ == 8 &&
             !surrounding->GetReplacementRange(1, 0) && !surrounding->GetReplacementRange(0, 1),
         "reject split scalar offsets and preserve reversed native selection");
-    const auto replace = Detail::MakeUtf8SurroundingEdit(beforeEdit, &*surrounding, 3, 3, "候");
+    const auto replace = Detail::MakeUtf8SurroundingEdit(limited, &*surrounding, 3, 3, "候");
     unsigned   edits   = 0;
     field->SetOnTextChanged([&](TextField&) { ++edits; });
     Require(
@@ -3581,7 +4292,7 @@ void CheckByteAddressedIme() {
             field->GetText() == "x你🙂中e\u0301y" && host->GetTextInputState().anchor_ == 4 &&
             host->GetTextInputState().caret_ == 2,
         "undo the complete compositor transaction in one step");
-    const auto deletion = Detail::MakeUtf8SurroundingEdit(beforeEdit, &*surrounding, 3, 3, {});
+    const auto deletion = Detail::MakeUtf8SurroundingEdit(limited, &*surrounding, 3, 3, {});
     Require(
         deletion && host->OnTextInput(*deletion) && field->GetText() == "x🙂e\u0301y" &&
             host->GetTextInputState().anchor_ == 3 && host->GetTextInputState().caret_ == 1,
@@ -3624,9 +4335,79 @@ void CheckByteAddressedIme() {
             composing->GetReplacementRange(1, 1) ==
                 std::optional(std::pair<std::size_t, std::size_t>{0, 4}),
         "exclude the preedit replacement while retaining document offset mapping");
+    const auto keepPreeditSpan    = Detail::MakeUtf8SurroundingEdit(large, &*composing, 1, 1, {});
+    auto       compactComposition = large;
+    compactComposition.text_.clear();
+    Require(
+        keepPreeditSpan && keepPreeditSpan->text_ == u"🙂" &&
+            !Detail::MakeUtf8SurroundingEdit(compactComposition, &*composing, 1, 1, {}),
+        "preserve committed text underneath a marked replacement during deletion-only IME");
     large.password_ = true;
     Require(
         !Detail::MakeUtf8SurroundingText(large, kNativeLimit), "withhold private editor context");
+}
+
+/**
+ * @brief Measure repeated native context queries for a half-million-character editor.
+ * @param output Stream receiving time and retained payload size.
+ */
+void CheckLargeSurroundingContext(std::ostream& output) {
+    std::string half;
+    half.reserve(250000);
+    std::string line(79, 'a');
+    line += '\n';
+    for (int row = 0; row < 3125; ++row) {
+        half += line;
+    }
+    auto field = std::make_shared<TextField>();
+    auto host  = ElementHost::Attach(std::make_shared<TestWindow>(), field);
+    Require(
+        host && field->SetMultiline(true) && field->SetText(half + "x你🙂中y" + half) &&
+            field->RequestFocus(),
+        "load half a million characters into the hosted editor");
+    const auto first = half.size() + 2;
+    const auto last  = first + 2;
+    field->SetSelection(last, first);
+    field->Layout(SkSize::Make(720, 480));
+    const auto full    = host->GetTextInputState();
+    const auto bounded = host->QueryTextInputState(TextInputQuery::SURROUNDING);
+    Require(
+        bounded.text_.empty() && bounded.marked_.empty() &&
+            bounded.GetTextLength() == full.text_.size() &&
+            bounded.surrounding_ == Detail::MakeUtf8SurroundingText(full, 4000) &&
+            bounded.surrounding_ && bounded.surrounding_->text_.size() <= 4000 &&
+            bounded.surrounding_->first_ == first && bounded.surrounding_->last_ == last,
+        "match a full snapshot's byte encoding and document offsets using bounded context");
+    const auto report = [&](std::string_view label, TextInputQuery query) {
+        std::array<double, 256> samples{};
+        for (auto& sample : samples) {
+            const auto before = Window::Clock::now();
+            const auto state  = host->QueryTextInputState(query);
+            sample =
+                std::chrono::duration<double, std::micro>(Window::Clock::now() - before).count();
+            Require(state.enabled_ && state.caret_ == first, "read the current document caret");
+        }
+        std::ranges::sort(samples);
+        output << label << " context (µs), p50 " << samples[samples.size() / 2] << " p95 "
+               << samples[243] << '\n';
+    };
+    report("Full", TextInputQuery::FULL);
+    report("Bounded", TextInputQuery::SURROUNDING);
+    const auto edit = Detail::MakeUtf8SurroundingEdit(bounded, &*bounded.surrounding_, 3, 3, {});
+    Require(
+        edit && host->OnTextInput(*edit) && field->GetText() == half + "x🙂y" + half &&
+            host->QueryTextInputState(TextInputQuery::SUMMARY).document_revision_ !=
+                bounded.document_revision_,
+        "preserve reversed selection and invalidate the document generation after byte deletion");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+            field->GetText() == half + "x你🙂中y" + half,
+        "undo the native deletion as one edit");
+    field->SetSelection(0, last);
+    const auto largeSelection = host->QueryTextInputState(TextInputQuery::SURROUNDING);
+    Require(
+        !largeSelection.surrounding_ && largeSelection.text_.empty(),
+        "withhold an oversized selection without copying the document");
 }
 
 /**
@@ -3888,6 +4669,103 @@ void CheckDialogs(Application& app, const std::shared_ptr<Window>& owner) {
 }
 
 /**
+ * @brief Verify that display callback invalidation is consumed by the frame it updates.
+ * @param kind Native desktop backend to exercise.
+ */
+void CheckNativeFrameCoalescing(BackendKind kind) {
+    using namespace std::chrono_literals;
+    auto app = Application::Create(kind);
+    Require(static_cast<bool>(app), "open desktop for the frame coalescing test");
+    auto window = app->OpenWindow({
+        .title_       = "NXR Frame Coalescing",
+        .width_       = 640,
+        .height_      = 480,
+        .render_mode_ = RenderMode::CPU,
+    });
+    auto root   = std::make_shared<ElementGroup>();
+    auto marker = std::make_shared<CanvasView>();
+    auto list   = std::make_shared<ListView>();
+    Require(
+        window && marker->SetAttribute("height", "16") && list->SetAttribute("flex-grow", "1") &&
+            root->AddChild(marker) && root->AddChild(list) &&
+            list->SetItems(
+                50000,
+                [] { return std::make_shared<Label>(); },
+                [](Element& row, std::size_t index) {
+                    static_cast<Label&>(row).SetText("Row " + std::to_string(index + 1));
+                }),
+        "host the 50,000-row coalescing fixture");
+    auto host = ElementHost::Attach(window, root);
+    Require(static_cast<bool>(host), "attach the coalescing scene to the native window");
+    const auto pumpUntil = [&](const auto& done) {
+        const auto deadline = Window::Clock::now() + 2s;
+        while (!done() && Window::Clock::now() < deadline && app->Pump(20ms)) {
+        }
+        return done();
+    };
+    bool mapped = false;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission&) { mapped = true; });
+    Require(pumpUntil([&] { return mapped; }), "map and present the initial viewport");
+
+    std::size_t revision             = 0;
+    std::size_t paintedRevision      = 0;
+    bool        invalidateDuringDraw = false;
+    marker->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
+        paintedRevision = revision;
+        SkPaint paint;
+        paint.setColor(revision % 2 ? SK_ColorGREEN : SK_ColorBLUE);
+        canvas.drawRect(bounds, paint);
+        if (std::exchange(invalidateDuringDraw, false)) {
+            window->RequestFrame();
+        }
+    });
+    for (const bool requestAnotherFrame : {false, true}) {
+        const auto  expected    = requestAnotherFrame ? 2u : 1u;
+        const auto  newRevision = revision + 1;
+        std::size_t pacedFrames = 0;
+        std::size_t cleanTicks  = 0;
+        window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+            if (!frame.display_paced_ || paintedRevision != newRevision) {
+                return;
+            }
+            ++pacedFrames;
+            Require(
+                list->GetScrollOffset() > 1000 && list->GetRealizedCount() > 0 &&
+                    list->GetRealizedCount() < 64,
+                "present a scrolled, virtualized viewport on the requested tick");
+            if (pacedFrames == expected) {
+                Require(
+                    window->RequestDisplayTick([&](Window::Clock::time_point) {
+                        ++cleanTicks;
+                        Require(
+                            window->RequestDisplayTick(
+                                [&](Window::Clock::time_point) { ++cleanTicks; }),
+                            "queue the second observation tick");
+                    }),
+                    "queue a clock-only observation after the last intended frame");
+            }
+        });
+        Require(
+            window->RequestVSync([&](Window::Clock::time_point) {
+                revision = newRevision;
+                list->ScrollToIndex(10000 * newRevision);
+                window->RequestFrame();
+                invalidateDuringDraw = requestAnotherFrame;
+            }),
+            "schedule list changes from a native display callback");
+        Require(pumpUntil([&] { return cleanTicks == 2; }), "observe two subsequent native ticks");
+        window->SetFrameSubmissionCallback({});
+        Require(
+            pacedFrames == expected,
+            "expected " + std::to_string(expected) + " display-paced submissions, observed " +
+                std::to_string(pacedFrames));
+    }
+    marker->SetDrawHandler({});
+    window->Close();
+    std::cout << "Native 50000-row frame coalescing passed\n";
+}
+
+/**
  * @brief Open native windows and verify display timing, IME and ownership.
  * @param kind Requested desktop backend.
  */
@@ -3936,6 +4814,9 @@ void CheckNative(BackendKind kind) {
                 Require(
                     frame.display_tick_->sequence_ && frame.display_tick_->native_time_us_,
                     "report the X11 server counter and event timestamp");
+            } else if (app->GetBackend() == BackendKind::WAYLAND) {
+                Require(frame.display_tick_->native_time_us_.has_value(),
+                        "report the compositor's Wayland frame timestamp");
             }
             submitted = true;
             window->SetFrameSubmissionCallback({});
@@ -4075,6 +4956,12 @@ int main(int argc, char** argv) {
         std::cout << "AppKit native IME sessions passed\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-appkit-input-context") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(app && XOS::UI::CheckAppKitLargeInputQueries(*app, std::cout),
+                         "preserve the long document's native input context");
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-web-view") {
         auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(app && XOS::UI::CheckAppKitWebView(*app), "compose a native WebView with Skia");
@@ -4211,6 +5098,49 @@ int main(int argc, char** argv) {
         XOS::UI::CheckEditorSelectionBenchmark(std::cout);
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-editor-history") {
+        XOS::UI::CheckEditorHistoryBenchmark(std::cout);
+        return 0;
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "--native-large-editor") {
+        auto             mode = XOS::UI::RenderMode::GPU;
+        std::string_view document;
+        for (int index = 2; index < argc; ++index) {
+            const std::string_view argument(argv[index]);
+            if (argument == "cpu") {
+                mode = XOS::UI::RenderMode::CPU;
+            } else if (argument == "single-paragraph") {
+                document = argument;
+            } else {
+                return 1;
+            }
+        }
+        const auto app = XOS::UI::Application::Create();
+        XOS::UI::Require(
+            app && XOS::UI::CheckNativeLargeEditor(*app, mode, document),
+            "submit the five-million-character editor on native display ticks");
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--benchmark-large-editor") {
+        std::string_view mode;
+        auto             lines = XOS::UI::Benchmark::kLargeEditorLines;
+        for (int index = 2; index < argc; ++index) {
+            const std::string_view argument(argv[index]);
+            if (argument == "--5m") {
+                lines = XOS::UI::Benchmark::kExtendedEditorLines;
+            } else if (argument == "single-paragraph" || argument == "mixed-paragraph") {
+                mode = argument;
+            } else {
+                return 1;
+            }
+        }
+        XOS::UI::CheckLargeEditor(std::cout, mode, lines);
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-bounded-input-context") {
+        XOS::UI::CheckLargeSurroundingContext(std::cout);
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-dense-native") {
         using namespace XOS::UI;
         const std::string_view size     = argc > 2 ? argv[2] : "50000";
@@ -4253,9 +5183,21 @@ int main(int argc, char** argv) {
         std::cout << "Native GPU frame and tiles passed\n";
         return 0;
     }
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-frame-coalescing") {
+        const std::string_view backend = argc == 3 ? argv[2] : "";
+        XOS::UI::Require(
+            backend.empty() || backend == "x11" || backend == "wayland",
+            "select the default, X11 or Wayland backend");
+        XOS::UI::CheckNativeFrameCoalescing(
+            backend == "x11"       ? XOS::UI::BackendKind::X11
+            : backend == "wayland" ? XOS::UI::BackendKind::WAYLAND
+                                   : XOS::UI::BackendKind::AUTOMATIC);
+        return 0;
+    }
     XOS::UI::CheckBuilder();
     XOS::UI::CheckUnavailableWebView();
     XOS::UI::CheckWaylandKeyRepeatSchedule();
+    XOS::UI::CheckWaylandFrameTimestamp();
     XOS::UI::CheckElementTransforms();
     const auto stacking = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1024, 1024));
     XOS::UI::Require(static_cast<bool>(stacking), "allocate raster surface for sibling stacking");
@@ -4294,6 +5236,10 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSplitView();
     XOS::UI::CheckSpinBox();
     XOS::UI::CheckAssetsAndEditing();
+    XOS::UI::CheckEditorHistory();
+    XOS::UI::CheckVisibleTextSelection();
+    XOS::UI::CheckTextBlockPreedit();
+    XOS::UI::CheckIndexedParagraphPainting();
     XOS::UI::CheckEmojiCaret();
     XOS::UI::CheckImmediateCandidateGeometry();
     XOS::UI::CheckEditorVerticalAlignment();

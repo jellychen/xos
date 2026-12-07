@@ -13,6 +13,13 @@
 
 namespace XOS::Nerion {
 
+namespace {
+
+/** @brief Convert a full angle in degrees to a half-angle in radians. */
+constexpr double kRadiansPerHalfDegree = std::numbers::pi_v<double> / 360.0;
+
+}  // namespace
+
 /**
  * @brief Validate the camera parameters before any projection matrix uses them.
  * @param fov Vertical camera field of view.
@@ -25,11 +32,46 @@ PerspectiveCamera::PerspectiveCamera(
     float                nearPlane,
     float                farPlane,
     std::optional<float> aspect)
-    : Camera(nearPlane, farPlane, false), fov_(fov) {
+    : Camera(nearPlane, farPlane, false) {
+    SetFov(fov);
+    SetAspectRatio(aspect);
+}
+
+/** @copydoc PerspectiveCamera::SetFov */
+void PerspectiveCamera::SetFov(float fov) {
     if (!(fov > 0 && fov < 180)) {
         throw std::invalid_argument("Invalid perspective camera projection");
     }
-    SetAspectRatio(aspect);
+    fov_ = fov;
+}
+
+/** @copydoc PerspectiveCamera::SetFocalLength */
+void PerspectiveCamera::SetFocalLength(float focalLength, float viewAspect) {
+    if (!(focalLength > 0) || !std::isfinite(focalLength)) {
+        throw std::invalid_argument("Perspective camera focal length must be finite and positive");
+    }
+    const double halfAngle = std::atan2(double(FilmHeight(viewAspect)), 2.0 * focalLength);
+    SetFov(static_cast<float>(halfAngle / kRadiansPerHalfDegree));
+}
+
+/** @copydoc PerspectiveCamera::FocalLength */
+float PerspectiveCamera::FocalLength(float viewAspect) const {
+    return static_cast<float>(0.5 * FilmHeight(viewAspect) / std::tan(fov_ * kRadiansPerHalfDegree));
+}
+
+/** @copydoc PerspectiveCamera::EffectiveFov */
+float PerspectiveCamera::EffectiveFov() const noexcept {
+    return static_cast<float>(
+        std::atan(std::tan(fov_ * kRadiansPerHalfDegree) / Zoom()) / kRadiansPerHalfDegree);
+}
+
+/** @copydoc PerspectiveCamera::ResolveLensAspect */
+float PerspectiveCamera::ResolveLensAspect(float viewAspect) const {
+    const float aspect = aspect_.value_or(viewAspect);
+    if (!(aspect > 0) || !std::isfinite(aspect)) {
+        throw std::invalid_argument("Perspective camera View aspect must be finite and positive");
+    }
+    return aspect;
 }
 
 /**
@@ -78,6 +120,16 @@ void PerspectiveCamera::SetFilmGauge(float gauge) {
     film_gauge_ = gauge;
 }
 
+/** @copydoc PerspectiveCamera::FilmWidth */
+float PerspectiveCamera::FilmWidth(float viewAspect) const {
+    return film_gauge_ * std::min(1.0f, ResolveLensAspect(viewAspect));
+}
+
+/** @copydoc PerspectiveCamera::FilmHeight */
+float PerspectiveCamera::FilmHeight(float viewAspect) const {
+    return film_gauge_ / std::max(1.0f, ResolveLensAspect(viewAspect));
+}
+
 /**
  * @brief Update the signed horizontal offset applied to the full frustum.
  * @param offset Finite displacement in the units of the film gauge.
@@ -106,6 +158,26 @@ std::array<float, 4> PerspectiveCamera::Bounds(float aspect) const noexcept {
     const double shift = film_offset_ == 0
         ? 0 : double(NearPlane()) * film_offset_ / (double(film_gauge_) * std::min(1.0f, resolved));
     return CropViewBounds({shift - right, shift + right, -top, top});
+}
+
+/** @copydoc PerspectiveCamera::ViewBounds */
+std::array<float, 4> PerspectiveCamera::ViewBounds(float distance, float viewAspect) const {
+    if (!(distance >= 0) || !std::isfinite(distance)) {
+        throw std::invalid_argument("Perspective camera view distance must be finite and nonnegative");
+    }
+    auto bounds = Bounds(ResolveLensAspect(viewAspect));
+    // Every view-plane corner lies on the ray through its corresponding near-plane corner.
+    const double scale = double(distance) / NearPlane();
+    for (auto& edge : bounds) {
+        edge = static_cast<float>(edge * scale);
+    }
+    return bounds;
+}
+
+/** @copydoc PerspectiveCamera::ViewSize */
+Vec2 PerspectiveCamera::ViewSize(float distance, float viewAspect) const {
+    const auto [left, right, bottom, top] = ViewBounds(distance, viewAspect);
+    return {right - left, top - bottom};
 }
 
 }  // namespace XOS::Nerion

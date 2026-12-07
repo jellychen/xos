@@ -35,7 +35,7 @@ target("interpreter")
     add_includedirs("../..", {public = true})
     add_headerfiles("(interpreter.h)", "(binding.h)", "(class.h)", "(data-conversion.h)",
                     "(json.h)", "(memory-stats.h)", "(method-binding.h)", "(native-arguments.h)", "(native-call.h)",
-                    "(object.h)", "(native-object.h)",
+                    "(object.h)", "(native-object.h)", "(script-exception.h)",
                     {prefixdir = "components/interpreter"})
     add_files("interpreter.cc", "json.cc", "runtime.cc", "native-arguments.cc", "native-instance.cc",
               "object.cc", "object-handle.cc", "value-conversion.cc")

@@ -21,6 +21,7 @@
 #include "postprocess/render-pixelated.h"
 #include "postprocess/outline.h"
 #include "points.h"
+#include "gaussian.h"
 #include "wide-line.h"
 #include "../../../wide-line-cap-shading.h"
 #include "postprocess/bokeh.h"
@@ -228,6 +229,7 @@ inline std::string MetalShaderSource() {
         .append(fogShading)
         .append(metalShaderFunctions)
         .append(metalPoints)
+        .append(metalGaussian)
         .append(kWideLineCapShading)
         .append(metalWideLine)
         .append(metalFxaaFragment)

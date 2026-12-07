@@ -14,10 +14,8 @@ namespace XOS::UI::Detail {
 /**
  * @brief Start the native display wait thread.
  * @param window Borrowed HWND valid until teardown.
- * @param message Private result message.
  */
-VerticalBlank::VerticalBlank(HWND window, UINT message)
-    : window_(window), message_(message), thread_([this] { Run(); }) {
+VerticalBlank::VerticalBlank(HWND window) : window_(window), thread_([this] { Run(); }) {
 }
 
 /**
@@ -73,7 +71,7 @@ void VerticalBlank::Run() noexcept {
         }
         const auto result = output->WaitForVBlank();
         output->Release();
-        PostMessageW(window_, message_, token, SUCCEEDED(result) ? 1 : 0);
+        PostMessageW(window_, kVerticalBlankResult, token, SUCCEEDED(result) ? 1 : 0);
     }
     if (apartment) {
         CoUninitialize();

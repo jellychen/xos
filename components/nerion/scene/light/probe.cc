@@ -6,8 +6,7 @@
 #include "probe.h"
 #include "../cube-layout.h"
 #include "../cube-texture.h"
-
-#include <oneapi/tbb/parallel_for.h>
+#include "../../core/parallel-work.h"
 
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
@@ -115,7 +114,7 @@ std::shared_ptr<LightProbe> LightProbe::FromCubeTexture(const CubeTexture& cube,
         blocks[index] = projection;
     };
     if (size > 64) {
-        oneapi::tbb::parallel_for(std::size_t{0}, blocks.size(), project);
+        Detail::ParallelFor(std::size_t{0}, blocks.size(), project);
     } else {
         for (std::size_t index = 0; index < blocks.size(); ++index) {
             project(index);

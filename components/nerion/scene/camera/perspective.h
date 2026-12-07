@@ -8,6 +8,7 @@
 #define NXR_SCENE_CAMERA_PERSPECTIVE_H
 
 #include "projection.h"
+#include "../../core/vec2.h"
 
 #include <optional>
 
@@ -39,6 +40,35 @@ public:
     [[nodiscard]] float Fov() const noexcept {
         return fov_;
     }
+
+    /**
+     * @brief Set the vertical field of view in degrees before applying optical zoom.
+     * @param fov Finite angle strictly between zero and 180 degrees.
+     * @throws std::invalid_argument If the angle cannot define a perspective frustum.
+     */
+    void SetFov(float fov);
+
+    /**
+     * @brief Set vertical FOV using focal length and the film height at the resolved aspect.
+     * @param focalLength Finite positive focal length in the same units as the film gauge.
+     * @param viewAspect Width divided by height when the camera follows its View.
+     * @throws std::invalid_argument If the lens settings cannot define a finite FOV.
+     */
+    void SetFocalLength(float focalLength, float viewAspect = 1.0f);
+
+    /**
+     * @brief Convert the unzoomed FOV to a focal length in the units of the film gauge.
+     * @param viewAspect Width divided by height when the camera follows its View.
+     * @return Focal length before optical zoom, film shift or projection crop.
+     * @throws std::invalid_argument If the resolved aspect is nonfinite or nonpositive.
+     */
+    [[nodiscard]] float FocalLength(float viewAspect = 1.0f) const;
+
+    /**
+     * @brief Return the vertical field of view in degrees after applying Zoom().
+     * @return Full-image angle before any crop or horizontal lens shift.
+     */
+    [[nodiscard]] float EffectiveFov() const noexcept;
 
     /**
      * @brief Read the fixed aspect, or an empty value if it follows the View.
@@ -75,6 +105,22 @@ public:
     void SetFilmGauge(float gauge);
 
     /**
+     * @brief Read the horizontal film dimension for the resolved camera aspect.
+     * @param viewAspect Width divided by height when the camera follows its View.
+     * @return Film width in the units of the film gauge.
+     * @throws std::invalid_argument If the resolved aspect is nonfinite or nonpositive.
+     */
+    [[nodiscard]] float FilmWidth(float viewAspect = 1.0f) const;
+
+    /**
+     * @brief Read the vertical film dimension for the resolved camera aspect.
+     * @param viewAspect Width divided by height when the camera follows its View.
+     * @return Film height in the units of the film gauge.
+     * @throws std::invalid_argument If the resolved aspect is nonfinite or nonpositive.
+     */
+    [[nodiscard]] float FilmHeight(float viewAspect = 1.0f) const;
+
+    /**
      * @brief Shift the optical center horizontally while keeping the camera pose fixed.
      * @param offset Signed shift in film gauge units. Zero centers the projection.
      * @throws std::invalid_argument If the offset is nonfinite.
@@ -86,12 +132,38 @@ public:
      */
     [[nodiscard]] std::array<float, 4> Bounds(float aspect) const noexcept override;
 
+    /**
+     * @brief Project the active frustum onto a plane perpendicular to its forward axis.
+     * @param distance Nonnegative distance in scene units from the camera.
+     * @param viewAspect Width divided by height when the camera follows its View.
+     * @return Left, right, bottom and top in camera-space units after zoom, shift and crop.
+     * @throws std::invalid_argument If the distance or resolved aspect is invalid.
+     */
+    [[nodiscard]] std::array<float, 4> ViewBounds(float distance, float viewAspect = 1.0f) const;
+
+    /**
+     * @brief Measure the visible width and height at a distance along the camera's forward axis.
+     * @param distance Nonnegative distance in scene units from the camera.
+     * @param viewAspect Width divided by height when the camera follows its View.
+     * @return Active frustum width and height, including zoom and crop.
+     * @throws std::invalid_argument If the distance or resolved aspect is invalid.
+     */
+    [[nodiscard]] Vec2 ViewSize(float distance, float viewAspect = 1.0f) const;
+
 private:
+
+    /**
+     * @brief Validate the aspect shared by the public lens calculations.
+     * @param viewAspect Width divided by height when no fixed aspect is set.
+     * @return Fixed camera aspect or the supplied View aspect.
+     * @throws std::invalid_argument If the resolved aspect is nonfinite or nonpositive.
+     */
+    [[nodiscard]] float ResolveLensAspect(float viewAspect) const;
 
     /**
      * @brief Vertical field of view in degrees.
      */
-    float fov_;
+    float fov_{};
 
     /**
      * @brief Fixed optical aspect when supplied by the model or the application.

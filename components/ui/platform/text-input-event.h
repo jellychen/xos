@@ -145,6 +145,11 @@ struct TextInputEvent {
          * @brief Accept the editor's current preedit without sending its text back to the platform.
          */
         CONFIRM_MARKED,
+
+        /**
+         * @brief Move the selection within the current preedit without replacing its text.
+         */
+        MARK_SELECTION,
     };
 
     /**

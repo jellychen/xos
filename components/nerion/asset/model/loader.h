@@ -19,7 +19,7 @@ class ModelLoader final {
 public:
 
     /**
-     * @brief Dispatch to the FBX, glTF/GLB, or Wavefront OBJ importer by file extension.
+     * @brief Dispatch to FBX, glTF/GLB, Wavefront OBJ or Gaussian Splatting by file extension.
      */
     [[nodiscard]] ModelAsset Load(const std::filesystem::path& path) const;
 };

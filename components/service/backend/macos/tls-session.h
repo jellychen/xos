@@ -6,7 +6,7 @@
 #ifndef XOS_SERVICE_BACKEND_MACOS_TLS_SESSION_H
 #define XOS_SERVICE_BACKEND_MACOS_TLS_SESSION_H
 
-#include "../../detail/tls-session.h"
+#include "../../tls-session.h"
 
 #include <Security/SecureTransport.h>
 

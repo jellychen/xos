@@ -121,6 +121,7 @@ namespace XOS::Nerion::Detail {
     F(glLineWidth, gl_line_width_)                                 \
     F(glFrontFace, gl_front_face_)                                 \
     F(glBlendFunc, gl_blend_func_)                                 \
+    F(glBlendFuncSeparate, gl_blend_func_separate_)                \
     F(glBlendEquation, gl_blend_equation_)                         \
     F(glClearColor, gl_clear_color_)                               \
     F(glClearDepthf, gl_clear_depthf_)                             \

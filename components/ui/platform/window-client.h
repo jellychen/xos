@@ -97,6 +97,16 @@ public:
     }
 
     /**
+     * @brief Ask for the parts of the input context required by a native operation.
+     * @param query Requested text and candidate geometry.
+     * @return Editing context. Clients with only a full-state provider may return it.
+     */
+    [[nodiscard]] virtual TextInputState QueryTextInputState(TextInputQuery query) const {
+        static_cast<void>(query);
+        return GetTextInputState();
+    }
+
+    /**
      * @brief Enumerate visible semantic controls on demand.
      * @return Strong references for the duration of enumeration by the native adapter.
      */
@@ -112,7 +122,7 @@ public:
     [[nodiscard]] virtual AccessibilityHit HitTestAccessibility(SkPoint position) const {
         const auto elements = GetAccessibleElements();
         for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
-            if (const auto node = GetAccessibilityNode(**it);
+            if (const auto node = QueryAccessibilityNode(**it, AccessibilityQuery::METADATA);
                 node && node->bounds_.contains(position.x(), position.y())) {
                 return {.element_ = *it};
             }
@@ -128,6 +138,33 @@ public:
     [[nodiscard]] virtual std::optional<AccessibilityNode> GetAccessibilityNode(
         const Element& element) const {
         static_cast<void>(element);
+        return {};
+    }
+
+    /**
+     * @brief Read current semantics with the requested editable-text serialization scope.
+     * @param element Borrowed candidate element.
+     * @param query Properties needed by the adapter.
+     * @return Live properties. Clients with only a full provider may return all properties.
+     */
+    [[nodiscard]] virtual std::optional<AccessibilityNode> QueryAccessibilityNode(
+        const Element& element, AccessibilityQuery query) const {
+        static_cast<void>(query);
+        return GetAccessibilityNode(element);
+    }
+
+    /**
+     * @brief Fetch part of a public editor's committed value.
+     * @param element Borrowed candidate editor.
+     * @param first First UTF-16 code unit to read.
+     * @param count UTF-16 length of the requested span.
+     * @return Owned text, or no value if the range or control is unavailable.
+     */
+    [[nodiscard]] virtual std::optional<std::u16string> GetAccessibilityTextRange(
+        const Element& element, std::size_t first, std::size_t count) const {
+        static_cast<void>(element);
+        static_cast<void>(first);
+        static_cast<void>(count);
         return {};
     }
 

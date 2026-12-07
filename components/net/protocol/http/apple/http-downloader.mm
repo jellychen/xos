@@ -174,8 +174,9 @@ struct CancelTask {
 };
 
 struct HttpOperation final {
+    using ResultHandler = std::function<void(Response, std::exception_ptr)>;
     using Completion = std::variant<std::promise<Response>, std::promise<void>,
-                                    std::shared_ptr<HttpCompletion>>;
+                                    std::shared_ptr<HttpCompletion>, ResultHandler>;
 
     std::filesystem::path destination;
     Completion completion;
@@ -314,6 +315,8 @@ struct HttpOperation final {
             receive.Reset();
             if (auto* callbacks = std::get_if<std::shared_ptr<HttpCompletion>>(&completion)) {
                 (*callbacks)->Complete(std::move(response));
+            } else if (auto* handler = std::get_if<ResultHandler>(&completion)) {
+                (*handler)(std::move(response), {});
             } else {
                 std::get<std::promise<Response>>(completion).set_value(std::move(response));
             }
@@ -338,6 +341,8 @@ struct HttpOperation final {
             receive.Reset();
             if (auto* callbacks = std::get_if<std::shared_ptr<HttpCompletion>>(&completion)) {
                 (*callbacks)->Fail(std::current_exception());
+            } else if (auto* handler = std::get_if<ResultHandler>(&completion)) {
+                (*handler)({}, std::current_exception());
             } else if (auto* memory = std::get_if<std::promise<Response>>(&completion)) {
                 memory->set_exception(std::current_exception());
             } else {
@@ -603,6 +608,14 @@ public:
         return future;
     }
 
+    void SubmitHead(std::string_view url, const RequestOptions& options,
+                    Detail::HttpOperation::ResultHandler handler) {
+        @autoreleasepool {
+            auto [request, operation] = Prepare(Method::HEAD, url, {}, options, std::move(handler), nullptr, false);
+            Enqueue(request, std::move(operation));
+        }
+    }
+
 private:
     std::pair<NSURLRequest*, std::unique_ptr<Detail::HttpOperation>> Prepare(
         Method method, std::string_view url, std::string_view body, const RequestOptions& options,
@@ -727,6 +740,11 @@ Client::~Client() = default;
 std::future<Response> Client::RequestAsync(
     Method method, std::string_view url, std::string_view body, RequestOptions options) {
     return impl_->Submit<Response>(method, url, body, options);
+}
+
+void Client::HeadWithHandler(std::string_view url, RequestOptions options,
+                             std::function<void(Response, std::exception_ptr)> handler) {
+    impl_->SubmitHead(url, options, std::move(handler));
 }
 
 std::future<void> Client::RequestWithCallbacks(
