@@ -1,0 +1,240 @@
+local native_downloads = is_plat("watchos") or has_config("net_native_downloads")
+
+if is_plat("macosx", "linux", "windows", "mingw", "bsd", "android", "iphoneos", "watchos",
+           "appletvos", "applexros", "harmony") then
+    target("net_http_api_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/http-api-test.cc")
+        if is_plat("android") then
+            set_runtimes("c++_shared")
+        elseif is_plat("macosx", "linux", "windows", "mingw", "bsd") then
+            on_run(function (target)
+                local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+                os.execv(python, {path.join(target:scriptdir(), "tests", "http-server.py"),
+                                 path.absolute(target:targetfile()), "--requests-only"})
+            end)
+        end
+    target_end()
+end
+
+if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
+    local examples = {{"net_quickstart", "http-get.cc"}, {"net_json_quickstart", "http-json.cc"}}
+    for _, example in ipairs(examples) do
+        target(example[1])
+            set_kind("binary")
+            set_default(false)
+            add_deps("net")
+            add_files(path.join("examples", example[2]))
+            on_run(function (target)
+                import("core.base.option")
+                local args = option.get("arguments") or {}
+                if args[1] == "--" then
+                    table.remove(args, 1)
+                end
+                local binary = path.absolute(target:targetfile())
+                if #args > 0 then
+                    os.execv(binary, args)
+                else
+                    local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+                    local fixture = {path.join(target:scriptdir(), "tests", "quickstart.py"), binary}
+                    if target:name() == "net_json_quickstart" then
+                        table.insert(fixture, "--json")
+                    end
+                    os.execv(python, fixture)
+                end
+            end)
+        target_end()
+    end
+end
+
+if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
+    target("net_stop_token_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("cxx20")
+        add_defines("NXR_NET_PORTABLE_STOP_TOKEN")
+        add_files("tests/stop-token-test.cc")
+        if is_plat("linux", "bsd") then
+            add_syslinks("pthread")
+        end
+        add_tests("portable_cancellation")
+    target_end()
+end
+
+if native_downloads then
+    if is_plat("macosx", "iphoneos", "watchos", "appletvos", "applexros") then
+        target("net_download_test")
+            set_kind("binary")
+            set_default(false)
+            add_deps("net")
+            add_files("tests/http-download-smoke-test.cc")
+            if is_plat("macosx") then
+                on_run(function (target)
+                    local python = os.getenv("NET_TEST_PYTHON") or "python3"
+                    os.execv(python, {path.join(target:scriptdir(), "tests", "http-server.py"),
+                                     path.absolute(target:targetfile()), "--downloads-only"})
+                end)
+            end
+        target_end()
+    end
+    return
+end
+
+local libcurl_root = get_config("libcurl_root")
+local has_libcurl_root = libcurl_root and libcurl_root ~= ""
+local cares_root = get_config("cares_root")
+local full = has_config("net_full")
+local production = full or has_config("net_production")
+local ssh_enabled = full or has_config("net_ssh")
+local smb_enabled = full or has_config("net_smb")
+local capture_enabled = full or has_config("net_capture")
+
+if is_plat("macosx", "linux", "windows", "mingw", "bsd", "android", "iphoneos", "appletvos", "applexros", "harmony") then
+    target("net_download_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/http-download-smoke-test.cc")
+        if is_plat("android") then
+            set_runtimes("c++_shared")
+        elseif is_plat("macosx", "linux", "windows", "mingw", "bsd") then
+            on_run(function (target)
+                local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+                os.execv(python, {path.join(target:scriptdir(), "tests", "http-server.py"),
+                                 path.absolute(target:targetfile()), "--downloads-only"})
+            end)
+        end
+    target_end()
+end
+
+if is_plat("android") then
+    if not has_libcurl_root or (cares_root and cares_root ~= "") then
+        target("net_android_jni_link_test")
+            set_kind("shared")
+            set_default(false)
+            set_runtimes("c++_shared")
+            add_deps("net")
+            add_files("tests/android-jni-link-test.cc")
+            add_shflags("-Wl,--no-undefined")
+        target_end()
+    end
+end
+
+if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
+    if ssh_enabled and smb_enabled then
+        target("net_secure_transfer_test")
+            set_kind("binary")
+            set_default(false)
+            add_deps("net")
+            add_files("tests/secure-transfer-test.cc")
+            on_run(function (target)
+                local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+                os.execv(python, {path.join(target:scriptdir(), "tests", "secure-transfer-server.py"),
+                                 path.absolute(target:targetfile())})
+            end)
+        target_end()
+    end
+
+    target("net_transport_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/transport-test.cc")
+        if is_plat("macosx") then
+            add_syslinks("proc")
+        end
+        on_run(function (target)
+            local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+            os.execv(python, {path.join(target:scriptdir(), "tests", "transport-server.py"),
+                             path.absolute(target:targetfile())})
+        end)
+    target_end()
+
+    target("net_protocol_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/protocol-test.cc")
+        if capture_enabled then
+            add_defines("NXR_NET_TEST_CAPTURE")
+        end
+        if not has_libcurl_root then
+            add_defines("NXR_NET_TEST_IMAP_STARTTLS_LOGIN")
+        end
+        on_run(function (target)
+            local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+            os.execv(python, {path.join(target:scriptdir(), "tests", "protocol-server.py"),
+                             path.absolute(target:targetfile())})
+        end)
+    target_end()
+
+    target("net_http_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/http-client-test.cc")
+        on_run(function (target)
+            local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+            os.execv(python, {path.join(target:scriptdir(), "tests", "http-server.py"),
+                             path.absolute(target:targetfile())})
+        end)
+    target_end()
+
+    target("net_load_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/load-test.cc")
+        on_run(function (target)
+            local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+            os.execv(python, {path.join(target:scriptdir(), "tests", "load-server.py"),
+                              path.absolute(target:targetfile())})
+        end)
+    target_end()
+
+    local checks = {"net_check"}
+    if production and ssh_enabled and smb_enabled and capture_enabled then
+        table.insert(checks, "net_release_verify")
+    end
+    for _, check in ipairs(checks) do
+        local suites = {"net_http_test", "net_protocol_test", "net_transport_test"}
+        if check == "net_release_verify" then
+            table.insert(suites, "net_secure_transfer_test")
+        end
+        target(check)
+            set_kind("phony")
+            set_default(false)
+            add_deps("net_http_api_test", table.unpack(suites))
+            set_values("net.verification_suites", table.unpack(suites))
+            on_run(function (target)
+                local python = os.getenv("NET_TEST_PYTHON") or (is_host("windows") and "python" or "python3")
+                local args = {path.join(target:scriptdir(), "tests", "release-verify.py"),
+                              "--http-api", path.absolute(target:dep("net_http_api_test"):targetfile())}
+                if target:name() == "net_check" then
+                    table.insert(args, "--core")
+                end
+                for _, name in ipairs(target:values("net.verification_suites")) do
+                    table.insert(args, path.absolute(target:dep(name):targetfile()))
+                end
+                os.execv(python, args)
+            end)
+        target_end()
+    end
+end
+
+if is_plat("macosx") then
+    target("net_resource_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("net")
+        add_files("tests/resource-test.cc")
+        add_syslinks("proc")
+        on_run(function (target)
+            local python = os.getenv("NET_TEST_PYTHON") or "python3"
+            os.execv(python, {path.join(target:scriptdir(), "tests", "load-server.py"),
+                                 path.absolute(target:targetfile()), "--resources"})
+        end)
+    target_end()
+end

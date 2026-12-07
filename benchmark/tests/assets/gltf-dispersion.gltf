@@ -1,0 +1,473 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "NXR wavelength-dependent volume regression"
+  },
+  "extensionsUsed": [
+    "KHR_materials_unlit",
+    "KHR_materials_transmission",
+    "KHR_materials_volume",
+    "KHR_materials_ior",
+    "KHR_materials_specular",
+    "KHR_materials_dispersion",
+    "KHR_materials_clearcoat",
+    "KHR_texture_transform"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "StripeBackdrop",
+      "mesh": 0,
+      "translation": [
+        0,
+        0,
+        -4
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1
+      ]
+    },
+    {
+      "name": "OrdinaryGlass",
+      "mesh": 1,
+      "translation": [
+        -2.7,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0.361615431964962,
+        0,
+        0.9323273456060345
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "SplitGlass",
+      "mesh": 2,
+      "translation": [
+        -0.9,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0.361615431964962,
+        0,
+        0.9323273456060345
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "FrostedSpectrum",
+      "mesh": 3,
+      "translation": [
+        0.9,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        -0.33819667724779123,
+        0,
+        0.941075452606513
+      ],
+      "scale": [
+        1.03,
+        0.95,
+        1.23
+      ]
+    },
+    {
+      "name": "LayeredSpectrum",
+      "mesh": 4,
+      "translation": [
+        2.7,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0.3801884151231614,
+        0,
+        0.9249090598573131
+      ],
+      "scale": [
+        1.04,
+        1,
+        1.1
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 1,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3,
+            "TEXCOORD_1": 4
+          },
+          "indices": 5,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3,
+            "TEXCOORD_1": 4
+          },
+          "indices": 5,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3,
+            "TEXCOORD_1": 4
+          },
+          "indices": 5,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3,
+            "TEXCOORD_1": 4
+          },
+          "indices": 5,
+          "material": 3
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3,
+            "TEXCOORD_1": 4
+          },
+          "indices": 5,
+          "material": 4
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Stripe target",
+      "extensions": {
+        "KHR_materials_unlit": {}
+      },
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        }
+      }
+    },
+    {
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.035
+      },
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 1.42
+        },
+        "KHR_materials_transmission": {
+          "transmissionFactor": 1
+        },
+        "KHR_materials_volume": {
+          "thicknessFactor": 2.3,
+          "attenuationColor": [
+            0.87,
+            0.96,
+            0.99
+          ],
+          "attenuationDistance": 4.2
+        },
+        "KHR_materials_specular": {
+          "specularFactor": 0
+        }
+      }
+    },
+    {
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.035
+      },
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 1.42
+        },
+        "KHR_materials_transmission": {
+          "transmissionFactor": 1
+        },
+        "KHR_materials_volume": {
+          "thicknessFactor": 2.3,
+          "attenuationColor": [
+            0.87,
+            0.96,
+            0.99
+          ],
+          "attenuationDistance": 4.2
+        },
+        "KHR_materials_specular": {
+          "specularFactor": 0
+        },
+        "KHR_materials_dispersion": {
+          "dispersion": 5.5
+        }
+      }
+    },
+    {
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.39
+      },
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 1.25
+        },
+        "KHR_materials_transmission": {
+          "transmissionFactor": 1
+        },
+        "KHR_materials_volume": {
+          "thicknessFactor": 3.5,
+          "attenuationColor": [
+            0.45,
+            0.82,
+            1
+          ],
+          "attenuationDistance": 4
+        },
+        "KHR_materials_specular": {
+          "specularFactor": 0
+        },
+        "KHR_materials_dispersion": {
+          "dispersion": 8
+        }
+      }
+    },
+    {
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.18
+      },
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 1.55
+        },
+        "KHR_materials_transmission": {
+          "transmissionFactor": 0.86,
+          "transmissionTexture": {
+            "index": 1
+          }
+        },
+        "KHR_materials_volume": {
+          "thicknessFactor": 2.8,
+          "attenuationColor": [
+            0.86,
+            0.67,
+            0.49
+          ],
+          "attenuationDistance": 4.2,
+          "thicknessTexture": {
+            "index": 1,
+            "extensions": {
+              "KHR_texture_transform": {
+                "texCoord": 1,
+                "scale": [
+                  0.9,
+                  0.72
+                ],
+                "offset": [
+                  0.11,
+                  0.19
+                ]
+              }
+            }
+          }
+        },
+        "KHR_materials_specular": {
+          "specularFactor": 0.75
+        },
+        "KHR_materials_dispersion": {
+          "dispersion": 4
+        },
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 0.77,
+          "clearcoatRoughnessFactor": 0.12
+        }
+      }
+    }
+  ],
+  "images": [
+    {
+      "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAABACAYAAADCv6TPAAAEOElEQVR4nO3dsW0jURAEUUaxMYgxXP5JMAIaZykBnWTIFECRxtbNPONbahRK6AbGWYCX+/3+8cg7juOpt41f88HX1yR+zQdfX6/wL//7P1Dj13zw9TWJX/PB19crfAfY4Fbzaz74+prEr/nU+A6wwa3m13zw9TWJX/Op8R1gg1vNr/ng62sSv+ZT4zvABreaX/PB19ckfs2nxneADW41v+aDr69J/JpPje8AG9xqfs0HX1+T+DWfGt8BNrjV/JoPvr4m8Ws+Nb4DbHCr+TUffH1N4td8anwH2OBW82s++PqaxK/51PgOsMGt5td88PU1iV/zqfEdYINbza/54OtrEr/mU+M7wAa3ml/zwdfXJH7Np8Z3gA1uNb/mg6+vSfyaT41/ub9/Ah54x9vx1NvGr/ng62sSv+aDr69X+A6wwa3m13zw9TWJX/Op8R1gg1vNr/ng62sSv+ZT4zvABreaX/PB19ckfs2nxneADW41v+aDr69J/JpPje8raF/9rebXfPD1NYlf86nxHWCDW82v+eDraxK/5lPjO8AGt5pf88HX1yR+zafGd4ANbjW/5oOvr0n8mk+N7wAb3Gp+zQdfX5P4NZ8a/3K73T6u1+uP7+vv30/u8VzVS05fE3JVLzl9/SbnABucXNhLTl8TclWvs3MOsMHJhb3k9DUhV/U6O+cAG5xc2EtOXxNyVa+zcw6wwcmFveT0NSFX9To75wAbnFzYS05fE3JVr7NzDrDByYW95PQ1IVf1OjvnABucXNhLTl8TclWvs3MOsMHJhb3k9DUhV/U6O+cAG5xc2EtOXxNyVa+zc5fb38/An+uP7+vv30/u8VzVS05fE3JVLzl9/SbnABucXNhLTl8TclWvs3MOsMHJhb3k9DUhV/U6O+cAG5xc2EtOXxNyVa+zc5f7+/3jkXe8HU+9bfyaD76+JvFrPvj6eoXv94D9/uVqfs0HX1+T+DWfGt8BNrjV/JoPvr4m8Ws+Nb4DbHCr+TUffH1N4td8anwH2OBW82s++PqaxK/51PgOsMGt5td88PU1iV/zqfEdYINbza/54OtrEr/mU+M7wAa3ml/zwdfXJH7Np8Z3gA1uNb/mg6+vSfyaT43vABvcan7NB19fk/g1nxrfATa41fyaD76+JvFrPjW+A2xwq/k1H3x9TeLXfGp8B9jgVvNrPvj6msSv+dT4DrDBrebXfPD1NYlf86nxHWCDW82v+eDraxK/5lPjO8AGt5pf88HX1yR+zafG93vAfv9yNb/mg6+vSfyaT43vABvcan7NB19fk/g1nxrfATa41fyaD76+JvFrPjW+A2xwq/k1H3x9TeLXfGp8B9jgVvNrPvj6msSv+dT4voL21d9qfs0HX1+T+DWfGt8BNrjV/JoPvr4m8Ws+Nb4DbHCr+TUffH1N4td8anwH2OBW82s++PqaxK/51Pj/AHmHQEPVXaIJAAAAAElFTkSuQmCC"
+    },
+    {
+      "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAJUlEQVR4nAEaAOX/AP81AP/y0QD/6I4A/wDmuAD/+nAA/+L5AP/DLQ9LQlMPEwAAAABJRU5ErkJggg=="
+    }
+  ],
+  "textures": [
+    {
+      "source": 0,
+      "sampler": 0
+    },
+    {
+      "source": 1,
+      "sampler": 1
+    }
+  ],
+  "samplers": [
+    {
+      "minFilter": 9728,
+      "magFilter": 9728,
+      "wrapS": 33071,
+      "wrapT": 33071
+    },
+    {
+      "minFilter": 9729,
+      "magFilter": 9729,
+      "wrapS": 10497,
+      "wrapT": 33648
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 48
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 48,
+      "byteLength": 48
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 96,
+      "byteLength": 48
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 144,
+      "byteLength": 32
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 176,
+      "byteLength": 32
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 208,
+      "byteLength": 12
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC3",
+      "min": [
+        -0.985,
+        -0.85,
+        0
+      ],
+      "max": [
+        0.985,
+        0.85,
+        0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC3",
+      "min": [
+        -4,
+        -2,
+        0
+      ],
+      "max": [
+        4,
+        2,
+        0
+      ]
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5123,
+      "count": 6,
+      "type": "SCALAR"
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 220,
+      "uri": "data:application/octet-stream;base64,9ih8v5qZWb8AAAAA9ih8P5qZWb8AAAAA9ih8v5qZWT8AAAAA9ih8P5qZWT8AAAAAAACAwAAAAMAAAAAAAACAQAAAAMAAAAAAAACAwAAAAEAAAAAAAACAQAAAAEAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAAAAAAAAAAACAPwAAAAAfhWs/AACAPwrXoz3D9Wg/AACAP+xRuD3NzMw9AAAAAAAAAQACAAIAAQADAA=="
+    }
+  ]
+}

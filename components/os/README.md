@@ -1,0 +1,72 @@
+# OS 系统接口
+
+OS 是 C++20 静态库。xmake 目标名为 `os`，使用 `add_deps("os")` 接入，入口为 `<os/os.h>`，命名空间为 `XOS::OS`。
+
+```cpp
+#include <os/os.h>
+
+namespace Os = XOS::OS;
+
+if (Os::Supports("os.getenv")) {
+    const auto value = Os::GetEnv("PATH");
+    if (value && value.GetValue()) {
+        const auto& path = *value.GetValue();
+        // Use the owned value for as long as the result remains in scope.
+    }
+}
+```
+
+## 原生 C++ 接口
+
+- `GetEnvironment()` 获取进程当前可见的所有环境变量快照。`GetEnv()` 区分已设置的空字符串和缺失变量。`PutEnv()`、`UnsetEnv()` 修改当前进程的环境。POSIX 保留原生字节，Windows 通过 Unicode API 读取并返回 UTF-8。POSIX 也提供 `GetEnvironmentBytes()` 和 `GetEnvBytes()`。`GetExecPath()` 读取并拆分可执行文件搜索路径。直接调用系统环境接口的代码需要由宿主协调并发访问。
+- `GetCwd()`、`Chdir()`、`ListDir()`、`ScanDir()`、`MkDir()`、`RmDir()`、`Rename()`、`Replace()`、`Remove()`、`Unlink()`、`Link()`、`Symlink()`、`ReadLink()` 提供文件和目录操作。`ScanDir()` 返回拥有目录游标的 `DirectoryScan`，调用 `Next()` 逐项获取条目，释放对象时关闭游标。当前工作目录由整个进程共享。
+- `Open()`、`Close()`、`Dup()`、`Read()`、`Write()`、`LSeek()`、`FSync()`、`FTruncate()`、`IsATty()`、`GetInheritable()`、`SetInheritable()` 在 POSIX 和 Windows Universal CRT 后端提供描述符操作。`Open()` 接受系统 `O_*` 标志，调用方负责关闭返回的描述符。`Write()` 可能只写入部分字节。POSIX 管道关闭时，写入返回系统错误，进程的 SIGPIPE 处理配置保持原样。
+- `Access()`、`Chmod()`、`Umask()` 和 `Truncate()` 提供访问、权限和大小操作。`Stat()`、`LStat()` 和 `FStat()` 在 POSIX 和 Windows 上可用。POSIX 提供 `Chown()`、`LChown()` 和 `FChmod()`。
+- `Pipe()`、`Pipe2()`、`Dup2()`、`CloseRange()` 和 `ReadInto()` 提供管道及描述符操作。POSIX 提供 `PRead()`、`PWrite()`、阻塞模式查询和切换，以及 `FChdir()`。
+- 支持目录描述符的 POSIX 后端提供 `OpenAt()`、`StatAt()`、`MkDirAt()`、`UnlinkAt()`、`RmDirAt()`、`RenameAt()`、`ReplaceAt()`、`LinkAt()`、`SymlinkAt()`、`ReadLinkAt()` 和 `AccessAt()`。
+- 桌面 POSIX 后端提供 `Fork()`、`PosixSpawn()`、`PosixSpawnP()`、`ExecV()`、`ExecVe()`、`ExecVp()`、`ExecVpe()`、`Wait()`、`WaitPid()`、`Kill()` 和 `KillPg()`。用 `WaitStatusToExitCode()` 解码退出状态。调用 `PosixSpawn()` 后由调用方等待子进程。
+- `SysConf()`、`ConfStr()`、`PathConf()` 和 `FPathConf()` 接受系统提供的数值选择器。`GetTerminalSize()` 读取描述符对应终端的列数和行数。
+- `GetBackend()` 返回选中的后端名。`GetName()`、`GetPid()`、`GetPpid()`、`GetCpuCount()` 返回系统和进程信息。POSIX 提供 `Uname()` 与用户、组 ID 查询。`Urandom()` 使用仓库原有的系统随机源。
+- `XOS::OS::Path` 是 `XOS::Common::Path` 的别名，提供 `os.path` 对应的路径处理接口。
+
+`Supports("os.open")` 和 `Supports("open")` 都查询当前原生后端。布尔值表示构建是否提供该操作。可传入第二个参数查询可选能力，例如 `Supports("os.stat", Capability::DIRECTORY_DESCRIPTOR)`。C++ 接口目前覆盖本页列出的 `os` 操作。其余 `os` 成员查询返回 `false`。调用失败时，`IsUnsupported(result.GetError())` 识别不支持的错误。文件系统权限等错误保留原有错误码。
+
+`backend/` 按操作系统划分目录，共用的实现位于 `backend/detail/`。Windows 和 POSIX 后端提供原生环境及文件接口。WASI 和 Emscripten 提供各自 C 运行时的环境及目录扫描。WASI 访问宿主映射的预打开目录，Emscripten 访问应用的虚拟文件系统。未识别目标使用通用后端，缺少实现的操作返回 `unsupported`。
+
+原生接口的语义参考 [Python os](https://docs.python.org/3.14/library/os.html) 和 [Python os.path](https://docs.python.org/3.14/library/os.path.html)。
+
+## 系统信息与偏好
+
+- `GetSystemName()` 和 `GetSystemVersion()` 查询产品名称和系统版本。Linux 优先使用发行版信息，其他 POSIX 后端可返回内核版本。WebAssembly 运行时报告运行环境名称，宿主未公开的系统版本返回 `unsupported`。
+- `GetSystemLanguage()` 返回首选界面语言，例如 `zh-Hans`。Windows 和 Apple 使用系统语言设置，Linux 使用进程的消息语言环境，浏览器使用 `navigator.language`。
+- `GetSystemTheme()` 返回 `SystemTheme::LIGHT` 或 `SystemTheme::DARK`。macOS 和 Windows 使用当前用户的系统外观设置，浏览器使用 `prefers-color-scheme`。Linux 和 BSD 可通过 GIO 读取 XDG Desktop Portal，优先连接 `DBUS_SESSION_BUS_ADDRESS`。未设置该地址时，GIO 2.36 及更新版本会尝试 `$XDG_RUNTIME_DIR/bus`。连接和查询共享 350 毫秒的超时。无桌面会话、查询超时或来源未提供明确主题时，返回 `unsupported`。
+- `SubscribeSystemLanguage(callback)` 和 `SubscribeSystemTheme(callback)` 返回可移动的订阅对象。调用 `Unsubscribe()` 或销毁对象解除订阅。订阅时记住当前值，值变化时才调用回调。订阅时缺少值的情况下，首次得到值也会调用回调。后台仅在有订阅需要读取原生偏好时每 500 毫秒检查变化。回调访问界面时应切换至 UI 线程。
+- 语言和主题的回调串行调用。回调期间可以读取配置、更新配置或解除订阅。尚未送达的同一设置更新可能合并到最新值。跨线程解除订阅会等待该订阅正在执行的回调完成。
+- 移动应用和受限运行时可以在初始化及系统配置回调中调用 `UpdateSystemLanguage()`、`UpdateSystemTheme()` 转发应用收到的系统偏好。传入 `std::nullopt` 恢复后端查询。这两个函数更新库内的观察值。对于 Android 可使用系统的 `Configuration`，Apple 移动端可从跟随系统外观的界面读取 UIKit trait，HarmonyOS 可使用应用的配置更新回调。
+
+能力查询支持 `get_system_name`、`get_system_version`、`get_system_language`、`get_system_theme`、`subscribe_system_language` 和 `subscribe_system_theme`。语言和主题的查询能力包含宿主更新入口，当前值仍以各查询的结果为准。
+
+## 构建和测试
+
+```sh
+python3 benchmark/run-clean.py --os_only=y -- xmake test os_tests/os
+python3 benchmark/run-clean.py --os_only=y --os_backend=generic -- xmake test os_tests/os
+```
+
+独立构建可在仓库根目录运行以下命令。
+
+```sh
+xmake f -P components/os -m release
+xmake build -P components/os os
+xmake install -P components/os -o /path/to/sdk os
+```
+
+安装目录可整体移动。CMake 项目使用 `find_package(NXROs CONFIG REQUIRED)` 和 `target_link_libraries(app PRIVATE XOS::os)`。原有的 `NXR::os` 仍可作为别名使用。已安装 SDK 的示例见 [sdk-consumer](../../benchmark/os/sdk-consumer)。
+
+跨平台构建时，编译器和 SDK 决定目标系统和架构。需要显式选择时使用 `--os_backend=<目录名>`。用 `-p wasm --toolchain=wasi --sdk=<WASI SDK>` 构建 WASI，或用 `-p wasm --emsdk=<Emscripten SDK>` 构建 Emscripten。自定义 WASI 工具链可用 `-p cross --target_os=wasi` 选择后端。
+
+发布验证应区分在目标系统执行、用兼容层执行、交叉构建三种结果。仅完成编译的目标仍需在对应设备或系统镜像上运行测试后再标记为稳定支持。
+
+本次发行构建的回归测试在 macOS、Linux ARM64 虚拟机及 Windows x64 的 Wine 兼容环境通过。通用后端和搬迁后的 CMake 安装包在 macOS 通过。WASI Preview 1 的 SDK 冒烟测试及 Emscripten 的单线程和 pthread 偏好回调测试在 Node.js 通过。
+
+此前的运行验收还覆盖 FreeBSD ARM64、NetBSD ARM64、Android API 21 和 tvOS 26 模拟器。Android 和 tvOS 运行的是独立 SDK 冒烟程序。iOS、tvOS、watchOS、visionOS 模拟器目标和 OpenHarmony ARM64 完成了交叉构建。其他实验后端和 Windows 实机仍需单独验收。

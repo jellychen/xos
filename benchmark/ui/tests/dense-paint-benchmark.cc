@@ -1,0 +1,763 @@
+/**
+ * @file dense-paint-benchmark.cc
+ * @brief Measures large visible grids on raster surfaces and native windows.
+ */
+
+#include "ui/platform/application.h"
+#include "ui/platform/window-options.h"
+#include "ui/renderer/tile/tile-cache.h"
+#include "ui/view/views.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <iomanip>
+#include <memory>
+#include <numeric>
+#include <ostream>
+#include <string_view>
+#include <utility>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Width of the element grid in cells.
+ */
+constexpr int kColumns = 200;
+
+/**
+ * @brief Height of the element grid in cells.
+ */
+constexpr int kDefaultRows = 100;
+
+/**
+ * @brief Width and height of each element in logical pixels.
+ */
+constexpr int kSide = 8;
+
+/**
+ * @brief Number of physical pixels per logical pixel.
+ */
+constexpr int kScale = 2;
+
+/**
+ * @brief Measured frame count for each scene.
+ */
+constexpr int kFrames = 160;
+
+/**
+ * @brief Position a leaf so every cell is visible and exactly fills its own grid space.
+ * @param leaf Element to position.
+ * @param column Zero-based horizontal cell number.
+ * @param row Zero-based vertical cell number.
+ * @param width Cell width in logical pixels.
+ * @param height Cell height in logical pixels.
+ */
+void Place(Element& leaf, int column, int row, float width = kSide, float height = kSide) {
+    leaf.EditLayout([=](YGNodeRef node) {
+        YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+        YGNodeStyleSetPosition(node, YGEdgeLeft, column * width);
+        YGNodeStyleSetPosition(node, YGEdgeTop, row * height);
+        YGNodeStyleSetWidth(node, width);
+        YGNodeStyleSetHeight(node, height);
+    });
+}
+
+/**
+ * @brief Convert a measured interval to fractional milliseconds.
+ * @param duration Elapsed monotonic time.
+ * @return Duration in milliseconds.
+ */
+double Millis(Window::Clock::duration duration) {
+    return std::chrono::duration<double, std::milli>(duration).count();
+}
+
+/**
+ * @brief Print a sorted distribution for one native frame phase.
+ * @param output Stream receiving measurements.
+ * @param label Phase name.
+ * @param samples Exactly one sample for each benchmark frame.
+ * @param budget Reference period of the current output, in milliseconds.
+ */
+void ReportNativeSamples(
+    std::ostream&                output,
+    std::string_view             label,
+    std::array<double, kFrames>& samples,
+    double                       budget) {
+    std::ranges::sort(samples);
+    const auto late = samples.end() - std::ranges::upper_bound(samples, budget);
+    output << label << " (ms)  p50 " << samples[kFrames / 2] << "  p95 "
+           << samples[kFrames * 95 / 100 - 1] << "  max " << samples.back() << "  over " << budget
+           << " ms " << late << '\n';
+}
+
+/**
+ * @brief Run a dense scene and verify that Skia filled every cell.
+ * @param custom True to call actual custom draw callbacks and change every cell each frame.
+ * @param rows Number of grid rows in the test scene.
+ * @param output Stream receiving frame times.
+ * @return True when all visible elements rendered for the measured frames.
+ */
+bool RunScene(bool custom, int rows, std::ostream& output) {
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    ElementGroup root;
+    const auto   viewport = SkSize::Make(kColumns * kSide, rows * kSide);
+    const auto   surface  = SkSurfaces::Raster(
+        SkImageInfo::MakeN32Premul(kColumns * kSide * kScale, rows * kSide * kScale));
+    if (!surface) {
+        return false;
+    }
+
+    std::size_t draws      = 0;
+    SkColor     frameColor = SK_ColorRED;
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            std::shared_ptr<Element> element;
+            if (custom) {
+                auto canvas = std::make_shared<CanvasView>();
+                canvas->SetDrawHandler([&](SkCanvas& target, const SkRect& bounds) {
+                    SkPaint paint;
+                    paint.setColor(frameColor);
+                    target.drawRect(bounds, paint);
+                    ++draws;
+                });
+                element = std::move(canvas);
+            } else {
+                element = std::make_shared<Element>();
+                element->SetBackground(SK_ColorBLUE);
+            }
+            Place(*element, column, row);
+            if (!root.AddChild(std::move(element))) {
+                return false;
+            }
+        }
+    }
+
+    auto& canvas = *surface->getCanvas();
+    canvas.scale(kScale, kScale);
+    const auto paint = [&] {
+        root.Layout(viewport);
+        canvas.clear(SK_ColorTRANSPARENT);
+        root.Paint(canvas);
+    };
+    paint();
+    std::array<double, kFrames> times{};
+    for (int frame = 0; frame < kFrames; ++frame) {
+        draws            = 0;
+        frameColor       = frame % 2 == 0 ? SK_ColorRED : SK_ColorGREEN;
+        const auto start = Window::Clock::now();
+        paint();
+        times[frame] = Milliseconds(Window::Clock::now() - start).count();
+        if (custom && draws != kColumns * rows) {
+            return false;
+        }
+    }
+
+    SkPixmap pixels;
+    if (!surface->peekPixels(&pixels)) {
+        return false;
+    }
+    const auto expected = custom ? frameColor : SK_ColorBLUE;
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            if (pixels.getColor((column * kSide + 1) * kScale, (row * kSide + 1) * kScale) !=
+                expected) {
+                return false;
+            }
+        }
+    }
+
+    std::sort(times.begin(), times.end());
+    const auto misses =
+        std::ranges::count_if(times, [](double elapsed) { return elapsed > 1000.0 / 60; });
+    output << (custom ? "Changing custom draws" : "Solid elements") << "  " << kColumns * rows
+           << " visible, " << kFrames << " frames at " << kScale << "x (ms)  " << std::fixed
+           << std::setprecision(2) << "p50 " << times[kFrames / 2] << "  p95 "
+           << times[kFrames * 95 / 100 - 1] << "  max " << times.back() << "  over 16.67 ms "
+           << misses << '\n';
+    return true;
+}
+
+}
+
+/**
+ * @brief Benchmark both solid geometry and actively changing custom draw callbacks.
+ * @param output Stream receiving frame times.
+ * @param extended True for the fifty-thousand-element scene.
+ * @return True when both raster scenes pass all pixel and draw-count checks.
+ */
+bool CheckDensePaint(std::ostream& output, bool extended) {
+    const auto rows = extended ? 250 : kDefaultRows;
+    return RunScene(false, rows, output) && RunScene(true, rows, output);
+}
+
+/**
+ * @brief Compare Yoga and full element layout during dense flex reflow.
+ * @param output Stream receiving resize and row-geometry timings.
+ * @return True when the view bounds reflect both constraint and style changes.
+ */
+bool CheckDenseLayout(std::ostream& output) {
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    constexpr int kRows = 250;
+    constexpr int kCount = kColumns * kRows;
+    constexpr int kSamples = 48;
+    constexpr float kWidth = kColumns * kSide;
+    constexpr float kHeight = (kRows + 4) * kSide;
+    bool valid = true;
+    const auto flex = [](YGNodeRef node) {
+        YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
+        YGNodeStyleSetFlexWrap(node, YGWrapWrap);
+    };
+    const auto sizeLeaf = [](YGNodeRef node) {
+        YGNodeStyleSetWidth(node, kSide);
+        YGNodeStyleSetHeight(node, kSide);
+    };
+    const auto measure = [&](std::string_view workload, const auto& run) {
+        std::array<double, kSamples> samples{};
+        for (int sample = 0; sample < kSamples; ++sample) {
+            const auto begin = Window::Clock::now();
+            run(sample % 2 == 0);
+            samples[sample] = Milliseconds(Window::Clock::now() - begin).count();
+        }
+        std::ranges::sort(samples);
+        output << workload << ", " << kCount << " flex items (ms)  " << std::fixed
+               << std::setprecision(2) << "p50 " << samples[kSamples / 2] << "  p95 "
+               << samples[kSamples * 95 / 100 - 1] << "  max " << samples.back() << '\n';
+    };
+    const auto measureYogaResize = [&](std::string_view workload, int styledStride) {
+        std::unique_ptr<YGNode, decltype(&YGNodeFreeRecursive)> root(YGNodeNew(), YGNodeFreeRecursive);
+        flex(root.get());
+        for (int index = 0; index < kCount; ++index) {
+            auto* node = YGNodeNew();
+            sizeLeaf(node);
+            if (styledStride > 0 && index % styledStride == 0) {
+                YGNodeStyleSetMargin(node, YGEdgeStart, 1.25f);
+                YGNodeStyleSetMargin(node, YGEdgeHorizontal, 0.5f);
+                YGNodeStyleSetPosition(node, YGEdgeTop, -0.25f);
+                YGNodeStyleSetPadding(node, YGEdgeBottom, 0.75f);
+                YGNodeStyleSetBorder(node, YGEdgeBottom, 0.25f);
+            }
+            YGNodeInsertChild(root.get(), node, index);
+        }
+        const auto* last = YGNodeGetChild(root.get(), kCount - 1);
+        YGNodeCalculateLayout(root.get(), kWidth, kHeight, YGDirectionLTR);
+        const auto lastTop = YGNodeLayoutGetTop(last);
+        measure(workload, [&](bool narrow) {
+            const auto width = narrow ? kWidth - 2 * kSide : kWidth;
+            YGNodeCalculateLayout(root.get(), width, kHeight, YGDirectionLTR);
+            valid = valid && YGNodeLayoutGetWidth(root.get()) == width &&
+                    (narrow ? YGNodeLayoutGetTop(last) > lastTop
+                            : YGNodeLayoutGetTop(last) == lastTop);
+        });
+    };
+    measureYogaResize("Yoga viewport resize", 0);
+    measureYogaResize("Yoga viewport resize with styled edges on 25% of items", 4);
+    measureYogaResize("Yoga viewport resize with styled edges on all items", 1);
+
+    ElementGroup root;
+    root.EditLayout(flex);
+    for (int index = 0; index < kCount; ++index) {
+        auto leaf = std::make_shared<CanvasView>();
+        leaf->EditLayout(sizeLeaf);
+        if (!root.AddChild(std::move(leaf))) {
+            return false;
+        }
+    }
+    const auto first = root.GetChildren().front();
+    const auto last = root.GetChildren().back();
+    const auto viewport = SkSize::Make(kWidth, kHeight);
+    root.Layout(viewport);
+    const auto bottom = last->GetBounds().top();
+    measure("Element viewport resize", [&](bool narrow) {
+        const auto width = narrow ? kWidth - 2 * kSide : kWidth;
+        root.Layout(SkSize::Make(width, kHeight));
+        valid = valid && root.GetBounds().width() == width &&
+                (narrow ? last->GetBounds().top() > bottom : last->GetBounds().top() == bottom);
+    });
+    measure("Element row-height edit", [&](bool taller) {
+        const auto height = taller ? 2 * kSide : kSide;
+        first->EditLayout([=](YGNodeRef node) { YGNodeStyleSetHeight(node, height); });
+        root.Layout(viewport);
+        valid = valid && first->GetBounds().height() == height &&
+                last->GetBounds().top() == bottom + height - kSide;
+    });
+    return valid;
+}
+
+/**
+ * @brief Exercise a fully visible grid through the real native window and its display clock.
+ * @param app Application driving native presentation.
+ * @param output Stream receiving build, layout, frame and submission timings.
+ * @param extended True to use fifty thousand elements instead of twenty thousand.
+ * @param mode Requested Skia backend for the native window.
+ * @param scene Custom drawing, solid fills, localized damage or the interactive tiled grid.
+ * @return True when the measured frames used the requested workload and rendering mode.
+ */
+bool CheckNativeDensePaint(
+    Application&     app,
+    std::ostream&    output,
+    bool             extended,
+    RenderMode       mode,
+    std::string_view scene) {
+    using Clock = Window::Clock;
+    using namespace std::chrono_literals;
+    constexpr int kWidth   = 800;
+    constexpr int kHeight  = 500;
+    constexpr int kWarmup  = 12;
+    const bool    show     = scene == "show";
+    const bool    damage   = show || scene == "damage";
+    const bool    custom   = scene != "fills";
+    const auto    rows     = extended ? 250 : kDefaultRows;
+    const auto    cells    = static_cast<std::size_t>(kColumns * rows);
+    const auto    viewport = SkSize::Make(kWidth, kHeight);
+
+    const WindowOptions options{
+        .title_  = show ? "NXR · 50,000 个元素 · GPU Tile" : "NXR native dense rendering benchmark",
+        .width_  = kWidth,
+        .height_ = kHeight,
+        .resizable_   = false,
+        .render_mode_ = mode,
+    };
+    auto window = app.OpenWindow(options);
+    if (!window) {
+        output << "Could not create a native window in the requested rendering mode.\n";
+        return false;
+    }
+
+    const auto                  buildStart = Clock::now();
+    auto                        root       = std::make_shared<ElementGroup>();
+    std::size_t                 draws      = 0;
+    std::size_t                 dirtyDraws = 0;
+    std::shared_ptr<CanvasView> dirty;
+    std::vector<CanvasView*>    demoCells;
+    int                         highlighted = (rows / 2) * kColumns + kColumns / 2;
+    if (show) {
+        demoCells.reserve(cells);
+    }
+    auto       color = SK_ColorRED;
+    const auto paint = [&](SkCanvas& canvas, const SkRect& bounds) {
+        SkPaint fill;
+        fill.setColor(color);
+        canvas.drawRect(bounds, fill);
+        ++draws;
+    };
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            std::shared_ptr<Element> cell;
+            if (custom) {
+                auto view = std::make_shared<CanvasView>();
+                if (show) {
+                    const int                        index = row * kColumns + column;
+                    constexpr std::array<SkColor, 4> palette{
+                        0xff254f63, 0xff316c77, 0xff3c516d, 0xff52737e};
+                    const auto tint = palette[(row / 10 + column / 10) % palette.size()];
+                    view->SetDrawHandler([&, index, tint](SkCanvas& canvas, const SkRect& bounds) {
+                        SkPaint fill;
+                        fill.setColor(index == highlighted ? 0xffffca56 : tint);
+                        canvas.drawRect(bounds.makeInset(0.25f, 0.25f), fill);
+                    });
+                    demoCells.push_back(view.get());
+                } else if (!damage) {
+                    view->SetDrawHandler(paint);
+                } else if (row == rows / 2 && column == kColumns / 2) {
+                    dirty = view;
+                    view->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
+                        ++dirtyDraws;
+                        paint(canvas, bounds);
+                    });
+                } else {
+                    view->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
+                        SkPaint fill;
+                        fill.setColor(0xff304060);
+                        canvas.drawRect(bounds, fill);
+                        ++draws;
+                    });
+                }
+                cell = std::move(view);
+            } else {
+                cell = std::make_shared<Element>();
+                cell->SetBackground((row + column) % 2 == 0 ? SK_ColorRED : SK_ColorBLUE);
+            }
+            Place(
+                *cell,
+                column,
+                row,
+                kWidth / static_cast<float>(kColumns),
+                kHeight / static_cast<float>(rows));
+            if (!root->AddChild(std::move(cell))) {
+                return false;
+            }
+        }
+    }
+    root->SetTileCaching(damage);
+    const auto layoutStart = Clock::now();
+    root->Layout(viewport);
+    const auto attachStart = Clock::now();
+    auto       host        = ElementHost::Attach(window, root);
+    if (!host) {
+        output << "Could not attach the dense view tree.\n";
+        return false;
+    }
+    if (show) {
+        root->AddEventListener("pointer-move", EventPhase::CAPTURE, [&](ViewEvent& event) {
+            const auto& pointer = std::get<PointerEvent>(event.GetValue());
+            const auto  column =
+                std::clamp(static_cast<int>(pointer.x_ * kColumns / kWidth), 0, kColumns - 1);
+            const auto row = std::clamp(static_cast<int>(pointer.y_ * rows / kHeight), 0, rows - 1);
+            const auto index = row * kColumns + column;
+            if (index != highlighted) {
+                demoCells[highlighted]->RequestDraw();
+                highlighted = index;
+                demoCells[highlighted]->RequestDraw();
+            }
+        });
+        app.Run();
+        return true;
+    }
+
+    std::array<double, kFrames>      drawing{};
+    std::array<double, kFrames>      submission{};
+    std::array<double, kFrames>      work{};
+    std::array<double, kFrames>      intervals{};
+    std::array<std::size_t, kFrames> drawCounts{};
+    WindowMetrics                    metrics{};
+    Clock::time_point                previous;
+    double                           firstFrame = 0;
+    int                              frames     = 0;
+    int                              paced      = 0;
+    const auto                       watchdog   = app.StartTimer(30s, false, [&] { app.Quit(); });
+    if (!watchdog) {
+        return false;
+    }
+    bool failed = false;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        const auto& bounds = root->GetBounds();
+        const bool  validDraws =
+            damage ? dirtyDraws == 1 && draws <= cells : !custom || draws == cells;
+        if (!validDraws || frame.render_mode_ != mode || bounds.width() < kWidth ||
+            bounds.height() < kHeight) {
+            output << "Unexpected dense frame: " << draws << '/' << cells << " cells, "
+                   << bounds.width() << 'x' << bounds.height() << " logical pixels.\n";
+            failed = true;
+            app.Quit();
+            return;
+        }
+        if (frames == 0) {
+            firstFrame = Millis(frame.submitted_ - attachStart);
+        }
+        metrics = frame.metrics_;
+        if (frames >= kWarmup) {
+            const auto sample  = frames - kWarmup;
+            drawing[sample]    = Millis(frame.draw_finished_ - frame.draw_started_);
+            submission[sample] = Millis(frame.submitted_ - frame.draw_finished_);
+            work[sample]       = Millis(frame.submitted_ - frame.draw_started_);
+            intervals[sample]  = Millis(frame.submitted_ - previous);
+            drawCounts[sample] = draws;
+            paced += frame.display_paced_;
+        }
+        previous   = frame.submitted_;
+        draws      = 0;
+        dirtyDraws = 0;
+        color      = color == SK_ColorRED ? SK_ColorBLUE : SK_ColorRED;
+        if (++frames == kWarmup + kFrames) {
+            app.Quit();
+        } else if (dirty) {
+            dirty->RequestDraw();
+        } else {
+            // All callbacks see the new color without a Yoga or tree mutation.
+            window->RequestFrame();
+        }
+    });
+    app.Run();
+    window->SetFrameSubmissionCallback({});
+    app.CancelTimer(watchdog);
+    window->Close();
+    if (failed) {
+        return false;
+    }
+    if (frames != kWarmup + kFrames || paced != kFrames) {
+        output << "Incomplete native dense sample: " << frames << " frames, " << paced << '/'
+               << kFrames << " paced samples.\n";
+        return false;
+    }
+    const auto hz   = metrics.refresh_hz_ > 0 ? metrics.refresh_hz_ : 60.0;
+    const auto rate = 1000.0 * kFrames / std::accumulate(intervals.begin(), intervals.end(), 0.0);
+    output << std::fixed << std::setprecision(2) << cells
+           << (damage   ? " visible elements with one dirty view, "
+               : custom ? " changing visible elements, "
+                        : " visible solid elements, ")
+           << (mode == RenderMode::GPU ? "GPU" : "CPU") << ", " << metrics.pixel_width_ << 'x'
+           << metrics.pixel_height_ << " physical pixels, " << metrics.scale_ << "x, output " << hz
+           << " Hz" << (metrics.refresh_hz_ > 0 ? "" : " (reference)") << '\n'
+           << "Tree construction: " << Millis(layoutStart - buildStart)
+           << " ms, initial Yoga layout: " << Millis(attachStart - layoutStart)
+           << " ms, attach to first submit: " << firstFrame << " ms\n"
+           << "Display-paced samples: " << paced << '/' << kFrames << ", effective rate: " << rate
+           << " submits/s\n";
+    if (damage) {
+        std::ranges::sort(drawCounts);
+        output << "Draw callbacks per frame  p50 " << drawCounts[kFrames / 2] << "  p95 "
+               << drawCounts[kFrames * 95 / 100 - 1] << "  max " << drawCounts.back() << '\n';
+    }
+    ReportNativeSamples(output, "Frame preparation and drawing", drawing, 1000.0 / hz);
+    ReportNativeSamples(output, "Native submission", submission, 1000.0 / hz);
+    ReportNativeSamples(output, "Total frame work", work, 1000.0 / hz);
+    ReportNativeSamples(output, "Submission interval", intervals, 1500.0 / hz);
+    return true;
+}
+
+/**
+ * @brief Compare batched GPU fills with the same ordered rectangles submitted individually.
+ * @param canvas Live native GPU canvas used to create the two compatible surfaces.
+ * @return True if every pixel matches, including overlaps and custom drawing boundaries.
+ */
+bool CheckNativeSolidRects(SkCanvas& canvas) {
+    constexpr int kWidth    = 92;
+    constexpr int kHeight   = 72;
+    const auto    info      = SkImageInfo::MakeN32Premul(kWidth, kHeight, SkColorSpace::MakeSRGB());
+    const auto    target    = canvas.makeSurface(info);
+    const auto    reference = canvas.makeSurface(info);
+    if (!target || !reference || !target->recordingContext()) {
+        return false;
+    }
+    auto& actual   = *target->getCanvas();
+    auto& expected = *reference->getCanvas();
+    for (auto* drawing : {&actual, &expected}) {
+        drawing->clear(SK_ColorWHITE);
+        drawing->translate(0.27f, 0.31f);
+        drawing->scale(1.15f, 1.25f);
+        drawing->clipRect(SkRect::MakeWH(80, 56));
+    }
+    ElementGroup root;
+    const auto   draw = [&](std::shared_ptr<Element> element, SkRect bounds, SkColor color) {
+        element->EditLayout([&](YGNodeRef node) {
+            YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+            YGNodeStyleSetPosition(node, YGEdgeLeft, bounds.left());
+            YGNodeStyleSetPosition(node, YGEdgeTop, bounds.top());
+            YGNodeStyleSetWidth(node, bounds.width());
+            YGNodeStyleSetHeight(node, bounds.height());
+        });
+        SkPaint paint;
+        paint.setColor(color);
+        expected.drawRect(bounds, paint);
+        return root.AddChild(std::move(element));
+    };
+    const auto fill = [&](SkRect bounds, SkColor color) {
+        auto element = std::make_shared<Element>();
+        element->SetBackground(color);
+        return draw(std::move(element), bounds, color);
+    };
+    for (int row = 0; row < 28; ++row) {
+        for (int column = 0; column < 40; ++column) {
+            const auto color = (row + column) % 2 == 0 ? 0xff234567 : 0xffd0a254;
+            if (!fill(SkRect::MakeXYWH(column * 2, row * 2, 2, 2), color)) {
+                return false;
+            }
+        }
+    }
+    auto overlay = std::make_shared<CanvasView>();
+    overlay->SetDrawHandler([](SkCanvas& destination, const SkRect& bounds) {
+        SkPaint paint;
+        paint.setColor(SK_ColorGREEN);
+        destination.drawRect(bounds, paint);
+    });
+    if (!draw(std::move(overlay), SkRect::MakeXYWH(3, 3, 20, 20), SK_ColorGREEN)) {
+        return false;
+    }
+    for (int column = 0; column < 24; ++column) {
+        if (!fill(SkRect::MakeXYWH(column, 5, 3, 5), column % 2 ? SK_ColorRED : SK_ColorBLUE)) {
+            return false;
+        }
+    }
+    if (!fill(SkRect::MakeXYWH(100, 100, 3, 3), SK_ColorBLACK) ||
+        !fill(SkRect::MakeXYWH(2, 2, 15, 12), 0x800060c0)) {
+        return false;
+    }
+    root.Layout(SkSize::Make(80, 56));
+    root.Paint(actual);
+
+    std::array<SkColor, kWidth * kHeight> actualPixels{};
+    std::array<SkColor, kWidth * kHeight> expectedPixels{};
+    return target->readPixels(info, actualPixels.data(), info.minRowBytes(), 0, 0) &&
+           reference->readPixels(info, expectedPixels.data(), info.minRowBytes(), 0, 0) &&
+           actualPixels == expectedPixels;
+}
+
+/**
+ * @brief Compare tile damage and subpixel alignment against direct pixels at four scales.
+ * @param canvas Canvas used to create surfaces on the current rendering device.
+ * @return True when disjoint updates, cache reuse, and scale changes match direct drawing.
+ */
+bool CheckTileDamageAndScale(SkCanvas& canvas) {
+    constexpr int kWidth    = 1216;
+    constexpr int kHeight   = 768;
+    const auto    info      = SkImageInfo::MakeN32Premul(kWidth, kHeight, SkColorSpace::MakeSRGB());
+    const auto    target    = canvas.makeSurface(info);
+    const auto    reference = canvas.makeSurface(info);
+    if (!target || !reference) {
+        return false;
+    }
+    const auto       bounds = SkRect::MakeWH(600, 375);
+    const std::array regions{
+        SkRect::MakeXYWH(6.5f, 8.25f, 22, 20),
+        SkRect::MakeXYWH(280, 12, 40, 24),
+        SkRect::MakeXYWH(578.25f, 16.5f, 18, 28)};
+    std::array colors{SK_ColorRED, SK_ColorGREEN, SK_ColorBLUE};
+    const auto draw = [&](SkCanvas& drawing) {
+        drawing.clipRect(bounds);
+        drawing.drawColor(0xff17243a);
+        SkPaint fill;
+        fill.setAntiAlias(true);
+        for (std::size_t index = 0; index < regions.size(); ++index) {
+            fill.setColor(colors[index]);
+            drawing.drawRect(regions[index], fill);
+        }
+    };
+    Detail::TileCache cache;
+    std::uint64_t     revision   = 0;
+    std::size_t       recordings = 0;
+    std::size_t       missing    = 0;
+    const auto        paint      = [&](SkCanvas& destination, std::span<const SkRect> tiles) {
+        ++recordings;
+        missing = tiles.size();
+        draw(destination);
+    };
+    std::vector<SkColor> actual(kWidth * kHeight);
+    std::vector<SkColor> expected(actual.size());
+    const auto           compare = [&](float scale, float x, float y) {
+        auto&               actualCanvas   = *target->getCanvas();
+        auto&               expectedCanvas = *reference->getCanvas();
+        SkAutoCanvasRestore actualState(&actualCanvas, true);
+        SkAutoCanvasRestore expectedState(&expectedCanvas, true);
+        for (auto* destination : {&actualCanvas, &expectedCanvas}) {
+            destination->clear(SK_ColorTRANSPARENT);
+            destination->translate(x, y);
+            destination->scale(scale, scale);
+        }
+        if (!cache.Draw(actualCanvas, bounds, revision, paint)) {
+            return false;
+        }
+        draw(expectedCanvas);
+        if (!target->readPixels(info, actual.data(), info.minRowBytes(), 0, 0) ||
+            !reference->readPixels(info, expected.data(), info.minRowBytes(), 0, 0)) {
+            return false;
+        }
+        // Separate raster targets can quantize antialiased color coverage by one level.
+        const auto mismatch = std::ranges::mismatch(actual, expected, [](SkColor lhs, SkColor rhs) {
+            const auto channelMatches = [](int a, int b) { return std::abs(a - b) <= 1; };
+            return SkColorGetA(lhs) == SkColorGetA(rhs) &&
+                   channelMatches(SkColorGetR(lhs), SkColorGetR(rhs)) &&
+                   channelMatches(SkColorGetG(lhs), SkColorGetG(rhs)) &&
+                   channelMatches(SkColorGetB(lhs), SkColorGetB(rhs));
+        });
+        if (mismatch.in1 != actual.end()) {
+            const auto index = static_cast<int>(mismatch.in1 - actual.begin());
+            std::fprintf(
+                stderr,
+                "Tile pixel at scale %.2f, offset %.2f %.2f, position %d %d: %08x != %08x\n",
+                scale,
+                x,
+                y,
+                index % kWidth,
+                index / kWidth,
+                *mismatch.in1,
+                *mismatch.in2);
+            return false;
+        }
+        return true;
+    };
+    for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+        if (!compare(scale, 4.25f, 7.5f)) {
+            return false;
+        }
+        const auto warm = recordings;
+        colors[0] ^= 0x00002311;
+        cache.InvalidateRegion(regions[0], ++revision);
+        colors[2] ^= 0x00001233;
+        cache.InvalidateRegion(regions[2], ++revision);
+        if (!compare(scale, 4.25f, 7.5f) || recordings != warm + 1 || missing != 2) {
+            std::fprintf(
+                stderr,
+                "Damage recording at scale %.2f: %zu records, %zu regions\n",
+                scale,
+                recordings - warm,
+                missing);
+            return false;
+        }
+        if (!compare(scale, 6.25f, 8.5f) || recordings != warm + 1 ||
+            !compare(scale, 6.5f, 8.75f) || recordings != warm + 2) {
+            return false;
+        }
+    }
+    // A revision gap covers an unbounded change that must invalidate the whole cache.
+    colors[1] = SK_ColorYELLOW;
+    ++revision;
+    colors[0] = SK_ColorCYAN;
+    cache.InvalidateRegion(regions[0], ++revision);
+    return compare(2.f, 6.5f, 8.75f) && missing == 0;
+}
+
+/**
+ * @brief Compare direct paint, warm tile reuse and a complete tile rebuild on the same scene.
+ * @param output Stream receiving frame time distributions.
+ * @return True when all three paths match the expected pixel and draw counts.
+ */
+bool CheckTilePaint(std::ostream& output) {
+    using Milliseconds        = std::chrono::duration<double, std::milli>;
+    constexpr int kTileExtent = 768;
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(kTileExtent, kTileExtent));
+    if (!surface) {
+        return false;
+    }
+    auto& canvas = *surface->getCanvas();
+    const auto bounds = SkRect::MakeWH(kTileExtent, kTileExtent);
+    for (const auto mode : {"direct", "warm tiles", "changing content"}) {
+        Detail::TileCache cache;
+        int recordings = 0;
+        const auto paint = [&](SkCanvas& drawing, std::span<const SkRect>) {
+            ++recordings;
+            SkPaint fill;
+            fill.setColor(SK_ColorGREEN);
+            for (int row = 0; row < kDefaultRows; ++row) {
+                for (int column = 0; column < kColumns; ++column) {
+                    drawing.drawRect(SkRect::MakeXYWH(column * 3, row * 7, 2, 6), fill);
+                }
+            }
+        };
+        const std::string_view path = mode;
+        std::array<double, kFrames> times{};
+        for (int frame = 0; frame < kFrames; ++frame) {
+            const auto begin = Window::Clock::now();
+            canvas.clear(SK_ColorTRANSPARENT);
+            if (path == "direct") {
+                paint(canvas, {});
+            } else if (!cache.Draw(canvas, bounds, path == "warm tiles" ? 1 : frame, paint)) {
+                return false;
+            }
+            times[frame] = Milliseconds(Window::Clock::now() - begin).count();
+        }
+        SkPixmap pixels;
+        if (recordings != (path == "warm tiles" ? 1 : kFrames) ||
+            !surface->peekPixels(&pixels) || pixels.getColor(1, 1) != SK_ColorGREEN ||
+            pixels.getColor(550, 680) != SK_ColorGREEN ||
+            pixels.getColor(750, 750) != SK_ColorTRANSPARENT) {
+            return false;
+        }
+        std::ranges::sort(times);
+        output << "Tile workload " << mode << ", " << kColumns * kDefaultRows
+               << " rectangles (ms)  " << std::fixed << std::setprecision(3)
+               << "p50 " << times[kFrames / 2] << "  p95 " << times[kFrames * 95 / 100 - 1]
+               << "  max " << times.back() << '\n';
+    }
+    return true;
+}
+}

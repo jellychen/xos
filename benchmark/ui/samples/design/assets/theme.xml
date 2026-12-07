@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Theme>
+  <Resource name="color/shell" value="#171523"/>
+  <Resource name="color/paper" value="#F6F3FA"/>
+  <Resource name="color/soft-ink" value="#C3BED5"/>
+  <Resource name="color/ink" value="#20192D"/>
+  <Resource name="color/description" value="#625672"/>
+  <Resource name="color/line" value="#BEB4CD"/>
+  <Resource name="color/accent" value="#6241A2"/>
+  <Resource name="gradient/workspace" value="115 #29243B #251E36"/>
+  <Style name="Description">
+    <Item name="font-size" value="14"/>
+    <Item name="text-color" value="@color/description"/>
+  </Style>
+  <Style name="FieldLabel">
+    <Item name="font-size" value="13"/>
+    <Item name="font-weight" value="650"/>
+    <Item name="text-color" value="@color/ink"/>
+  </Style>
+  <Style name="Density">
+    <Item name="height" value="44"/>
+    <Item name="corner-radius" value="8"/>
+    <Item name="text-color" value="@color/ink"/>
+    <Item name="button-color" value="#FFFFFF"/>
+    <Item name="pressed-color" value="#EAE6F5"/>
+    <Item name="border-width" value="1"/>
+    <Item name="border-color" value="@color/line"/>
+    <Item name="focus-ring-color" value="@color/accent"/>
+    <Item name="popup-background" value="#FFFFFF"/>
+    <Item name="popup-text-color" value="@color/ink"/>
+    <Item name="popup-highlight" value="#EAE6F5"/>
+  </Style>
+  <Style name="Primary">
+    <Item name="button-color" value="@color/accent"/>
+    <Item name="pressed-color" value="#493276"/>
+    <Item name="disabled-color" value="#75698A"/>
+    <Item name="focus-ring-color" value="#1E1431"/>
+    <Item name="corner-radius" value="8"/>
+  </Style>
+</Theme>

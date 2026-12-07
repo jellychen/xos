@@ -1,0 +1,222 @@
+#include <net/net.h>
+
+#include "http-download-test.h"
+
+#include <iostream>
+#include <limits>
+
+namespace {
+
+using namespace Net;
+using namespace Net::TestSupport;
+
+template <class Exception, class Operation>
+void ExpectJsonError(Operation operation, const char* message) {
+    try {
+        operation();
+    } catch (const Exception&) {
+        return;
+    }
+    throw std::runtime_error(message);
+}
+
+void TestJsonValues() {
+    static_assert(!std::is_constructible_v<Net::Detail::JsonInitializer, void*>);
+    const char* absent = nullptr;
+    const auto object = JsonObject({
+        {"literal", "text"}, {"view", std::string_view("view text")}, {"absent", absent},
+        {"number", std::numeric_limits<std::int64_t>::min()}, {"decimal", 1.25f},
+        {"array", JsonArray({7u, "hello", JsonObject({{"nested", true}})})},
+    });
+    const auto* literal = object.FindScalar<std::string>("literal");
+    const auto* view = object.FindScalar<std::string>("view");
+    const auto* number = object.FindScalar<std::int64_t>("number");
+    const auto* decimal = object.FindScalar<double>("decimal");
+    const auto* absentValue = object.Find("absent");
+    const auto* arrayValue = object.Find("array");
+    const auto* array = arrayValue ? arrayValue->GetArray() : nullptr;
+    Expect(literal && *literal == "text" && view && *view == "view text" &&
+               absentValue && absentValue->IsNull() && number &&
+               *number == std::numeric_limits<std::int64_t>::min() && decimal && *decimal == 1.25 &&
+               array && array->size() == 3 && (*array)[0].GetScalar<std::int64_t>() &&
+               (*array)[2].FindScalar<bool>("nested") && !object.FindScalar<bool>("literal") &&
+               !object.FindScalar<std::string>("missing"), "JSON initializer changed a field type");
+    ExpectJsonError<std::invalid_argument>(
+        [] { static_cast<void>(JsonObject({{"id", 1}, {"id", 2}})); }, "Duplicate JSON fields were accepted");
+    ExpectJsonError<std::out_of_range>(
+        [] { static_cast<void>(JsonArray({std::numeric_limits<std::uint64_t>::max()})); },
+        "Unsigned JSON integer was silently truncated");
+    ExpectJsonError<std::invalid_argument>(
+        [] { static_cast<void>(JsonArray({std::numeric_limits<double>::quiet_NaN()})); },
+        "A non-finite JSON number was accepted");
+}
+
+void TestRequests(std::string_view origin) {
+    const ClientOptions defaults{
+        .base_url_ = std::string(origin) + "/api",
+        .headers_ = {{"X-Default", "client"}},
+        .timeout_ = 2s,
+    };
+    Client api(defaults);
+    auto response = api.Get("/inspect?existing=%3B&#fragment?ignored", {
+        .headers_ = {{"x-default", "request"}},
+        .params_ = {{"q", "\xc3\xa9 +&"}, {"q", "second"}},
+    });
+    Expect(response.body_ == "/api/inspect?existing=%3B&q=%C3%A9%20%2B%26&q=second" &&
+               response.Header("X-Default") == "request", "Query encoding or header override failed");
+    auto pending = api.GetAsync("/inspect");
+    Expect(Take(pending, "Async GET stalled").Header("X-Default") == "client",
+           "A request changed the session defaults");
+
+    auto metadata = api.Head("/inspect");
+    Expect(metadata.status_ == 200 && metadata.body_.empty() && !metadata.Header("Content-Length").empty(),
+           "HEAD lost metadata or read a body");
+    auto head = api.HeadAsync("/method-echo");
+    Expect(Take(head, "HEAD stalled").Header("X-Method") == "HEAD", "HEAD method was changed");
+    Expect(api.Options("/echo").Header("X-Method") == "OPTIONS", "OPTIONS method was changed");
+    auto options = api.OptionsAsync("/echo");
+    Expect(Take(options, "OPTIONS stalled").status_ == 200, "OPTIONS failed");
+    Expect(api.Delete("/echo").Header("X-Method") == "DELETE", "DELETE method was changed");
+    auto removed = api.DeleteAsync("/echo");
+    Expect(Take(removed, "DELETE stalled").status_ == 200, "DELETE failed");
+
+    const std::string binary("a\0b", 3);
+    auto put = api.Put("/echo", binary);
+    Expect(put.Header("X-Method") == "PUT" && put.body_ == binary, "PUT altered the body");
+    Expect(api.Patch("/echo", binary).body_ == binary, "PATCH altered the body");
+    auto putAsync = api.PutAsync("/echo", std::string(binary));
+    Expect(Take(putAsync, "PUT stalled").body_ == binary, "Async PUT lost its copied body");
+    auto patchAsync = api.PatchAsync("/echo", std::string(binary));
+    Expect(Take(patchAsync, "PATCH stalled").Header("X-Method") == "PATCH", "Async PATCH failed");
+
+    const auto name = std::string("Alice \"名字\"\n");
+    auto posted = api.PostJsonAsync("/echo", JsonObject({{"name", name}, {"enabled", true}}));
+    auto created = Take(posted, "JSON POST stalled");
+    const auto user = created.Json();
+    const auto* field = user.FindScalar<std::string>("name");
+    Expect(created.Header("X-Type") == "application/json" && field && *field == name,
+           "JSON POST did not round-trip escaped text");
+    Expect(api.PostJson("/echo", XOS::Common::Value(true)).Json().GetScalar<bool>() != nullptr,
+           "Synchronous JSON POST failed");
+    Expect(api.PostJson("/echo", {}).body_.empty(), "An empty serialized POST changed behavior");
+
+    const auto putJson = api.PutJson("/echo", R"({"v":1})");
+    Expect(putJson.Header("X-Type") == "application/json" && putJson.Header("X-Method") == "PUT",
+           "JSON PUT did not use the expected method and content type");
+    auto patchJson = api.PatchJsonAsync("/echo", XOS::Common::Value(XOS::Common::Value::Object{}), {
+        .headers_ = {{"content-type", "application/merge-patch+json"}},
+    });
+    auto patch = Take(patchJson, "JSON PATCH stalled");
+    Expect(patch.Header("X-Type") == "application/merge-patch+json" && patch.Header("X-Method") == "PATCH",
+           "JSON PATCH ignored the caller's content type");
+    auto invalidJson = api.PostJsonAsync("/echo", XOS::Common::Value(std::string(1, '\xff')));
+    ExpectError([&] { Take(invalidJson, "Invalid JSON did not settle"); }, ErrorKind::INVALID_REQUEST);
+    ExpectError([&] { static_cast<void>(response.Json()); }, ErrorKind::INVALID_RESPONSE);
+
+    try {
+        static_cast<void>(api.Get("/missing"));
+        throw std::runtime_error("A non-2xx response did not report an error");
+    } catch (const Error& error) {
+        Expect(error.Kind() == ErrorKind::HTTP && error.Status() == 404 && error.GetResponse(),
+               "The HTTP error lost its server response");
+    }
+    Expect(api.Get("/missing", {.throw_on_http_error_ = false}).status_ == 404,
+           "The per-request status policy was ignored");
+    Expect(api.Get("/download-empty").status_ == 204, "Empty HTTP success failed");
+    auto slow = api.GetAsync("/slow", {.timeout_ = 30ms});
+    try {
+        static_cast<void>(Take(slow, "The request timed out waiting on the fixture"));
+        throw std::runtime_error("The request did not time out");
+    } catch (const Error& error) {
+        Expect(error.Kind() == ErrorKind::TIMEOUT && !error.Status(), "Timeout has a fake HTTP status");
+    }
+    StopSource stop;
+    auto stopped = api.GetAsync("/slow", {.stop_token_ = stop.get_token()});
+    stop.request_stop();
+    ExpectError([&] { Take(stopped, "The cancelled request did not settle"); }, ErrorKind::CANCELLED);
+
+    bool called = false;
+    auto dispatch = api.PostJsonWithCallbacks("/echo", JsonObject({{"ok", true}}), {
+        .on_response_ = [&](const Response& result) {
+            const auto body = result.Json();
+            const auto* ok = body.FindScalar<bool>("ok");
+            called = ok && *ok && api.Get("/inspect").status_ == 200;
+        },
+    });
+    Take(dispatch, "JSON response callback stalled");
+    Expect(called, "JSON response callback did not run");
+    bool rejectedJson = false;
+    auto invalidDispatch = api.PostJsonWithCallbacks("/echo", JsonObject({{"invalid", std::string(1, '\xff')}}), {
+        .on_error_ = [&](const Error& error) {
+            rejectedJson = error.Kind() == ErrorKind::INVALID_REQUEST && !error.Status();
+        },
+    });
+    ExpectError([&] { Take(invalidDispatch, "Invalid JSON callback stalled"); }, ErrorKind::INVALID_REQUEST);
+    Expect(rejectedJson, "Invalid JSON did not reach the error callback");
+
+#ifdef NXR_NET_NATIVE_DOWNLOADS
+    constexpr std::string_view loopback = "http://127.0.0.1";
+    if (origin.starts_with("http://127.0.0.1:")) {
+        const auto alternate = std::string("http://localhost") + std::string(origin.substr(loopback.size()));
+        ExpectError([&] {
+            static_cast<void>(api.PostJson("/redirect-upload", "{}", {
+                .headers_ = {{"X-Redirect-Target", alternate + "/api/echo"}},
+                .allow_cross_origin_redirects_ = true,
+            }));
+        }, ErrorKind::TRANSPORT);
+    }
+#endif
+}
+
+void TestUploadLimits(std::string_view origin) {
+    const auto base = std::string(origin) + "/api";
+    Client monitor({.base_url_ = base, .timeout_ = 2s});
+    Client serial({.base_url_ = base, .timeout_ = 4s, .max_concurrent_requests_ = 1,
+                   .max_pending_request_body_bytes_ = 3, .max_request_body_bytes_ = 4});
+    StopSource stop;
+    auto active = serial.GetAsync("/queue-blocker", {.stop_token_ = stop.get_token()});
+    Expect(monitor.Get("/queue-ready").status_ == 200, "The upload queue fixture did not start");
+    auto waiting = serial.PutAsync("/echo", "abc");
+    auto rejected = serial.PatchAsync("/echo", "a");
+    ExpectError([&] { Take(rejected, "Queued upload limit did not settle"); }, ErrorKind::BACKPRESSURE);
+    ExpectError([&] { static_cast<void>(serial.Put("/echo", "12345")); }, ErrorKind::INVALID_REQUEST);
+    stop.request_stop();
+    ExpectError([&] { Take(active, "Active request cancellation did not settle"); }, ErrorKind::CANCELLED);
+    Expect(Take(waiting, "An admitted upload was blocked").body_ == "abc",
+           "The admitted upload was lost after cancellation");
+    Expect(monitor.Get("/queue-release").status_ == 200, "The upload queue fixture did not release");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 3 && argc != 5) {
+        std::cerr << "Usage: net_http_api_test ORIGIN SCRATCH_PATH [TLS_PORT_OR_URL CA_FILE]\n";
+        return 2;
+    }
+    try {
+        TestJsonValues();
+        TestRequests(argv[1]);
+        TestUploadLimits(argv[1]);
+        if (argc == 5) {
+            const std::string_view endpoint = argv[3];
+            const auto origin = endpoint.starts_with("https://") ? std::string(endpoint)
+                                                                  : "https://localhost:" + std::string(endpoint);
+            Net::Client tls({.base_url_ = origin + "/api", .ca_file_ = argv[4]});
+            auto response = tls.PostJson("/echo", R"({"authenticated":true})");
+            const auto body = response.Json();
+            Expect(body.Find("authenticated") != nullptr, "HTTPS JSON echo failed");
+
+            auto directory = XOS::Common::TemporaryDirectory::Create();
+            Expect(static_cast<bool>(directory), "Could not create a TLS fixture directory");
+            const auto trustFile = directory.GetValue().Path() / u8"\u4fe1\u4efb\u6839-\U0001f512.pem";
+            std::filesystem::copy_file(argv[4], trustFile);
+            Net::Client unicodePath({.base_url_ = origin + "/api", .ca_file_ = trustFile});
+            Expect(unicodePath.Get("/inspect").status_ == 200, "HTTPS rejected a Unicode CA file path");
+        }
+        std::cout << "HTTP request API tests passed\n";
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

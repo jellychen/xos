@@ -1,0 +1,217 @@
+/**
+ * @file element-host-accessibility.cc
+ * @brief Resolves accessibility queries against the live Yoga element tree.
+ */
+
+#include "element-host.h"
+
+#include "anchored-popup-state.h"
+
+namespace XOS::UI {
+
+/**
+ * @brief Map the element's local rectangle into the window coordinate space.
+ * @param element Live candidate to map.
+ * @return Transformed rectangle, or empty for an invisible or detached candidate.
+ */
+SkRect ElementHost::GetAccessibilityBounds(const Element& element) const noexcept {
+    const auto transform = GetTransformToWindow(element);
+    if (!transform) {
+        return SkRect::MakeEmpty();
+    }
+    return transform->mapRect(SkRect::MakeWH(element.bounds_.width(), element.bounds_.height()));
+}
+
+/**
+ * @brief Flatten structural views while enumerating visible semantic controls on request.
+ * @return Live semantic controls in layout order, with any in-window popup last.
+ */
+std::vector<std::shared_ptr<Element>> ElementHost::GetAccessibleElements() const {
+    std::vector<std::shared_ptr<Element>> elements;
+    const auto                            collect =
+        [&](const auto& visit, const std::shared_ptr<Element>& element, SkRect clip) -> void {
+        if (!clip.intersect(GetAccessibilityBounds(*element))) {
+            return;
+        }
+        if (element->GetAccessibilityRole() != AccessibilityRole::NONE) {
+            elements.push_back(element);
+            return;
+        }
+        if (element->children_ && element->ExposesAccessibleDescendants()) {
+            for (const auto& child : *element->children_) {
+                visit(visit, child, clip);
+            }
+        }
+    };
+    const auto clip = SkRect::MakeSize(viewport_);
+    collect(collect, root_, clip);
+    if (popup_ && !popup_->native_host_) {
+        collect(collect, popup_->content_, clip);
+    }
+    return elements;
+}
+
+/**
+ * @brief Search semantic nodes in paint order, stopping at the first visible match.
+ * @param position Logical window point.
+ * @return Retained control with an optional logical list row.
+ */
+AccessibilityHit ElementHost::HitTestAccessibility(SkPoint position) const {
+    if (window_->IsClosed() || window_->IsInputBlocked() || !ContainsClientPoint(position)) {
+        return {};
+    }
+    auto* element = HitWindow(position, nullptr, HitTestMode::ACCESSIBILITY);
+    if (!element) {
+        return {};
+    }
+    AccessibilityHit result{.element_ = element->weak_from_this().lock()};
+    if (element->GetAccessibilityRole() == AccessibilityRole::LIST) {
+        if (const auto transform = GetTransformToWindow(*element)) {
+            if (const auto inverse = transform->invert()) {
+                result.row_ = element->HitTestAccessibilityRow(inverse->mapPoint(position));
+            }
+        }
+    }
+    return result;
+}
+
+/**
+ * @brief Validate ownership, semantics and clipping before describing a native handle.
+ * @param element Candidate element borrowed for the query.
+ * @return Current properties of a visible control, or empty if the handle is stale.
+ */
+std::optional<AccessibilityNode> ElementHost::GetAccessibilityNode(const Element& element) const {
+    const auto role   = element.GetAccessibilityRole();
+    auto       bounds = GetAccessibilityBounds(element);
+    if (role == AccessibilityRole::NONE || !bounds.intersect(SkRect::MakeSize(viewport_))) {
+        return {};
+    }
+    for (const auto* parent = element.parent_; parent; parent = parent->parent_) {
+        if (parent->GetAccessibilityRole() != AccessibilityRole::NONE ||
+            !parent->ExposesAccessibleDescendants() ||
+            !bounds.intersect(GetAccessibilityBounds(*parent))) {
+            return {};
+        }
+    }
+    AccessibilityNode node;
+    node.role_   = role;
+    node.bounds_ = bounds;
+    node.enabled_ =
+        element.IsEnabled() && (role == AccessibilityRole::LABEL ||
+                                role == AccessibilityRole::LIST || element.CanReceiveFocus());
+    node.focused_ = HasActiveKeyboardFocus(element);
+    element.DescribeAccessibility(node);
+    if (element.accessibility_label_) {
+        node.name_ = *element.accessibility_label_;
+    }
+    return node;
+}
+
+/**
+ * @brief Map a logical row to window coordinates while retaining offscreen row semantics.
+ * @param list Owning semantic list.
+ * @param row Identity issued by that list's current model.
+ * @return Live row, with empty geometry when fully clipped.
+ */
+std::optional<AccessibilityNode> ElementHost::GetAccessibilityRow(
+    const Element&     list,
+    AccessibilityRowId row) const {
+    const auto owner = GetAccessibilityNode(list);
+    if (!owner || !owner->list_ || owner->list_->generation_ != row.generation_ ||
+        row.index_ >= owner->list_->count_) {
+        return {};
+    }
+    auto       node      = list.DescribeAccessibilityRow(row);
+    const auto current   = GetAccessibilityNode(list);
+    const auto transform = GetTransformToWindow(list);
+    if (!node || !transform || !current || !current->list_ ||
+        current->list_->generation_ != row.generation_) {
+        return {};
+    }
+    node->enabled_ = node->enabled_ && current->enabled_;
+    if (!node->bounds_.isEmpty()) {
+        node->bounds_ = transform->mapRect(node->bounds_);
+        if (!node->bounds_.isFinite() || !node->bounds_.intersect(current->bounds_)) {
+            node->bounds_ = SkRect::MakeEmpty();
+        }
+    }
+    return node;
+}
+
+/**
+ * @brief Route a logical row action without depending on a reusable row view.
+ * @param list Owning semantic list.
+ * @param row Identity issued by that list's current model.
+ * @param action Requested semantic action.
+ * @return True when an enabled list handles the action.
+ */
+bool ElementHost::PerformAccessibilityRowAction(
+    Element&            list,
+    AccessibilityRowId  row,
+    AccessibilityAction action) {
+    const auto owner = GetAccessibilityNode(list);
+    return owner && owner->enabled_ && owner->list_ &&
+           owner->list_->generation_ == row.generation_ && row.index_ < owner->list_->count_ &&
+           list.PerformAccessibilityRowAction(row, action);
+}
+
+/**
+ * @brief Identify the visible element with native keyboard focus.
+ * @return Shared focused element, or empty when focus is outside the accessible tree.
+ */
+std::shared_ptr<Element> ElementHost::GetAccessibleFocus() const {
+    auto element = focused_.lock();
+    if (element) {
+        if (const auto node = GetAccessibilityNode(*element); node && node->focused_) {
+            return element;
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Forward Accessibility API interaction to the same semantics as keyboard actions.
+ * @param element Candidate live control.
+ * @param action User-requested semantic action.
+ * @param text UTF-16 replacement for SET_TEXT.
+ * @return True when the live element handles it.
+ */
+bool ElementHost::PerformAccessibilityAction(
+    Element&            element,
+    AccessibilityAction action,
+    std::u16string_view text) {
+    const auto node = GetAccessibilityNode(element);
+    if (!node || !node->enabled_ || node->role_ == AccessibilityRole::LABEL) {
+        return false;
+    }
+    switch (action) {
+    case AccessibilityAction::FOCUS: return element.RequestFocus();
+    case AccessibilityAction::PRESS:
+        if (node->role_ == AccessibilityRole::BUTTON ||
+            node->role_ == AccessibilityRole::CHECK_BOX ||
+            node->role_ == AccessibilityRole::RADIO_BUTTON) {
+            return element.OnTextInput(MakeTextCommand(TextCommand::ACTIVATE));
+        }
+        return false;
+    case AccessibilityAction::SET_TEXT: {
+        if ((node->role_ != AccessibilityRole::TEXT_FIELD &&
+             node->role_ != AccessibilityRole::TEXT_AREA) ||
+            !element.RequestFocus() || focused_.lock().get() != &element) {
+            return false;
+        }
+        const auto state = element.GetTextInputState();
+        if (!state.enabled_ || state.password_) {
+            return false;
+        }
+        TextInputEvent edit;
+        edit.type_        = TextInputEvent::Type::REPLACE;
+        edit.replacement_ = std::pair(std::size_t{0}, state.text_.size());
+        edit.text_        = text;
+        return OnTextInput(edit);
+    }
+    case AccessibilityAction::SCROLL_TO_VISIBLE: return false;
+    }
+    return false;
+}
+
+}

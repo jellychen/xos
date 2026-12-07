@@ -1,0 +1,147 @@
+option("nxr_platform_linux_x11_tests")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Run the clipboard integration test with a private Xvfb display")
+option_end()
+
+option("nxr_platform_linux_input_tests")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Run global input integration tests with a private Xvfb display and XTEST")
+option_end()
+
+if is_plat("macosx", "windows", "mingw", "linux", "iphoneos", "watchos", "appletvos", "applexros", "android", "harmony") then
+    target("platform_status_recovery_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("common")
+        add_files("../tests/platform-status-recovery-tests.cc", "../../components/platform/backend/backend.cc", "../../components/platform/backend/desktop-internal.cc",
+            "../../components/platform/backend/status.cc", "../../components/platform/backend/status-signals.cc", "../../components/platform/backend/status/status-subscription.cc",
+            "../../components/platform/backend/schedule.cc", "../../components/platform/backend/apple-notification-queue.cc")
+        if is_plat("android") then
+            set_runtimes("c++_shared")
+        end
+        if is_plat("macosx", "windows", "mingw", "linux") then
+            add_tests("native_recovery", {group = "platform-release", timeout = 45})
+            add_tests("retired_callbacks", {group = "platform-release", timeout = 15, runargs = {"--retired-callbacks"}})
+            add_tests("cross_cancel", {group = "platform-release", timeout = 15, runargs = {"--cross-cancel"}})
+            add_tests("schedule_reentry", {group = "platform-release", timeout = 15, runargs = {"--schedule-reentry"}})
+            add_tests("reminder_reentry", {group = "platform-release", timeout = 15, runargs = {"--reminder-reentry"}})
+            add_tests("subscription_reentry", {group = "platform-release", timeout = 15, runargs = {"--subscription-reentry"}})
+            add_tests("read_recovery", {group = "platform-release", timeout = 15, runargs = {"--read-recovery"}})
+            add_tests("clock_extremes", {group = "platform-release", timeout = 15, runargs = {"--clock-extremes"}})
+            add_tests("cancel_drain", {group = "platform-release", timeout = 20, runargs = {"--cancel-drain"}})
+            add_tests("cancel_registration", {group = "platform-release", timeout = 15, runargs = {"--cancel-registration"}})
+            add_tests("sampled_registration_recovery", {group = "platform-release", timeout = 15, runargs = {"--sampled-registration-recovery"}})
+            add_tests("unsupported", {group = "platform-release", timeout = 15, runargs = {"--unsupported"}})
+            add_tests("peripherals", {group = "platform-release", timeout = 30, runargs = {"--peripherals"}})
+            add_tests("network_interfaces", {group = "platform-release", timeout = 15, runargs = {"--network-interfaces"}})
+        end
+    target_end()
+end
+
+if is_plat("watchos", "appletvos", "applexros") then
+    target("platform_apple_target_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-apple-target-tests.cc")
+    target_end()
+end
+
+if is_plat("macosx", "windows", "mingw", "linux") then
+    target("platform_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform_tests.cc")
+        if is_plat("macosx") then
+            add_files("../tests/platform_apple_notifications.mm")
+        end
+        add_tests("platform", {group = "platform-release", timeout = 90})
+        add_tests("environment", {group = "platform-release", timeout = 15, runargs = {"--environment"}})
+        add_tests("global_input", {group = "platform-release", timeout = 15, runargs = {"--global-input"}})
+        add_tests("resources", {group = "platform-release", timeout = 15, runargs = {"--resources"}})
+        add_tests("directories", {group = "platform-release", timeout = 15, runargs = {"--directories"}})
+    target_end()
+
+    target("platform_file_watch_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-file-watch-tests.cc")
+        add_tests("file_changes", {group = "platform-release", timeout = 60})
+        add_tests("native_notifications", {group = "platform-release", timeout = 60, runargs = {"--native"}})
+    target_end()
+
+    target("platform_file_watch_recovery_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("common")
+        add_defines("NXR_PLATFORM_HAS_FILE_WATCH")
+        add_files("../tests/platform-file-watch-recovery-tests.cc", "../../components/platform/backend/backend.cc",
+            "../../components/platform/backend/desktop-internal.cc", "../../components/platform/backend/files/file-snapshot.cc", "../../components/platform/backend/files/file-watch-subscription.cc")
+        if is_plat("windows", "mingw") then
+            add_files("../../components/platform/backend/impls/windows/file-metadata.cc")
+        else
+            add_files("../../components/platform/backend/impls/generic/posix-file-metadata.cc")
+        end
+        add_tests("retired_callbacks", {group = "platform-release", timeout = 20})
+        add_tests("cancel_drain", {group = "platform-release", timeout = 20, runargs = {"--cancel-drain"}})
+    target_end()
+end
+
+if is_plat("linux") then
+    target("platform_linux_power_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-linux-power-tests.cc")
+        add_tests("power_status", {group = "platform-release", timeout = 30})
+    target_end()
+
+    target("platform_linux_command_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-linux-command-tests.cc")
+        add_tests("command_output", {group = "platform-release", timeout = 60})
+    target_end()
+
+    target("platform_linux_clipboard_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-linux-clipboard-tests.cc")
+        add_tests("helpers", {group = "platform-release", timeout = 20})
+        if has_config("nxr_platform_linux_x11_tests") then
+            add_tests("x11", {group = "platform-linux-x11", timeout = 35, runargs = {"--x11"}})
+        end
+        if has_config("nxr_platform_linux_input_tests") then
+            add_tests("x11_input", {group = "platform-linux-x11", timeout = 20, runargs = {"--input-x11"}})
+        end
+    target_end()
+
+    target("platform_linux_tray_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_rules("nxr.platform.linux-tray")
+        add_files("../tests/platform-linux-tray-tests.cc")
+        if get_config("nxr_platform_linux_tray") == "required" then
+            add_tests("status_notifier", {group = "platform-release", timeout = 60,
+                pass_outputs = "StatusNotifier protocol and private bus integration passed"})
+        else
+            add_tests("status_notifier", {group = "platform-release", timeout = 60})
+        end
+    target_end()
+end

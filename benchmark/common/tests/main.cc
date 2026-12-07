@@ -1,0 +1,426 @@
+/**
+ * @file main.cc
+ * @brief Runs regression groups compiled from their owning Common modules.
+ */
+
+#include "../../../common/diagnostics/check.h"
+#include "run-tests.h"
+
+#include <string>
+#include <string_view>
+#include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace XOS::Common::Tests {
+
+/**
+ * @brief Run the Numerics regression group.
+ */
+void TestNumerics();
+/**
+ * @brief Check native entropy and unbiased numeric sample ranges.
+ */
+void TestSecureRandom();
+/**
+ * @brief Check UUID generation, wire layout and text conversion.
+ */
+void TestUuid();
+/**
+ * @brief Verify UUID representations and all RFC generator families.
+ */
+void TestUuidVersions();
+/**
+ * @brief Verify reproducible and system-backed random number operations.
+ */
+void TestRandom();
+/**
+ * @brief Run the Memory regression group.
+ */
+void TestMemory();
+/**
+ * @brief Run weak pointer lifetime and sequence binding regressions.
+ */
+void TestWeakPtr();
+/**
+ * @brief Run native handle and mapping regressions.
+ * @param executable Name used to start this test.
+ */
+void TestSharedMemory(char* executable);
+/**
+ * @brief Verify the descriptor received by the shared-memory subprocess test.
+ * @param argument Serialized local descriptor.
+ * @return Zero on success.
+ */
+int VerifySharedMemoryChild(std::string_view argument);
+/**
+ * @brief Run the Strings regression group.
+ */
+void TestStrings();
+/**
+ * @brief Run the Base64 regression group.
+ */
+void TestBase64();
+/**
+ * @brief Run the Histogram regression group.
+ */
+void TestHistogram();
+/**
+ * @brief Run the Result regression group.
+ */
+void TestResult();
+/**
+ * @brief Run the Functional regression group.
+ */
+void TestFunctional();
+/**
+ * @brief Run shared callback ownership and invocation regressions.
+ */
+void TestRepeatingCallback();
+/**
+ * @brief Run weakly bound task and reply regressions.
+ */
+void TestBindWeak();
+/**
+ * @brief Run revocable callback and generation regressions.
+ */
+void TestCancelableCallback();
+/**
+ * @brief Run concurrent callback aggregation regressions.
+ */
+void TestBarrierCallback();
+/**
+ * @brief Run the Observers regression group.
+ */
+void TestObservers();
+/**
+ * @brief Run the CommandLine regression group.
+ */
+void TestCommandLine();
+/**
+ * @brief Run child lifetime and operation-result regressions.
+ * @param argvZero Program name used to start this test binary.
+ */
+void TestProcesses(const char* argvZero);
+/**
+ * @brief Run the child fixture for process lifecycle tests.
+ * @param argc Number of arguments.
+ * @param argv Argument vector including argv zero.
+ * @return Exit code for the selected child mode.
+ */
+int RunProcessTestChild(int argc, char** argv);
+/**
+ * @brief Run the Features regression group.
+ */
+void TestFeatures();
+/**
+ * @brief Run the Json regression group.
+ */
+void TestJson();
+/**
+ * @brief Run the Files regression group.
+ */
+void TestFiles();
+/**
+ * @brief Verify lexical and filesystem path operations.
+ */
+void TestPath();
+/**
+ * @brief Verify high-level file and directory operations.
+ */
+void TestShutil();
+/**
+ * @brief Verify temporary file creation, cleanup and spool rollover.
+ */
+void TestTempFile();
+/**
+ * @brief Verify file and directory comparison semantics.
+ */
+void TestFileCmp();
+/**
+ * @brief Check regular-file ownership and native I/O.
+ */
+void TestFile();
+/**
+ * @brief Check short transfers and partial write failures.
+ * @param executable Name used to start this test.
+ */
+void TestFileTransfer(const char* executable);
+#ifndef _WIN32
+/**
+ * @brief Run the file-size limit fixture in a child process.
+ * @param directory Scratch directory supplied by the parent.
+ * @return Zero on success.
+ */
+int RunFileTransferLimitChild(const char* directory);
+#endif
+/**
+ * @brief Check file mapping protection, region bounds and writeback.
+ */
+void TestMappedFile();
+/**
+ * @brief Check PE image mapping bounds and platform capability.
+ * @param executable Name used to start the regression harness.
+ */
+void TestCodeImageMapping(const char* executable);
+/**
+ * @brief Check native file locks and their lifetime across subprocesses.
+ * @param executable Name used to start this test.
+ */
+void TestFileLock(const char* executable);
+/**
+ * @brief Attempt a file lock in a separate process.
+ * @param mode Shared or exclusive lock selection.
+ * @param path Filename supplied by the test launcher.
+ * @return Zero for acquisition or the fixture code for lock contention.
+ */
+int RunFileLockChild(std::string_view mode, const char* path);
+/**
+ * @brief Check streamed native directory enumeration.
+ */
+void TestFileEnumerator();
+/**
+ * @brief Run the Deadline regression group.
+ */
+void TestDeadline();
+/**
+ * @brief Run one-shot and periodic timer regressions.
+ */
+void TestTimers();
+/**
+ * @brief Run the Date regression group.
+ */
+void TestDate();
+/**
+ * @brief Run the Events regression group.
+ */
+void TestEvents();
+/**
+ * @brief Run multi-event ordering, delivery and timeout regressions.
+ */
+void TestWaitableEventMany();
+/**
+ * @brief Run asynchronous event delivery and cancellation regressions.
+ */
+void TestWaitableEventWatcher();
+/**
+ * @brief Run the Queue regression group.
+ */
+void TestQueue();
+/**
+ * @brief Run the parallel algorithm regression group.
+ */
+void TestParallel();
+/**
+ * @brief Run the Runner regression group.
+ */
+void TestRunner();
+/**
+ * @brief Run pooled sequence scheduling and shutdown regressions.
+ */
+void TestSequencedTaskRunner();
+/**
+ * @brief Run task priority, blocking isolation, and group shutdown regressions.
+ */
+void TestTaskSchedulingPolicies();
+/**
+ * @brief Run scoped blocking compensation and worker lifetime regressions.
+ */
+void TestScopedBlockingCall();
+/**
+ * @brief Run per-task shutdown policy and cancellation regressions.
+ */
+void TestTaskShutdown();
+/**
+ * @brief Run deterministic task environment and virtual clock regressions.
+ */
+void TestTaskEnvironment();
+/**
+ * @brief Run worker-to-owner reply delivery and lifecycle regressions.
+ */
+void TestPostTaskAndReply();
+/**
+ * @brief Run cross-sequence callback routing and cleanup regressions.
+ */
+void TestBindPostTask();
+/**
+ * @brief Run owner-thread task dispatch regressions.
+ */
+void TestRunLoop();
+/**
+ * @brief Run task deadline, cancellation and lifecycle regressions.
+ */
+void TestTaskTickets();
+#ifdef COMMON_HAS_POSIX_IO_RUN_LOOP
+/**
+ * @brief Run native descriptor and task dispatch regressions.
+ */
+void TestPosixIoRunLoop();
+#endif
+#ifdef __APPLE__
+/**
+ * @brief Run native Apple event loop regressions.
+ */
+void TestAppleRunLoop();
+#endif
+#ifdef COMMON_HAS_WINDOWS_RUN_LOOP
+/**
+ * @brief Run Windows native message loop regressions.
+ */
+void TestWindowsRunLoop();
+#endif
+#ifdef COMMON_HAS_WINDOWS_IO_RUN_LOOP
+/**
+ * @brief Run Windows I/O completion port regressions.
+ */
+void TestWindowsIoRunLoop();
+/**
+ * @brief Run Windows job completion notification regressions.
+ */
+void TestWindowsJobNotifications();
+#endif
+/**
+ * @brief Run the Diagnostics regression group.
+ */
+void TestDiagnostics();
+/**
+ * @brief Run tracing capture and export regressions.
+ */
+void TestTraceRecorder();
+/**
+ * @brief Run native Perfetto export regressions.
+ */
+void TestPerfettoTrace();
+
+/**
+ * @brief Find the child executable in the host filesystem's native path encoding.
+ * @param argvZero Program name supplied by the process harness.
+ * @return Path identifying the executable to launch again.
+ */
+std::filesystem::path ExecutablePath(const char* argvZero) {
+#ifdef _WIN32
+    static_cast<void>(argvZero);
+    std::wstring buffer(32768, L'\0');
+    const auto count =
+        GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    CHECK(count != 0 && count < buffer.size());
+    buffer.resize(count);
+    return std::filesystem::path(std::move(buffer));
+#else
+    return std::filesystem::path(argvZero);
+#endif
+}
+
+/**
+ * @brief Run all regression groups with the executable path supplied by the host.
+ * @param executable Writable, null-terminated path for tests that launch this executable.
+ */
+void RunCommonTests(char* executable) {
+    XOS::Common::Tests::TestNumerics();
+    XOS::Common::Tests::TestSecureRandom();
+    XOS::Common::Tests::TestUuid();
+    XOS::Common::Tests::TestUuidVersions();
+    XOS::Common::Tests::TestRandom();
+    XOS::Common::Tests::TestMemory();
+    XOS::Common::Tests::TestWeakPtr();
+    XOS::Common::Tests::TestSharedMemory(executable);
+    XOS::Common::Tests::TestStrings();
+    XOS::Common::Tests::TestBase64();
+    XOS::Common::Tests::TestHistogram();
+    XOS::Common::Tests::TestResult();
+    XOS::Common::Tests::TestFunctional();
+    XOS::Common::Tests::TestRepeatingCallback();
+    XOS::Common::Tests::TestBindWeak();
+    XOS::Common::Tests::TestCancelableCallback();
+    XOS::Common::Tests::TestBarrierCallback();
+    XOS::Common::Tests::TestObservers();
+    XOS::Common::Tests::TestCommandLine();
+    XOS::Common::Tests::TestProcesses(executable);
+    XOS::Common::Tests::TestFeatures();
+    XOS::Common::Tests::TestJson();
+    XOS::Common::Tests::TestFiles();
+    XOS::Common::Tests::TestPath();
+    XOS::Common::Tests::TestShutil();
+    XOS::Common::Tests::TestTempFile();
+    XOS::Common::Tests::TestFileCmp();
+    XOS::Common::Tests::TestFile();
+    XOS::Common::Tests::TestFileTransfer(executable);
+    XOS::Common::Tests::TestMappedFile();
+    XOS::Common::Tests::TestCodeImageMapping(executable);
+    XOS::Common::Tests::TestFileLock(executable);
+    XOS::Common::Tests::TestFileEnumerator();
+    XOS::Common::Tests::TestDeadline();
+    XOS::Common::Tests::TestTimers();
+    XOS::Common::Tests::TestDate();
+    XOS::Common::Tests::TestEvents();
+    XOS::Common::Tests::TestWaitableEventMany();
+    XOS::Common::Tests::TestWaitableEventWatcher();
+    XOS::Common::Tests::TestQueue();
+    XOS::Common::Tests::TestParallel();
+    XOS::Common::Tests::TestRunner();
+    XOS::Common::Tests::TestSequencedTaskRunner();
+    XOS::Common::Tests::TestTaskSchedulingPolicies();
+    XOS::Common::Tests::TestScopedBlockingCall();
+    XOS::Common::Tests::TestTaskShutdown();
+    XOS::Common::Tests::TestTaskEnvironment();
+    XOS::Common::Tests::TestPostTaskAndReply();
+    XOS::Common::Tests::TestBindPostTask();
+    XOS::Common::Tests::TestRunLoop();
+    XOS::Common::Tests::TestTaskTickets();
+#ifdef COMMON_HAS_POSIX_IO_RUN_LOOP
+    XOS::Common::Tests::TestPosixIoRunLoop();
+#endif
+#ifdef __APPLE__
+    XOS::Common::Tests::TestAppleRunLoop();
+#endif
+#ifdef COMMON_HAS_WINDOWS_RUN_LOOP
+    XOS::Common::Tests::TestWindowsRunLoop();
+#endif
+#ifdef COMMON_HAS_WINDOWS_IO_RUN_LOOP
+    XOS::Common::Tests::TestWindowsIoRunLoop();
+    XOS::Common::Tests::TestWindowsJobNotifications();
+#endif
+    XOS::Common::Tests::TestDiagnostics();
+    XOS::Common::Tests::TestTraceRecorder();
+    XOS::Common::Tests::TestPerfettoTrace();
+}
+
+}  // namespace XOS::Common::Tests
+
+#ifndef COMMON_TEST_UIKIT_APP
+/**
+ * @brief Run the Common regression suite or handle an internal test subprocess mode.
+ * @param argc Number of command-line arguments.
+ * @param argv Null-terminated argument strings.
+ * @return Zero after a successful run or the selected subprocess status.
+ */
+int main(int argc, char** argv) {
+#ifdef COMMON_HAS_WINDOWS_IO_RUN_LOOP
+    if (argc == 2 && std::string_view(argv[1]) == "--common-job-notification-child") {
+        return 0;
+    }
+#endif
+    if (argc >= 3 && std::string_view(argv[1]) == "--process-test-child") {
+        return XOS::Common::Tests::RunProcessTestChild(argc, argv);
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--fail-check") {
+        CHECK(false);
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-shared-memory") {
+        return XOS::Common::Tests::VerifySharedMemoryChild(argv[2]);
+    }
+    if (argc == 4 && std::string_view(argv[1]) == "--file-lock-test-child") {
+        return XOS::Common::Tests::RunFileLockChild(argv[2], argv[3]);
+    }
+#ifndef _WIN32
+    if (argc == 3 && std::string_view(argv[1]) == "--file-transfer-limit-child") {
+        return XOS::Common::Tests::RunFileTransferLimitChild(argv[2]);
+    }
+#endif
+    CHECK(argc > 0);
+    XOS::Common::Tests::RunCommonTests(argv[0]);
+    return 0;
+}
+#endif

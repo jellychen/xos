@@ -1,0 +1,8 @@
+target("ini")
+    set_kind("static")
+    set_basename("xos_ini")
+    set_exceptions("cxx")
+    add_includedirs("../..", {public = true})
+    add_headerfiles("(ini.h)", {prefixdir = "components/ini"})
+    add_files("ini.cc")
+target_end()

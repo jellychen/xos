@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Theme>
+  <Resource name="color/page" value="#F9FAFB"/>
+  <Resource name="color/ink" value="#111827"/>
+  <Resource name="color/muted" value="#6B7280"/>
+  <Resource name="color/line" value="#E5E7EB"/>
+  <Resource name="color/accent" value="#0E9F6E"/>
+  <Style name="LabelTypeface" component="Label">
+    <Item name="font-family" value="Inter"/>
+    <Item name="text-color" value="@color/ink"/>
+    <Item name="font-size" value="16"/>
+  </Style>
+  <Style name="NavButton">
+    <Item name="font-family" value="Inter"/>
+    <Item name="button-color" value="#00000000"/>
+    <Item name="pressed-color" value="#15111827"/>
+    <Item name="focus-ring-color" value="@color/accent"/>
+    <Item name="corner-radius" value="8"/>
+    <Item name="cursor" value="pointer"/>
+  </Style>
+  <Style name="Card">
+    <Item name="background" value="#FFFFFF"/>
+    <Item name="corner-radius" value="16"/>
+    <Item name="shadow" value="0 1 1.3 #1F000000"/>
+  </Style>
+  <Style name="Heading">
+    <Item name="font-size" value="20"/>
+    <Item name="font-weight" value="700"/>
+  </Style>
+  <Style name="Axis">
+    <Item name="font-size" value="14"/>
+    <Item name="font-weight" value="600"/>
+    <Item name="text-color" value="@color/muted"/>
+  </Style>
+  <Style name="DataRow">
+    <Item name="height" value="59"/>
+    <Item name="gap" value="8"/>
+    <Item name="flex-direction" value="row"/>
+    <Item name="align-items" value="center"/>
+  </Style>
+  <Style name="ItemTitle">
+    <Item name="height" value="24"/>
+    <Item name="font-size" value="16"/>
+    <Item name="font-weight" value="600"/>
+  </Style>
+  <Style name="ItemDetail">
+    <Item name="height" value="17"/>
+    <Item name="font-size" value="12"/>
+    <Item name="text-color" value="@color/muted"/>
+  </Style>
+  <Style name="Separator">
+    <Item name="position" value="absolute"/>
+    <Item name="left" value="0"/>
+    <Item name="right" value="0"/>
+    <Item name="bottom" value="0"/>
+    <Item name="height" value="1"/>
+    <Item name="background" value="@color/line"/>
+  </Style>
+  <Style name="TableRow">
+    <Item name="flex-direction" value="row"/>
+    <Item name="align-items" value="center"/>
+  </Style>
+  <Style name="TableHeader">
+    <Item name="font-size" value="12"/>
+    <Item name="font-weight" value="600"/>
+    <Item name="text-color" value="@color/muted"/>
+  </Style>
+  <Style name="TableCell">
+    <Item name="font-size" value="14"/>
+  </Style>
+  <Style name="Badge">
+    <Item name="corner-radius" value="10"/>
+    <Item name="height" value="22"/>
+    <Item name="width" value="83"/>
+    <Item name="font-size" value="12"/>
+    <Item name="text-align" value="center"/>
+  </Style>
+</Theme>

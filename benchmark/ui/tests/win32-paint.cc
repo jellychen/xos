@@ -1,0 +1,207 @@
+/**
+ * @file win32-paint.cc
+ * @brief Verifies native layout and presentation in the Win32 paint procedure.
+ */
+
+#include "ui/platform/application.h"
+#include "ui/platform/window-options.h"
+#include "ui/view/base/element-group.h"
+#include "ui/view/base/element-host.h"
+
+#include "../../../common/functional/scope-exit.h"
+
+#include <windows.h>
+
+#include <cmath>
+
+namespace XOS::UI {
+
+/**
+ * @brief Verify native show state and the topmost style of a Win32 window.
+ * @param app Application owning the HWND.
+ * @return True when the native window reflects the requested actions.
+ */
+bool CheckWin32WindowActions(Application& app) {
+    auto window = app.OpenWindow({.title_ = "NXR Win32 frame actions", .always_on_top_ = true});
+    const auto native = FindWindowW(nullptr, L"NXR Win32 frame actions");
+    const auto topmost = [native] { return (GetWindowLongPtrW(native, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; };
+    const bool valid = window && native && topmost() && window->SetAlwaysOnTop(false) && !topmost() &&
+                       window->BringToTop() && window->Minimize() && IsIconic(native) &&
+                       window->Restore() && !IsIconic(native) && window->Maximize() &&
+                       IsZoomed(native) && window->Restore() && !IsZoomed(native);
+    return window && window->RequestClose() && valid;
+}
+
+namespace {
+
+/**
+ * @brief Test-only window property that identifies the paint observer.
+ */
+constexpr wchar_t kPaintObserver[] = L"NXR.UI.Test.PaintObserver";
+
+/**
+ * @brief Tracks whether the original window procedure is dispatching WM_PAINT.
+ */
+struct PaintObserver {
+    /**
+     * @brief Original backend procedure restored when the test exits.
+     */
+    WNDPROC original_ = nullptr;
+
+    /**
+     * @brief True while WM_PAINT is on the native procedure's stack.
+     */
+    bool painting_ = false;
+};
+
+/**
+ * @brief Preserve backend dispatch while recording paint messages.
+ * @param window Native test window.
+ * @param message Win32 message.
+ * @param wParam Message-specific word.
+ * @param lParam Message-specific data.
+ * @return Result from the backend window procedure.
+ */
+LRESULT CALLBACK ObservePaint(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto& observer = *static_cast<PaintObserver*>(GetPropW(window, kPaintObserver));
+    const bool wasPainting = observer.painting_;
+    observer.painting_     = wasPainting || message == WM_PAINT;
+    const auto result = CallWindowProcW(observer.original_, window, message, wParam, lParam);
+    observer.painting_ = wasPainting;
+    return result;
+}
+
+/**
+ * @brief Exercise normal invalidation and synchronous native geometry painting.
+ * @param app Current Win32 application.
+ * @param layered True to test the per-pixel-alpha presentation path.
+ * @return True when Common wakes native dispatch and each frame uses the paint procedure.
+ */
+bool CheckWindowPaint(Application& app, bool layered) {
+    using namespace std::chrono_literals;
+    const auto* title = layered ? "NXR layered paint check" : "NXR opaque paint check";
+    const auto* nativeTitle = layered ? L"NXR layered paint check" : L"NXR opaque paint check";
+    auto window = app.OpenWindow({
+        .title_ = title, .width_ = 320, .height_ = 240, .borderless_ = true, .layered_ = layered});
+    if (!window) {
+        return false;
+    }
+    const XOS::Common::ScopeExit closeWindow([&]() noexcept { window->Close(); });
+    const auto native = FindWindowW(nullptr, nativeTitle);
+    if (!native) {
+        return false;
+    }
+    PaintObserver observer;
+    observer.original_ = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(native, GWLP_WNDPROC));
+    if (!observer.original_ || !SetPropW(native, kPaintObserver, &observer)) {
+        return false;
+    }
+    const XOS::Common::ScopeExit restoreProcedure([&]() noexcept {
+        SetWindowLongPtrW(native, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(observer.original_));
+        RemovePropW(native, kPaintObserver);
+    });
+    if (!SetWindowLongPtrW(native, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(ObservePaint))) {
+        return false;
+    }
+
+    auto root  = std::make_shared<ElementGroup>();
+    auto child = std::make_shared<Element>();
+    child->SetBackground(SK_ColorRED);
+    if (!child->SetAttribute("width", "50%") || !child->SetAttribute("height", "100%") ||
+        !root->AddChild(child)) {
+        return false;
+    }
+    const auto host = ElementHost::Attach(window, root);
+    window->SetVSyncEnabled(false);
+    std::size_t submissions = 0;
+    bool         paintValid  = true;
+    RenderMode   lastMode    = RenderMode::CPU;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ++submissions;
+        lastMode = frame.render_mode_;
+        const auto bounds = child->GetBounds();
+        paintValid &= observer.painting_ &&
+                      frame.gpu_readback_ == Window::Clock::duration::zero() &&
+                      (!layered || lastMode == RenderMode::CPU) &&
+                      std::abs(bounds.width() * frame.metrics_.scale_ * 2 -
+                               frame.metrics_.pixel_width_) <= 2 &&
+                      std::abs(bounds.height() * frame.metrics_.scale_ -
+                               frame.metrics_.pixel_height_) <= 2;
+    });
+    const XOS::Common::ScopeExit detach([&]() noexcept { window->SetFrameSubmissionCallback({}); });
+
+    bool timerFired = false;
+    const auto timer = app.StartTimer(10ms, false, [&] { timerFired = true; });
+    const XOS::Common::ScopeExit cancelTimer([&]() noexcept { app.CancelTimer(timer); });
+    if (!timer) {
+        return false;
+    }
+    // Drive only Win32 messages to verify the Common wake also works from a nested host pump.
+    const auto limit = Window::Clock::now() + 2s;
+    while ((!timerFired || !submissions) && Window::Clock::now() < limit) {
+        if (MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+            WAIT_FAILED) {
+            return false;
+        }
+        MSG message{};
+        for (int index = 0; index < 64 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);
+             ++index) {
+            if (message.message == WM_QUIT) {
+                PostQuitMessage(static_cast<int>(message.wParam));
+                return false;
+            }
+            DispatchMessageW(&message);
+        }
+    }
+    if (!host || !timerFired || !submissions || !paintValid) {
+        return false;
+    }
+
+    for (const auto size : {SIZE{470, 315}, SIZE{380, 270}}) {
+        const auto before = submissions;
+        if (!SetWindowPos(
+                native, nullptr, 0, 0, size.cx, size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            return false;
+        }
+        // UpdateWindow dispatches WM_PAINT synchronously if geometry invalidated the client.
+        UpdateWindow(native);
+        const auto metrics = window->GetMetrics();
+        if (submissions != before + 1 || !paintValid || metrics.pixel_width_ != size.cx ||
+            metrics.pixel_height_ != size.cy) {
+            return false;
+        }
+    }
+    if (const auto drawable = FindWindowExW(native, nullptr, L"NXR.WglDrawable", nullptr)) {
+        // Use the native handle to force loss of an actual WGL drawable without a driver shim.
+        const auto dc = GetDC(native);
+        const bool gdiHost = dc && GetPixelFormat(dc) == 0;
+        if (dc) {
+            ReleaseDC(native, dc);
+        }
+        if (!gdiHost || lastMode != RenderMode::GPU || !DestroyWindow(drawable)) {
+            return false;
+        }
+        const auto before = submissions;
+        window->RequestFrame();
+        const auto fallbackLimit = Window::Clock::now() + 2s;
+        while (submissions == before && Window::Clock::now() < fallbackLimit && app.Pump(10ms)) {
+        }
+        if (submissions == before || !paintValid || lastMode != RenderMode::CPU || !IsWindow(native)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}
+
+/**
+ * @brief Verify both GDI and per-pixel-alpha Win32 windows.
+ * @param app Application driving the native desktop.
+ * @return True when both windows lay out and submit from WM_PAINT.
+ */
+bool CheckWin32Paint(Application& app) {
+    return CheckWindowPaint(app, false) && CheckWindowPaint(app, true);
+}
+
+}

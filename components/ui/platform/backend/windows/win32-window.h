@@ -1,0 +1,360 @@
+/**
+ * @file win32-window.h
+ * @brief Declares the Win32 desktop window backend.
+ */
+
+#ifndef NXR_UI_PLATFORM_WINDOWS_WIN32_WINDOW_H
+#define NXR_UI_PLATFORM_WINDOWS_WIN32_WINDOW_H
+
+#include "../../window.h"
+
+#include <windows.h>
+#include <dxgi.h>
+
+#include <cstdint>
+
+namespace XOS::UI::Detail {
+
+class WglRenderer;
+
+class LayeredSurface;
+class VerticalBlank;
+class Win32Accessibility;
+
+/**
+ * @brief Owns an HWND and sends top-down Skia pixels through GDI.
+ */
+class Win32Window final : public Window {
+public:
+
+    /**
+     * @brief Create and show a Win32 window.
+     * @param options Window properties and logical client size.
+     */
+    explicit Win32Window(const WindowOptions& options);
+
+    /**
+     * @brief Release any surviving native window.
+     */
+    ~Win32Window() override;
+
+    /**
+     * @brief Check whether Win32 created an HWND.
+     * @return True if creation succeeded.
+     */
+    [[nodiscard]] bool IsValid() const noexcept;
+
+private:
+
+    /**
+     * @brief Publish logical focus changes to clients of the native provider.
+     */
+    void OnAccessibilityFocusChanged() override;
+
+    /**
+     * @brief Create a WebView2 controller for a native browser child.
+     * @param ready Initialization status callback.
+     * @return Browser adapter when enabled and supported by this window.
+     */
+    [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
+        NativeWebView::ReadyCallback ready) override;
+
+    /**
+     * @brief Update the native style used by WM_SETCURSOR in the client area.
+     * @param cursor Requested cursor and bitmap fallback.
+     */
+    void SetNativeCursor(const Cursor& cursor) override;
+
+    /**
+     * @brief Request a native action from an application-drawn caption button.
+     * @param action Minimize, maximize or restore request.
+     * @return True when the platform accepted the request.
+     */
+    bool PerformNativeFrameAction(WindowFrameAction action) override;
+
+    /**
+     * @brief Set or clear the HWND's topmost stacking band without activating it.
+     * @param enabled True for the topmost band.
+     * @return True when Win32 accepts the ordering change.
+     */
+    bool SetNativeAlwaysOnTop(bool enabled) override;
+
+    /**
+     * @brief Free an application-created bitmap cursor before native teardown.
+     */
+    void ReleaseNativeCursor() noexcept;
+
+    /**
+     * @brief Dispatch a window message through the HWND's stored backend.
+     * @param handle Native window.
+     * @param message Win32 message kind.
+     * @param wParam Message-specific word.
+     * @param lParam Message-specific data.
+     * @return Result according to the message contract.
+     */
+    static LRESULT CALLBACK HandleMessage(HWND handle, UINT message, WPARAM wParam, LPARAM lParam);
+
+    /**
+     * @brief Receive a message after the HWND has been associated.
+     * @param message Win32 message kind.
+     * @param wParam Message-specific word.
+     * @param lParam Message-specific data.
+     * @return Result according to the message contract.
+     */
+    LRESULT DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+    /**
+     * @brief Reconcile the platform window's native input enablement.
+     * @param blocked True while an owned modal window is active.
+     */
+    void UpdateNativeInputBlocked(bool blocked) override;
+
+    /**
+     * @brief Hand the active primary pointer press to the native window manager.
+     * @return True when a native window move was submitted.
+     */
+    bool BeginNativeMove() override;
+
+    /**
+     * @brief Publish plain text to the native system clipboard.
+     * @param text Borrowed validated UTF-16 text.
+     * @return True if the clipboard accepted the text.
+     */
+    bool SetNativeClipboardText(std::u16string_view text) override;
+
+    /**
+     * @brief Obtain plain native clipboard text on the UI thread.
+     * @param callback Result callback, called before this method returns.
+     * @return True if the read was accepted.
+     */
+    bool RequestNativeClipboardText(ClipboardTextCallback callback) override;
+
+    /**
+     * @brief Update the current physical extent, DPI and display frequency.
+     */
+    void UpdateMetrics() noexcept;
+
+    /**
+     * @brief Refresh the DXGI output associated with the window's monitor.
+     * @param monitor Current Win32 monitor handle.
+     */
+    void UpdateOutput(HMONITOR monitor) noexcept;
+
+    /**
+     * @brief Bring the Win32 IME candidate panel to the active caret.
+     * @param state Current native input method context.
+     */
+    void UpdateNativeTextInput(const TextInputState& state) override;
+
+    /**
+     * @brief Handle a native composing or committed string.
+     * @param flags GCS flags supplied by WM_IME_COMPOSITION.
+     * @return True when the focused editor handled it.
+     */
+    bool HandleComposition(LPARAM flags);
+
+    /**
+     * @brief Update the Win32 window title.
+     * @param title Borrowed UTF-8 title.
+     */
+    void SetNativeTitle(std::string_view title) override;
+
+    /**
+     * @brief Read cached native geometry.
+     * @return Current drawable metrics.
+     */
+    [[nodiscard]] WindowMetrics GetNativeMetrics() const noexcept override;
+
+    /**
+     * @brief Report availability of Win32 no-activate tool windows.
+     * @return True for this backend.
+     */
+    [[nodiscard]] bool SupportsNativeToolPopup() const noexcept override;
+
+    /**
+     * @brief Place an owned popup using the parent's DPI and the anchor monitor's work area.
+     * @param owner Parent HWND wrapper.
+     * @param placement Parent-client geometry in logical pixels.
+     * @return True if the system accepted the frame.
+     */
+    bool PositionNativeToolPopup(Window& owner, const ToolPopupPlacement& placement) override;
+
+    /**
+     * @brief Subscribe asynchronously to the active DXGI output's next vertical blank.
+     * @return True if the request was submitted to the wait thread.
+     */
+    bool ArmVSync() override;
+
+    /**
+     * @brief Report native VSync availability.
+     * @return True while this backend can receive display ticks.
+     */
+    [[nodiscard]] bool HasNativeVSync() const noexcept override;
+
+    /**
+     * @brief Ask Win32 to run the next frame in WM_PAINT.
+     */
+    void ScheduleNativePaint() noexcept override;
+
+    /**
+     * @brief Allocate the ordinary Skia raster or the shared layered bitmap.
+     * @param width Client width in physical pixels.
+     * @param height Client height in physical pixels.
+     * @return Raster surface, or empty on allocation failure.
+     */
+    [[nodiscard]] sk_sp<SkSurface> CreateSurface(int width, int height) override;
+
+    /**
+     * @brief Acquire the configured GPU or CPU frame surface.
+     * @param metrics Current physical drawable dimensions.
+     * @return Surface for the current native paint pass.
+     */
+    [[nodiscard]] sk_sp<SkSurface> AcquireFrameSurface(WindowMetrics metrics) override;
+
+    /**
+     * @brief Present the direct GPU back buffer or already-rasterized CPU pixels.
+     * @param surface Completed Skia frame.
+     * @return True when the native transport accepted the frame.
+     */
+    [[nodiscard]] bool PresentFrameSurface(SkSurface& surface) override;
+
+    /**
+     * @brief Restore the previous graphics context after painting.
+     */
+    void FinishFrameSurface() noexcept override;
+
+    /**
+     * @brief Present a top-down raster in the Win32 client or the layered compositor.
+     * @param pixels Borrowed raster pixels.
+     * @return True when Win32 accepted the frame.
+     */
+    [[nodiscard]] bool Present(const SkPixmap& pixels) override;
+
+    /**
+     * @brief Destroy this backend's HWND.
+     */
+    void DestroyNative() noexcept override;
+
+    /**
+     * @brief True when the client area occupies the full outer window.
+     */
+    bool borderless_ = false;
+
+    /**
+     * @brief True when the window compositor consumes per-pixel alpha.
+     */
+    bool layered_ = false;
+
+    /**
+     * @brief Native bitmap shared with the current Skia surface.
+     */
+    sk_sp<LayeredSurface> layered_surface_;
+
+    /**
+     * @brief Hardware renderer when GPU mode was selected at startup.
+     */
+    std::unique_ptr<WglRenderer> gpu_;
+
+    /**
+     * @brief True when the borderless frame exposes resize hit zones.
+     */
+    bool resizable_ = false;
+
+    /**
+     * @brief Whether native non-client movement commands are allowed.
+     */
+    bool draggable_window_ = true;
+
+    /**
+     * @brief Minimum client extent in logical pixels, zero for a platform default.
+     */
+    POINT min_size_{};
+
+    /**
+     * @brief Maximum client extent in logical pixels, zero for an unrestricted axis.
+     */
+    POINT max_size_{};
+
+    /**
+     * @brief Owned HWND, cleared by WM_NCDESTROY.
+     */
+    HWND handle_ = nullptr;
+
+    /**
+     * @brief UI Automation adapter created on the first native accessibility request.
+     */
+    std::unique_ptr<Win32Accessibility> accessibility_;
+
+    /**
+     * @brief Borrowed client device context held only during WM_PAINT.
+     */
+    HDC paint_dc_ = nullptr;
+
+    /**
+     * @brief Current client-area cursor handle, or null for a hidden pointer.
+     */
+    HCURSOR client_cursor_ = nullptr;
+
+    /**
+     * @brief Owned custom cursor handle, distinct from shared system resources.
+     */
+    HCURSOR custom_cursor_ = nullptr;
+
+    /**
+     * @brief True while Win32 is tracking departure from the client area.
+     */
+    bool pointer_tracking_ = false;
+    /**
+     * @brief Current raster size, scale and output refresh rate.
+     */
+    WindowMetrics metrics_;
+
+    /**
+     * @brief Win32 handle of the monitor currently associated with the drawable.
+     */
+    HMONITOR monitor_ = nullptr;
+
+    /**
+     * @brief Owned DXGI interface for the selected monitor's vertical blank.
+     */
+    IDXGIOutput* output_ = nullptr;
+
+    /**
+     * @brief Deferred DXGI wait worker, stopped before destroying the native window.
+     */
+    std::unique_ptr<VerticalBlank> vertical_blank_;
+
+    /**
+     * @brief Generation of the current DXGI output request.
+     */
+    WPARAM display_generation_ = 0;
+
+    /**
+     * @brief Leading surrogate received in a previous WM_CHAR.
+     */
+    char16_t pending_surrogate_ = 0;
+
+    /**
+     * @brief Logical editor focus session that owns the native composition.
+     */
+    std::uint64_t editor_focus_session_ = 0;
+
+    /**
+     * @brief True while this HWND and its logical editor both have focus.
+     */
+    bool editor_enabled_ = false;
+
+    /**
+     * @brief True while IMM can synchronously reply to cancellation of an old composition.
+     */
+    bool canceling_composition_ = false;
+
+    /**
+     * @brief True during a primary-button capture.
+     */
+    bool pressed_ = false;
+};
+
+}
+
+#endif

@@ -1,0 +1,81 @@
+/**
+ * @file points-material.h
+ * @brief Unlit point sprite size, color, texture and coverage controls.
+ */
+
+#ifndef NXR_RENDERABLE_POINTS_MATERIAL_H
+#define NXR_RENDERABLE_POINTS_MATERIAL_H
+
+#include "../core/color.h"
+
+#include <memory>
+
+namespace XOS::Nerion {
+
+class Texture;
+
+/**
+ * @brief Set the tint, display size and optional maps of a Points object.
+ * @details Maps use the geometry UV when supplied and the sprite's square coordinates otherwise.
+ * The color map's UV transform applies to both samplers. The alpha map multiplies coverage
+ * using its green channel.
+ */
+struct PointsMaterial {
+    /**
+     * @brief Linear tint multiplied into each sprite.
+     */
+    Color color_{1, 1, 1, 1};
+
+    /**
+     * @brief Optional mapped color and alpha.
+     */
+    std::shared_ptr<const Texture> map_;
+
+    /**
+     * @brief Uniform opacity in [0, 1]. Values below one enable blending.
+     */
+    float opacity_{1};
+
+    /**
+     * @brief Blend authored RGBA even when uniform opacity is one.
+     */
+    bool transparent_{};
+
+    /**
+     * @brief Diameter in logical pixels before perspective attenuation. Zero hides the cloud.
+     */
+    float size_{1};
+
+    /**
+     * @brief Scale the sprite by half the logical View height divided by eye depth in perspective.
+     */
+    bool size_attenuation_{true};
+
+    /**
+     * @brief Multiply by each point's authored linear RGBA channels.
+     */
+    bool vertex_colors_{};
+
+    /**
+     * @brief Discard pixels whose combined alpha is below this threshold in [0, 1].
+     */
+    float alpha_test_{};
+
+    /**
+     * @brief Optional coverage texture sampled from its green channel.
+     */
+    std::shared_ptr<const Texture> alpha_map_;
+
+    /**
+     * @brief Whether to update scene depth after the point fragment passes the depth test.
+     */
+    bool depth_write_{true};
+
+    /**
+     * @brief Apply the View's scene fog to the covered point color.
+     */
+    bool fog_{true};
+};
+
+}  // namespace XOS::Nerion
+#endif

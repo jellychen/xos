@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Strings>
+  <Locale id="en" direction="ltr">
+    <String id="app" value="Tide"/>
+    <String id="messages" value="Chats"/>
+    <String id="unread" value="Unread"/>
+    <String id="conversations" value="Conversations"/>
+    <String id="search" value="Search chats or recent messages"/>
+    <String id="no_results" value="No matching conversations"/>
+    <String id="local_demo" value="Local demo"/>
+    <String id="details" value="Chat details"/>
+    <String id="hide_details" value="Hide details"/>
+    <String id="composer" value="Write a message…"/>
+    <String id="send_hint" value="Enter to send"/>
+    <String id="send" value="Send"/>
+    <String id="thread_count" value="{count} chats"/>
+    <String id="group" value="Group chat  ·  {count} members"/>
+    <String id="direct" value="Direct message"/>
+  </Locale>
+</Strings>

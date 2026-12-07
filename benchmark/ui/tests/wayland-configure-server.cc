@@ -1,0 +1,377 @@
+/**
+ * @file wayland-configure-server.cc
+ * @brief Drives deterministic xdg-shell configure bursts and shared-buffer backpressure.
+ */
+
+#include "xdg-shell-server-protocol.h"
+#include "wayland-configure-scenario.h"
+
+#include <wayland-server.h>
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+
+namespace {
+
+using namespace XOS::UI::Test;
+
+/**
+ * @brief Protocol state for the single test window and output.
+ */
+struct Scenario {
+    /**
+     * @brief Display server used to allocate configure serials.
+     */
+    wl_display* display_;
+
+    /**
+     * @brief Stops the server when the single test client closes its connection.
+     */
+    wl_listener disconnected_{};
+
+    /**
+     * @brief Toplevel which receives the suggested client sizes.
+     */
+    wl_resource* toplevel_ = nullptr;
+
+    /**
+     * @brief Surface role which receives the matching configure serials.
+     */
+    wl_resource* xdg_surface_ = nullptr;
+
+    /**
+     * @brief Output which changes to scale two before the final buffer.
+     */
+    wl_resource* output_ = nullptr;
+
+    /**
+     * @brief Buffer assigned by the next surface commit.
+     */
+    wl_resource* attached_ = nullptr;
+
+    /**
+     * @brief Callback to signal only after the expected buffer sequence.
+     */
+    wl_resource* frame_ = nullptr;
+
+    /**
+     * @brief Three buffers kept busy until the final configure is acknowledged.
+     */
+    std::array<wl_resource*, 3> held_{};
+
+    /**
+     * @brief Latest expected configure serial.
+     */
+    std::uint32_t serial_ = 0;
+
+    /**
+     * @brief Serial acknowledged by the client for the next commit.
+     */
+    std::uint32_t acknowledged_ = 0;
+
+    /**
+     * @brief Number of accepted buffer attachments.
+     */
+    std::size_t frames_ = 0;
+
+    /**
+     * @brief Native shared-memory pools allocated by the client during the test.
+     */
+    std::size_t pools_ = 0;
+
+    /**
+     * @brief Current output scale published by the test server.
+     */
+    int scale_ = 1;
+
+    /**
+     * @brief Buffer scale declared by the most recent surface commit.
+     */
+    int buffer_scale_ = 1;
+
+    /**
+     * @brief Whether the client performed a compositor-paced frame after the resize sequence.
+     */
+    bool completed_ = false;
+};
+
+/**
+ * @brief Send one logical size and save its corresponding configure serial.
+ * @param scenario Current test window.
+ * @param size Suggested logical client geometry.
+ */
+void Configure(Scenario& scenario, ConfigureSize size) {
+    wl_array states{};
+    xdg_toplevel_send_configure(scenario.toplevel_, size.width_, size.height_, &states);
+    scenario.serial_ = wl_display_next_serial(scenario.display_);
+    xdg_surface_send_configure(scenario.xdg_surface_, scenario.serial_);
+}
+
+/**
+ * @brief Offer an intermediate size and the real target in the same configure batch.
+ * @param scenario Current test window.
+ * @param surface Surface receiving output changes.
+ */
+void ConfigureNext(Scenario& scenario, wl_resource* surface) {
+    const auto size = GetConfigureSize(scenario.frames_);
+    Configure(scenario, {size.width_ - 8, size.height_ - 4, size.scale_});
+    if (scenario.scale_ != size.scale_) {
+        scenario.scale_ = size.scale_;
+        wl_output_send_scale(scenario.output_, scenario.scale_);
+        wl_output_send_done(scenario.output_);
+        if (scenario.frames_ == kConfigureWarmup.size() - 1) {
+            wl_surface_send_enter(surface, scenario.output_);
+        }
+    }
+    Configure(scenario, size);
+}
+
+/**
+ * @brief Check the marker written into the client buffer.
+ * @param resource Native shared-memory buffer handle.
+ * @param index Expected frame index.
+ * @return True when the pixels still belong to that frame.
+ */
+bool HasMarker(wl_resource* resource, std::size_t index) {
+    auto* buffer = wl_shm_buffer_get(resource);
+    if (!buffer || wl_shm_buffer_get_format(buffer) != WL_SHM_FORMAT_XRGB8888) {
+        return false;
+    }
+    std::uint32_t pixel = 0;
+    wl_shm_buffer_begin_access(buffer);
+    std::memcpy(&pixel, wl_shm_buffer_get_data(buffer), sizeof(pixel));
+    wl_shm_buffer_end_access(buffer);
+    return (pixel & 0xFFFFFFu) == (GetConfigureMarker(index) & 0xFFFFFFu);
+}
+
+/**
+ * @brief Release the first shared buffer after the client sees the final configure.
+ * @param data Scenario whose buffers are still held by the server.
+ * @return Zero after sending exactly one release.
+ */
+int ReleaseFirst(void* data) {
+    auto& scenario = *static_cast<Scenario*>(data);
+    if (!HasMarker(scenario.held_[0], 0)) {
+        std::fputs("An owned Wayland buffer was overwritten before release\n", stderr);
+        wl_display_terminate(scenario.display_);
+        return 0;
+    }
+    wl_buffer_send_release(scenario.held_[0]);
+    scenario.held_[0] = nullptr;
+    return 0;
+}
+
+/**
+ * @brief Validate attached buffers and advance the server's scripted sequence.
+ * @param scenario Current test window.
+ * @param surface Native surface receiving the commit.
+ */
+void Commit(Scenario& scenario, wl_resource* surface) {
+    if (!scenario.attached_) {
+        if (!scenario.serial_) {
+            // Deliver an entire burst before accepting the first client buffer.
+            ConfigureNext(scenario, surface);
+        } else if (scenario.frames_ == kConfigureFrames && scenario.frame_) {
+            wl_callback_send_done(scenario.frame_, 1);
+            wl_resource_destroy(scenario.frame_);
+            scenario.frame_     = nullptr;
+            scenario.completed_ = true;
+        }
+        return;
+    }
+    if (scenario.frames_ >= kConfigureFrames) {
+        std::fputs("Unexpected extra buffer submission\n", stderr);
+        scenario.completed_ = false;
+        wl_display_terminate(scenario.display_);
+        return;
+    }
+    const auto size   = GetConfigureSize(scenario.frames_);
+    auto*      buffer = wl_shm_buffer_get(scenario.attached_);
+    if (!buffer || scenario.buffer_scale_ != size.scale_ ||
+        wl_shm_buffer_get_width(buffer) != size.width_ * size.scale_ ||
+        wl_shm_buffer_get_height(buffer) != size.height_ * size.scale_ ||
+        scenario.acknowledged_ != scenario.serial_ ||
+        !HasMarker(scenario.attached_, scenario.frames_)) {
+        std::fprintf(
+            stderr,
+            "Unexpected buffer dimensions, serial or pixels for frame %zu\n",
+            scenario.frames_);
+        wl_display_terminate(scenario.display_);
+        return;
+    }
+
+    if (scenario.frames_ < scenario.held_.size()) {
+        scenario.held_[scenario.frames_] = scenario.attached_;
+    } else {
+        if (scenario.frames_ == scenario.held_.size()) {
+            for (std::size_t index = 1; index < scenario.held_.size(); ++index) {
+                if (!HasMarker(scenario.held_[index], index)) {
+                    std::fputs("An owned Wayland buffer was overwritten before release\n", stderr);
+                    wl_display_terminate(scenario.display_);
+                    return;
+                }
+                wl_buffer_send_release(scenario.held_[index]);
+            }
+        }
+        wl_buffer_send_release(scenario.attached_);
+    }
+    scenario.attached_ = nullptr;
+    if (++scenario.frames_ < kConfigureFrames) {
+        ConfigureNext(scenario, surface);
+    }
+}
+
+/**
+ * @brief Handle the requests used by the test window and acknowledge no-op role settings.
+ * @param implementation Unused dispatcher implementation value.
+ * @param target Resource receiving the request.
+ * @param opcode Unused numeric request index.
+ * @param message Request metadata identifying the operation.
+ * @param arguments Wire arguments decoded by libwayland-server.
+ * @return Zero after handling the request or -1 on allocation failure.
+ */
+int Dispatch(
+    const void*       implementation,
+    void*             target,
+    std::uint32_t     opcode,
+    const wl_message* message,
+    wl_argument*      arguments) {
+    static_cast<void>(implementation);
+    static_cast<void>(opcode);
+    auto*                  resource = static_cast<wl_resource*>(target);
+    auto&                  scenario = *static_cast<Scenario*>(wl_resource_get_user_data(resource));
+    auto*                  client   = wl_resource_get_client(resource);
+    const std::string_view name(message->name);
+    const auto             create = [&](const wl_interface& interface) -> wl_resource* {
+        auto* result = wl_resource_create(client, &interface, 1, arguments[0].n);
+        if (result) {
+            wl_resource_set_dispatcher(result, Dispatch, nullptr, &scenario, nullptr);
+        } else {
+            wl_client_post_no_memory(client);
+        }
+        return result;
+    };
+    if (name == "destroy") {
+        wl_resource_destroy(resource);
+    } else if (name == "create_surface") {
+        auto* surface = wl_resource_create(client, &wl_surface_interface, 3, arguments[0].n);
+        if (!surface) {
+            wl_client_post_no_memory(client);
+            return -1;
+        }
+        wl_resource_set_dispatcher(surface, Dispatch, nullptr, &scenario, nullptr);
+    } else if (name == "get_xdg_surface") {
+        scenario.xdg_surface_ = create(xdg_surface_interface);
+    } else if (name == "get_toplevel") {
+        scenario.toplevel_ = create(xdg_toplevel_interface);
+    } else if (name == "attach") {
+        scenario.attached_ = reinterpret_cast<wl_resource*>(arguments[0].o);
+    } else if (name == "set_buffer_scale") {
+        scenario.buffer_scale_ = arguments[0].i;
+    } else if (name == "frame") {
+        scenario.frame_ = create(wl_callback_interface);
+    } else if (name == "ack_configure") {
+        scenario.acknowledged_ = arguments[0].u;
+        if (scenario.frames_ == 3 && scenario.acknowledged_ == scenario.serial_) {
+            // Retain the buffers across a client work batch even on a fast connection.
+            auto* timer = wl_event_loop_add_timer(
+                wl_display_get_event_loop(scenario.display_), ReleaseFirst, &scenario);
+            if (!timer || wl_event_source_timer_update(timer, kConfigureHoldMs) < 0) {
+                return -1;
+            }
+        }
+    } else if (name == "commit") {
+        Commit(scenario, resource);
+    }
+    return 0;
+}
+
+/**
+ * @brief Start the private socket server used by the Wayland client regression.
+ * @return Zero if all scripted steps completed and the client disconnected.
+ */
+int RunServer() {
+    auto* display = wl_display_create();
+    if (!display) {
+        return 1;
+    }
+    Scenario scenario{display};
+    auto*    logger = wl_display_add_protocol_logger(
+        display,
+        [](void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* entry) {
+            if (direction == WL_PROTOCOL_LOGGER_REQUEST &&
+                std::string_view(entry->message->name) == "create_pool" &&
+                std::string_view(wl_resource_get_class(entry->resource)) == "wl_shm") {
+                ++static_cast<Scenario*>(data)->pools_;
+            }
+        },
+        &scenario);
+    const auto compositor =
+        [](wl_client* client, void* data, std::uint32_t version, std::uint32_t id) {
+            auto& state                = *static_cast<Scenario*>(data);
+            state.disconnected_.notify = [](wl_listener* listener, void*) {
+                Scenario* scenario = wl_container_of(listener, scenario, disconnected_);
+                wl_display_terminate(scenario->display_);
+            };
+            wl_client_add_destroy_listener(client, &state.disconnected_);
+            if (auto* resource =
+                    wl_resource_create(client, &wl_compositor_interface, version, id)) {
+                wl_resource_set_dispatcher(resource, Dispatch, nullptr, data, nullptr);
+            } else {
+                wl_client_post_no_memory(client);
+            }
+        };
+    const auto shell = [](wl_client* client, void* data, std::uint32_t version, std::uint32_t id) {
+        if (auto* resource = wl_resource_create(client, &xdg_wm_base_interface, version, id)) {
+            wl_resource_set_dispatcher(resource, Dispatch, nullptr, data, nullptr);
+        } else {
+            wl_client_post_no_memory(client);
+        }
+    };
+    const auto output = [](wl_client* client, void* data, std::uint32_t version, std::uint32_t id) {
+        auto& state   = *static_cast<Scenario*>(data);
+        state.output_ = wl_resource_create(client, &wl_output_interface, version, id);
+        if (state.output_) {
+            wl_output_send_mode(state.output_, WL_OUTPUT_MODE_CURRENT, 2560, 1600, 60000);
+            wl_output_send_scale(state.output_, 1);
+            wl_output_send_done(state.output_);
+        } else {
+            wl_client_post_no_memory(client);
+        }
+    };
+    const bool opened =
+        logger && wl_display_init_shm(display) == 0 &&
+        wl_global_create(display, &wl_compositor_interface, 3, &scenario, compositor) &&
+        wl_global_create(display, &xdg_wm_base_interface, 1, &scenario, shell) &&
+        wl_global_create(display, &wl_output_interface, 2, &scenario, output) &&
+        wl_display_add_socket(display, "nxr-configure") == 0;
+    if (opened) {
+        // The shell runner bounds the process wait if a client stops responding.
+        wl_display_run(display);
+    }
+    wl_display_destroy_clients(display);
+    if (logger) {
+        wl_protocol_logger_destroy(logger);
+    }
+    wl_display_destroy(display);
+    if (scenario.completed_) {
+        std::printf(
+            "Wayland accepted %zu sized buffers using %zu shared-memory pools\n",
+            scenario.frames_,
+            scenario.pools_);
+    }
+    return opened && scenario.completed_ ? 0 : 1;
+}
+
+}
+
+/**
+ * @brief Run the isolated configure protocol server.
+ * @return Process exit status.
+ */
+int main() {
+    return RunServer();
+}

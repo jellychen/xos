@@ -1,0 +1,38 @@
+# Three.js r187 comparison with independent named line, point and triangle groups.
+mtllib obj-primitives.mtl
+v 8.25 80.35 0
+v 42.75 80.35 0
+v 42.75 52.60 0
+v 72.25 66.35 0
+v 102.75 66.35 0
+v 102.75 80.60 0
+v 15.30 22.30 0
+v 40.30 22.30 0
+v 67.30 22.30 0
+v 95.30 22.30 0
+v 40.20 17.20 1
+v 48.20 17.20 1
+v 48.20 27.80 1
+v 40.20 27.80 1
+v 55.25 45.35 0
+v 69.75 45.35 0
+vt 0 0
+vt 0.5 0.25
+vt 1 0.5
+vt 0 0.75
+vt 0.5 1
+vt 1 1
+o Traces
+usemtl Path
+l 1/1 2/2 3/3
+l -13/-3 -12/-2 -11/-1
+usemtl Fade
+l +15 +16
+g Markers
+usemtl Marker
+p 7 8
+p -8 -7
+o Occlusion
+usemtl Blocker
+f 11 12 13
+f 11 13 14

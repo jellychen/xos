@@ -1,0 +1,136 @@
+/**
+ * @file svg-view.cc
+ * @brief Parses and paints vector SVG assets with Skia SVG DOM.
+ */
+
+#include "svg-view.h"
+
+#include "../layout/fit-rect.h"
+
+#include "../../platform/system-fonts.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkStream.h"
+#include "modules/svg/include/SkSVGDOM.h"
+
+#include <filesystem>
+#include <utility>
+
+namespace XOS::UI {
+
+/**
+ * @brief Construct an empty asset view.
+ */
+SvgView::SvgView() = default;
+
+/**
+ * @brief Dispose of the current Skia asset.
+ */
+SvgView::~SvgView() = default;
+
+/**
+ * @brief Apply properties for this view.
+ * @param name Declarative property.
+ * @param value Value to parse.
+ * @return True if recognized and valid.
+ */
+bool SvgView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "svg") {
+        return SetSvg(value);
+    }
+    if (name == "content-fit") {
+        if (value != "contain" && value != "stretch") {
+            return false;
+        }
+        const bool stretch = value == "stretch";
+        if (stretch_ != stretch) {
+            stretch_ = stretch;
+            Invalidate();
+        }
+        return true;
+    }
+    return name == "src" ? LoadFile(value) : Element::SetAttribute(name, value);
+}
+
+/**
+ * @brief Parse SVG text without requiring a source file.
+ * @param xml Complete SVG text.
+ * @return True when accepted.
+ */
+bool SvgView::SetSvg(std::string_view xml) {
+    SkMemoryStream stream(xml.data(), xml.size(), false);
+    return Load(stream, {});
+}
+
+/**
+ * @brief Load an SVG document and establish its relative resource directory.
+ * @param path Local SVG path.
+ * @return True when accepted.
+ */
+bool SvgView::LoadFile(std::string_view path) {
+    const std::string filename(path);
+    SkFILEStream      stream(filename.c_str());
+    return stream.isValid() && Load(stream, std::filesystem::path(filename).parent_path().string());
+}
+
+/**
+ * @brief Parse vector data and determine its natural Yoga size.
+ * @param stream Borrowed SVG bytes.
+ * @param directory Optional relative asset directory.
+ * @return True when the parser produces an SVG DOM.
+ */
+bool SvgView::Load(SkStream& stream, std::string_view directory) {
+    const auto fonts = GetSystemFontManager();
+    auto       resources =
+        directory.empty()
+                  ? nullptr
+                  : skresources::FileResourceProvider::Make(SkString(directory.data(), directory.size()));
+    SkSVGDOM::Builder builder;
+    builder.setFontManager(fonts);
+    builder.setResourceProvider(skresources::DataURIResourceProviderProxy::Make(
+        std::move(resources), skresources::ImageDecodeStrategy::kLazyDecode, fonts));
+    auto document = builder.make(stream);
+    if (!document || !document->getRoot()) {
+        return false;
+    }
+    natural_ = document->containerSize();
+    if (natural_.isEmpty()) {
+        if (const auto& box = document->getRoot()->getViewBox(); box) {
+            natural_ = SkSize::Make(box->width(), box->height());
+        }
+    }
+    document_ = std::move(document);
+    InvalidateMeasurement();
+    return true;
+}
+
+/**
+ * @brief Return the asset's natural size.
+ * @return Logical width and height.
+ */
+SkSize SvgView::MeasureContent() const noexcept {
+    return natural_;
+}
+
+/**
+ * @brief Compose the asset in the available logical bounds.
+ * @param canvas Borrowed Skia canvas.
+ * @param bounds Element-local clip.
+ */
+void SvgView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    if (!document_ || bounds.isEmpty()) {
+        return;
+    }
+    SkAutoCanvasRestore restore(&canvas, true);
+    if (natural_.isEmpty()) {
+        document_->setContainerSize(SkSize::Make(bounds.width(), bounds.height()));
+    } else {
+        const auto target = stretch_ ? bounds : Detail::FitRect(natural_, bounds);
+        canvas.translate(target.left(), target.top());
+        canvas.scale(target.width() / natural_.width(), target.height() / natural_.height());
+        document_->setContainerSize(natural_);
+    }
+    document_->render(&canvas);
+}
+
+}

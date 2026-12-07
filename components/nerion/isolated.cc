@@ -1,0 +1,740 @@
+/**
+ * @file isolated.cc
+ * @brief Coordinates the host surface, frame planning, and graphics submission.
+ */
+
+#include "isolated.h"
+#include "utils/write-png.h"
+#include "compositor/compositor.h"
+#include "adapter/device.h"
+
+#if defined(__APPLE__)
+#include "platform/apple/surface.h"
+#endif
+
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+#include <thread>
+#include <type_traits>
+
+namespace XOS::Nerion {
+namespace {
+
+/**
+ * @brief Validate the framebuffer size before converting logical views into physical pixels.
+ * @param size Requested dimensions or storage size for the resource.
+ * @param ratio Scale or ratio applied to the current operation.
+ */
+void ValidateSize(PixelSize size, float ratio) {
+    if (size.width_ < 0 || size.height_ < 0 || size.width_ > Detail::maxFramebufferExtent ||
+        size.height_ > Detail::maxFramebufferExtent || !std::isfinite(ratio) || ratio < 0.125f ||
+        ratio > 16) {
+        throw std::invalid_argument("Invalid framebuffer size or pixel ratio");
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Isolated state shared by all public entry points and kept out of the application header.
+ */
+class Isolated::Impl final {
+public:
+
+    /**
+     * @brief Create the device on the constructing thread without attaching a surface.
+     * @param options Options controlling the requested operation.
+     */
+    explicit Impl(IsolatedOptions options)
+        : device_(Detail::MakeDevice(options)),
+          transparent_background_(options.transparent_background_) {
+    }
+
+    /**
+     * @brief Tear down the device before allowing retained native handles to be released.
+     */
+    ~Impl() {
+        // Release the graphics device while the retained native surface is still alive.
+        device_.reset();
+    }
+
+    /**
+     * @brief Reject cross-thread or reentrant use before touching a device or its frame plan.
+     */
+    void RequireRenderThread() const {
+        if (std::this_thread::get_id() != thread_) {
+            throw std::logic_error("Isolated must be used on its submission thread");
+        }
+        if (submitting_) {
+            throw std::logic_error("Isolated cannot be called recursively from a view painter");
+        }
+    }
+
+    /**
+     * @brief Update the host drawable before passing the extent to graphics-specific resources.
+     * @param size Requested dimensions or storage size for the resource.
+     * @param ratio Scale or ratio applied to the current operation.
+     */
+    void ResizePresentation(PixelSize size, float ratio) {
+#if defined(__APPLE__)
+        if (surface_) {
+            Detail::ResizeAppleLayer(*surface_, size, ratio);
+        }
+#endif
+        device_->Resize(size, ratio);
+    }
+
+    /**
+     * @brief Keep the plan stable and publish retained images after the backend accepts them.
+     * @return The result of submitting the recorded frame to the backend.
+     */
+    template <class Plan, class Execute>
+    auto Submit(Plan&& plan, Execute&& execute) {
+        submitting_ = true;
+        bool began  = false;
+        try {
+            const auto& frame = std::forward<Plan>(plan)();
+            began             = true;
+            auto result       = std::forward<Execute>(execute)(frame);
+            if constexpr (std::is_same_v<decltype(result), Detail::PresentResult>) {
+                if (result.status_ == FrameStatus::RENDERED) {
+                    mesh_instance_stats_ = frame.mesh_instance_stats_;
+                }
+                compositor_.Finish(
+                    result.status_ == FrameStatus::RENDERED, result.may_have_failed_writes_);
+            } else {
+                mesh_instance_stats_ = frame.mesh_instance_stats_;
+                compositor_.Finish(true);
+            }
+            submitting_ = false;
+            return result;
+        } catch (...) {
+            compositor_.Finish(false, began);
+            submitting_ = false;
+            throw;
+        }
+    }
+
+    /**
+     * @brief Share the surface entry point between automatic updates and compose-only frames.
+     * @param root Root node or directory for the operation.
+     * @param update Values or state provided by the current update.
+     * @return Whether the frame was rendered or could not be submitted.
+     */
+    [[nodiscard]] FrameStatus Present(const View& root, bool update) {
+        RequireRenderThread();
+        if (!surface_ || size_.width_ == 0 || size_.height_ == 0) {
+            return FrameStatus::SKIPPED;
+        }
+        const auto result = Submit(
+            [&]() -> const Detail::Frame& {
+                return compositor_.Build(
+                    root, size_, pixel_ratio_, FrameClearColor(), output_, update, effects_);
+            },
+            [&](const Detail::Frame& frame) { return device_->Present(frame); });
+        if (result.status_ == FrameStatus::RENDERED) {
+            RememberLayout(size_, pixel_ratio_);
+        }
+        return result.status_;
+    }
+
+    /**
+     * @brief Share the offscreen path between full rendering and retained composition.
+     * @param root Root node or directory for the operation.
+     * @param extent Native image extent in pixels.
+     * @param ratio Scale or ratio applied to the current operation.
+     * @param update Values or state provided by the current update.
+     * @param previewEffects Whether the readback should leave temporal history unchanged.
+     * @return Owning image containing the requested pixels.
+     */
+    [[nodiscard]] Image Readback(
+        const View& root,
+        PixelSize   extent,
+        float       ratio,
+        bool        update,
+        bool        previewEffects = false) {
+        RequireRenderThread();
+        ValidateSize(extent, ratio);
+        if (extent.width_ == 0 || extent.height_ == 0) {
+            throw std::invalid_argument("Readback requires a nonempty framebuffer");
+        }
+        auto image = Submit(
+            [&]() -> const Detail::Frame& {
+                return compositor_.Build(
+                    root,
+                    extent,
+                    ratio,
+                    FrameClearColor(),
+                    output_,
+                    update,
+                    effects_,
+                    false,
+                    previewEffects);
+            },
+            [&](const Detail::Frame& frame) { return device_->Readback(frame); });
+        RememberLayout(extent, ratio);
+        return image;
+    }
+
+    /**
+     * @brief Read a renderer-local checkpoint without executing its producing stack again.
+     * @param capture Logical checkpoint requested by the application.
+     * @param srgb Receives whether the published pixels are already encoded sRGB.
+     * @return Owning top-down premultiplied RGBA8 image.
+     */
+    [[nodiscard]] Image ReadCapture(const PostCapture& capture, bool& srgb) {
+        RequireRenderThread();
+        return Submit(
+            [&]() -> const Detail::Frame& { return compositor_.BuildCaptureExport(capture, srgb); },
+            [&](const Detail::Frame& frame) { return device_->Readback(frame); });
+    }
+
+    /**
+     * @brief Store the last usable root extent for retained PNG exports.
+     * @param extent Native image extent in pixels.
+     * @param ratio Scale or ratio applied to the current operation.
+     */
+    void RememberLayout(PixelSize extent, float ratio) noexcept {
+        if (extent.width_ > 0 && extent.height_ > 0) {
+            export_size_        = extent;
+            export_pixel_ratio_ = ratio;
+        }
+    }
+
+    /**
+     * @brief Provide a backend submission operation for an offscreen update plan.
+     */
+    template <class Plan>
+    void Update(Plan&& plan) {
+        Submit(std::forward<Plan>(plan), [&](const Detail::Frame& frame) {
+            if (!frame.passes_.empty() || !frame.skia_.empty()) {
+                device_->Update(frame);
+            }
+            return true;
+        });
+    }
+
+    /**
+     * @brief Retain the backing target for consecutive calls to the single-scene API.
+     * @param scene Scene whose objects or effects are traversed.
+     * @param camera Camera and projection used by the scene.
+     * @return The current scene view exposed by the convenience API.
+     */
+    [[nodiscard]] const SceneView& ConvenienceScene(
+        const Scene&               scene,
+        const XOS::Nerion::Camera& camera) {
+        if (scene_view_) {
+            scene_view_->Bind(scene, camera);
+        } else {
+            scene_view_.emplace(scene, camera);
+        }
+        return *scene_view_;
+    }
+
+    /**
+     * @brief Use the same clear-color override for presentation and offscreen readback.
+     * @return Clear color selected for the current frame.
+     */
+    [[nodiscard]] Color FrameClearColor() const noexcept {
+        return transparent_background_ ? Color{0, 0, 0, 0} : clear_color_;
+    }
+
+    /**
+     * @brief Render submission owner.
+     */
+    const std::thread::id thread_{std::this_thread::get_id()};
+
+    /**
+     * @brief True while a backend may be using borrowed views and renderer resources.
+     */
+    bool submitting_{};
+
+    /**
+     * @brief Mesh instance counts published only by successful submissions.
+     */
+    MeshInstanceStats mesh_instance_stats_;
+
+    /**
+     * @brief Attached presentation object, if any.
+     */
+    std::optional<Surface> surface_;
+
+    /**
+     * @brief Owns the backend context and GPU resources.
+     */
+    std::unique_ptr<Detail::Device> device_;
+
+    /**
+     * @brief Holds and reuses CPU frame plan buffers.
+     */
+    Detail::Compositor compositor_;
+
+    /**
+     * @brief Last framebuffer extent supplied by the host.
+     */
+    PixelSize size_;
+
+    /**
+     * @brief Scale between logical view bounds and the framebuffer.
+     */
+    float pixel_ratio_{1};
+
+    /**
+     * @brief Last nonempty root layout from Resize, update or a completed frame.
+     */
+    PixelSize export_size_;
+
+    /**
+     * @brief Physical-to-logical scale for the saved root layout.
+     */
+    float export_pixel_ratio_{1};
+
+    /**
+     * @brief Default opaque background.
+     */
+    Color clear_color_{0.035f, 0.045f, 0.06f, 1};
+
+    /**
+     * @brief Whether to clear to zero alpha while retaining the user's configured clear color.
+     */
+    bool transparent_background_{};
+
+    /**
+     * @brief Final transform shared by the presentation and readback paths.
+     */
+    OutputTransform output_;
+
+    /**
+     * @brief Effects evaluated after presentation color conversion.
+     */
+    std::vector<PostEffect> effects_;
+
+    /**
+     * @brief Last single-scene View, retaining a GPU backing image between convenience calls.
+     */
+    std::optional<SceneView> scene_view_;
+
+    /**
+     * @brief Persistent root for app-owned SceneView, SkiaView, and other layers.
+     */
+    ViewGroup root_;
+};
+
+/**
+ * @brief Start with an initialized device and no attached native target.
+ * @param options Options controlling the requested operation.
+ */
+Isolated::Isolated(IsolatedOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {
+}
+
+/**
+ * @brief Delegate initialization and attach the supplied host target.
+ * @param surface Native presentation surface supplied by the host.
+ * @param options Options controlling the requested operation.
+ */
+Isolated::Isolated(Surface surface, IsolatedOptions options) : Isolated(std::move(options)) {
+    AttachSurface(std::move(surface));
+}
+
+/**
+ * @brief Release the privately owned device and compositor in submission order.
+ */
+Isolated::~Isolated() = default;
+
+/**
+ * @brief Keep the old handle alive until the backend accepts the new one.
+ * @param surface Native presentation surface supplied by the host.
+ */
+void Isolated::AttachSurface(Surface surface) {
+    impl_->RequireRenderThread();
+    impl_->device_->Attach(surface);
+    impl_->surface_ = std::move(surface);
+    impl_->ResizePresentation(impl_->size_, impl_->pixel_ratio_);
+}
+
+/**
+ * @brief Detach at the native API before releasing the host handle.
+ */
+void Isolated::DetachSurface() {
+    impl_->RequireRenderThread();
+    impl_->device_->Detach();
+    impl_->surface_.reset();
+}
+
+/**
+ * @brief Validate the host extent and propagate only changed dimensions or scale.
+ * @param size Requested dimensions or storage size for the resource.
+ * @param pixelRatio Scale from logical dimensions to device pixels.
+ */
+void Isolated::Resize(PixelSize size, float pixelRatio) {
+    impl_->RequireRenderThread();
+    ValidateSize(size, pixelRatio);
+    if (impl_->size_ != size || impl_->pixel_ratio_ != pixelRatio) {
+        impl_->ResizePresentation(size, pixelRatio);
+        impl_->size_        = size;
+        impl_->pixel_ratio_ = pixelRatio;
+    }
+    impl_->RememberLayout(size, pixelRatio);
+}
+
+/**
+ * @brief Update the clear color on the submission thread for subsequent frames.
+ * @param color Color value or attachment used by the operation.
+ */
+void Isolated::SetClearColor(Color color) {
+    impl_->RequireRenderThread();
+    impl_->clear_color_ = color;
+}
+
+/**
+ * @brief Override the clear color with transparent black. Disable to restore the clear color.
+ * @param enabled Whether the frame should start with zero alpha.
+ */
+void Isolated::SetTransparentBackground(bool enabled) {
+    impl_->RequireRenderThread();
+    impl_->transparent_background_ = enabled;
+}
+
+/**
+ * @brief Set the output transform for the composited View Tree.
+ * @param transform Tone mapper, exposure and transfer function for subsequent frames.
+ */
+void Isolated::SetOutputTransform(OutputTransform transform) {
+    impl_->RequireRenderThread();
+    if (!std::isfinite(transform.exposure_) || transform.exposure_ < 0) {
+        throw std::invalid_argument("Output exposure must be finite and nonnegative");
+    }
+    impl_->output_ = transform;
+}
+
+/**
+ * @brief Replace the ordered effect stack run after View Tree composition.
+ * @param effects Full-frame effects. Place OUTPUT where conversion should occur, or omit it to
+ * use display color throughout the stack. An empty list skips the effects.
+ */
+void Isolated::SetPostEffects(const std::vector<PostEffect>& effects) {
+    impl_->RequireRenderThread();
+    impl_->effects_ = effects;
+}
+
+/**
+ * @brief Drop temporal post-process images while keeping the configured effect stacks.
+ */
+void Isolated::ResetPostProcessingHistory() {
+    impl_->RequireRenderThread();
+    impl_->compositor_.ResetPostProcessingHistory();
+}
+
+/**
+ * @brief Report the device selected at construction.
+ * @return Graphics backend implemented by this device.
+ */
+Backend Isolated::GetBackend() const noexcept {
+    return impl_->device_->GetBackend();
+}
+
+/**
+ * @brief Report whether the selected backend supports GPU-backed SkiaView layers.
+ * @return True when the active backend can paint GPU-backed Skia views.
+ */
+bool Isolated::SupportsSkia() const noexcept {
+    return impl_->device_->SupportsSkia();
+}
+
+/**
+ * @brief Report whether the backend can run SceneView's opaque screen-space reflections.
+ * @return True when the backend supports the view's screen-space reflection pass.
+ */
+bool Isolated::SupportsScreenSpaceReflections() const noexcept {
+    return impl_->device_->SupportsScreenSpaceAmbientOcclusion();
+}
+
+/**
+ * @brief Report whether the backend supports diffuse screen-space indirect light.
+ * @return True when the backend can run the diffuse screen-space light pass.
+ */
+bool Isolated::SupportsScreenSpaceIndirectLight() const noexcept {
+    return impl_->device_->SupportsScreenSpaceAmbientOcclusion();
+}
+
+/**
+ * @brief Report whether the backend supports screen-space ambient occlusion.
+ * @return True when the backend can run screen-space contact occlusion.
+ */
+bool Isolated::SupportsScreenSpaceAmbientOcclusion() const noexcept {
+    return impl_->device_->SupportsScreenSpaceAmbientOcclusion();
+}
+
+/**
+ * @brief Borrow the active backend's native driver description for this renderer's lifetime.
+ * @return Driver description borrowed from the renderer's backend.
+ */
+std::string_view Isolated::GetDriverName() const noexcept {
+    return impl_->device_->GetDriverName();
+}
+
+/**
+ * @brief Transfer a View to the root of this Isolated instance in back-to-front order.
+ * @param view View being painted, exported or located in the compositor cache.
+ * @return Reference to the view now owned by the root group.
+ */
+View& Isolated::Add(std::unique_ptr<View> view) {
+    return Root().Add(std::move(view));
+}
+
+/**
+ * @brief Access the owned View Tree for ordering, grouping or removing layers.
+ * @return Mutable reference to the root group, valid for the renderer's lifetime.
+ */
+ViewGroup& Isolated::Root() {
+    impl_->RequireRenderThread();
+    return impl_->root_;
+}
+
+/**
+ * @brief Update and present the owned View Tree in one submission.
+ * @return Outcome of recording and presenting the updated frame.
+ */
+FrameStatus Isolated::Render() {
+    return Render(Root());
+}
+
+/**
+ * @brief Skip unrenderable surfaces before planning or submitting a frame.
+ * @param root Root node or directory for the operation.
+ * @return Whether the frame was rendered or could not be submitted.
+ */
+FrameStatus Isolated::Render(const View& root) {
+    return impl_->Present(root, true);
+}
+
+/**
+ * @brief Render the reusable single-scene View through the View Tree entry point.
+ * @param scene Scene whose objects or effects are traversed.
+ * @param camera Camera and projection used by the scene.
+ * @return Whether the frame was rendered or could not be submitted.
+ */
+FrameStatus Isolated::Render(const Scene& scene, const XOS::Nerion::Camera& camera) {
+    impl_->RequireRenderThread();
+    // Keep the simple scene entry point's backing image reusable across sequential frames.
+    return Render(impl_->ConvenienceScene(scene, camera));
+}
+
+/**
+ * @brief Refresh all drawable layers of the owned tree without presenting.
+ */
+void Isolated::UpdateViews() {
+    UpdateView(Root());
+}
+
+/**
+ * @brief Update a View or subtree using the renderer's current size and pixel ratio.
+ * @param root Root of the scene or view tree to traverse.
+ */
+void Isolated::UpdateView(const View& root) {
+    UpdateView(root, impl_->size_, impl_->pixel_ratio_);
+}
+
+/**
+ * @brief Update drawable Views into their own GPU targets without presentation.
+ * @param root View or subtree to paint using the supplied root layout extent.
+ * @param size Physical extent of the layout containing the View.
+ * @param pixelRatio Physical pixels per logical pixel.
+ */
+void Isolated::UpdateView(const View& root, PixelSize size, float pixelRatio) {
+    impl_->RequireRenderThread();
+    ValidateSize(size, pixelRatio);
+    if (size.width_ == 0 || size.height_ == 0) {
+        return;
+    }
+    impl_->Update([&]() -> const Detail::Frame& {
+        return impl_->compositor_.BuildUpdate(
+            root, size, pixelRatio, impl_->FrameClearColor(), impl_->output_.RequiresHdr());
+    });
+    impl_->RememberLayout(size, pixelRatio);
+}
+
+/**
+ * @brief Paint a SkiaView using its explicit bounds or the renderer's size when it fills.
+ * @param view View that retains the completed drawing on this renderer.
+ * @param painter Receives the GPU-backed canvas for the duration of the call.
+ */
+void Isolated::Draw(const SkiaView& view, const SkiaView::Painter& painter) {
+    impl_->RequireRenderThread();
+    auto size = impl_->size_;
+    if (const auto bounds = view.Bounds()) {
+        const double width  = std::round(double(bounds->width_) * impl_->pixel_ratio_);
+        const double height = std::round(double(bounds->height_) * impl_->pixel_ratio_);
+        if (width > Detail::maxFramebufferExtent || height > Detail::maxFramebufferExtent) {
+            throw std::invalid_argument(
+                "SkiaView backing image exceeds the maximum framebuffer extent");
+        }
+        size = {static_cast<int>(width), static_cast<int>(height)};
+    }
+    Draw(view, painter, size, impl_->pixel_ratio_);
+}
+
+/**
+ * @brief Paint a SkiaView of a supplied physical size before attaching or composing it.
+ * @param view View that retains the completed drawing on this renderer.
+ * @param painter Receives a clean SkCanvas in local logical pixels for the duration of the
+ * call.
+ * @param size Physical extent of the View's backing image.
+ * @param pixelRatio Physical pixels per logical pixel.
+ */
+void Isolated::Draw(
+    const SkiaView&          view,
+    const SkiaView::Painter& painter,
+    PixelSize                size,
+    float                    pixelRatio) {
+    impl_->RequireRenderThread();
+    ValidateSize(size, pixelRatio);
+    if (!painter || size.width_ == 0 || size.height_ == 0) {
+        throw std::invalid_argument("Drawing a SkiaView requires a painter and nonempty size");
+    }
+    impl_->Update([&]() -> const Detail::Frame& {
+        return impl_->compositor_.BuildSkia(
+            view, painter, size, pixelRatio, impl_->output_.RequiresHdr());
+    });
+}
+
+/**
+ * @brief Present the last completed GPU images from the owned View Tree.
+ * @return Presentation status for the retained GPU images.
+ */
+FrameStatus Isolated::Compose() {
+    return Compose(Root());
+}
+
+/**
+ * @brief Present the latest painted images in tree order without running any content painters.
+ * @param root View hierarchy ordered from back to front.
+ * @return Submission status for the current frame.
+ */
+FrameStatus Isolated::Compose(const View& root) {
+    return impl_->Present(root, false);
+}
+
+/**
+ * @brief Drain recent presented-frame GPU durations in milliseconds.
+ * @details Enable IsolatedOptions::enable_gpu_timing_ at construction and call this method on
+ * the submission thread. Empty until a timed frame completes or when timing is unavailable.
+ * @return Up to 128 completed frame samples in completion order.
+ */
+std::vector<float> Isolated::TakeGpuFrameTimes() {
+    impl_->RequireRenderThread();
+    return impl_->device_->TakeGpuFrameTimes();
+}
+
+/**
+ * @brief Return the native mesh instance commands recorded on the submission thread.
+ * @return Counts from the most recent successful renderer submission.
+ */
+MeshInstanceStats Isolated::LastMeshInstanceStats() const noexcept {
+    return impl_->mesh_instance_stats_;
+}
+
+/**
+ * @brief Run the same frame plan through the device's explicit synchronous readback path.
+ * @param size Requested dimensions or storage size for the resource.
+ * @param pixelRatio Scale from logical dimensions to device pixels.
+ * @return Owning image containing the requested pixels.
+ */
+Image Isolated::RenderToImage(PixelSize size, float pixelRatio) {
+    return RenderToImage(Root(), size, pixelRatio);
+}
+
+/**
+ * @brief Update and compose offscreen, then wait for a top-down RGBA8 readback with
+ * premultiplied alpha.
+ * @param root View tree to compose.
+ * @param size Physical extent of the offscreen target.
+ * @param pixelRatio Conversion from logical bounds to physical pixels.
+ * @return CPU image after completion of rendering.
+ */
+Image Isolated::RenderToImage(const View& root, PixelSize size, float pixelRatio) {
+    return impl_->Readback(root, size, pixelRatio, true);
+}
+
+/**
+ * @brief Read back the latest completed layers of the owned View Tree.
+ * @param size Physical dimensions in pixels.
+ * @param pixelRatio Physical pixels per logical point.
+ * @return Owned image containing the composed readback pixels.
+ */
+Image Isolated::ComposeToImage(PixelSize size, float pixelRatio) {
+    return ComposeToImage(Root(), size, pixelRatio);
+}
+
+/**
+ * @brief Read back a composition of already-painted Views without running content painters.
+ * @param root Root of the scene or view tree to traverse.
+ * @param size Physical dimensions in pixels.
+ * @param pixelRatio Physical pixels per logical point.
+ * @return Owned image containing the composed readback pixels.
+ */
+Image Isolated::ComposeToImage(const View& root, PixelSize size, float pixelRatio) {
+    return impl_->Readback(root, size, pixelRatio, false);
+}
+
+/**
+ * @brief Save the owned tree's composed output to a straight-alpha PNG.
+ * @param path Filesystem path to the local asset or output file.
+ */
+void Isolated::SavePng(const std::filesystem::path& path) {
+    const auto image =
+        impl_->Readback(Root(), impl_->export_size_, impl_->export_pixel_ratio_, false, true);
+    Detail::WritePng(image, path, impl_->output_.srgb_);
+}
+
+/**
+ * @brief Save one painted View or subtree as a PNG in its own coordinates.
+ * @param view View being painted, exported or located in the compositor cache.
+ * @param path Filesystem path to the local asset or output file.
+ * @details Uses retained GPU contents and View effects. Uses the current output color
+ * transform. Paint the View before saving it. Uncovered pixels remain transparent.
+ */
+void Isolated::SavePng(const View& view, const std::filesystem::path& path) {
+    impl_->RequireRenderThread();
+    const auto image = impl_->Submit(
+        [&]() -> const Detail::Frame& {
+            return impl_->compositor_.BuildViewExport(
+                view, impl_->export_size_, impl_->export_pixel_ratio_, impl_->output_);
+        },
+        [&](const Detail::Frame& frame) { return impl_->device_->Readback(frame); });
+    Detail::WritePng(image, path, impl_->output_.srgb_);
+}
+
+/**
+ * @brief Determine whether a saved sample is available on this renderer's device.
+ * @param capture Identity previously supplied to a Save effect.
+ * @return True when an accepted composition has published its image.
+ */
+bool Isolated::HasCapture(const PostCapture& capture) const {
+    impl_->RequireRenderThread();
+    return impl_->compositor_.HasCapture(capture);
+}
+
+/**
+ * @brief Synchronize with the latest checkpoint and read its pixels without revisiting layers.
+ * @param capture Identity of the renderer-local saved image.
+ * @return Captured pixels in RGBA8, preserving alpha and the stored color encoding.
+ */
+Image Isolated::CaptureToImage(const PostCapture& capture) {
+    bool srgb{};
+    return impl_->ReadCapture(capture, srgb);
+}
+
+/**
+ * @brief Save a checkpoint with the color profile from its original position in the stack.
+ * @param capture Identity of the renderer-local saved image.
+ * @param path File where the encoded PNG is written.
+ */
+void Isolated::SavePng(const PostCapture& capture, const std::filesystem::path& path) {
+    bool srgb{};
+    const auto image = impl_->ReadCapture(capture, srgb);
+    Detail::WritePng(image, path, srgb);
+}
+
+}  // namespace XOS::Nerion

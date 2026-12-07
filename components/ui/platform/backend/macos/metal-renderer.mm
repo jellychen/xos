@@ -1,0 +1,169 @@
+/**
+ * @file metal-renderer.mm
+ * @brief Paints native AppKit frames directly into Metal display textures.
+ */
+
+#include "metal-renderer.h"
+
+#include "appkit-window.h"
+
+#include "include/core/SkColorSpace.h"
+#include "include/gpu/ganesh/GrBackendSurface.h"
+#include "include/gpu/ganesh/SkSurfaceGanesh.h"
+#include "include/gpu/ganesh/mtl/GrMtlBackendContext.h"
+#include "include/gpu/ganesh/mtl/GrMtlBackendSurface.h"
+#include "include/gpu/ganesh/mtl/GrMtlDirectContext.h"
+
+#import <Metal/Metal.h>
+#import <QuartzCore/CATransaction.h>
+#import <dispatch/dispatch.h>
+
+namespace XOS::UI::Detail {
+
+/**
+ * @brief Create the native layer and share its device and queue with Skia.
+ */
+MetalRenderer::MetalRenderer() {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    queue_ = [device newCommandQueue];
+    if (!queue_) {
+        return;
+    }
+    GrMtlBackendContext native;
+    native.fDevice.retain((__bridge const void*)device);
+    native.fQueue.retain((__bridge const void*)queue_);
+    context_ = GrDirectContexts::MakeMetal(native);
+    if (!context_) {
+        return;
+    }
+
+    layer_ = [CAMetalLayer layer];
+    layer_.device = device;
+    layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer_.opaque = YES;
+    CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (color) {
+        layer_.colorspace = color;
+        CGColorSpaceRelease(color);
+    }
+}
+
+/**
+ * @brief Let Skia retire its GPU resources even if detached views still retain tile images.
+ */
+MetalRenderer::~MetalRenderer() {
+    [layer_ removeFromSuperlayer];
+    if (context_) {
+        context_->releaseResourcesAndAbandonContext();
+    }
+}
+
+/**
+ * @brief Report whether the native layer and Skia context can still draw.
+ * @return True for a ready renderer.
+ */
+bool MetalRenderer::IsValid() const noexcept {
+    return layer_ && context_ && !failed_;
+}
+
+/**
+ * @brief Install Metal without taking ownership of the AppKit view's backing layer.
+ * @param parent AppKit-owned layer hosting the drawing and native subviews.
+ */
+void MetalRenderer::Attach(CALayer* parent) {
+    layer_.frame = parent.bounds;
+    [parent insertSublayer:layer_ atIndex:0];
+}
+
+/**
+ * @brief Acquire an attachment of the current backing dimensions for Ganesh.
+ * @param metrics Current client geometry in physical pixels.
+ * @param bounds Current AppKit content bounds in logical coordinates.
+ * @return GPU surface wrapping the drawable, or empty when unavailable.
+ */
+sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
+    if (!layer_.device) {
+        Invalidate();
+        return nullptr;
+    }
+    const auto size = CGSizeMake(metrics.pixel_width_, metrics.pixel_height_);
+    if (!CGRectEqualToRect(layer_.frame, bounds) || layer_.contentsScale != metrics.scale_ ||
+        !CGSizeEqualToSize(layer_.drawableSize, size)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer_.frame         = bounds;
+        layer_.contentsScale = metrics.scale_;
+        layer_.drawableSize  = size;
+        [CATransaction commit];
+    }
+    auto drawable = [layer_ nextDrawable];
+    if (!drawable) {
+        return nullptr;
+    }
+    auto texture = drawable.texture;
+    if (!texture) {
+        Invalidate();
+        return nullptr;
+    }
+    if (texture.width != static_cast<NSUInteger>(metrics.pixel_width_) ||
+        texture.height != static_cast<NSUInteger>(metrics.pixel_height_)) {
+        // The layer may still have a drawable left over from the previous size.
+        return nullptr;
+    }
+    GrMtlTextureInfo native;
+    native.fTexture.retain((__bridge const void*)texture);
+    const auto target = GrBackendRenderTargets::MakeMtl(
+        static_cast<int>(texture.width), static_cast<int>(texture.height), native);
+    auto surface = SkSurfaces::WrapBackendRenderTarget(
+        context_.get(), target, kTopLeft_GrSurfaceOrigin, kBGRA_8888_SkColorType,
+        SkColorSpace::MakeSRGB(), nullptr);
+    if (surface) {
+        drawable_ = drawable;
+    } else {
+        Invalidate();
+    }
+    return surface;
+}
+
+/**
+ * @brief Present a GPU frame after all of its Skia work on the same command queue.
+ * @param surface Fully painted Skia GPU surface wrapping the acquired texture.
+ * @param owner Weak window for main-thread recovery if the command fails.
+ * @return True when a command buffer was committed for the drawable.
+ */
+bool MetalRenderer::Present(SkSurface& surface, std::weak_ptr<Window> owner) {
+    context_->flushAndSubmit(&surface);
+    id<MTLCommandBuffer> commands = context_->abandoned() ? nil : [queue_ commandBuffer];
+    if (!commands) {
+        Invalidate();
+        return false;
+    }
+    [commands presentDrawable:drawable_];
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> submitted) {
+      if (submitted.status == MTLCommandBufferStatusError) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (auto window = std::static_pointer_cast<AppKitWindow>(owner.lock())) {
+                window->OnMetalSubmissionFailed();
+            }
+          });
+      }
+    }];
+    [commands commit];
+    return true;
+}
+
+/**
+ * @brief Release the frame's reference to the drawable without waiting for the GPU.
+ */
+void MetalRenderer::Finish() noexcept {
+    drawable_ = nil;
+}
+
+/**
+ * @brief Mark the renderer for retirement on the AppKit thread.
+ */
+void MetalRenderer::Invalidate() noexcept {
+    failed_ = true;
+}
+
+}

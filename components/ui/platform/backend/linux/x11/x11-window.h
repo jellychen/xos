@@ -1,0 +1,327 @@
+/**
+ * @file x11-window.h
+ * @brief Declares the native X11 surface and Present clock.
+ */
+
+#ifndef NXR_UI_PLATFORM_BACKEND_LINUX_X11_WINDOW_H
+#define NXR_UI_PLATFORM_BACKEND_LINUX_X11_WINDOW_H
+
+#include "../../../window.h"
+
+#include "include/core/SkRect.h"
+
+#include <xcb/xcb.h>
+#include <X11/Xlib.h>
+
+namespace XOS::UI::Detail {
+
+class EglRenderer;
+
+class X11Connection;
+
+/**
+ * @brief Owns an X11 toplevel, a copy GC and an optional Present subscription.
+ */
+class X11Window final : public Window {
+public:
+
+    /**
+     * @brief Construct and map an X11 native window.
+     * @param connection Runtime that owns the XCB connection.
+     * @param options Initial window properties.
+     */
+    X11Window(X11Connection& connection, const WindowOptions& options);
+
+    /**
+     * @brief Release remaining native X11 resources.
+     */
+    ~X11Window() override;
+
+    /**
+     * @brief Dispatch one native X11 event.
+     * @param event Borrowed event routed by XID.
+     */
+    void Dispatch(XEvent& event);
+
+    /**
+     * @brief Resolve the display and redraw exposures once after an ordinary event batch.
+     */
+    void DispatchPendingUpdates() noexcept;
+
+    /**
+     * @brief Drain the next Present MSC completion if available.
+     * @return True when an event was dispatched.
+     */
+    bool DispatchPresent() noexcept;
+
+    /**
+     * @brief Re-evaluate the current window's display mode.
+     */
+    void UpdateRefresh() noexcept;
+
+    /**
+     * @brief Native XID, or zero if construction failed.
+     */
+    xcb_window_t xid_ = XCB_WINDOW_NONE;
+
+private:
+
+    /**
+     * @brief Set a system cursor or upload a custom ARGB image through XRender.
+     * @param cursor Resolved portable cursor style.
+     */
+    void SetNativeCursor(const XOS::UI::Cursor& cursor) override;
+
+    /**
+     * @brief Request a native action from an application-drawn caption button.
+     * @param action Minimize, maximize or restore request.
+     * @return True when the platform accepted the request.
+     */
+    bool PerformNativeFrameAction(WindowFrameAction action) override;
+
+    /**
+     * @brief Update the window manager's persistent above state.
+     * @param enabled True to request placement above ordinary windows.
+     * @return True when the request was flushed to the display.
+     */
+    bool SetNativeAlwaysOnTop(bool enabled) override;
+
+    /**
+     * @brief Add or remove EWMH state flags through the window manager.
+     * @param enabled True to add the state flags.
+     * @param first First state atom.
+     * @param second Optional second state atom in the same request.
+     * @return True when the request was flushed to the display.
+     */
+    bool RequestState(bool enabled, xcb_atom_t first, xcb_atom_t second = XCB_ATOM_NONE);
+
+    /**
+     * @brief Translate a key press using its layout and optional XIM context.
+     * @param event Native key event, already passed through XFilterEvent.
+     */
+    void HandleKey(XKeyEvent& event);
+
+    /**
+     * @brief Enable native editor focus and position the XIM preedit UI.
+     * @param state Current editing context.
+     */
+    void UpdateNativeTextInput(const TextInputState& state) override;
+
+    /**
+     * @brief Hand the active primary pointer press to the native window manager.
+     * @return True when a native window move was submitted.
+     */
+    bool BeginNativeMove() override;
+
+    /**
+     * @brief Claim the X11 clipboard for this session.
+     * @param text Borrowed UTF-16 clipboard text.
+     * @return True if the X server accepted ownership.
+     */
+    bool SetNativeClipboardText(std::u16string_view text) override;
+
+    /**
+     * @brief Request conversion of the X11 clipboard selection.
+     * @param callback Owned UI-thread completion.
+     * @return True when accepted.
+     */
+    bool RequestNativeClipboardText(ClipboardTextCallback callback) override;
+
+    /**
+     * @brief Update both UTF-8 title properties consumed by window managers.
+     * @param title UTF-8 title.
+     */
+    void SetNativeTitle(std::string_view title) override;
+
+    /**
+     * @brief Return current drawable properties.
+     * @return Metrics with zero extent when unmapped.
+     */
+    [[nodiscard]] WindowMetrics GetNativeMetrics() const noexcept override;
+
+    /**
+     * @brief Report support for override-redirect menus owned by this drawable.
+     * @return True on X11.
+     */
+    [[nodiscard]] bool SupportsNativeToolPopup() const noexcept override;
+
+    /**
+     * @brief Place a nonactivating menu in root coordinates.
+     * @param owner Parent with a mapped drawable.
+     * @param placement Anchor and size in the parent's logical client coordinates.
+     * @return True if a placement was sent or already matched.
+     */
+    bool PositionNativeToolPopup(Window& owner, const ToolPopupPlacement& placement) override;
+
+    /**
+     * @brief Request one X11 Present media stream counter notification.
+     * @return True if a native request was issued.
+     */
+    bool ArmVSync() override;
+
+    /**
+     * @brief Report native VSync availability.
+     * @return True while this backend can receive display ticks.
+     */
+    [[nodiscard]] bool HasNativeVSync() const noexcept override;
+
+    /**
+     * @brief Acquire the configured GPU or CPU frame surface.
+     * @param metrics Current physical drawable dimensions.
+     * @return Surface for the current native paint pass.
+     */
+    [[nodiscard]] sk_sp<SkSurface> AcquireFrameSurface(WindowMetrics metrics) override;
+
+    /**
+     * @brief Swap a native EGL drawable or submit staged pixels through XCB.
+     * @param surface Completed frame from AcquireFrameSurface.
+     * @return True after the selected native path accepts the frame.
+     */
+    [[nodiscard]] bool PresentFrameSurface(SkSurface& surface) override;
+
+    /**
+     * @brief Restore the previous graphics context after painting.
+     */
+    void FinishFrameSurface() noexcept override;
+
+    /**
+     * @brief Submit a Skia raster in bounded X11 requests.
+     * @param pixels Borrowed BGRA pixels.
+     * @return True when the raster requests were flushed.
+     */
+    [[nodiscard]] bool Present(const SkPixmap& pixels) override;
+
+    /**
+     * @brief Unregister and free this window's native resources.
+     */
+    void DestroyNative() noexcept override;
+
+    /**
+     * @brief Borrowed runtime, copy GC and optional Present event queue.
+     */
+    X11Connection& backend_;
+
+    /**
+     * @brief Last translated client origin, invalidated by a native configure event.
+     */
+    std::optional<SkIPoint> client_origin_;
+
+    /**
+     * @brief Last frame requested for an override-redirect dropdown.
+     */
+    SkIRect popup_frame_ = SkIRect::MakeEmpty();
+
+    /**
+     * @brief EGL drawing device when GPU mode was selected at startup.
+     */
+    std::unique_ptr<EglRenderer> egl_;
+
+    /**
+     * @brief Owned X11 graphics context used for raster upload.
+     */
+    xcb_gcontext_t gc_ = XCB_NONE;
+
+    /**
+     * @brief Optional queue for events belonging to this Present subscription.
+     */
+    xcb_special_event_t* present_events_ = nullptr;
+
+    /**
+     * @brief Native Present selection identity.
+     */
+    std::uint32_t present_id_ = 0;
+
+    /**
+     * @brief Latest media-stream counter request serial.
+     */
+    std::uint32_t present_serial_ = 0;
+
+    /**
+     * @brief Latest native media-stream counter used to target the adjacent refresh.
+     */
+    std::uint64_t present_msc_ = 0;
+
+    /**
+     * @brief X Server timestamp in microseconds associated with the latest native counter.
+     */
+    std::uint64_t present_ust_ = 0;
+
+    /**
+     * @brief Local time at which the latest Present completion was delivered.
+     */
+    Clock::time_point present_received_;
+
+    /**
+     * @brief Recent native period used to distinguish ongoing work from a resumed window.
+     */
+    std::chrono::microseconds present_period_{};
+
+    /**
+     * @brief Owned XIM input context associated with this client window.
+     */
+    XIC input_context_ = nullptr;
+
+    /**
+     * @brief True while the editor and its native window both have keyboard focus.
+     */
+    bool editor_enabled_ = false;
+
+    /**
+     * @brief Logical focus session that owns the pending XIM input.
+     */
+    std::uint64_t editor_focus_session_ = 0;
+
+    /**
+     * @brief Owned server-side cursor resource installed on this window.
+     */
+    xcb_cursor_t cursor_handle_ = XCB_CURSOR_NONE;
+
+    /**
+     * @brief WM_PROTOCOLS atom used to recognize close messages.
+     */
+    xcb_atom_t protocols_ = XCB_ATOM_NONE;
+
+    /**
+     * @brief WM_DELETE_WINDOW atom requested during native close.
+     */
+    xcb_atom_t    delete_window_ = XCB_ATOM_NONE;
+    WindowMetrics metrics_;
+
+    /**
+     * @brief Root-space physical x coordinate of the current primary-button press.
+     */
+    int press_x_ = 0;
+
+    /**
+     * @brief Root-space physical y coordinate of the current primary-button press.
+     */
+    int press_y_ = 0;
+
+    /**
+     * @brief Server timestamp of the current primary-button press.
+     */
+    xcb_timestamp_t press_time_ = XCB_CURRENT_TIME;
+
+    /**
+     * @brief True while the window is mapped to an X11 drawable.
+     */
+    bool mapped_ = false;
+
+    /**
+     * @brief Whether a map or configure event requires resolving the current output.
+     */
+    bool refresh_pending_ = false;
+
+    /**
+     * @brief Whether the current native event batch contains a completed exposure sequence.
+     */
+    bool expose_pending_ = false;
+
+    /**
+     * @brief True once the X server has already destroyed this window.
+     */
+    bool destroyed_ = false;
+};
+}
+
+#endif

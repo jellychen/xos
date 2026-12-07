@@ -1,0 +1,634 @@
+# 桌面 UI
+
+`XOS::UI` 提供原生桌面窗口和一套独立的 Skia 组件。XML 和 C++ 创建的组件使用同一个 View 树。Yoga 执行布局，Skia 绘制控件、文字、SVG 和 Lottie。
+
+- `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
+- `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器和其他组件分别位于 `view/container` 和 `view/controller`。
+- `view/layout/yoga` 保存 Yoga 3.2.1 的 C++ 源码和 MIT 许可证，直接编译进 `ui`。
+- `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
+- `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
+- `builder` 负责 XML 构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
+- `i18n` 管理启动语言和本地化文本模板。
+
+## 构建
+
+需要 C++20、xmake 3.0 或更新版本、{fmt} 10.0 或更新版本，以及同一版本的 Skia 头文件和库。SDK 需包含 SVG、Skottie、SkParagraph、SkShaper、SkUnicode ICU 和目标系统的字体后端。可使用 `--ui_skia_libs` 与 `--skia_libs` 按链接顺序配置 SDK 拆出的静态库。通过 `--ui_fmt_root` 可以使用已安装的 {fmt} SDK。 [fmt 文档](https://fmt.dev/latest/api/)
+
+```sh
+xmake f --ui_only=y --skia_root=/path/to/skia --skia_libdir=/path/to/skia/out/Release
+xmake build ui_demo
+xmake run ui_demo
+xmake run ui_tests
+xmake run ui_tests --native
+```
+
+Linux 链接 Xlib、Xlib-xcb、XCB、XCB RandR、XCB Present、XCB Render、EGL、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
+
+## 组件调试台
+
+`ui_gallery` 在一个原生窗口里展示当前公开的组件。左侧按组件名、类别或 XML 别名搜索，中间直接操作控件。右侧可以切换预览的浅色和深色主题，输入逻辑像素、百分比或 `auto` 调整当前组件宽高，查看布局后的实际尺寸与事件值。原生弹窗、SVG、Lottie 和 5 万行虚拟列表可在各自的样例中试用。
+
+```sh
+xmake build ui_gallery
+xmake run ui_gallery
+xmake run ui_gallery --check
+```
+
+默认请求 GPU 渲染，窗口顶栏显示实际使用的后端。`--cpu` 强制使用 CPU，Linux 可用 `--x11` 或 `--wayland` 选择桌面后端。用 `--component TextField` 启动时可直接打开输入框样例。样例的 XML、主题和控件定义位于 [benchmark/ui/samples/gallery](../../benchmark/ui/samples/gallery)。
+
+## 设计稿预览与像素对照
+
+`ui_design_preview` 自带原创的 Proof Desk 桌面样例，包含 SVG、主题、渐变、文件名输入和像素倍率下拉选择。默认在原生窗口中打开，可以调整窗口大小和复制规格。通过 `--layout` 和 `--theme` 可以预览自己的 XML。如果布局使用相对资源路径，以布局文件所在目录为准。
+
+```sh
+xmake build ui_design_preview
+xmake run ui_design_preview
+xmake run ui_design_preview --layout layout.xml --theme theme.xml --size 1040 620
+xmake run ui_design_preview --layout layout.xml --theme theme.xml --size 1040 620 \
+  --scale 2 --png actual.png --compare figma-export.png diff.png --tolerance 4
+```
+
+在 Figma 中导出同一状态、同一逻辑尺寸和倍率的 sRGB Frame PNG。预览工具将逻辑尺寸交给 Yoga，用 Skia 绘制对应倍率的客户区截图。对照输出会报告发生差异的物理像素数、每通道最大偏差和差异包围盒，并在 `diff.png` 中用洋红色标出超差像素。默认逐通道精确比较。`--tolerance` 可容许小量色差，范围为 0–255。参考和实际分别转换为 8 位预乘 sRGB，尺寸必须一致。返回码 `0` 表示导出成功或对照通过，`1` 表示输入及执行错误，`2` 表示对照存在超差像素。真实交互和原生 GPU 输出通过窗口模式验证。 [Figma 导出设置](https://help.figma.com/hc/en-us/articles/13402894554519-Export-formats-and-settings-for-static-designs)
+
+`xmake run ui_design_preview --dashboard` 打开用同一引擎实现的 Themesberg Overview 样例，包含可搜索的三组数据、可折叠的销售菜单和客户区滚动。用 `--dashboard --smoke` 验证原生提交、搜索撤销和导航。画板来源和像素对照命令见 [设计稿验收记录](../../benchmark/ui/samples/design/dashboard/design-qa.md)。
+
+## 桌面聊天示例
+
+```sh
+xmake build ui_chat_demo
+xmake run ui_chat_demo
+xmake run ui_chat_demo --preview /tmp/tide.png
+xmake run ui_chat_demo --check
+xmake run ui_chat_demo --stress
+xmake run ui_chat_demo --benchmark
+xmake run ui_chat_demo --benchmark-native
+xmake run ui_tests --benchmark-dense
+xmake run ui_chat_demo --locale en-GB --frameless
+```
+
+「潮汐」使用本地示例数据，支持会话搜索、未读筛选、滚动消息、保留各会话草稿和发送。布局、主题和生成的虚构头像位于 `benchmark/ui/samples/chat/assets`。`xmake run ui_chat_demo --stress 50000` 打开会话和当前聊天记录各 5 万条的交互窗口。省略数量时装入各 20 万条。预览命令用 Skia 绘制原生窗口使用的同一棵组件树。
+
+窗口默认请求 GPU 栅格化。创建窗口时可设置 `render_mode_ = RenderMode::CPU`，聊天样例也接受 `--renderer cpu` 或 `--renderer gpu`。AppKit 提交 Metal 纹理，普通 Win32 窗口交换 WGL 缓冲，X11 和 Wayland 交换 EGL 窗口缓冲。X11 通过 Present MSC 驱动帧回调。Wayland 配置 EGL 交换间隔为 0，通过 `wl_surface.frame` 驱动帧回调。GPU 路径要求直接提交原生缓冲，瓦片保留在绘制上下文内。GPU 直呈不可用时，窗口切换到 CPU 表面重新绘制。Win32 layered 窗口使用 CPU 透明位图。原生基准检查实际渲染模式和零像素回读。 [EGL 交换间隔](https://registry.khronos.org/EGL/specs/eglspec.1.5.pdf#page=88)
+
+## 窗口样式与交互
+
+```cpp
+auto main = app->OpenWindow({
+    .title_ = "撰写",
+    .width_ = 900,
+    .height_ = 620,
+    .borderless_ = true,
+    .min_width_ = 560,
+    .min_height_ = 360,
+});
+
+auto tool = app->OpenWindow({
+    .title_ = "工具",
+    .width_ = 280,
+    .height_ = 420,
+    .resizable_ = false,
+    .tool_window_ = true,
+    .draggable_ = false,
+    .owner_ = main,
+});
+```
+
+`WindowOptions` 支持初始客户区尺寸、无边框、工具窗、移动、调整尺寸、关闭策略和所属窗口。尺寸使用逻辑像素。最大或最小值为零时交给平台决定。初始尺寸会夹在有效的上下限之间。所属窗口关闭时会销毁其工具窗。用 `SetCloseHandler` 可以在有未保存内容时拒绝用户关闭，应用仍可通过 `Close()` 结束窗口。
+
+Windows 下设置 `WindowOptions::layered_ = true` 可启用无边框逐像素透明窗口，支持 Skia 绘制的圆角、半透明区域和自定义外形。完全透明的像素会让鼠标命中下方的窗口，因此需要拖动或缩放的区域应保留可命中的像素。Skia 直接绘制到复用的 Win32 位图，系统合成器接收整帧。通过 `xmake run ui_chat_demo --layered` 体验，或追加 `--preview FILE` 导出带 Alpha 的预览。 [Microsoft Win32 分层窗口](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows)
+
+Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。尺寸变化立即使客户区失效，系统可以在拖动缩放循环中重绘。普通窗口的 WGL 像素格式设置在独立子窗口上，主窗口保留 GDI 绘制能力。GPU 上下文或绘制表面失效时，先释放子窗口，再请求一轮新的 `WM_PAINT`，由 CPU 绘制到原有主窗口。常规动画仍由 DXGI 的垂直空白信号驱动。应用定时器和帧调度接入 `common/thread/windows/run-loop.h`，因此只分发 Win32 消息的宿主循环也能推进应用工作。绘制前检查逻辑视口、方向和 Yoga 的布局脏标记，纯绘制更新跳过布局。 [Win32 像素格式规则](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setpixelformat)
+
+Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普通窗口、分层窗口、宿主消息循环和焦点切换。有 WGL 直呈时，测试会销毁 GPU 子窗口并验证同一个主窗口下一轮能以 CPU 提交。完整的 `xmake run ui_tests --native` 还会校验 DXGI 显示回调。`xmake run ui_tests --native-gpu` 另外验证在 GPU 绘制中关闭所有者并进入嵌套事件循环时，原生绘制资源会保留到当前帧退出，随后按子窗口、所有者的顺序释放。
+
+自绘标题栏可在 XML 中加 `window-drag="true"`。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。支持调整尺寸的无边框 Wayland 窗口会把边缘按下交给合成器。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。
+
+自绘标题栏按钮可在 XML 中设置 `window-action="close|minimize|maximize|restore|bring-to-top"`。C++ 可直接调用 `RequestClose()`、`Minimize()`、`Maximize()`、`Restore()` 和 `BringToTop()`。DOM 点击事件可以取消默认操作，关闭请求仍经过窗口的关闭策略。
+
+`BringToTop()` 请求一次提升。AppKit、Win32 和 X11 支持用 `SetAlwaysOnTop(bool)` 设置持续置顶，也可以在创建窗口时设置 `WindowOptions::always_on_top_`。Wayland 上的一次提升和从最小化恢复由可选的 xdg-activation 协议交给合成器决定，持续置顶会返回 `false`。 [Wayland xdg-activation 协议](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/staging/xdg-activation/xdg-activation-v1.xml)
+
+给窗口同时设置 `modal_ = true` 和 `owner_`，可以在它打开时暂停所属窗口及其其他从属窗口的组件输入。嵌套对话框以当前模态窗口为所属窗口。关闭对话框后恢复输入。在 Wayland 上，系统级窗口操作由合成器管理。
+
+```sh
+xmake run ui_demo --borderless
+```
+
+## 使用 XML 写界面
+
+```xml
+<Flex width="100%" height="100%" padding="16" gap="10">
+  <TextField id="@+id/query" placeholder="搜索" on-submit="search"/>
+  <Button text="搜索" svg-icon-src="search.svg" on-click="search"/>
+  <RecyclerView id="@+id/results" flex-grow="1" row-height="32"/>
+</Flex>
+```
+
+### 语言文件和模板
+
+每种语言可以使用单独的 UTF-8 文件。启动时调用 `LocalizationManager::GetInstance().LoadFiles(files, "en-GB", "zh-CN", error)`。XML 中的 `@string/id` 使用同一个单例。查找先匹配完整语言标签，再回退到更通用的语言，最后使用启动时配置的默认语言。语言文件可以声明 `direction="rtl"`，用于界面布局和文字排版。
+
+```xml
+<Strings>
+  <Locale id="en" direction="ltr">
+    <String id="send" value="Send"/>
+    <String id="cart_summary" value="{count} items · USD {price:.2f}"/>
+  </Locale>
+</Strings>
+```
+
+```xml
+<Button text="@string/send" cursor="pointer"/>
+<Label text="@string/cart_summary"/>
+```
+
+构建时通过 `LayoutOptions::string_arguments_` 传入 `LocalizationManager::Arguments{{"count", std::int64_t{3}}, {"price", 19.9}}`，示例文案输出 `3 items · USD 19.90`。C++ 代码可以用 `element.SetLocalizedAttribute("text", "cart_summary", arguments)` 更新控件文案。需要自行组合文本时也可以调用 `LocalizationManager::GetInstance().Format(id, arguments)`。用户输入、聊天内容和显式传入的原始字符串按原文显示。模板采用 {fmt} 命名参数和数字精度。 [fmt 格式语法](https://fmt.dev/latest/syntax/)
+
+`cursor` 使用与 CSS 相同的关键词和继承方式，也支持 `cursor="url('cursor.png') 4 4, pointer"`。图片路径相对于布局文件，数字表示从图片左上角计算的热点坐标，最后的关键词作为后备。输入框默认使用文本指针，可交互按钮使用手形。 [CSS Cursor](https://www.w3.org/TR/css-ui-4/#cursor)
+
+完整程序演示如何通过 `LayoutOptions::on_event_` 接收 XML 注册的事件，以及如何将解析后的布局挂到窗口。在仓库根目录运行 `xmake run ui_demo`。 [UI 样例源码](../../benchmark/ui/samples/main.cc)
+
+### 自定义主题与外观
+
+配色、字号、字体、间距和绘制参数可以写成主题资源。主题按组件默认样式、命名样式、XML 显式属性的顺序应用。`style` 可以列出多个空格分隔的样式名，后面的样式覆盖前面的同名属性。相对资源路径以布局文件所在目录为准。
+
+```xml
+<Theme>
+  <Resource name="color/accent" value="#285BC2"/>
+  <Resource name="gradient/card" value="120 #FFFFFF #E7EEFF"/>
+  <Resource name="shadow/card" value="0 4 8 #260B2046"/>
+  <Resource name="radius/card" value="14"/>
+  <Style name="Card">
+    <Item name="background-gradient" value="@gradient/card"/>
+    <Item name="corner-radius" value="@radius/card"/>
+    <Item name="shadow" value="@shadow/card"/>
+    <Item name="border-width" value="1"/>
+    <Item name="border-color" value="#BFCFF0"/>
+    <Item name="clip-to-outline" value="true"/>
+  </Style>
+  <Style name="Compact">
+    <Item name="padding" value="8"/>
+    <Item name="gap" value="6"/>
+  </Style>
+  <Style name="PrimaryButton" component="Button">
+    <Item name="button-color" value="@color/accent"/>
+    <Item name="pressed-color" value="#193E8C"/>
+    <Item name="disabled-color" value="#7184A8"/>
+    <Item name="focus-ring-color" value="#C4D6FF"/>
+    <Item name="corner-radius" value="10"/>
+    <Item name="font-weight" value="600"/>
+  </Style>
+</Theme>
+```
+
+```xml
+<Flex style="Card Compact">
+  <Label text="账户设置" font-size="22" font-weight="700"/>
+  <Button text="保存" on-click="save"/>
+</Flex>
+```
+
+用 `LoadThemeFile` 加载主题，再把主题传给 `LayoutOptions::theme_`。同一份布局可以用不同的主题文件构建。`background-gradient` 使用 `角度 起始色 结束色`，零度向右、九十度向下。`shadow` 使用 `水平偏移 垂直偏移 模糊标准差 颜色`，两个属性都可以设为 `none`。边框和阴影属于绘制属性，布局空间通过 `padding`、`gap`、尺寸等 Yoga 属性配置。
+
+标签、按钮、输入框和数值编辑器支持 `font-family`、`font-weight` 和 `font-style`，字体通过桌面系统字体查找和回退。标签和按钮上的 `text-align` 支持 `left`、`center`、`right` 和 `auto`。按钮还支持 `focus-ring-width`，输入框支持 `outline-color`、`outline-width` 和焦点态 `accent-color`。
+
+输入框支持 `text-vertical-align="top|center|bottom"`。单行默认以主字体字高居中，多行默认靠上。占位文字和录入值使用同一套基线计算。居中的单行输入框将可见光标放在文本区中央。输入法查询会用当前布局、输入状态和待应用的滚动位置计算光标矩形，与下一帧绘制共用几何结果。内容超过可视区时仍可滚动查看。`placeholder-color` 可覆盖占位文字颜色，`inherit` 恢复默认颜色。
+
+`SvgView` 默认按固有宽高比居中显示，可用 `content-fit="stretch"` 让走势曲线等矢量资源随布局区域分别缩放两轴。
+
+### 旋转、缩放和平移元素
+
+`transform` 是 `Element` 的通用属性。普通 Skia 控件、容器和它的子树共用同一套二维仿射变换，Yoga 仍用原来的尺寸排版。`transform-origin` 默认是元素中心，支持逻辑像素、百分比以及 `left`、`center`、`right`、`top`、`bottom`。鼠标命中和 DOM 事件坐标使用逆矩阵，tile 局部更新同时清理旧位置和新位置。
+
+```xml
+<Button text="预览" width="120" height="36" transform-origin="50% 50%"
+        transform="translate(12px, 6px) rotate(-8deg) scale(1.1)" />
+```
+
+XML 支持 `matrix(a,b,c,d,e,f)`、`translate`、`translateX/Y`、`rotate`、`scale`、`scaleX/Y`、`skew`、`skewX/Y` 及 `none`。C++ 可以在动画回调里调用 `SetTransform(const SkMatrix&)`。当前原生 WebView 可随场景平移和正向轴对齐缩放，旋转、斜切和镜像仍需要原生合成配合。
+
+Skia 元素可用 XML `z-index` 或 C++ `SetZIndex()` 设置同一父容器内的叠放顺序。数值越大，绘制层级越高，重叠时越先接受指针命中。同值时，父容器当前子元素列表中位置靠后的元素在上层。默认值和 `auto` 均为 `0`。Yoga 布局和键盘导航按子元素列表顺序处理。原生 WebView 的系统合成层由各平台后端管理。
+
+`ElementHost::PickElement({x, y})` 使用以客户区左上角为原点的逻辑像素坐标，返回最前面、最深层的组件。它使用当前布局、变换、滚动偏移、父级裁剪和同窗弹层，不派发输入事件。禁用和透明组件仍可拾取，隐藏组件和客户区外的坐标会跳过。原生工具窗的坐标属于它自己的宿主窗口。
+
+### 交互状态与透明度
+
+所有元素都可以通过 `GetState()` 查询 `NORMAL`、`HOVER`、`FOCUS` 或 `DISABLED`。同时满足多个条件时按禁用、焦点、悬停、普通的顺序取样式。鼠标位于子元素上时，父元素也处于悬停。静态元素可用 `focusable="true"` 加入键盘焦点导航，容器可用 `enabled="false"` 或 `disabled="true"` 禁用整棵子树的交互。重新启用父容器后，子元素按各自原有的设置恢复输入。
+
+状态样式可应用在 XML 元素和主题的 `Item` 上。支持 `normal-`、`hover-`、`focus-` 和 `disabled-` 四种前缀，以及 `background`、`border-color`、`opacity` 三种绘制属性。某一状态没有配置的属性使用 `normal-` 值或组件原本的样式。C++ 可用 `SetStateStyle()` 替换某个状态的绘制配置。
+
+```xml
+<Button text="保存" normal-background="#1F513F" hover-background="#296950"
+        focus-background="#204E87" disabled-opacity="0.45" />
+<Flex opacity="0.6" />
+```
+
+`opacity` 和 `SetOpacity()` 接受 `0` 到 `1`。Skia 先绘制元素和子树，再按透明度合成，因此重叠子元素不会重复应用父级透明度。透明度只参与合成，交互开关由 `enabled` 控制。AppKit 原生 WebView 支持网页表面透明度，Windows WebView2 的 HWND 后端保留系统独立合成。
+
+### 在 Skia 界面中嵌入网页
+
+`WebView` 和 `Button`、`TextField` 等控件可以放在同一棵 XML 布局树中。Yoga 为浏览器安排位置和大小。原生子视图负责网页绘制和输入，跟随父容器的矩形裁剪、滚动和显示状态。隐藏后再显示会保留页面，组件从树中移出时会释放浏览器。
+
+```xml
+<Flex width="100%" height="100%" gap="8">
+  <Button text="项目文档" height="36" />
+  <WebView id="docs" width="100%" flex-grow="1" src="https://example.com/" />
+</Flex>
+```
+
+使用 `src` 加载 HTTP(S) 或 `about:blank`。应用自己的 HTML 可通过 XML `html` 属性或 `WebView::SetHtml()` 加载。`GetStatus()` 返回初始化状态。组件工作台的 **WebView** 样例使用离线网页，可运行 `xmake run ui_gallery --component WebView`。
+
+应用可用 `SetCustomUserAgent()` 或 XML `user-agent` 属性设置后续请求使用的 UA。空字符串恢复原来的 UA 字符串，已经打开的页面可用 `Reload()` 重新请求。`StopLoading()`、`GoBack()`、`GoForward()`、`GetNavigationState()` 和 `GetLoadProgress()` 用于操作与查询。`EvaluateJavaScript()` 在当前顶层页面执行脚本并异步返回 JSON。应用可保留一个 `WebNavigationDelegate` 来允许或拒绝顶层导航，接收开始、成功和失败事件。
+
+AppKit WebView 默认在 WebKit 的 UA 后追加本机 Safari 版本标识，让识别浏览器的站点发送桌面版页面。显式设置的 `user-agent` 优先，清除后恢复桌面标识。找不到 Safari 版本时使用 WebKit 自带的 UA。Windows 使用 WebView2 的默认 UA。对照 Chrome 时应使用相同的 CSS 视口尺寸、页面缩放和登录状态。macOS WebKit 与 Chrome Blink 的渲染实现有差异，字体、CSS 和站点功能仍可能不同。 [WebKit 的 Safari UA 说明](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/) [Chromium Blink](https://www.chromium.org/blink/)
+
+在 macOS 原生回归使用的 `run-clean.py` 构建中，先构建 `ui_web_demo`，再运行 `python3 benchmark/ui/tests/webview-chrome-parity.py "$NXR_TEST_RUN_DIR/build/macosx/arm64/release/ui_web_demo"`。脚本以临时配置启动 Chrome，对照两个浏览器是否收到同一份桌面 HTML，并比较 CSS Grid 和 Flex 的元素坐标。
+
+`xmake run ui_web_demo` 用 Skia 输入框和按钮控制同窗的原生 WebView，启动时打开百度。可追加 `--url URL` 和 `--user-agent UA` 对照目标站点。普通模式用不透明的网页表面显示；`--layers` 将网页表面的 `opacity` 设为 0.62，使背后的 Skia 标签可见。`WebView::SetForegroundImage()` 将被动的 Skia 光栅图像放到浏览器上方，网页继续接收这个区域的鼠标输入。WebKit 初始化由主队列在当前帧提交之后执行，示例分别记录 Skia 首帧与 WebKit 加载进度。
+
+一次本机前后对照中，从程序入口到 Skia 首帧提交由 1261 ms 降至 420 ms，到 WebKit 报告加载完成由 1810 ms 降至 1543 ms。页面的端到端加载时间包含服务器响应和浏览器缓存的影响。
+
+macOS 使用系统 `WKWebView`。Windows 配置时传入 `--ui_webview2_sdk=/path/to/extracted-sdk`，运行时在应用可执行文件旁放置对应架构的 `WebView2Loader.dll`，系统需有 WebView2 Runtime。当前 Win32 路径适用于普通窗口和非 layered 无边框窗口，支持在同一布局中并排显示网页和 Skia 控件。Win32 的透明叠放和 layered 窗口，以及 Linux X11 和 Wayland 的浏览器适配仍待接入。 [Microsoft WebView2 部署文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+
+### 注册应用自己的组件
+
+单个控件可以继承 `Element` 并实现 `MeasureContent()` 和 `OnDraw()`，可组合的容器继承 `ElementGroup`。用 `SetAttribute()` 接受组件属性，把通用属性交给基类。用 `EmitEvent()` 发布业务事件，XML 可以用 `on-*` 绑定。复合组件可以覆盖 `GetPointerFocusTarget()`，把点击装饰区时的焦点交给内部编辑器。
+
+```cpp
+#include <ui/builder/view-factory.h>
+#include <ui/builder/layout-builder.h>
+#include "workspace-panel.h"
+
+XOS::UI::ViewFactory factory;
+factory.Register<WorkspacePanel>("WorkspacePanel", {
+    .after_children_ = {"selected-child"},
+    .after_configuration_ = {"on-selection-changed"},
+    .file_attributes_ = {"preview-file"},
+});
+
+XOS::UI::LayoutOptions options;
+options.factory_ = &factory;
+```
+
+`after_children_` 中的属性在子节点装好后按声明顺序设置。`after_configuration_` 可以让 XML 事件绑定从运行时开始生效。`file_attributes_` 中的路径以布局文件目录为基准，也可以引用主题资源。组件自行管理所有子节点时，可在注册时设置 `accepts_children_ = false`。有构造参数的组件可以通过 `RegisterDefinition()` 提供自定义工厂。
+
+### 分割布局和数值输入
+
+```xml
+<SplitView orientation="horizontal" divider-size="8" flex-grow="1">
+  <SplitPane minimum-size="140" weight="1">
+    <SpinBox range="1 24" step="1" value="4" on-value-changed="setColumns" />
+  </SplitPane>
+  <SplitPane minimum-size="180" weight="2">
+    <DoubleSpinBox range="0.25 4.00" step="0.05" value="1.00" />
+  </SplitPane>
+</SplitView>
+```
+
+`SplitView` 接受多个 `SplitPane`，可以横向或纵向布局。拖动分隔条会调整相邻面板。聚焦分隔容器后，方向键调整尺寸，Shift 加方向键细调，Home 和 End 移到当前分隔条的边界，空格选择下一条分隔条。`minimum-size` 是空间允许时的面板最小尺寸，狭窄窗口下由 Yoga 按比例缩小。`on-divider-moved` 的事件值是分隔条前方面板的索引字符串。
+
+`SpinBox` 默认输入整数，`DoubleSpinBox` 默认保留两位小数。`decimals` 可设为 0 到 9，`wrapping` 控制边界循环。用户可输入、粘贴、按上下方向键或点击步进按钮。回车、失焦和步进会确认输入，Escape 恢复上次有效值。`on-value-changed` 携带 `double`。小数输入采用带符号的点号格式。
+
+## 组件对应关系
+
+| NXR 组件 | Android | UIKit | AppKit | Qt Widgets 对应用途 |
+|---|---|---|---|---|
+| `View` | View | UIView | NSView | `QWidget` 基础组件 |
+| `Flex`、`LinearLayout` | ViewGroup、LinearLayout | UIStackView | NSStackView | `QBoxLayout`、`QHBoxLayout`、`QVBoxLayout` |
+| `Label`、`TextView` | TextView | UILabel | NSTextField 的标签模式 | `QLabel` 文本用途 |
+| `ImageView` | ImageView | UIImageView | NSImageView | `QLabel` 图像用途 |
+| `Button`、`ImageButton` | Button、ImageButton | UIButton | NSButton | `QPushButton`、`QToolButton` 的普通命令和图标用途 |
+| `ComboBox` | Spinner | 选择菜单 | NSPopUpButton | `QComboBox` 的只读选项选择 |
+| `CalendarView`、`DatePicker` | CalendarView、DatePicker | UICalendarView、UIDatePicker 的日期模式 | NSDatePicker 的日期模式 | `QCalendarWidget` 与 `QDateEdit` 的日历选择 |
+| `TextField`、`EditText` | EditText | UITextField、UITextView | NSTextField、NSSecureTextField、NSTextView | `QLineEdit` 和 `QPlainTextEdit` 的纯文本用途 |
+| `SpinBox`、`DoubleSpinBox` | NumberPicker 与数值编辑 | UIStepper 与 UITextField | NSStepper 与 NSTextField | `QSpinBox`、`QDoubleSpinBox` 的数值编辑与步进 |
+| `CheckBox`、`RadioButton`、`Switch` | CheckBox、RadioButton、Switch | UISwitch、UIButton 的选择模式 | NSButton 的复选和单选模式、NSSwitch | `QCheckBox`、`QRadioButton` |
+| `Slider`、`SeekBar` | SeekBar | UISlider | NSSlider | `QSlider` 的横向输入 |
+| `ProgressBar`、`ActivityIndicator` | ProgressBar | UIProgressView、UIActivityIndicatorView | NSProgressIndicator | `QProgressBar` 的进度和忙碌反馈 |
+| `ScrollView`、`ScrollBar` | ScrollView 的滚动区域与滑块 | UIScrollView 的滚动区域与指示器 | NSScrollView、NSScroller | `QScrollArea`、`QScrollBar` 的纵向滚动 |
+| `ListView`、`RecyclerView` | RecyclerView、ListView | UITableView、列表式 UICollectionView | NSTableView 的单列列表 | `QListView` 的固定行高列表 |
+| `TabView`、`TabPage` | TabLayout 与分页内容 | UITabBar 与分页内容 | NSTabView | `QTabWidget` 与分页内容 |
+| `StackedView` | ViewFlipper 的手动分页 | 自定义分页容器 | 隐藏标签栏的 NSTabView | `QStackedWidget`、`QStackedLayout` 的单页模式 |
+| `SplitView`、`SplitPane` | 可调整尺寸的多窗格布局 | 自定义多窗格容器 | NSSplitView、NSSplitViewItem | `QSplitter` 的多窗格布局与分隔条 |
+| `Dialog`、`MessageBox` | Dialog、AlertDialog | 自定义模态控制器、UIAlertController | 自定义模态窗口、NSAlert | `QDialog`、`QMessageBox` |
+| `CanvasView`、`SvgView`、`LottieView` | 自定义绘制 View、矢量资源、LottieAnimationView | 自定义绘制 UIView、矢量图像、LottieAnimationView | 自定义绘制 NSView、矢量图像、LottieAnimationView | 自绘 `QWidget`、`QSvgWidget`，Lottie 使用 Skottie |
+
+`StackedView` 支持同时保留多个页面的状态，可以用 `current-index` 初始化页面，用 `SetCurrentIndex()` 或 `SetCurrentView()` 切换。`on-current-changed` 可绑定运行时选页事件，事件值是页索引字符串，空栈使用 `-1`。应用可以动态插入、移动和删除页面。
+
+```xml
+<StackedView current-index="1" on-current-changed="pageChanged">
+  <Flex id="overview" flex-grow="1" />
+  <Flex id="details" flex-grow="1" />
+</StackedView>
+```
+
+`Dialog::Open()` 接收 XML 或 C++ 构建的任意视图树，用于定制表单和弹窗。`MessageBox::Show()` 默认显示单按钮 Alert，也可以指定多个操作、初始焦点、Esc 对应的操作和主题。关闭回调在原生窗口释放且所属窗口恢复输入后收到按钮索引，关闭按钮直接关窗时收到 `std::nullopt`。捕获阶段的 `key-command` 事件通过 `ViewEvent::GetValue()` 提供 `TextCommand`，自定义组件可以调用 `PreventDefault()` 接管按键。
+
+`ComboBox` 的下拉列表复用 `ListView`，只创建视口附近的选项。`items` 用 `|` 分隔，包含任意字符的选项可以通过 `SetItems()` 传入。`selected-index` 从零开始，`-1` 表示显示 `placeholder`。方向键、Home 和 End 移动高亮，Enter、空格或点击选项提交选择。Esc、Tab、窗口失焦、点击外部或锚点滚出视口都会关闭弹出层。`on-selection-changed` 携带索引字符串，也可以使用类型化的 `SetOnSelectionChanged()`。`SetOptionsSize()` 和 `SetOptionRowHeight()` 可调整已经展开的列表，保留键盘焦点及高亮。下拉宽度为 `0` 时跟随输入栏。
+
+```xml
+<ComboBox items="自动|浅色|深色" selected-index="0" on-selection-changed="changeAppearance"
+          popup-width="0" popup-max-height="224" popup-row-height="32" popup-background="#FFFFFF"
+          popup-text-color="#1E293B" popup-highlight="#DBEAFE" />
+```
+
+自定义组件可使用 `Popup::Open(anchor, content, preferredSize)` 在同一个窗口叠放任意已分离的 XML 或 C++ 视图树。锚点需要先完成布局，弹出层随布局和滚动移动，底边空间不足时可翻转至上方，并按窗口边界裁剪。每个宿主保留一个临时弹出层。点击外部关闭时，同一按下与释放不会触发底层控件。
+
+`ComboBox` 通过 `Popup::OpenToolWindow()` 使用单独的原生下拉窗口。AppKit 使用无激活工具面板，Win32 使用无激活工具窗口，X11 使用 override-redirect 窗口，Wayland 使用 xdg-shell v3 的 `xdg_popup`。菜单仍由 Skia 绘制，键盘焦点保留在触发控件。旧版 xdg-shell 和无原生窗口的测试宿主使用同窗弹层。
+
+`xmake run ui_tests --native-appkit-popup` 在真实 AppKit 窗口中验证下拉菜单随窗口缩放，移到屏幕边缘时翻转，以及鼠标选中、键盘取消、点击外部关闭和连续开关后的资源释放。
+
+### 月历与日期选择
+
+`CalendarView` 用 Yoga 排列月历，用 Skia 绘制日期和选择状态。`DatePicker` 用同一个月历作为弹层。两者都支持 `date`、`minimum-date`、`maximum-date`、`disabled-dates` 和 `first-weekday`。日期使用 `YYYY-MM-DD`。上下限可包含在选择范围内，单个禁选日期用 `|` 分隔。星期从周日 `0` 到周六 `6`。方向键移动一天或一周，Shift 加上下方向键移动一月，Home 和 End 移动到月内边界，Enter 和空格确认。Escape 取消弹层预览并恢复焦点，Tab 关闭弹层并继续遍历。
+
+```xml
+<Flex gap="12">
+  <CalendarView date="2028-02-29" minimum-date="2028-02-01" first-weekday="1"
+                accent-color="#275FC9" on-date-changed="setCalendarDate" />
+  <DatePicker placeholder="Choose a review date" maximum-date="2028-12-31"
+              calendar-background="#FFFFFF" calendar-accent-color="#275FC9" allow-clear="true"
+              on-date-changed="setReviewDate" on-date-input-invalid="showDateError" />
+</Flex>
+```
+
+`date-changed` 在实际值变化时发送 ISO 字符串，清空时发送空字符串。`CalendarView` 另有 `date-selected`，每次用户确认都触发。同一窗口可以用主题设置月历背景、边框、字色、字体和选中颜色。日历读取语言文件中的 `calendar.first-weekday`、`calendar.month-title` 和 `calendar.weekday.sun` 到 `calendar.weekday.sat`。日期选择器读取 `calendar.placeholder` 和 `calendar.date-label`，日期格式模板支持 `{year}`、`{month}` 和 `{day}`。
+
+`DatePicker` 默认可以直接键入或粘贴 `YYYY-MM-DD`。它使用同一个日期模型校验手动录入和日历选择。Enter 或离开编辑区确认有效内容，Escape 放弃当前草稿。非法草稿在 Enter 后保留供修改，并触发 `on-date-input-invalid`，事件值为原始文本。离开编辑区时恢复上次确认的值。编辑期间保留 IME 预编辑、选区、撤销和重做，失焦后可按当前语言显示日期。通过 `input-read-only="true"` 切换为日历选择，`allow-clear` 控制清除按钮，点击时触发 `on-clear`。
+
+`DateRangePicker` 使用同一个月历逐步选择起止日期，可跨月导航。选第一个日期后，鼠标或方向键预览区间，两端都确认后才触发 `on-date-range-changed`。日历选择自动将两端按日期排序。禁选配置限制两个端点，区间中间可以包含禁选日期。Escape 或点击弹层外部放弃未完成的选择。输入栏也可直接编辑 `YYYY-MM-DD|YYYY-MM-DD`。输入和 XML 值需按日期排序。C++ 中用 `DatePicker::SelectionMode::RANGE` 构建，用 `SetDates()` 与 `GetDates()` 一次读写两个端点。`calendar.range-placeholder` 和 `calendar.range-label` 可用于本地化空值提示和显示文本，显示模板支持 `{start}` 和 `{end}`。
+
+```xml
+<DateRangePicker date-range="2028-02-26|2028-03-05" width="100%" height="36"
+                 minimum-date="2028-02-01" disabled-dates="2028-03-01"
+                 calendar-range-color="#DBEAFE" on-date-range-changed="setProjectDates"
+                 on-date-range-input-invalid="showDateError" />
+```
+
+单日期和区间选择器都可以用 `calendar-width` 和 `calendar-height` 独立设置下拉面板大小。宽度为 `0` 时跟随输入栏。运行中可用 `SetCalendarSize()` 调整已打开的面板。
+
+日历和日期选择器的 XML 样例在 [calendar.xml](../../benchmark/ui/samples/design/calendar.xml)，可通过设计稿预览工具打开。
+
+```sh
+xmake run ui_design_preview --layout benchmark/ui/samples/design/calendar.xml \
+  --theme benchmark/ui/samples/design/calendar-theme.xml --size 700 416
+```
+
+### 运行时调整组件尺寸
+
+所有 `Element` 组件共用 `SetSize(SkSize)` 和 `SetSize(width, height)`。前者使用逻辑像素，后者接受和 XML 相同的值，例如 `SetSize("75%", "auto")`。两轴都通过校验后才更新尺寸。用 `SetAttribute()` 可以单独更新一轴，或设置 `min-width`、`min-height`、`max-width` 和 `max-height`。约束设为 `none` 即移除该约束。Yoga 在下一帧按父容器重新布局，绘制阶段应用屏幕像素倍率。自定义弹层可用 `Popup::Resize()` 在打开时调整尺寸并保留内容和焦点。
+
+Qt 对照以 Qt Widgets 官方组件目录为基准。还需要独立实现可编辑下拉选择、日期区间、时间和富文本编辑，分组框和工具盒，表格树与列视图、菜单栏、工具栏、状态栏、停靠和文件、颜色等专用对话框。现有分割容器仍有独立分隔控件和完整窗格折叠等功能差距。数值步进框后续还需支持本地化小数分隔符和长按连发。布局、数据模型与委托、无障碍和专用图形场景也需要继续补齐。 [Qt Widgets 官方组件目录](https://doc.qt.io/qt-6/widget-classes.html)
+
+Ant Design 6.7.2 的组件和行为逐项记录在 [组件验收清单](../../benchmark/ui/ant-design-acceptance.md)。
+
+## 引擎验收
+
+项目级易用性和稳定性以 Qt Widgets 的同功能实现作对照。使用同一组交互任务检查 XML 创建界面、绑定事件、注册自定义组件、替换主题和处理布局错误，记录所需步骤、修改文件和诊断可读性。 [Qt Designer 的 XML 界面](https://doc.qt.io/qt-6/designer-using-a-ui-file.html)
+
+稳定性验证覆盖 AppKit、Win32、X11 和 Wayland 的窗口生命周期、焦点、输入法组合与提交、剪贴板、拖动缩放、视图树变更以及大列表快速跳转和追加。大列表对照使用相同数据、窗口尺寸、像素比例、测试操作与构建模式，分别记录首屏、滚动、输入延迟、内存和错误。Qt 侧使用列表模型和委托。 [Qt 模型与视图](https://doc.qt.io/qt-6/model-view-programming.html) [Qt Test](https://doc.qt.io/qt-6/qtest-overview.html)
+
+`xmake run ui_tests --benchmark-dense` 在 1600×800 逻辑像素、2× 的 Skia 光栅表面上分别绘制两万个实色元素和两万个每帧改变颜色的自绘元素。每个场景测量 160 帧，校验各元素的绘制结果，并统计超过 16.67 ms 的帧数。`xmake run ui_chat_demo --benchmark` 另行测量每张列表 20 万条记录时的滚动和批量刷新。两项基准的计时范围是 CPU 上的布局、更新或光栅化。
+
+```sh
+xmake run ui_tests --benchmark-dense-native 20000 gpu
+xmake run ui_tests --benchmark-dense-native 50000 gpu
+xmake run ui_tests --benchmark-dense-native 50000 cpu
+xmake run ui_tests --benchmark-dense-native 50000 gpu fills
+xmake run ui_tests --benchmark-dense-native 50000 gpu damage
+xmake run ui_tests --show-dense-tiles
+xmake run ui_tests --benchmark-layout
+xmake run ui_tests --benchmark-list-heights
+```
+
+原生密集基准使用 800×500 逻辑像素的窗口。每个自绘元素占据一块可见区域，每帧切换颜色。预热 12 帧后测量 160 个原生显示节拍驱动的帧，逐帧检查渲染模式与实际自绘调用数。报告记录首次 Yoga 布局、帧准备和绘制、原生提交和提交间隔。渲染计时截止到后端接收提交。
+
+在 Apple Silicon 的 macOS Release 构建上，物理尺寸为 1600×1000，输出为 60 Hz。2 万元素使用 Metal 时每秒提交 60.07 帧，帧准备到提交的 p95 为 8.42 ms。5 万元素使用 Metal 时每秒提交 51.49 帧，p95 为 19.61 ms，其中准备和绘制的 p95 为 18.67 ms。5 万元素使用 CPU 时每秒提交 35.96 帧，p95 为 16.39 ms，提交间隔的 p95 为 32.98 ms。
+
+`fills` 使用交错颜色的普通元素绘制同尺寸的网格。GPU 合批处理共享裁剪和坐标变换的连续不透明实色矩形，保持子元素的绘制顺序。每批包含至多 1024 个矩形，5 万个矩形在此场景中由 49 次 Skia 绘制调用提交。同一台 macOS 主机上，两轮配对测试测得完整帧工作 p95 从 13.53–14.23 ms 降到 1.32–5.70 ms。GPU 回归逐像素比较合批和逐个绘制的输出，覆盖分批边界、缩放、裁剪、叠放和自绘穿插。
+
+`damage` 让 5 万个自绘元素始终可见，每帧只改变一个元素。macOS Metal Release 在 1600×1000 物理像素、2× 和 60 Hz 下，每个采样帧的自绘回调由 50,000 次降到 4 次。原生完整帧工作 p95 从 20.28 ms 降到 5.29 ms，局部补绘每秒提交约 60 帧。`--show-dense-tiles` 打开相同规模的交互网格，鼠标移动时只更新原先和当前的高亮元素。
+
+跳过没有帧源的子树后，同机复测中局部补绘的完整帧工作 p95 从 5.45 ms 降到 1.16 ms。5 万个自绘元素每帧都变化时，完整帧工作 p95 为 19.57 ms，约每秒提交 52 帧。
+
+`--benchmark-layout` 在 50,000 个 flex-wrap 子项上分别计时纯 Yoga 缩放、完整 Element 缩放和行高改动。纯 Yoga 缩放覆盖无边距样式、四分之一子项设置边距等属性、以及全部子项设置这些属性。Yoga 为每个容器的逐行布局复用临时数组，只有存在可伸缩子项且确实有剩余空间时才执行第一阶段的约束分配。布局回归覆盖换行、无换行、双向布局、最小最大尺寸、自动边距和 `display: contents`。
+
+同机交替运行的独立 Yoga 测试中，5 万个子项交替换行时，每次布局的临时分配请求从 251 次、100,600,000 字节降到 9 次、4,088 字节。两版重排耗时的 p95 均约为 46–47 ms。512 棵不同的布局树在六种尺寸和方向组合下的前后结果校验一致。
+
+后续在边距、内边距、边框和定位偏移未设置时跳过对应的查找，像素取整改用截断计算小数部分。两轮同机交替测试中，无边距样式的缩放 p95 从 51.2–51.4 ms 降到 48.1–48.7 ms，四分之一子项设置这些属性时从 54.3–55.1 ms 降到 52.8–53.0 ms。全部子项设置这些属性时，p95 从 60.8–62.5 ms 变为 62.9–63.1 ms。4,096 次布局与 100 万组像素取整的结果哈希前后一致。布局对照包含样式复制及清除、双向布局、测量节点的取整和小数像素比例。
+
+行高索引基准单独测量 5 万行模型的累计位置更新。一次更改 512 行的平均耗时从约 3.34 µs 降到 0.60 µs，一次更改全部 5 万行从约 235 µs 降到 56 µs。下方的原生聊天基准测量完整的滚动与更新路径，同轮配对测试中滚动时批量更新约每秒提交 60 帧，提交间隔 p95 为 16.78 ms。输入到提交的 p95 为 16.84 ms，滚动与输入结束时进程峰值常驻内存约为 137 MiB。
+
+使用估算行高的列表也会在批量更新时合并累计高度和已测行数。同机 Apple M4 Release 交替跑两轮，5 万行索引中一次更新 512 行的平均耗时由 13.89–14.92 µs 降到 0.78–0.80 µs，一次更新全部 5 万行由 695–703 µs 降到 78–80 µs。回归还校验了非整数估算下按行索引跳转、批量更新视口上方的行时保留滚动锚点，以及非法批次不改变索引。
+
+布局回填会跳过行高未变的已测行，并按连续的变化区间合并索引更新。只有本轮实际写入行高时，才记录并恢复滚动锚点。24 行连续变化的索引回填微基准在同机交替运行，CPU 时间由每次 0.964–0.965 µs 降到 0.309–0.314 µs。24 行高度均未变化时，由 0.283–0.295 µs 降到 0.012–0.013 µs。计时覆盖测量结果的比较、索引更新及更新前的锚点查找。
+
+在有窗口管理器的桌面会话中运行 `xmake run ui_chat_demo --benchmark-native`。Linux 可追加 `x11` 或 `wayland` 指定后端。程序打开真实窗口并装载各 5 万条会话和消息，先经滚轮命中测试连续滚动两张列表，再在滚动期间每帧批量更新 512 条消息的行高并刷新已实例化的行。随后测试文本提交、退格、系统最大化和还原。报告记录提交率、原生节拍等待、收到节拍到开始绘制的时间、Skia 绘制、GPU 像素读回、后端提交、输入延迟、峰值常驻内存和实例化行数。X11 还记录原生刷新计数跨过多个刷新周期的次数。读回时间包含等待 GPU 完成前序绘制的时间。批量更新阶段另计处理输入、更新、布局、绘制及提交的实际工作耗时。60 Hz 输出每帧预算约 16.67 ms。计时截止到后端接受或排队提交像素，合成器最终呈现时间需要另行测量。
+
+原生键盘基准分别在空闲编辑器和两张列表持续滚动、每帧更新 512 行时交替输入 `a` 与退格，各验证 32 次。每次先核对输入框实际内容，再匹配首次在编辑后开始绘制且已提交的帧。报告分开记录编辑处理、等待绘制和帧工作，以及分发到提交的总延迟。计时从按键进入编辑器事件分发开始，截止于窗口后端提交。AppKit 使用本进程的事件队列，Win32 使用本进程窗口的消息队列。Linux 驱动为每轮创建独立 Xvfb 桌面，再通过 X11 或嵌套 Weston 注入键盘事件。 [AppKit 事件队列](https://developer.apple.com/documentation/appkit/nsapplication/postevent(_:atstart:)) · [Win32 消息队列](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-postmessagew)
+
+```sh
+xmake run ui_chat_demo --benchmark-native --verify-performance
+xmake run ui_chat_demo --benchmark-native-input
+xmake run ui_chat_demo --benchmark-native-input --verify-performance
+python3 benchmark/ui/tests/chat-native-keys.py /path/to/ui_chat_demo x11
+python3 benchmark/ui/tests/chat-native-keys.py /path/to/ui_chat_demo wayland
+```
+
+基准记录每次提交的间隔，报告 p50、p95、最大值及长帧数量。批量更新另外记录行高更新、可见行刷新、绘制目标获取、Skia 绘制和后端提交各阶段的耗时。`--verify-performance` 要求输出报告刷新率，并核对实际使用的 Skia 渲染模式。纯滚动、边滚动边更新及三项并发各阶段都要求平均提交率至少达到刷新率的 95%，间隔 p95 不超过 1.5 个刷新周期，最长间隔不超过 3 个周期。批量更新阶段的实际工作 p95 上限为 1 个周期，键盘分发和连续缩放各自到提交的 p95 上限为 2 个周期。超出任一边界时进程返回非零。可用 `--benchmark-native --verify-performance` 单独验收滚动和窗口几何，并通过宿主接口检查文本提交和退格。原生键盘与滚动并发的验收使用 `--benchmark-native-input --verify-performance`。没有刷新率的 Xvfb 输出仍可用默认模式记录完整测量。
+
+Linux ARM64 虚拟机用 Mesa 软件驱动运行 Skia GPU 路径，分别以 X11、Wayland、Wayland、X11 的顺序在独立桌面运行。两轮 Wayland 在滚动、更新与打字同时进行时每秒提交 59.07–59.09 帧，按键分发到提交的 p95 为 13.72–14.16 ms，峰值常驻内存为 217.04–217.57 MiB。X11 两轮分别每秒提交 55.73 和 59.39 帧，p95 为 23.50–30.60 ms，峰值常驻内存为 206.51–211.70 MiB。两个后端的编辑处理 p95 均不超过 0.05 ms。X11 的延迟变化发生在等待绘制与绘制到提交阶段，物理 X11 输出仍待复核。
+
+AppKit Metal 在 1960 × 1340、2×、60 Hz 的严格原生键盘轮次通过。批量阶段的行高更新与可见行刷新 p95 均为 0.02 ms，Skia 绘制 p95 为 1.11 ms，整帧工作 p95 为 1.78 ms。更新、滚动和按键同时发生时每秒提交 59.99 帧，按键分发到提交 p95 为 1.28 ms，连续缩放 p95 为 2.50 ms，峰值常驻内存为 137.62 MiB。同一轮的 AppKit CPU 通过独立滚动和缩放验收，原生键盘在混合负载期间未能将按键入队。
+
+AppKit 在临时的 60 Hz 系统显示输出上走 Metal，物理客户区为 1960×1340，倍率为 2×。两张列表滚动、每帧批量更新与打字同时进行时每秒提交 60.00 帧，按键分发到提交的 p95 为 17.39 ms，编辑处理的 p95 为 0.04 ms，峰值常驻内存为 136.28 MiB。窗口已显示但没有键盘焦点时，从当前显示器的 Core Video 获取原生节拍。`xmake run ui_tests --native-appkit-clock` 验证连续两次原生回调及后续帧提交。
+
+本次 AppKit GPU 回归在 1960×1340 物理像素、2× 和 60 Hz 下，纯滚动与每帧更新 512 行都测得每秒提交 60.00 帧。批量更新的实际工作 p95 为 0.48 ms，文本编辑到提交的 p95 为 16.75 ms。两张列表合计最多实例化 45 行，整个过程峰值常驻内存为 137.11 MiB。窗口最大化与还原分别在约 354 ms 和 352 ms 后提交目标尺寸的画面。
+
+AppKit 上，同一基准还会在最大化之前按原生显示节拍执行 80 次客户区尺寸变化，从 980×670 逻辑像素缩到 900×630，再回到原尺寸。每一步核对提交尺寸与布局，并分别报告尺寸请求到提交、表面获取、绘制和原生提交的时间。显示回调发出的尺寸变更纳入当前帧的几何快照。绘制期间发生的新变更仍会作废旧尺寸的帧。修复前，80 次更新都在后续帧才提交，尺寸请求到提交的 p95 为 5.95–6.63 ms。修复后，80 次更新均在本次显示节拍内提交，p95 为 4.30 ms。回归同时覆盖绘制途中改变尺寸的情况。
+
+X11 使用独立的 XCB 连接发出同样的 80 次尺寸请求，检查窗口管理器和 X Server 的异步配置最终得到对应尺寸的帧。报告另列等待新尺寸期间提交的其他帧，以及从收到原生几何事件到提交的时间。
+
+Win32 按显示节拍调整现有 HWND 的客户区，使用与 AppKit 和 X11 相同的 80 步序列。Wayland 的连续缩放使用下方的独立 `wayland-configure.sh` 验证，由测试合成器发送 `xdg_toplevel.configure`。
+
+另一次在同一 Xvfb 虚拟桌面上连续运行三轮 X11 键盘基准，滚动、更新与打字同时进行时每秒提交 59.72–60.12 帧，按键分发到提交的 p95 为 15.01–26.97 ms。纯滚动及带更新的 180 帧中没有跳过 Present 刷新计数，服务端相邻通知的时间戳间隔 p95 为 28.12–29.19 ms。客户端收到节拍到绘制的 p95 小于 0.01 ms，后端提交工作 p95 为 4.23–4.35 ms。这组测量覆盖虚拟输出和 Mesa 软件驱动，物理屏幕的呈现延迟仍待测量。
+
+最新 AppKit 回归在 2×、60 Hz 下验证了全部 80 次尺寸变化都在同一显示节拍提交，尺寸请求到提交的 p95 为 1.51 ms，期间没有提交其他尺寸。两阶段滚动均为约 60 帧每秒。
+
+在 Apple M4 的 1960×1340、2×、60 Hz 输出上，两轮 Metal 验收均通过。三项并发的提交率为 59.95–59.98 帧每秒，间隔 p95 为 18.02–18.43 ms，按键分发到提交的 p95 为 3.33–3.64 ms。连续缩放 p95 为 1.84–2.11 ms，峰值常驻内存为 138.61–139.02 MiB，两个列表合计最多实例化 44 行。较早一轮 Metal 中，验收发现一次 83.52 ms 的批量更新提交间隔。另一次选用 CPU 的验收测得纯滚动 55.74 帧每秒，空闲输入时按键分发到提交的 p95 为 34.16 ms，这两项超出验收边界。
+
+Linux ARM64 的 Xvfb 和嵌套 Weston 各跑一轮，均通过交互检查。三项并发的提交率分别为 59.96 和 59.66 帧每秒，间隔 p95 为 20.56 和 19.60 ms，峰值常驻内存为 222.94 和 225.91 MiB。X11 的 80 次缩放到提交 p95 为 4.59 ms。在未报告刷新率的 Xvfb 会话中另跑一轮严格验收，报告保留测量并返回失败状态。
+
+AppKit CPU 在相同的 1960×1340、2×、60 Hz 条件下以改动前、改动后、改动后、改动前的顺序交替运行。接到显示节拍至开始绘制的 p95 从 6.05–6.45 ms 降至 0.01 ms，三项并发时按键分发到提交的 p95 从 8.46–16.49 ms 降至 2.13–2.48 ms。改动后两轮均通过验收，三项并发的提交间隔 p95 为 21.76–22.94 ms，空闲按键延迟仍在 27.28–28.05 ms。Metal 验收及 AppKit 非前台节拍、缩放和旧帧保留回归也通过。
+
+本轮在 Apple M4 的 1960×1340、2×、60 Hz 输出上复跑，两种渲染模式均通过严格验收。持续滚动、批量更新与打字并发时，Metal 和 CPU 分别每秒提交 59.98 帧和 60.25 帧，间隔 p95 分别为 17.35 ms 和 22.41 ms，按键分发到提交的 p95 分别为 1.80 ms 和 2.53 ms。两种模式均在同一显示节拍内提交全部 80 次尺寸变化，缩放延迟 p95 分别为 2.95 ms 和 2.85 ms。两张列表各有 5 万条数据，合计最多实例化 44 行。整个过程峰值常驻内存分别为 129.88 MiB 和 295.44 MiB，其中 CPU 在缩放前的峰值为 172.98 MiB。AppKit 非前台显示节拍和窗口状态回归也已通过。
+
+AppKit CPU 路径按窗口缓存最多 32 MiB 的栅格存储。只有缓存独占的像素缓冲才可重新绘制，Core Animation 持有的图像保留自己的像素引用。近似尺寸可复用同一容量，超出容量上限或缓存仍被占用时使用临时缓冲。`xmake run ui_tests --native-appkit-resize` 验证跨尺寸复用、旧帧像素、事件跟踪中的缩放和过期帧丢弃。独立的栅格与 Core Graphics 微基准保留前两帧，固定尺寸绘制的 CPU 平均耗时由 0.275–0.281 ms 降到 0.216–0.218 ms，缩放时由 0.240–0.245 ms 降到 0.179–0.181 ms。
+
+同机按原版、新版、新版、原版交替执行原生列表基准。两版 CPU 在连续缩放后都维持约 175–181 MiB 的峰值，最大化后升到约 219–224 MiB，还原后约为 323–325 MiB。两个版本均完成 80 次对应显示节拍的尺寸提交。原版两轮并发输入时均约为每秒 30 次提交，新版两轮分别为 29.97 和 60.29 次，另一次复测为 30.01 次。Metal 对照通过严格验收。独立的 AppKit 缩放和菜单测试通过，组合原生测试中复现了焦点和光标闪烁检查失败。
+
+macOS 14 起，AppKit CPU 路径从窗口当前屏幕订阅显示节拍，跨屏时作废旧的屏幕订阅。Metal 继续使用窗口级节拍，保留原有的非前台回退路径。基准记录连续画面的原生目标时间。 [Apple 的屏幕显示节拍接口](https://developer.apple.com/documentation/appkit/nsscreen/displaylink(target:selector:))
+
+Apple M4 在 1960×1340、2×、60 Hz 下按窗口级、屏幕级、屏幕级、窗口级交替运行。CPU 在两张 5 万条列表滚动、更新和打字并发时，目标时间间隔的 p95 由 33.33 ms 降至 16.67 ms，提交率由每秒 30.14–30.33 提升到 60.25–60.41，按键分发到提交的 p95 由 36.45–38.40 ms 降到 2.21–2.37 ms。独立复测为每秒提交 60.45 帧，按键延迟 p95 为 2.18 ms。屏幕级三轮及 Metal 对照均通过严格验收。AppKit 非前台节拍与实时缩放回归通过，组合原生测试仍可复现光标闪烁检查失败。CPU 两轮屏幕级对照的全程峰值常驻内存为 320.67–325.06 MiB。
+
+对光标检查增加分阶段诊断后，复现的超时发生在应用退到后台时。更新后的回归让编辑器窗口实际取得键盘焦点，从呈现的像素核对光标的两个闪烁周期和重设选区后的显示。随后把焦点交给同一进程的另一个窗口，再切回编辑器，分别验证光标隐藏和恢复。仅在 AppKit 报告应用已停用时重新取得焦点并重试一次完整的闪烁周期。更新后，AppKit 组合原生回归连续五轮通过。
+
+验收使用 `python3 benchmark/run-clean.py`，把 Skia 等 xmake 配置参数传给脚本，可在 `--` 后指定构建和测试命令。目标文件、包构建缓存、xmake 配置和构建工具的临时文件都放入本轮专用目录。成功、失败、Ctrl+C 或收到 SIGTERM 后，脚本清理整个目录。需要保留的报告或截图应写到另行指定的路径。
+
+### macOS 原生回归
+
+AppKit 在暂时拿不到 Metal drawable 时，合并恢复请求并通过下一次原生显示回调重试。Metal 初始化或提交失效时，同一个窗口改用 CPU 重新绘制，保留 AppKit 内容视图、焦点和原生子视图。`xmake run ui_tests --native-appkit-metal-recovery` 在一帧临时缺失后检查真实的 Metal 呈现，再使 GPU 路径失效并验证 CPU 画面及随后到达的原生显示回调。 [Metal drawable 获取接口](https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable%28%29)
+
+在有活动显示输出的 macOS 图形会话中运行。将 `SKIA_SDK` 指向已解压的 macOS Release ARM64 包，将 `FMT_SDK` 指向已安装的 {fmt} SDK。下列命令会在同一个临时 Release 构建中逐一验证 Metal 和 CPU，并在任何一项超出性能阈值时返回失败。标准输出包含后端、像素尺寸、刷新率、帧与输入延迟以及峰值常驻内存。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
+
+```sh
+python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
+    --skia_libdir="$SKIA_SDK/out/Release-arm64" --ui_fmt_root="$FMT_SDK" \
+    --skia_libs=skia,skcms,bentleyottmann,dng_sdk,expat,freetype2,harfbuzz,icu,jpeg,jpeg12,jpeg16,jsonreader,piex,png,webp,webp_sse41,wuffs,zlib \
+    -- sh -c '
+        xmake build ui_tests && xmake build ui_chat_demo && xmake run ui_tests || exit
+        xmake run ui_tests --native-appkit-metal-recovery || exit
+        xmake run ui_tests --native-appkit-ime-sessions || exit
+        xmake run ui_tests --native-appkit-accessibility || exit
+        result=0
+        for renderer in gpu cpu; do
+            xmake run ui_chat_demo --renderer "$renderer" --benchmark-native-input \
+                --verify-performance || result=1
+        done
+        exit "$result"
+    '
+```
+
+### Linux 原生回归
+
+Ubuntu 24.04 ARM64 的 Release 验证使用 GCC 13.3、xmake 3.0.7 和 {fmt} 12.1.0。将 `SKIA_SDK` 指向解压后的 Linux Release ARM64 包，将 `FMT_SDK` 指向安装好的 {fmt} SDK。以下静态库顺序适用本次验证使用的 Skia 发布包。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
+
+```sh
+python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
+    --skia_libdir="$SKIA_SDK/out/Release-arm64" --ui_fmt_root="$FMT_SDK" \
+    --skia_libs=skia,skcms,bentleyottmann,dng_sdk,expat,freetype2,harfbuzz,icu,jpeg,jpeg12,jpeg16,jsonreader,piex,png,webp,webp_sse41,wuffs,zlib,GL,EGL \
+    -- sh -c '
+        xmake build ui_tests && xmake build ui_chat_demo && xmake run ui_tests || exit
+        output="$NXR_TEST_RUN_DIR/build/linux/arm64/release"
+        sh benchmark/ui/tests/linux-native-suite.sh "$output/ui_tests" "$output/ui_chat_demo"
+    '
+```
+
+批量入口需要 Xvfb、Openbox、Weston、xdotool、X11 键盘和诊断工具，以及 Wayland 服务端和协议开发包。它在相互隔离的会话中执行窗口、缩放突发、键盘和输入法回归，再分别报告两种 Linux 后端的 5 万条列表滚动、更新和输入延迟。某项失败后仍会继续运行其他项，最后返回失败状态。Xvfb 未报告输出刷新率时，结果用于定位回归和比较提交时间。严格性能门槛需在报告刷新率的输出上单独运行。
+
+原生批量测试还会在两种后端分别注入首次 EGL 交换失败、窗口显示后的交换失败，以及窗口显示后的上下文绑定失败。每种情况都验证原窗口仍能提交 CPU 重绘，并在随后的原生显示回调上提交另一帧。运行 `xmake run ui_tests --native-egl-recovery wayland swap-mapped` 可单独验证 Weston 上的交换失败，也可将 `wayland` 换为 `x11`。故障注入只编入测试程序。
+
+Ubuntu ARM64 虚拟机上的六种故障场景均已通过。X11 对照版本在绑定失败后先提交一帧 CPU 画面，随后误用失效的 GPU 路径，未通过回归。修复版本通过同一用例及整套 Linux 原生回归。Mesa 软件驱动下，两张各 5 万条数据的列表在滚动、批量更新和输入并发时，X11 和 Weston 分别每秒提交 60.05 帧和 59.90 帧，记录到的 GPU 像素回读为零。Weston 严格性能复测以每秒提交 59.78 帧通过，负载下键盘分发到提交的 p95 为 15.20 ms。
+
+X11 用 1600×1000 的 Xvfb 21.1.12 输出和 Openbox 3.6.1。Wayland 用 Weston 13.0.0 的桌面 shell 和 Pixman 渲染器，分别运行在 X11 嵌套输出与 headless 输出上。用 `DISPLAY` 或 `WAYLAND_DISPLAY` 指定对应会话，Wayland 会话还需配置 `XDG_RUNTIME_DIR`。Weston 嵌套测试以 1900×1200 的 Xvfb 为宿主，启动参数为 `--backend=x11 --renderer=pixman --shell=desktop --width=1600 --height=1000 --idle-time=0`。改用 `--backend=headless` 可复跑 headless 路径。
+
+```sh
+xmake run ui_tests --native-x11
+xmake run ui_tests --native-x11-window
+xmake run ui_chat_demo --benchmark-native x11
+xmake run ui_tests --native-wayland
+xmake run ui_chat_demo --benchmark-native wayland
+```
+
+`--native-x11-window` 覆盖窗口状态、在 Present 回调中启动嵌套事件循环并关闭窗口，以及缩放和切换 VSync 后由 X Server 实际返回的像素。
+
+在独立的 Xvfb 会话中可以验证已排队的缩放事件。测试从另一条 X11 连接连续发出 12 次尺寸变化及曝光事件，然后检查应用提交的帧数和最终布局尺寸。修复前提交了 24 帧。修复后，X11 在同一有界事件批次内合并曝光并使用最后的尺寸和所属输出绘制。三轮都只提交了最终尺寸的一帧。
+
+```sh
+xvfb-run -a -s '-noreset -screen 0 1900x1200x24 -nolisten tcp' \
+    xmake run ui_tests --native-x11-resize-burst
+```
+
+键盘回归可在项目根目录运行 `benchmark/ui/tests/linux-native-input.sh`。它在独立 Xvfb 会话中测试 X11，在嵌套 Weston 会话中测试 Wayland。两条路径都通过原生键盘事件检查输入、Tab 焦点遍历、Ctrl+Z、完整 Compose 序列和切换文本框时的组合取消。X11 还验证窗口失去原生键盘焦点时会清除未完成的组合。需要 Xvfb、xauth、setxkbmap、Weston 和 xdotool。
+
+Wayland 合成器输入法可在独立协议服务中复跑。需要 `wayland-scanner`、Wayland 服务端和 xkbcommon 的开发文件，以及 `wayland-protocols` 的协议 XML。
+
+```sh
+protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
+sh benchmark/ui/tests/wayland-ime.sh /path/to/ui_tests \
+  "$protocols/stable/xdg-shell/xdg-shell.xml" \
+  "$protocols/unstable/text-input/text-input-unstable-v3.xml"
+```
+
+服务端检查候选选区的 UTF-8 字节索引、带周边删除的批量提交、原生 Ctrl+Z、回执晚到时的方向键更新，以及切换编辑器后的旧候选隔离。服务端也检查密码框不发送周边文本，长文本最多发送 4000 个字节并保留完整的 Unicode 字符。
+
+修复延迟回执时的变更来源后，Linux ARM64 上连续三次通过协议回归，每次校验四次编辑会话激活。相同环境的 5 万条变高列表 CPU 缩放回归完成 80 次尺寸变更，配置到提交的 p95 为 2.20 ms，峰值常驻内存为 49.32 MiB。
+
+`sh benchmark/ui/tests/wayland-configure.sh /path/to/ui_tests /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml gpu` 启动独立的 Wayland 协议测试服务。该服务使用 v3 表面，验证 GPU 请求会回退到 CPU 绘制。末尾可用 `cpu` 验证显式的 CPU 路径。客户端挂载 5 万条动态行高列表。测试占满三个共享缓冲区，在切换到 2× 后释放一个缓冲并检查恢复的画面，然后进行 80 次连续缩放，中途切回 1×。服务端验证每批最新尺寸、缓冲区标记像素、在释放前一直保持的像素内容和共享内存池分配次数。客户端检查最后一个 `wl_surface.frame` 回调，并报告各阶段耗时和峰值常驻内存。
+
+在 ARM64 Linux 虚拟机单独运行上述测试，以新实现、对照、对照、新实现的顺序交替运行。对照逐尺寸分配新池，GPU 读回先进入中转光栅，并使用原始 Ganesh 预算。CPU 和 GPU 均提交了 84 个预期缓冲，池分配从 84 次减至 4 次，列表最多实例化 23 行。80 次缩放从收到配置到提交的 p95 在 CPU 下从 2.90–2.94 ms 降到 1.13–1.39 ms，在 GPU 下从 5.77–5.82 ms 降到 3.90–3.91 ms。GPU 路径的峰值常驻内存从 415.26–415.42 MiB 降到 171.47–180.93 MiB。宿主同时运行其他测试时，新实现有一轮 GPU 缩放 p95 为 9.70 ms。
+
+在同一虚拟机里的真实 Weston 会话中，另外运行两轮更新后的 GPU 聊天基准，纯滚动提交率为 59.56–59.79 帧每秒，边滚动边更新 512 行为 58.96–59.66 帧每秒。两张列表各有 5 万条数据，合计最多实例化 33 行。
+
+窗口初始尺寸为 980×670，像素比例为 1×。两种后端的 180 个滚动采样帧均由原生回调驱动，最多实例化 18 个会话行与 15 个消息行。以下为虚拟机里的应用提交数据。
+
+- X11 的滚动提交间隔 p95 为 20.7–22.6 ms，进程峰值常驻内存约为 81–83 MiB。
+- Wayland 在 Weston X11 嵌套输出上的滚动提交间隔 p95 为 22.5–22.9 ms，进程峰值常驻内存约为 88 MiB。最大化后恢复到初始尺寸，并用恢复后的布局提交像素。
+- Weston headless 宣告 60 Hz，测得的滚动提交间隔中位数约为 32–33 ms。协议跟踪中，同样提交 225 个像素缓冲时，合并帧回调请求后将窗口的 `wl_surface.commit` 次数从 450 次降到 226 次。该结果包含第一次映射前的提交。
+
+本次 OpenGL GPU 回归通过分数缩放和半像素裁剪的像素比对。5 万条列表在 X11 的纯滚动与批量更新分别测得每秒提交 60.02 帧和 60.02 帧，Wayland 嵌套会话分别为 60.03 帧和 59.38 帧。两种后端都最多实例化 33 行。窗口缩放之后，X11 和 Wayland 的进程峰值常驻内存分别为 216.20 MiB 和 218.91 MiB。
+
+接入弹出层后的同一虚拟机复测中，Wayland 的 5 万条列表纯滚动与批量更新分别为每秒提交 58.84 帧和 59.51 帧。X11 在同一 Xvfb 会话交替测试完整弹出层与临时还原的主树路径时，两组批量更新提交率分别为 33.80–54.59 和 50.48–53.48 帧每秒，应用实际工作的 p95 分别为 7.32–9.58 ms 和 7.64–7.65 ms。Xvfb 没有报告输出刷新率，这组提交间隔存在明显波动，仍需在物理 X11 输出上复核。
+
+EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离屏、直呈的顺序运行 4 次 5 万条列表基准。两种构建只在 X11 初始化时是否允许 EGL 窗口表面这一点有差异。离屏路径的 GPU 读回 p95 为 5.41–6.00 ms，直呈路径跳过 Skia 像素读回。滚动后端提交的 p95 从 6.78–7.34 ms 降到 4.51–4.98 ms。滚动并批量更新 512 行的实际工作 p95 从 8.38–9.32 ms 降到 5.37–7.42 ms，提交率从 29.96–39.56 增至 42.91–54.60 帧每秒。直呈的纯滚动提交率为 52.37–59.22 帧每秒，缩放后的峰值常驻内存为 203.81–211.58 MiB，两张列表合计最多实例化 33 行。测试使用 Mesa 软件驱动，记录到的是应用提交时间。物理 X11 输出以及稳定 60 FPS 仍待验证。
+
+进一步调整节拍和缩放后，在同一 ARM64 Xvfb 会话按新实现、对照、对照、新实现的顺序运行。对照恢复了每次由服务器选择未来刷新计数、保留布局中触发的追加重绘，以及缩放节拍强制绘制这三项行为。新实现的纯滚动提交率为 59.01–60.10 帧每秒，边滚动边更新 512 行为 59.90 帧每秒，对照分别为 49.12–55.58 和 44.99–54.62。原生计数跨过多个刷新周期的间隔从每 180 个中的 16–48 个降到 0–1 个，收到回调到开始绘制的 p95 小于 0.01 ms。80 次缩放均提交了目标尺寸，等待期间提交的其他尺寸帧从 80 张降到 1–3 张，尺寸请求到提交的 p95 从 10.17–10.20 ms 降到 8.03–8.48 ms。两张列表仍合计最多实例化 33 行，缩放后的峰值常驻内存约 205 MiB。虚拟机的计数跨期次数下降后，事件到达间隔仍有波动。
+
+批量入口在 4 核 Ubuntu 24.04 ARM64 虚拟机上通过全部原生检查。Wayland 缓冲使用 `memfd_create`，启动环境未挂载 `/dev/shm`。80 次缩放从收到配置到提交的 p95 为 CPU 1.39 ms、OpenGL 4.05 ms，5 万条变高列表最多实例化 23 行。 [Linux `memfd_create`](https://man7.org/linux/man-pages/man2/memfd_create.2.html)
+
+双列表基准中，每张列表各有 5 万条数据。X11 和 Wayland 纯滚动分别提交 60.02 和 59.79 帧每秒，同时更新 512 行时分别为 59.97 和 59.91。滚动并更新时，真实键盘事件到提交的 p95 分别为 18.22 和 16.85 ms，进程峰值常驻内存分别为 194.28 和 213.68 MiB。该轮 OpenGL 由 Mesa 软件驱动，X11 虚拟输出未报告刷新率。
+
+在 Weston 报告 60 Hz 的模式下，用 `python3 benchmark/ui/tests/chat-native-keys.py /path/to/ui_chat_demo wayland --verify-performance` 单独复测。纯滚动、滚动并更新、滚动并同时输入和更新的提交率分别为 59.99、59.66 和 59.77，均通过帧间隔与输入延迟门槛。模拟 `memfd_create` 返回 `ENOSYS` 后，挂载 `/dev/shm` 的 POSIX 路径也通过 Wayland CPU 缩放和缓冲回收回归。
+
+切换到 Wayland EGL 直呈后，同一虚拟机的 X11 和 Wayland 均通过批量原生回归，聊天基准记录的 GPU 帧回读次数为零。Weston 60 Hz 的最后两轮严格复测中，滚动、批量更新与输入并发时分别提交 59.84 和 59.47 帧每秒，键盘分发到提交的 p95 为 16.98 和 17.11 ms。另在 Weston 2× 输出上确认了 EGL 提交的缓冲缩放和 GPU 瓦片像素。上述回归使用 Mesa 软件驱动。
+
+## 事件、渲染与输入
+
+用 `AddEventListener` 监听捕获、目标和冒泡阶段，也可以用按钮、文本框、滑块等组件的类型化回调。XML 的 `on-click`、`on-submit` 等属性把事件交给应用的 `on_event_`。事件沿开始时保留的路径传播，指针坐标也使用该路径的起始位置。可以从 UI 线程增删子树或替换根。绘制期间增删子树会请求下一帧，测量回调应只计算尺寸。
+
+`ListView::SetItems` 接收行工厂和数据绑定回调。列表适合固定行高的超大数据集，滚动位置用双精度表示。可见行范围不变时，滚动只更新绘制和命中坐标。离开可见范围的行由复用池回收，仍有焦点或在处理指针输入的行会直接退役。行回调里可以请求替换数据源，新数据源会在当前回调返回后生效。`ScrollView` 和 `ListView` 提供比例滚动条，支持拖动、轨道点击和主题颜色。
+
+`ScrollView` 和 `ListView` 默认支持平滑滚动。离散滚轮刻度会随原生 VSync 减速，AppKit 触控板使用系统提供的细粒度滚动和惯性。可在 XML 设置 `smooth-scrolling="false"`，也可调用 `SetSmoothScrolling(false)`。拖动滚动条和调用 `ScrollTo()` 会直接设置位置。
+
+`ListView::SetSizedItems` 接收已知的不等行高。树状数组以 `O(log n)` 定位行和更新单个行高。视口上方的行高变化会保留当前阅读位置。`SetItemHeights(first, heights)` 以 `O(k + log n)` 时间更新连续的 `k` 行，整批验证通过后只协调一次视口。`AppendSizedItem` 追加行高，`RefreshItem` 和 `RefreshItems(first, count)` 只重新绑定已实例化的受影响行。
+
+`ListView::SetMeasuredItems(count, estimate, create, bind)` 让 Yoga 根据已实现行的内容测量高度。未实现行使用初始估计，随后用已测行的平均高度修正滚动范围。树状数组分别保存已测高度和已测行数，改变估计值只需更新一个标量。滚动条使用同一份范围估计，列表调整已测高度时保留视口锚点和进行中的惯性位移。AndroidX `RecyclerView` 也使用已布局行的尺寸估算滚动条范围。 [AndroidX ScrollbarHelper](https://raw.githubusercontent.com/androidx/androidx/androidx-main/recyclerview/recyclerview/src/main/java/androidx/recyclerview/widget/ScrollbarHelper.java)
+
+复用结构参考 Android `RecyclerView` 的数据绑定与回收池。`CreateRow` 只负责创建行结构，`BindRow` 把逻辑索引上的数据绑定到复用视图。视口附近的预备行参与准备，真正的绘制范围以 Skia 的视口裁剪为准。 [Android RecyclerView](https://developer.android.com/develop/ui/views/layout/recyclerview)
+
+`Element::Animate()` 将当前缓动进度传给属性回调，支持线性、常用 `ease` 曲线和自定义三次 Bézier。可用 `AnimateOpacity()` 做子树淡入或淡出，用 `CancelAnimation()` 停止指定动画。元素动画随原生 VSync 推进，无原生帧时钟时应用最终值。
+
+`CanvasView` 的绘制由内容变更和属性动画触发。框架记录子树内使用帧回调的组件与正在运行的属性动画，空闲子树无需逐元素执行帧更新。动画可以在组件挂载前开始，也可以从动画的完成回调注册后续动画。
+
+`TextField` 支持单行、多行、十进制数字和密码模式。使用 SkParagraph 和 ICU 进行文本 shaping、字体回退和字素分段。输入法接入 NSTextInputClient、Win32 IMM、XIM 和 Wayland text-input-v3。Wayland 的输入法协议由合成器提供。密码模式遮盖字符并从平台输入状态中省略周边文本。当前编辑器支持光标、选区、撤销和系统纯文本剪贴板。复制、剪切和粘贴使用平台快捷键。密码字段允许粘贴，复制和剪切不会公开密码。异步粘贴在输入目标、选区或内容发生变化时会作废。辅助技术文本服务仍待接入。
+
+AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输入时结束当前转换。焦点切换后，同一按键触发的旧会话回调作废。Cocoa 请求确认候选文本时，编辑器将整段替换计为一次撤销。可用 `xmake run ui_tests --native-appkit-ime-sessions` 验证切换、晚到回调和撤销。 [Cocoa 转换取消接口](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext%28%29) · [Cocoa 候选确认接口](https://developer.apple.com/documentation/appkit/nstextinputclient/unmarktext%28%29)
+
+AppKit 的原生键盘基准会在开始编辑采样前取得键盘焦点，并在基准窗口内限定采样按键的来源。两张各 5 万条数据的列表同时滚动、更新和处理输入时，本轮 Metal 和 CPU 分别每秒提交 59.98 和 60.23 帧，按键分发到提交的 p95 分别为 1.18 和 2.63 ms。
+
+macOS 的控件无障碍树由 AppKit 原生接口提供，覆盖标签、按钮、复选框、单选按钮、开关、单行与多行输入框、密码输入框和虚拟列表。组件可以通过 XML 的 `accessibility-label` 或 `SetAttribute("accessibility-label", …)` 设置名称。无障碍操作走现有按钮事件与编辑器撤销路径，密码字段仅暴露安全输入框的角色。平台适配当前覆盖 AppKit。 [Apple 自绘控件无障碍接口](https://developer.apple.com/documentation/Accessibility/integrating-accessibility-into-your-app)
+
+`ListView::SetAccessibleRows(describe, activate)` 接收按绝对索引读取行名称的回调，以及可选的行激活回调。AppKit 可以读取总行数、当前可见行和指定的屏幕外行。读取行名称直接访问数据源，实际滚动才绑定视口附近的组件。逻辑行对象在滚动复用和内容刷新时维持身份，重新设置数据源或语义回调时撤销旧行句柄。`xmake run ui_tests --native-appkit-accessibility` 覆盖 20 万行列表的随机查询、定位、激活以及模型替换。 [AppKit 无障碍列表接口](https://developer.apple.com/documentation/appkit/nsaccessibilitylist)
+
+AppKit 的无障碍位置查询优先交给命中的原生子视图。Skia 控件按绘制层级、变换和父级裁剪查找。虚拟列表用累计行高直接定位逻辑行，位置查询无需读取行名称、绑定组件或预先枚举无障碍树。
+
+Win32 在切换编辑器或丢失原生键盘焦点时取消原有 IMM 组合，并丢弃尚未配对的 UTF-16 代理项。
+
+X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的序列绑定到发起组合的编辑器，独立于合成器的 text-input-v3 会话。
+
+插入光标在输入、点击和键盘移动时立即亮起，静止时每 500 毫秒切换亮灭。输入法组合期间光标保持可见，文本形成选区或窗口失去键盘焦点时隐藏。闪烁只在下一次亮灭切换时请求绘制。
+
+窗口通过 Skia 将画面绘制到当前后端的 GPU 或 CPU 表面。布局仅在约束或 Yoga 样式变化时重新计算，平台合并重绘请求。`HasVSync()` 查询原生时钟能力，`RequestVSync()` 注册一次性原生回调并请求绘制。`RequestDisplayTick()` 只请求回调，回调造成的界面变更可在当前节拍绘制。macOS 用 CADisplayLink 和旧系统的 CVDisplayLink，Windows 用 DXGI，X11 用 Present MSC，Wayland 用合成器帧回调。X11 的连续重绘以最近一次原生刷新计数为基准请求下一拍，显式回调、恢复后的首帧和屏幕变更后的首帧重新向服务器请求节拍。应用定时器独立于 VSync。没有可用原生时钟时，显示回调请求返回失败。窗口不可绘制时，已排队的回调可能暂停。 [X11 Present 协议](https://cgit.freedesktop.org/xorg/proto/presentproto/tree/presentproto.txt)
+
+对内容较稳定的视图子树，可用 `tile-cache="true"` 或 `SetTileCaching(true)` 开启 Skia tile 缓存。组件布局和变化范围使用逻辑像素，缓存按 Skia 的实际比例和亚像素原点对齐物理像素。普通场景使用 256×256 tile，符合细网格预算的大场景使用 128×128 tile。每个子树的图像缓存最多 64 MiB。GPU 窗口将图像保留为同设备纹理，CPU 模式使用光栅图像。
+
+`CanvasView::RequestDraw(rect)` 接收逻辑像素变化范围。缓存合并每块 tile 上的物理脏矩形，保留其他纹理；需要更新的 tile 复制既有像素，再补绘变化范围。大型固定位置容器通过空间索引查询和按顺序绘制相交的子视图。布局变化和缺失的局部变更记录会触发完整缓存更新，缩放和亚像素原点变化会重建物理网格。原生窗口提交完整帧。
+
+`xmake run ui_tests --benchmark-tiles` 比较同一组绘制指令的直接绘制、稳定缓存和内容变化成本。连续变化的内容会先直接画入目标，再根据后续帧是否复用决定重新生成 tile。`xmake run ui_tests --benchmark-dense 50000` 单独测量 5 万个元素同时可见的光栅绘制成本。
+
+macOS 通过 `common/thread/apple/run-loop.h` 将应用定时器和帧调度接入 AppKit 主循环。AppKit 在原生显示回调内执行 CPU 和 Metal 的布局、Skia 绘制及提交。CPU 窗口仍通过 `updateLayer` 处理需要独立绘制的尺寸变化，事件跟踪模式下也会重排。X11 在 Expose 和 Present 完成事件中绘制，Wayland 在配置与合成器帧回调中绘制。窗口尺寸变化允许立即重排，已注册的 VSync 回调仍由原生显示信号触发。
+
+AppKit 的 CPU 路径用 Core Graphics 数据提供器保留不可变的 Skia 快照。后续绘制可直接替换整张光栅背板，旧帧的像素由数据提供器保留到渲染系统释放。
+
+Wayland 在合成器支持 xdg-decoration 时请求服务端装饰，并使用整数倍输出缩放。GPU 帧通过 EGL 窗口缓冲提交。CPU 窗口保留最多三个共享内存槽，只在收到 `wl_buffer.release` 后才重新写入对应的存储。尺寸变化时复用已释放的共享池，必要时扩大池，大幅缩小时重新分配较小的池。 [Wayland 共享内存池与缓冲区释放协议](https://wayland.freedesktop.org/docs/html/apa.html)
+
+Wayland 的 text-input-v3 按 UTF-8 字节发送上下文。编辑器按字符边界截取至多 4000 字节，并把同一批删除和候选提交合并为一步撤销。切换同一窗口内的输入框会重新建立输入法会话，密码框省略周边文本。同一输入框收到较旧回执时仍处理其中的编辑，等待匹配回执后再发送新的上下文。等待期间由键盘或应用产生的文本和选区变化会随上下文标为外部变更。 [Wayland text-input-v3 协议](https://github.com/wayland-mirror/wayland-protocols/blob/1.36/unstable/text-input/text-input-unstable-v3.xml)

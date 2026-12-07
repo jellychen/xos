@@ -1,0 +1,5 @@
+# A vertex-only OBJ uses the OBJLoader fallback point cloud.
+v 18.3 73.3 0 1 0.15 0.20
+v 51.3 55.3 0 0.15 1 0.28
+v 73.4 33.4 0 0.2 0.45 1
+v 101.3 62.4 0 0.95 0.68 0.15

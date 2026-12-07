@@ -1,0 +1,12 @@
+option("usb_backend")
+    set_default("auto")
+    set_values("auto", "libusb", "none")
+    set_showmenu(true)
+    set_description("Use the detected USB backend, require libusb, or build without USB host access")
+option_end()
+
+option("usb_sdk")
+    set_default("")
+    set_showmenu(true)
+    set_description("Use a target libusb 1.0.30 SDK containing include/ and lib/")
+option_end()

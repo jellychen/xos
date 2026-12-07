@@ -1,0 +1,702 @@
+/**
+ * @file appkit-ime.mm
+ * @brief Tests text composition through the real AppKit NSTextInputClient.
+ */
+
+#include "ui/view/controller/text-field.h"
+#include "ui/view/controller/spin-box.h"
+#include "ui/platform/backend/macos/appkit-clipboard.h"
+#include "ui/platform/application.h"
+#include "ui/platform/window-options.h"
+#include "ui/view/base/element-host.h"
+#include "ui/view/container/split-view.h"
+
+#include "../../../common/functional/scope-exit.h"
+
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <optional>
+
+namespace XOS::UI {
+
+/**
+ * @brief Deliver an Enter or Escape command through the AppKit text input adapter.
+ * @param title Window title unique to the fixture.
+ * @param enter True to submit, false to cancel.
+ * @return True when the target window received the selector.
+ */
+bool SendAppKitDialogCommand(std::string_view title, bool enter) {
+    NSString* name = [[NSString alloc] initWithBytes:title.data()
+                                              length:title.size()
+                                            encoding:NSUTF8StringEncoding];
+    for (NSWindow* window in NSApp.windows) {
+        if (window.isVisible && [window.title isEqualToString:name]) {
+            const SEL command = enter ? @selector(insertNewline:) : @selector(cancelOperation:);
+            [window.contentView doCommandBySelector:command];
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+/**
+ * @brief Captures AppKit conversion retirement and reproduces late text from the old editor.
+ */
+struct ImeSessionProbe {
+    /**
+     * @brief Client view for the two logical editors.
+     */
+    NSView<NSTextInputClient>* view_;
+
+    /**
+     * @brief Native context whose current conversion belongs to that view.
+     */
+    NSTextInputContext* context_;
+
+    /**
+     * @brief Number of times Cocoa was told to drop this view's conversion.
+     */
+    unsigned discards_ = 0;
+
+    /**
+     * @brief Whether all cancellation callbacks saw no exposed editor selection.
+     */
+    bool private_during_discard_ = true;
+};
+
+/**
+ * @brief Borrowed fixture used only during the two temporary AppKit method replacements.
+ */
+thread_local ImeSessionProbe* imeProbe;
+
+/**
+ * @brief Exposes whether the editor retained a preedit after the native context was disabled.
+ */
+class ImeSessionEditor final : public TextField {
+public:
+
+    using TextField::HasMarkedText;
+};
+
+/**
+ * @brief Cocoa's conversion cancellation used by the test and every unrelated input context.
+ */
+IMP originalDiscard;
+
+/**
+ * @brief Cocoa's key interpretation used outside the fixture view.
+ */
+IMP originalInterpret;
+
+/**
+ * @brief Exercise an input source that sends edits back while Cocoa retires its conversion.
+ * @param context Native input context receiving cancellation.
+ * @param selector Original Cocoa method selector.
+ */
+void ObserveDiscard(NSTextInputContext* context, SEL selector) {
+    if (imeProbe && context == imeProbe->context_) {
+        ++imeProbe->discards_;
+        imeProbe->private_during_discard_ &= [imeProbe->view_ selectedRange].location == NSNotFound;
+        [imeProbe->view_ insertText:@"stale" replacementRange:NSMakeRange(NSNotFound, 0)];
+        [imeProbe->view_ setMarkedText:@"old"
+                         selectedRange:NSMakeRange(3, 0)
+                      replacementRange:NSMakeRange(NSNotFound, 0)];
+        [imeProbe->view_ unmarkText];
+    }
+    reinterpret_cast<void (*)(NSTextInputContext*, SEL)>(originalDiscard)(context, selector);
+}
+
+/**
+ * @brief Simulate two editing callbacks generated in the same AppKit key interpretation.
+ * @param view AppKit receiver of the native key batch.
+ * @param selector Original Cocoa method selector.
+ * @param events AppKit key events passed for interpretation.
+ */
+void DeliverImeBatch(NSView* view, SEL selector, NSArray<NSEvent*>* events) {
+    if (imeProbe && view == imeProbe->view_) {
+        [imeProbe->view_ insertText:@"!" replacementRange:NSMakeRange(NSNotFound, 0)];
+        [imeProbe->view_ insertText:@"late" replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else {
+        reinterpret_cast<void (*)(NSView*, SEL, NSArray<NSEvent*>*)>(originalInterpret)(
+            view, selector, events);
+    }
+}
+
+/**
+ * @brief Find the fixture view without depending on asynchronous desktop activation.
+ * @return Content view of the native integration window, or nil if it has closed.
+ */
+NSView* GetIntegrationView() {
+    for (NSWindow* window in NSApp.windows) {
+        if ([window.title isEqualToString:@"NXR UI integration check"]) {
+            return window.contentView;
+        }
+    }
+    return nil;
+}
+
+/**
+ * @brief Distinguish an external application taking focus from a failed paint check.
+ */
+enum class CaretObservation {
+    MATCHED,
+    DEACTIVATED,
+    FAILED
+};
+
+/**
+ * @brief Give a fixture window real AppKit keyboard focus and observe the transition.
+ * @param app Application pumping native events.
+ * @param window Expected keyboard window.
+ * @return True when AppKit activates the application and makes the window key.
+ */
+bool FocusWindow(Application& app, NSWindow* window) {
+    using namespace std::chrono_literals;
+    if (!window) {
+        return false;
+    }
+    if (!NSApp.active) {
+        if (@available(macOS 14, *)) {
+            [NSApp activate];
+        } else {
+            [NSApp activateIgnoringOtherApps:YES];
+        }
+    }
+    [window makeKeyAndOrderFront:nil];
+    const auto deadline = Window::Clock::now() + 1s;
+    while ((!NSApp.active || NSApp.keyWindow != window) && Window::Clock::now() < deadline &&
+           app.Pump(15ms)) {
+    }
+    return NSApp.active && NSApp.keyWindow == window;
+}
+
+/**
+ * @brief Wait for the current raster to show or hide the empty editor's insertion caret.
+ * @param app Native application driving window frames.
+ * @param view Fixture content view holding the editor's Skia image.
+ * @param keyWindow Window whose active keyboard focus is required during the observation.
+ * @param centerY Expected editor midpoint in logical client coordinates.
+ * @param visible True when the caret should be painted at the first insertion position.
+ * @param phase Check being measured, used to diagnose failures.
+ * @param timeout Maximum time to wait for presentation.
+ * @return Matching pixels, external deactivation or a failed frame expectation.
+ */
+CaretObservation WaitForCaret(
+    Application&              app,
+    NSView*                   view,
+    NSWindow*                 keyWindow,
+    float                     centerY,
+    bool                      visible,
+    std::string_view          phase,
+    std::chrono::milliseconds timeout = std::chrono::milliseconds(850)) {
+    using namespace std::chrono_literals;
+    const auto              sample   = [view convertSizeToBacking:NSMakeSize(8.25, centerY)];
+    const auto              x        = static_cast<std::size_t>(sample.width);
+    const auto              y        = static_cast<std::size_t>(sample.height);
+    const auto              deadline = Window::Clock::now() + timeout;
+    std::optional<unsigned> sampledBlue;
+    id                      previous = nil;
+    std::size_t             frames   = 0;
+    while (Window::Clock::now() < deadline && app.Pump(15ms)) {
+        if (!NSApp.active) {
+            return CaretObservation::DEACTIVATED;
+        }
+        if (NSApp.keyWindow != keyWindow) {
+            std::cerr << "Caret " << phase << " changed to an unexpected key window\n";
+            return CaretObservation::FAILED;
+        }
+        const id contents = view.layer.contents;
+        if (!contents || contents == previous) {
+            continue;
+        }
+        previous = contents;
+        ++frames;
+        const auto image = (__bridge CGImageRef)contents;
+        if (!image || CGImageGetBitsPerPixel(image) != 32 || x >= CGImageGetWidth(image) ||
+            y >= CGImageGetHeight(image)) {
+            continue;
+        }
+        if (const auto data = CGDataProviderCopyData(CGImageGetDataProvider(image))) {
+            const auto offset = y * CGImageGetBytesPerRow(image) + x * 4;
+            if (offset < static_cast<std::size_t>(CFDataGetLength(data))) {
+                sampledBlue = CFDataGetBytePtr(data)[offset];
+            }
+            CFRelease(data);
+            if (sampledBlue && (*sampledBlue < 100) == visible) {
+                return CaretObservation::MATCHED;
+            }
+        }
+    }
+    std::cerr << "Caret " << phase << " timed out after " << frames << " observed frames, blue "
+              << sampledBlue.value_or(256) << ", AppKit key " << view.window.keyWindow
+              << ", app active " << NSApp.active << '\n';
+    return CaretObservation::FAILED;
+}
+
+/**
+ * @brief Verify the full blink cycle and an edit restart under one native keyboard focus.
+ * @param app Application hosting the editor.
+ * @param view Native view receiving frame contents.
+ * @param field Hosted editor used for caret positioning and edits.
+ * @return Result of the first failing phase, or success after the edit restart.
+ */
+CaretObservation ObserveCaretCycle(Application& app, NSView* view, TextField& field) {
+    using namespace std::chrono_literals;
+    field.SetSelection(0, 0);
+    constexpr std::array phases{"initial show", "first hide", "second show", "second hide"};
+    const auto           centerY = field.GetBounds().centerY();
+    for (std::size_t phase = 0; phase < phases.size(); ++phase) {
+        const auto result =
+            WaitForCaret(app, view, view.window, centerY, phase % 2 == 0, phases[phase]);
+        if (result != CaretObservation::MATCHED) {
+            return result;
+        }
+    }
+    field.SetSelection(0, 0);
+    return WaitForCaret(app, view, view.window, centerY, true, "edit restart", 250ms);
+}
+}
+
+/**
+ * @brief Resolve a native tracking event for the hosted TextField.
+ * @param window Portable window receiving the resolved cursor.
+ * @return True when AppKit's synthetic cursor event selects text insertion.
+ */
+bool CheckAppKitCursorUpdate(Window& window) {
+    @autoreleasepool {
+        auto* view = GetIntegrationView();
+        if (!view) {
+            return false;
+        }
+        NSEvent* event = [NSEvent enterExitEventWithType:NSEventTypeCursorUpdate
+                                                location:[view convertPoint:NSMakePoint(20, 20)
+                                                                     toView:nil]
+                                           modifierFlags:0
+                                               timestamp:0
+                                            windowNumber:view.window.windowNumber
+                                                 context:nil
+                                             eventNumber:0
+                                          trackingNumber:0
+                                                userData:nil];
+        if (!event) {
+            return false;
+        }
+        [view cursorUpdate:event];
+        return window.GetCursor().shape_ == CursorKind::TEXT;
+    }
+}
+
+/**
+ * @brief Verify the caret against presented pixels after both edits and real key-window changes.
+ * @param app Application hosting the fixture.
+ * @param field Focused test editor.
+ * @return True when the caret alternates and a new caret position restores it immediately.
+ */
+bool CheckAppKitCaret(Application& app, TextField& field) {
+    using namespace std::chrono_literals;
+    @autoreleasepool {
+        auto* view = GetIntegrationView();
+        if (!view || !field.SetText("")) {
+            return false;
+        }
+        auto result = CaretObservation::DEACTIVATED;
+        for (int attempt = 0; attempt < 2 && result == CaretObservation::DEACTIVATED; ++attempt) {
+            if (!FocusWindow(app, view.window)) {
+                std::cerr << "Could not activate the AppKit caret fixture\n";
+                return false;
+            }
+            result = ObserveCaretCycle(app, view, field);
+        }
+        if (result == CaretObservation::DEACTIVATED) {
+            std::cerr << "AppKit deactivated during both caret runs\n";
+        }
+        if (result != CaretObservation::MATCHED) {
+            return false;
+        }
+
+        auto peer = app.OpenWindow(
+            {.title_       = "NXR caret focus peer",
+             .width_       = 120,
+             .height_      = 100,
+             .render_mode_ = RenderMode::CPU});
+        if (!peer) {
+            return false;
+        }
+        NSWindow* nativePeer = nil;
+        for (NSWindow* native in NSApp.windows) {
+            if ([native.title isEqualToString:@"NXR caret focus peer"]) {
+                nativePeer = native;
+                break;
+            }
+        }
+        const auto centerY = field.GetBounds().centerY();
+        const bool hidden =
+            FocusWindow(app, nativePeer) &&
+            WaitForCaret(app, view, nativePeer, centerY, false, "focus loss", 250ms) ==
+                CaretObservation::MATCHED;
+        peer->Close();
+        return hidden && FocusWindow(app, view.window) &&
+               WaitForCaret(app, view, view.window, centerY, true, "focus return", 250ms) ==
+                   CaretObservation::MATCHED;
+    }
+}
+
+/**
+ * @brief Deliver native marked text and a committed Chinese candidate through AppKit.
+ * @param field Focused input view attached to the active test window.
+ * @return True if AppKit preedit, commit and candidate anchor reach the view.
+ */
+bool CheckAppKitIme(TextField& field) {
+    @autoreleasepool {
+        auto* view = GetIntegrationView();
+        if (!view || ![view conformsToProtocol:@protocol(NSTextInputClient)]) {
+            return false;
+        }
+        id<NSTextInputClient> input = static_cast<id<NSTextInputClient>>(view);
+        [input setMarkedText:@"ni"
+               selectedRange:NSMakeRange(2, 0)
+            replacementRange:NSMakeRange(NSNotFound, 0)];
+        if (![input hasMarkedText] || !field.GetText().empty() ||
+            !NSEqualRanges([input selectedRange], NSMakeRange(2, 0))) {
+            return false;
+        }
+        const auto candidate = [input firstRectForCharacterRange:[input markedRange]
+                                                     actualRange:nullptr];
+        [input insertText:@"你" replacementRange:[input markedRange]];
+        return ![input hasMarkedText] && field.GetText() == "你" && candidate.size.height > 0;
+    }
+}
+
+/**
+ * @brief Verify AppKit conversion confirmation, editor switches and native keyboard focus loss.
+ * @param app Application providing the native view and key-window transitions.
+ * @return True when edits, undo and native conversion state remain with their respective editors.
+ */
+bool CheckAppKitImeSessions(Application& app) {
+    @autoreleasepool {
+        auto window = app.OpenWindow(
+            {.title_       = "NXR UI integration check",
+             .width_       = 400,
+             .height_      = 170,
+             .render_mode_ = RenderMode::CPU});
+        auto  root   = std::make_shared<ElementGroup>();
+        auto  first  = std::make_shared<ImeSessionEditor>();
+        auto  second = std::make_shared<ImeSessionEditor>();
+        auto* view   = static_cast<NSView<NSTextInputClient>*>(GetIntegrationView());
+        if (!window || !root->AddChild(first) || !root->AddChild(second) ||
+            !FocusWindow(app, view.window)) {
+            return false;
+        }
+        auto host = ElementHost::Attach(window, root);
+        root->Layout(SkSize::Make(400, 170));
+        if (!host || !first->RequestFocus() || !first->SetText("A😎B") ||
+            !second->SetText("other") || !view.inputContext) {
+            return false;
+        }
+        const auto mark = [&](NSString* text) {
+            [view setMarkedText:text
+                   selectedRange:NSMakeRange(text.length, 0)
+                replacementRange:NSMakeRange(NSNotFound, 0)];
+        };
+        first->SetSelection(1, 3);
+        mark(@"你好");
+        [view unmarkText];
+        const bool confirmed = first->GetText() == "A你好B" && !first->HasMarkedText() &&
+                               host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                               first->GetText() == "A😎B" &&
+                               NSEqualRanges(view.selectedRange, NSMakeRange(1, 2));
+
+        ImeSessionProbe probe{.view_ = view, .context_ = view.inputContext};
+        const auto      discard =
+            class_getInstanceMethod(probe.context_.class, @selector(discardMarkedText));
+        const auto interpret = class_getInstanceMethod(view.class, @selector(interpretKeyEvents:));
+        originalDiscard      = method_getImplementation(discard);
+        originalInterpret    = method_getImplementation(interpret);
+        imeProbe             = &probe;
+        method_setImplementation(discard, reinterpret_cast<IMP>(ObserveDiscard));
+        method_setImplementation(interpret, reinterpret_cast<IMP>(DeliverImeBatch));
+        const XOS::Common::ScopeExit restore([&]() noexcept {
+            method_setImplementation(interpret, originalInterpret);
+            method_setImplementation(discard, originalDiscard);
+            imeProbe = nullptr;
+        });
+
+        mark(@"ni");
+        const auto beforeSwitch = probe.discards_;
+        const bool switched     = second->RequestFocus() && probe.discards_ == beforeSwitch + 1 &&
+                              !first->HasMarkedText() && !second->HasMarkedText() &&
+                              first->GetText() == "A😎B" && second->GetText() == "other";
+
+        const bool reset = first->RequestFocus() && first->SetText("start");
+        first->SetSelection(5, 5);
+        bool changedFocus = false;
+        first->SetOnTextChanged([&](TextField&) { changedFocus = second->RequestFocus(); });
+        auto* key = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                     location:NSZeroPoint
+                                modifierFlags:0
+                                    timestamp:0
+                                 windowNumber:view.window.windowNumber
+                                      context:nil
+                                   characters:@"!"
+                  charactersIgnoringModifiers:@"!"
+                                    isARepeat:NO
+                                      keyCode:kVK_ANSI_1];
+        [view keyDown:key];
+        first->SetOnTextChanged({});
+        const bool isolated = reset && changedFocus && first->GetText() == "start!" &&
+                              second->GetText() == "other" && !second->HasMarkedText();
+
+        mark(@"pending");
+        const auto beforeBlur = probe.discards_;
+        NSWindow*  native     = view.window;
+        auto       peer =
+            app.OpenWindow({.title_ = "NXR IME focus peer", .render_mode_ = RenderMode::CPU});
+        NSWindow* nativePeer = nil;
+        for (NSWindow* candidate in NSApp.windows) {
+            if ([candidate.title isEqualToString:@"NXR IME focus peer"]) {
+                nativePeer = candidate;
+                break;
+            }
+        }
+        const bool lostFocus = peer && FocusWindow(app, nativePeer);
+        [view insertText:@"after blur" replacementRange:NSMakeRange(NSNotFound, 0)];
+        const bool cleared = lostFocus && !second->HasMarkedText() &&
+                             second->GetText() == "other" && probe.discards_ > beforeBlur &&
+                             probe.private_during_discard_;
+        if (peer) {
+            peer->Close();
+        }
+        const bool regained = FocusWindow(app, native);
+        mark(@"new");
+        [view insertText:@"新" replacementRange:view.markedRange];
+        const bool resumed = regained && !second->HasMarkedText() && second->GetText() == "other新";
+        window->Close();
+        if (!confirmed || !switched || !isolated || !cleared || !resumed) {
+            std::cerr << "AppKit IME: confirmed=" << confirmed << " switched=" << switched
+                      << " isolated=" << isolated << " cleared on blur=" << cleared
+                      << " resumed=" << resumed << '\n';
+        }
+        return confirmed && switched && isolated && cleared && resumed;
+    }
+}
+
+/**
+ * @brief Query AppKit's candidate position immediately after each native edit command.
+ * @param field Focused editor that receives the native input commands.
+ * @return True when two emoji advance the caret and Left returns it to their shared boundary.
+ */
+bool CheckAppKitEmojiCaret(TextField& field) {
+    @autoreleasepool {
+        auto* view = GetIntegrationView();
+        if (!view || ![view conformsToProtocol:@protocol(NSTextInputClient)] ||
+            !field.SetText("")) {
+            return false;
+        }
+        id<NSTextInputClient> input  = static_cast<id<NSTextInputClient>>(view);
+        const auto            sample = [&](NSUInteger offset) -> std::optional<CGFloat> {
+            const auto range = [input selectedRange];
+            if (!NSEqualRanges(range, NSMakeRange(offset, 0))) {
+                return std::nullopt;
+            }
+            return NSMinX([input firstRectForCharacterRange:range actualRange:nullptr]);
+        };
+        const auto start = sample(0);
+        [input insertText:@"😎" replacementRange:NSMakeRange(NSNotFound, 0)];
+        const auto first = sample(2);
+        [input insertText:@"😎" replacementRange:NSMakeRange(NSNotFound, 0)];
+        const auto end = sample(4);
+        [input doCommandBySelector:@selector(moveLeft:)];
+        const auto middle = sample(2);
+        return start && first && end && middle && field.GetText() == "😎😎" && *start < *first &&
+               *first < *end && std::abs(*middle - *first) < 0.75;
+    }
+}
+
+/**
+ * @brief Exercise AppKit marked text, numeric submission and native keyboard stepping.
+ * @param spin Hosted decimal stepper with a focused editor and range from minus one to one.
+ * @return True when AppKit converts the draft and step into the expected committed values.
+ */
+bool CheckAppKitSpinBox(SpinBox& spin) {
+    @autoreleasepool {
+        auto* view = GetIntegrationView();
+        if (!view || ![view conformsToProtocol:@protocol(NSTextInputClient)]) {
+            return false;
+        }
+        id<NSTextInputClient> input = static_cast<id<NSTextInputClient>>(view);
+        [input setMarkedText:@"-0.125"
+               selectedRange:NSMakeRange(6, 0)
+            replacementRange:NSMakeRange(0, 4)];
+        if (![input hasMarkedText] || spin.GetValue() != 0 ||
+            !NSEqualRanges([input markedRange], NSMakeRange(0, 6)) ||
+            !NSEqualRanges([input selectedRange], NSMakeRange(6, 0))) {
+            return false;
+        }
+        [input insertText:@"-0.125" replacementRange:[input markedRange]];
+        [input doCommandBySelector:@selector(insertNewline:)];
+        if ([input hasMarkedText] || spin.GetValue() != -0.13) {
+            return false;
+        }
+        [input doCommandBySelector:@selector(moveUp:)];
+        return spin.GetValue() == 0.87;
+    }
+}
+
+/**
+ * @brief Send the AppKit arrow event through the non-editor keyboard path of a live window.
+ * @param split Hosted splitter with keyboard focus and at least two laid-out panes.
+ * @return True when the native arrow increases the first pane's weight.
+ */
+bool CheckAppKitSplitKeyboard(SplitView& split) {
+    @autoreleasepool {
+        auto* view = GetIntegrationView();
+        if (!view) {
+            return false;
+        }
+        auto pane = std::dynamic_pointer_cast<SplitPane>(split.GetChildren().front());
+        if (!pane) {
+            return false;
+        }
+        const auto before     = pane->GetWeight();
+        NSString*  characters = [NSString stringWithFormat:@"%C", (unichar)NSRightArrowFunctionKey];
+        NSEvent*   event      = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                          location:NSZeroPoint
+                                     modifierFlags:0
+                                         timestamp:0
+                                      windowNumber:view.window.windowNumber
+                                           context:nil
+                                        characters:characters
+                       charactersIgnoringModifiers:characters
+                                         isARepeat:NO
+                                           keyCode:kVK_RightArrow];
+        if (!event) {
+            return false;
+        }
+        [view keyDown:event];
+        return pane->GetWeight() > before;
+    }
+}
+
+/**
+ * @brief Verify borderless and owned utility windows through their live AppKit properties.
+ * @return True when both requested native styles are applied.
+ */
+bool CheckAppKitWindowStyles() {
+    @autoreleasepool {
+        NSWindow* owner = nil;
+        NSWindow* tool  = nil;
+        for (NSWindow* window in NSApp.windows) {
+            if ([window.title isEqualToString:@"NXR UI integration check"]) {
+                owner = window;
+            } else if ([window.title isEqualToString:@"NXR UI utility check"]) {
+                tool = window;
+            }
+        }
+        return owner && tool && !(owner.styleMask & NSWindowStyleMaskTitled) &&
+               !(owner.styleMask & NSWindowStyleMaskResizable) && !owner.movable &&
+               tool.parentWindow == owner && tool.canBecomeKeyWindow && !tool.canBecomeMainWindow &&
+               [tool isKindOfClass:NSPanel.class];
+    }
+}
+
+/**
+ * @brief Verify AppKit frame transitions, floating levels and one-time ordering.
+ * @param app Application under test.
+ * @return True when the live windows reflect the requested native actions.
+ */
+bool CheckAppKitWindowActions(Application& app) {
+    @autoreleasepool {
+        auto window = app.OpenWindow({.title_ = "NXR AppKit frame actions", .always_on_top_ = true});
+        auto tool = app.OpenWindow({.title_ = "NXR AppKit stacking tool", .tool_window_ = true});
+        NSWindow* native = nil;
+        NSWindow* panel  = nil;
+        for (NSWindow* candidate in NSApp.windows) {
+            if ([candidate.title isEqualToString:@"NXR AppKit frame actions"]) {
+                native = candidate;
+            } else if ([candidate.title isEqualToString:@"NXR AppKit stacking tool"]) {
+                panel = candidate;
+            }
+        }
+        const auto observed = [](bool match, const char* operation) {
+            if (!match) {
+                std::cerr << "AppKit window did not apply " << operation << '\n';
+            }
+            return match;
+        };
+        const auto wait = [&](auto predicate) {
+            using namespace std::chrono_literals;
+            const auto deadline = Window::Clock::now() + 2s;
+            while (!predicate() && Window::Clock::now() < deadline && app.Pump(20ms)) {
+            }
+            return predicate();
+        };
+        const bool valid = observed(window && tool && native && panel, "window creation") &&
+                           observed(native.level == NSFloatingWindowLevel &&
+                                        window->SetAlwaysOnTop(false) &&
+                                        native.level == NSNormalWindowLevel,
+                                    "initial and runtime topmost levels") &&
+                           observed(tool->SetAlwaysOnTop(true) &&
+                                        panel.level == NSFloatingWindowLevel &&
+                                        !panel.hidesOnDeactivate && tool->SetAlwaysOnTop(false) &&
+                                        panel.level == NSNormalWindowLevel,
+                                    "tool window ordering") &&
+                           observed(window->BringToTop() && native.orderedIndex < panel.orderedIndex,
+                                    "one-time ordering") &&
+                           observed(window->Maximize() && native.zoomed, "maximization") &&
+                           observed(window->Minimize() && wait([&] { return native.miniaturized; }),
+                                    "minimization") &&
+                           observed(window->Restore() &&
+                                        wait([&] { return !native.miniaturized && native.zoomed; }),
+                                    "restoration from minimization") &&
+                           observed(window->Restore() && !native.zoomed, "restoration from zoom");
+        if (tool) {
+            tool->Close();
+        }
+        return window && window->RequestClose() && valid;
+    }
+}
+
+/**
+ * @brief Verify AppKit's native suppression of pointer input on the blocked windows.
+ * @param blocked Expected native state on the owner and tool window.
+ * @return True when both test windows match the requested state.
+ */
+bool CheckAppKitModalInput(bool blocked) {
+    @autoreleasepool {
+        int matches = 0;
+        for (NSWindow* window in NSApp.windows) {
+            if (([window.title isEqualToString:@"NXR UI integration check"] ||
+                 [window.title isEqualToString:@"NXR UI utility check"]) &&
+                window.ignoresMouseEvents == blocked) {
+                ++matches;
+            }
+        }
+        return matches == 2;
+    }
+}
+
+/**
+ * @brief Verify the actual AppKit clipboard adapter on a private native pasteboard.
+ * @return True when plain Unicode text round-trips through the native OS API.
+ */
+bool CheckAppKitClipboard() {
+    @autoreleasepool {
+        auto*      board   = [NSPasteboard pasteboardWithUniqueName];
+        const auto missing = Detail::ReadAppKitClipboard(board);
+        const bool accepted =
+            Detail::WriteAppKitClipboard(board, u"剪贴板\nUnicode 👩‍💻");
+        const auto text = Detail::ReadAppKitClipboard(board);
+        [board releaseGlobally];
+        return !missing && accepted && text && *text == u"剪贴板\nUnicode 👩‍💻";
+    }
+}
+
+}

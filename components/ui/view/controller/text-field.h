@@ -1,0 +1,520 @@
+/**
+ * @file text-field.h
+ * @brief Declares a Skia editor supporting multiline, numeric and password input.
+ */
+
+#ifndef NXR_UI_VIEW_CONTROLLER_TEXT_FIELD_H
+#define NXR_UI_VIEW_CONTROLLER_TEXT_FIELD_H
+
+#include "../base/element.h"
+
+#include <deque>
+
+namespace skia::textlayout {
+class Paragraph;
+}
+
+namespace XOS::UI {
+
+namespace Detail {
+struct TextAppearance;
+struct TextFieldGeometry;
+}
+
+/**
+ * @brief Provides portable editing, selection, composition and rendering for desktop text input.
+ */
+class TextField : public Element {
+public:
+
+    /**
+     * @brief Chooses text validation and the native input purpose.
+     */
+    enum class InputType {
+        /**
+         * @brief Ordinary Unicode text.
+         */
+        TEXT,
+        /**
+         * @brief Signed ASCII decimal input.
+         */
+        NUMBER,
+        /**
+         * @brief Masked Unicode input with private surrounding text.
+         */
+        PASSWORD,
+        /**
+         * @brief Signed ASCII integer input.
+         */
+        INTEGER,
+    };
+
+    /**
+     * @brief Create an empty single-line text field.
+     */
+    TextField();
+
+    /**
+     * @brief Release cached paragraph layout and edit history.
+     */
+    ~TextField() override;
+
+    /**
+     * @brief Set text, placeholder, input-type, multiline, max-length or visual attributes.
+     * @param name Declarative property name.
+     * @param value Property token.
+     * @return True when the property was accepted.
+     */
+    bool SetAttribute(std::string_view name, std::string_view value) override;
+
+    /**
+     * @brief Replace the editor's committed value.
+     * @param text Valid UTF-8 compatible with the configured mode.
+     * @return True on success, false if mode constraints reject the value.
+     */
+    [[nodiscard]] bool SetText(std::string_view text);
+
+    /**
+     * @brief Read the current committed text. This includes real contents in password mode.
+     * @return Owned UTF-8 string.
+     */
+    [[nodiscard]] std::string GetText() const;
+
+    /**
+     * @brief Change the kind of input and validate the existing content.
+     * @param type Text, number or password mode.
+     * @return True if the existing value is already valid for the requested mode.
+     */
+    [[nodiscard]] bool SetInputType(InputType type);
+
+    /**
+     * @brief Allow or disallow line breaks and wrapping.
+     * @param multiline True for multiline editing.
+     * @return True when the setting is compatible with the current text and input type.
+     */
+    [[nodiscard]] bool SetMultiline(bool multiline);
+
+    /**
+     * @brief Set a selection using committed text indices.
+     * @param anchor Selection start in UTF-16 code units.
+     * @param caret Moving endpoint in UTF-16 code units.
+     */
+    void SetSelection(std::size_t anchor, std::size_t caret);
+
+    /**
+     * @brief Observe committed edits.
+     * @param handler Receives the current field and can read the value through GetText.
+     */
+    void SetOnTextChanged(std::function<void(TextField&)> handler);
+
+protected:
+
+    /**
+     * @brief Identify this control to a native accessibility client.
+     * @return The role matching this control's interaction.
+     */
+    [[nodiscard]] AccessibilityRole GetAccessibilityRole() const noexcept override;
+
+    /**
+     * @brief Supply this control's current accessible text or state.
+     * @param node Snapshot receiving the control's public properties.
+     */
+    void DescribeAccessibility(AccessibilityNode& node) const override;
+
+    /**
+     * @brief Show the system text insertion pointer over this editor.
+     * @return TEXT cursor.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
+
+    /**
+     * @brief Accept focus through Tab or the pointer.
+     * @return True for a text input control.
+     */
+    [[nodiscard]] bool AcceptsFocus() const noexcept override;
+
+    /**
+     * @brief Update focus styling and clear stale composition on focus loss.
+     * @param focused True while receiving keyboard input.
+     */
+    void OnFocusChanged(bool focused) override;
+
+    /**
+     * @brief Check whether the native IME has uncommitted marked text.
+     * @return True while an active composition has marked content.
+     */
+    [[nodiscard]] bool HasMarkedText() const noexcept;
+
+    /**
+     * @brief Supply alternate display text outside an editing session.
+     * @param text Presentation-only UTF-8 text. Empty restores the underlying value.
+     */
+    void SetInactiveCaption(std::string_view text);
+
+    /**
+     * @brief Track a selection gesture.
+     * @param event Pointer event in view-local coordinates.
+     * @return True if the editor consumed it.
+     */
+    bool OnPointer(const PointerEvent& event) override;
+
+    /**
+     * @brief Apply native editing actions and input method state.
+     * @param event Text event with UTF-16 offsets.
+     * @return True if the field consumed the event.
+     */
+    bool OnTextInput(const TextInputEvent& event) override;
+
+    /**
+     * @brief Return native editable context and current caret geometry in the resolved bounds.
+     * @return Editor snapshot with sensitive text withheld in password mode.
+     */
+    [[nodiscard]] TextInputState GetTextInputState() const override;
+
+    /**
+     * @brief Supply default logical editor dimensions to Yoga.
+     * @return Natural editor size.
+     */
+    [[nodiscard]] SkSize MeasureContent() const noexcept override;
+
+    /**
+     * @brief Update caret visibility and schedule its next blink if needed.
+     * @param timestamp Monotonic frame time.
+     * @return False because the caret requests a paint only at each phase change.
+     */
+    bool OnFrame(Window::Clock::time_point timestamp) override;
+
+    /**
+     * @brief Paint the selection, marked text, paragraph and caret.
+     * @param canvas Borrowed Skia canvas.
+     * @param bounds Element-local bounds.
+     */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
+
+    /**
+     * @brief Merge the editor's default or focused outline with its configured border.
+     * @return One state-dependent outline around the field.
+     */
+    [[nodiscard]] Detail::PaintBorderStyle GetPaintBorder() const noexcept override;
+
+private:
+
+    /**
+     * @brief Stores one reversible committed editor state.
+     */
+    struct EditState {
+        /**
+         * @brief Committed snapshot text.
+         */
+        std::u16string text_;
+
+        /**
+         * @brief Selection anchor at this edit.
+         */
+        std::size_t anchor_ = 0;
+
+        /**
+         * @brief Caret endpoint at this edit.
+         */
+        std::size_t caret_ = 0;
+    };
+
+    /**
+     * @brief Check limits, line breaks and input-mode constraints.
+     * @param text Proposed full committed text.
+     * @return True when the whole value can be represented in the current mode.
+     */
+    [[nodiscard]] bool IsValid(std::u16string_view text) const noexcept;
+
+    /**
+     * @brief Replace a committed text range and emit the resulting value change.
+     * @param first Replacement start in UTF-16 code units.
+     * @param last Replacement end in UTF-16 code units.
+     * @param text Insertion string.
+     * @param selectionAfter Optional selection in the resulting document.
+     * @param exact True for an input method's explicit scalar-aligned range.
+     * @return True when the edit was accepted.
+     */
+    bool Replace(
+        std::size_t                                        first,
+        std::size_t                                        last,
+        std::u16string_view                                text,
+        std::optional<std::pair<std::size_t, std::size_t>> selectionAfter = {},
+        bool                                               exact          = false);
+
+    /**
+     * @brief Navigate or manipulate the current committed value.
+     * @param command Portable edit command.
+     * @param extend True to preserve the anchor while moving.
+     * @return True if the command belongs to the editor.
+     */
+    bool Execute(TextCommand command, bool extend);
+
+    /**
+     * @brief Invalidate the paragraph and request an update.
+     */
+    void InvalidateText() noexcept;
+
+    /**
+     * @brief Restart the visible interval after an input or focus change.
+     */
+    void ResetCaretBlink() noexcept;
+
+    /**
+     * @brief Clear a preedit string without changing committed content.
+     */
+    void CancelTextComposition() noexcept override;
+
+    /**
+     * @brief Report a committed value change to direct callbacks and DOM listeners.
+     */
+    void NotifyChanged();
+
+    /**
+     * @brief Build or reuse shaped text for a particular viewport width.
+     * @param width Available logical text width.
+     */
+    void LayoutText(float width) const;
+
+    /**
+     * @brief Resolve the paragraph, candidate rectangle and any pending scroll without painting.
+     * @param bounds Current editor-local bounds supplied by layout.
+     * @return Geometry shared by native input queries and the next Skia paint.
+     */
+    [[nodiscard]] Detail::TextFieldGeometry ResolveTextGeometry(const SkRect& bounds) const;
+
+    /**
+     * @brief Convert a committed UTF-16 offset to a display offset in the shaped paragraph.
+     * @param offset Committed UTF-16 position.
+     * @return Display offset, collapsed to one bullet per grapheme in password mode.
+     */
+    [[nodiscard]] std::size_t GetDisplayOffset(std::size_t offset) const noexcept;
+
+    /**
+     * @brief Identify the single-line mode that visually centers both text and caret.
+     * @return True for explicit or default single-line centering.
+     */
+    [[nodiscard]] bool IsCenteredSingleLine() const noexcept;
+
+    /**
+     * @brief Leave room for the design cap band in centered single-line fields.
+     * @return Vertical inset of the text clip in logical pixels.
+     */
+    [[nodiscard]] float GetTextInsetY() const noexcept;
+
+    /**
+     * @brief Return the top of the shaped paragraph in editor-local coordinates.
+     * @param scrollY Vertical scroll distance in logical pixels.
+     * @return Vertical origin including the viewport inset, alignment and scrolling.
+     */
+    [[nodiscard]] float GetTextOriginY(float scrollY) const noexcept;
+
+    /**
+     * @brief Compute the caret position within the shaped paragraph.
+     * @param index Offset into display text in UTF-16 code units.
+     * @return Rectangle in paragraph-local coordinates.
+     */
+    [[nodiscard]] SkRect GetCaret(std::size_t index) const;
+
+    /**
+     * @brief Map a paragraph coordinate to a valid committed grapheme boundary.
+     * @param x Horizontal view-local coordinate.
+     * @param y Vertical view-local coordinate.
+     * @return Committed UTF-16 offset.
+     */
+    [[nodiscard]] std::size_t HitIndex(float x, float y) const;
+
+    /**
+     * @brief Revision of input state for discarding obsolete asynchronous paste results.
+     */
+    std::uint64_t revision_ = 0;
+
+    /**
+     * @brief Current committed value and selection state.
+     */
+    EditState edit_;
+
+    /**
+     * @brief Bounded undo history for committed edits.
+     */
+    std::deque<EditState> undo_;
+
+    /**
+     * @brief Bounded redo history after undo.
+     */
+    std::deque<EditState> redo_;
+
+    /**
+     * @brief Native preedit text to render over the active committed range.
+     */
+    std::u16string marked_;
+
+    /**
+     * @brief UTF-16 range in committed content temporarily replaced by the preedit.
+     */
+    std::pair<std::size_t, std::size_t> marked_range_{};
+
+    /**
+     * @brief Start of the selection within the preedit.
+     */
+    std::size_t marked_anchor_ = 0;
+
+    /**
+     * @brief Moving endpoint of the selection within the preedit.
+     */
+    std::size_t marked_caret_ = 0;
+
+    /**
+     * @brief True when the input method hides the insertion caret during preedit.
+     */
+    bool marked_caret_hidden_ = false;
+
+    /**
+     * @brief Placeholder shown before the first committed or marked character.
+     */
+    std::u16string placeholder_;
+
+    /**
+     * @brief Composite-specific presentation while the input has no editable focus.
+     */
+    std::u16string inactive_caption_;
+
+    /**
+     * @brief Current text input validation and privacy mode.
+     */
+    InputType input_type_ = InputType::TEXT;
+
+    /**
+     * @brief Maximum committed size in UTF-16 code units.
+     */
+    std::size_t max_length_ = 65536;
+
+    /**
+     * @brief True when wrapping and explicit newlines are allowed.
+     */
+    bool multiline_ = false;
+
+    /**
+     * @brief True while the editor has keyboard focus.
+     */
+    bool focused_ = false;
+
+    /**
+     * @brief True when the preceding frame could route native input to the editor.
+     */
+    bool caret_active_ = false;
+
+    /**
+     * @brief True when the caret is visible in the current frame.
+     */
+    bool caret_visible_ = false;
+
+    /**
+     * @brief Monotonic start of the current caret blink cycle.
+     */
+    Window::Clock::time_point caret_epoch_{};
+
+    /**
+     * @brief True when the next paint needs to scroll the caret into the viewport.
+     */
+    bool reveal_caret_ = true;
+
+    /**
+     * @brief True during pointer selection drag.
+     */
+    bool dragging_ = false;
+
+    /**
+     * @brief Shaped paragraph reused until its text, style or viewport width changes.
+     */
+    mutable std::unique_ptr<skia::textlayout::Paragraph> paragraph_;
+
+    /**
+     * @brief Last available logical width used to shape the paragraph.
+     */
+    mutable float text_width_ = -1;
+
+    /**
+     * @brief Writing direction used to shape the currently cached paragraph.
+     */
+    mutable YGDirection paragraph_direction_ = YGDirectionInherit;
+
+    /**
+     * @brief Alignment inset for a non-scrolling right-to-left single line.
+     */
+    mutable float alignment_x_ = 0;
+
+    /**
+     * @brief Display text length used for caret and selection geometry.
+     */
+    mutable std::size_t display_length_ = 0;
+
+    /**
+     * @brief Password bullet index to committed UTF-16 offset mapping.
+     */
+    mutable std::vector<std::size_t> mask_breaks_;
+
+    /**
+     * @brief Last painted caret rectangle used for blink damage in view-local logical pixels.
+     */
+    SkRect caret_rect_ = SkRect::MakeEmpty();
+
+    /**
+     * @brief Current paragraph scroll offset in logical pixels.
+     */
+    SkPoint scroll_ = SkPoint::Make(0, 0);
+
+    /**
+     * @brief Logical text font size.
+     */
+    float font_size_ = 14;
+
+    /**
+     * @brief Cap height of the configured primary typeface, reused across text edits.
+     */
+    mutable std::optional<float> cap_height_;
+
+    /**
+     * @brief Explicit vertical alignment, or the default for the current single or multiline mode.
+     */
+    std::optional<float> vertical_alignment_;
+
+    /**
+     * @brief Themeable text and caret color.
+     */
+    SkColor text_color_ = SkColorSetRGB(28, 31, 38);
+
+    /**
+     * @brief Explicit placeholder color, or the default translucent text color.
+     */
+    std::optional<SkColor> placeholder_color_;
+
+    /**
+     * @brief Themeable focused border, selection and composition accent.
+     */
+    SkColor accent_ = SkColorSetRGB(43, 101, 214);
+
+    /**
+     * @brief Border of the editor while it does not have keyboard focus.
+     */
+    SkColor outline_color_ = SkColorSetRGB(179, 186, 199);
+
+    /**
+     * @brief Logical thickness of the editor's focus-aware outline.
+     */
+    float outline_width_ = 1;
+
+    /**
+     * @brief Optional preferred family, weight and slant for editor text and preedit.
+     */
+    std::unique_ptr<Detail::TextAppearance> appearance_;
+
+    /**
+     * @brief Shared value callback safe against replacement during delivery.
+     */
+    std::shared_ptr<std::function<void(TextField&)>> changed_;
+};
+
+}
+
+#endif

@@ -1,0 +1,91 @@
+BasedOnStyle: Chromium
+
+Standard: Latest
+
+# -----------------------------------------------------------------------------
+# 缩进
+# -----------------------------------------------------------------------------
+
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+NamespaceIndentation: None
+IndentCaseLabels: false
+
+# -----------------------------------------------------------------------------
+# 换行
+# -----------------------------------------------------------------------------
+
+ColumnLimit: 100
+MaxEmptyLinesToKeep: 1
+SeparateDefinitionBlocks: Always
+
+BreakBeforeBraces: Attach
+
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: true
+AlignConsecutiveShortCaseStatements:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: false
+  AlignCaseArrows: false
+  AlignCaseColons: false
+AllowShortEnumsOnASingleLine: false
+InsertBraces: true
+
+# -----------------------------------------------------------------------------
+# 参数换行
+# -----------------------------------------------------------------------------
+
+BinPackArguments: false
+BinPackParameters: false
+
+AlignAfterOpenBracket: AlwaysBreak
+
+# -----------------------------------------------------------------------------
+# 对齐
+# -----------------------------------------------------------------------------
+
+AlignConsecutiveAssignments: true
+AlignConsecutiveDeclarations: true
+AlignArrayOfStructures: Right
+
+PointerAlignment: Left
+ReferenceAlignment: Left
+
+# -----------------------------------------------------------------------------
+# class
+# -----------------------------------------------------------------------------
+
+EmptyLineBeforeAccessModifier: LogicalBlock
+EmptyLineAfterAccessModifier: Always
+AccessModifierOffset: -4
+
+# -----------------------------------------------------------------------------
+# include
+# -----------------------------------------------------------------------------
+
+SortIncludes: false
+IncludeBlocks: Preserve
+
+# -----------------------------------------------------------------------------
+# 空格
+# -----------------------------------------------------------------------------
+
+SpacesInParentheses: false
+SpacesInSquareBrackets: false
+SpaceBeforeParens: ControlStatements
+
+Cpp11BracedListStyle: true
+
+# -----------------------------------------------------------------------------
+# 注释
+# -----------------------------------------------------------------------------
+
+FixNamespaceComments: false
+ReflowComments: true

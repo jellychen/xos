@@ -1,0 +1,88 @@
+/**
+ * @file transmission-target.h
+ * @brief Device-local opaque View capture with a preallocated sampling descriptor.
+ */
+
+#ifndef NXR_ADAPTER_VULKAN_TRANSMISSION_TARGET_H
+#define NXR_ADAPTER_VULKAN_TRANSMISSION_TARGET_H
+
+#include "image.h"
+#include "../../pixel-rect.h"
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Reusable opaque radiance image for the transmissive section of a View.
+ */
+class VulkanTransmissionTarget final {
+public:
+
+    /**
+     * @brief Allocate a mipmapped capture and bind it through the scene's immutable sampler.
+     */
+    VulkanTransmissionTarget(
+        const VulkanContext&  context,
+        PixelSize             size,
+        VkFormat              format,
+        VkDescriptorSetLayout layout);
+
+    /**
+     * @brief Drop the descriptor pool before destroying its sampled image.
+     */
+    ~VulkanTransmissionTarget();
+
+    /**
+     * @brief Disallows duplicating ownership of the owned Vulkan resources.
+     */
+    VulkanTransmissionTarget(const VulkanTransmissionTarget&) = delete;
+
+    /**
+     * @brief Disallows replacing the owned Vulkan resources by copy.
+     */
+    VulkanTransmissionTarget& operator=(const VulkanTransmissionTarget&) = delete;
+
+    /**
+     * @brief Record the clipped copy and mip chain. The source must be transfer-readable.
+     */
+    void Capture(VkCommandBuffer commands, VkImage source, PixelRect clip) const;
+
+    /**
+     * @brief Compare the View's capture footprint and color format against the cached image.
+     */
+    [[nodiscard]] bool Matches(PixelSize size, VkFormat format) const noexcept {
+        return image_.size_ == size && format_ == format;
+    }
+
+    /**
+     * @brief Return the sampling descriptor for the transmissive draw section.
+     */
+    [[nodiscard]] VkDescriptorSet Descriptor() const noexcept {
+        return descriptor_;
+    }
+
+    /**
+     * @brief Borrow the captured color view when shadow bindings share its descriptor set.
+     */
+    [[nodiscard]] VkImageView View() const noexcept {
+        return image_.view_;
+    }
+
+private:
+
+    /**
+     * @brief Borrow the owning device while retaining the captured scene-linear color.
+     */
+    VkDevice    device_;
+    VkFormat    format_;
+    VulkanImage image_;
+
+    /**
+     * @brief Preallocated per-capture descriptor protected by the frame-slot fence.
+     */
+    VkDescriptorPool pool_{VK_NULL_HANDLE};
+    VkDescriptorSet  descriptor_{VK_NULL_HANDLE};
+};
+
+}  // namespace XOS::Nerion::Detail
+
+#endif

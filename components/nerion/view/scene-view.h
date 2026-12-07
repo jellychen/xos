@@ -1,0 +1,255 @@
+/**
+ * @file scene-view.h
+ * @brief Paints a 3D scene with a particular camera, using the View aspect when appropriate.
+ */
+
+#ifndef NXR_VIEW_SCENE_VIEW_H
+#define NXR_VIEW_SCENE_VIEW_H
+
+#include "../postprocess/screen-space-indirect-light-options.h"
+#include "../postprocess/screen-space-ambient-occlusion-options.h"
+#include "../postprocess/screen-space-reflection-options.h"
+#include "../postprocess/ssaa-options.h"
+#include "../postprocess/render-pixelated-options.h"
+#include "../postprocess/taa-options.h"
+#include "view.h"
+
+#include <cstdint>
+#include <optional>
+
+namespace XOS::Nerion {
+
+class Isolated;
+class Camera;
+class Scene;
+namespace Detail {
+class Compositor;
+}
+
+/**
+ * @brief Paints a 3D scene with a particular camera and a viewport-derived aspect ratio.
+ */
+class SceneView final : public View {
+public:
+
+    /**
+     * @brief Borrow a scene and camera that remain alive while the view is in use.
+     * @param scene Borrowed object tree.
+     * @param camera Borrowed camera used to render the scene.
+     */
+    SceneView(const Scene& scene, const XOS::Nerion::Camera& camera) noexcept
+        : scene_(&scene), camera_(&camera) {
+    }
+
+    /**
+     * @brief Reject a temporary scene because the view retains a reference.
+     */
+    SceneView(const Scene&&, const XOS::Nerion::Camera&) = delete;
+
+    /**
+     * @brief Reject a temporary camera because the view retains a reference.
+     */
+    SceneView(const Scene&, const XOS::Nerion::Camera&&) = delete;
+
+    /**
+     * @brief Access the scene borrowed by this view.
+     */
+    [[nodiscard]] const Scene& GetScene() const noexcept {
+        return *scene_;
+    }
+
+    /**
+     * @brief Access the camera borrowed by this view.
+     */
+    [[nodiscard]] const XOS::Nerion::Camera& Camera() const noexcept {
+        return *camera_;
+    }
+
+    /**
+     * @brief Show linear opaque scene depth on a supported backend.
+     * @details The near plane is black and the far plane and uncovered pixels are white.
+     * This uses the depth attachment that screen-space effects consume.
+     */
+    void SetDepthVisualization(bool enabled) noexcept {
+        visualize_depth_ = enabled;
+    }
+
+    /**
+     * @brief Return whether this View outputs its opaque depth instead of shaded color.
+     */
+    [[nodiscard]] bool VisualizesDepth() const noexcept {
+        return visualize_depth_;
+    }
+
+    /**
+     * @brief Override or inherit the Scene's multisampling request.
+     * @param samples One to disable, 2, 4 or 8 to request samples, or std::nullopt to inherit.
+     * @throws std::invalid_argument If a supplied count is outside the allowed values.
+     */
+    void SetMsaaSamples(std::optional<unsigned> samples);
+
+    /**
+     * @brief Return the request before checking device capabilities or depth requirements.
+     */
+    [[nodiscard]] unsigned MsaaSamples() const noexcept;
+
+    /**
+     * @brief Override this camera's supersampling. Pass std::nullopt to inherit.
+     * @param options Sample count and weighting, with one sample disabling supersampling.
+     */
+    void SetSsaa(std::optional<SsaaOptions> options);
+
+    /**
+     * @brief Return the effective supersampling controls for this View.
+     */
+    [[nodiscard]] const SsaaOptions& Ssaa() const noexcept;
+
+    /**
+     * @brief Override temporal sampling for this View. Pass std::nullopt to inherit.
+     * @param options Controls for a static shot, or empty to use the scene's policy.
+     * @throws std::invalid_argument When the per-update sample count is invalid.
+     * @see ResetTaa
+     */
+    void SetTaa(std::optional<TaaOptions> options);
+
+    /**
+     * @brief Borrow the effective temporal sampling controls for this View.
+     * @return Settings valid until the View or Scene changes its policy.
+     */
+    [[nodiscard]] const std::optional<TaaOptions>& Taa() const noexcept;
+
+    /**
+     * @brief Restart progressive sampling on the next paint.
+     * @details Call after changing the geometry, animation pose, materials or lights of a static
+     * shot. The currently published View image remains available for composition.
+     */
+    void ResetTaa() noexcept;
+
+    /**
+     * @brief Configure low-resolution scene rendering before the image effect stack.
+     * @param options Outline controls and divisor, or std::nullopt to disable it on this View.
+     * @throws std::invalid_argument If the sample divisor or edge gains are outside their range.
+     */
+    void SetRenderPixelated(std::optional<RenderPixelatedOptions> options);
+
+    /**
+     * @brief Borrow the local pixelation override or inherited scene controls.
+     * @return Controls valid until the View or Scene changes its settings.
+     */
+    [[nodiscard]] const std::optional<RenderPixelatedOptions>& RenderPixelated() const noexcept;
+
+    /**
+     * @brief Enable opaque reflections for this view on a supported backend.
+     * @param options Trace controls, or std::nullopt to turn the effect off.
+     * @throws std::invalid_argument If distance or thickness is invalid or strength is outside [0,
+     * 1].
+     */
+    void SetScreenSpaceReflections(std::optional<ScreenSpaceReflectionOptions> options);
+
+    /**
+     * @brief Access this view's reflection controls. Reflections are disabled by default.
+     */
+    [[nodiscard]] const std::optional<ScreenSpaceReflectionOptions>& ScreenSpaceReflections()
+        const noexcept;
+
+    /**
+     * @brief Trace one diffuse light bounce from opaque surfaces visible to this view.
+     * @param options Pass default-constructed options to enable or std::nullopt to disable.
+     * @throws std::invalid_argument If range or thickness is nonpositive or strength is negative.
+     * @see Isolated::SupportsScreenSpaceIndirectLight
+     */
+    void SetScreenSpaceIndirectLight(std::optional<ScreenSpaceIndirectLightOptions> options);
+
+    /**
+     * @brief Access this view's indirect light controls. The effect is disabled by default.
+     */
+    [[nodiscard]] const std::optional<ScreenSpaceIndirectLightOptions>& ScreenSpaceIndirectLight()
+        const noexcept;
+
+    /**
+     * @brief Override inherited contact AO. Pass std::nullopt to disable it on this View.
+     */
+    void SetScreenSpaceAmbientOcclusion(std::optional<ScreenSpaceAmbientOcclusionOptions> options);
+
+    /**
+     * @brief Access the effective contact occlusion settings for this camera.
+     */
+    [[nodiscard]] const std::optional<ScreenSpaceAmbientOcclusionOptions>&
+    ScreenSpaceAmbientOcclusion() const noexcept;
+
+    /**
+     * @brief Use the scene's effect stack unless this View has its own.
+     */
+    [[nodiscard]] std::span<const PostEffect> PostEffects() const noexcept override;
+
+private:
+
+    friend class Isolated;
+    friend class Detail::Compositor;
+
+    /**
+     * @brief Refresh the borrowed inputs of the renderer's reusable single-scene View.
+     */
+    void Bind(const Scene& scene, const XOS::Nerion::Camera& camera) noexcept {
+        scene_  = &scene;
+        camera_ = &camera;
+    }
+
+    /**
+     * @brief Host-owned scene.
+     */
+    const Scene* scene_;
+
+    /**
+     * @brief Host-owned camera.
+     */
+    const XOS::Nerion::Camera* camera_;
+
+    /**
+     * @brief Whether to sample the GPU depth attachment into this View's color image.
+     */
+    bool visualize_depth_{};
+
+    /**
+     * @brief Local sample count. An empty value uses the Scene's request.
+     */
+    std::optional<unsigned> msaa_samples_;
+
+    /**
+     * @brief Local supersampling override, or empty to use the Scene policy.
+     */
+    std::optional<SsaaOptions> ssaa_;
+
+    /**
+     * @brief Local temporal sampling policy, or empty to use the Scene's policy.
+     */
+    std::optional<TaaOptions> taa_;
+
+    /**
+     * @brief Revision used to invalidate this View's accumulation on every renderer.
+     */
+    std::uint64_t taa_revision_{};
+
+    /**
+     * @brief Explicit low-resolution render policy, which can override an enabled Scene default.
+     */
+    std::optional<std::optional<RenderPixelatedOptions>> render_pixelated_;
+
+    /**
+     * @brief Local reflection override. An empty inner optional disables the inherited effect.
+     */
+    std::optional<std::optional<ScreenSpaceReflectionOptions>> reflections_;
+
+    /**
+     * @brief Local override for diffuse screen-space illumination.
+     */
+    std::optional<std::optional<ScreenSpaceIndirectLightOptions>> indirect_;
+
+    /**
+     * @brief Local override for contact ambient occlusion.
+     */
+    std::optional<std::optional<ScreenSpaceAmbientOcclusionOptions>> occlusion_;
+};
+
+}  // namespace XOS::Nerion
+#endif

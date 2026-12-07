@@ -1,0 +1,51 @@
+# Android 宿主验收
+
+`nxr_android_smoke` 是 ARM64 NativeActivity 样例。窗口由 Android 提供，应用通过 `Surface::Borrow` 将 `ANativeWindow` 交给 NXR。窗口销毁时先解除挂接，保留渲染设备及 View 树供新窗口继续使用。
+
+样例同时绘制启用 4× MSAA 的 3D View 和独立 HUD。HUD 可以使用 Canvas2D 或 GPU Skia。首次挂接和窗口销毁后都读回 RGBA8 合成，检查背景、HUD 和不透明网格的内部像素。重新挂接相同尺寸的窗口时，首帧直接合成原有 View 图像。画面也包含一块粗糙透射玻璃。首次启动会载入 APK 里的 ASCII FBX，检查带小数平移的模型边界。
+
+## 构建
+
+从仓库根目录运行。使用 Android NDK r28 或更新版本、Android SDK 35、支持 `-P 16` 的 Build Tools，以及为 ARM64 Android 构建的静态 oneTBB。令 `TBB_ANDROID` 指向包含 `include` 和 `lib/libtbb.a` 的安装目录。
+
+导出 `ANDROID_NDK_HOME`、`ANDROID_SDK_ROOT`、`ANDROID_BUILD_TOOLS` 和调试签名密钥库路径 `ANDROID_KEYSTORE`。在 macOS 上将 `NDK_HOST_TAG` 设为 `darwin-x86_64`，在常见的 x86-64 Linux 上设为 `linux-x86_64`。将 `ANDROID_SERIAL` 设为专用竖屏 ARM64 模拟器的序列号，并确保 `adb` 和 `ffmpeg` 已加入 PATH。
+
+```sh
+python3 benchmark/run-clean.py -p android -a arm64-v8a -m release --ndk="$ANDROID_NDK_HOME" \
+    --ndk_sdkver=24 --runtimes=c++_shared --gles_link=system --vulkan=y \
+    --tbb_root="$TBB_ANDROID" -- sh -ec '
+        xmake build nxr_android_smoke
+        apk_dir="$NXR_TEST_RUN_DIR/apk"
+        native="$NXR_TEST_RUN_DIR/build/android/arm64-v8a/release"
+        mkdir -p "$apk_dir/stage/lib/arm64-v8a" "$apk_dir/stage/assets"
+        cp "$native/libnxr_android_smoke.so" "$apk_dir/stage/lib/arm64-v8a/"
+        cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+            "$apk_dir/stage/lib/arm64-v8a/"
+        cp benchmark/tests/assets/fbx-concave.fbx "$apk_dir/stage/assets/"
+        "$ANDROID_BUILD_TOOLS/aapt2" link --manifest benchmark/samples/android/AndroidManifest.xml \
+            -I "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" -o "$apk_dir/unsigned.apk"
+        (cd "$apk_dir/stage" && zip -q -0 -r "$apk_dir/unsigned.apk" lib assets)
+        "$ANDROID_BUILD_TOOLS/zipalign" -P 16 -f 4 "$apk_dir/unsigned.apk" "$apk_dir/aligned.apk"
+        "$ANDROID_BUILD_TOOLS/apksigner" sign --ks "$ANDROID_KEYSTORE" \
+            --out "$apk_dir/nxr-android-smoke.apk" "$apk_dir/aligned.apk"
+        python3 benchmark/samples/android/verify.py "$apk_dir/nxr-android-smoke.apk" \
+            --serial "$ANDROID_SERIAL"
+    '
+```
+
+## 验收
+
+脚本依次启动系统 GLES 和 Vulkan，核对 FBX、首次呈现、离屏保留、同进程重挂后的合成首帧以及横屏重绘。它检查实际画面中的中心物体和左上角 HUD，分别比较中央场景和 HUD 区域的 RGB 误差。日志和 PNG 写入 `build/model-reference/android-surface`。
+
+测试 Skia 时，用为 ARM64 Android 构建的 Ganesh SDK，同时启用 GLES 和 Vulkan，再给 xmake 增加 `--skia_root="$SKIA_ROOT" --skia_libdir="$SKIA_LIBDIR"`。如果 SDK 拆分为 Skia、skcms 和 cpu-features 三个静态库，增加 `--skia_libs=skia,skcms,cpu-features`。将上方的验收命令替换为以下命令，避免覆盖 Canvas2D 的采集文件。
+
+```sh
+python3 benchmark/samples/android/verify.py "$apk_dir/nxr-android-smoke.apk" \
+    --serial "$ANDROID_SERIAL" --skia --output build/model-reference/android-surface/skia
+```
+
+`--skia` 要求应用收到带 GPU `recordingContext()` 的 `SkCanvas`，并验证同尺寸重挂的合成首帧没有重新绘制这个 HUD。
+
+Android Vulkan 把方向转换交给系统呈现层。交换链使用宿主窗口的像素尺寸，View 的内容和布局以该尺寸绘制。设备旋转期间，宿主的尺寸变更和 Vulkan 的 `OUT_OF_DATE` 触发交换链重建。 [Android Vulkan 方向处理](https://developer.android.com/games/optimize/vulkan-prerotation)
+
+在 Android API 35 的 ARM64 SwiftShader 模拟器上，GLES 与 Vulkan 均通过 Canvas2D 和 Skia 的完整用例。两种 HUD 模式的窗口都从 360×640 转为 640×360，首次同尺寸重挂直接合成保留内容。横屏中央场景的跨后端平均 RGB 通道差为 `0.0213/255`，Canvas2D 与 Skia 的 HUD 区域分别为 `0.0434/255` 和 `0.0539/255`。Android 硬件 GPU 仍待验收。

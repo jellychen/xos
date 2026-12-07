@@ -1,0 +1,15 @@
+newmtl Path
+Kd 1 0.25 0.125
+
+newmtl Fade
+Kd 0.20 0.82 1
+d 0.5
+
+newmtl Marker
+Kd 1 0.90 0.85
+d 0.75
+map_Kd obj color.png
+
+newmtl Blocker
+Kd 0.32 0.55 0.72
+Ks 0 0 0

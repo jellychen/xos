@@ -1,0 +1,110 @@
+/**
+ * @file metal-renderer.h
+ * @brief Adapts AppKit Metal drawables to Skia Ganesh.
+ */
+
+#ifndef NXR_UI_PLATFORM_MACOS_METAL_RENDERER_H
+#define NXR_UI_PLATFORM_MACOS_METAL_RENDERER_H
+
+#include "../../window-metrics.h"
+
+#include "include/core/SkSurface.h"
+#include "include/gpu/ganesh/GrDirectContext.h"
+
+#include <memory>
+
+#import <QuartzCore/CAMetalLayer.h>
+
+@protocol MTLCommandQueue;
+
+namespace XOS::UI {
+class Window;
+}
+
+namespace XOS::UI::Detail {
+
+/**
+ * @brief Renders and presents on one ordered Metal command queue.
+ */
+class MetalRenderer final {
+public:
+
+    /**
+     * @brief Create a Metal backing layer when a GPU and Ganesh context are available.
+     */
+    MetalRenderer();
+
+    /**
+     * @brief Retire the Skia device and any drawable held by the window.
+     */
+    ~MetalRenderer();
+
+    /**
+     * @brief Check whether the GPU renderer can still accept work.
+     * @return True when Metal and Skia are available and no terminal error has occurred.
+     */
+    [[nodiscard]] bool IsValid() const noexcept;
+
+    /**
+     * @brief Insert the drawable below native subviews of the AppKit backing layer.
+     * @param parent AppKit-owned layer that remains installed during GPU retirement.
+     */
+    void Attach(CALayer* parent);
+
+    /**
+     * @brief Wrap the next display texture in a Skia GPU render target.
+     * @param metrics Desired drawable size and scale.
+     * @param bounds Current AppKit content bounds in logical coordinates.
+     * @return Surface for one frame, or empty while no drawable is available.
+     */
+    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, CGRect bounds);
+
+    /**
+     * @brief Flush Skia drawing and present the same texture on the shared queue.
+     * @param surface Completed Skia frame.
+     * @param owner Weak window used to report asynchronous submission errors on the main thread.
+     * @return True when submitted to Metal.
+     */
+    [[nodiscard]] bool Present(SkSurface& surface, std::weak_ptr<Window> owner);
+
+    /**
+     * @brief Drop the drawable after any frame scope, including a superseded paint.
+     */
+    void Finish() noexcept;
+
+    /**
+     * @brief Make future paints retire this renderer after an asynchronous command error.
+     */
+    void Invalidate() noexcept;
+
+private:
+
+    /**
+     * @brief Metal backing layer supplying display textures for this window.
+     */
+    CAMetalLayer* layer_ = nil;
+
+    /**
+     * @brief Shared submission queue for Skia and drawable presentation.
+     */
+    id<MTLCommandQueue> queue_ = nil;
+
+    /**
+     * @brief Ganesh device for both the window and its cached tile textures.
+     */
+    sk_sp<GrDirectContext> context_;
+
+    /**
+     * @brief Drawable acquired during the current native paint pass.
+     */
+    id<CAMetalDrawable> drawable_ = nil;
+
+    /**
+     * @brief Whether a rendering or submission error calls for raster recovery.
+     */
+    bool failed_ = false;
+};
+
+}
+
+#endif

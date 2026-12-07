@@ -1,0 +1,456 @@
+/**
+ * @file wayland-clipboard.cc
+ * @brief Transfers UTF-8 clipboard data through Wayland's native data device protocol.
+ */
+
+#include "wayland-clipboard.h"
+
+#include "../../../unicode.h"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <utility>
+
+namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Time allowed between successful chunks of a clipboard transfer.
+ */
+constexpr auto kTransferTimeout = std::chrono::seconds(5);
+
+/**
+ * @brief Maximum simultaneous pipe transfers managed by one desktop session.
+ */
+constexpr std::size_t kMaxTransfers = 16;
+
+/**
+ * @brief Plain-text data types recognized from native Wayland applications.
+ */
+constexpr const char* kFormats[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
+
+/**
+ * @brief Set nonblocking mode while preserving the descriptor's existing flags.
+ * @param fd Owned or borrowed native descriptor.
+ * @return True if the status flags could be updated.
+ */
+bool MakeNonblocking(int fd) noexcept {
+    const auto flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+/**
+ * @brief Allocate a clipboard pipe with close-on-exec descriptors.
+ * @param fd Output pair of read and write descriptors.
+ * @return True when both descriptors are live.
+ */
+bool OpenPipe(int (&fd)[2]) noexcept {
+#if defined(__linux__)
+    return pipe2(fd, O_CLOEXEC) == 0;
+#else
+    if (pipe(fd) != 0) {
+        return false;
+    }
+    if (fcntl(fd[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(fd[1], F_SETFD, FD_CLOEXEC) != 0) {
+        close(fd[0]);
+        close(fd[1]);
+        return false;
+    }
+    return true;
+#endif
+}
+
+/**
+ * @brief Write a bounded pipe chunk without delivering SIGPIPE to application code.
+ * @param fd Clipboard pipe supplied by the compositor.
+ * @param bytes Borrowed bytes to write.
+ * @param size Maximum byte count for this write.
+ * @return Bytes transferred, or minus one with errno set.
+ */
+ssize_t WritePipe(int fd, const char* bytes, std::size_t size) noexcept {
+    sigset_t signals;
+    sigset_t previous;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGPIPE);
+    const int maskError = pthread_sigmask(SIG_BLOCK, &signals, &previous);
+    if (maskError != 0) {
+        errno = maskError;
+        return -1;
+    }
+
+    sigset_t   pending{};
+    const bool alreadyPending = sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) == 1;
+    const auto result         = write(fd, bytes, size);
+    const int  error          = errno;
+    if (result < 0 && error == EPIPE && !alreadyPending && sigpending(&pending) == 0 &&
+        sigismember(&pending, SIGPIPE) == 1) {
+        // Consume only the signal created by this specific failed pipe write.
+        int signalNumber = 0;
+        sigwait(&signals, &signalNumber);
+    }
+    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    errno = error;
+    return result;
+}
+
+}
+
+/**
+ * @brief Release transfer descriptors while the native display is still available.
+ */
+WaylandClipboard::~WaylandClipboard() {
+    Reset(false);
+    if (manager_) {
+        wl_data_device_manager_destroy(manager_);
+    }
+}
+
+/**
+ * @brief Bind core clipboard protocol v2, which supports data-device release.
+ * @param registry Borrowed Wayland protocol registry.
+ * @param id Manager global name.
+ * @param version Compositor's available version.
+ */
+void WaylandClipboard::Bind(wl_registry* registry, std::uint32_t id, std::uint32_t version) {
+    if (!manager_) {
+        manager_    = static_cast<wl_data_device_manager*>(wl_registry_bind(
+            registry, id, &wl_data_device_manager_interface, std::min(2u, version)));
+        manager_id_ = id;
+        BindSeat();
+    }
+}
+
+/**
+ * @brief Drop the clipboard if the compositor removes its advertised data-device manager.
+ * @param id Removed global name.
+ */
+void WaylandClipboard::Remove(std::uint32_t id) {
+    if (manager_ && id == manager_id_) {
+        Reset(true);
+        wl_data_device_manager_destroy(std::exchange(manager_, nullptr));
+    }
+}
+
+/**
+ * @brief Recreate the clipboard device after a seat change.
+ * @param seat Borrowed active seat.
+ */
+void WaylandClipboard::SetSeat(wl_seat* seat) {
+    if (seat != seat_) {
+        Reset(true);
+        seat_ = seat;
+        BindSeat();
+    }
+}
+
+/**
+ * @brief Record the input event that authorizes publishing client clipboard data.
+ * @param serial Compositor-issued input serial.
+ */
+void WaylandClipboard::SetSerial(std::uint32_t serial) noexcept {
+    serial_ = serial;
+}
+
+/**
+ * @brief Offer plain text using the current keyboard or pointer input serial.
+ * @param text Portable UTF-16 text.
+ * @return True if the selection change was submitted.
+ */
+bool WaylandClipboard::SetText(std::u16string_view text) {
+    if (!device_ || !serial_) {
+        return false;
+    }
+    auto encoded = ToUtf8(text);
+    if (encoded.empty() || encoded.size() > kClipboardByteLimit) {
+        return false;
+    }
+    auto  bytes  = std::make_shared<const std::string>(std::move(encoded));
+    auto* source = wl_data_device_manager_create_data_source(manager_);
+    if (!source) {
+        return false;
+    }
+
+    static const wl_data_source_listener kSourceListener = [] {
+        wl_data_source_listener listener{};
+        listener.target = [](void*, wl_data_source*, const char*) {};
+        listener.send   = [](void* data, wl_data_source* source, const char*, int fd) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            if (source != self.source_ || !self.text_ || self.transfers_.size() >= kMaxTransfers ||
+                !MakeNonblocking(fd)) {
+                close(fd);
+                return;
+            }
+            Transfer transfer;
+            transfer.outgoing_ = self.text_;
+            transfer.deadline_ = std::chrono::steady_clock::now() + kTransferTimeout;
+            self.transfers_.emplace(fd, std::move(transfer));
+        };
+        listener.cancelled = [](void* data, wl_data_source* source) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            if (source == self.source_) {
+                wl_data_source_destroy(std::exchange(self.source_, nullptr));
+                self.text_.reset();
+            }
+        };
+        return listener;
+    }();
+    wl_data_source_add_listener(source, &kSourceListener, this);
+    for (const auto* format : kFormats) {
+        wl_data_source_offer(source, format);
+    }
+    auto* previous = std::exchange(source_, source);
+    text_          = std::move(bytes);
+    wl_data_device_set_selection(device_, source_, serial_);
+    if (previous) {
+        wl_data_source_destroy(previous);
+    }
+    return true;
+}
+
+/**
+ * @brief Read the selected clipboard offer without waiting for a foreign application.
+ * @param callback Result callback.
+ * @return True for an accepted request.
+ */
+bool WaylandClipboard::RequestText(ClipboardTextCallback callback) {
+    if (!device_) {
+        return false;
+    }
+    if (source_ && text_) {
+        callback(ToUtf16(*text_));
+        return true;
+    }
+    auto offer = offers_.find(selection_);
+    if (offer == offers_.end() || !offer->second) {
+        callback(std::nullopt);
+        return true;
+    }
+    if (transfers_.size() >= kMaxTransfers) {
+        return false;
+    }
+    int descriptors[2]{};
+    if (!OpenPipe(descriptors)) {
+        return false;
+    }
+    if (!MakeNonblocking(descriptors[0])) {
+        close(descriptors[0]);
+        close(descriptors[1]);
+        return false;
+    }
+    Transfer transfer;
+    transfer.callback_ = std::move(callback);
+    transfer.deadline_ = std::chrono::steady_clock::now() + kTransferTimeout;
+    transfers_.emplace(descriptors[0], std::move(transfer));
+    wl_data_offer_receive(offer->first, offer->second, descriptors[1]);
+    close(descriptors[1]);
+    return true;
+}
+
+/**
+ * @brief Add active clipboard transfers to the same poll call used by the display.
+ * @param descriptors Destination poll batch.
+ * @param timeout Existing event loop budget.
+ */
+void WaylandClipboard::Prepare(std::vector<pollfd>& descriptors, std::chrono::milliseconds& timeout)
+    const {
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    for (const auto& [fd, transfer] : transfers_) {
+        descriptors.push_back({fd, static_cast<short>(transfer.outgoing_ ? POLLOUT : POLLIN), 0});
+        timeout =
+            std::clamp(ceil<milliseconds>(transfer.deadline_ - now), milliseconds::zero(), timeout);
+    }
+}
+
+/**
+ * @brief Move at most one configured chunk per ready descriptor to preserve UI fairness.
+ * @param descriptors Poll result snapshot for native clipboard transfers.
+ */
+void WaylandClipboard::Process(std::span<const pollfd> descriptors) {
+    for (const auto& descriptor : descriptors) {
+        auto found = transfers_.find(descriptor.fd);
+        if (found == transfers_.end()) {
+            continue;
+        }
+        auto&      transfer = found->second;
+        const auto now      = std::chrono::steady_clock::now();
+        if (transfer.deadline_ <= now || (descriptor.revents & (POLLERR | POLLNVAL))) {
+            Finish(descriptor.fd, false);
+            continue;
+        }
+        if (transfer.outgoing_ && (descriptor.revents & (POLLOUT | POLLHUP))) {
+            constexpr std::size_t kWriteChunk = 16384;
+            const auto            remaining   = transfer.outgoing_->size() - transfer.offset_;
+            const auto            count       = WritePipe(
+                descriptor.fd,
+                transfer.outgoing_->data() + transfer.offset_,
+                std::min(remaining, kWriteChunk));
+            if (count > 0) {
+                transfer.offset_ += static_cast<std::size_t>(count);
+                transfer.deadline_ = now + kTransferTimeout;
+                if (transfer.offset_ == transfer.outgoing_->size()) {
+                    Finish(descriptor.fd, true);
+                }
+            } else if (count == 0 || (errno != EAGAIN && errno != EINTR)) {
+                Finish(descriptor.fd, false);
+            }
+        } else if (!transfer.outgoing_ && (descriptor.revents & (POLLIN | POLLHUP))) {
+            std::array<char, 16384> bytes;
+            const auto              count = read(descriptor.fd, bytes.data(), bytes.size());
+            if (count > 0 && static_cast<std::size_t>(count) <=
+                                 kClipboardByteLimit - transfer.incoming_.size()) {
+                transfer.incoming_.append(bytes.data(), static_cast<std::size_t>(count));
+                transfer.deadline_ = now + kTransferTimeout;
+            } else if (count >= 0 || (errno != EAGAIN && errno != EINTR)) {
+                Finish(descriptor.fd, count == 0);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Subscribe to data offers for clipboard conversion.
+ */
+void WaylandClipboard::BindSeat() {
+    if (!manager_ || !seat_ || device_) {
+        return;
+    }
+    device_ = wl_data_device_manager_get_data_device(manager_, seat_);
+    if (!device_) {
+        return;
+    }
+    static const wl_data_device_listener kDeviceListener = [] {
+        wl_data_device_listener listener{};
+        listener.data_offer = [](void* data, wl_data_device*, wl_data_offer* offer) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            self.offers_.emplace(offer, nullptr);
+            static const wl_data_offer_listener kOfferListener = [] {
+                wl_data_offer_listener value{};
+                value.offer = [](void* data, wl_data_offer* offer, const char* mime) {
+                    auto& self    = *static_cast<WaylandClipboard*>(data);
+                    auto& current = self.offers_.at(offer);
+                    for (const auto* format : kFormats) {
+                        if (format == current) {
+                            break;
+                        }
+                        if (std::string_view(mime) == format) {
+                            current = format;
+                            break;
+                        }
+                    }
+                };
+                return value;
+            }();
+            wl_data_offer_add_listener(offer, &kOfferListener, data);
+        };
+        listener.enter = [](void* data,
+                            wl_data_device*,
+                            std::uint32_t serial,
+                            wl_surface*,
+                            wl_fixed_t,
+                            wl_fixed_t,
+                            wl_data_offer* offer) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            self.DestroyOffer(std::exchange(self.drag_, offer));
+            if (offer) {
+                // This data device handles clipboard transfers. Explicitly decline drag offers.
+                wl_data_offer_accept(offer, serial, nullptr);
+            }
+        };
+        listener.leave = [](void* data, wl_data_device*) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            self.DestroyOffer(std::exchange(self.drag_, nullptr));
+        };
+        listener.motion = [](void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t) {};
+        listener.drop   = [](void* data, wl_data_device*) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            self.DestroyOffer(std::exchange(self.drag_, nullptr));
+        };
+        listener.selection = [](void* data, wl_data_device*, wl_data_offer* offer) {
+            auto& self = *static_cast<WaylandClipboard*>(data);
+            if (offer != self.selection_) {
+                self.DestroyOffer(std::exchange(self.selection_, offer));
+            }
+        };
+        return listener;
+    }();
+    wl_data_device_add_listener(device_, &kDeviceListener, this);
+}
+
+/**
+ * @brief Clear clipboard state before notifying pending readers of seat loss.
+ * @param notify True when the UI event loop is still active.
+ */
+void WaylandClipboard::Reset(bool notify) {
+    auto transfers = std::move(transfers_);
+    for (const auto& [fd, unused] : transfers) {
+        static_cast<void>(unused);
+        close(fd);
+    }
+    for (const auto& [offer, unused] : offers_) {
+        static_cast<void>(unused);
+        wl_data_offer_destroy(offer);
+    }
+    offers_.clear();
+    drag_      = nullptr;
+    selection_ = nullptr;
+    if (source_) {
+        wl_data_source_destroy(std::exchange(source_, nullptr));
+    }
+    if (device_) {
+        if (wl_data_device_get_version(device_) >= WL_DATA_DEVICE_RELEASE_SINCE_VERSION) {
+            wl_data_device_release(device_);
+        } else {
+            wl_data_device_destroy(device_);
+        }
+        device_ = nullptr;
+    }
+    text_.reset();
+    serial_ = 0;
+    if (notify) {
+        for (auto& [fd, transfer] : transfers) {
+            static_cast<void>(fd);
+            if (transfer.callback_) {
+                transfer.callback_(std::nullopt);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Remove ownership of a protocol offer while allowing an already-open pipe to drain.
+ * @param offer Native offer to destroy, if present.
+ */
+void WaylandClipboard::DestroyOffer(wl_data_offer* offer) noexcept {
+    if (offer && offers_.erase(offer)) {
+        wl_data_offer_destroy(offer);
+    }
+}
+
+/**
+ * @brief Release a transfer before executing its result callback.
+ * @param descriptor Native clipboard pipe.
+ * @param success Whether the complete payload reached the receiver.
+ */
+void WaylandClipboard::Finish(int descriptor, bool success) {
+    auto node = transfers_.extract(descriptor);
+    close(descriptor);
+    auto& transfer = node.mapped();
+    if (transfer.callback_) {
+        std::optional<std::u16string> value;
+        if (success) {
+            auto decoded = ToUtf16(transfer.incoming_);
+            if (transfer.incoming_.empty() || !decoded.empty()) {
+                value = std::move(decoded);
+            }
+        }
+        transfer.callback_(std::move(value));
+    }
+}
+
+}

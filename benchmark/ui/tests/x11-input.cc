@@ -1,0 +1,444 @@
+/**
+ * @file x11-input.cc
+ * @brief Exercises native X11 input, window management and frame presentation.
+ */
+
+#include "ui/builder/layout-builder.h"
+#include "ui/platform/application.h"
+#include "ui/platform/window-options.h"
+#include "ui/view/base/element-group.h"
+#include "ui/view/base/element-host.h"
+#include "ui/view/controller/text-field.h"
+
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/keysym.h>
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <iostream>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Find the test window under either the X11 root or a window-manager frame.
+ * @param display Test connection to the native server.
+ * @param window Subtree root.
+ * @param title Unique window name assigned by the test.
+ * @return The matching client XID, or None.
+ */
+::Window FindWindow(Display* display, ::Window window, std::string_view title) {
+    char* rawName = nullptr;
+    if (XFetchName(display, window, &rawName) && rawName) {
+        const std::unique_ptr<char, decltype(&XFree)> name(rawName, XFree);
+        if (name.get() == title) {
+            return window;
+        }
+    }
+    ::Window     root     = None;
+    ::Window     parent   = None;
+    ::Window*    children = nullptr;
+    unsigned int count    = 0;
+    if (!XQueryTree(display, window, &root, &parent, &children, &count)) {
+        return None;
+    }
+    const std::unique_ptr<::Window, decltype(&XFree)> owned(children, XFree);
+    for (unsigned int index = 0; index < count; ++index) {
+        if (const auto found = FindWindow(display, children[index], title); found != None) {
+            return found;
+        }
+    }
+    return None;
+}
+
+/**
+ * @brief Drive the native application until its event queue reaches a checkpoint.
+ * @param app Application under test.
+ * @param ready Predicate observing the checkpoint on the UI thread.
+ * @return True when the checkpoint was reached before timing out.
+ */
+template <typename Predicate>
+bool PumpUntil(Application& app, Predicate ready) {
+    using namespace std::chrono_literals;
+    const auto limit = Window::Clock::now() + 2s;
+    while (!ready() && Window::Clock::now() < limit && app.Pump(20ms)) {
+    }
+    return ready();
+}
+
+}
+
+/**
+ * @brief Test keyboard commands and compose isolation on an X11 display with Multi_key.
+ * @return True when native events reach only the intended text editor.
+ */
+bool CheckX11Input() {
+    bool reached = false;
+    auto app     = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const auto title  = "NXR input check " + std::to_string(getpid());
+    auto       window = app->OpenWindow({.title_ = title, .vsync_ = false});
+    if (!window) {
+        return false;
+    }
+    auto root   = std::make_shared<ElementGroup>();
+    auto first  = std::make_shared<TextField>();
+    auto second = std::make_shared<TextField>();
+    if (!root->AddChild(first) || !root->AddChild(second)) {
+        return false;
+    }
+    const auto host = ElementHost::Attach(window, root);
+    if (!host || !PumpUntil(*app, [&] { return !second->GetBounds().isEmpty(); })) {
+        return false;
+    }
+
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!connection) {
+        return false;
+    }
+    auto* display          = connection.get();
+    const auto desktopRoot = DefaultRootWindow(display);
+    const auto native      = FindWindow(display, desktopRoot, title);
+    if (native == None || !first->RequestFocus()) {
+        return false;
+    }
+
+    XSetInputFocus(display, native, RevertToParent, CurrentTime);
+    XSync(display, False);
+    const auto protocols = XInternAtom(display, "WM_PROTOCOLS", False);
+    const auto close     = XInternAtom(display, "WM_DELETE_WINDOW", False);
+    window->SetCloseHandler([&] {
+        reached = true;
+        return false;
+    });
+
+    // A vetoed close message marks the end of each group on the same server connection.
+    const auto sendKeys = [&](std::initializer_list<KeySym> keys, unsigned int modifiers = 0) {
+        for (const auto key : keys) {
+            XEvent event{};
+            event.xkey.type        = KeyPress;
+            event.xkey.display     = display;
+            event.xkey.window      = native;
+            event.xkey.root        = desktopRoot;
+            event.xkey.state       = modifiers;
+            event.xkey.keycode     = XKeysymToKeycode(display, key);
+            event.xkey.same_screen = True;
+            if (!event.xkey.keycode || !XSendEvent(display, native, False, KeyPressMask, &event)) {
+                return false;
+            }
+        }
+        XEvent marker{};
+        marker.xclient.type         = ClientMessage;
+        marker.xclient.window       = native;
+        marker.xclient.message_type = protocols;
+        marker.xclient.format       = 32;
+        marker.xclient.data.l[0]    = static_cast<long>(close);
+        reached                    = false;
+        if (!XSendEvent(display, native, False, NoEventMask, &marker)) {
+            return false;
+        }
+        XSync(display, False);
+        return PumpUntil(*app, [&] { return reached; });
+    };
+
+    if (!sendKeys({XK_a, XK_Tab, XK_b}) || first->GetText() != "a" || second->GetText() != "b" ||
+        !sendKeys({XK_z}, ControlMask) || !second->GetText().empty()) {
+        std::cerr << "X11 typing, Tab navigation or Ctrl+Z failed\n";
+        return false;
+    }
+    if (!sendKeys({XK_Multi_key, XK_apostrophe, XK_e}) || second->GetText() != "\xc3\xa9" ||
+        !sendKeys({XK_z}, ControlMask) || !second->GetText().empty()) {
+        std::cerr << "X11 local Compose did not commit the complete sequence\n";
+        return false;
+    }
+    if (!sendKeys({XK_Multi_key, XK_apostrophe}) || !second->GetText().empty() ||
+        !first->RequestFocus() || !sendKeys({XK_e}) || first->GetText() != "ae" ||
+        !second->GetText().empty()) {
+        std::cerr << "X11 Compose crossed an editor focus boundary\n";
+        return false;
+    }
+    if (!sendKeys({XK_Multi_key, XK_apostrophe}) || first->GetText() != "ae") {
+        return false;
+    }
+    XSetInputFocus(display, desktopRoot, RevertToParent, CurrentTime);
+    XSetInputFocus(display, native, RevertToParent, CurrentTime);
+    if (!sendKeys({XK_e}) || first->GetText() != "aee") {
+        std::cerr << "X11 Compose survived loss of native keyboard focus\n";
+        return false;
+    }
+    return true;
+}
+
+/**
+ * @brief Observe window state and stacking through an EWMH window manager.
+ * @return True when native window actions, restoration and ordering are observed.
+ */
+bool CheckX11WindowActions() {
+    auto app = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    auto window = app->OpenWindow({.title_ = "NXR X11 frame actions", .always_on_top_ = true});
+    auto tool = app->OpenWindow({.title_ = "NXR X11 stacking tool", .tool_window_ = true});
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!window || !tool || !connection || !PumpUntil(*app, [&] {
+            return window->GetMetrics().pixel_width_ > 0 && tool->GetMetrics().pixel_width_ > 0;
+        })) {
+        return false;
+    }
+    auto* display = connection.get();
+    const auto root = DefaultRootWindow(display);
+    const auto native = FindWindow(display, root, "NXR X11 frame actions");
+    const auto panel  = FindWindow(display, root, "NXR X11 stacking tool");
+    if (!native || !panel) {
+        return false;
+    }
+    const auto state = XInternAtom(display, "_NET_WM_STATE", False);
+    const auto above = XInternAtom(display, "_NET_WM_STATE_ABOVE", False);
+    const auto zoom = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    const auto stacking = XInternAtom(display, "_NET_CLIENT_LIST_STACKING", False);
+    const auto read = [&](::Window target, Atom name, Atom expected, auto check) {
+        Atom type = None;
+        int format = 0;
+        unsigned long count = 0;
+        unsigned long remaining = 0;
+        unsigned char* data = nullptr;
+        const auto status = XGetWindowProperty(
+            display, target, name, 0, 1024, False, expected, &type, &format, &count, &remaining, &data);
+        const std::unique_ptr<unsigned char, decltype(&XFree)> property(data, XFree);
+        return status == Success &&
+               check(type == expected && format == 32
+                         ? std::span(reinterpret_cast<const unsigned long*>(data), count)
+                         : std::span<const unsigned long>{});
+    };
+    const auto hasState = [&](::Window target, Atom flag) {
+        return read(target, state, XA_ATOM, [&](auto values) {
+            return std::ranges::find(values, flag) != values.end();
+        });
+    };
+    const auto onTop = [&](::Window raised, ::Window lower) {
+        return read(root, stacking, XA_WINDOW, [&](auto values) {
+            const auto top    = std::ranges::find(values, raised);
+            const auto bottom = std::ranges::find(values, lower);
+            return top != values.end() && bottom < top;
+        });
+    };
+    return hasState(native, above) && window->SetAlwaysOnTop(false) &&
+           PumpUntil(*app, [&] { return !hasState(native, above); }) &&
+           tool->SetAlwaysOnTop(true) && PumpUntil(*app, [&] { return hasState(panel, above); }) &&
+           tool->SetAlwaysOnTop(false) && PumpUntil(*app, [&] { return !hasState(panel, above); }) &&
+           tool->BringToTop() && PumpUntil(*app, [&] { return onTop(panel, native); }) &&
+           window->BringToTop() && PumpUntil(*app, [&] { return onTop(native, panel); }) &&
+           window->Maximize() && PumpUntil(*app, [&] { return hasState(native, zoom); }) &&
+           window->Minimize() && PumpUntil(*app, [&] { return window->GetMetrics().pixel_width_ == 0; }) &&
+           window->Restore() && PumpUntil(*app, [&] { return window->GetMetrics().pixel_width_ > 0; }) &&
+           hasState(native, zoom) && window->Restore() &&
+           PumpUntil(*app, [&] { return !hasState(native, zoom); }) && window->RequestClose();
+}
+
+/**
+ * @brief Retire the current and next XIDs during a nested pump from a native Present tick.
+ * @return True when both removals and a subsequent replacement tick complete safely.
+ */
+bool CheckX11PresentReentrancy() {
+    using namespace std::chrono_literals;
+    const auto app = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const WindowOptions options{.width_ = 130, .height_ = 100, .render_mode_ = RenderMode::CPU};
+    auto                first = app->OpenWindow(options);
+    auto                next  = app->OpenWindow(options);
+    if (!first || !next || !PumpUntil(*app, [&] {
+            return first->GetMetrics().pixel_width_ && next->GetMetrics().pixel_width_;
+        })) {
+        return false;
+    }
+    std::shared_ptr<Window> replacement;
+    if (!first->RequestVSync([&](Window::Clock::time_point) {
+            first->Close();
+            next->Close();
+            static_cast<void>(app->Pump(0ms));
+            first.reset();
+            next.reset();
+            replacement = app->OpenWindow(options);
+        }) ||
+        !PumpUntil(*app, [&] { return replacement != nullptr; })) {
+        return false;
+    }
+    std::size_t paced = 0;
+    replacement->SetFrameSubmissionCallback(
+        [&](const FrameSubmission& frame) { paced += frame.display_paced_; });
+    if (!replacement->RequestVSync([](Window::Clock::time_point) {}) ||
+        !PumpUntil(*app, [&] { return paced == 1; })) {
+        return false;
+    }
+    replacement->SetVSyncEnabled(false);
+    bool tick = false;
+    if (!replacement->RequestDisplayTick([&](Window::Clock::time_point) { tick = true; }) ||
+        !PumpUntil(*app, [&] { return tick; }) || paced != 1) {
+        return false;
+    }
+    return replacement->RequestDisplayTick([&](Window::Clock::time_point) {
+        replacement->RequestFrame();
+    }) && PumpUntil(*app, [&] { return paced == 2; });
+}
+
+/**
+ * @brief Inspect GPU presentation across resize and live changes to the pacing preference.
+ * @return True when the server drawable contains the expected dimensions and colors.
+ */
+bool CheckX11PresentedPixels() {
+    const auto app = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const auto title  = "NXR pixel check " + std::to_string(getpid());
+    auto       window = app->OpenWindow(
+        {.title_ = title, .width_ = 220, .height_ = 180, .render_mode_ = RenderMode::GPU});
+    std::string error;
+    const auto  root = BuildLayoutXml(
+        R"(
+        <Flex width="100%" height="100%" background="#0000FF">
+          <View height="50%" background="#FF0000"/>
+        </Flex>)",
+        {},
+        error);
+    auto host = ElementHost::Attach(window, root);
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!host || !connection) {
+        return false;
+    }
+    WindowMetrics submitted{};
+    RenderMode submittedMode = RenderMode::CPU;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (frame.gpu_readback_ == Window::Clock::duration::zero()) {
+            submitted = frame.metrics_;
+            submittedMode = frame.render_mode_;
+        }
+    });
+    auto*    display = connection.get();
+    ::Window native  = None;
+    if (!PumpUntil(*app, [&] {
+            native = FindWindow(display, DefaultRootWindow(display), title);
+            return native != None && submitted.pixel_height_ > 0;
+        })) {
+        return false;
+    }
+    const auto verify = [&](int width, int height, bool unpaced = false) {
+        return PumpUntil(*app, [&] {
+            if (submitted.pixel_width_ != width || submitted.pixel_height_ != height ||
+                (!unpaced && submittedMode != RenderMode::GPU)) {
+                return false;
+            }
+            const auto destroy = [](XImage* image) { XDestroyImage(image); };
+            const std::unique_ptr<XImage, decltype(destroy)> image(
+                XGetImage(display, native, width / 2, 0, 1, height, AllPlanes, ZPixmap), destroy);
+            if (!image) {
+                return false;
+            }
+            const auto channels = image->red_mask | image->green_mask | image->blue_mask;
+            return channels != 0 &&
+                   (XGetPixel(image.get(), 0, height / 4) & channels) == image->red_mask &&
+                   (XGetPixel(image.get(), 0, height * 3 / 4) & channels) ==
+                       (unpaced ? image->green_mask : image->blue_mask);
+        });
+    };
+    const auto width  = submitted.pixel_width_;
+    const auto height = submitted.pixel_height_;
+    if (!verify(width, height)) {
+        return false;
+    }
+    const int resizedWidth  = width + 70;
+    const int resizedHeight = height + 42;
+    XResizeWindow(display, native, resizedWidth, resizedHeight);
+    XSync(display, False);
+    if (!verify(resizedWidth, resizedHeight)) {
+        return false;
+    }
+    submitted = {};
+    window->SetVSyncEnabled(false);
+    root->SetBackground(SK_ColorGREEN);
+    if (!verify(resizedWidth, resizedHeight, true)) {
+        return false;
+    }
+    submitted = {};
+    window->SetVSyncEnabled(true);
+    root->SetBackground(SK_ColorBLUE);
+    return verify(resizedWidth, resizedHeight);
+}
+
+/**
+ * @brief Measure how many frames a buffered sequence of real X11 resizes and exposures submits.
+ * @return True when one final-size frame incorporates the entire burst.
+ */
+bool CheckX11ResizeBurst() {
+    using namespace std::chrono_literals;
+    const auto app = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const auto title  = "NXR resize burst " + std::to_string(getpid());
+    auto       window = app->OpenWindow(
+        {.title_ = title, .width_ = 220, .height_ = 180, .render_mode_ = RenderMode::CPU});
+    auto       root = std::make_shared<ElementGroup>();
+    const auto host = ElementHost::Attach(window, root);
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!host || !connection || !PumpUntil(*app, [&] { return !root->GetBounds().isEmpty(); })) {
+        return false;
+    }
+    auto*      display = connection.get();
+    const auto native  = FindWindow(display, DefaultRootWindow(display), title);
+    if (native == None) {
+        return false;
+    }
+    const auto start = window->GetMetrics();
+    // Settle the map and first surface before counting the resizes.
+    XSync(display, False);
+    for (int pass = 0; pass < 3; ++pass) {
+        if (!app->Pump(0ms)) {
+            return false;
+        }
+    }
+    int           frames     = 0;
+    bool          allMatched = true;
+    constexpr int kResizes   = 12;
+    const int     endWidth   = start.pixel_width_ + kResizes * 2;
+    const int     endHeight  = start.pixel_height_ + kResizes;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ++frames;
+        allMatched &= frame.metrics_.pixel_width_ == endWidth &&
+                      frame.metrics_.pixel_height_ == endHeight &&
+                      std::lround(root->GetBounds().width() * start.scale_) == endWidth &&
+                      std::lround(root->GetBounds().height() * start.scale_) == endHeight;
+    });
+    // Run on a bare X server so another client cannot reorder or animate the resize requests.
+    for (int step = 1; step <= kResizes; ++step) {
+        XResizeWindow(display, native, start.pixel_width_ + step * 2, start.pixel_height_ + step);
+        XClearArea(display, native, 0, 0, 0, 0, True);
+    }
+    XSync(display, False);
+    const bool reached = PumpUntil(*app, [&] {
+        const auto metrics = window->GetMetrics();
+        return frames > 0 && metrics.pixel_width_ == endWidth && metrics.pixel_height_ == endHeight;
+    });
+    window->SetFrameSubmissionCallback({});
+    std::cout << "X11 resize burst: " << kResizes << " geometry updates, " << frames
+              << " frame submissions\n";
+    return reached && allMatched && frames == 1;
+}
+}

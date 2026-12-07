@@ -1,0 +1,448 @@
+/**
+ * @file transport.cc
+ * @brief Multicast group setup and bounded I/O for Winsock and POSIX.
+ */
+
+#include "transport.h"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <system_error>
+#include <utility>
+
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#endif
+
+namespace XOS::LanHello::Detail {
+namespace {
+
+/**
+ * @brief mDNS port and maximum packet size including UDP/IP header allowance.
+ */
+constexpr unsigned    kPort        = 5353;
+constexpr std::size_t kPacketLimit = 9000;
+
+#ifdef _WIN32
+using PollDescriptor = WSAPOLLFD;
+using AddressLength  = int;
+
+/**
+ * @brief Keeps Winsock initialized for all of this module's sockets.
+ */
+class Winsock final {
+public:
+
+    /**
+     * @brief Acquire a reference to Winsock 2.2.
+     * @throws std::system_error If Winsock cannot initialize.
+     */
+    Winsock() {
+        WSADATA    data{};
+        const auto status = WSAStartup(MAKEWORD(2, 2), &data);
+        if (status != 0) {
+            throw std::system_error(status, std::system_category(), "LanHello: WSAStartup");
+        }
+    }
+
+    /**
+     * @brief Release the Winsock reference.
+     */
+    ~Winsock() {
+        WSACleanup();
+    }
+};
+#else
+using PollDescriptor = pollfd;
+using AddressLength  = socklen_t;
+#endif
+
+/**
+ * @brief Retrieve the active platform socket error.
+ * @return Error with the platform category.
+ */
+std::error_code SocketError() noexcept {
+#ifdef _WIN32
+    const auto code = WSAGetLastError();
+    switch (code) {
+    case WSAEOPNOTSUPP:
+    case WSAEAFNOSUPPORT:
+    case WSAEPROTONOSUPPORT:
+    case WSAESOCKTNOSUPPORT:
+    case WSAENOPROTOOPT:     return std::make_error_code(std::errc::operation_not_supported);
+    default:                 return {code, std::system_category()};
+    }
+#else
+    const std::error_code error(errno, std::generic_category());
+    if (error == std::errc::address_family_not_supported ||
+        error == std::errc::protocol_not_supported || error == std::errc::no_protocol_option ||
+        error == std::errc::function_not_supported) {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
+    return error;
+#endif
+}
+
+/**
+ * @brief Close a native UDP handle if it was acquired.
+ * @param handle Socket handle or the invalid sentinel.
+ */
+void Close(SocketHandle handle) noexcept {
+    if (handle != kInvalidSocket) {
+#ifdef _WIN32
+        closesocket(handle);
+#else
+        close(handle);
+#endif
+    }
+}
+
+/**
+ * @brief Set a native socket option using platform-specific length and pointer conventions.
+ * @param handle Open socket.
+ * @param level Protocol level.
+ * @param name Socket option name.
+ * @param value Native option value.
+ * @return True if the kernel accepted the option.
+ */
+template <typename T>
+bool SetOption(SocketHandle handle, int level, int name, const T& value) noexcept {
+    return setsockopt(handle, level, name, reinterpret_cast<const char*>(&value), sizeof(value)) ==
+           0;
+}
+
+/**
+ * @brief Bind a socket to the wildcard address on the mDNS port.
+ * @param handle Configured socket.
+ * @param family AF_INET or AF_INET6.
+ * @return True if bind succeeded.
+ */
+bool Bind(SocketHandle handle, int family) noexcept {
+    if (family == AF_INET) {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port   = htons(kPort);
+        return bind(handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+    }
+    sockaddr_in6 address{};
+    address.sin6_family = AF_INET6;
+    address.sin6_port   = htons(kPort);
+    return bind(handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+}
+
+/**
+ * @brief Configure a reusable nonblocking mDNS socket and bind it.
+ * @param handle Open UDP socket.
+ * @param family AF_INET or AF_INET6.
+ * @return True if required options and bind succeeded.
+ */
+bool Configure(SocketHandle handle, int family) noexcept {
+    if (!SetOption(handle, SOL_SOCKET, SO_REUSEADDR, 1)) {
+        return false;
+    }
+#if defined(SO_REUSEPORT) && !defined(_WIN32)
+    // Some stacks also need SO_REUSEPORT to coexist with their system responder.
+    // A kernel without that optional setting can still share multicast through SO_REUSEADDR.
+    SetOption(handle, SOL_SOCKET, SO_REUSEPORT, 1);
+#endif
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    if (ioctlsocket(handle, FIONBIO, &nonblocking) != 0) {
+        return false;
+    }
+#else
+    if (fcntl(handle, F_SETFL, O_NONBLOCK) < 0 || fcntl(handle, F_SETFD, FD_CLOEXEC) < 0) {
+        return false;
+    }
+#endif
+    if (family == AF_INET) {
+        // POSIX requires byte values for these two IPv4 multicast options on BSD.
+#ifdef _WIN32
+        using MulticastOption = DWORD;
+#else
+        using MulticastOption = unsigned char;
+#endif
+        if (!SetOption(handle, IPPROTO_IP, IP_MULTICAST_TTL, MulticastOption{255}) ||
+            !SetOption(handle, IPPROTO_IP, IP_MULTICAST_LOOP, MulticastOption{1})) {
+            return false;
+        }
+#ifdef IP_MULTICAST_ALL
+        // Linux otherwise delivers packets for groups joined by unrelated processes.
+        SetOption(handle, IPPROTO_IP, IP_MULTICAST_ALL, 0);
+#endif
+    } else if (
+        !SetOption(handle, IPPROTO_IPV6, IPV6_V6ONLY, 1) ||
+        !SetOption(handle, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, 255) ||
+        !SetOption(handle, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, 1)) {
+        return false;
+    }
+    return Bind(handle, family);
+}
+
+/**
+ * @brief Construct the IPv6 link-local mDNS multicast address.
+ * @return Address ff02::fb in network byte order.
+ */
+in6_addr Group6() noexcept {
+    in6_addr address{};
+    address.s6_addr[0]  = 0xff;
+    address.s6_addr[1]  = 0x02;
+    address.s6_addr[15] = 0xfb;
+    return address;
+}
+
+/**
+ * @brief Send an entire datagram to a numeric endpoint.
+ * @param handle Configured UDP socket.
+ * @param destination Destination address.
+ * @param packet Complete DNS message.
+ * @return True if the datagram was sent.
+ */
+template <typename T>
+bool SendTo(SocketHandle handle, const T& destination, std::string_view packet) noexcept {
+    return sendto(
+               handle,
+               packet.data(),
+               static_cast<int>(packet.size()),
+               0,
+               reinterpret_cast<const sockaddr*>(&destination),
+               sizeof(destination)) == static_cast<int>(packet.size());
+}
+
+}  // namespace
+
+/**
+ * @brief Initialize all usable address families independently.
+ * @param interfaces Snapshot of eligible links.
+ * @return One socket per family that could join at least one link.
+ * @throws std::system_error If no IPv4 or IPv6 link is available.
+ */
+std::vector<Transport> Transport::Open(const std::vector<Interface>& interfaces) {
+    std::vector<Transport> sockets;
+    std::error_code        error;
+    const auto             remember = [&](std::error_code status) {
+        // A disabled address family should not mask a real failure in the other family.
+        if (!error || status != std::errc::operation_not_supported) {
+            error = status;
+        }
+    };
+    for (const auto family : {AF_INET, AF_INET6}) {
+        if (std::none_of(interfaces.begin(), interfaces.end(), [family](const Interface& link) {
+                return link.address_.ss_family == family;
+            })) {
+            continue;
+        }
+        try {
+            Transport socket(family);
+            for (const auto& link : interfaces) {
+                if (link.address_.ss_family == family) {
+                    if (const auto status = socket.Join(link)) {
+                        remember(status);
+                    }
+                }
+            }
+            if (!socket.interfaces_.empty()) {
+                sockets.push_back(std::move(socket));
+            }
+        } catch (const std::system_error& failure) {
+            remember(failure.code());
+        }
+    }
+    if (sockets.empty()) {
+        throw std::system_error(
+            error ? error : std::make_error_code(std::errc::network_unreachable),
+            "LanHello: no usable multicast interface");
+    }
+    return sockets;
+}
+
+/**
+ * @brief Poll for and deliver complete, standard mDNS datagrams.
+ * @param sockets Up to one socket per family.
+ * @param wait Maximum time to wait in milliseconds.
+ * @param receive Consumer of each valid datagram and its IPv6 scope.
+ * @throws std::system_error If polling fails other than on interruption.
+ */
+void Transport::Receive(
+    std::span<Transport>                                   sockets,
+    std::chrono::milliseconds                              wait,
+    const std::function<void(std::string_view, unsigned)>& receive) {
+    std::array<PollDescriptor, 2> descriptors{};
+    for (std::size_t i = 0; i < sockets.size(); ++i) {
+        descriptors[i].fd     = sockets[i].handle_;
+        descriptors[i].events = POLLIN;
+    }
+#ifdef _WIN32
+    const auto ready = WSAPoll(
+        descriptors.data(), static_cast<ULONG>(sockets.size()), static_cast<int>(wait.count()));
+#else
+    const auto ready = poll(
+        descriptors.data(), static_cast<nfds_t>(sockets.size()), static_cast<int>(wait.count()));
+#endif
+    if (ready < 0) {
+        const auto error = SocketError();
+#ifdef _WIN32
+        if (error.value() == WSAEINTR) {
+#else
+        if (error.value() == EINTR) {
+#endif
+            return;
+        }
+        throw std::system_error(error, "LanHello: poll");
+    }
+
+    // Limit work per wake so sustained LAN traffic cannot starve the caller's deadline.
+    for (std::size_t i = 0; i < sockets.size(); ++i) {
+        const auto events = descriptors[i].revents;
+        if ((events & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            int           cause  = 0;
+            AddressLength size   = sizeof(cause);
+            const auto    status = getsockopt(
+                sockets[i].handle_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&cause), &size);
+            const auto error = status != 0  ? SocketError()
+                               : cause == 0 ? std::make_error_code(std::errc::io_error)
+                                            : std::error_code(cause, std::system_category());
+            throw std::system_error(error, "LanHello: socket I/O");
+        }
+        if ((events & POLLIN) == 0) {
+            continue;
+        }
+        std::array<char, kPacketLimit + 1> bytes;
+        sockaddr_storage                   source{};
+        AddressLength                      size  = sizeof(source);
+        const auto                         count = recvfrom(
+            sockets[i].handle_,
+            bytes.data(),
+            static_cast<int>(bytes.size()),
+            0,
+            reinterpret_cast<sockaddr*>(&source),
+            &size);
+        if (count < 0) {
+            const auto error = SocketError();
+#ifdef _WIN32
+            if (error.value() == WSAEWOULDBLOCK || error.value() == WSAEINTR ||
+                error.value() == WSAEMSGSIZE || error.value() == WSAECONNRESET) {
+#else
+            if (error.value() == EAGAIN || error.value() == EWOULDBLOCK || error.value() == EINTR ||
+                error.value() == EMSGSIZE) {
+#endif
+                continue;
+            }
+            throw std::system_error(error, "LanHello: receive datagram");
+        }
+        if (count == 0 || count > static_cast<int>(kPacketLimit)) {
+            continue;
+        }
+        const bool ipv6 = source.ss_family == AF_INET6;
+        const auto port = ipv6 ? reinterpret_cast<const sockaddr_in6&>(source).sin6_port
+                               : reinterpret_cast<const sockaddr_in&>(source).sin_port;
+        if (port == htons(kPort)) {
+            const auto scope =
+                ipv6 ? reinterpret_cast<const sockaddr_in6&>(source).sin6_scope_id : 0;
+            receive({bytes.data(), static_cast<std::size_t>(count)}, scope);
+        }
+    }
+}
+
+/**
+ * @brief Transfer the native socket and its membership inventory.
+ * @param other Socket owner to empty.
+ */
+Transport::Transport(Transport&& other) noexcept
+    : handle_(std::exchange(other.handle_, kInvalidSocket)),
+      interfaces_(std::move(other.interfaces_)) {
+}
+
+/**
+ * @brief Close the socket when its owner goes away.
+ */
+Transport::~Transport() {
+    Close(handle_);
+}
+
+/**
+ * @brief Access the multicast interfaces associated with this socket.
+ * @return Borrowed list of active memberships.
+ */
+const std::vector<Interface>& Transport::Interfaces() const noexcept {
+    return interfaces_;
+}
+
+/**
+ * @brief Route a datagram to the multicast group on the selected link.
+ * @param link Interface joined on this socket.
+ * @param packet Packet to send.
+ * @return Zero on success or the socket error from selecting the link or sending.
+ */
+std::error_code Transport::Send(const Interface& link, std::string_view packet) const noexcept {
+    if (link.address_.ss_family == AF_INET) {
+        sockaddr_in group{};
+        group.sin_family      = AF_INET;
+        group.sin_port        = htons(kPort);
+        group.sin_addr.s_addr = htonl(0xe00000fb);  // 224.0.0.251
+        const auto& local     = reinterpret_cast<const sockaddr_in&>(link.address_);
+        return SetOption(handle_, IPPROTO_IP, IP_MULTICAST_IF, local.sin_addr) &&
+                       SendTo(handle_, group, packet)
+                   ? std::error_code{}
+                   : SocketError();
+    }
+    sockaddr_in6 group{};
+    group.sin6_family   = AF_INET6;
+    group.sin6_port     = htons(kPort);
+    group.sin6_addr     = Group6();
+    group.sin6_scope_id = link.index_;
+    return SetOption(handle_, IPPROTO_IPV6, IPV6_MULTICAST_IF, link.index_) &&
+                   SendTo(handle_, group, packet)
+               ? std::error_code{}
+               : SocketError();
+}
+
+/**
+ * @brief Open and configure a shared UDP socket for one address family.
+ * @param family AF_INET or AF_INET6.
+ * @throws std::system_error If opening or configuring fails.
+ */
+Transport::Transport(int family) {
+#ifdef _WIN32
+    static const Winsock kWinsock;
+    handle_ = WSASocketW(family, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+#else
+    handle_ = socket(family, SOCK_DGRAM, IPPROTO_UDP);
+#endif
+    if (handle_ == kInvalidSocket || !Configure(handle_, family)) {
+        const auto error = SocketError();
+        Close(handle_);
+        throw std::system_error(error, "LanHello: configure mDNS socket");
+    }
+}
+
+/**
+ * @brief Retain only interfaces for which the group join succeeds.
+ * @param link Link to subscribe to.
+ * @return Zero on success or the native group membership error.
+ */
+std::error_code Transport::Join(const Interface& link) {
+    if (link.address_.ss_family == AF_INET) {
+        ip_mreq request{};
+        request.imr_multiaddr.s_addr = htonl(0xe00000fb);
+        request.imr_interface        = reinterpret_cast<const sockaddr_in&>(link.address_).sin_addr;
+        if (!SetOption(handle_, IPPROTO_IP, IP_ADD_MEMBERSHIP, request)) {
+            return SocketError();
+        }
+    } else {
+        ipv6_mreq request{};
+        request.ipv6mr_multiaddr = Group6();
+        request.ipv6mr_interface = link.index_;
+        if (!SetOption(handle_, IPPROTO_IPV6, IPV6_JOIN_GROUP, request)) {
+            return SocketError();
+        }
+    }
+    interfaces_.push_back(link);
+    return {};
+}
+
+}  // namespace XOS::LanHello::Detail

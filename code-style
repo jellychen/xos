@@ -1,0 +1,83 @@
+# Nerion 与 Common 代码规范
+
+适用于 `components/nerion/` 和 `common/` 下自行维护的 C++、Objective-C 和 Objective-C++ 源码，包括公开接口、内部实现和各图形后端。新写和改动的代码按本文件审查。源码排版以项目根目录的 `.clang-format` 为准，注释表达和组织方式参考 `/Users/Code/ai/glsl/compiler` 下的 `.h`、`.cc`，尤其是 `lexical/lex-token-kind.h` 和 `compiler.cc`。
+
+## 语言标准与文件组织
+
+- 项目自维护的测试、基准、样例及其专用脚本、资源和 xmake 目标统一放在 `benchmark/`，按模块或用途组织子目录。仓库根 `xmake.lua` 加载相应的构建入口。支持独立构建的模块有同样的目标，可从其独立入口加载。
+- 用 `python3 benchmark/run-clean.py` 在独立临时目录构建和执行测试。测试成功、失败、通过 Ctrl+C 中止或收到 SIGTERM 后清理本轮的编译产物、构建缓存、Clang 模块缓存、工具临时文件和本地 xmake 配置。需要保留的测试报告、模型和截图单独保存在指定目录。
+- 使用标准 **C++20**，由 xmake 的 `set_languages("cxx20")` 统一指定。公共 API 与共享实现遵循 C++20，平台扩展留在相应平台或后端实现中。避免在公共接口中暴露 Apple SDK、EGL 或 Vulkan 类型，已有的后端专用接口按其契约组织。
+- 使用 `.h` 存放声明、模板和适合内联的短实现，`.cc` 存放 C++ 实现，`.mm` 存放调用 Objective-C 或 Apple 框架的实现。头文件和实现按功能同目录放置。目录和文件名采用小写连字符形式，例如 `postprocess/pass`、`object-3d.h` 和 `scene-view.cc`。
+- **每个 `.h`、`.cc` 和 `.mm` 物理文件最多定义一个 `struct`、一个 `class` 和一个 `interface`。** 三类分别计数，允许只包含函数或枚举。嵌套类型、匿名类型及实现文件中的私有类型同样计数。C++ 纯虚接口按其实际的 `class` 或 `struct` 计数。Objective-C 的 `@interface`、类别、类扩展和项目定义的 `@protocol` 计入 `interface` 限额。前置声明、类型别名、枚举及对应的 `@implementation` 实现块不增加额度。
+- 一个类型的声明和实现用同名 `.h` 与 `.cc` 或 `.mm`。超过类型额度时，按职责拆到同一模块的独立文件。C++ 内部辅助函数可置于匿名命名空间。跨翻译单元的实现细节使用所属模块的 `Detail` 命名空间。
+- 模块的私有头文件和实现默认与相关源码放在同一目录，例如 `components/store/` 中的 `kv-env.h` 与 `kv-env.cc`。`Detail` 命名空间可直接用于同目录文件。`detail/` 等子目录仅在文件形成独立的功能或平台分组时使用。
+- 项目头文件使用基于路径的 include guard。渲染器示例为 `NXR_VIEW_SCENE_VIEW_H`，Common 示例为 `COMMON_UUID_UUID_H`。头文件应能独立包含。实现文件先包含自己的头文件，关联项目头、标准库头和平台框架按组排列。Objective-C 框架使用 `#import`。
+- 模块内的项目头文件路径从当前文件所在目录起算。同目录直接写文件名，例如 `#include "view.h"`，子目录直接写目录名，例如 `#include "shader/shaders.h"`，需要向上时使用 `../`，例如 `#include "../core/rect.h"`。标准库、系统 SDK 和第三方库使用各自的头文件搜索路径。
+- **Common 层的项目内依赖必须位于 `common/`。** 公共头文件、实现和构建目标不得依赖 `components/`、`benchmark/` 或其他项目模块。测试、基准和样例可以从 `benchmark/` 依赖 Common。Common 可调用 C++ 标准库和操作系统提供的接口。
+
+## 命名
+
+- 项目的 C++ 根命名空间为 `XOS`，渲染器使用 `XOS::Nerion`，基础库使用 `XOS::Common`。跨翻译单元的内部接口位于所属命名空间下的 `Detail`。
+- 类型和类型别名使用大驼峰，例如 `SceneView`、`MeshStandardMaterial`、`ViewHandle`。Objective-C 类型处于全局命名空间，自定义类与协议使用 `NXR` 前缀。枚举值用全大写单词加下划线，例如 `Backend::VULKAN` 和 `FrameStatus::RENDERED`。
+- 项目自定义函数、成员函数、静态函数及内部辅助函数统一以大写字母开头，采用大驼峰。例如 `RenderToImage()`、`SetMorphWeight()`、`HasRecording()`。采用动词或动词短语表达动作，布尔查询可用 `Is`、`Has`、`Can`、`Supports`。自定义 Objective-C 方法的首段也用大驼峰，后续参数标签用小驼峰。语言规定的名字、系统回调、SDK 协议选择子和 ARC 方法族保留外部约定的拼写。
+- **成员和字段统一使用 `snake_case_`。** 单词小写，以单个下划线连接，并以一个下划线结尾。适用于公开、受保护、私有、实例和静态成员，也适用于 `struct` 字段和自定义 Objective-C 实例变量。例如 `view_tree_`、`world_to_view_`、`roughness_` 和 `frame_index_`。
+- 函数参数和普通局部变量使用小驼峰，结尾不加下划线，例如 `targetSize`、`frameIndex`。文件作用域或局部的命名常量采用 `k` 加大驼峰，例如 `kFramesInFlight`。作为类型成员的常量仍遵守成员命名，例如 `capacity_`。
+- 宏及编译开关使用全大写下划线命名。渲染器使用 `NXR_` 前缀，例如 `NXR_HAS_METAL`。Common 使用 `COMMON_HAS_POSIX_IO_RUN_LOOP`、`CHECK` 等命名。
+
+## 接口签名与所有权
+
+- 小标量、枚举和适合复制的小值类型按值传递。**大对象和拥有动态存储的对象默认通过指针或引用传递。** 只读借用用 `const T&`，可修改借用用 `T&`，允许缺省时用 `const T*` 或 `T*`，并注明空指针语义。连续数据可借用 `std::span`，文本可借用 `std::string_view`。沿调用链复用同一个借用对象，避免为了适配参数而复制容器、字符串或缓冲区。需要取得所有权时，在签名中明确表达转移。
+- 独占资源使用 `std::unique_ptr` 或合适的 RAII 句柄。共享所有权使用 `std::shared_ptr`。借用、无所有权和可空状态用合适的引用、指针、视图或 `std::weak_ptr` 表达。接口注释说明借用有效期、跨线程使用和资源结束时机。
+- 查询函数按语义标记 `const`，承诺不抛出时标记 `noexcept`。派生覆盖使用 `override`。结果需要调用方检查时使用 `[[nodiscard]]`。声明与定义的类型、参数名和限定符保持一致。
+- `.mm` 的 C++ 部分沿用上述规则。Apple 对象按 ARC 管理，跨 C++ / Objective-C 边界使用与所有权匹配的 `__bridge`、`__bridge_retained` 或 `__bridge_transfer`。注释说明谁持有平台对象、谁负责释放、何时归还 GPU 资源。
+
+## 注释与用法
+
+- **`.h`、`.cc` 和 `.mm` 都必须有完整的源码注释**，使用清晰简洁的英文，覆盖文件职责、类型、字段、函数契约和关键实现约束。每个文件以 Doxygen 块开头，写 `@file` 和 `@brief`。**Doxygen 注释统一写成多行块，即使只有一条 `@brief`。** `/**` 与 `*/` 各自独占一行，正文每行以 ` *` 开头并对齐。注释与下方的声明或定义同缩进，中间不留空行。独立成行的注释紧接上一段代码时，与上一段代码留一个空行。作为块内第一项的注释可紧接左大括号。
+- 每个类、结构体、接口、枚举及枚举值都要说明用途。类型说明覆盖创建方式、职责和关键约束。公开和私有字段、常量及局部变量均应说明用途。同一逻辑组可共用一条紧邻的注释，逐项写清含义、单位或有效范围。
+- **函数声明和定义均须在签名正上方写 Doxygen 注释。** `.cc` 中的每个函数定义都适用，包括成员函数、内部辅助函数、构造函数和析构函数。头文件已有接口注释时，实现文件仍要写明函数职责和参数含义。
+- 用 `@brief` 概述函数职责。按当前签名的参数顺序逐项写 `@param`，参数名与签名一致。参数有单位、取值限制或特殊有效期时一并说明。有返回值时用 `@return` 说明有效结果、适用的失败值和所有权。发生异常时用 `@throws` 说明触发条件。必要时用 `@details`、`@pre` 或 `@see` 说明调用顺序、前置要求、线程约束、副作用和相关接口。调用次序复杂的 API 补一个最小用法示例。
+- 使用 `//` 在实现中解释循环、条件、提前返回和执行顺序背后的原因。渲染代码重点说明 Pass 与屏障排序、坐标和颜色空间、资源复用条件、同步或降级路径。说明循环遍历的对象和退出依据，说明分支保护的前置条件或平台差异。注释描述约束和意图，避免机械复述表达式。实现变更时同步更新这些说明。
+
+## 缩进、空格、对齐与空行
+
+- 使用 **4 个空格**缩进，续行也用 4 个空格，禁用 Tab。命名空间内容保持原级缩进，`case` 与所属 `switch` 按 `.clang-format` 对齐。一般行宽为 **100 列**，长签名或长调用按每行一个参数展开。
+- 函数、类型和控制语句的左大括号与声明同一行。即使控制语句只有一条，也保留大括号。函数实现体独立成行。`if (condition)` 在关键字与括号间留空格，`Render()` 在函数名后直接接括号。二元运算符两边和逗号后留一个空格。圆括号和方括号内侧不加空格。
+- `*` 和 `&` 靠类型，例如 `const Mesh* mesh`、`const Mesh& mesh`。同一连续代码组内对齐声明名、赋值号和同结构的初始化数据。空行和注释划分的逻辑组分别对齐，使用 `.clang-format` 保持对齐稳定。
+- 文件头注释、头文件保护、各包含组、命名空间及类型块之间按结构留一个空行。独立定义之间留一个空行，同一类中独立的成员声明或函数声明按逻辑分组。访问说明符 `public:`、`protected:`、`private:` 与类型声明同级，说明符后留一个空行。
+- 函数体内只在逻辑阶段之间留一个空行，紧密相关的检查和操作放在同一组。连续空行最多一个。文件以一个换行符结束，行尾无空白。
+
+## 排版示例
+
+```cpp
+/**
+ * @brief Limits the number of targets retained across frames.
+ */
+struct RenderTargetBudget {
+    /**
+     * @brief Maximum number of idle color targets retained for reuse.
+     */
+    std::size_t idle_target_limit_ = 4;
+};
+
+/**
+ * @brief Selects whether an existing color target can be retained.
+ * @param budget Limits for the current device.
+ * @param idleCount Number of idle targets already retained.
+ * @return True when the target can remain in the reuse pool.
+ */
+[[nodiscard]] bool CanRetainTarget(
+    const RenderTargetBudget& budget,
+    std::size_t               idleCount) noexcept {
+    return idleCount < budget.idle_target_limit_;
+}
+```
+
+## 审查
+
+在项目根目录运行排版检查，再人工检查类型额度、命名、所有权、注释及使用说明。格式化工具负责机械排版，接口语义和控制流理由由代码审查确认。
+
+```sh
+rg --files --null components/nerion common -g '*.h' -g '*.cc' -g '*.mm' |
+    xargs -0 clang-format --dry-run --Werror
+```

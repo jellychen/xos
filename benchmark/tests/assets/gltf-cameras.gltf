@@ -1,0 +1,359 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "NXR camera fixture"
+  },
+  "extensionsUsed": [
+    "KHR_materials_unlit"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "nodes": [
+        6
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Cards",
+      "mesh": 0
+    },
+    {
+      "name": "TrackingRig",
+      "translation": [
+        0,
+        0,
+        4
+      ],
+      "scale": [
+        1.2,
+        0.75,
+        1.4
+      ],
+      "children": [
+        2
+      ]
+    },
+    {
+      "name": "TrackingView",
+      "camera": 0,
+      "translation": [
+        0.15,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "OrthoView",
+      "camera": 1,
+      "matrix": [
+        0.973666395,
+        -0.227977524,
+        0,
+        0,
+        0.227977524,
+        0.973666395,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        -0.16,
+        0.04,
+        3.5,
+        1
+      ]
+    },
+    {
+      "name": "OpenView",
+      "camera": 2,
+      "translation": [
+        0.1,
+        0.06,
+        4.4
+      ]
+    },
+    {
+      "name": "AlternateView",
+      "camera": 0,
+      "translation": [
+        -0.58,
+        0.1,
+        3.8
+      ]
+    },
+    {
+      "name": "OtherSceneView",
+      "camera": 3,
+      "translation": [
+        -5,
+        2,
+        7
+      ]
+    }
+  ],
+  "cameras": [
+    {
+      "name": "CameraWide",
+      "type": "perspective",
+      "perspective": {
+        "yfov": 0.68,
+        "aspectRatio": 1.3333333333333333,
+        "znear": 0.15,
+        "zfar": 9
+      }
+    },
+    {
+      "name": "CameraOrtho",
+      "type": "orthographic",
+      "orthographic": {
+        "xmag": 1.55,
+        "ymag": 1.1625,
+        "znear": 0,
+        "zfar": 12
+      }
+    },
+    {
+      "name": "CameraOpen",
+      "type": "perspective",
+      "perspective": {
+        "yfov": 0.73,
+        "znear": 0.3
+      }
+    },
+    {
+      "name": "Spare",
+      "type": "orthographic",
+      "orthographic": {
+        "xmag": 2,
+        "ymag": 1,
+        "znear": 0,
+        "zfar": 20
+      }
+    }
+  ],
+  "animations": [
+    {
+      "name": "Tracking",
+      "samplers": [
+        {
+          "input": 3,
+          "output": 4,
+          "interpolation": "LINEAR"
+        },
+        {
+          "input": 3,
+          "output": 5,
+          "interpolation": "LINEAR"
+        }
+      ],
+      "channels": [
+        {
+          "sampler": 0,
+          "target": {
+            "node": 1,
+            "path": "translation"
+          }
+        },
+        {
+          "sampler": 1,
+          "target": {
+            "node": 1,
+            "path": "rotation"
+          }
+        }
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 0
+        },
+        {
+          "attributes": {
+            "POSITION": 1
+          },
+          "material": 1
+        },
+        {
+          "attributes": {
+            "POSITION": 2
+          },
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          1,
+          0.25,
+          0.0625,
+          1
+        ]
+      },
+      "extensions": {
+        "KHR_materials_unlit": {}
+      }
+    },
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.0625,
+          0.375,
+          1,
+          1
+        ]
+      },
+      "extensions": {
+        "KHR_materials_unlit": {}
+      }
+    },
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.25,
+          1,
+          0.125,
+          1
+        ]
+      },
+      "extensions": {
+        "KHR_materials_unlit": {}
+      }
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 280,
+      "uri": "data:application/octet-stream;base64,FK6nv7geRb8AAAAArkdhvrgeRb8AAAAAFK6nv8P1KD8AAAAAFK6nv8P1KD8AAAAArkdhvrgeRb8AAAAArkdhvsP1KD8AAAAArkdhPoXrUb+kcL0+SOGaP4XrUb+kcL0+rkdhPilcjz2kcL0+rkdhPilcjz2kcL0+SOGaP4XrUb+kcL0+SOGaPylcjz2kcL0+rkfhvY/CdT64HgW/exRuP4/CdT64HgW/rkfhvc3MTD+4HgW/rkfhvc3MTD+4HgW/exRuP4/CdT64HgW/exRuP83MTD+4HgW/AAAAAAAAgD8AAAAAAAAAAAAAgECF6xE/uB4FPgAAgEAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAGkYg+sbl2Pw=="
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 72,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 72,
+      "byteLength": 72,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 144,
+      "byteLength": 72,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 216,
+      "byteLength": 8
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 224,
+      "byteLength": 24
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 248,
+      "byteLength": 32
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 6,
+      "type": "VEC3",
+      "min": [
+        -1.31,
+        -0.77,
+        0
+      ],
+      "max": [
+        -0.22,
+        0.66,
+        0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 6,
+      "type": "VEC3",
+      "min": [
+        0.22,
+        -0.82,
+        0.37
+      ],
+      "max": [
+        1.21,
+        0.07,
+        0.37
+      ]
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 6,
+      "type": "VEC3",
+      "min": [
+        -0.11,
+        0.24,
+        -0.52
+      ],
+      "max": [
+        0.93,
+        0.8,
+        -0.52
+      ]
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 2,
+      "type": "SCALAR",
+      "min": [
+        0
+      ],
+      "max": [
+        1
+      ]
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 2,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5126,
+      "count": 2,
+      "type": "VEC4"
+    }
+  ]
+}

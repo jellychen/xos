@@ -1,0 +1,316 @@
+/**
+ * @file glsl-wide-line.h
+ * @brief Shared clip and coverage stages for the GLSL wide-line backends.
+ */
+
+#ifndef NXR_ADAPTER_GLSL_WIDE_LINE_H
+#define NXR_ADAPTER_GLSL_WIDE_LINE_H
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Use identical uniforms in the GLSL vertex and fragment stages.
+ */
+inline constexpr auto glslWideLineControls = R"glsl(
+#ifdef NXR_VULKAN
+#define NXR_VARYING(slot) layout(location=slot)
+layout(push_constant) uniform LineControls {
+    mat4 lineTransform;
+    vec4 lineTint;
+    vec4 lineRaster;
+    vec4 lineDash;
+    vec4 lineProjection;
+};
+#else
+precision highp float;
+precision highp int;
+#define NXR_VARYING(slot)
+uniform mat4 lineTransform;
+uniform vec4 lineTint;
+uniform vec4 lineRaster;
+uniform vec4 lineDash;
+uniform vec4 lineProjection;
+#endif
+)glsl";
+
+/**
+ * @brief Expand one endpoint pair to a strip with a separate row at each rounded cap.
+ */
+inline constexpr auto glslWideLineVertex = R"glsl(
+layout(location=0) in vec3 startPosition;
+layout(location=1) in vec3 endPosition;
+layout(location=2) in vec4 startColor;
+layout(location=3) in vec4 endColor;
+layout(location=4) in vec2 endpointDistances;
+NXR_VARYING(0) out vec2 shape;
+NXR_VARYING(1) out float lineDistance;
+NXR_VARYING(2) out vec4 vertexColor;
+NXR_VARYING(3) out vec3 eyePosition;
+NXR_VARYING(4) flat out vec3 strokeStart;
+NXR_VARYING(5) flat out vec3 strokeEnd;
+
+vec3 LineEyePosition(vec4 clip, bool ortho) {
+    if (ortho) {
+        return vec3(clip.xy / lineProjection.xy, clip.z * lineProjection.z);
+    }
+    return vec3((clip.xy - lineProjection.zw * clip.w) / lineProjection.xy, -clip.w);
+}
+
+void main() {
+    #ifdef NXR_VULKAN
+    int id = gl_VertexIndex;
+    #else
+    int id = gl_VertexID;
+    #endif
+    int row = id / 2;
+    bool start = row < 2;
+    bool cap = row == 0 || row == 3;
+    float side = (id & 1) == 0 ? -1.0 : 1.0;
+    int flags = int(lineRaster.w);
+    bool dashed = (flags & 1) != 0;
+    bool world = (flags & 2) != 0;
+    bool ortho = (flags & 16) != 0;
+    bool antialias = (flags & 32) != 0;
+    vec4 a = lineTransform * vec4(startPosition, 1.0);
+    vec4 b = lineTransform * vec4(endPosition, 1.0);
+    vec2 distances = endpointDistances;
+    bool trimA = a.z < 0.0;
+    bool trimB = b.z < 0.0;
+    shape = vec2(side, start ? -(cap ? 2.0 : 1.0) : (cap ? 2.0 : 1.0));
+    strokeStart = vec3(0.0);
+    strokeEnd = vec3(0.0);
+    eyePosition = vec3(0.0);
+    vertexColor = lineTint;
+    lineDistance = 0.0;
+    if (trimA && trimB) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    if (world) {
+        strokeStart = LineEyePosition(a, ortho);
+        strokeEnd = LineEyePosition(b, ortho);
+    }
+    // Clip the centerline before dividing by W. Keep dash phase continuous across the near plane.
+    if (trimA || trimB) {
+        float t = a.z / (a.z - b.z);
+        vec4 clipped = mix(a, b, t);
+        clipped.z = 0.0;
+        float distance = mix(distances.x, distances.y, t);
+        if (trimA) {
+            a = clipped;
+            distances.x = distance;
+        } else {
+            b = clipped;
+            distances.y = distance;
+        }
+    }
+    vec4 clip = start ? a : b;
+    float dashDistance = start ? distances.x : distances.y;
+    float capSign = cap && !(start ? trimA : trimB) ? (start ? -1.0 : 1.0) : 0.0;
+    if (world) {
+        vec3 u = LineEyePosition(a, ortho);
+        vec3 v = LineEyePosition(b, ortho);
+        vec3 delta = v - u;
+        float segmentLength = length(delta);
+        if (!(segmentLength > 1e-7)) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+        vec3 dir = delta / segmentLength;
+        vec3 ray = ortho ? vec3(0, 0, -1) : normalize(u + v);
+        vec3 normal = cross(dir, ray);
+        float normalLength = length(normal);
+        // An eye-aligned segment has no projected direction. Use a stable transverse basis.
+        normal = normalLength > 1e-7 ? normal / normalLength : vec3(1, 0, 0);
+        vec3 forward = cross(dir, normal);
+        float halfWidth = 0.5 * lineRaster.z;
+        // Expand in eye space by one projected pixel so the shader can shade the outer edge.
+        float pixel = 2.0 * max(lineRaster.x / abs(lineProjection.x),
+                               lineRaster.y / abs(lineProjection.y));
+        float extent = halfWidth + (antialias ? pixel * (ortho ? 1.0 : clip.w) : 0.0);
+        eyePosition = (start ? u : v) - extent * side * normal;
+        if (!dashed) {
+            eyePosition += extent *
+                ((start ? -1.0 : 1.0) * dir + (cap ? -1.0 : 1.0) * forward);
+        } else if (antialias) {
+            shape.x = side * extent;
+        }
+        float w = ortho ? 1.0 : -eyePosition.z;
+        vec2 shift = ortho ? vec2(0.0) : lineProjection.zw * w;
+        clip = vec4(eyePosition.xy * lineProjection.xy + shift, clip.z * w / clip.w, w);
+    } else {
+        vec2 delta = (b.xy / b.w - a.xy / a.w) / lineRaster.xy;
+        float pixelLength = length(delta);
+        if (!(pixelLength > 1e-6)) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+        vec2 dir = delta / pixelLength;
+        vec2 normal = vec2(dir.y, -dir.x);
+        if (antialias) {
+            // Keep the actual endpoints in pixels. Flat interpolation avoids perspective seams
+            // between the two triangles when the endpoints have different depths.
+            strokeStart.xy = (a.xy / a.w + 1.0) * 0.5 / lineRaster.xy;
+            strokeEnd.xy = strokeStart.xy + 0.5 * delta;
+            float sideWidth = lineRaster.z + 2.0;
+            float capWidth = dashed ? 2.0 : sideWidth;
+            clip.xy += (side * normal * sideWidth + capSign * dir * capWidth) *
+                       lineRaster.xy * clip.w;
+            // Extend the endpoint phase with its screen-space slope so derivative quads at
+            // the flat ends see the same approximate dash footprint as the adjacent body.
+            if (dashed && capSign != 0.0) {
+                float otherW = start ? b.w : a.w;
+                dashDistance += (distances.y - distances.x) * (capSign * capWidth / pixelLength) *
+                                (clip.w / otherW);
+            }
+        } else {
+            clip.xy += (side * normal + capSign * dir) * lineRaster.xy * lineRaster.z * clip.w;
+        }
+    }
+    if ((flags & 4) != 0) {
+        vertexColor *= start ? startColor : endColor;
+    }
+    lineDistance = dashDistance;
+    #ifndef NXR_VULKAN
+    clip.z = 2.0 * clip.z - clip.w;
+    #endif
+    gl_Position = clip;
+}
+)glsl";
+
+/**
+ * @brief Apply cumulative dashes or round caps and output premultiplied linear color.
+ */
+inline constexpr auto glslWideLineFragment = R"glsl(
+NXR_VARYING(0) in vec2 shape;
+NXR_VARYING(1) in float lineDistance;
+NXR_VARYING(2) in vec4 vertexColor;
+NXR_VARYING(3) in vec3 eyePosition;
+NXR_VARYING(4) flat in vec3 strokeStart;
+NXR_VARYING(5) flat in vec3 strokeEnd;
+layout(location=0) out vec4 outputColor;
+
+float LineWorldDistance(bool ortho) {
+    vec3 delta = strokeEnd - strokeStart;
+    if (ortho) {
+        float t = clamp(dot(eyePosition.xy - strokeStart.xy, delta.xy) /
+                        max(dot(delta.xy, delta.xy), 1e-14), 0.0, 1.0);
+        return length(eyePosition.xy - (strokeStart.xy + delta.xy * t));
+    }
+    vec3 ray = normalize(eyePosition);
+    float along = dot(delta, ray);
+    float plane = dot(delta, delta) - along * along;
+    float t = clamp((dot(strokeStart, ray) * along - dot(strokeStart, delta)) /
+                    max(plane, 1e-14), 0.0, 1.0);
+    vec3 point = strokeStart + t * delta;
+    return length(point - ray * max(0.0, dot(point, ray)));
+}
+
+// Area of the pixel square on one side of an edge. The projected X and Y extents give
+// a triangular distribution at a diagonal and a uniform one for an axis-aligned edge.
+float LinePixelArea(float offset, float major, float minor) {
+    float halfSpan = 0.5 * (major + minor);
+    float t = max(halfSpan - abs(offset), 0.0);
+    float corner = min(t, minor);
+    float area = (t - corner + 0.5 * corner * corner / max(minor, 1e-6)) / major;
+    return offset < 0.0 ? area : 1.0 - area;
+}
+
+float LineBandCoverage(float distance, float halfWidth, vec2 gradient) {
+    vec2 extent = abs(gradient);
+    float major = max(max(extent.x, extent.y), 1e-6);
+    float minor = min(extent.x, extent.y);
+    // A thin stroke can cross both sides of the same pixel. Subtract the clipped areas.
+    return clamp(LinePixelArea(halfWidth - distance, major, minor) -
+                 LinePixelArea(-halfWidth - distance, major, minor), 0.0, 1.0);
+}
+
+// The prefix integral handles a footprint that crosses a gap or spans several small dashes.
+float LineDashIntegral(float distance) {
+    float period = lineDash.z + lineDash.w;
+    float cycles = floor(distance / period);
+    return cycles * lineDash.z + min(distance - cycles * period, lineDash.z);
+}
+
+// Sample the phase over the part of the footprint inside the stroke's longitudinal extent.
+float LineDashCoverage(vec2 span) {
+    float distance = lineDistance * lineDash.x + lineDash.y;
+    float footprint = fwidth(distance);
+    float period = lineDash.z + lineDash.w;
+    distance = mod(distance, period);
+    if (lineDash.w == 0.0 || footprint <= period * 1e-5) {
+        return distance <= lineDash.z ? span.y - span.x : 0.0;
+    }
+    vec2 phase = distance + span * (lineDash.x < 0.0 ? -footprint : footprint);
+    return clamp(abs(LineDashIntegral(phase.y) - LineDashIntegral(phase.x)) / footprint, 0.0, 1.0);
+}
+
+float LineAnalyticCoverage(int flags) {
+    float halfWidth = 0.5 * lineRaster.z;
+    bool dashed = (flags & 1) != 0;
+    if ((flags & 2) != 0) {
+        float distance = dashed ? shape.x : LineWorldDistance((flags & 16) != 0);
+        vec2 gradient = vec2(dFdx(distance), dFdy(distance));
+        float body = LineBandCoverage(distance, halfWidth, gradient);
+        return body * (dashed ? LineDashCoverage(vec2(-0.5, 0.5)) : 1.0);
+    }
+    vec2 pixel = gl_FragCoord.xy;
+    #ifdef NXR_VULKAN
+    pixel.y = 1.0 / lineRaster.y - pixel.y;
+    #endif
+    vec2 fromStart = pixel - strokeStart.xy;
+    vec2 delta = strokeEnd.xy - strokeStart.xy;
+    float segmentLength = length(delta);
+    vec2 direction = delta / segmentLength;
+    vec2 normal = vec2(direction.y, -direction.x);
+    float side = dot(fromStart, normal);
+    float along = dot(fromStart, direction);
+    if (dashed) {
+        // The flat cap and dash phase use the same longitudinal axis. Integrate their
+        // intersection or a dash touching the cap will be attenuated twice.
+        float extent = abs(direction.x) + abs(direction.y);
+        vec2 span = clamp(vec2(-along, segmentLength - along) / extent, -0.5, 0.5);
+        return LineBandCoverage(side, halfWidth, normal) * LineDashCoverage(span);
+    }
+    float beyondEnd = along - clamp(along, 0.0, segmentLength);
+    if (beyondEnd == 0.0) {
+        return LineBandCoverage(side, halfWidth, normal);
+    }
+    // Use the circle's local tangent to estimate partial coverage at a round cap.
+    vec2 fromEnd = side * normal + beyondEnd * direction;
+    float distance = length(fromEnd);
+    return LineBandCoverage(distance, halfWidth, fromEnd / max(distance, 1e-6));
+}
+
+void main() {
+    int flags = int(lineRaster.w);
+    float coverage = 1.0;
+    if ((flags & 32) != 0) {
+        coverage = LineAnalyticCoverage(flags);
+        // Pixels outside the antialiasing band must leave depth untouched.
+        if (coverage <= 0.0) {
+            discard;
+        }
+    } else if ((flags & 1) != 0) {
+        if (abs(shape.y) > 1.0 ||
+            mod(lineDistance * lineDash.x + lineDash.y, lineDash.z + lineDash.w) > lineDash.z) {
+            discard;
+        }
+    } else if ((flags & 2) != 0) {
+        if (LineWorldDistance((flags & 16) != 0) > 0.5 * lineRaster.z) {
+            discard;
+        }
+    } else if (abs(shape.y) > 1.0) {
+        vec2 fromCap = vec2(shape.x, abs(shape.y) - 1.0);
+        if (dot(fromCap, fromCap) > 1.0) {
+            discard;
+        }
+    }
+    float alpha = coverage * ((flags & 8) != 0 ? clamp(vertexColor.a, 0.0, 1.0) : 1.0);
+    float visibility = NxrFogVisibility(gl_FragCoord, sceneFog, (flags & 64) != 0);
+    outputColor = NxrFogged(vec4(vertexColor.rgb * alpha, alpha), sceneFog, visibility);
+}
+)glsl";
+
+}  // namespace XOS::Nerion::Detail
+#endif

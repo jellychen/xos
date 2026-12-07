@@ -1,0 +1,50 @@
+# Import the static SDK from its current installation directory.
+if(TARGET NXR::store_db)
+    return()
+endif()
+
+get_filename_component(_nxr_db_include "@INCLUDE_DIR@" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+get_filename_component(_nxr_db_lib "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(_nxr_db_archive "${_nxr_db_lib}/@STORE_LIBRARY@")
+set(_nxr_db_sqlite "${_nxr_db_lib}/nxr-store-db/@SQLITE_LIBRARY@")
+
+foreach(_nxr_db_file IN ITEMS "${_nxr_db_include}/components/store/db/table.h"
+                               "${_nxr_db_include}/nxr-store-db/sqlite3.h"
+                               "${_nxr_db_archive}" "${_nxr_db_sqlite}")
+    if(NOT EXISTS "${_nxr_db_file}")
+        set(NXRStoreDb_FOUND FALSE)
+        set(NXRStoreDb_NOT_FOUND_MESSAGE "Incomplete NXRStoreDb SDK. Missing ${_nxr_db_file}")
+        return()
+    endif()
+endforeach()
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+add_library(NXR::store_db_sqlite STATIC IMPORTED)
+set_target_properties(NXR::store_db_sqlite PROPERTIES
+    IMPORTED_LOCATION "${_nxr_db_sqlite}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_nxr_db_include}/nxr-store-db"
+    INTERFACE_LINK_LIBRARIES "Threads::Threads"
+)
+if(CMAKE_DL_LIBS)
+    set_property(TARGET NXR::store_db_sqlite APPEND PROPERTY
+        INTERFACE_LINK_LIBRARIES "${CMAKE_DL_LIBS}")
+endif()
+if(UNIX AND NOT APPLE)
+    set_property(TARGET NXR::store_db_sqlite APPEND PROPERTY INTERFACE_LINK_LIBRARIES m)
+endif()
+
+add_library(NXR::store_db STATIC IMPORTED)
+set_target_properties(NXR::store_db PROPERTIES
+    IMPORTED_LOCATION "${_nxr_db_archive}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_nxr_db_include}"
+    INTERFACE_COMPILE_FEATURES cxx_std_20
+    INTERFACE_LINK_LIBRARIES "NXR::store_db_sqlite"
+)
+
+unset(_nxr_db_archive)
+unset(_nxr_db_file)
+unset(_nxr_db_include)
+unset(_nxr_db_lib)
+unset(_nxr_db_sqlite)

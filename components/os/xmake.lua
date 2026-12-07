@@ -1,0 +1,240 @@
+local standalone = os.projectdir() == os.scriptdir()
+if standalone then
+    set_project("nxr_os")
+    set_xmakever("3.0.0")
+    set_languages("cxx20")
+    add_rules("mode.debug", "mode.release")
+end
+
+option("os_backend")
+    set_default("detect")
+    set_showmenu(true)
+    set_values("detect", "generic", "windows", "macos", "ios", "tvos", "watchos", "visionos",
+        "linux", "android", "harmonyos", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris",
+        "aix", "haiku", "cygwin", "emscripten", "wasi")
+    set_description("OS backend directory (auto selects from the target platform)")
+option_end()
+
+local wasi_toolchain = is_plat("wasm", "cross") and
+    (get_config("target_os") == "wasi" or
+     table.contains(table.wrap(get_config("toolchain")), "wasi"))
+local backend = get_config("os_backend") or "detect"
+if backend == "detect" then
+    if is_plat("windows", "mingw") then
+        backend = "windows"
+    elseif is_plat("macosx") then
+        backend = "macos"
+    elseif is_plat("iphoneos") then
+        backend = "ios"
+    elseif is_plat("appletvos") then
+        backend = "tvos"
+    elseif is_plat("watchos") then
+        backend = "watchos"
+    elseif is_plat("applexros") then
+        backend = "visionos"
+    elseif is_plat("cygwin", "msys") then
+        backend = "cygwin"
+    elseif is_plat("linux", "android", "solaris", "haiku") then
+        for _, platform in ipairs({"linux", "android", "solaris", "haiku"}) do
+            if is_plat(platform) then
+                backend = platform
+                break
+            end
+        end
+    elseif is_plat("harmony") then
+        backend = "harmonyos"
+    elseif is_plat("bsd") then
+        backend = "bsd"
+    elseif wasi_toolchain then
+        backend = "wasi"
+    elseif is_plat("wasm") then
+        backend = "emscripten"
+    else
+        local target_os = get_config("target_os")
+        local cross_profiles = {
+            aix = "aix", android = "android", appletvos = "tvos", applexros = "visionos",
+            bsd = "bsd", cygwin = "cygwin", dragonfly = "dragonfly", emscripten = "emscripten",
+            freebsd = "freebsd", haiku = "haiku", harmony = "harmonyos", harmonyos = "harmonyos",
+            ios = "ios", iphoneos = "ios", linux = "linux", macos = "macos", macosx = "macos",
+            mingw = "windows", msys = "cygwin", netbsd = "netbsd", openbsd = "openbsd",
+            ohos = "harmonyos", solaris = "solaris", tvos = "tvos", visionos = "visionos",
+            watchos = "watchos", windows = "windows"
+        }
+        backend = cross_profiles[target_os] or "generic"
+    end
+end
+
+local use_wasi_runtime = backend == "wasi" or (backend == "generic" and wasi_toolchain)
+local apple = backend == "macos" or backend == "ios" or backend == "tvos" or
+    backend == "watchos" or backend == "visionos"
+local desktop_portal = backend == "linux" or backend == "bsd" or backend == "freebsd" or
+    backend == "netbsd" or backend == "openbsd" or backend == "dragonfly"
+if (standalone or has_config("os_only")) and not use_wasi_runtime then
+    includes("../../common/xmake.lua")
+end
+
+rule("nxr.os.sdk")
+    after_install(function (target)
+        import("core.base.option")
+        if not target:installdir() or option.get("libraries") == false then
+            return
+        end
+
+        local common = target:dep("common")
+        local libdir = target:libdir()
+        local common_library = ""
+        if common then
+            common_library = path.filename(common:targetfile())
+            os.vcp(common:targetfile(), path.join(libdir, common_library))
+        end
+        if option.get("headers") == false then
+            return
+        end
+
+        local function link_interface(key)
+            local values = table.wrap(target:get(key, {interface = true}))
+            if common then
+                values = table.join(values, table.wrap(common:get(key, {interface = true})))
+            end
+            return table.concat(table.unique(values), ";")
+        end
+
+        local cmakedir = path.join(libdir, "cmake", "NXROs")
+        local fields = {
+            INCLUDE_DIR = path.unix(path.relative(target:includedir(), cmakedir)),
+            OS_LIBRARY = path.filename(target:targetfile()),
+            COMMON_LIBRARY = common_library,
+            SYSTEM_LIBRARIES = link_interface("syslinks"),
+            FRAMEWORKS = link_interface("frameworks"),
+            DESKTOP_PORTAL = table.contains(table.wrap(target:get("defines")),
+                "NXR_OS_HAS_DESKTOP_PORTAL") and "TRUE" or "FALSE",
+            WASI_NO_EXCEPTIONS = common and "FALSE" or "TRUE"
+        }
+        local source = path.join(target:scriptdir(), "cmake", "NXROsConfig.cmake.in")
+        os.mkdir(cmakedir)
+        local content = io.readfile(source):gsub("@([A-Z_]+)@", fields)
+        io.writefile(path.join(cmakedir, "NXROsConfig.cmake"), content)
+    end)
+    after_uninstall(function (target)
+        if target:installdir() then
+            os.tryrm(path.join(target:libdir(), "cmake", "NXROs", "NXROsConfig.cmake"))
+        end
+    end)
+rule_end()
+
+rule("nxr.os.desktop-portal")
+    on_load(function (target)
+        if target:is_cross() and not os.getenv("PKG_CONFIG_SYSROOT_DIR") then
+            return
+        end
+        local find_package = import("lib.detect.find_package")
+        local gio = find_package("pkgconfig::gio-2.0", {system = true, external = true})
+        if gio then
+            target:add("defines", "NXR_OS_HAS_DESKTOP_PORTAL")
+            target:add("sysincludedirs", gio.sysincludedirs or gio.includedirs or {})
+            target:add("linkdirs", gio.linkdirs or {}, {public = true})
+            target:add("links", gio.links or {}, {public = true})
+        end
+    end)
+rule_end()
+
+target("os")
+    add_files("system-support.cc")
+    add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
+    add_rules("nxr.os.sdk")
+    set_kind("static")
+    set_languages("cxx20")
+    if backend == "wasi" or backend == "emscripten" then
+        on_load(function (target)
+            assert(target:is_plat("wasm", "cross"),
+                "The WebAssembly backend requires a WebAssembly target (-p wasm or -p cross).")
+        end)
+    end
+    if use_wasi_runtime then
+        add_files("../../common/path/*.cc", "../../common/strings/utf8.cc")
+        add_includedirs("../..", {public = true})
+        add_cxxflags("-fno-exceptions", {public = true})
+    else
+        add_deps("common")
+    end
+    add_includedirs("..", {public = true})
+    add_headerfiles("(*.h)", {prefixdir = "os"})
+    add_headerfiles("../../common/(types/result.h)", "../../common/(path/path.h)",
+        {prefixdir = "common"})
+    add_files("system-preferences.cc")
+    if apple then
+        add_files("backend/apple/system-preferences.mm")
+        add_mxflags("-fobjc-arc")
+        add_frameworks("CoreFoundation", "Foundation", {public = true})
+        if backend == "ios" or backend == "tvos" or backend == "visionos" then
+            add_defines("NXR_OS_HAS_UIKIT_THEME")
+            add_frameworks("UIKit", {public = true})
+        end
+    elseif backend == "windows" then
+        add_files("backend/windows/system-preferences.cc")
+        add_syslinks("advapi32", {public = true})
+    else
+        add_files("backend/system-preferences.cc")
+        if desktop_portal then
+            add_files("backend/desktop-portal.cc")
+            add_rules("nxr.os.desktop-portal")
+        end
+    end
+    if backend ~= "wasi" and backend ~= "emscripten" and backend ~= "generic" then
+        add_files("backend/poll-system-preferences.cc")
+    end
+    if backend == "harmonyos" then
+        add_syslinks("dl", {public = true})
+    end
+    add_files("backend/detail/capability.cc", "backend/detail/configuration.cc",
+        "backend/detail/descriptor-options.cc", "backend/detail/directory-descriptor.cc",
+        "backend/detail/directory-scan.cc",
+        "backend/detail/environment.cc", "backend/detail/filesystem.cc",
+        "backend/detail/identity.cc", "backend/detail/metadata.cc", "backend/detail/process.cc",
+        "backend/detail/system.cc")
+    if backend == "windows" then
+        add_defines("NXR_OS_HAS_WINDOWS_CRT")
+        add_files("backend/windows/descriptor.cc")
+    else
+        add_files("backend/detail/descriptor.cc")
+    end
+    if backend == "bsd" then
+        add_files("backend/freebsd/backend.cc", "backend/netbsd/backend.cc",
+            "backend/openbsd/backend.cc", "backend/dragonfly/backend.cc")
+        add_files("backend/bsd/backend.cc")
+    else
+        add_files("backend/" .. backend .. "/backend.cc")
+    end
+    if backend == "windows" then
+        add_defines("NXR_OS_HAS_NATIVE", "NOMINMAX")
+        add_files("backend/windows/environment.cc")
+        add_syslinks("bcrypt", {public = true})
+    elseif backend == "wasi" or backend == "emscripten" then
+        add_defines("NXR_OS_HAS_LIBC_ENVIRONMENT", "NXR_OS_HAS_LIBC_DIRECTORY_SCAN")
+        add_files("backend/detail/posix-environment.cc")
+    elseif backend == "generic" then
+        add_files("backend/generic/environment.cc")
+    else
+        add_defines("NXR_OS_HAS_NATIVE", "NXR_OS_HAS_POSIX")
+        if backend == "freebsd" or backend == "netbsd" or backend == "openbsd" or backend == "dragonfly" then
+            add_defines("NXR_OS_EXPLICIT_BACKEND")
+        end
+        add_files("backend/detail/posix-environment.cc")
+    end
+    if backend == "linux" or backend == "macos" or backend == "bsd" or backend == "freebsd" or
+       backend == "netbsd" or backend == "openbsd" or backend == "dragonfly" or backend == "aix" or
+       backend == "haiku" or backend == "solaris" or backend == "cygwin" then
+        add_defines("NXR_OS_HAS_POSIX_PROCESS")
+    end
+    if backend == "linux" or backend == "bsd" or backend == "freebsd" or backend == "netbsd" or
+       backend == "openbsd" or backend == "dragonfly" or backend == "aix" or backend == "solaris" then
+        add_syslinks("pthread", {public = true})
+    end
+    if is_plat("android") then
+        set_runtimes("c++_shared")
+    end
+target_end()
+
+if os.projectdir() == os.scriptdir() then
+    includes("../../benchmark/os/xmake.lua")
+end

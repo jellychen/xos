@@ -1,0 +1,115 @@
+/**
+ * @file timer-scheduler.h
+ * @brief Owns the single pending registration shared by the timer types.
+ */
+
+#ifndef COMMON_TIME_TIMER_SCHEDULER_H
+#define COMMON_TIME_TIMER_SCHEDULER_H
+
+#include "deadline.h"
+#include "../functional/once-callback.h"
+#include "../thread/task-ticket.h"
+#include "../types/result.h"
+
+#include <cstdint>
+#include <memory>
+#include <system_error>
+
+namespace XOS::Common {
+class RunLoop;
+}
+
+namespace XOS::Common::Detail {
+
+/**
+ * @brief A thread-affine owner of one weak queue registration.
+ */
+class TimerScheduler final {
+public:
+
+    /**
+     * @brief Bind to an existing owner-thread loop without retaining its lifetime.
+     * @param loop Loop on the calling thread.
+     * @param repeating True when the timer requires a strictly future deadline.
+     */
+    TimerScheduler(RunLoop& loop, bool repeating) noexcept;
+
+    /**
+     * @brief Prevent rearming during destruction and release the queued callback.
+     */
+    ~TimerScheduler();
+
+    /**
+     * @brief Disallow sharing ownership of one registration.
+     * @param other Scheduler that would otherwise be copied.
+     */
+    TimerScheduler(const TimerScheduler& other) = delete;
+
+    /**
+     * @brief Disallow replacing an owning registration.
+     * @param other Scheduler that would otherwise be copied.
+     * @return This scheduler.
+     */
+    TimerScheduler& operator=(const TimerScheduler& other) = delete;
+
+    /**
+     * @brief Verify that the current thread owns this timer.
+     */
+    void CheckThread() const noexcept;
+
+    /**
+     * @brief Schedule a replacement or postpone the current invocation.
+     * @param delay Time from acceptance.
+     * @param replacement New callback, or null to move the existing invocation.
+     * @return Success or a queue or input error.
+     * @throws std::bad_alloc If a new entry cannot be allocated.
+     */
+    [[nodiscard]] Result<void, std::errc> Schedule(
+        Deadline::Duration    delay,
+        OnceCallback<void()>* replacement);
+
+    /**
+     * @brief Reapply the last successful delay to the pending callback.
+     * @return Success or a queue error.
+     */
+    [[nodiscard]] Result<void, std::errc> Reset();
+
+    /**
+     * @brief Clear the registration before destroying any queued captures.
+     */
+    void Stop() noexcept;
+
+    /**
+     * @brief Observe whether the underlying queue still owns the invocation.
+     * @return True while an invocation may run.
+     */
+    [[nodiscard]] bool IsRunning() const noexcept;
+
+    /**
+     * @brief Access the most recent scheduling status.
+     * @return Empty status or the most recent scheduling error.
+     */
+    [[nodiscard]] std::errc LastScheduleError() const noexcept;
+
+    /**
+     * @brief Record a scheduling failure before task construction finishes.
+     * @param error Error reported by the timer's callback allocation.
+     */
+    void SetScheduleError(std::errc error) noexcept;
+
+private:
+
+    // The weak queue and thread identity remain usable after the loop is destroyed.
+    std::weak_ptr<TaskQueueState> queue_;
+    const std::uint64_t           owning_thread_;
+    const bool                    repeating_;
+
+    // Only the owner thread writes the ticket, accepted delay and scheduling status.
+    TaskTicket         ticket_;
+    Deadline::Duration delay_{};
+    std::errc          last_schedule_error_{};
+};
+
+}  // namespace XOS::Common::Detail
+
+#endif  // COMMON_TIME_TIMER_SCHEDULER_H

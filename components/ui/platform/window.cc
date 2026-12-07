@@ -1,0 +1,1092 @@
+/**
+ * @file window.cc
+ * @brief Renders and schedules coalesced desktop frames.
+ */
+
+#include "window.h"
+
+#include "application.h"
+#include "pointer-event.h"
+#include "text-input-event.h"
+#include "unicode.h"
+#include "window-client.h"
+#include "window-options.h"
+
+#include "../../../common/functional/scope-exit.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace XOS::UI {
+
+/**
+ * @brief Initialize the window's redraw pacing.
+ * @param options Initial window configuration.
+ */
+Window::Window(const WindowOptions& options)
+    : render_mode_(options.render_mode_),
+      owner_(options.owner_),
+      vsync_(options.vsync_),
+      draggable_(options.draggable_),
+      closable_(options.closable_),
+      transparent_(options.layered_) {
+}
+
+/**
+ * @brief Report the default absence of native popup placement capability.
+ * @return False for a window with no backend-specific implementation.
+ */
+bool Window::SupportsNativeToolPopup() const noexcept {
+    return false;
+}
+
+/**
+ * @brief Reject native placement on backends that do not implement it.
+ * @param owner Unused parent window.
+ * @param placement Unused popup geometry.
+ * @return False because the request cannot be forwarded.
+ */
+bool Window::PositionNativeToolPopup(Window& owner, const ToolPopupPlacement& placement) {
+    static_cast<void>(owner);
+    static_cast<void>(placement);
+    return false;
+}
+
+/**
+ * @brief Leave platform resource release to the application by default.
+ */
+void Window::DismissNativeToolPopup() noexcept {
+}
+
+/**
+ * @brief Destroy the shared window state.
+ */
+Window::~Window() = default;
+
+/**
+ * @brief Report that the default backend has no browser adapter.
+ * @param ready Unused completion handler.
+ * @return Null on unsupported platforms.
+ */
+std::shared_ptr<Detail::NativeWebView> Window::CreateNativeWebView(
+    Detail::NativeWebView::ReadyCallback ready) {
+    static_cast<void>(ready);
+    return {};
+}
+
+/**
+ * @brief Replace the weak client registration and invalidate its content.
+ * @param client New client registration.
+ */
+void Window::SetClient(std::weak_ptr<WindowClient> client) noexcept {
+    client_ = std::move(client);
+    RequestFrame();
+}
+
+/**
+ * @brief Forward on-demand accessibility enumeration to the live window client.
+ * @return Visible semantic controls, or an empty list while input is blocked.
+ */
+std::vector<std::shared_ptr<Element>> Window::GetAccessibleElements() const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibleElements();
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Hit test through the registered accessibility client.
+ * @param position Logical position within this window's client area.
+ * @return Accessible hit, or empty while closed, detached or input blocked.
+ */
+AccessibilityHit Window::HitTestAccessibility(SkPoint position) const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->HitTestAccessibility(position);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Resolve the current native accessibility attributes of a control.
+ * @param element Candidate previously returned to the adapter.
+ * @return Live properties, or empty when no longer accessible.
+ */
+std::optional<AccessibilityNode> Window::GetAccessibilityNode(const Element& element) const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibilityNode(element);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Read a row through the current client without consulting a realized view.
+ * @param list Owning accessible element.
+ * @param row Logical identity supplied by the adapter.
+ * @return Row properties, or empty when unavailable.
+ */
+std::optional<AccessibilityNode> Window::GetAccessibilityRow(
+    const Element& list, AccessibilityRowId row) const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibilityRow(list, row);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Forward a row operation while the window accepts accessibility input.
+ * @param list Owning accessible element.
+ * @param row Logical identity supplied by the adapter.
+ * @param action Requested semantic action.
+ * @return True when the current client handles the action.
+ */
+bool Window::PerformAccessibilityRowAction(
+    Element& list, AccessibilityRowId row, AccessibilityAction action) {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->PerformAccessibilityRowAction(list, row, action);
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Resolve logical keyboard focus through the current window client.
+ * @return Focused accessible control, or empty when input is blocked.
+ */
+std::shared_ptr<Element> Window::GetAccessibleFocus() const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibleFocus();
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Reject stale or blocked actions before handing off to the client.
+ * @param element Target named by the native adapter.
+ * @param action Action selected by the user.
+ * @param text UTF-16 replacement for SET_TEXT.
+ * @return True when the registered client dispatches it.
+ */
+bool Window::PerformAccessibilityAction(
+    Element& element, AccessibilityAction action, std::u16string_view text) {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->PerformAccessibilityAction(element, action, text);
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Forward a settled logical focus change to its native accessibility adapter.
+ */
+void Window::NotifyAccessibilityFocusChanged() {
+    if (!IsClosed()) {
+        OnAccessibilityFocusChanged();
+    }
+}
+
+/**
+ * @brief Accept focus updates on backends without an accessibility adapter.
+ */
+void Window::OnAccessibilityFocusChanged() {
+}
+
+/**
+ * @brief Apply a title to the current native window.
+ * @param title Borrowed UTF-8 title.
+ */
+void Window::SetTitle(std::string_view title) {
+    if (!IsClosed()) {
+        SetNativeTitle(title);
+    }
+}
+
+/**
+ * @brief Update the native cursor when the style selected by the client changes.
+ * @param cursor Resolved shape, image and hotspot.
+ */
+void Window::SetCursor(const Cursor& cursor) {
+    if (!IsClosed() && cursor != cursor_) {
+        cursor_ = cursor;
+        SetNativeCursor(cursor_);
+    }
+}
+
+/**
+ * @brief Retrieve the style to use when the native pointer enters.
+ * @return Borrowed current style.
+ */
+const Cursor& Window::GetCursor() const noexcept {
+    return cursor_;
+}
+
+/**
+ * @brief Forward custom caption controls through the same close and modal policy as native ones.
+ * @param action Requested operation.
+ * @return True when accepted by the window or its native backend.
+ */
+bool Window::PerformFrameAction(WindowFrameAction action) {
+    if (IsClosed() || IsInputBlocked()) {
+        return false;
+    }
+    return action == WindowFrameAction::CLOSE ? RequestClose() : PerformNativeFrameAction(action);
+}
+
+/**
+ * @brief Forward maximization through the shared window policy.
+ * @return True when the request is accepted or forwarded.
+ */
+bool Window::Maximize() {
+    return PerformFrameAction(WindowFrameAction::MAXIMIZE);
+}
+
+/**
+ * @brief Forward minimization through the shared window policy.
+ * @return True when the request is accepted or forwarded.
+ */
+bool Window::Minimize() {
+    return PerformFrameAction(WindowFrameAction::MINIMIZE);
+}
+
+/**
+ * @brief Forward a restore through the shared window policy.
+ * @return True when the request is accepted or forwarded.
+ */
+bool Window::Restore() {
+    return PerformFrameAction(WindowFrameAction::RESTORE);
+}
+
+/**
+ * @brief Raise a live, unblocked window using native ordering.
+ * @return True when the request is accepted or forwarded.
+ */
+bool Window::BringToTop() {
+    return PerformFrameAction(WindowFrameAction::BRING_TO_TOP);
+}
+
+/**
+ * @brief Request persistent ordering for a live, unblocked window.
+ * @param enabled True to use the elevated stacking level.
+ * @return True when the platform accepts or forwards the request.
+ */
+bool Window::SetAlwaysOnTop(bool enabled) {
+    return !IsClosed() && !IsInputBlocked() && SetNativeAlwaysOnTop(enabled);
+}
+
+/**
+ * @brief Allow non-native test and embedded windows to decline unsupported frame actions.
+ * @param action Requested operation.
+ * @return False for the default implementation.
+ */
+bool Window::PerformNativeFrameAction(WindowFrameAction action) {
+    static_cast<void>(action);
+    return false;
+}
+
+/**
+ * @brief Decline stacking changes in embedded or unsupported window backends.
+ * @param enabled Requested stacking policy.
+ * @return False when the backend has no persistent stacking support.
+ */
+bool Window::SetNativeAlwaysOnTop(bool enabled) {
+    static_cast<void>(enabled);
+    return false;
+}
+
+/**
+ * @brief Accept cursor updates for platform-independent or headless window implementations.
+ * @param cursor Requested style.
+ */
+void Window::SetNativeCursor(const Cursor& cursor) {
+    static_cast<void>(cursor);
+}
+
+/**
+ * @brief Clear the native pointer's last in-window position from the client.
+ */
+void Window::DispatchPointerLeave() {
+    if (!IsClosed()) {
+        if (auto client = client_.lock()) {
+            client->OnPointerLeave();
+        }
+    }
+}
+
+/**
+ * @brief Query the drawable properties.
+ * @return Current properties, or an empty drawable after close.
+ */
+WindowMetrics Window::GetMetrics() const noexcept {
+    return IsClosed() ? WindowMetrics{} : GetNativeMetrics();
+}
+
+/**
+ * @brief Forward the current editor state to the native input method.
+ */
+void Window::UpdateTextInput() {
+    if (!IsClosed()) {
+        UpdateNativeTextInput(QueryTextInput());
+    }
+}
+
+/**
+ * @brief Send an input method event to the live client.
+ * @param event Borrowed native text event.
+ * @return True when handled by the window client.
+ */
+bool Window::DispatchTextInput(const TextInputEvent& event) {
+    if (IsInputBlocked()) {
+        return true;
+    }
+    if (!IsClosed()) {
+        if (auto client = client_.lock()) {
+            return client->OnTextInput(event);
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief End the current preedit separately from user editing and modal input filtering.
+ */
+void Window::CancelTextComposition() noexcept {
+    if (auto client = client_.lock()) {
+        client->CancelTextComposition();
+    }
+}
+
+/**
+ * @brief Snapshot the focused editor's state.
+ * @return Active client context, or a disabled context.
+ */
+TextInputState Window::QueryTextInput() const {
+    if (IsInputBlocked()) {
+        return {};
+    }
+    if (auto client = client_.lock()) {
+        return client->GetTextInputState();
+    }
+    return {};
+}
+
+/**
+ * @brief Accept editor updates on platforms which need no explicit refresh.
+ * @param state Current portable input method context.
+ */
+void Window::UpdateNativeTextInput(const TextInputState& state) {
+    static_cast<void>(state);
+}
+
+/**
+ * @brief Validate and publish system clipboard text on behalf of a live window.
+ * @param text Borrowed UTF-16 text.
+ * @return True if the write was accepted.
+ */
+bool Window::SetClipboardText(std::u16string_view text) {
+    return !IsClosed() && !text.empty() && text.size() <= Detail::kClipboardTextLimit &&
+           text.find(u'\0') == std::u16string_view::npos && Detail::IsWellFormedUtf16(text) &&
+           SetNativeClipboardText(text);
+}
+
+/**
+ * @brief Bind clipboard delivery to the lifetime of this live window.
+ * @param callback Owning result receiver.
+ * @return True when the backend accepted the request.
+ */
+bool Window::RequestClipboardText(ClipboardTextCallback callback) {
+    if (IsClosed() || !callback || weak_from_this().expired()) {
+        return false;
+    }
+    return RequestNativeClipboardText([window = weak_from_this(), callback = std::move(callback)](
+                                          std::optional<std::u16string> text) mutable {
+        if (auto owner = window.lock(); owner && !owner->IsClosed()) {
+            if (text &&
+                (text->size() > Detail::kClipboardTextLimit ||
+                 text->find(u'\0') != std::u16string::npos || !Detail::IsWellFormedUtf16(*text))) {
+                text.reset();
+            }
+            auto receiver = std::exchange(callback, {});
+            if (receiver) {
+                receiver(std::move(text));
+            }
+        }
+    });
+}
+
+/**
+ * @brief Query the currently registered window client.
+ * @return True while the client still exists.
+ */
+bool Window::HasClient() const noexcept {
+    return !client_.expired();
+}
+
+/**
+ * @brief Default to unavailable platform clipboard writes.
+ * @param text Borrowed clipboard text.
+ * @return False if no native backend implements writes.
+ */
+bool Window::SetNativeClipboardText(std::u16string_view text) {
+    static_cast<void>(text);
+    return false;
+}
+
+/**
+ * @brief Default to unavailable platform clipboard reads.
+ * @param callback Result handler for an accepted read.
+ * @return False if no native backend implements reads.
+ */
+bool Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
+    static_cast<void>(callback);
+    return false;
+}
+
+/**
+ * @brief Coalesce an invalidation into the next eligible draw.
+ */
+void Window::RequestFrame() noexcept {
+    dirty_             = true;
+    vsync_unavailable_ = false;
+    ScheduleWork();
+}
+
+/**
+ * @brief Keep one deadline for the earliest view that needs a time-dependent redraw.
+ * @param due Earliest monotonic time at which the next paint is useful.
+ */
+void Window::RequestFrameAt(Clock::time_point due) noexcept {
+    if (!scheduled_frame_ || due < *scheduled_frame_) {
+        scheduled_frame_ = due;
+        if (application_) {
+            application_->ScheduleWork(due);
+        }
+    }
+}
+
+/**
+ * @brief Make changed drawable geometry eligible without waiting for the next display tick.
+ */
+void Window::RequestGeometryFrame() noexcept {
+    geometry_changed_at_ = frame_submission_callback_ ? std::optional(Clock::now()) : std::nullopt;
+    RetryGeometryFrame();
+}
+
+/**
+ * @brief Reschedule the latest geometry without discarding the original native notification time.
+ */
+void Window::RetryGeometryFrame() noexcept {
+    geometry_dirty_    = true;
+    vsync_unavailable_ = false;
+    ScheduleWork();
+}
+
+/**
+ * @brief Render on the UI thread when the backend has no separate paint event.
+ */
+void Window::ScheduleNativePaint() {
+    PaintNativeFrame(false);
+}
+
+/**
+ * @brief Dispatch a ready frame or a native geometry update.
+ * @param exposed True when the platform needs pixels for an exposure.
+ */
+void Window::PaintNativeFrame(bool exposed) {
+    if (rendering_ || render_error_ || IsClosed() ||
+        (!native_paint_pending_ && !geometry_dirty_ && !vsync_ready_ && !exposed)) {
+        return;
+    }
+    native_paint_pending_ = false;
+    PaintFrame(exposed);
+}
+
+/**
+ * @brief Render within native dispatch and defer exceptions to the application pump.
+ * @param exposed True when the platform requests repaint of an exposed area.
+ */
+void Window::PaintFromNativeCallback(bool exposed) noexcept {
+    const auto retained = weak_from_this().lock();
+    try {
+        PaintNativeFrame(exposed);
+    } catch (...) {
+        render_error_ = std::current_exception();
+        ScheduleWork();
+    }
+}
+
+/**
+ * @brief Repaint focus-dependent content when the window gains or loses native focus.
+ * @param focused True for the native keyboard recipient.
+ */
+void Window::SetNativeKeyboardFocus(bool focused) noexcept {
+    if (keyboard_focused_ != focused) {
+        keyboard_focused_ = focused;
+        RequestFrame();
+    }
+}
+
+/**
+ * @brief Read the window's latest native keyboard focus.
+ * @return True while the window is the platform keyboard recipient.
+ */
+bool Window::HasNativeKeyboardFocus() const noexcept {
+    return keyboard_focused_;
+}
+
+/**
+ * @brief Schedule the next window work batch while the native owner is attached.
+ */
+void Window::ScheduleWork() noexcept {
+    if (application_) {
+        application_->ScheduleWork();
+    }
+}
+
+/**
+ * @brief Start one native window move from the live pointer-down dispatch.
+ * @return True when delivered to the system.
+ */
+bool Window::BeginMove() {
+    if (IsClosed() || !draggable_ || !move_press_ || IsInputBlocked()) {
+        return false;
+    }
+    move_press_ = false;
+    return BeginNativeMove();
+}
+
+/**
+ * @brief Leave content dragging unavailable on backends with no native operation.
+ * @return False when a host move is unavailable.
+ */
+bool Window::BeginNativeMove() {
+    return false;
+}
+
+/**
+ * @brief Walk the owner chain to resolve the active modal branch.
+ * @return True when this window must temporarily refuse user input.
+ */
+bool Window::IsInputBlocked() const noexcept {
+    if (auto dialog = modal_child_.lock(); dialog && !dialog->IsClosed()) {
+        return true;
+    }
+    const auto* branch = this;
+    for (auto ancestor = owner_.lock(); ancestor;) {
+        if (auto dialog = ancestor->modal_child_.lock();
+            dialog && dialog.get() != branch && !dialog->IsClosed()) {
+            return true;
+        }
+        branch   = ancestor.get();
+        ancestor = ancestor->owner_.lock();
+    }
+    return false;
+}
+
+/**
+ * @brief Cancel captured gestures and update native input state after a modal transition.
+ */
+void Window::UpdateModalInput() {
+    const bool blocked = IsInputBlocked();
+    if (IsClosed() || native_input_blocked_ == blocked) {
+        return;
+    }
+    native_input_blocked_ = blocked;
+    if (blocked) {
+        DispatchPointer({PointerEvent::Type::CANCEL});
+    }
+    if (!IsClosed() && native_input_blocked_ == blocked) {
+        UpdateNativeInputBlocked(blocked);
+        UpdateTextInput();
+        RequestFrame();
+    }
+}
+
+/**
+ * @brief Use shared input gating on platforms that do not expose native disabling.
+ * @param blocked Current modal state.
+ */
+void Window::UpdateNativeInputBlocked(bool blocked) {
+    static_cast<void>(blocked);
+}
+
+/**
+ * @brief Return an owner that is still usable on the UI thread.
+ * @return Shared owner or null after closing.
+ */
+std::shared_ptr<Window> Window::GetOwner() const noexcept {
+    auto owner = owner_.lock();
+    return !closed_ && owner && !owner->IsClosed() ? owner : nullptr;
+}
+
+/**
+ * @brief Check for a native display clock while this window is live.
+ * @return True when native VSync is available.
+ */
+bool Window::HasVSync() const noexcept {
+    return !IsClosed() && HasNativeVSync();
+}
+
+/**
+ * @brief Queue a callback driven solely by a native display tick.
+ * @param callback Receiver for the next monotonic frame timestamp.
+ * @return True on success, false for an empty callback or absent native clock.
+ */
+bool Window::RequestVSync(VSyncCallback callback) {
+    return QueueDisplayTick(std::move(callback), true);
+}
+
+/**
+ * @brief Deliver a display tick without imposing new damage on the window.
+ * @param callback Receiver called before any eligible drawing on the tick.
+ * @return True when the native display clock can deliver the callback.
+ */
+bool Window::RequestDisplayTick(VSyncCallback callback) {
+    return QueueDisplayTick(std::move(callback), false);
+}
+
+/**
+ * @brief Coalesce clock requests while preserving each callback and any repaint request.
+ * @param callback Receiver for the next native tick.
+ * @param repaint True when the request needs layout and drawing even without damage.
+ * @return True if queued successfully.
+ */
+bool Window::QueueDisplayTick(VSyncCallback callback, bool repaint) {
+    if (!callback || !HasVSync()) {
+        return false;
+    }
+    vsync_callbacks_.push_back(std::move(callback));
+    vsync_paint_requested_ |= repaint;
+    vsync_unavailable_ = false;
+    ScheduleWork();
+    return true;
+}
+
+/**
+ * @brief Update the ordinary frame pacing preference.
+ * @param enabled True to request display-paced invalidation.
+ */
+void Window::SetVSyncEnabled(bool enabled) noexcept {
+    vsync_ = enabled;
+    if (!vsync_ && vsync_callbacks_.empty()) {
+        ResetVSync();
+    }
+    ScheduleWork();
+}
+
+/**
+ * @brief Query the ordinary frame pacing preference.
+ * @return True when invalidations use display pacing.
+ */
+bool Window::IsVSyncEnabled() const noexcept {
+    return vsync_;
+}
+
+/**
+ * @brief Install a replaceable close decision for the current window.
+ * @param handler Callback to retain while a request is being dispatched.
+ */
+void Window::SetCloseHandler(std::function<bool()> handler) {
+    close_handler_ =
+        handler ? std::make_shared<std::function<bool()>>(std::move(handler)) : nullptr;
+}
+
+/**
+ * @brief Process a close request without bypassing application policy.
+ * @return True once closure is requested or the window is already closing.
+ */
+bool Window::RequestClose() {
+    if (IsClosed()) {
+        return true;
+    }
+    if (!closable_ || closing_ || IsInputBlocked()) {
+        return false;
+    }
+    closing_ = true;
+    XOS::Common::ScopeExit decision([&]() noexcept { closing_ = false; });
+    const auto        handler = close_handler_;
+    if (!handler || (*handler)()) {
+        Close();
+    }
+    return IsClosed();
+}
+
+/**
+ * @brief Defer native teardown until the current dispatch batch ends.
+ */
+void Window::Close() noexcept {
+    if (!closed_) {
+        closed_ = true;
+        DismissNativeToolPopup();
+        ScheduleWork();
+    }
+}
+
+/**
+ * @brief Query the close flag.
+ * @return True once closure has been requested.
+ */
+bool Window::IsClosed() const noexcept {
+    if (auto owner = owner_.lock()) {
+        return closed_ || owner->IsClosed();
+    }
+    return closed_;
+}
+
+/**
+ * @brief Deliver input through a temporary strong client reference.
+ * @param event Input in window coordinates.
+ */
+void Window::DispatchPointer(PointerEvent event) {
+    if (!IsClosed() && (event.type_ == PointerEvent::Type::CANCEL || !IsInputBlocked())) {
+        if (auto client = client_.lock()) {
+            const bool previous =
+                std::exchange(move_press_, event.type_ == PointerEvent::Type::DOWN);
+            XOS::Common::ScopeExit restore([&]() noexcept { move_press_ = previous; });
+            client->OnPointer(event);
+        }
+    }
+}
+
+/**
+ * @brief Release a frame currently waiting for a native display tick.
+ * @param sequence Native refresh counter when supplied by the display backend.
+ * @param nativeTimeUs Display-server timestamp in microseconds when supplied by the backend.
+ */
+void Window::SignalVSync(
+    std::optional<std::uint64_t> sequence,
+    std::optional<std::uint64_t> nativeTimeUs) noexcept {
+    if (waiting_for_vsync_) {
+        waiting_for_vsync_ = false;
+        vsync_ready_       = true;
+        if (observed_tick_) {
+            observed_tick_->received_       = Clock::now();
+            observed_tick_->sequence_       = sequence;
+            observed_tick_->native_time_us_ = nativeTimeUs;
+        }
+        ScheduleWork();
+    }
+}
+
+/**
+ * @brief Default to an unpaced drawable if native subscription is unavailable.
+ * @return False because the base has no native subscription.
+ */
+bool Window::ArmVSync() {
+    return false;
+}
+
+/**
+ * @brief Report the base window's lack of a native clock.
+ * @return False.
+ */
+bool Window::HasNativeVSync() const noexcept {
+    return false;
+}
+
+/**
+ * @brief Distinguish explicit callbacks from ordinary paced redrawing.
+ * @return True when at least one callback is waiting for a display tick.
+ */
+bool Window::HasPendingDisplayCallbacks() const noexcept {
+    return !vsync_callbacks_.empty();
+}
+
+/**
+ * @brief Clear the state of a tick armed for an obsolete native drawable.
+ */
+void Window::ResetVSync() noexcept {
+    waiting_for_vsync_         = false;
+    vsync_unavailable_         = false;
+    vsync_ready_               = false;
+    vsync_callbacks_delivered_ = false;
+    observed_tick_.reset();
+}
+
+/**
+ * @brief Find the deadline for eligible window work.
+ * @return Earliest drawable or scheduled view work, or no value while idle.
+ */
+std::optional<Window::Clock::time_point> Window::GetFrameDeadline() const noexcept {
+    if (render_error_) {
+        return Clock::time_point{};
+    }
+    if (IsClosed() || rendering_ || native_paint_pending_ ||
+        (!geometry_dirty_ && waiting_for_vsync_)) {
+        return {};
+    }
+
+    const bool tickPending =
+        !vsync_callbacks_.empty() && (vsync_ready_ || (!vsync_unavailable_ && HasNativeVSync()));
+    if (!dirty_ && !geometry_dirty_ && !tickPending && !scheduled_frame_) {
+        return {};
+    }
+    // Native events make newly configured or restored drawables eligible again.
+    const auto metrics = GetNativeMetrics();
+    if (metrics.pixel_width_ <= 0 || metrics.pixel_height_ <= 0) {
+        return {};
+    }
+    return dirty_ || geometry_dirty_ || tickPending ? std::optional{Clock::time_point{}}
+                                                    : scheduled_frame_;
+}
+
+/**
+ * @brief Prepare a frame and ask the platform to invoke painting.
+ * @param now Frame scheduling time on the UI thread.
+ */
+void Window::RenderPending(Clock::time_point now) {
+    if (auto error = std::exchange(render_error_, {})) {
+        std::rethrow_exception(std::move(error));
+    }
+    if (rendering_) {
+        return;
+    }
+    const auto due = GetFrameDeadline();
+    if (!due || now < *due) {
+        return;
+    }
+    if (scheduled_frame_ && *scheduled_frame_ <= now) {
+        dirty_ = true;
+    }
+
+    if (!geometry_dirty_ && !vsync_ready_ && HasNativeVSync() &&
+        (vsync_ || !vsync_callbacks_.empty())) {
+        waiting_for_vsync_ = true;
+        if (frame_submission_callback_) {
+            observed_tick_.emplace().requested_ = Clock::now();
+        }
+        if (!ArmVSync()) {
+            // A new surface may need an initial unpaced buffer before the compositor can tick.
+            waiting_for_vsync_ = false;
+            vsync_unavailable_ = !dirty_;
+            observed_tick_.reset();
+        }
+        if (waiting_for_vsync_ || (!dirty_ && !vsync_ready_)) {
+            return;
+        }
+    }
+    if (vsync_ready_ && !dirty_ && !geometry_dirty_ && !vsync_paint_requested_ &&
+        !vsync_callbacks_delivered_) {
+        // Win32 and AppKit bitmap windows can turn an invalidation into an exposure. Deliver
+        // a clock-only callback first so they never need a native paint merely to run it.
+        rendering_ = true;
+        const XOS::Common::ScopeExit finish([this]() noexcept { FinishRendering(); });
+        vsync_callbacks_delivered_ = true;
+        DispatchVSyncCallbacks();
+        if (!dirty_ && !geometry_dirty_) {
+            ResetVSync();
+            return;
+        }
+        if (IsClosed()) {
+            return;
+        }
+    }
+    native_paint_pending_ = true;
+    ScheduleNativePaint();
+}
+
+/**
+ * @brief Deliver a stable batch of callbacks for the current native display tick.
+ */
+void Window::DispatchVSyncCallbacks() {
+    auto       callbacks = std::exchange(vsync_callbacks_, {});
+    const auto frameTime = Clock::now();
+    for (const auto& callback : callbacks) {
+        if (IsClosed()) {
+            return;
+        }
+        callback(frameTime);
+    }
+}
+
+/**
+ * @brief Dispatch tick callbacks and submit drawing when the window requests a frame.
+ * @param exposed True when the system requires painting an exposed region.
+ */
+void Window::PaintFrame(bool exposed) {
+    rendering_ = true;
+    const XOS::Common::ScopeExit finishRendering([this]() noexcept { FinishRendering(); });
+    // Clear consumed state before dispatch so receivers can schedule the next frame.
+    const bool displayPaced = std::exchange(vsync_ready_, false);
+    const bool callbacksDelivered =
+        displayPaced && std::exchange(vsync_callbacks_delivered_, false);
+    const bool tickPaint =
+        displayPaced && !callbacksDelivered && std::exchange(vsync_paint_requested_, false);
+    const bool needsDraw = std::exchange(dirty_, false) || geometry_dirty_ || exposed || tickPaint;
+    if (needsDraw) {
+        scheduled_frame_.reset();
+    }
+    std::optional<DisplayTick> displayTick;
+    if (displayPaced) {
+        displayTick = std::exchange(observed_tick_, {});
+        if (!callbacksDelivered) {
+            DispatchVSyncCallbacks();
+        }
+    }
+    if (!needsDraw) {
+        if (!dirty_ && !geometry_dirty_) {
+            return;
+        }
+        // A callback that invalidated content supplies the damage for this paint.
+        dirty_ = false;
+    }
+    // Geometry notifications from the tick are part of this snapshot. A later change while
+    // acquiring or drawing the surface must still prevent submission of the old geometry.
+    geometry_dirty_            = false;
+    const auto geometryChanged = geometry_changed_at_;
+    const auto metrics         = GetNativeMetrics();
+    if (IsClosed() || metrics.pixel_width_ <= 0 || metrics.pixel_height_ <= 0) {
+        return;
+    }
+
+    const auto drawStarted =
+        frame_submission_callback_ ? std::optional(Clock::now()) : std::nullopt;
+    const XOS::Common::ScopeExit finishSurface([this]() noexcept { FinishFrameSurface(); });
+    const auto              surface = AcquireFrameSurface(metrics);
+    if (!surface) {
+        return;
+    }
+    const auto surfaceReady = drawStarted ? Clock::now() : Clock::time_point{};
+
+    // Backends consume the same top-down pixels. The view tree works in logical pixels.
+    auto& canvas = *surface->getCanvas();
+    canvas.clear(transparent_ ? SK_ColorTRANSPARENT : SK_ColorWHITE);
+    {
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.scale(metrics.scale_, metrics.scale_);
+        if (auto client = client_.lock()) {
+            client->Draw(canvas, metrics);
+        }
+    }
+    if (!IsClosed() && !geometry_dirty_) {
+        const auto drawFinished = drawStarted ? std::optional(Clock::now()) : std::nullopt;
+        if (PresentFrameSurface(*surface) && !IsClosed()) {
+            if (!geometry_dirty_) {
+                geometry_changed_at_.reset();
+            }
+            if (const auto callback = frame_submission_callback_; callback && drawFinished) {
+                const auto backend = surface->recordingContext() || surface->recorder()
+                                         ? RenderMode::GPU
+                                         : RenderMode::CPU;
+                (*callback)(
+                    {metrics,
+                     *drawStarted,
+                     *drawFinished,
+                     Clock::now(),
+                     displayPaced,
+                     backend,
+                     surfaceReady,
+                     {},
+                     displayTick,
+                     geometryChanged});
+            }
+        }
+    }
+}
+
+/**
+ * @brief Allow deferred native retirement or re-arm work after the rendering scope exits.
+ */
+void Window::FinishRendering() noexcept {
+    rendering_ = false;
+    // A nested pump may have consumed the wake while the drawable was still borrowed.
+    if (!application_) {
+        return;
+    }
+    if (const auto due = GetFrameDeadline()) {
+        application_->ScheduleWork(*due);
+    } else if (IsClosed()) {
+        ScheduleWork();
+    }
+}
+
+/**
+ * @brief Reuse a backing surface between frames of the same physical size.
+ * @param metrics Current drawable size and device scale.
+ * @return Shared backing surface for the current frame.
+ */
+sk_sp<SkSurface> Window::AcquireFrameSurface(WindowMetrics metrics) {
+    if (!surface_ || surface_->width() != metrics.pixel_width_ ||
+        surface_->height() != metrics.pixel_height_) {
+        surface_ = CreateSurface(metrics.pixel_width_, metrics.pixel_height_);
+    }
+    return surface_;
+}
+
+/**
+ * @brief Forward completed CPU pixels to backends with a native bitmap presentation path.
+ * @param surface Completed Skia frame.
+ * @return True when the native bitmap consumer accepted the frame.
+ */
+bool Window::PresentFrameSurface(SkSurface& surface) {
+    // Bitmap-only transports select a raster surface before drawing.
+    if (surface.recordingContext() || surface.recorder()) {
+        return false;
+    }
+    SkPixmap pixels;
+    return surface.peekPixels(&pixels) && Present(pixels);
+}
+
+/**
+ * @brief Leave CPU painting with no bound native drawing context.
+ */
+void Window::FinishFrameSurface() noexcept {
+}
+
+/**
+ * @brief Allocate the default opaque BGRA backing.
+ * @param width Physical width of the client.
+ * @param height Physical height of the client.
+ * @return Raster surface, or empty on allocation failure.
+ */
+sk_sp<SkSurface> Window::CreateSurface(int width, int height) {
+    return SkSurfaces::Raster(SkImageInfo::Make(
+        width, height, kBGRA_8888_SkColorType, kOpaque_SkAlphaType, SkColorSpace::MakeSRGB()));
+}
+
+/**
+ * @brief Replace the optional timing observer for this window.
+ * @param callback Receiver for successful frame submissions, or empty to detach.
+ */
+void Window::SetFrameSubmissionCallback(FrameSubmissionCallback callback) {
+    frame_submission_callback_ =
+        callback ? std::make_shared<FrameSubmissionCallback>(std::move(callback)) : nullptr;
+}
+
+/**
+ * @brief Drop the client and retire native resources exactly once.
+ */
+void Window::Release() noexcept {
+    closed_      = true;
+    application_ = nullptr;
+    if (!released_) {
+        released_ = true;
+        if (const auto client = client_.lock()) {
+            client->OnWindowClosing();
+        }
+        DestroyNative();
+    }
+    vsync_callbacks_.clear();
+    frame_submission_callback_.reset();
+    close_handler_.reset();
+    client_.reset();
+    dialog_completion_ = {};
+    surface_.reset();
+}
+
+}

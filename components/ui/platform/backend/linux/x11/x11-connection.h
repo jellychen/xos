@@ -1,0 +1,190 @@
+/**
+ * @file x11-connection.h
+ * @brief Owns an XCB connection and routes native window events.
+ */
+
+#ifndef NXR_UI_PLATFORM_BACKEND_LINUX_X11_CONNECTION_H
+#define NXR_UI_PLATFORM_BACKEND_LINUX_X11_CONNECTION_H
+
+#include "../../desktop-backend.h"
+
+#include <EGL/egl.h>
+#include <xcb/xcb.h>
+#include <X11/Xlib.h>
+
+#include <map>
+
+namespace XOS::UI::Detail {
+
+class X11Window;
+class X11Clipboard;
+
+/**
+ * @brief Owns one X11 connection and its cached RandR monitor geometry.
+ */
+class X11Connection final : public DesktopBackend {
+public:
+
+    /**
+     * @brief Adopt the XCB connection and configure optional extensions.
+     * @param display Open Xlib display owned by this runtime.
+     * @param connection Borrowed XCB segment of the same Xlib connection.
+     * @param screen Native screen on this connection, valid until disconnect.
+     */
+    X11Connection(Display* display, xcb_connection_t* connection, xcb_screen_t* screen);
+
+    /**
+     * @brief Disconnect after all windows have closed.
+     */
+    ~X11Connection() override;
+
+    /**
+     * @brief Return the selected native implementation.
+     * @return X11 backend identifier.
+     */
+    [[nodiscard]] BackendKind GetKind() const noexcept override;
+
+    /**
+     * @brief Copy the last reported RandR display modes.
+     * @return Current cached monitor snapshots.
+     */
+    [[nodiscard]] std::vector<Screen> GetScreens() const override;
+
+    /**
+     * @brief Find the current output containing a point in root-window pixels.
+     * @param x Horizontal coordinate in root-window pixels.
+     * @param y Vertical coordinate in root-window pixels.
+     * @return Borrowed current output, valid until display reconfiguration, or null.
+     */
+    [[nodiscard]] const Screen* FindOutput(float x, float y) const noexcept;
+
+    /**
+     * @brief Describe the monitor containing the window center.
+     * @param window Native X11 window ID.
+     * @param width Window width in pixels.
+     * @param height Window height in pixels.
+     * @return Current monitor frequency, or zero when unavailable.
+     */
+    [[nodiscard]] float GetRefreshRate(xcb_window_t window, int width, int height) const noexcept;
+
+    /**
+     * @brief Intern an X11 property or protocol atom.
+     * @param name NUL-terminated atom name.
+     * @return Atom ID or XCB_ATOM_NONE on connection failure.
+     */
+    [[nodiscard]] xcb_atom_t GetAtom(const char* name) const noexcept;
+
+    /**
+     * @brief Create and register an X11 window.
+     * @param options Initial window properties.
+     * @return Shared window, or null if XCB cannot create it.
+     */
+    [[nodiscard]] std::shared_ptr<Window> OpenWindow(const WindowOptions& options) override;
+
+    /**
+     * @brief Remove a window before destroying its XID.
+     * @param window Native X11 window ID.
+     */
+    void Unregister(xcb_window_t window) noexcept;
+
+    /**
+     * @brief Dispatch X11 and Present events around a poll of the XCB socket.
+     * @param timeout Maximum idle wait.
+     * @return False when the X server disconnects.
+     */
+    [[nodiscard]] bool Pump(std::chrono::milliseconds timeout) override;
+
+    /**
+     * @brief Owned Xlib display, which also owns the XCB transport.
+     */
+    Display* display_ = nullptr;
+
+    /**
+     * @brief Optional XIM server connection owned by this display.
+     */
+    XIM input_method_ = nullptr;
+
+    /**
+     * @brief Selected XIM preedit and status style.
+     */
+    XIMStyle input_style_ = 0;
+
+    /**
+     * @brief Borrowed XCB transport used for RandR, Present and raster requests.
+     */
+    xcb_connection_t* connection_ = nullptr;
+
+    /**
+     * @brief Default screen description borrowed from the XCB setup data.
+     */
+    xcb_screen_t* screen_ = nullptr;
+
+    /**
+     * @brief Desktop-wide logical-pixel scale from Xft.dpi.
+     */
+    float scale_ = 1;
+
+    /**
+     * @brief True when X11 Present completion events can be subscribed.
+     */
+    bool has_present_ = false;
+
+    /**
+     * @brief Access the clipboard owned by this connection.
+     * @return Borrowed ICCCM selection adapter.
+     */
+    [[nodiscard]] X11Clipboard& Clipboard() noexcept;
+
+    /**
+     * @brief Lazily initialize EGL on the X11 display used by these native windows.
+     * @return Borrowed EGL display, or EGL_NO_DISPLAY when unsupported.
+     */
+    [[nodiscard]] EGLDisplay GetEglDisplay() noexcept;
+
+private:
+
+    /**
+     * @brief Refresh RandR monitor modes and update attached window metrics.
+     */
+    void RefreshScreens();
+
+    /**
+     * @brief Decode an ordinary XCB event and dispatch it to its native window.
+     * @param event Borrowed XCB event.
+     */
+    void Dispatch(XEvent& event);
+
+    /**
+     * @brief One clipboard selection owner and transfer adapter for the X11 session.
+     */
+    std::unique_ptr<X11Clipboard> clipboard_;
+
+    /**
+     * @brief EGL window-system display retired before the owned Xlib connection.
+     */
+    EGLDisplay egl_display_ = EGL_NO_DISPLAY;
+
+    /**
+     * @brief True once this X11 connection has attempted EGL initialization.
+     */
+    bool egl_probed_ = false;
+
+    /**
+     * @brief Weak window references resolved by XID before delivering a native event.
+     */
+    std::map<xcb_window_t, std::weak_ptr<X11Window>> windows_;
+
+    /**
+     * @brief Cached native monitor geometry and modes.
+     */
+    std::vector<Screen> screens_;
+
+    /**
+     * @brief First RandR event code, or minus one when unavailable.
+     */
+    int randr_event_base_ = -1;
+};
+
+}
+
+#endif

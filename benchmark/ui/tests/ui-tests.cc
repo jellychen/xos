@@ -1,0 +1,3972 @@
+/**
+ * @file ui-tests.cc
+ * @brief Exercises declarative desktop UI and optional native display timing.
+ */
+
+#include "ui/builder/layout-builder.h"
+#include "ui/builder/view-factory.h"
+#include "ui/platform/application.h"
+#include "ui/platform/utf8-surrounding-text.h"
+#include "ui/platform/window-options.h"
+#include "ui/renderer/tile/tile-cache.h"
+#include "ui/view/views.h"
+#include "builder-probe.h"
+
+#include "include/core/SkBitmap.h"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkImageInfo.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <string_view>
+#include <utility>
+
+namespace XOS::UI {
+
+/**
+ * @brief Measure and verify twenty thousand simultaneous visible draws.
+ * @param output Stream receiving frame times.
+ * @param extended True for fifty thousand simultaneously visible elements.
+ * @return True if all reference pixels and draw counts match.
+ */
+bool CheckDensePaint(std::ostream& output, bool extended);
+
+/**
+ * @brief Measure raw Yoga layout and element-tree synchronization in a dense scene.
+ * @param output Stream receiving layout timings.
+ * @return True when the measured resizes and style edits produce the expected geometry.
+ */
+bool CheckDenseLayout(std::ostream& output);
+
+/**
+ * @brief Measure a changing grid in a native window at the display cadence.
+ * @param app Native application for the selected window system.
+ * @param output Stream receiving per-phase frame timings.
+ * @param extended True for fifty thousand simultaneously visible elements.
+ * @param mode Skia renderer required by the benchmark.
+ * @param scene Workload to measure, or the interactive tiled grid.
+ * @return True if every sample exercises the requested workload.
+ */
+bool CheckNativeDensePaint(
+    Application&     app,
+    std::ostream&    output,
+    bool             extended,
+    RenderMode       mode,
+    std::string_view scene);
+
+/**
+ * @brief Compare batched and individual opaque fills on compatible GPU surfaces.
+ * @param canvas Live canvas from a GPU window.
+ * @return True if the two rendering paths produce the same pixels.
+ */
+bool CheckNativeSolidRects(SkCanvas& canvas);
+
+/**
+ * @brief Verify tile damage and subpixel alignment at integer and fractional scales.
+ * @param canvas Canvas used to create compatible test surfaces.
+ * @return True when the cached pixels match direct rendering.
+ */
+bool CheckTileDamageAndScale(SkCanvas& canvas);
+
+/**
+ * @brief Measure direct drawing, tile reuse and tile rebuilding on a common workload.
+ * @param output Stream receiving frame times.
+ * @return True when all paths pass the pixel checks.
+ */
+bool CheckTilePaint(std::ostream& output);
+
+/**
+ * @brief Compare the cumulative height index with a direct reference model.
+ * @return True when batch changes, lookup and append agree with the reference.
+ */
+bool CheckListHeightIndex();
+
+/**
+ * @brief Measure cumulative height updates separately from layout and drawing.
+ * @param output Stream receiving per-update timings.
+ * @return True when the measured workload produces the expected geometry.
+ */
+bool CheckListHeightPerformance(std::ostream& output);
+
+#if defined(__APPLE__)
+/**
+ * @brief Exercise composition through a real native AppKit text input client.
+ * @param field Focused hosted editor.
+ * @return True when native text composition commits successfully.
+ */
+bool CheckAppKitIme(TextField& field);
+
+/**
+ * @brief Exercise Cocoa conversion confirmation and native or logical focus boundaries.
+ * @param app Application hosting the native text input client.
+ * @return True when late edits cannot reach the next editor and confirmation is undoable.
+ */
+bool CheckAppKitImeSessions(Application& app);
+
+/**
+ * @brief Exercise live Skia controls through the native AppKit accessibility protocol.
+ * @param app Application hosting test elements.
+ * @return True when the system sees correct semantic data and working actions.
+ */
+bool CheckAppKitAccessibility(Application& app);
+
+/**
+ * @brief Check shaped emoji caret placement through the native input client before painting.
+ * @param field Focused editor receiving AppKit input.
+ * @return True if the native insertion point follows the emoji boundaries.
+ */
+bool CheckAppKitEmojiCaret(TextField& field);
+
+/**
+ * @brief Verify native AppKit cursor-update notifications on the hosted editor.
+ * @param window Window receiving the resolved hover cursor.
+ * @return True if native cursor tracking chooses the editor's text cursor.
+ */
+bool CheckAppKitCursorUpdate(Window& window);
+
+/**
+ * @brief Exercise native caret blinking through the presented AppKit backing image.
+ * @param app Application hosting the native editor.
+ * @param field Focused hosted editor.
+ * @return True when the caret blinks and reappears after an edit action.
+ */
+bool CheckAppKitCaret(Application& app, TextField& field);
+
+/**
+ * @brief Exercise a decimal stepper through the current AppKit text input client.
+ * @param spin Hosted decimal stepper receiving native input.
+ * @return True when native composition and commands commit the expected values.
+ */
+bool CheckAppKitSpinBox(SpinBox& spin);
+
+/**
+ * @brief Route an AppKit arrow through a focused non-editor control.
+ * @param split Hosted splitter with a visible divider.
+ * @return True if the platform event adjusts the split.
+ */
+bool CheckAppKitSplitKeyboard(SplitView& split);
+
+/**
+ * @brief Validate two actual AppKit windows against their requested native style.
+ * @return True when the fixed borderless window and its utility panel are configured.
+ */
+bool CheckAppKitWindowStyles();
+
+/**
+ * @brief Check native stacking, minimization and zoom from the window facade.
+ * @param app Application hosting the test windows.
+ * @return True when AppKit applies the requested actions.
+ */
+bool CheckAppKitWindowActions(Application& app);
+
+/**
+ * @brief Check whether AppKit blocks mouse input on the owned test windows.
+ * @param blocked Expected state for the owner and utility window.
+ * @return True when both windows have the expected state.
+ */
+bool CheckAppKitModalInput(bool blocked);
+
+/**
+ * @brief Exercise the actual AppKit clipboard adapter without using the user's clipboard.
+ * @return True when the private pasteboard round-trip succeeds.
+ */
+bool CheckAppKitClipboard();
+
+/**
+ * @brief Exercise rendering and timers inside AppKit's tracking mode.
+ * @param app Current native test application.
+ * @return True if tracking mode handles layout and presentation at each size.
+ */
+bool CheckAppKitLiveResize(Application& app);
+
+/**
+ * @brief Check temporary Metal drawable loss and raster recovery on the original AppKit window.
+ * @param app Application providing the native desktop and display events.
+ * @return True when the view presents after transient and permanent failures.
+ */
+bool CheckAppKitMetalRecovery(Application& app);
+
+/**
+ * @brief Exercise a native WebKit child alongside the Skia window content.
+ * @param app Current native test application.
+ * @return True when HTML rendering, layout and browser detachment succeed.
+ */
+bool CheckAppKitWebView(Application& app);
+
+/**
+ * @brief Check geometry, keyboard focus and retirement of a native AppKit dropdown.
+ * @param app Application hosting the native windows.
+ * @param failure Receives the phase that failed, when applicable.
+ * @return True when the menu follows its anchor and dismisses correctly.
+ */
+bool CheckAppKitToolPopup(Application& app, std::string_view& failure);
+
+/**
+ * @brief Verify a visible non-key window still receives native display ticks.
+ * @param app Live AppKit event-loop owner.
+ * @return True when consecutive paced frames are drawn in the non-key window.
+ */
+bool CheckAppKitNonKeyDisplayClock(Application& app);
+
+/**
+ * @brief Deliver the native AppKit selector for Enter or Escape to a message box.
+ * @param title Window title unique to the fixture.
+ * @param enter True to submit, false to cancel.
+ * @return True when the target window received the selector.
+ */
+bool SendAppKitDialogCommand(std::string_view title, bool enter);
+#elif defined(_WIN32)
+/**
+ * @brief Verify normal and layered Win32 presentation from the paint procedure.
+ * @param app Current native test application.
+ * @return True when the native pump handles layout, presentation and timers.
+ */
+bool CheckWin32Paint(Application& app);
+
+/**
+ * @brief Verify the stacking and show state of a native Win32 window.
+ * @param app Application owning the HWND.
+ * @return True when native state transitions match the window facade requests.
+ */
+bool CheckWin32WindowActions(Application& app);
+
+/**
+ * @brief Verify native UTF-16 input stays with its original Win32 editor.
+ * @param app Current native test application.
+ * @return True when logical and native focus transitions discard partial characters.
+ */
+bool CheckWin32Input(Application& app);
+
+/**
+ * @brief Exercise the window's native UI Automation fragment from a client apartment.
+ * @param app Application supplying the Win32 fixture window.
+ * @return True when controls and logical rows respond through native UI Automation.
+ */
+bool CheckWin32Accessibility(Application& app);
+#elif defined(__linux__)
+/**
+ * @brief Verify native window ordering and state under an EWMH window manager.
+ * @return True when the manager applies the requested window actions.
+ */
+bool CheckX11WindowActions();
+
+/**
+ * @brief Retire native X11 windows from inside a synchronized frame callback.
+ * @return True when the nested pump keeps the remaining event queue usable.
+ */
+bool CheckX11PresentReentrancy();
+
+/**
+ * @brief Inspect the X11 drawable pixels before and after a GPU window resize.
+ * @return True when both native buffers contain the expected image.
+ */
+bool CheckX11PresentedPixels();
+
+/**
+ * @brief Check that buffered X11 resize and exposure events draw the latest geometry once.
+ * @return True when one final-size frame was submitted.
+ */
+bool CheckX11ResizeBurst();
+
+/**
+ * @brief Exercise the X11 keyboard and local Compose path.
+ * @return True when input, focus navigation and undo work through native events.
+ */
+bool CheckX11Input();
+
+/**
+ * @brief Exercise Wayland keyboard events from a nested Weston session.
+ * @return True when native key and Compose input stay with the intended editor.
+ */
+bool CheckWaylandInput();
+
+/**
+ * @brief Exercise text-input-v3 transactions and native keyboard focus on a private compositor.
+ * @return True when native composition, undo and focus isolation checks pass.
+ */
+bool CheckWaylandIme();
+
+/**
+ * @brief Verify Wayland configure coalescing and shared-buffer recovery on a private server.
+ * @param renderer Requested Skia renderer for the resize fixture.
+ * @return True after the expected surfaces were submitted and a native callback delivered.
+ */
+bool CheckWaylandConfigure(RenderMode renderer);
+
+/**
+ * @brief Inject an EGL failure during native drawing and check raster recovery.
+ * @param backend Linux desktop backend being exercised.
+ * @param phase Native call and mapping stage at which to fail.
+ * @return True when the window continues with CPU drawing and native display callbacks.
+ */
+bool CheckEglRecovery(BackendKind backend, std::string_view phase);
+#endif
+
+namespace {
+
+/**
+ * @brief Provides a headless window for portable component tests.
+ */
+class TestWindow final : public Window {
+public:
+
+    /**
+     * @brief Create an in-memory window facade.
+     * @param options Common window properties, including the interactive drag policy.
+     */
+    explicit TestWindow(const WindowOptions& options = {}) : Window(options) {
+    }
+
+    /**
+     * @brief Dispatch input through the real platform facade press guard.
+     * @param event Synthetic mouse event in logical pixels.
+     */
+    void SendPointer(PointerEvent event) {
+        DispatchPointer(event);
+    }
+
+    /**
+     * @brief Reproduce a platform keyboard-focus transition.
+     * @param focused True while the window is the native keyboard recipient.
+     */
+    void SendKeyboardFocus(bool focused) {
+        SetNativeKeyboardFocus(focused);
+    }
+
+    /**
+     * @brief Show how many presses reached the native move implementation.
+     * @return Number of native moves attempted.
+     */
+    [[nodiscard]] int GetMoveCount() const noexcept {
+        return moves_;
+    }
+
+    /**
+     * @brief Get the current test clipboard value.
+     * @return Borrowed clipboard text.
+     */
+    [[nodiscard]] std::u16string_view GetClipboard() const noexcept {
+        return clipboard_;
+    }
+
+    /**
+     * @brief Allow or reject writes to exercise cut error handling.
+     * @param writable True for successful writes.
+     */
+    void SetClipboardWritable(bool writable) noexcept {
+        writable_ = writable;
+    }
+
+    /**
+     * @brief Deliver the pending clipboard result after any intervening editor actions.
+     */
+    void DeliverClipboard() {
+        if (auto callback = std::exchange(read_, {})) {
+            callback(clipboard_);
+        }
+    }
+
+private:
+
+    /**
+     * @brief Accept a title without a native window.
+     * @param title Unused title.
+     */
+    void SetNativeTitle(std::string_view title) override {
+        static_cast<void>(title);
+    }
+
+    /**
+     * @brief Return the synthetic test viewport.
+     * @return 320 by 240 logical and physical pixels.
+     */
+    WindowMetrics GetNativeMetrics() const noexcept override {
+        return {320, 240, 1, 0};
+    }
+
+    /**
+     * @brief Accept a completed raster.
+     * @param pixels Borrowed raster.
+     * @return True to acknowledge the complete test frame.
+     */
+    [[nodiscard]] bool Present(const SkPixmap& pixels) override {
+        static_cast<void>(pixels);
+        return true;
+    }
+
+    /**
+     * @brief Complete synthetic window teardown.
+     */
+    void DestroyNative() noexcept override {
+    }
+
+    /**
+     * @brief Record the native move operation selected by the host.
+     * @return True to consume the pointer press.
+     */
+    bool BeginNativeMove() override {
+        ++moves_;
+        return true;
+    }
+
+    /**
+     * @brief Save the current selection to the simulated clipboard if writable.
+     * @param text Borrowed UTF-16 contents.
+     * @return True when the clipboard accepts the text.
+     */
+    bool SetNativeClipboardText(std::u16string_view text) override {
+        if (!writable_) {
+            return false;
+        }
+        clipboard_ = text;
+        return true;
+    }
+
+    /**
+     * @brief Store the read callback to mimic an asynchronous Linux clipboard response.
+     * @param callback Result callback.
+     * @return True when accepted.
+     */
+    bool RequestNativeClipboardText(ClipboardTextCallback callback) override {
+        read_ = std::move(callback);
+        return true;
+    }
+
+    /**
+     * @brief Count of accepted synthetic native moves.
+     */
+    int moves_ = 0;
+
+    /**
+     * @brief Most recently published test clipboard value.
+     */
+    std::u16string clipboard_;
+
+    /**
+     * @brief Pending asynchronous test clipboard callback.
+     */
+    ClipboardTextCallback read_;
+
+    /**
+     * @brief True while the fake clipboard accepts writes.
+     */
+    bool writable_ = true;
+};
+
+/**
+ * @brief End the test on the first failed condition.
+ * @param passed Test condition.
+ * @param issue Message to print on failure.
+ */
+void Require(bool passed, std::string_view issue) {
+    if (!passed) {
+        std::cerr << issue << '\n';
+        std::exit(1);
+    }
+}
+
+/**
+ * @brief Keep a declarative browser in layout when its native runtime is unavailable.
+ */
+void CheckUnavailableWebView() {
+    std::string   error;
+    LayoutOptions options;
+    options.directory_ = std::filesystem::path("assets");
+    auto root          = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex><WebView id="browser" width="180" height="90" src="https://example.com/" /></Flex>)",
+        options,
+        error));
+    Require(static_cast<bool>(root), error);
+    auto browser = std::dynamic_pointer_cast<WebView>(root->FindViewById("browser"));
+    auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(
+        browser && host && surface && !browser->SetUrl("unsupported://test"),
+        "build a WebView with a supported document source");
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    Require(
+        browser->GetBounds().height() == 90 && browser->GetStatus() == WebView::Status::UNAVAILABLE,
+        "preserve layout and report the unavailable browser");
+    Require(root->RemoveChild(*browser) == browser, "detach the browser element");
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    Require(browser->GetStatus() == WebView::Status::DETACHED, "retire the browser registration");
+}
+
+/**
+ * @brief Verify nested transform order, pointer localization and cached repaint damage.
+ */
+void CheckElementTransforms() {
+    std::string error;
+    auto        root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"xml(<Flex width="100%" height="100%" background="#FFFFFF">
+             <Flex id="group" position="absolute" left="20" top="20" width="120" height="120"
+                   transform="translate(30px, 20px)">
+               <View id="target" position="absolute" left="10" top="10" width="20" height="12"
+                     background="#20A050" transform-origin="0px 0px" transform="rotate(90deg) scale(2)" />
+             </Flex>
+           </Flex>)xml",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    auto group   = root->FindViewById("group");
+    auto child   = root->FindViewById("target");
+    auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(group && child && host && surface, "attach the transformed scene");
+    root->SetTileCaching(true);
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {320, 240, 1}); };
+    draw();
+    draw();
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "read transformed output");
+    constexpr auto kGreen = SkColorSetRGB(32, 160, 80);
+    Require(
+        pixels.getColor(52, 60) == kGreen && pixels.getColor(67, 60) == SK_ColorWHITE,
+        "paint translated, rotated and scaled content in CSS order");
+    Require(
+        child->GetBounds() == SkRect::MakeXYWH(10, 10, 20, 12),
+        "transform preserves the Yoga layout rectangle");
+
+    SkPoint targetPoint = SkPoint::Make(-1, -1);
+    SkPoint parentPoint = SkPoint::Make(-1, -1);
+    group->AddEventListener("pointer-down", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        if (const auto* pointer = std::get_if<PointerEvent>(&event.GetValue())) {
+            parentPoint = SkPoint::Make(pointer->x_, pointer->y_);
+        }
+    });
+    child->SetPointerHandler([&](const PointerEvent& event) {
+        if (event.type_ == PointerEvent::Type::DOWN) {
+            targetPoint = SkPoint::Make(event.x_, event.y_);
+        }
+        return true;
+    });
+    group->SetEnabled(false);
+    Require(
+        host->PickElement({52, 60}) == child && host->PickElement({67, 60}) == group &&
+            !host->PickElement({320, 60}) && !host->PickElement({-1, 60}) && targetPoint.x() == -1,
+        "pick in window coordinates through transforms and disabled ancestors without input");
+    group->SetEnabled(true);
+    host->OnPointer({PointerEvent::Type::DOWN, 52, 60});
+    host->OnPointer({PointerEvent::Type::UP, 52, 60});
+    Require(
+        std::abs(targetPoint.x() - 5) < .01f && std::abs(targetPoint.y() - 4) < .01f &&
+            std::abs(parentPoint.x() - 2) < .01f && std::abs(parentPoint.y() - 20) < .01f,
+        "deliver local pointer positions to both the transformed target and capture listener");
+
+    const auto old = child->GetTransform();
+    Require(
+        !child->SetAttribute("transform", "rotate(oops)") && child->GetTransform() == old,
+        "retain the preceding matrix after an invalid transform attribute");
+    Require(
+        child->SetAttribute("transform", "matrix(1, 0, 0, 1, 40, 0)"),
+        "accept a CSS affine matrix directly");
+    draw();
+    Require(
+        pixels.getColor(52, 60) == SK_ColorWHITE && pixels.getColor(105, 54) == kGreen,
+        "clear old tile pixels when transformed content moves");
+    Require(
+        child->SetTransform(SkMatrix::Scale(0, 0)), "accept a singular scaling animation frame");
+    draw();
+    targetPoint = SkPoint::Make(-1, -1);
+    host->OnPointer({PointerEvent::Type::DOWN, 105, 54});
+    Require(
+        pixels.getColor(105, 54) == SK_ColorWHITE && targetPoint.x() == -1 &&
+            host->PickElement({105, 54}) == group,
+        "exclude collapsed shapes from drawing and hit testing");
+}
+
+/**
+ * @brief Exercise sibling-local stacking in painting, tile updates and pointer dispatch.
+ * @param surface Borrowed raster or GPU test surface allocated at 1024 by 1024 pixels.
+ */
+void CheckElementStacking(SkSurface& surface) {
+    std::string error;
+    const auto  root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"xml(<Flex width="100%" height="100%" background="#FFFFFF" tile-cache="true">
+          <View id="flow-first" width="32" height="20" />
+          <View id="flow-second" width="32" height="20" />
+          <Flex id="scope" position="absolute" left="100" top="80" width="80" height="80" z-index="-2">
+            <View id="nested" width="100%" height="100%" background="#FF0000" z-index="999" />
+          </Flex>
+          <View id="blue" position="absolute" left="100" top="80" width="80" height="80" background="#0000FF" />
+          <View id="green" position="absolute" left="100" top="80" width="80" height="80" background="#00FF00" />
+        </Flex>)xml",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    for (int index = 0; index < 260; ++index) {
+        auto filler = std::make_shared<Element>();
+        Require(
+            filler->SetAttribute("position", "absolute") && filler->SetAttribute("left", "800") &&
+                filler->SetAttribute("top", std::to_string(index * 3)) &&
+                filler->SetSize(SkSize::Make(12, 2)) && root->AddChild(filler),
+            "populate a tile fixture large enough to use its spatial index");
+        filler->SetBackground(SK_ColorBLACK);
+    }
+    const auto scope      = root->FindViewById("scope");
+    const auto nested     = root->FindViewById("nested");
+    const auto blue       = root->FindViewById("blue");
+    const auto green      = root->FindViewById("green");
+    const auto flowFirst  = root->FindViewById("flow-first");
+    const auto flowSecond = root->FindViewById("flow-second");
+    const auto host       = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    Require(
+        scope && nested && blue && green && flowFirst && flowSecond && host,
+        "attach the stacking scene");
+
+    const auto draw = [&] {
+        host->Draw(*surface.getCanvas(), {1024, 1024, 1});
+        std::uint32_t  color = 0;
+        const SkPixmap pixel(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
+        Require(surface.readPixels(pixel, 120, 100), "read the stacked test pixels");
+        return pixel.getColor(0, 0);
+    };
+    Element* target = nullptr;
+    root->AddEventListener("pointer-down", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        target = &event.GetTarget();
+    });
+    const auto hit = [&] {
+        target = nullptr;
+        host->OnPointer({PointerEvent::Type::DOWN, 120, 100});
+        host->OnPointer({PointerEvent::Type::UP, 120, 100});
+        return target;
+    };
+    Require(
+        scope->GetZIndex() == -2 && nested->GetZIndex() == 999 && draw() == SK_ColorGREEN &&
+            hit() == green.get() && host->PickElement({120, 100}) == green,
+        "default ties follow sibling insertion order and a nested index cannot escape its parent");
+    const auto firstBounds  = flowFirst->GetBounds();
+    const auto secondBounds = flowSecond->GetBounds();
+    Require(
+        scope->SetAttribute("z-index", " +1 ") && !scope->SetAttribute("z-index", "1.5") &&
+            !scope->SetAttribute("z-index", "2147483648") && scope->GetZIndex() == 1,
+        "accept signed integer indices and preserve the current value on invalid input");
+    flowFirst->SetZIndex(500);
+    Require(
+        hit() == nested.get() && host->PickElement({120, 100}) == nested &&
+            draw() == SK_ColorRED && flowFirst->GetBounds() == firstBounds &&
+            flowSecond->GetBounds() == secondBounds && root->GetChildren().front() == flowFirst,
+        "runtime stacking updates pointer and tile order without moving Yoga children");
+    blue->SetZIndex(1);
+    Require(
+        draw() == SK_ColorBLUE && hit() == blue.get(),
+        "ties after a runtime change continue to follow insertion order");
+    Require(
+        root->MoveChild(3, 2) && draw() == SK_ColorRED && hit() == nested.get(),
+        "structural sibling moves rebuild equal-index paint and hit order");
+    green->SetZIndex(9);
+    Require(
+        draw() == SK_ColorGREEN && root->RemoveChild(*green) == green && draw() == SK_ColorRED &&
+            hit() == nested.get(),
+        "removing an indexed child invalidates cached stack positions");
+    Require(
+        scope->SetAttribute("z-index", "auto") && draw() == SK_ColorBLUE && hit() == blue.get(),
+        "auto restores the default sibling index");
+}
+
+/**
+ * @brief Verify shared interaction states and opacity over cached Skia content.
+ * @param surface Borrowed raster or GPU render target.
+ */
+void CheckElementStates(SkSurface& surface) {
+    std::string error;
+    const auto  theme = LoadThemeXml(
+        R"xml(<Theme>
+      <Resource name="color/hover" value="#00FF00" />
+      <Style name="states"><Item name="hover-background" value="@color/hover" /></Style>
+    </Theme>)xml",
+        error);
+    Require(theme.has_value(), error);
+    LayoutOptions options;
+    options.theme_  = &*theme;
+    const auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"xml(
+      <Flex background="#FFFFFF" width="100%" height="100%" tile-cache="true">
+        <Flex id="parent" width="60" height="60">
+          <View id="target" style="states" width="60" height="60" focusable="true"
+                normal-background="#FF0000" focus-background="#0000FF"
+                disabled-background="#000000" disabled-opacity="0.5" />
+        </Flex>
+        <Flex id="translucent" width="60" height="60" opacity="0.5">
+          <View position="absolute" top="0" left="0" width="60" height="60" background="#FF0000" />
+          <View position="absolute" top="0" left="0" width="60" height="60" background="#FF0000" />
+        </Flex>
+      </Flex>)xml",
+        options,
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto parent      = root->FindViewById("parent");
+    const auto target      = root->FindViewById("target");
+    const auto translucent = root->FindViewById("translucent");
+    const auto host        = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    Require(parent && target && translucent && host, "attach the element state fixture");
+    const auto draw    = [&] { host->Draw(*surface.getCanvas(), {1024, 1024, 1}); };
+    const auto pixelAt = [&](int x, int y) {
+        std::uint32_t  color = 0;
+        const SkPixmap pixel(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
+        Require(surface.readPixels(pixel, x, y), "read an element state test pixel");
+        return pixel.getColor(0, 0);
+    };
+    std::size_t presses = 0;
+    target->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent&) { ++presses; });
+    draw();
+    Require(
+        target->GetState() == ElementState::NORMAL && pixelAt(30, 30) == SK_ColorRED,
+        "paint the configured normal state");
+    const auto translucentPixel = pixelAt(30, 90);
+    Require(
+        SkColorGetR(translucentPixel) == 255 &&
+            std::abs(static_cast<int>(SkColorGetG(translucentPixel)) - 127) <= 2 &&
+            std::abs(static_cast<int>(SkColorGetB(translucentPixel)) - 127) <= 2,
+        "apply group opacity once to overlapping children");
+    host->OnPointer({PointerEvent::Type::MOVE, 30, 30});
+    draw();
+    Require(
+        target->GetState() == ElementState::HOVER && pixelAt(30, 30) == SK_ColorGREEN,
+        "resolve the themed hover style and refresh cached pixels");
+    host->OnPointer({PointerEvent::Type::DOWN, 30, 30});
+    host->OnPointer({PointerEvent::Type::UP, 30, 30});
+    draw();
+    Require(
+        presses == 1 && target->GetState() == ElementState::FOCUS &&
+            pixelAt(30, 30) == SK_ColorBLUE,
+        "focus takes precedence over hover and keeps the enabled pointer route");
+    parent->SetEnabled(false);
+    host->OnPointer({PointerEvent::Type::DOWN, 30, 30});
+    draw();
+    const auto disabledPixel = pixelAt(30, 30);
+    Require(
+        presses == 1 && !target->RequestFocus() && target->GetState() == ElementState::DISABLED &&
+            target->GetOpacity() == 0.5f &&
+            std::abs(static_cast<int>(SkColorGetR(disabledPixel)) - 127) <= 2 &&
+            SkColorGetR(disabledPixel) == SkColorGetG(disabledPixel),
+        "disable the subtree and apply its translucent disabled style");
+    parent->SetEnabled(true);
+    host->OnPointerLeave();
+    Require(
+        translucent->SetOpacity(0) && !translucent->SetOpacity(1.5f),
+        "accept zero opacity and reject out-of-range values");
+    draw();
+    Require(
+        target->GetState() == ElementState::NORMAL && pixelAt(30, 30) == SK_ColorRED &&
+            pixelAt(30, 90) == SK_ColorWHITE,
+        "restore normal styling and clear old translucent pixels from the tiles");
+}
+
+/**
+ * @brief Validate XML, themes and mutation during event propagation.
+ */
+void CheckBuilder() {
+    std::string error;
+    const auto  theme = LoadThemeXml(
+        R"(
+        <Theme>
+          <Resource name="color/accent" value="#163CBC"/>
+          <Style name="Base"><Item name="height" value="32"/></Style>
+          <Style name="ButtonTheme" parent="Base" component="Button">
+            <Item name="button-color" value="@color/accent"/>
+          </Style>
+        </Theme>)",
+        error);
+    Require(theme.has_value(), error);
+    std::string   received;
+    LayoutOptions options;
+    options.theme_    = &*theme;
+    options.on_event_ = [&](std::string_view name, ViewEvent&) { received = name; };
+    auto root         = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(
+        <Flex width="100%" height="100%" padding="8">
+          <Button id="@+id/action" text="Launch" on-click="launch" height="40"/>
+          <EditText id="@+id/entry" placeholder="Search"/>
+        </Flex>)",
+        options,
+        error));
+    Require(root != nullptr, error);
+    root->Layout(SkSize::Make(320, 240));
+    auto button = root->FindViewById("action");
+    Require(
+        button && button->GetBounds().height() == 40 && button->GetBounds().left() == 8,
+        "XML precedence and Yoga placement");
+    Require(button->EmitEvent("click") && received == "launch", "XML event binding");
+    std::string phases;
+    root->AddEventListener("change", EventPhase::CAPTURE, [&](ViewEvent&) {
+        phases += "capture/";
+        Require(root->RemoveChild(*button) != nullptr, "detach event target");
+    });
+    button->AddEventListener(
+        "change", EventPhase::TARGET, [&](ViewEvent&) { phases += "target/"; });
+    root->AddEventListener("change", EventPhase::BUBBLE, [&](ViewEvent& event) {
+        phases += "bubble";
+        event.PreventDefault();
+    });
+    Require(
+        !button->EmitEvent("change") && phases == "capture/target/bubble",
+        "dispatch retains original path after detach");
+    auto       named   = std::make_shared<Element>();
+    const auto name    = std::string(128, 'a');
+    const auto other   = std::string(256, 'b');
+    bool       sawName = false;
+    Require(root->AddChild(named) && named->SetAttribute("id", name), "attach named target");
+    root->AddEventListener(name, EventPhase::CAPTURE, [&](ViewEvent&) {
+        Require(named->SetAttribute("id", other), "change source string during dispatch");
+    });
+    named->AddEventListener(
+        name, EventPhase::TARGET, [&](ViewEvent& event) { sawName = event.GetType() == name; });
+    Require(named->EmitEvent(named->GetId()) && sawName, "retain the event name across mutation");
+    Require(
+        !BuildLayoutXml("<Button bogus='x'/>", options, error) &&
+            error.find("bogus") != std::string::npos,
+        "invalid attribute diagnostic");
+    Require(
+        !BuildLayoutXml("<!DOCTYPE Flex [<!ENTITY x 'X'>]><Flex/>", options, error),
+        "reject layout DTD");
+}
+
+/**
+ * @brief Check custom XML component registration, ordered initialization and file properties.
+ */
+void CheckCustomComponent() {
+    ViewFactory factory;
+    Require(
+        factory.Register<Detail::BuilderProbe>(
+            "WorkspacePanel",
+            {
+                .after_children_      = {"selected-child", "confirm-child"},
+                .after_configuration_ = {"on-ready"},
+                .file_attributes_     = {"probe-file"},
+    }),
+        "register a custom panel and its XML phases");
+    Require(
+        !factory.Register<Detail::BuilderProbe>(
+            "DuplicatePhase",
+            {
+                .after_children_      = {"selected-child"},
+                .after_configuration_ = {"selected-child"},
+            }),
+        "reject conflicting attribute stages");
+
+    std::string   error;
+    std::string   action;
+    LayoutOptions options;
+    options.factory_   = &factory;
+    options.directory_ = std::filesystem::path("test-layout") / "panels";
+    options.on_event_  = [&](std::string_view name, ViewEvent&) { action = name; };
+    auto panel         = std::dynamic_pointer_cast<Detail::BuilderProbe>(BuildLayoutXml(
+        R"(<WorkspacePanel selected-child="content" confirm-child="content"
+            probe-file="art.svg" on-ready="showPanel"><Flex id="content"/></WorkspacePanel>)",
+        options,
+        error));
+    Require(panel != nullptr, error);
+    Require(action.empty(), "install listeners after custom configuration");
+    Require(
+        std::filesystem::path(panel->GetFile()) == options.directory_ / "art.svg",
+        "resolve a custom relative path");
+    Require(
+        panel->SetAttribute("confirm-child", "content") && action == "showPanel",
+        "deliver the custom component's runtime event");
+    Require(
+        !BuildLayoutXml(R"(<WorkspacePanel selected-child="missing"/>)", options, error) &&
+            error.find("selected-child") != std::string::npos,
+        "diagnose invalid post-child attributes by name");
+    Require(
+        !BuildLayoutXml(R"(<SpinBox><Label/></SpinBox>)", options, error),
+        "reject declarative children for fixed composites");
+}
+
+/**
+ * @brief Verify stacked styles, a cached gradient, inside borders and rounded hit regions.
+ */
+void CheckThemeAppearance() {
+    std::string error;
+    const auto  theme = LoadThemeXml(
+        R"(<Theme>
+            <Resource name="gradient/card" value="0 #FF0000 #0000FF"/>
+            <Style name="Card" component="Flex">
+                <Item name="border-color" value="#000000"/>
+                <Item name="border-width" value="1"/>
+                <Item name="background-gradient" value="@gradient/card"/>
+            </Style>
+            <Style name="AccentFrame"><Item name="border-width" value="4"/></Style>
+            <Style name="Corner"><Item name="corner-radius" value="0"/></Style>
+            <Style name="BodyFont" component="TextField">
+                <Item name="font-family" value="sans-serif"/>
+                <Item name="font-weight" value="600"/>
+                <Item name="font-style" value="italic"/>
+            </Style>
+        </Theme>)",
+        error);
+    Require(theme.has_value(), error);
+    LayoutOptions options;
+    options.theme_ = &*theme;
+    auto root      = BuildLayoutXml(
+        R"(<Flex width="64" height="64" style="AccentFrame Corner" corner-radius="14"
+                  clip-to-outline="true">
+              <View position="absolute" left="0" top="0" width="5" height="5" background="#00FF00"/>
+           </Flex>)",
+        options,
+        error);
+    Require(root != nullptr, error);
+    int presses = 0;
+    root->SetPointerHandler([&](const PointerEvent& event) {
+        presses += event.type_ == PointerEvent::Type::DOWN;
+        return true;
+    });
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 64));
+    Require(host && surface, "attach the themed frame");
+    auto& canvas = *surface->getCanvas();
+    canvas.clear(SK_ColorWHITE);
+    host->Draw(canvas, {64, 64, 1, 0});
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect the themed frame pixels");
+    Require(
+        pixels.getColor(0, 0) == SK_ColorWHITE && pixels.getColor(32, 2) == SK_ColorBLACK,
+        "honor the XML radius and layered border width while clipping children");
+    const auto left  = pixels.getColor(12, 32);
+    const auto right = pixels.getColor(51, 32);
+    Require(
+        SkColorGetR(left) > SkColorGetB(left) && SkColorGetB(right) > SkColorGetR(right),
+        "resolve a gradient token and fill across the logical width");
+    window->SendPointer({PointerEvent::Type::DOWN, 1, 1});
+    window->SendPointer({PointerEvent::Type::UP, 1, 1});
+    window->SendPointer({PointerEvent::Type::DOWN, 32, 32});
+    window->SendPointer({PointerEvent::Type::UP, 32, 32});
+    Require(presses == 1, "rounded hit testing agrees with the painted clip");
+    Require(
+        root->SetAttribute("background-gradient", "none") &&
+            root->SetAttribute("background", "#00FF00"),
+        "replace the gradient with a flat color");
+    host->Draw(canvas, {64, 64, 1, 0});
+    Require(
+        pixels.getColor(32, 32) == SK_ColorGREEN,
+        "invalidate the cached gradient on style changes");
+    Require(
+        BuildLayoutXml("<TextField text='Sample'/>", options, error) != nullptr,
+        "share themed font attributes with native text editors");
+    Require(!BuildLayoutXml("<Label font-weight='1001'/>", {}, error), "validate font weights");
+
+    auto shadow = BuildLayoutXml(
+        R"(
+        <Flex width="64" height="64">
+          <View position="absolute" left="10" top="10" width="20" height="20"
+                background="#FF0000" shadow="8 4 0 #000000"/>
+        </Flex>)",
+        {},
+        error);
+    Require(shadow && host->SetRoot(shadow), "build a card with an outside shadow");
+    canvas.clear(SK_ColorWHITE);
+    host->Draw(canvas, {64, 64, 1, 0});
+    Require(
+        pixels.getColor(20, 20) == SK_ColorRED && pixels.getColor(34, 20) == SK_ColorBLACK &&
+            pixels.getColor(43, 20) == SK_ColorWHITE,
+        "paint the shadow outside the card without affecting layout bounds");
+}
+
+/**
+ * @brief Verify each themeable button state and the geometry of a captured release.
+ */
+void CheckButtonAppearance() {
+    std::string error;
+    auto        button = std::dynamic_pointer_cast<Button>(BuildLayoutXml(
+        R"(<Button width="64" height="48" corner-radius="12" clip-to-outline="true"
+            button-color="#203858" pressed-color="#FF0000" disabled-color="#00FF00"
+            focus-ring-color="#0000FF" focus-ring-width="2"/>)",
+        {},
+        error));
+    Require(button != nullptr, error);
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, button);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 48));
+    Require(host && surface, "attach the themed button");
+    int clicks = 0;
+    button->SetOnClick([&] { ++clicks; });
+    const auto draw = [&] {
+        surface->getCanvas()->clear(SK_ColorWHITE);
+        host->Draw(*surface->getCanvas(), {64, 48, 1, 0});
+    };
+    draw();
+    SkPixmap pixels;
+    Require(
+        surface->peekPixels(&pixels) && pixels.getColor(32, 24) == 0xff203858,
+        "paint the ordinary button fill");
+    window->SendPointer({PointerEvent::Type::DOWN, 32, 24});
+    draw();
+    Require(
+        pixels.getColor(32, 24) == SK_ColorRED && pixels.getColor(32, 2) == SK_ColorBLUE,
+        "paint configurable pressed and focus states");
+    window->SendPointer({PointerEvent::Type::MOVE, 0, 0});
+    draw();
+    Require(
+        pixels.getColor(32, 24) == 0xff203858, "disarm the pressed style outside the rounded clip");
+    window->SendPointer({PointerEvent::Type::UP, 0, 0});
+    Require(clicks == 0, "discard release outside the painted button shape");
+    button->SetEnabled(false);
+    draw();
+    Require(pixels.getColor(32, 24) == SK_ColorGREEN, "paint the configured disabled fill");
+}
+
+/**
+ * @brief Verify structural edits during drawing leave the current traversal valid.
+ */
+void CheckDrawingMutation() {
+    ElementGroup root;
+    auto         editor      = std::make_shared<CanvasView>();
+    auto         removed     = std::make_shared<CanvasView>();
+    auto         replacement = std::make_shared<CanvasView>();
+    for (const auto& child : {editor, removed, replacement}) {
+        Require(child->SetAttribute("height", "20"), "give drawing probes a visible height");
+    }
+    Require(root.AddChild(editor) && root.AddChild(removed), "install drawings");
+    int staleDraws = 0;
+    int newDraws   = 0;
+    editor->SetDrawHandler([&](SkCanvas&, const SkRect&) {
+        Require(root.RemoveChild(*removed) && root.AddChild(replacement), "edit a drawing tree");
+        editor->SetDrawHandler({});
+    });
+    removed->SetDrawHandler([&](SkCanvas&, const SkRect&) { ++staleDraws; });
+    replacement->SetDrawHandler([&](SkCanvas&, const SkRect&) { ++newDraws; });
+    auto       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 64));
+    const auto size    = SkSize::Make(64, 64);
+    root.Layout(size);
+    root.Paint(*surface->getCanvas());
+    Require(staleDraws == 0 && newDraws == 0, "skip removed children during the active frame");
+    root.Layout(size);
+    root.Paint(*surface->getCanvas());
+    Require(newDraws == 1, "paint the replacement after layout on the next frame");
+}
+
+/**
+ * @brief Check XML navigation, runtime ordering and scrollbar interaction.
+ */
+void CheckContainers() {
+    std::string error;
+    auto        tabs = std::dynamic_pointer_cast<TabView>(BuildLayoutXml(
+        R"(
+       <TabView selected-index="1">
+         <TabPage id="a" title="A" flex-grow="1"/>
+         <TabPage id="b" title="B" flex-grow="1"/>
+       </TabView>)",
+        {},
+        error));
+    Require(tabs && tabs->GetSelectedIndex() == 1, error.empty() ? "select XML tab" : error);
+    Require(
+        tabs->MoveChild(1, 0) && tabs->GetSelectedIndex() == 0,
+        "preserve selected page when rearranging tabs");
+    auto first = tabs->FindViewById("b");
+    Require(
+        first && tabs->RemoveChild(*first) && tabs->GetSelectedIndex() == 0,
+        "detach selected page and retain a valid tab");
+
+    auto scrolling = std::dynamic_pointer_cast<ScrollView>(BuildLayoutXml(
+        R"(
+      <ScrollView width="160" height="100">
+        <Button height="170" flex-shrink="0" text="Inside viewport"/>
+        <View height="100" flex-shrink="0"/>
+      </ScrollView>)",
+        {},
+        error));
+    Require(scrolling != nullptr, error);
+    auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), scrolling);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface, "attach scrolling test");
+    host->Draw(*surface->getCanvas(), {320, 240, 1, 0});
+    host->OnPointer({PointerEvent::Type::DOWN, 155, 12});
+    host->OnPointer({PointerEvent::Type::MOVE, 155, 95});
+    host->OnPointer({PointerEvent::Type::UP, 155, 95});
+    Require(scrolling->GetScrollOffset() > 100, "drag the scrollbar over interactive children");
+}
+
+/**
+ * @brief Verify a themed editor paints a single smooth outline at Retina scale.
+ */
+void CheckEditorOutline() {
+    std::string error;
+    auto        root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex background="#000000">
+            <TextField id="editor" position="absolute" left="8" top="8" width="80" height="32"
+                       corner-radius="7" clip-to-outline="true"
+                       border-width="1" border-color="#FF0000" outline-color="#00FF00"
+                       outline-width="1" accent-color="#0000FF" background="#FFFFFF"/>
+        </Flex>)",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    auto editor  = root->FindViewById("editor");
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(192, 96));
+    Require(editor && host && surface, "attach the Retina editor fixture");
+    auto& canvas = *surface->getCanvas();
+    canvas.scale(2, 2);
+    const auto draw = [&] { host->Draw(canvas, {192, 96, 2, 0}); };
+    draw();
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect physical pixels around the editor");
+    Require(
+        pixels.getColor(16, 16) == SK_ColorBLACK && pixels.getColor(96, 16) == SK_ColorRED &&
+            pixels.getColor(96, 18) == SK_ColorWHITE,
+        "paint a single red border and white interior when unfocused");
+    bool hasOuterCoverage = false;
+    for (int y = 16; y < 24; ++y) {
+        for (int x = 16; x < 24; ++x) {
+            const auto color = pixels.getColor(x, y);
+            Require(SkColorGetG(color) == SkColorGetB(color), "omit the default green outline");
+            hasOuterCoverage |=
+                SkColorGetR(color) > 0 && SkColorGetR(color) < 255 && SkColorGetG(color) == 0;
+        }
+    }
+    Require(hasOuterCoverage, "retain antialiased outer-corner samples at 2x");
+    Require(editor->RequestFocus(), "focus the same editor without changing its geometry");
+    draw();
+    Require(
+        pixels.getColor(96, 16) == SK_ColorBLUE && pixels.getColor(96, 18) == SK_ColorWHITE &&
+            pixels.getColor(16, 16) == SK_ColorBLACK,
+        "replace the theme outline with one focus outline on the same rounded frame");
+}
+
+/**
+ * @brief Verify dropdown placement, keyboard preview and click-through prevention.
+ */
+void CheckComboBox() {
+    std::string error;
+    std::vector<std::string> updates;
+    LayoutOptions options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "choose", "deliver the configured selection event");
+        updates.push_back(std::get<std::string>(event.GetValue()));
+    };
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(R"(
+        <Flex>
+          <Button id="behind" position="absolute" left="14" top="64" width="104" height="40" />
+          <ComboBox id="combo" position="absolute" left="14" top="200" width="104" height="32"
+              selected-index="1" items="First|Second|Third|Fourth" on-selection-changed="choose" />
+          <Button id="other" position="absolute" left="200" top="64" width="92" height="40" />
+        </Flex>)", options, error));
+    Require(static_cast<bool>(root), error);
+    auto combo = std::dynamic_pointer_cast<ComboBox>(root->FindViewById("combo"));
+    auto behind = std::dynamic_pointer_cast<Button>(root->FindViewById("behind"));
+    auto other = std::dynamic_pointer_cast<Button>(root->FindViewById("other"));
+    Require(combo && behind && other && combo->GetSelectedIndex() == 1 && updates.empty(),
+            "initialize a declarative dropdown without emitting a change");
+    int behindClicks = 0;
+    int outsideClicks = 0;
+    int outsideUps = 0;
+    behind->SetOnClick([&] { ++behindClicks; });
+    other->SetOnClick([&] { ++outsideClicks; });
+    other->AddEventListener("pointer-up", EventPhase::TARGET,
+                            [&](ViewEvent&) { ++outsideUps; });
+    auto window = std::make_shared<TestWindow>();
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 400));
+    Require(host && surface, "attach a raster-backed dropdown fixture");
+    const auto draw = [&](int height = 240) {
+        host->Draw(*surface->getCanvas(), {320, height, 1, 0});
+    };
+    const auto click = [&](float x, float y) {
+        window->SendPointer({PointerEvent::Type::DOWN, x, y});
+        window->SendPointer({PointerEvent::Type::UP, x, y});
+    };
+    const auto key = [&](TextCommand command) { return host->OnTextInput(MakeTextCommand(command)); };
+
+    draw();
+    click(30, 216);
+    Require(combo->IsOpen(), "open the dropdown with a complete pointer press");
+    draw();
+    click(30, 86);
+    Require(!combo->IsOpen() && combo->GetSelectedIndex() == 0 && behindClicks == 0 &&
+                updates == std::vector<std::string>{"0"},
+            "flip near the bottom edge and route local pointer coordinates above the main tree");
+
+    Require(combo->OpenOptions(), "open a second popup over the same anchor");
+    draw(400);
+    click(25, 275);
+    Require(!combo->IsOpen() && combo->GetSelectedIndex() == 1,
+            "reposition below the anchor after enlarging the viewport");
+
+    Require(combo->RequestFocus() && key(TextCommand::DOWN), "open using the arrow keys");
+    draw();
+    Require(key(TextCommand::DOWN) && combo->GetSelectedIndex() == 1,
+            "moving the highlight preserves the committed choice");
+    Require(key(TextCommand::ESCAPE) && !combo->IsOpen() && combo->GetSelectedIndex() == 1,
+            "Escape dismisses the keyboard preview");
+    Require(key(TextCommand::DOWN) && key(TextCommand::END) && key(TextCommand::ENTER) &&
+                combo->GetSelectedIndex() == 3 && updates.back() == "3",
+            "End followed by Enter commits the final option");
+    Require(combo->OpenOptions(), "reopen before the outside-click check");
+    draw();
+    click(220, 80);
+    Require(!combo->IsOpen() && outsideClicks == 0 && outsideUps == 0,
+            "consume both halves of a dismissing outside press");
+    click(220, 80);
+    Require(outsideClicks == 1 && outsideUps == 1, "the next press reaches the main tree");
+
+    Require(
+        combo->OpenOptions() && key(TextCommand::HOME) && key(TextCommand::DOWN) &&
+            combo->SetOptionsSize(SkSize::Make(150, 80)) && combo->SetOptionRowHeight(20) &&
+            !combo->SetAttribute("popup-row-height", "0") &&
+            !combo->SetAttribute("popup-width", "-1") && combo->IsOpen(),
+        "resize the open dropdown without losing its keyboard highlight");
+    draw(400);
+    Require(
+        key(TextCommand::ENTER) && combo->GetSelectedIndex() == 1 && !combo->IsOpen(),
+        "commit the highlighted option after live resizing");
+    Require(
+        combo->OpenOptions() && combo->SetAttribute("popup-max-height", "100"),
+        "apply a live maximum height from the shared attribute path");
+    draw(400);
+    click(136, 255);
+    Require(
+        !combo->IsOpen() && combo->GetSelectedIndex() == 1,
+        "hit an option beyond the original anchor width in the resized popup");
+    Require(
+        combo->SetAttribute("popup-width", "0") && combo->SetOptionRowHeight(32),
+        "restore the anchor-relative width and normal row height");
+
+    std::vector<std::string> items(50000, "Option");
+    items.back() = "Last option";
+    Require(combo->SetItems(std::move(items)) && combo->OpenOptions(), "open a 50000-option model");
+    draw();
+    Require(key(TextCommand::END) && key(TextCommand::ENTER) &&
+                combo->GetSelectedIndex() == 49999 && combo->GetText() == "Last option",
+            "navigate a large virtual option model to its end");
+    Require(combo->OpenOptions(), "open before disabling the trigger");
+    combo->SetEnabled(false);
+    Require(!combo->IsOpen() && !combo->OpenOptions(), "disable and dismiss an active dropdown");
+    combo->SetEnabled(true);
+    Require(combo->OpenOptions(), "open before hiding the anchor");
+    combo->SetVisible(false);
+    draw();
+    Require(!combo->IsOpen(), "detach the popup when its anchor becomes hidden");
+    Require(
+        !BuildLayoutXml("<ComboBox items='A|B' selected-index='2'/>", {}, error),
+        "reject an out-of-range declarative selection");
+}
+
+/**
+ * @brief Exercise ISO date validation, reusable rendering and anchored keyboard selection.
+ */
+void CheckCalendars() {
+    using namespace std::chrono;
+    const auto  leap  = year(2024) / 2 / 29;
+    const auto  march = year(2024) / 3 / 1;
+    std::string error;
+    Require(
+        !BuildLayoutXml("<CalendarView date='1900-02-29'/>", {}, error) &&
+            !BuildLayoutXml("<DatePicker date='2024-2-03'/>", {}, error) &&
+            !BuildLayoutXml(
+                "<DatePicker minimum-date='2024-03-01' maximum-date='2024-02-29'/>", {}, error),
+        "reject invalid civil dates and inverted ranges");
+    auto strings = StringCatalog::Parse(
+        R"(
+      <Strings>
+        <Locale id="zh-CN">
+          <String id="calendar.date-label" value="{year}年{month}月{day}日" />
+          <String id="calendar.month-title" value="{year}年{month}月" />
+          <String id="calendar.weekday.mon" value="一" />
+        </Locale>
+      </Strings>)",
+        error);
+    Require(strings.has_value(), error);
+    auto& language = LocalizationManager::GetInstance();
+    language.Configure(std::move(*strings), "zh-CN");
+    std::vector<std::string> updates;
+    Theme                    theme;
+    theme.SetResource("color/selection", "#087E67");
+    theme.SetStyle(
+        "MonthTest",
+        {
+            {"accent-color", "@color/selection"}
+    });
+    LayoutOptions options;
+    options.theme_    = &theme;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "picker", "route the date event to the configured XML action");
+        updates.push_back(std::get<std::string>(event.GetValue()));
+    };
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(
+      <Flex>
+        <CalendarView id="month" style="MonthTest" date="2024-02-29" minimum-date="2024-02-01"
+                      maximum-date="2024-03-10" />
+        <DatePicker id="date" position="absolute" left="14" top="330" height="36"
+                    date="2024-02-29" minimum-date="2024-02-23" maximum-date="2024-03-10"
+                    disabled-dates="2024-03-02|2024-03-04"
+                    first-weekday="1" calendar-font-size="14" on-date-changed="picker"/>
+        <Button id="next" position="absolute" left="175" top="330" width="95" height="36"/>
+      </Flex>)",
+        options,
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto calendar = std::dynamic_pointer_cast<CalendarView>(root->FindViewById("month"));
+    const auto picker   = std::dynamic_pointer_cast<DatePicker>(root->FindViewById("date"));
+    const auto next     = std::dynamic_pointer_cast<Button>(root->FindViewById("next"));
+    Require(
+        calendar && picker && next && calendar->GetDate() == leap && picker->GetDate() == leap &&
+            picker->GetText() == "2024年2月29日" && calendar->GetChildren().empty() &&
+            updates.empty(),
+        "initialize XML dates and localized captions before creating the month grid");
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(360, 380));
+    Require(host && surface, "attach the calendar fixtures to a host");
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {360, 380, 1, 0}); };
+    const auto key  = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
+    const auto click = [&](SkPoint point) {
+        window->SendPointer({PointerEvent::Type::DOWN, point.x(), point.y()});
+        window->SendPointer({PointerEvent::Type::UP, point.x(), point.y()});
+    };
+    draw();
+    const auto rows = calendar->GetChildren();
+    Require(rows.size() == 8, "materialize all six weeks plus the two heading rows");
+    const auto header   = std::dynamic_pointer_cast<ElementGroup>(rows[0]);
+    const auto weekdays = std::dynamic_pointer_cast<ElementGroup>(rows[1]);
+    const auto title    = std::dynamic_pointer_cast<Label>(header->GetChildren()[1]);
+    const auto monday   = std::dynamic_pointer_cast<Label>(weekdays->GetChildren()[0]);
+    Require(
+        title->GetText() == "2024年2月" && monday->GetText() == "一",
+        "shape translated month and weekday captions in the grid");
+    const auto leapWeek = std::dynamic_pointer_cast<ElementGroup>(rows[6]);
+    const auto leapCell = leapWeek->GetChildren()[3]->GetBounds().makeOffset(
+        leapWeek->GetBounds().left(), leapWeek->GetBounds().top());
+    SkPixmap pixels;
+    Require(
+        surface->peekPixels(&pixels) && pixels.getColor(
+                                            static_cast<int>(leapCell.left()) + 6,
+                                            static_cast<int>(leapCell.top()) + 8) == 0xff087e67,
+        "paint the selected leap day using its XML theme resource");
+    Require(
+        !calendar->SetSize(SkSize::Make(230, -1)) && calendar->SetSize(SkSize::Make(240, 250)) &&
+            picker->SetAttribute("width", "184") && picker->SetAttribute("height", "40"),
+        "update both widget dimensions through the shared C++ and attribute entry points");
+    draw();
+    Require(
+        calendar->GetBounds().width() == 240 && calendar->GetBounds().height() == 250 &&
+            picker->GetBounds().width() == 184 && picker->GetBounds().height() == 40,
+        "reflow the calendar and date field after runtime size edits");
+    Require(
+        calendar->RequestFocus() && key(TextCommand::RIGHT) && calendar->GetDate() == leap &&
+            calendar->GetDisplayedMonth() == year(2024) / 3,
+        "browse from February 29 into March without committing");
+    Require(
+        key(TextCommand::ENTER) && calendar->GetDate() == march && key(TextCommand::END) &&
+            key(TextCommand::ENTER) && calendar->GetDate() == year(2024) / 3 / 10,
+        "confirm keyboard selection and clamp month navigation at the maximum");
+    draw();
+    const auto previous = header->GetChildren()[0]->GetBounds().makeOffset(
+        header->GetBounds().left(), header->GetBounds().top());
+    click(SkPoint::Make(previous.centerX(), previous.centerY()));
+    Require(
+        calendar->GetDisplayedMonth() == year(2024) / 2 &&
+            calendar->GetDate() == year(2024) / 3 / 10,
+        "browse months with a pointer without changing the committed selection");
+
+    Require(
+        picker->RequestFocus() && key(TextCommand::DOWN) && picker->IsOpen(),
+        "open a calendar and move focus into it using the keyboard");
+    Require(
+        picker->SetCalendarSize(SkSize::Make(220, 210)) &&
+            picker->SetAttribute("calendar-width", "0") &&
+            !picker->SetAttribute("calendar-height", "-20"),
+        "resize an open date panel and allow its width to follow the trigger");
+    draw();
+    Require(
+        key(TextCommand::RIGHT) && key(TextCommand::ESCAPE) && !picker->IsOpen() &&
+            picker->GetDate() == leap && updates.empty(),
+        "cancel date preview and restore the anchor with Escape");
+    Require(
+        key(TextCommand::DOWN) && key(TextCommand::RIGHT) && key(TextCommand::ENTER) &&
+            !picker->IsOpen() && picker->GetDate() == march &&
+            updates == std::vector<std::string>{"2024-03-01"} &&
+            picker->GetText() == "2024年3月1日",
+        "commit one ISO event from the popup while keeping the localized caption");
+    Require(
+        key(TextCommand::DOWN) && key(TextCommand::RIGHT) && key(TextCommand::ENTER) &&
+            picker->IsOpen() && picker->GetDate() == march && updates.size() == 1 &&
+            key(TextCommand::ESCAPE),
+        "individually disabled days cannot commit or dismiss the picker");
+    Require(
+        key(TextCommand::DOWN) && key(TextCommand::TAB) && !picker->IsOpen() &&
+            !key(TextCommand::DOWN),
+        "dismiss on Tab and continue traversal past the date field");
+    Require(picker->OpenCalendar(), "open a date chooser above the bottom anchor");
+    draw();
+    click(SkPoint::Make(250, 345));
+    Require(
+        !picker->IsOpen() && picker->GetDate() == march && updates.size() == 1,
+        "dismiss on a pointer press outside the calendar without changing the date");
+    Require(
+        !picker->SetDate(year(2024) / 3 / 11) && !picker->SetDate(year(2024) / 3 / 2) &&
+            picker->GetDate() == march &&
+            picker->SetRange(year(2024) / 3 / 2, year(2024) / 3 / 10) && !picker->GetDate() &&
+            updates.size() == 2 && updates.back().empty(),
+        "reject invalid dates and publish a clear event after narrowing the range");
+    Require(
+        picker->SetDate(year(2024) / 3 / 3) &&
+            picker->SetDisabledDates({year(2024) / 3 / 3, year(2024) / 3 / 3}) &&
+            !picker->GetDate() &&
+            updates == std::vector<std::string>{"2024-03-01", "", "2024-03-03", ""},
+        "disable a selected day at runtime and notify once after clearing it");
+    language.Configure({}, {});
+}
+
+/**
+ * @brief Verify typed date drafts, event ordering, IME and shared calendar validation.
+ */
+void CheckEditableDatePicker() {
+    using namespace std::chrono;
+    const auto               leap  = year(2024) / 2 / 29;
+    const auto               march = year(2024) / 3 / 1;
+    const auto               later = year(2024) / 3 / 3;
+    std::string              error;
+    std::vector<std::string> changes;
+    std::vector<std::string> rejected;
+    int                      clearClicks = 0;
+    LayoutOptions            options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        if (action == "clear") {
+            ++clearClicks;
+            return;
+        }
+        auto& output = action == "commit" ? changes : rejected;
+        output.push_back(std::get<std::string>(event.GetValue()));
+    };
+    const auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(
+      <Flex>
+        <DatePicker id="date" width="180" height="34" date="2024-02-29"
+                    minimum-date="2024-02-28" maximum-date="2024-03-04"
+                    disabled-dates="2024-03-02" on-date-changed="commit"
+                    on-date-input-invalid="reject" on-clear="clear" />
+        <Button id="next" width="110" height="34" text="Next"/>
+      </Flex>)",
+        options,
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto picker  = std::dynamic_pointer_cast<DatePicker>(root->FindViewById("date"));
+    const auto next    = root->FindViewById("next");
+    const auto window  = std::make_shared<TestWindow>();
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 360));
+    Require(picker && next && host && surface, "attach a date field and a subsequent tab target");
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {320, 360, 1, 0}); };
+    const auto key  = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
+    const auto replace = [&](std::u16string text) {
+        return key(TextCommand::SELECT_ALL) &&
+               host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = std::move(text)});
+    };
+    const auto state = [&] { return host->GetTextInputState(); };
+    draw();
+    Require(
+        picker->RequestFocus() && state().enabled_ && state().text_ == u"2024-02-29",
+        "delegate composite focus to its native single-line date editor");
+    Require(
+        replace(u"2024-03-01") && picker->GetDate() == leap && changes.empty() &&
+            key(TextCommand::ENTER) && picker->GetDate() == march &&
+            changes == std::vector<std::string>{"2024-03-01"},
+        "commit only on Enter and publish the same ISO value as the calendar");
+    Require(
+        key(TextCommand::UNDO) && state().text_ == u"2024-02-29" && key(TextCommand::ENTER) &&
+            picker->GetDate() == leap && key(TextCommand::REDO) && state().text_ == u"2024-03-01" &&
+            key(TextCommand::ENTER) && picker->GetDate() == march,
+        "preserve editor undo and redo across confirmed, canonical values");
+    Require(
+        replace(u"2024-03-02") && key(TextCommand::ENTER) && key(TextCommand::ENTER) &&
+            rejected == std::vector<std::string>{"2024-03-02"} && state().text_ == u"2024-03-02" &&
+            picker->GetDate() == march && key(TextCommand::ESCAPE) &&
+            state().text_ == u"2024-03-01",
+        "reject a disabled date once and let Escape restore the committed text");
+    Require(
+        replace(u"2024-") && key(TextCommand::TAB) && !state().enabled_ &&
+            picker->GetDate() == march && rejected.back() == "2024-" && picker->RequestFocus() &&
+            state().text_ == u"2024-03-01",
+        "revert malformed drafts on blur without blocking focus traversal");
+
+    Require(
+        key(TextCommand::SELECT_ALL) &&
+            host->OnTextInput(
+                {.type_       = TextInputEvent::Type::MARK,
+                 .text_       = u"2024-03-03",
+                 .mark_start_ = 10,
+                 .mark_end_   = 10}) &&
+            state().marked_ == u"2024-03-03" && !picker->OpenCalendar() &&
+            picker->GetDate() == march &&
+            host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"2024-03-03"}) &&
+            state().marked_.empty() && key(TextCommand::ENTER) && picker->GetDate() == later,
+        "keep IME preedit intact until the IME supplies committed text");
+    Require(
+        window->SetClipboardText(u"2024-02-28") && key(TextCommand::SELECT_ALL) &&
+            key(TextCommand::PASTE),
+        "request native clipboard input through the embedded editor");
+    window->DeliverClipboard();
+    Require(
+        state().text_ == u"2024-02-28" && picker->GetDate() == later && key(TextCommand::TAB) &&
+            picker->GetDate() == year(2024) / 2 / 28,
+        "confirm a clipboard draft on blur");
+
+    Require(
+        picker->RequestFocus() && key(TextCommand::SELECT_ALL) && key(TextCommand::BACKSPACE) &&
+            key(TextCommand::ENTER) && !picker->GetDate() && changes.back().empty(),
+        "clear the committed date through the normal editing path");
+    Require(picker->SetDate(leap), "prepare a date for the clear affordance");
+    const auto clickClear = [&] {
+        window->SendPointer({PointerEvent::Type::DOWN, 132, 17});
+        window->SendPointer({PointerEvent::Type::UP, 132, 17});
+    };
+    picker->SetAllowClear(false);
+    draw();
+    clickClear();
+    Require(
+        picker->GetDate() == leap && clearClicks == 0,
+        "hide the clear action without altering the selected date");
+    picker->SetAllowClear(true);
+    draw();
+    clickClear();
+    Require(
+        !picker->GetDate() && clearClicks == 1 && changes.back().empty() && state().enabled_,
+        "clear by pointer, emit a separate clear event and keep editor focus");
+    picker->SetInputReadOnly(true);
+    Require(
+        !state().enabled_ && !replace(u"2024-02-29") && !picker->GetDate() &&
+            key(TextCommand::ENTER) && picker->IsOpen() && key(TextCommand::ESCAPE) &&
+            !picker->IsOpen(),
+        "retain calendar access while disabling direct text input");
+    picker->SetEnabled(false);
+    Require(!picker->RequestFocus() && !picker->OpenCalendar(),
+            "a disabled date field rejects focus and popup requests");
+}
+
+/**
+ * @brief Verify a range is visually previewed and committed only as a complete value.
+ */
+void CheckDateRangePicker() {
+    using namespace std::chrono;
+    const auto               february = year(2024) / 2;
+    const auto               march    = year(2024) / 3;
+    std::string              error;
+    std::vector<std::string> changes;
+    std::vector<std::string> rejected;
+    Theme                    theme;
+    theme.SetStyle(
+        "Range",
+        {
+            {"calendar-range-color", "#EECB67"}
+    });
+    LayoutOptions options;
+    options.theme_    = &theme;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        auto& values = action == "commitRange" ? changes : rejected;
+        values.push_back(std::get<std::string>(event.GetValue()));
+    };
+    Require(
+        !BuildLayoutXml("<DateRangePicker date-range='2024-03-01|2024-02-29'/>", options, error) &&
+            !BuildLayoutXml("<DateRangePicker date-range='2024-02-29'/>", options, error) &&
+            !BuildLayoutXml(
+                "<DateRangePicker date-range='2024-02-29|2024-03-01' "
+                "disabled-dates='2024-03-01'/>",
+                options,
+                error),
+        "reject missing, reversed or disabled XML endpoints independent of attribute order");
+    const auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(
+      <Flex>
+        <DateRangePicker id="range" width="248" height="36" style="Range"
+            date-range="2024-02-27|2024-02-29" minimum-date="2024-02-25" maximum-date="2024-03-10"
+            disabled-dates="2024-03-02" first-weekday="1" on-date-range-changed="commitRange"
+            on-date-range-input-invalid="rejectRange"/>
+        <Button id="other" width="88" height="36" />
+      </Flex>)",
+        options,
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto picker  = std::dynamic_pointer_cast<DatePicker>(root->FindViewById("range"));
+    const auto window  = std::make_shared<TestWindow>();
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(360, 400));
+    const DatePicker::DateRange initial{february / 27, february / 29};
+    Require(
+        picker && host && surface && picker->GetDates() == initial && changes.empty(),
+        "construct both endpoints through XML before enabling change notifications");
+    const auto draw = [&] {
+        surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+        host->Draw(*surface->getCanvas(), {360, 400, 1, 0});
+    };
+    const auto key = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
+    const auto replace = [&](std::u16string text) {
+        return key(TextCommand::SELECT_ALL) &&
+               host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = std::move(text)});
+    };
+    draw();
+    Require(
+        picker->RequestFocus() && key(TextCommand::DOWN) && key(TextCommand::RIGHT) &&
+            key(TextCommand::ENTER) && picker->IsOpen() && picker->GetDates() == initial &&
+            changes.empty() && picker->SetSize("75%", "38") &&
+            picker->SetCalendarSize(SkSize::Make(250, 220)),
+        "stage the first endpoint and resize both the trigger and the open popup");
+    Require(
+        key(TextCommand::RIGHT) && key(TextCommand::RIGHT),
+        "extend the preview from February into March using the keyboard");
+    draw();
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "read the rendered calendar interval");
+    bool foundRangeFill = false;
+    for (int y = 39; y < 258 && !foundRangeFill; ++y) {
+        for (int x = 8; x < 240 && !foundRangeFill; ++x) {
+            foundRangeFill = pixels.getColor(x, y) == 0xffeecb67;
+        }
+    }
+    Require(
+        picker->GetBounds().width() == 270 && foundRangeFill && picker->GetDates() == initial,
+        "render the themed interior of an uncommitted interval after dynamic resize");
+    Require(
+        key(TextCommand::RIGHT) && key(TextCommand::ENTER) && picker->IsOpen() &&
+            picker->GetDates() == initial && changes.empty(),
+        "keep previewing when the user activates a disabled second endpoint");
+    Require(
+        key(TextCommand::RIGHT) && key(TextCommand::ENTER) && !picker->IsOpen() &&
+            picker->GetDates() == DatePicker::DateRange{february / 28, march / 3} &&
+            changes == std::vector<std::string>{"2024-02-28|2024-03-03"} &&
+            host->GetTextInputState().enabled_,
+        "commit one cross-month event, allow disabled interior days and restore editor focus");
+
+    Require(
+        picker->OpenCalendar() && key(TextCommand::RIGHT) && key(TextCommand::ENTER) &&
+            key(TextCommand::ESCAPE) && !picker->IsOpen() && changes.size() == 1 &&
+            host->GetTextInputState().text_ == u"2024-02-28|2024-03-03",
+        "cancel the first endpoint without rewriting the text or the committed value");
+    Require(
+        picker->OpenCalendar() && key(TextCommand::RIGHT) && key(TextCommand::RIGHT) &&
+            key(TextCommand::ENTER) && key(TextCommand::LEFT) && key(TextCommand::ENTER) &&
+            !picker->IsOpen() &&
+            picker->GetDates() == DatePicker::DateRange{february / 29, march / 1},
+        "order endpoints chosen by browsing backwards across the month boundary");
+    Require(
+        replace(u"2024-02-27|2024-03-02") && key(TextCommand::ENTER) &&
+            rejected == std::vector<std::string>{"2024-02-27|2024-03-02"} && changes.size() == 2 &&
+            key(TextCommand::ESCAPE) && host->GetTextInputState().text_ == u"2024-02-29|2024-03-01",
+        "validate typed endpoints through the same model and restore the prior draft with Escape");
+    Require(
+        replace(u"2024-02-27|2024-03-04") && key(TextCommand::ENTER) &&
+            picker->GetDates() == DatePicker::DateRange{february / 27, march / 4} &&
+            changes.back() == "2024-02-27|2024-03-04" && key(TextCommand::UNDO) &&
+            key(TextCommand::ENTER) &&
+            picker->GetDates() == DatePicker::DateRange{february / 29, march / 1},
+        "preserve undo for committed canonical date-range input");
+    Require(
+        picker->SetDisabledDates({march / 1}) && !picker->GetDates() && changes.back().empty(),
+        "clear the whole range when a newly disabled endpoint invalidates it");
+    Require(
+        picker->SetDates(DatePicker::DateRange{february / 29, february / 29}) &&
+            !picker->SetDates(DatePicker::DateRange{march / 4, february / 29}),
+        "allow same-day ranges and reject reversed values assigned by code");
+    const auto committed = picker->GetDates();
+    const auto count     = changes.size();
+    const auto click     = [&](float x, float y) {
+        window->SendPointer({PointerEvent::Type::DOWN, x, y});
+        window->SendPointer({PointerEvent::Type::UP, x, y});
+    };
+    Require(picker->OpenCalendar(), "reopen a same-day range for pointer selection");
+    draw();
+    // The fifth week in February contains February 28 through March 3.
+    click(90, 212);
+    window->SendPointer({PointerEvent::Type::MOVE, 227, 212});
+    draw();
+    Require(
+        pixels.getColor(125, 204) == 0xffeecb67 && picker->IsOpen() &&
+            picker->GetDates() == committed && changes.size() == count,
+        "preview the second endpoint on pointer movement without emitting a change");
+    click(335, 360);
+    Require(
+        !picker->IsOpen() && picker->GetDates() == committed && changes.size() == count,
+        "discard a pointer preview when the popup closes from an outside press");
+}
+
+/**
+ * @brief Verify geometry, focus restoration and clipping for arbitrary popup content.
+ */
+void CheckAnchoredPopup() {
+    const auto screen = SkRect::MakeXYWH(-200, 50, 400, 300);
+    const auto below = Detail::PlaceToolPopup(
+        SkRect::MakeXYWH(-170, 80, 70, 20), SkSize::Make(100, 80), screen, true);
+    const auto above = Detail::PlaceToolPopup(
+        SkRect::MakeXYWH(170, 296, 24, 20), SkSize::Make(140, 100), screen, false);
+    Require(
+        below == SkRect::MakeXYWH(-200, 100, 100, 80) &&
+            above == SkRect::MakeXYWH(60, 196, 140, 100) &&
+            !Detail::PlaceToolPopup(
+                SkRect::MakeXYWH(500, 80, 60, 20), SkSize::Make(100, 80), screen, false),
+        "fit native menus above or below their owner inside an offset desktop work area");
+    std::string error;
+    auto        root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(
+        <Flex>
+          <ScrollView id="viewport" position="absolute" left="190" top="30"
+              width="120" height="65" scrollbar="false">
+            <View height="20" flex-shrink="0" />
+            <Button id="anchor" height="32" flex-shrink="0" />
+            <View height="160" flex-shrink="0" />
+          </ScrollView>
+        </Flex>)",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    auto viewport = std::dynamic_pointer_cast<ScrollView>(root->FindViewById("viewport"));
+    auto anchor = std::dynamic_pointer_cast<Button>(root->FindViewById("anchor"));
+    auto entry = std::make_shared<Button>();
+    auto window = std::make_shared<TestWindow>();
+    auto host = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(viewport && anchor && host && surface, "attach a clipped popup anchor");
+    Require(entry->SetAttribute("button-color", "#00FF00"), "style the popup content");
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {320, 240, 1, 0}); };
+    int anchorClicks = 0;
+    int entryClicks = 0;
+    bool localPointer = false;
+    anchor->SetOnClick([&] { ++anchorClicks; });
+    entry->SetOnClick([&] { ++entryClicks; });
+    entry->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent& event) {
+        const auto& pointer = std::get<PointerEvent>(event.GetValue());
+        localPointer = pointer.x_ == 15 && pointer.y_ == 20;
+    });
+
+    draw();
+    Require(anchor->RequestFocus() && Popup::Open(*anchor, entry, SkSize::Make(160, 65)),
+            "attach a purpose-built popup to a focused anchor");
+    draw();
+    // This lies outside the scroll viewport in both axes, but inside the clamped popup.
+    SkPixmap pixels;
+    Require(
+        surface->peekPixels(&pixels) && pixels.getColor(175, 102) == SK_ColorGREEN &&
+            host->PickElement({175, 102}) == entry && host->PickElement({200, 53}) == anchor,
+        "composite the popup above the anchor's ancestor clips");
+    window->SendPointer({PointerEvent::Type::DOWN, 175, 102});
+    window->SendPointer({PointerEvent::Type::UP, 175, 102});
+    Require(
+        localPointer && entryClicks == 1 && Popup::IsOpen(*anchor),
+        "apply window-edge clamping to both pointer routing and popup-local coordinates");
+    Require(
+        !Popup::Resize(*entry, SkSize::Make(80, 44)) &&
+            !Popup::Resize(*anchor, SkSize::Make(80, 0)) && entry->SetAttribute("width", "100%") &&
+            entry->SetAttribute("height", "100%") && Popup::Resize(*anchor, SkSize::Make(80, 44)),
+        "resize the attached popup only from its owner");
+    draw();
+    Require(
+        entry->GetBounds().width() == 80 && entry->GetBounds().height() == 44,
+        "apply the new popup layout while keeping the same focused view");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::ESCAPE)) && !Popup::IsOpen(*anchor) &&
+            host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) && anchorClicks == 1,
+        "restore keyboard focus to the anchor after dismissing a focused popup view");
+
+    Require(Popup::Open(*anchor, entry, SkSize::Make(160, 65)), "reuse the detached popup root");
+    viewport->ScrollTo(55);
+    draw();
+    Require(!Popup::IsOpen(*anchor) && host->PickElement({200, 53}) != anchor,
+            "apply ancestor scroll offsets when picking and dismiss an out-of-view popup");
+    viewport->ScrollTo(0);
+    draw();
+    Require(Popup::Open(*anchor, entry, SkSize::Make(160, 65)), "reopen before native focus loss");
+    window->SendKeyboardFocus(false);
+    draw();
+    Require(!Popup::IsOpen(*anchor), "dismiss after losing native keyboard focus");
+}
+
+/**
+ * @brief Validate XML selection, page identity, focus and active-page notifications.
+ */
+void CheckStackedView() {
+    std::string              error;
+    std::vector<std::string> updates;
+    LayoutOptions            options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "switchPage", "dispatch the XML event action");
+        updates.push_back(std::get<std::string>(event.GetValue()));
+    };
+    auto stack = std::dynamic_pointer_cast<StackedView>(BuildLayoutXml(
+        R"(
+        <StackedView current-index="1" on-current-changed="switchPage">
+          <Button id="first" text="First" height="32"/>
+          <Button id="second" text="Second" height="32"/>
+          <View id="hidden" visible="false" height="32"/>
+        </StackedView>)",
+        options,
+        error));
+    Require(
+        stack && stack->GetCurrentIndex() == 1 && updates.empty(), "apply initial XML selection");
+    auto       first   = stack->FindViewById("first");
+    auto       second  = stack->FindViewById("second");
+    auto       hidden  = stack->FindViewById("hidden");
+    auto       window  = std::make_shared<TestWindow>();
+    auto       host    = ElementHost::Attach(window, stack);
+    const auto metrics = window->GetMetrics();
+    auto       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface && first && second && hidden, "attach stacked pages");
+    host->Draw(*surface->getCanvas(), metrics);
+    Require(
+        first->GetBounds().isEmpty() && !first->RequestFocus() && second->RequestFocus(),
+        "only the active page participates in layout and input");
+    Require(stack->MoveChild(1, 0) && stack->GetCurrentView() == second, "preserve page identity");
+    Require(stack->SetCurrentView(*hidden), "select a page hidden by the application");
+    host->Draw(*surface->getCanvas(), metrics);
+    Require(hidden->GetBounds().isEmpty(), "selection preserves the page's visible attribute");
+    Require(
+        stack->RemoveChild(*hidden) == hidden && stack->GetCurrentView() == first,
+        "select a neighboring page after removal");
+    Require(
+        stack->RemoveChild(*second) == second && stack->GetCurrentIndex() == 0,
+        "keep selection when an earlier page is deleted");
+    ElementGroup other;
+    Require(other.AddChild(second), "move an inactive child to another container");
+    other.Layout(SkSize::Make(320, 240));
+    Require(second->GetBounds().height() == 32, "a detached page recovers container visibility");
+    Require(
+        stack->RemoveChild(*first) == first && !stack->GetCurrentIndex(), "empty the page stack");
+    Require(
+        updates == std::vector<std::string>{"0", "2", "1", "0", "-1"},
+        "publish current indices after structural changes");
+    Require(
+        !BuildLayoutXml("<StackedView current-index='2'><View/></StackedView>", {}, error),
+        "reject an out-of-range XML page index");
+}
+
+/**
+ * @brief Check multi-pane dragging, keyboard controls and preferred minimum sizes.
+ */
+void CheckSplitView() {
+    std::string   moved;
+    std::string   error;
+    int           notifications = 0;
+    LayoutOptions options;
+    options.on_event_ = [&](std::string_view name, ViewEvent& event) {
+        Require(name == "resize", "route the split's configured action");
+        moved = std::get<std::string>(event.GetValue());
+        ++notifications;
+    };
+    auto split = std::dynamic_pointer_cast<SplitView>(BuildLayoutXml(
+        R"(<SplitView divider-size="8" on-divider-moved="resize">
+             <SplitPane minimum-size="40"/>
+             <SplitPane minimum-size="40"/>
+             <SplitPane minimum-size="40"/>
+           </SplitView>)",
+        options,
+        error));
+    Require(split != nullptr, error);
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, split);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface, "host the split view");
+    auto draw = [&] { host->Draw(*surface->getCanvas(), window->GetMetrics()); };
+    draw();
+    const auto children = split->GetChildren();
+    const auto before   = children[0]->GetBounds().width();
+    const auto trailing = children[2]->GetBounds().width();
+    const auto divider  = split->GetDividerBounds(0);
+    Require(
+        divider.width() == 8 && split->GetDividerBounds(1).width() == 8, "lay out both dividers");
+    window->SendPointer({PointerEvent::Type::DOWN, divider.centerX(), divider.centerY()});
+    window->SendPointer({PointerEvent::Type::MOVE, divider.centerX() + 24.5f, divider.centerY()});
+    draw();
+    window->SendPointer({PointerEvent::Type::UP, divider.centerX() + 24.5f, divider.centerY()});
+    draw();
+    Require(
+        moved == "0" && notifications == 1 &&
+            std::abs(children[0]->GetBounds().width() - before - 24.5f) <= 1 &&
+            std::abs(children[2]->GetBounds().width() - trailing) <= 1,
+        "drag redistributes only the adjacent panes");
+
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::END)), "keyboard moves to a limit");
+    draw();
+    Require(children[1]->GetBounds().width() == 40, "honor the adjacent pane's preferred minimum");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)) &&
+            host->OnTextInput(MakeTextCommand(TextCommand::LEFT)),
+        "select the next divider and accept a horizontal keyboard adjustment");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::END)) && moved == "1",
+        "space selects the subsequent divider");
+    Require(split->SetAttribute("orientation", "vertical"), "change orientation");
+    draw();
+    Require(
+        split->GetDividerBounds(0).height() == 8 && split->GetDividerBounds(1).height() == 8,
+        "use Yoga's vertical gaps after changing orientation");
+    children[1]->SetVisible(false);
+    draw();
+    Require(
+        split->GetDividerBounds(0).height() == 8 && split->GetDividerBounds(1).isEmpty(),
+        "skip a hidden pane without leaving an orphaned divider");
+    Require(
+        !BuildLayoutXml("<SplitView><Label/></SplitView>", {}, error),
+        "require valid pane children");
+}
+
+/**
+ * @brief Exercise exact step accumulation, input commands, rounding and range validation.
+ */
+void CheckSpinBox() {
+    std::string         error;
+    std::vector<double> values;
+    LayoutOptions       options;
+    options.on_event_ = [&](std::string_view, ViewEvent& event) {
+        values.push_back(std::get<double>(event.GetValue()));
+    };
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex><DoubleSpinBox id="number" range="-0.30 0.30" step="0.10"
+            on-value-changed="change"/><SpinBox id="count" range="-5 5"/></Flex>)",
+        options,
+        error));
+    Require(root != nullptr, error);
+    auto spin    = std::dynamic_pointer_cast<DoubleSpinBox>(root->FindViewById("number"));
+    auto integer = std::dynamic_pointer_cast<SpinBox>(root->FindViewById("count"));
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(spin && integer && host && surface, "attach integer and decimal fields");
+    host->Draw(*surface->getCanvas(), window->GetMetrics());
+    auto editor = std::dynamic_pointer_cast<TextField>(spin->GetChildren().front());
+    Require(
+        editor && editor->RequestFocus() && editor->GetText() == "0.00", "focus a decimal editor");
+    for (int count = 0; count < 4; ++count) {
+        Require(host->OnTextInput(MakeTextCommand(TextCommand::UP)), "step with the keyboard");
+    }
+    Require(
+        spin->GetValue() == 0.30 && values == std::vector<double>{0.1, 0.2, 0.3},
+        "step at fixed precision and avoid a duplicate endpoint event");
+    spin->SetWrapping(true);
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::UP)) && spin->GetValue() == -0.30,
+        "wrap the upper endpoint");
+
+    const auto input = [&](std::u16string text) {
+        Require(host->OnTextInput(MakeTextCommand(TextCommand::SELECT_ALL)), "select draft text");
+        TextInputEvent edit;
+        edit.type_ = TextInputEvent::Type::COMMIT;
+        edit.text_ = std::move(text);
+        Require(host->OnTextInput(edit), "deliver numeric text through the normal input path");
+    };
+    input(u"-0.125");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) && spin->GetValue() == -0.13,
+        "round a decimal tie away from zero");
+    input(u"-");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::TAB)) && editor->GetText() == "-0.13",
+        "revert incomplete input on focus loss");
+    auto integerEditor = std::dynamic_pointer_cast<TextField>(integer->GetChildren().front());
+    Require(integerEditor && integerEditor->RequestFocus(), "focus the integer editor");
+    input(u"1.5");
+    Require(integerEditor->GetText() == "0", "reject fractional edits in the integer editor");
+    Require(integer->SetValue(2), "configure the integer value");
+    const auto rail = integer->GetChildren()[1]->GetBounds();
+    const auto y    = integer->GetBounds().top() + rail.top() + rail.height() / 4;
+    const auto x    = integer->GetBounds().left() + rail.centerX();
+    window->SendPointer({PointerEvent::Type::DOWN, x, y});
+    window->SendPointer({PointerEvent::Type::UP, x, y});
+    Require(integer->GetValue() == 3, "step using the Skia arrow hit area");
+    Require(
+        !spin->SetRange(1, -1) && !spin->SetStep(0.001) && !spin->SetDecimals(10),
+        "reject invalid range, step and precision without changing state");
+    Require(
+        spin->GetValue() == -0.13 && spin->SetDecimals(3) && editor->GetText() == "-0.130",
+        "preserve the committed value when increasing precision");
+    Require(
+        spin->SetDecimals(2) && spin->SetValue(0.145) && spin->GetValue() == 0.15,
+        "apply the same decimal tie rule to programmatic values");
+
+    Require(editor->RequestFocus(), "restore decimal editor focus before testing a draft step");
+    input(u"-0.20");
+    const auto count       = values.size();
+    const auto decimalRail = spin->GetChildren()[1]->GetBounds();
+    window->SendPointer({PointerEvent::Type::DOWN, decimalRail.centerX(), decimalRail.top() + 4});
+    window->SendPointer({PointerEvent::Type::UP, decimalRail.centerX(), decimalRail.top() + 4});
+    Require(
+        spin->GetValue() == -0.10 && values.size() == count + 1 &&
+            host->GetTextInputState().numeric_,
+        "step a draft once while keeping the editor focused");
+}
+
+/**
+ * @brief Jump through a large virtual dataset and verify bounded row allocations.
+ */
+void CheckList() {
+    auto list = std::make_shared<ListView>();
+    Require(list->SetAttribute("row-height", "24"), "set list row height");
+    std::size_t created = 0;
+    std::size_t last    = 0;
+    Require(
+        list->SetItems(
+            10000000,
+            [&] {
+                ++created;
+                return std::make_shared<Label>();
+            },
+            [&](Element& row, std::size_t index) {
+                last = index;
+                static_cast<Label&>(row).SetText(std::to_string(index));
+            }),
+        "install ten million logical rows");
+    list->Layout(SkSize::Make(320, 240));
+    Require(
+        list->GetRealizedCount() >= 10 && list->GetRealizedCount() <= 14,
+        "realized range stays viewport-sized");
+    list->ScrollToIndex(9999999);
+    list->Layout(SkSize::Make(320, 240));
+    Require(
+        last == 9999999 && created <= 16 && list->GetRealizedCount() <= 14,
+        "jump to final rows and keep reusing views");
+}
+
+/**
+ * @brief Verify heterogeneous list boundaries and incremental appends at the scroll limit.
+ */
+void CheckSizedList() {
+    ListView    list;
+    const float heights[]{40, 64, 40, 80, 32};
+    std::size_t indexBound = 0;
+    const auto  bind       = [&](Element&, std::size_t index) { indexBound = index; };
+    Require(
+        list.SetSizedItems(
+            heights, [] { return std::make_shared<Element>(); }, bind),
+        "install virtual rows with known heights");
+    list.Layout(SkSize::Make(240, 80));
+    list.ScrollToIndex(2);
+    Require(list.GetScrollOffset() == 104, "seek to a cumulative row boundary");
+    Require(list.AppendSizedItem(56) && !list.AppendSizedItem(0), "validate and append a row");
+    list.ScrollToIndex(6);
+    list.Layout(SkSize::Make(240, 80));
+    Require(
+        indexBound == 5 && list.GetScrollOffset() == 232 && list.RefreshItem(5) &&
+            !list.RefreshItem(6),
+        "clamp to the appended row and rebind it in place");
+}
+
+/**
+ * @brief Verify bounded updates and scroll anchor stability in a large variable-height list.
+ */
+void CheckSizedListUpdates() {
+    constexpr std::size_t    kRows   = 200000;
+    constexpr std::size_t    kAnchor = kRows / 2;
+    const std::vector<float> heights(kRows, 20);
+    std::vector<std::size_t> bound;
+    std::vector<std::size_t> painted;
+    ListView                 list;
+    const auto               surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 100));
+    Require(
+        surface && list.SetSizedItems(
+                       heights,
+                       [] { return std::make_shared<CanvasView>(); },
+                       [&](Element& row, std::size_t index) {
+                           bound.push_back(index);
+                           static_cast<CanvasView&>(row).SetDrawHandler(
+                               [&, index](SkCanvas&, const SkRect&) { painted.push_back(index); });
+                       }),
+        "install 200000 indexed rows");
+    const auto viewport = SkSize::Make(120, 100);
+    list.Layout(viewport);
+    list.ScrollToIndex(kAnchor);
+    list.Layout(viewport);
+    bound.clear();
+    Require(list.RefreshItems(0, kAnchor - 10) && bound.empty(), "skip a large offscreen update");
+    Require(
+        list.RefreshItems(kAnchor, 3) &&
+            bound == std::vector<std::size_t>{kAnchor, kAnchor + 1, kAnchor + 2} &&
+            !list.RefreshItems(kRows - 1, 2),
+        "rebind only the realized intersection and reject an invalid update range");
+    bound.clear();
+    Require(
+        list.SetItemHeight(4, 60) && list.GetScrollOffset() == kAnchor * 20 + 40 && bound.empty(),
+        "an offscreen height change preserves the current viewport without rebinding");
+    Require(
+        list.SetItemHeight(kAnchor, 40) && !list.SetItemHeight(kAnchor, 0), "resize a visible row");
+    list.Layout(viewport);
+    list.Paint(*surface->getCanvas());
+    std::sort(painted.begin(), painted.end());
+    Require(
+        painted == std::vector<std::size_t>{kAnchor, kAnchor + 1, kAnchor + 2, kAnchor + 3} &&
+            list.GetRealizedCount() <= 9,
+        "paint only the four visible rows after an indexed height change");
+    Require(list.AppendSizedItem(75), "append to edited cumulative geometry");
+    list.ScrollToIndex(kRows + 1);
+    Require(list.GetScrollOffset() == kRows * 20 + 40 + 20 + 75 - 100, "seek to the updated end");
+
+    list.ScrollTo(kAnchor * 20 + 45.25);
+    list.Layout(viewport);
+    const auto anchor = list.GetScrollOffset();
+    const std::array invalid{37.f, 0.f};
+    Require(
+        !list.SetItemHeights(kAnchor - 1, invalid) &&
+            !list.SetItemHeights(kRows, invalid) && list.SetItemHeights(kRows + 1, {}) &&
+            list.GetScrollOffset() == anchor && !list.NeedsLayout(viewport),
+        "reject an entire invalid batch without changing layout or the viewport");
+
+    constexpr std::array batch{35.f, 15.f, 50.f, 25.f};
+    bound.clear();
+    Require(
+        list.SetItemHeights(kAnchor - 2, batch) && list.GetScrollOffset() == anchor + 10 &&
+            std::ranges::all_of(bound, [](std::size_t index) { return index >= kAnchor - 4; }),
+        "preserve the fractional anchor and keep a mixed height batch near the viewport");
+    list.Layout(viewport);
+    painted.clear();
+    list.Paint(*surface->getCanvas());
+    std::sort(painted.begin(), painted.end());
+    Require(
+        painted == std::vector<std::size_t>{kAnchor, kAnchor + 1, kAnchor + 2, kAnchor + 3} &&
+            list.SetItemHeights(kAnchor - 2, batch) && !list.NeedsLayout(viewport),
+        "paint only intersecting rows after the batch and skip layout for a repeated batch");
+    list.ScrollToIndex(kRows + 1);
+    Require(
+        list.GetScrollOffset() == kRows * 20 + 40 + 20 + 25 + 75 - 100,
+        "include all batch deltas in the scroll range");
+}
+
+/**
+ * @brief Verify a 200000-row scroll draws only intersecting rows and reuses its viewport pool.
+ */
+void CheckListViewportPainting() {
+    constexpr std::size_t    kRows = 200000;
+    ListView                 list;
+    std::size_t              created = 0;
+    std::vector<std::size_t> painted;
+    const auto               surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 100));
+    Require(surface && list.SetAttribute("row-height", "20"), "prepare viewport paint test");
+    Require(
+        list.SetItems(
+            kRows,
+            [&] {
+                ++created;
+                return std::make_shared<CanvasView>();
+            },
+            [&](Element& row, std::size_t index) {
+                static_cast<CanvasView&>(row).SetDrawHandler(
+                    [&, index](SkCanvas&, const SkRect&) { painted.push_back(index); });
+            }),
+        "publish 200000 logical rows");
+    for (const auto first : {std::size_t{0}, kRows / 2, kRows - 5}) {
+        list.ScrollToIndex(first);
+        list.Layout(SkSize::Make(120, 100));
+        painted.clear();
+        list.Paint(*surface->getCanvas());
+        std::sort(painted.begin(), painted.end());
+        Require(
+            painted ==
+                    std::vector<std::size_t>{first, first + 1, first + 2, first + 3, first + 4} &&
+                list.GetRealizedCount() <= 9 && created <= 9,
+            "draw five intersecting rows and recycle the remaining viewport pool");
+    }
+}
+
+/**
+ * @brief Verify intrinsic row resizing and estimated scrollbar geometry in a large list.
+ */
+void CheckMeasuredList() {
+    constexpr std::size_t kRows    = 200000;
+    constexpr std::size_t kAnchor  = 3000;
+    const auto            anchorId = std::to_string(kAnchor);
+    auto                  list     = std::make_shared<ListView>();
+    auto                  window   = std::make_shared<TestWindow>();
+    auto                  host     = ElementHost::Attach(window, list);
+    auto                  surface  = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 120));
+    int                   above    = 44;
+    int                   leading  = 20;
+    int                   trailing = 44;
+    std::size_t           created  = 0;
+    Require(
+        host && surface &&
+            list->SetMeasuredItems(
+                kRows,
+                28,
+                [&] {
+                    auto row = std::make_shared<ElementGroup>();
+                    Require(
+                        row->AddChild(std::make_shared<Element>()),
+                        "install intrinsic row content");
+                    ++created;
+                    return row;
+                },
+                [&](Element& element, std::size_t index) {
+                    auto& row     = static_cast<ElementGroup&>(element);
+                    auto  natural = 20 + static_cast<int>(index % 3) * 12;
+                    if (index >= kAnchor - 1 && index <= kAnchor + 2) {
+                        const std::array edited{above, leading, 32, trailing};
+                        natural = edited[index - (kAnchor - 1)];
+                    }
+                    Require(
+                        row.SetAttribute("id", "row-" + std::to_string(index)) &&
+                            row.GetChildren().front()->SetAttribute("id", std::to_string(index)) &&
+                            row.GetChildren().front()->SetAttribute(
+                                "height", std::to_string(natural)),
+                        "bind content with a natural height");
+                }),
+        "bind a list backed by estimates and measured rows");
+
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {120, 120, 1, 0}); };
+    draw();
+    list->ScrollToIndex(kAnchor);
+    draw();
+    const auto anchored = list->FindViewById("row-" + anchorId);
+    Require(
+        anchored && anchored->GetBounds().height() == 20 &&
+            list->FindViewById("row-" + std::to_string(kAnchor - 1)),
+        "realize adjacent rows at different intrinsic heights");
+
+    std::string hit;
+    list->AddEventListener("pointer-move", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        hit = event.GetTarget().GetId();
+    });
+    const auto leadingHit = [&] {
+        hit.clear();
+        window->SendPointer({PointerEvent::Type::MOVE, 5, 5});
+        return hit == anchorId;
+    };
+    Require(leadingHit(), "hit the index selected before height corrections");
+    const auto before = list->GetScrollOffset();
+    above             = 75;
+    leading           = 12;
+    trailing          = 60;
+    Require(
+        list->RefreshItems(kAnchor - 1, 4),
+        "change adjacent and separated rows above and within the viewport");
+    draw();
+    const auto later = list->FindViewById("row-" + std::to_string(kAnchor + 2));
+    Require(
+        anchored->GetBounds().height() == 12 && later && later->GetBounds().height() == 60 &&
+            leadingHit() && list->GetScrollOffset() > before && list->GetRealizedCount() <= 16 &&
+            created <= 16,
+        "recalculate the intrinsic row and keep the viewport anchored with bounded allocation");
+
+    const auto             beforeBatch = list->GetScrollOffset();
+    std::array<float, 512> measured{};
+    measured.fill(80);
+    Require(list->SetItemHeights(1000, measured), "submit known heights for an offscreen batch");
+    draw();
+    Require(
+        leadingHit() && list->GetScrollOffset() > beforeBatch &&
+            list->FindViewById("row-" + anchorId) == anchored && list->GetRealizedCount() <= 16 &&
+            created <= 16,
+        "batch estimates preserve the visible row without allocating the updated rows");
+}
+
+/**
+ * @brief Check that paint changes skip layout and geometry changes reach Yoga before painting.
+ */
+void CheckLayoutDirtiness() {
+    const auto   viewport = SkSize::Make(200, 100);
+    ElementGroup root;
+    auto         child = std::make_shared<Element>();
+    Require(root.AddChild(child) && child->SetAttribute("height", "20"), "attach a measured child");
+    Require(root.NeedsLayout(viewport), "a new element tree needs layout");
+    root.Layout(viewport);
+    child->SetBackground(SK_ColorBLUE);
+    Require(
+        !root.NeedsLayout(viewport) && root.NeedsLayout(SkSize::Make(201, 100)) &&
+            root.NeedsLayout(viewport, YGDirectionRTL),
+        "paint-only changes preserve layout and new constraints trigger layout");
+    Require(
+        child->SetAttribute("height", "35") && root.NeedsLayout(viewport),
+        "propagate Yoga dirtiness");
+    root.Layout(viewport);
+    Require(
+        !root.NeedsLayout(viewport) && child->GetBounds().height() == 35, "apply geometry once");
+    Require(
+        child->SetSize("50%", "40px") && child->SetAttribute("max-width", "80"),
+        "accept a mix of percentages and logical pixels with an independent maximum");
+    const auto size = [&] {
+        const auto bounds = child->GetBounds();
+        return SkSize::Make(bounds.width(), bounds.height());
+    };
+    root.Layout(viewport);
+    Require(size() == SkSize::Make(80, 40), "respect the maximum width");
+    Require(
+        !child->SetSize("10", "-1") && !root.NeedsLayout(viewport) &&
+            child->SetAttribute("height", "40px") && !root.NeedsLayout(viewport),
+        "reject the complete invalid size and skip layout on an identical axis value");
+    Require(child->SetAttribute("max-width", "none"), "remove an existing layout constraint");
+    root.Layout(viewport);
+    Require(size() == SkSize::Make(100, 40), "restore the requested width");
+    root.Layout(SkSize::Make(240, 120));
+    Require(
+        size() == SkSize::Make(120, 40),
+        "resolve the same percentage again when the parent changes size");
+    Require(child->SetSize("auto", "35"), "restore automatic width");
+    root.Layout(viewport);
+    Require(size() == SkSize::Make(200, 35), "restore the container's stretch");
+}
+
+/**
+ * @brief Exercise line reuse with flexible, flattened, hidden and auto-margin children.
+ */
+void CheckYogaFlexLines() {
+    std::unique_ptr<YGNode, decltype(&YGNodeFreeRecursive)> root(YGNodeNew(), YGNodeFreeRecursive);
+    YGNodeStyleSetFlexDirection(root.get(), YGFlexDirectionRow);
+    YGNodeStyleSetFlexWrap(root.get(), YGWrapWrap);
+    YGNodeStyleSetAlignItems(root.get(), YGAlignFlexStart);
+    const auto add = [](YGNodeRef owner, float height) {
+        auto* node = YGNodeNew();
+        YGNodeStyleSetWidth(node, 40);
+        YGNodeStyleSetHeight(node, height);
+        YGNodeInsertChild(owner, node, YGNodeGetChildCount(owner));
+        return node;
+    };
+    auto* contents = add(root.get(), 0);
+    YGNodeStyleSetDisplay(contents, YGDisplayContents);
+    auto* constrained = add(contents, 10);
+    auto* flexible = add(contents, 10);
+    YGNodeStyleSetFlexGrow(constrained, 1);
+    YGNodeStyleSetFlexGrow(flexible, 1);
+    YGNodeStyleSetMaxWidth(constrained, 42);
+    auto* hidden = add(root.get(), 30);
+    YGNodeStyleSetDisplay(hidden, YGDisplayNone);
+    auto* secondLine = add(root.get(), 20);
+    auto* margin = add(root.get(), 15);
+    YGNodeStyleSetMarginAuto(margin, YGEdgeStart);
+    YGNodeCalculateLayout(root.get(), 100, 60, YGDirectionLTR);
+    Require(YGNodeLayoutGetWidth(constrained) == 42 && YGNodeLayoutGetWidth(flexible) == 58 &&
+                YGNodeLayoutGetLeft(flexible) == 42 && YGNodeLayoutGetWidth(hidden) == 0 &&
+                YGNodeLayoutGetTop(secondLine) == 10 && YGNodeLayoutGetLeft(margin) == 60,
+            "keep min/max redistribution, flattened children and auto margins across flex lines");
+
+    YGNodeStyleSetFlexWrap(root.get(), YGWrapNoWrap);
+    YGNodeCalculateLayout(root.get(), 100, 60, YGDirectionLTR);
+    Require(YGNodeLayoutGetTop(secondLine) == 0 && YGNodeLayoutGetLeft(secondLine) == 80,
+            "reuse the line buffer for an overflowing unwrapped layout");
+
+    YGNodeStyleSetFlexWrap(root.get(), YGWrapWrap);
+    YGNodeCalculateLayout(root.get(), 100, 60, YGDirectionRTL);
+    Require(YGNodeLayoutGetLeft(constrained) == 58 && YGNodeLayoutGetLeft(flexible) == 0 &&
+                YGNodeLayoutGetTop(secondLine) == 10,
+            "keep right-to-left line placement after a constraint change");
+}
+
+/**
+ * @brief Check that copied and cleared Yoga edges participate in the next reflow.
+ */
+void CheckYogaStyleEdges() {
+    std::unique_ptr<YGNode, decltype(&YGNodeFreeRecursive)> root(YGNodeNew(), YGNodeFreeRecursive);
+    YGNodeStyleSetFlexDirection(root.get(), YGFlexDirectionRow);
+    YGNodeStyleSetAlignItems(root.get(), YGAlignFlexStart);
+    auto* first  = YGNodeNew();
+    auto* second = YGNodeNew();
+    YGNodeInsertChild(root.get(), first, 0);
+    YGNodeInsertChild(root.get(), second, 1);
+    YGNodeStyleSetBoxSizing(first, YGBoxSizingContentBox);
+    YGNodeStyleSetWidth(first, 30);
+    YGNodeStyleSetHeight(first, 20);
+    YGNodeStyleSetMarginPercent(first, YGEdgeStart, 5);
+    YGNodeStyleSetPosition(first, YGEdgeTop, 3);
+    YGNodeStyleSetPaddingPercent(first, YGEdgeHorizontal, 2.5f);
+    YGNodeStyleSetPadding(first, YGEdgeLeft, 7);
+    YGNodeStyleSetBorder(first, YGEdgeHorizontal, 2);
+    YGNodeCopyStyle(second, first);
+
+    YGNodeCalculateLayout(root.get(), 200, 100, YGDirectionLTR);
+    Require(
+        YGNodeLayoutGetLeft(first) == 10 && YGNodeLayoutGetTop(first) == 3 &&
+            YGNodeLayoutGetWidth(first) == 46 && YGNodeLayoutGetWidth(second) == 46,
+        "apply physical overrides, percentage edges and copied content-box sizes");
+
+    YGNodeStyleSetPadding(first, YGEdgeLeft, YGUndefined);
+    YGNodeCalculateLayout(root.get(), 200, 100, YGDirectionRTL);
+    Require(
+        YGNodeLayoutGetPadding(first, YGEdgeLeft) == 5 &&
+            YGNodeLayoutGetPadding(second, YGEdgeLeft) == 7 &&
+            YGNodeLayoutGetMargin(first, YGEdgeStart) == 10 && YGNodeLayoutGetWidth(first) == 44,
+        "restore shorthand padding after clearing a physical edge and changing direction");
+
+    YGNodeStyleSetMargin(first, YGEdgeStart, YGUndefined);
+    YGNodeStyleSetPosition(first, YGEdgeTop, YGUndefined);
+    YGNodeStyleSetPadding(first, YGEdgeHorizontal, YGUndefined);
+    YGNodeStyleSetBorder(first, YGEdgeHorizontal, YGUndefined);
+    YGNodeCalculateLayout(root.get(), 200, 100, YGDirectionLTR);
+    Require(
+        YGNodeLayoutGetLeft(first) == 0 && YGNodeLayoutGetTop(first) == 0 &&
+            YGNodeLayoutGetWidth(first) == 30 && YGNodeLayoutGetTop(second) == 3 &&
+            YGNodeLayoutGetWidth(second) == 46,
+        "clear the last edge in each group without retaining previous geometry");
+}
+
+/**
+ * @brief Check pixel rounding across negative coordinates and fractional output scales.
+ */
+void CheckYogaPixelRounding() {
+    Require(
+        YGRoundValueToPixelGrid(-1.25, 2, false, false) == -1.0f &&
+            YGRoundValueToPixelGrid(1.25, 2, false, false) == 1.5f,
+        "round half-pixel positions toward the next pixel on either side of zero");
+    Require(
+        YGRoundValueToPixelGrid(-0.81, 1.25, true, false) == -0.8f &&
+            YGRoundValueToPixelGrid(-0.81, 1.25, false, true) == -1.6f &&
+            YGRoundValueToPixelGrid(0.79999, 1.25, false, true) == 0.8f,
+        "apply directed rounding and preserve the tolerance near a pixel boundary");
+    Require(
+        !std::signbit(YGRoundValueToPixelGrid(-0.0, 1.5, false, false)) &&
+            std::isnan(YGRoundValueToPixelGrid(
+                std::numeric_limits<double>::infinity(), 2, false, false)),
+        "keep the rounding results for signed zero and nonfinite positions");
+}
+
+/**
+ * @brief Verify accumulated wheel steps, damped motion and reversal without sleeping.
+ */
+void CheckScrollMotion() {
+    using namespace std::chrono_literals;
+    Detail::ScrollMotion motion;
+    const auto start = Window::Clock::time_point{};
+    Require(motion.IsEnabled() && motion.Queue(0, 48, 200, start), "queue a damped wheel step");
+    const auto middle = motion.Advance(start + 40ms, 200);
+    Require(middle && *middle > 0 && *middle < 48 && motion.IsActive(), "approach the wheel target");
+    Require(motion.Queue(*middle, 48, 200, start + 40ms), "accumulate a second wheel step");
+    Require(motion.Advance(start + 200ms, 200) == 96 && !motion.IsActive(), "settle both steps");
+    Require(motion.Queue(96, 48, 200, start + 200ms), "begin advancing again");
+    const auto turning = motion.Advance(start + 240ms, 200);
+    Require(turning && motion.Queue(*turning, -48, 200, start + 240ms), "retarget on reversal");
+    Require(motion.Advance(start + 400ms, 200) == *turning - 48, "discard reversed travel");
+    Require(
+        motion.Queue(70, 30, 200, start + 410ms),
+        "start a wheel motion before a height correction");
+    const auto before = motion.Advance(start + 440ms, 200);
+    motion.Translate(22);
+    const auto rebased = motion.Advance(start + 440ms, 250);
+    Require(
+        before && rebased && std::abs(*rebased - *before - 22) < 1e-8 &&
+            motion.Advance(start + 570ms, 250) == 122,
+        "retain the wheel position and destination after a scroll anchor shift");
+    Require(motion.Queue(10, 12, 200, start + 600ms), "start a motion before disabling it");
+    motion.SetEnabled(false);
+    Require(!motion.IsActive() && !motion.Queue(10, 12, 200, start + 610ms), "stop damped motion");
+    ListView   list;
+    ScrollView scrolling;
+    Require(
+        list.SetAttribute("smooth-scrolling", "false") &&
+            scrolling.SetAttribute("smooth-scrolling", "true") &&
+            !list.SetAttribute("smooth-scrolling", "invalid"),
+        "configure smooth scrolling on either container");
+}
+
+/**
+ * @brief Verify visible Skia tiles reuse recording and update after descendant invalidation.
+ */
+void CheckTileCache() {
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(520, 128));
+    Require(static_cast<bool>(surface), "allocate tile test surface");
+    ElementGroup root;
+    auto         child = std::make_shared<CanvasView>();
+    int          draws = 0;
+    child->SetDrawHandler([&](SkCanvas& canvas, const SkRect&) {
+        ++draws;
+        canvas.drawColor(SK_ColorRED);
+    });
+    Require(
+        root.SetAttribute("tile-cache", "true") && child->SetAttribute("height", "100%") &&
+            root.AddChild(child),
+        "opt into tiled drawing for a view subtree");
+    root.Layout(SkSize::Make(520, 128));
+    auto& canvas = *surface->getCanvas();
+    {
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.clipRect(SkRect::MakeWH(32, 128));
+        root.Paint(canvas);
+    }
+    root.Paint(canvas);
+    SkPixmap pixels;
+    Require(
+        draws == 1 && surface->peekPixels(&pixels) && pixels.getColor(510, 20) == SK_ColorRED,
+        "rasterize newly visible tiles from the retained recording");
+    child->SetDrawHandler([&](SkCanvas& canvas, const SkRect&) {
+        ++draws;
+        canvas.drawColor(SK_ColorBLUE);
+    });
+    root.Paint(canvas);
+    Require(
+        draws == 2 && pixels.getColor(510, 20) == SK_ColorBLUE,
+        "invalidate ancestor tiles after a child drawing change");
+    Require(
+        CheckTileDamageAndScale(canvas),
+        "raster tile damage and fractional scale match direct pixels");
+    Detail::TileCache large;
+    canvas.scale(2, 2);
+    Require(
+        large.Draw(
+            canvas,
+            SkRect::MakeWH(1920, 1080),
+            1,
+            [](SkCanvas& recording, std::span<const SkRect>) {
+                recording.drawColor(SK_ColorGREEN);
+            }) &&
+            pixels.getColor(510, 20) == SK_ColorGREEN,
+        "rasterize the visible portion of a 3840 by 2160 physical tile grid");
+}
+
+/**
+ * @brief Verify CSS cursor inheritance, control defaults and image fallback on hit targets.
+ */
+void CheckCursorStyles() {
+    auto        window = std::make_shared<TestWindow>();
+    std::string error;
+    auto        root = BuildLayoutXml(
+        R"(<Flex cursor="pointer">
+             <Label text="Inherited" height="30"/>
+             <TextField height="40"/>
+             <View cursor="url('missing.png') 4 4, crosshair" height="30"/>
+           </Flex>)",
+        {},
+        error);
+    auto host    = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface, "attach pointer style fixture");
+    host->Draw(*surface->getCanvas(), {320, 240, 1, 0});
+    window->SendPointer({PointerEvent::Type::MOVE, 20, 15});
+    Require(
+        window->GetCursor().shape_ == CursorKind::POINTER, "inherit cursor across passive labels");
+    window->SendPointer({PointerEvent::Type::MOVE, 20, 40});
+    Require(
+        window->GetCursor().shape_ == CursorKind::TEXT, "choose native text cursor over editor");
+    auto group = std::dynamic_pointer_cast<ElementGroup>(root);
+    Require(
+        group && group->GetChildren()[1]->SetAttribute("cursor", "inherit") &&
+            window->GetCursor().shape_ == CursorKind::POINTER,
+        "recompute an explicit inherited style without moving the pointer");
+    window->SendPointer({PointerEvent::Type::MOVE, 20, 80});
+    Require(
+        window->GetCursor().shape_ == CursorKind::CROSSHAIR &&
+            !ParseCursorStyle("url(x.png) 1, pointer"),
+        "use the keyword for a missing image and reject malformed hotspots");
+}
+
+/**
+ * @brief Exercise localized XML properties, fallback, interpolation and right-to-left layout.
+ */
+void CheckLocalizedLayout() {
+    std::string error;
+    const auto  strings = StringCatalog::Parse(
+        R"(<Strings fallback="zh-CN">
+             <Locale id="zh-CN" direction="ltr"><String id="send" value="发送"/></Locale>
+             <Locale id="en" direction="ltr">
+               <String id="total" value="{count} items for ${price:.2f} {{tax included}}"/>
+             </Locale>
+             <Locale id="ar" direction="rtl"><String id="send" value="إرسال"/></Locale>
+           </Strings>)",
+        error);
+    Require(strings.has_value(), "load a three-language resource catalog");
+    const LocalizationManager::Arguments values{
+        {"count", std::int64_t{3}},
+        {"price",            19.9}
+    };
+    auto& localization = LocalizationManager::GetInstance();
+    localization.Configure(*strings, "en-GB");
+    Require(
+        localization.Format("total", values) == "3 items for $19.90 {tax included}" &&
+            localization.Format("send") == "发送" && !localization.Format("total"),
+        "resolve locale fallbacks and substitute named values without losing formatting");
+    LayoutOptions options;
+    localization.Configure(*strings, "ar-EG");
+    const auto layout = BuildLayoutXml(
+        R"(<Flex flex-direction="row"><Label text="@string/send" width="50"/><Element width="50"/></Flex>)",
+        options,
+        error);
+    Require(static_cast<bool>(layout), "build the language-selected layout");
+    layout->Layout(SkSize::Make(200, 100));
+    const auto group = std::dynamic_pointer_cast<ElementGroup>(layout);
+    Require(static_cast<bool>(group), "localized layout root is a view group");
+    const auto label = std::dynamic_pointer_cast<Label>(group->GetChildren().front());
+    Require(
+        label && label->GetText() == "إرسال" && label->GetBounds().left() == 150,
+        "apply Arabic text and mirror the Yoga row");
+    localization.Configure(*strings, "en-AU");
+    options.string_arguments_ = &values;
+    const auto templated      = BuildLayoutXml(R"(<Label text="@string/total"/>)", options, error);
+    Require(
+        templated && std::dynamic_pointer_cast<Label>(templated)->GetText() ==
+                         "3 items for $19.90 {tax included}",
+        "fill XML templates at startup");
+    TextField editor;
+    Require(
+        editor.SetLocalizedAttribute("text", "send") && editor.GetText() == "发送" &&
+            !editor.SetLocalizedAttribute("text", "missing") && editor.GetText() == "发送",
+        "resolve C++ view attributes through the same singleton and keep the previous text on "
+        "error");
+    Require(
+        editor.SetAttribute("text", "@string/send") && editor.GetText() == "@string/send",
+        "preserve literal editor content");
+    const std::array missingFiles{std::filesystem::path{}};
+    Require(
+        !localization.LoadFiles(missingFiles, "ar", "zh-CN", error) &&
+            localization.Format("send") == "发送",
+        "keep the active language after a resource reload fails");
+    localization.Configure({}, {});
+}
+
+/**
+ * @brief Verify easing, cancellation and opacity compositing without a native display clock.
+ */
+void CheckViewAnimations() {
+    using namespace std::chrono_literals;
+    Require(
+        Easing{}.Evaluate(0.4) == 0.4 && Easing::EaseOut().Evaluate(0.5) > 0.5 &&
+            !Easing::CubicBezier(1.1, 0, 0.8, 1),
+        "evaluate named easing and reject an invalid time axis");
+    auto window  = std::make_shared<TestWindow>();
+    auto view    = std::make_shared<Element>();
+    auto host    = ElementHost::Attach(window, view);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(80, 60));
+    Require(host && surface, "host an animatable view");
+    view->SetBackground(SK_ColorRED);
+    const auto canceled = view->AnimateOpacity(0, 250ms);
+    Require(canceled != 0 && view->CancelAnimation(canceled), "cancel pending animation");
+    int        updates     = 0;
+    int        completions = 0;
+    const auto started     = view->Animate(
+        250ms,
+        Easing::EaseInOut(),
+        [&](Element& target, double progress) {
+            ++updates;
+            static_cast<void>(target.SetOpacity(static_cast<float>(progress) / 2));
+        },
+        [&](Element&) { ++completions; });
+    Require(started != 0, "start property interpolation");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    SkPixmap pixels;
+    Require(
+        updates == 1 && completions == 1 && surface->peekPixels(&pixels) &&
+            SkColorGetA(pixels.getColor(30, 20)) == 128,
+        "composite the final opacity when native display ticks are unavailable");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(updates == 1 && completions == 1, "leave a completed track idle");
+
+    auto group = std::make_shared<ElementGroup>();
+    auto passive = std::make_shared<CanvasView>();
+    Require(host->SetRoot(group) && passive->SetAttribute("height", "20"),
+            "prepare a canvas without an automatic frame hook");
+    int passiveUpdates = 0;
+    const auto step = [&](Element&, double) { ++passiveUpdates; };
+    Require(passive->Animate(250ms, Easing{}, step) != 0 && group->AddChild(passive),
+            "register a detached canvas animation on attachment");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 1, "advance the animation of an otherwise passive canvas");
+
+    Require(passive->Animate(250ms, Easing{}, step) != 0 && group->RemoveChild(*passive),
+            "detach a branch with a pending animation");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 1 && group->AddChild(passive), "skip the detached animation");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 2, "resume the animation after reattaching its branch");
+
+    const auto retire = passive->Animate(250ms, Easing{}, step);
+    Require(retire != 0 && passive->CancelAnimation(retire), "retire a canvas's last frame source");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 2, "leave the canceled canvas idle");
+
+    const auto chained = passive->Animate(250ms, Easing{}, step, [&](Element& target) {
+        Require(target.Animate(250ms, Easing{}, step) != 0, "queue a track during completion");
+    });
+    Require(chained != 0, "start a pair of chained animations in a passive branch");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 3, "defer the chained track to the next frame");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 4, "retain the frame source registered by a completion callback");
+}
+
+/**
+ * @brief Verify self-drawn caption buttons honor click cancellation and the window close policy.
+ */
+void CheckFrameActions() {
+    std::string error;
+    auto        view = BuildLayoutXml(R"(<Button text="Close" window-action="close"/>)", {}, error);
+    auto        window  = std::make_shared<TestWindow>();
+    auto        host    = ElementHost::Attach(window, view);
+    auto        surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(100, 60));
+    Require(host && surface, "host a custom caption button");
+    host->Draw(*surface->getCanvas(), {100, 60, 1, 0});
+    bool accept = false;
+    window->SetCloseHandler([&] { return accept; });
+    const auto click = [&] {
+        window->SendPointer({PointerEvent::Type::DOWN, 20, 20});
+        window->SendPointer({PointerEvent::Type::UP, 20, 20});
+    };
+    click();
+    Require(!window->IsClosed(), "custom close obeys the window close handler");
+    accept              = true;
+    const auto listener = view->AddEventListener(
+        "click", EventPhase::TARGET, [](ViewEvent& event) { event.PreventDefault(); });
+    click();
+    Require(!window->IsClosed(), "DOM listeners can prevent a caption action");
+    view->RemoveEventListener(listener);
+    click();
+    Require(window->IsClosed(), "unprevented custom caption closes the window");
+}
+
+/**
+ * @brief Check scroll transforms, active input retirement and deferred model replacement.
+ */
+void CheckListReentrancyAndInput() {
+    auto       list    = std::make_shared<ListView>();
+    auto       window  = std::make_shared<TestWindow>();
+    auto       host    = ElementHost::Attach(window, list);
+    auto       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    const auto metrics = window->GetMetrics();
+    Require(host && surface && list->SetAttribute("row-height", "24"), "attach row input test");
+
+    constexpr std::size_t      kFirstIndex = 9999000;
+    std::optional<std::size_t> clicked;
+    Require(
+        list->SetItems(
+            10000000,
+            [] { return std::make_shared<Button>(); },
+            [&](Element& row, std::size_t index) {
+                auto& button = static_cast<Button&>(row);
+                button.SetAttribute("id", std::to_string(index));
+                button.SetOnClick([&, index] { clicked = index; });
+            }),
+        "install view-backed virtual rows");
+    host->Draw(*surface->getCanvas(), metrics);
+    auto pressed = list->FindViewById("0");
+    window->SendPointer({PointerEvent::Type::DOWN, 10, 12});
+    list->ScrollToIndex(kFirstIndex);
+    host->Draw(*surface->getCanvas(), metrics);
+    window->SendPointer({PointerEvent::Type::UP, 10, 12});
+    Require(
+        pressed && pressed->GetId() == "0" && !clicked, "retire an active row without rebinding");
+    Require(
+        !host->OnTextInput(MakeTextCommand(TextCommand::ENTER)),
+        "discard keyboard focus on the retired row");
+
+    list->ScrollTo(static_cast<double>(kFirstIndex) * 24 + 0.5);
+    auto nextRow = list->FindViewById(std::to_string(kFirstIndex + 1));
+    Require(nextRow != nullptr, "find row after a fractional scroll at a large offset");
+    float localY = -1;
+    nextRow->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent& event) {
+        localY = std::get<PointerEvent>(event.GetValue()).y_;
+    });
+    window->SendPointer({PointerEvent::Type::DOWN, 10, 23.75f});
+    window->SendPointer({PointerEvent::Type::UP, 10, 23.75f});
+    Require(
+        clicked == kFirstIndex + 1 && localY == 0.25f,
+        "use the fractional scroll translation consistently for hit testing and event coordinates");
+
+    std::size_t previousBinds = 0;
+    std::size_t newBinds      = 0;
+    Require(
+        list->SetItems(
+            100,
+            [] { return std::make_shared<Element>(); },
+            [&](Element&, std::size_t) {
+                ++previousBinds;
+                Require(
+                    list->SetItems(
+                        3,
+                        [] { return std::make_shared<Element>(); },
+                        [&](Element&, std::size_t) { ++newBinds; }),
+                    "replace the model from a row binder");
+            }),
+        "accept reentrant list model requests");
+    host->Draw(*surface->getCanvas(), metrics);
+    Require(
+        previousBinds == 1 && newBinds == 3 && list->GetRealizedCount() == 3 &&
+            list->GetChildren().size() == 4,
+        "apply only the newest model after the previous binder returns");
+}
+
+/**
+ * @brief Exercise Skia vector pixels, Skottie and the portable input context.
+ */
+void CheckAssetsAndEditing() {
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(static_cast<bool>(surface), "allocate Skia raster");
+    SvgView svg;
+    Require(
+        svg.SetSvg(R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+        <rect width="16" height="16" fill="#ff0000"/></svg>)"),
+        "load SVG DOM");
+    svg.Layout(SkSize::Make(320, 240));
+    svg.Paint(*surface->getCanvas());
+    SkPixmap pixels;
+    Require(
+        surface->peekPixels(&pixels) && pixels.getColor(160, 120) == SK_ColorRED,
+        "rasterize SVG into the view");
+    Require(pixels.getColor(10, 120) == SK_ColorTRANSPARENT, "contain preserves the vector ratio");
+    Require(svg.SetAttribute("content-fit", "stretch"), "allow independent SVG axis scaling");
+    svg.Paint(*surface->getCanvas());
+    Require(pixels.getColor(10, 120) == SK_ColorRED, "stretch fills the assigned viewport");
+
+    LottieView lottie;
+    Require(
+        lottie.SetAnimation(R"({"v":"5.7.0","fr":30,"ip":0,"op":30,
+      "w":80,"h":80,"layers":[{"ty":1,"ind":1,"ip":0,"op":30,
+      "sw":80,"sh":80,"sc":"#00ff00","ks":{}}]})"),
+        "parse Skottie scene");
+    lottie.Layout(SkSize::Make(320, 240));
+    lottie.Paint(*surface->getCanvas());
+
+    auto field   = std::make_shared<TextField>();
+    auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), field);
+    auto noClock = std::make_shared<TestWindow>();
+    Require(
+        !noClock->HasVSync() && !noClock->RequestVSync([](Window::Clock::time_point) {}),
+        "unsupported VSync cannot create a timer-driven callback");
+    Require(static_cast<bool>(host), "attach portable editor");
+    host->Draw(*surface->getCanvas(), {320, 240, 1, 0});
+    Require(field->RequestFocus(), "focus editor");
+    TextInputEvent event;
+    event.type_     = TextInputEvent::Type::MARK;
+    event.text_     = u"ni";
+    event.mark_end_ = 2;
+    Require(host->OnTextInput(event) && field->GetText().empty(), "stage native preedit");
+    event.type_ = TextInputEvent::Type::COMMIT;
+    event.text_ = u"你好";
+    Require(host->OnTextInput(event) && field->GetText() == "你好", "commit IME candidate");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)) && field->GetText() == "你",
+        "delete one grapheme");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && field->GetText() == "你好",
+        "undo committed text changes");
+    Require(
+        field->SetText("X👩‍💻") &&
+            host->OnTextInput(MakeTextCommand(TextCommand::BACKSPACE)) && field->GetText() == "X",
+        "replace a joined emoji as one grapheme");
+    Require(
+        field->SetMultiline(true) && host->OnTextInput(MakeTextCommand(TextCommand::ENTER)) &&
+            field->GetText() == "X\n",
+        "insert a multiline newline");
+    Require(field->SetText("X") && field->SetMultiline(false), "return to single-line input");
+    Require(
+        field->SetText("123") && field->SetInputType(TextField::InputType::NUMBER) &&
+            !field->SetText("abc"),
+        "validate numeric input");
+    Require(
+        field->SetInputType(TextField::InputType::PASSWORD) &&
+            host->GetTextInputState().text_.empty(),
+        "withhold password from native context");
+}
+
+/**
+ * @brief Check native candidate coordinates at the boundaries of shaped emoji clusters.
+ */
+void CheckEmojiCaret() {
+    auto window = std::make_shared<TestWindow>();
+    auto field = std::make_shared<TextField>();
+    auto host = ElementHost::Attach(window, field);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && surface && field->RequestFocus(), "attach and focus the emoji editor");
+    const auto sample = [&] {
+        host->Draw(*surface->getCanvas(), window->GetMetrics());
+        return host->GetTextInputState();
+    };
+    const auto start = sample();
+    TextInputEvent input;
+    input.type_ = TextInputEvent::Type::COMMIT;
+    input.text_ = u"😎";
+    Require(host->OnTextInput(input), "insert the first emoji");
+    const auto first = sample();
+    Require(host->OnTextInput(input), "insert another emoji");
+    const auto second = sample();
+    Require(
+        first.caret_ == 2 && second.caret_ == 4 && first.x_ > start.x_ && second.x_ > first.x_,
+        "move the caret to the end of each emoji grapheme");
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::LEFT)), "move left by one emoji");
+    const auto middle = sample();
+    Require(
+        middle.caret_ == 2 && std::abs(middle.x_ - first.x_) < 0.75f,
+        "place the caret between the two emoji glyphs");
+    Require(field->SetText("👩‍💻"), "shape a joined emoji grapheme");
+    const auto joined = sample();
+    Require(
+        joined.caret_ == 5 && joined.x_ > start.x_ &&
+            host->OnTextInput(MakeTextCommand(TextCommand::LEFT)) && sample().caret_ == 0,
+        "use the full grapheme when placing and moving the joined emoji caret");
+    input.type_ = TextInputEvent::Type::MARK;
+    input.text_ = u"😎😎";
+    input.mark_end_ = 4;
+    Require(host->OnTextInput(input) && sample().x_ > first.x_, "anchor an IME preedit after emoji");
+}
+
+/**
+ * @brief Verify that native input observes current caret geometry before Skia paints again.
+ */
+void CheckImmediateCandidateGeometry() {
+    auto window  = std::make_shared<TestWindow>();
+    auto field   = std::make_shared<TextField>();
+    auto host    = ElementHost::Attach(window, field);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(160, 56));
+    Require(
+        host && surface && field->SetSize(SkSize::Make(144, 36)) && field->RequestFocus(),
+        "attach an editor with a bounded text viewport");
+    const auto draw                  = [&] { host->Draw(*surface->getCanvas(), {160, 56, 1}); };
+    const auto requirePaintAgreement = [&](const TextInputState& before) {
+        draw();
+        const auto after = host->GetTextInputState();
+        Require(
+            before.x_ == after.x_ && before.y_ == after.y_ && before.height_ == after.height_,
+            "paint and native query agree on the candidate rectangle");
+    };
+
+    draw();
+    const auto     start = host->GetTextInputState();
+    TextInputEvent edit;
+    edit.type_ = TextInputEvent::Type::COMMIT;
+    edit.text_ = u"😎";
+    Require(host->OnTextInput(edit), "commit an emoji without presenting a frame");
+    const auto first = host->GetTextInputState();
+    Require(
+        first.caret_ == 2 && first.x_ > start.x_ && first.y_ == start.y_,
+        "candidate placement advances immediately after committing an emoji");
+
+    edit.type_     = TextInputEvent::Type::MARK;
+    edit.text_     = u"漢🙂";
+    edit.mark_end_ = 3;
+    Require(host->OnTextInput(edit), "start IME composition before the next paint");
+    const auto marked = host->GetTextInputState();
+    Require(
+        marked.marked_ == edit.text_ && marked.x_ > first.x_,
+        "candidate placement tracks the current end of marked text before paint");
+    requirePaintAgreement(marked);
+    edit.type_ = TextInputEvent::Type::UNMARK;
+    Require(
+        host->OnTextInput(edit) && host->GetTextInputState().x_ == first.x_,
+        "restore the committed candidate position when cancelling preedit before paint");
+
+    Require(field->SetText(std::string(80, 'W')), "put the caret past the horizontal viewport");
+    const auto right = host->GetTextInputState();
+    Require(
+        std::abs(right.x_ - 135.f) <= .01f && host->GetTextInputState().x_ == right.x_,
+        "report the visible insertion point after pending horizontal scrolling");
+    requirePaintAgreement(right);
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::HOME)), "return to the text start");
+    const auto left = host->GetTextInputState();
+    Require(left.x_ == start.x_, "report pending scroll back to the start");
+    requirePaintAgreement(left);
+
+    Require(
+        field->SetMultiline(true) && field->SetText("A\nB\nC\nD\nE"),
+        "edit multiple lines in a short field");
+    const auto lastLine = host->GetTextInputState();
+    Require(
+        lastLine.y_ >= 8 && lastLine.y_ + lastLine.height_ <= 28.01f,
+        "report the last line's visible caret after pending vertical scrolling");
+    requirePaintAgreement(lastLine);
+    field->SetSelection(0, 0);
+    const auto firstLine = host->GetTextInputState();
+    Require(
+        firstLine.caret_ == 0 && firstLine.y_ <= lastLine.y_ && firstLine.x_ == start.x_,
+        "report the first line when the insertion point returns above the current scroll");
+    requirePaintAgreement(firstLine);
+}
+
+/**
+ * @brief Check that the visible cap band is centered at 2x for single-line editor modes.
+ */
+void CheckSingleLineVerticalAlignment() {
+    auto field   = std::make_shared<TextField>();
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, field);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(360, 104));
+    Require(
+        host && surface && field->SetAttribute("text-color", "#000000") &&
+            field->SetAttribute("placeholder-color", "#000000") &&
+            field->SetAttribute("placeholder", "CENTER") &&
+            field->SetAttribute("outline-width", "0"),
+        "attach the single-line alignment fixture");
+    auto& canvas = *surface->getCanvas();
+    canvas.scale(2, 2);
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "read editor ink at Retina scale");
+    const auto inkCenter = [&](int height) {
+        Require(field->SetSize(SkSize::Make(180, height)), "resize the single-line editor");
+        host->Draw(canvas, {360, height * 2, 2, 0});
+        int top    = height * 2;
+        int bottom = -1;
+        for (int y = 0; y < height * 2; ++y) {
+            for (int x = 16; x < 240; ++x) {
+                const auto color = pixels.getColor(x, y);
+                if (SkColorGetR(color) < 64 && SkColorGetG(color) < 64 && SkColorGetB(color) < 64) {
+                    top    = std::min(top, y);
+                    bottom = y;
+                }
+            }
+        }
+        Require(bottom >= top, "find the field's rendered glyphs");
+        return (top + bottom + 1) / 4.f;
+    };
+    const auto requireCentered = [&](int height, std::string_view context) {
+        const float center = inkCenter(height);
+        Require(
+            std::abs(center - height / 2.f) <= 1.5f,
+            std::string(context) + " ink center was " + std::to_string(center));
+    };
+    requireCentered(36, "default placeholder");
+    Require(field->SetText("CENTER"), "enter a value matching the placeholder");
+    requireCentered(36, "committed text");
+    Require(
+        field->SetText("12345") && field->SetAttribute("input-type", "number"),
+        "enter a numeric value");
+    requireCentered(32, "numeric input after resizing");
+    Require(field->SetAttribute("input-type", "password"), "mask the same field as a password");
+    requireCentered(52, "password bullets");
+    Require(field->SetAttribute("text-vertical-align", "top"), "explicitly align at the top");
+    const auto top = inkCenter(52);
+    Require(field->SetAttribute("text-vertical-align", "bottom"), "explicitly align at the bottom");
+    const auto bottom = inkCenter(52);
+    Require(
+        top < 21 && bottom > 31 && bottom - top >= 14,
+        "retain distinct top and bottom alignment, with ink centers " + std::to_string(top) +
+            " and " + std::to_string(bottom));
+}
+
+/**
+ * @brief Check that the painted caret and native candidate anchor stay vertically centered.
+ */
+void CheckSingleLineCaretAlignment() {
+    auto field   = std::make_shared<TextField>();
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, field);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(360, 104));
+    Require(
+        host && surface && field->SetAttribute("text-color", "#000000") &&
+            field->SetAttribute("outline-width", "0") && field->RequestFocus(),
+        "attach a focused single-line caret fixture");
+    auto& canvas = *surface->getCanvas();
+    canvas.scale(2, 2);
+    const auto sample = [&](int height) {
+        Require(field->SetSize(SkSize::Make(180, height)), "resize the focused editor");
+        host->Draw(canvas, {360, height * 2, 2, 0});
+        return host->GetTextInputState();
+    };
+    const auto requireCentered = [&](int height, std::string_view context) {
+        const auto state  = sample(height);
+        const auto center = state.y_ + state.height_ / 2;
+        Require(
+            state.height_ > 0 && std::abs(center - height / 2.f) <= .25f,
+            std::string(context) + " caret center was " + std::to_string(center));
+        return state;
+    };
+
+    const auto empty = requireCentered(36, "empty editor");
+    SkPixmap   pixels;
+    Require(surface->peekPixels(&pixels), "read the painted caret pixels");
+    const auto x   = static_cast<int>(std::floor(2 * (empty.x_ + .5f)));
+    int        top = 0;
+    while (top < 72 && pixels.getColor(x, top) != SK_ColorBLACK) {
+        ++top;
+    }
+    int bottom = 71;
+    while (bottom >= top && pixels.getColor(x, bottom) != SK_ColorBLACK) {
+        --bottom;
+    }
+    Require(
+        top <= bottom && std::abs((top + bottom + 1) / 4.f - 18.f) <= .5f,
+        "paint the caret symmetrically about the editor's visual center");
+    Require(field->SetText("CENTER"), "enter text between caret samples");
+    Require(
+        requireCentered(36, "committed text").x_ > empty.x_,
+        "advance horizontally without changing the caret center");
+    TextInputEvent mark;
+    mark.type_     = TextInputEvent::Type::MARK;
+    mark.text_     = u"漢🙂";
+    mark.mark_end_ = 3;
+    Require(host->OnTextInput(mark), "compose mixed script and emoji through the input host");
+    Require(
+        requireCentered(32, "IME composition").marked_ == mark.text_,
+        "center the native candidate anchor during composition");
+    Require(
+        field->SetText("12345") && field->SetAttribute("input-type", "password"),
+        "reuse the editor as a password field");
+    const auto compact = requireCentered(12, "compact password");
+    Require(
+        compact.y_ >= 2 && compact.y_ + compact.height_ <= 10,
+        "fit the caret inside a field shorter than the font");
+}
+
+/**
+ * @brief Verify that vertical text placement affects the caret and pointer in the same way.
+ */
+void CheckEditorVerticalAlignment() {
+    auto window  = std::make_shared<TestWindow>();
+    auto field   = std::make_shared<TextField>();
+    auto host    = ElementHost::Attach(window, field);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(
+        host && surface && field->SetAttribute("width", "240") &&
+            field->SetAttribute("height", "180") && field->RequestFocus() &&
+            field->SetMultiline(true) && field->SetText("Start\nEnd"),
+        "attach and focus the multiline alignment fixture");
+    field->SetSelection(0, 0);
+    const auto sample = [&] {
+        host->Draw(*surface->getCanvas(), window->GetMetrics());
+        return host->GetTextInputState();
+    };
+    const auto top = sample();
+    Require(field->SetAttribute("text-vertical-align", "bottom"), "align text to the bottom");
+    const auto bottom = sample();
+    Require(field->SetAttribute("text-vertical-align", "center"), "center editor text");
+    const auto center = sample();
+    // The top-aligned caret can scroll a fraction of a pixel to clear the clip inset.
+    Require(
+        bottom.y_ > top.y_ + 20 && std::abs(center.y_ - (top.y_ + bottom.y_) / 2) < 1.f &&
+            center.x_ == top.x_,
+        "move the native input anchor vertically with the text block. Top y=" +
+            std::to_string(top.y_) + ", center y=" + std::to_string(center.y_) +
+            ", bottom y=" + std::to_string(bottom.y_) + ", center x=" + std::to_string(center.x_) +
+            ", top x=" + std::to_string(top.x_) +
+            ", editor height=" + std::to_string(field->GetBounds().height()));
+
+    field->SetSelection(9, 9);
+    const auto y = center.y_ + center.height_ / 2;
+    window->SendPointer({PointerEvent::Type::DOWN, center.x_, y});
+    window->SendPointer({PointerEvent::Type::UP, center.x_, y});
+    Require(host->GetTextInputState().caret_ == 0, "hit the first centered line at its origin");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::DOWN)) && sample().caret_ == 6,
+        "move down one line in the centered paragraph");
+}
+
+/**
+ * @brief Exercise text and pointer dispatch while callbacks change focus or replace the root.
+ */
+void CheckReentrantFocus() {
+    auto window  = std::make_shared<TestWindow>();
+    auto root    = std::make_shared<ElementGroup>();
+    auto first   = std::make_shared<TextField>();
+    auto second  = std::make_shared<TextField>();
+    auto host    = ElementHost::Attach(window, root);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(
+        host && surface && root->AddChild(first) && root->AddChild(second) &&
+            first->SetText("old") && first->RequestFocus(),
+        "prepare two hosted editors");
+    host->Draw(*surface->getCanvas(), window->GetMetrics());
+
+    const auto input = first->AddEventListener("text-input", EventPhase::TARGET, [&](ViewEvent&) {
+        Require(second->RequestFocus() && first->RequestFocus(), "return focus during an edit");
+    });
+    TextInputEvent commit;
+    commit.type_ = TextInputEvent::Type::COMMIT;
+    commit.text_ = u"!";
+    Require(
+        host->OnTextInput(commit) && first->GetText() == "old",
+        "discard a commit from an earlier focus session on the same editor");
+    first->RemoveEventListener(input);
+    first->SetSelection(3, 3);
+    Require(
+        host->OnTextInput(commit) && first->GetText() == "old!",
+        "apply the next commit to the current focus session");
+
+    int  notifications = 0;
+    bool redirect      = true;
+    const auto blur = first->AddEventListener("blur", EventPhase::TARGET, [&](ViewEvent&) {
+        if (std::exchange(redirect, false)) {
+            Require(first->RequestFocus() && second->RequestFocus(), "redirect during blur");
+        }
+    });
+    const auto focus = second->AddEventListener(
+        "focus", EventPhase::TARGET, [&](ViewEvent&) { ++notifications; });
+    Require(second->RequestFocus() && notifications == 1, "notify the surviving focus once");
+    first->RemoveEventListener(blur);
+    second->RemoveEventListener(focus);
+
+    auto next = std::make_shared<TextField>();
+    Require(next->SetText("new"), "prepare the replacement editor");
+    bool cancelled = false;
+    first->SetPointerHandler([&](const PointerEvent& event) {
+        if (event.type_ == PointerEvent::Type::CANCEL) {
+            cancelled = true;
+            Require(next->RequestFocus(), "focus the replacement during pointer cancellation");
+        }
+        return false;
+    });
+    const auto field = first->GetBounds();
+    window->SendPointer({PointerEvent::Type::DOWN, field.centerX(), field.centerY()});
+    auto preedit  = commit;
+    preedit.type_ = TextInputEvent::Type::MARK;
+    Require(
+        host->OnTextInput(preedit) && host->GetTextInputState().marked_ == u"!",
+        "start a captured preedit");
+    Require(host->SetRoot(next) && cancelled, "cancel the press when replacing the root");
+    const auto state = host->GetTextInputState();
+    Require(
+        state.enabled_ && state.text_ == u"new" && state.marked_.empty(),
+        "retain the replacement editor's own text input context");
+    first->SetPointerHandler({});
+    window->SendPointer({PointerEvent::Type::UP, field.centerX(), field.centerY()});
+
+    Require(
+        host->SetRoot(root) && first->RequestFocus() && host->GetTextInputState().marked_.empty(),
+        "clear preedit when the old editor is detached");
+    Require(host->SetRoot(next) && host->SetRoot(root), "restore a tree with no active editor");
+    const auto command = root->AddEventListener("key-command", EventPhase::TARGET, [&](ViewEvent&) {
+        Require(host->SetRoot(next) && host->SetRoot(root), "reinstall the root during Tab");
+    });
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::TAB)) && !host->GetTextInputState().enabled_,
+        "discard default keyboard navigation when the listener reinstalls the tree");
+    root->RemoveEventListener(command);
+}
+
+/**
+ * @brief Exercise byte-addressed native editing through a real hosted TextField.
+ */
+void CheckByteAddressedIme() {
+    auto root  = std::make_shared<ElementGroup>();
+    auto field = std::make_shared<TextField>();
+    auto other = std::make_shared<TextField>();
+    auto host  = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    Require(host && root->AddChild(field) && root->AddChild(other), "host two text input targets");
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(static_cast<bool>(surface), "allocate byte-addressed editor fixture");
+    Require(
+        field->SetText("x你🙂中e\u0301y") && other->SetText("next"), "create mixed Unicode inputs");
+    host->Draw(*surface->getCanvas(), {320, 240, 1, 0});
+    Require(field->RequestFocus(), "activate the first editing session");
+    field->SetSelection(4, 2);
+    const auto            beforeEdit   = host->GetTextInputState();
+    constexpr std::size_t kNativeLimit = 4000;
+    const auto            surrounding  = Detail::MakeUtf8SurroundingText(beforeEdit, kNativeLimit);
+    Require(
+        surrounding && surrounding->cursor_ == 4 && surrounding->anchor_ == 8 &&
+            !surrounding->GetReplacementRange(1, 0) && !surrounding->GetReplacementRange(0, 1),
+        "reject split scalar offsets and preserve reversed native selection");
+    const auto replace = Detail::MakeUtf8SurroundingEdit(beforeEdit, &*surrounding, 3, 3, "候");
+    unsigned   edits   = 0;
+    field->SetOnTextChanged([&](TextField&) { ++edits; });
+    Require(
+        replace && host->OnTextInput(*replace) && edits == 1 && field->GetText() == "x候e\u0301y",
+        "delete surrounding UTF-8 and commit the candidate once");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+            field->GetText() == "x你🙂中e\u0301y" && host->GetTextInputState().anchor_ == 4 &&
+            host->GetTextInputState().caret_ == 2,
+        "undo the complete compositor transaction in one step");
+    const auto deletion = Detail::MakeUtf8SurroundingEdit(beforeEdit, &*surrounding, 3, 3, {});
+    Require(
+        deletion && host->OnTextInput(*deletion) && field->GetText() == "x🙂e\u0301y" &&
+            host->GetTextInputState().anchor_ == 3 && host->GetTextInputState().caret_ == 1,
+        "delete around a selection without deleting or reversing the selected text");
+
+    Require(field->SetText("e\u0301"), "prepare a grapheme containing two code points");
+    field->SetSelection(2, 2);
+    const auto combiningState = host->GetTextInputState();
+    const auto combiningText  = Detail::MakeUtf8SurroundingText(combiningState, kNativeLimit);
+    Require(combiningText.has_value(), "encode a composed grapheme for native editing");
+    const auto combiningEdit =
+        Detail::MakeUtf8SurroundingEdit(combiningState, &*combiningText, 2, 0, {});
+    Require(
+        combiningEdit && host->OnTextInput(*combiningEdit) && field->GetText() == "e",
+        "honor a valid native sub-grapheme deletion");
+    Require(
+        other->RequestFocus() &&
+            host->GetTextInputState().focus_session_ != beforeEdit.focus_session_ &&
+            field->RequestFocus() &&
+            host->GetTextInputState().focus_session_ != beforeEdit.focus_session_,
+        "distinguish focus revisions across editors and when refocusing the same element");
+
+    auto large = beforeEdit;
+    large.text_.assign(3000, u'中');
+    large.anchor_ = large.caret_ = 1500;
+    const auto bounded           = Detail::MakeUtf8SurroundingText(large, kNativeLimit);
+    Require(bounded && bounded->text_.size() == 3999, "truncate context using UTF-8 byte length");
+    large.anchor_ = 0;
+    Require(
+        !Detail::MakeUtf8SurroundingText(large, kNativeLimit),
+        "reject an oversized native selection");
+    large.text_               = u"x🙂y";
+    large.anchor_             = 1;
+    large.caret_              = 3;
+    large.marked_replacement_ = std::pair<std::size_t, std::size_t>{1, 3};
+    const auto composing      = Detail::MakeUtf8SurroundingText(large, kNativeLimit);
+    Require(
+        composing && composing->text_ == "xy" && composing->anchor_ == 1 &&
+            composing->cursor_ == 1 &&
+            composing->GetReplacementRange(1, 1) ==
+                std::optional(std::pair<std::size_t, std::size_t>{0, 4}),
+        "exclude the preedit replacement while retaining document offset mapping");
+    large.password_ = true;
+    Require(
+        !Detail::MakeUtf8SurroundingText(large, kNativeLimit), "withhold private editor context");
+}
+
+/**
+ * @brief Exercise asynchronous clipboard edits, native drag routing and privacy boundaries.
+ */
+void CheckClipboardAndDragging() {
+    auto window = std::make_shared<TestWindow>();
+    auto root   = std::make_shared<ElementGroup>();
+    auto field  = std::make_shared<TextField>();
+    auto other  = std::make_shared<TextField>();
+    auto button = std::make_shared<Button>("Keep clicks");
+    auto host   = ElementHost::Attach(window, root);
+    Require(
+        host && root->AddChild(button) && root->AddChild(field) && root->AddChild(other),
+        "create clipboard and drag test tree");
+    Require(
+        !ElementHost::Attach(window, std::make_shared<ElementGroup>()),
+        "reject a conflicting host");
+    Require(root->SetAttribute("window-drag", "true"), "configure XML window drag region");
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    host->Draw(*surface->getCanvas(), {320, 240, 1, 60});
+    Require(!window->BeginMove(), "moves require a current primary-button event");
+
+    int clicked = 0;
+    button->SetOnClick([&] { ++clicked; });
+    window->SendPointer({PointerEvent::Type::DOWN, 20, 15});
+    window->SendPointer({PointerEvent::Type::UP, 20, 15});
+    Require(clicked == 1 && window->GetMoveCount() == 0, "drag region preserves button activation");
+    window->SendPointer({PointerEvent::Type::DOWN, 20, 220});
+    Require(window->GetMoveCount() == 1, "unused drag region starts native move");
+    auto fixed     = std::make_shared<TestWindow>(WindowOptions{.draggable_ = false});
+    auto fixedRoot = std::make_shared<ElementGroup>();
+    auto fixedHost = ElementHost::Attach(fixed, fixedRoot);
+    fixedRoot->SetWindowDrag(true);
+    fixedHost->Draw(*surface->getCanvas(), {320, 240, 1, 60});
+    fixed->SendPointer({PointerEvent::Type::DOWN, 10, 10});
+    Require(fixed->GetMoveCount() == 0, "window can disable native dragging");
+
+    Require(field->RequestFocus() && field->SetText("你好"), "focus test editor");
+    field->SetSelection(0, 1);
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::COPY)) && window->GetClipboard() == u"你" &&
+            field->GetText() == "你好",
+        "copy selected Unicode text");
+    window->SetClipboardWritable(false);
+    host->OnTextInput(MakeTextCommand(TextCommand::CUT));
+    Require(field->GetText() == "你好", "clipboard refusal prevents destructive cut");
+    window->SetClipboardWritable(true);
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::CUT)) && field->GetText() == "好",
+        "cut deletes only after a successful clipboard write");
+    Require(window->SetClipboardText(u"甲\r\n乙"), "publish text with native line endings");
+    host->OnTextInput(MakeTextCommand(TextCommand::PASTE));
+    window->DeliverClipboard();
+    Require(field->GetText() == "甲 乙好", "paste normalizes line endings in a single-line editor");
+
+    host->OnTextInput(MakeTextCommand(TextCommand::PASTE));
+    field->SetSelection(0, 1);
+    window->DeliverClipboard();
+    Require(
+        field->GetText() == "甲 乙好", "discard stale paste after a programmatic selection change");
+    host->OnTextInput(MakeTextCommand(TextCommand::PASTE));
+    Require(other->RequestFocus(), "switch clipboard target");
+    window->DeliverClipboard();
+    Require(
+        field->GetText() == "甲 乙好" && other->GetText().empty(),
+        "clipboard replies never paste into another focused editor");
+
+    Require(
+        field->RequestFocus() && field->SetInputType(TextField::InputType::PASSWORD),
+        "focus private editor");
+    field->SetSelection(0, 4);
+    host->OnTextInput(MakeTextCommand(TextCommand::COPY));
+    host->OnTextInput(MakeTextCommand(TextCommand::CUT));
+    Require(
+        window->GetClipboard() == u"甲\r\n乙" && field->GetText() == "甲 乙好",
+        "password text never leaves the editor through clipboard operations");
+    host->OnTextInput(MakeTextCommand(TextCommand::PASTE));
+    window->DeliverClipboard();
+    Require(field->GetText() == "甲 乙", "private fields still accept explicit paste");
+}
+
+/**
+ * @brief Verify native-close policies preserve application state until closure is accepted.
+ */
+void CheckClosePolicy() {
+    auto window   = std::make_shared<TestWindow>();
+    int  attempts = 0;
+    window->SetCloseHandler([&] {
+        ++attempts;
+        Require(!window->RequestClose(), "reject a recursive close request");
+        return attempts == 2;
+    });
+    Require(!window->RequestClose() && !window->IsClosed(), "preserve window after close veto");
+    Require(window->RequestClose() && window->IsClosed(), "accept later user close");
+    auto fixed = std::make_shared<TestWindow>(WindowOptions{.closable_ = false});
+    Require(!fixed->RequestClose(), "disable user close by configuration");
+    fixed->Close();
+    Require(fixed->IsClosed(), "retain explicit programmatic close");
+}
+
+/**
+ * @brief Verify the default GPU frame and a texture tile restored on the same device.
+ * @param app Native application used to create the test drawable.
+ */
+void CheckNativeGpuTiles(Application& app) {
+    using namespace std::chrono_literals;
+    auto window = app.OpenWindow({.title_ = "NXR GPU tile check", .width_ = 360, .height_ = 160});
+    auto probe = std::make_shared<CanvasView>();
+    auto host = ElementHost::Attach(window, probe);
+    Require(window && host, "create the default GPU window");
+
+    Detail::TileCache cache;
+    bool tilePixels = false;
+    bool gpuFrame = false;
+    probe->SetDrawHandler([&](SkCanvas& canvas, const SkRect&) {
+        if (tilePixels || !canvas.recordingContext()) {
+            return;
+        }
+        auto target = canvas.makeSurface(SkImageInfo::MakeN32Premul(272, 32));
+        if (!target || !target->recordingContext()) {
+            return;
+        }
+        SkBitmap cursorPixels;
+        auto cursorTarget = canvas.makeSurface(SkImageInfo::MakeN32Premul(16, 16));
+        Require(static_cast<bool>(cursorTarget), "create a GPU cursor input fixture");
+        auto cursorImage = cursorTarget->makeImageSnapshot();
+        Require(
+            cursorImage && cursorImage->isTextureBacked() &&
+                !RasterizeCursor({.image_ = cursorImage}, cursorPixels),
+            "reject a GPU texture rather than downloading it for the native cursor");
+        Require(CheckNativeSolidRects(canvas), "batch opaque GPU fills without changing pixels");
+        const auto stacking = canvas.makeSurface(SkImageInfo::MakeN32Premul(1024, 1024));
+        Require(static_cast<bool>(stacking), "allocate GPU surface for sibling stacking");
+        CheckElementStacking(*stacking);
+        CheckElementStates(*stacking);
+        Require(
+            CheckTileDamageAndScale(canvas),
+            "GPU tile damage and fractional scale match direct pixels");
+        auto&      drawing    = *target->getCanvas();
+        const auto bounds = SkRect::MakeWH(272, 32);
+        int recordings = 0;
+        const auto paint = [&](SkCanvas& recorder, std::span<const SkRect>) {
+            ++recordings;
+            recorder.drawColor(SK_ColorGREEN);
+        };
+        std::uint32_t color = 0;
+        const SkPixmap pixel(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
+        tilePixels = cache.Draw(drawing, bounds, 1, paint) &&
+                     cache.Draw(drawing, bounds, 1, paint) && recordings == 1 &&
+                     cache.GetResidentTextureCount() == 2 &&
+                     target->readPixels(pixel, 260, 8) && pixel.getColor(0, 0) == SK_ColorGREEN;
+    });
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        gpuFrame = frame.render_mode_ == RenderMode::GPU &&
+                   frame.gpu_readback_ == Window::Clock::duration::zero();
+    });
+    const auto deadline = Window::Clock::now() + 4s;
+    while (!(gpuFrame && tilePixels) && Window::Clock::now() < deadline && app.Pump(20ms)) {
+    }
+    window->SetFrameSubmissionCallback({});
+    probe->SetDrawHandler({});
+    window->Close();
+    Require(gpuFrame && tilePixels, "submit a GPU frame and draw cached GPU tile pixels");
+}
+
+/**
+ * @brief Keep an owned GPU window and its owner alive through a nested close dispatch.
+ * @param app Native application providing the drawable and the nested pump.
+ */
+void CheckNativeDrawRetirement(Application& app) {
+    using namespace std::chrono_literals;
+    auto main = app.OpenWindow({.title_ = "NXR paint lifetime main", .render_mode_ = RenderMode::CPU});
+    Require(static_cast<bool>(main), "open the native paint lifetime main window");
+    std::vector<int> retired;
+    auto owner = Dialog::Open(app, {.title_ = "NXR paint lifetime owner", .owner_ = main,
+                                    .render_mode_ = RenderMode::CPU},
+                              std::make_shared<Element>(), [&] { retired.push_back(2); });
+    Require(static_cast<bool>(owner), "open the owner whose native teardown is observed");
+    auto probe = std::make_shared<CanvasView>();
+    bool drew = false;
+    std::shared_ptr<Window> dialog;
+    probe->SetDrawHandler([&](SkCanvas& canvas, const SkRect&) {
+        if (drew || !canvas.recordingContext()) {
+            return;
+        }
+        drew = true;
+        owner->Close();
+        Require(dialog->IsClosed() && app.Pump(0ms), "process a nested close during GPU drawing");
+        Require(retired.empty(), "retain the drawing branch until its native frame scope exits");
+    });
+    dialog = Dialog::Open(app, {.title_ = "NXR paint lifetime dialog", .owner_ = owner},
+                          probe, [&] { retired.push_back(1); });
+    Require(static_cast<bool>(dialog), "open the owned GPU drawable");
+    const auto deadline = Window::Clock::now() + 4s;
+    while (retired.size() < 2 && Window::Clock::now() < deadline && app.Pump(20ms)) {
+    }
+    probe->SetDrawHandler({});
+    Require(drew && retired == std::vector<int>{1, 2},
+            "retire the drawable before its owner after paint returns");
+    main->Close();
+    Require(app.Pump(0ms), "retire the test's main window");
+}
+
+/**
+ * @brief Verify custom dialog ownership and message-box results.
+ * @param app Native application hosting the modal windows.
+ * @param owner Window which temporarily loses modal input.
+ */
+void CheckDialogs(Application& app, const std::shared_ptr<Window>& owner) {
+    using namespace std::chrono_literals;
+    std::string error;
+    auto root = BuildLayoutXml(R"(<Flex><Label text="Custom dialog" /></Flex>)", {}, error);
+    std::weak_ptr<Element> content = root;
+    int completions = 0;
+    auto dialog = Dialog::Open(app, {.owner_ = owner, .render_mode_ = RenderMode::CPU},
+        std::move(root), [&] {
+            Require(!owner->IsInputBlocked() && content.expired(), "release modal content, then notify");
+            ++completions;
+        });
+    Require(dialog && !content.expired() && owner->IsInputBlocked(), "retain a custom XML dialog");
+    dialog->Close();
+    Require(app.Pump(0ms) && completions == 1, "deliver one custom dialog completion");
+
+    MessageBoxOptions options;
+    options.window_.title_ = "NXR message box check";
+    options.window_.owner_ = owner;
+    options.window_.render_mode_ = RenderMode::CPU;
+    options.message_ = "Keep the current changes?";
+    options.buttons_ = {"Discard", "Keep"};
+    options.default_button_ = 1;
+    options.cancel_button_ = 0;
+    std::optional<std::size_t> selection;
+    const auto show = [&] {
+        return MessageBox::Show(app, options, [&](auto index) {
+            Require(!owner->IsInputBlocked(), "restore owner input before the message-box result");
+            selection = index;
+            ++completions;
+        });
+    };
+
+    auto box = show();
+    Require(box && box->RequestClose() && app.Pump(0ms) && completions == 2 && !selection,
+            "closing the native message box dismisses it without choosing an action");
+#if defined(__APPLE__)
+    box = show();
+    Require(box && SendAppKitDialogCommand(options.window_.title_, true),
+            "deliver Enter to the open AppKit message box");
+    Require(box->IsClosed(), "Enter closes the AppKit message box");
+    Require(app.Pump(0ms) && completions == 3 && selection == 1,
+            "deliver the default message-box action result");
+    box = show();
+    Require(box && SendAppKitDialogCommand(options.window_.title_, false),
+            "deliver Escape to the open AppKit message box");
+    Require(box->IsClosed(), "Escape closes the AppKit message box");
+    Require(app.Pump(0ms) && completions == 4 && selection == 0,
+            "deliver the configured cancel action result");
+#endif
+}
+
+/**
+ * @brief Open native windows and verify display timing, IME and ownership.
+ * @param kind Requested desktop backend.
+ */
+void CheckNative(BackendKind kind) {
+    using namespace std::chrono_literals;
+    auto app = Application::Create(kind);
+    Require(static_cast<bool>(app) && !app->GetScreens().empty(), "open native desktop");
+    Require(
+        !app->OpenWindow({.min_width_ = 200, .max_width_ = 100}),
+        "reject contradictory native window size limits");
+    auto window = app->OpenWindow({
+        .title_       = "NXR UI integration check",
+        .width_       = 380,
+        .height_      = 300,
+        .resizable_   = false,
+        .borderless_  = true,
+        .draggable_   = false,
+        .min_width_   = 400,
+        .render_mode_ = RenderMode::CPU,
+    });
+    Require(static_cast<bool>(window), "create native window");
+    const bool checkStandaloneVSync = app->GetBackend() == BackendKind::WAYLAND;
+    if (checkStandaloneVSync) {
+        // An explicit tick must work even without a frame callback attached to the first buffer.
+        window->SetVSyncEnabled(false);
+    }
+    auto field     = std::make_shared<TextField>();
+    auto host      = ElementHost::Attach(window, field);
+    bool tick      = false;
+    bool timedOut  = false;
+    bool submitted = false;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        Require(
+            frame.metrics_.pixel_width_ > 0 && frame.metrics_.pixel_height_ > 0 &&
+                frame.draw_started_ <= frame.draw_finished_ &&
+                frame.draw_finished_ <= frame.submitted_ &&
+                frame.gpu_readback_ == Window::Clock::duration::zero(),
+            "report only successful drawable submissions with ordered timings");
+        if (frame.display_paced_) {
+            Require(
+                frame.display_tick_ &&
+                    frame.display_tick_->requested_ <= frame.display_tick_->received_ &&
+                    frame.display_tick_->received_ <= frame.draw_started_,
+                "record ordered timing for the observed native tick");
+            if (app->GetBackend() == BackendKind::X11) {
+                Require(
+                    frame.display_tick_->sequence_ && frame.display_tick_->native_time_us_,
+                    "report the X11 server counter and event timestamp");
+            }
+            submitted = true;
+            window->SetFrameSubmissionCallback({});
+        }
+    });
+    Require(
+        window->HasVSync() && window->RequestVSync([&](Window::Clock::time_point) { tick = true; }),
+        "request native display tick");
+    const auto timeout = app->StartTimer(2s, false, [&] {
+        timedOut = true;
+        window->Close();
+    });
+    Require(timeout != 0, "schedule UI timer");
+    while ((!tick || !submitted) && !timedOut && app->Pump(2s)) {
+    }
+    app->CancelTimer(timeout);
+    Require(
+        tick && submitted && !timedOut, "deliver a native display tick and submit the paced frame");
+    window->SetVSyncEnabled(false);
+    std::size_t clockTicks = 0;
+    Require(
+        window->RequestDisplayTick([&](Window::Clock::time_point) {
+            ++clockTicks;
+            Require(
+                window->RequestDisplayTick([&](Window::Clock::time_point) { ++clockTicks; }),
+                "queue a second clock-only callback from the first");
+        }),
+        "request a native display tick without a repaint");
+    const auto clockDeadline = Window::Clock::now() + 2s;
+    while (clockTicks < 2 && Window::Clock::now() < clockDeadline && app->Pump(20ms)) {
+    }
+    // This native desktop can expose the window independently of either tick. The private
+    // Wayland compositor separately checks that a clock-only request emits no buffer.
+    Require(clockTicks == 2, "deliver both chained clock-only callbacks");
+    window->SetVSyncEnabled(true);
+#if defined(__APPLE__)
+    Require(field->RequestFocus(), "focus the hosted AppKit editor");
+    Require(CheckAppKitCursorUpdate(*window), "resolve native AppKit text cursor tracking");
+    Require(CheckAppKitIme(*field), "AppKit native IME integration");
+    Require(CheckAppKitEmojiCaret(*field), "AppKit places the caret after emoji before painting");
+    Require(CheckAppKitCaret(*app, *field), "AppKit caret blinks and restarts after input");
+    auto spin = std::make_shared<DoubleSpinBox>();
+    Require(
+        host->SetRoot(spin) && spin->SetRange(-1, 1) &&
+            spin->GetChildren().front()->RequestFocus() && CheckAppKitSpinBox(*spin),
+        "AppKit native numeric preedit, commit and stepping");
+    auto split = std::make_shared<SplitView>();
+    Require(
+        split->AddChild(std::make_shared<SplitPane>()) &&
+            split->AddChild(std::make_shared<SplitPane>()) && host->SetRoot(split),
+        "host a native splitter");
+    const auto viewport = window->GetMetrics();
+    split->Layout(SkSize::Make(
+        viewport.pixel_width_ / viewport.scale_, viewport.pixel_height_ / viewport.scale_));
+    Require(
+        split->RequestFocus() && CheckAppKitSplitKeyboard(*split), "AppKit native splitter arrow");
+#endif
+    const auto metrics = window->GetMetrics();
+    Require(
+        static_cast<int>(metrics.pixel_width_ / metrics.scale_) >= 399,
+        "native window applies the requested minimum client width");
+    auto tool = app->OpenWindow({
+        .title_       = "NXR UI utility check",
+        .width_       = 220,
+        .height_      = 160,
+        .tool_window_ = true,
+        .owner_       = window,
+    });
+    Require(tool && tool->GetOwner() == window, "create an owned native tool window");
+#if defined(__APPLE__)
+    Require(CheckAppKitWindowStyles(), "native AppKit borderless and utility styles");
+    Require(CheckAppKitClipboard(), "private native pasteboard round-trip");
+#endif
+    Require(!app->OpenWindow({.modal_ = true}), "reject a modal window without an owner");
+    auto dialog =
+        app->OpenWindow({.title_ = "NXR UI modal check", .modal_ = true, .owner_ = window});
+    Require(dialog && !dialog->IsInputBlocked(), "open an interactive owner-modal window");
+    Require(window->IsInputBlocked() && tool->IsInputBlocked(), "block the owner's other windows");
+#if defined(__APPLE__)
+    Require(CheckAppKitModalInput(true), "AppKit suppresses pointer input behind the modal");
+#endif
+    Require(
+        !window->RequestClose() && !tool->RequestClose(), "block native close behind the modal");
+    Require(!app->OpenWindow({.modal_ = true, .owner_ = window}), "reject a second sibling modal");
+    auto nested =
+        app->OpenWindow({.title_ = "NXR UI nested check", .modal_ = true, .owner_ = dialog});
+    Require(nested && dialog->IsInputBlocked() && !nested->IsInputBlocked(), "open a nested modal");
+    Require(nested->RequestClose() && app->Pump(0ms), "close the nested dialog");
+    Require(!dialog->IsInputBlocked() && window->IsInputBlocked(), "restore the outer dialog");
+    Require(dialog->RequestClose() && app->Pump(0ms), "close the owner-modal dialog");
+    Require(!window->IsInputBlocked() && !tool->IsInputBlocked(), "restore the owner's input");
+    CheckDialogs(*app, window);
+#if defined(__APPLE__)
+    Require(CheckAppKitModalInput(false), "AppKit restores pointer input after the modal");
+    Require(CheckAppKitLiveResize(*app), "reflow and present during AppKit event tracking");
+    std::string_view popupFailure;
+    const bool popupPassed = CheckAppKitToolPopup(*app, popupFailure);
+    Require(popupPassed, popupFailure);
+    Require(CheckAppKitWindowActions(*app), "apply AppKit window actions and stacking");
+#elif defined(_WIN32)
+    Require(CheckWin32Paint(*app), "layout and submit only through the Win32 paint procedure");
+    Require(CheckWin32Input(*app), "isolate Win32 input across focus changes");
+    Require(CheckWin32WindowActions(*app), "apply Win32 window actions and stacking");
+    Require(CheckWin32Accessibility(*app), "expose the scene through Win32 UI Automation");
+#elif defined(__linux__)
+    if (app->GetBackend() == BackendKind::WAYLAND) {
+        Require(!window->SetAlwaysOnTop(true), "Wayland leaves persistent ordering to its shell");
+    }
+#endif
+    CheckNativeGpuTiles(*app);
+    window->Close();
+    Require(tool->IsClosed(), "closing an owner invalidates its tool window");
+    app->Run();
+}
+
+}
+}
+
+/**
+ * @brief Run the requested UI test cases.
+ * @param argc Process argument count.
+ * @param argv Process arguments.
+ * @return Zero if all checks pass.
+ */
+int main(int argc, char** argv) {
+#if defined(__APPLE__)
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-accessibility") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(app && XOS::UI::CheckAppKitAccessibility(*app), "expose the drawn AppKit controls");
+        std::cout << "AppKit native accessibility checks passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-ime-sessions") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        XOS::UI::Require(XOS::UI::CheckAppKitImeSessions(*app), "isolate AppKit editor sessions");
+        std::cout << "AppKit native IME sessions passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-web-view") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(app && XOS::UI::CheckAppKitWebView(*app), "compose a native WebView with Skia");
+        std::cout << "AppKit mixed WebView checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-popup") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        std::string_view failure;
+        const bool passed = XOS::UI::CheckAppKitToolPopup(*app, failure);
+        XOS::UI::Require(passed, failure);
+        std::cout << "AppKit native dropdown checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-clock") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        XOS::UI::Require(
+            XOS::UI::CheckAppKitNonKeyDisplayClock(*app), "pace a visible non-key AppKit window");
+        std::cout << "AppKit non-key native display clock passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-window") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        XOS::UI::Require(XOS::UI::CheckAppKitWindowActions(*app), "apply AppKit window actions");
+        std::cout << "AppKit window actions passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-resize") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        XOS::UI::Require(
+            XOS::UI::CheckAppKitLiveResize(*app), "reflow and present during AppKit event tracking");
+        std::cout << "AppKit raster and live resize checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-metal-recovery") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        XOS::UI::Require(
+            XOS::UI::CheckAppKitMetalRecovery(*app), "recover and present after Metal failure");
+        std::cout << "AppKit Metal drawable and renderer recovery passed\n";
+        return 0;
+    }
+#endif
+#if defined(__linux__)
+    if (argc == 4 && std::string_view(argv[1]) == "--native-egl-recovery") {
+        const std::string_view backend = argv[2];
+        const std::string_view phase   = argv[3];
+        XOS::UI::Require(backend == "wayland" || backend == "x11", "select Wayland or X11");
+        XOS::UI::Require(
+            phase == "swap-initial" || phase == "swap-mapped" || phase == "bind-mapped",
+            "select an EGL failure phase");
+        XOS::UI::Require(
+            XOS::UI::CheckEglRecovery(
+                backend == "wayland" ? XOS::UI::BackendKind::WAYLAND : XOS::UI::BackendKind::X11,
+                phase),
+            "continue native frames after an EGL failure");
+        std::cout << backend << " EGL recovery passed " << phase << '\n';
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-x11-resize-burst") {
+        XOS::UI::Require(XOS::UI::CheckX11ResizeBurst(), "submit one latest-size X11 frame");
+        return 0;
+    }
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-wayland-configure") {
+        const std::string_view renderer = argc == 3 ? argv[2] : "cpu";
+        XOS::UI::Require(
+            renderer == "cpu" || renderer == "gpu", "select CPU or GPU resize drawing");
+        XOS::UI::Require(
+            XOS::UI::CheckWaylandConfigure(
+                renderer == "gpu" ? XOS::UI::RenderMode::GPU : XOS::UI::RenderMode::CPU),
+            "submit the latest Wayland geometry");
+        std::cout << "Wayland configure, buffer release and native callback checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-x11-window") {
+        XOS::UI::Require(XOS::UI::CheckX11WindowActions(), "apply X11 window actions and stacking");
+        XOS::UI::Require(XOS::UI::CheckX11PresentReentrancy(), "retire windows during X11 Present");
+        XOS::UI::Require(
+            XOS::UI::CheckX11PresentedPixels(), "present oriented GPU pixels after resize");
+        std::cout << "X11 window actions, nested dispatch and presented pixels passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-x11-input") {
+        XOS::UI::Require(
+            XOS::UI::CheckX11Input(), "deliver X11 keyboard and composition events");
+        std::cout << "X11 keyboard and composition checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-wayland-input") {
+        XOS::UI::Require(
+            XOS::UI::CheckWaylandInput(), "deliver Wayland keyboard and composition events");
+        std::cout << "Wayland keyboard and composition checks passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-wayland-ime") {
+        XOS::UI::Require(XOS::UI::CheckWaylandIme(), "apply native Wayland input method transactions");
+        std::cout << "Wayland IME transaction, undo and focus checks passed\n";
+        return 0;
+    }
+#endif
+#if defined(_WIN32)
+    if (argc == 2 && std::string_view(argv[1]) == "--native-win32-accessibility") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::WINDOWS);
+        XOS::UI::Require(
+            app && XOS::UI::CheckWin32Accessibility(*app),
+            "expose the Win32 UI Automation fragment");
+        std::cout << "Win32 UI Automation checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-win32-window") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::WINDOWS);
+        XOS::UI::Require(static_cast<bool>(app), "open Win32 desktop");
+        XOS::UI::Require(XOS::UI::CheckWin32Paint(*app), "layout and submit through WM_PAINT");
+        XOS::UI::Require(
+            XOS::UI::CheckWin32Input(*app), "isolate Win32 input across focus changes");
+        XOS::UI::Require(XOS::UI::CheckWin32WindowActions(*app), "apply Win32 stacking and state");
+        std::cout << "Win32 window and input checks passed\n";
+        return 0;
+    }
+#endif
+    if (argc > 1 && std::string_view(argv[1]) == "--benchmark-dense") {
+        const bool extended = argc == 3 && std::string_view(argv[2]) == "50000";
+        return (argc == 2 || extended) && XOS::UI::CheckDensePaint(std::cout, extended) ? 0 : 1;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--benchmark-dense-native") {
+        using namespace XOS::UI;
+        const std::string_view size     = argc > 2 ? argv[2] : "50000";
+        const std::string_view renderer = argc > 3 ? argv[3] : "gpu";
+        const std::string_view scene    = argc > 4 ? argv[4] : "custom";
+        if (argc > 5 || (size != "20000" && size != "50000") ||
+            (renderer != "cpu" && renderer != "gpu") ||
+            (scene != "custom" && scene != "fills" && scene != "damage")) {
+            std::cerr << "Usage: ui_tests --benchmark-dense-native [20000|50000] [gpu|cpu] "
+                         "[custom|fills|damage]\n";
+            return 1;
+        }
+        auto app = Application::Create();
+        if (!app) {
+            std::cerr << "Could not open the native desktop for the dense benchmark.\n";
+            return 1;
+        }
+        const auto mode = renderer == "gpu" ? RenderMode::GPU : RenderMode::CPU;
+        return CheckNativeDensePaint(*app, std::cout, size == "50000", mode, scene) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--show-dense-tiles") {
+        using namespace XOS::UI;
+        auto app = Application::Create();
+        return app && CheckNativeDensePaint(*app, std::cout, true, RenderMode::GPU, "show") ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-tiles") {
+        return XOS::UI::CheckTilePaint(std::cout) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-list-heights") {
+        return XOS::UI::CheckListHeightPerformance(std::cout) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-layout") {
+        return XOS::UI::CheckDenseLayout(std::cout) ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-gpu") {
+        auto app = XOS::UI::Application::Create();
+        XOS::UI::Require(static_cast<bool>(app), "open a desktop session for the GPU test");
+        XOS::UI::CheckNativeGpuTiles(*app);
+        XOS::UI::CheckNativeDrawRetirement(*app);
+        std::cout << "Native GPU frame and tiles passed\n";
+        return 0;
+    }
+    XOS::UI::CheckBuilder();
+    XOS::UI::CheckUnavailableWebView();
+    XOS::UI::CheckElementTransforms();
+    const auto stacking = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1024, 1024));
+    XOS::UI::Require(static_cast<bool>(stacking), "allocate raster surface for sibling stacking");
+    XOS::UI::CheckElementStacking(*stacking);
+    XOS::UI::CheckElementStates(*stacking);
+    XOS::UI::CheckCustomComponent();
+    XOS::UI::CheckThemeAppearance();
+    XOS::UI::CheckEditorOutline();
+    XOS::UI::CheckButtonAppearance();
+    XOS::UI::CheckDrawingMutation();
+    XOS::UI::CheckList();
+    XOS::UI::Require(XOS::UI::CheckListHeightIndex(), "validate batch height index boundaries");
+    XOS::UI::CheckSizedList();
+    XOS::UI::CheckSizedListUpdates();
+    XOS::UI::CheckListViewportPainting();
+    XOS::UI::CheckMeasuredList();
+    XOS::UI::CheckLayoutDirtiness();
+    XOS::UI::CheckYogaFlexLines();
+    XOS::UI::CheckYogaStyleEdges();
+    XOS::UI::CheckYogaPixelRounding();
+    XOS::UI::CheckTileCache();
+    XOS::UI::CheckScrollMotion();
+    XOS::UI::CheckCursorStyles();
+    XOS::UI::CheckLocalizedLayout();
+    XOS::UI::CheckViewAnimations();
+    XOS::UI::CheckFrameActions();
+    XOS::UI::CheckListReentrancyAndInput();
+    XOS::UI::CheckContainers();
+    XOS::UI::CheckComboBox();
+    XOS::UI::CheckCalendars();
+    XOS::UI::CheckEditableDatePicker();
+    XOS::UI::CheckDateRangePicker();
+    XOS::UI::CheckAnchoredPopup();
+    XOS::UI::CheckStackedView();
+    XOS::UI::CheckSplitView();
+    XOS::UI::CheckSpinBox();
+    XOS::UI::CheckAssetsAndEditing();
+    XOS::UI::CheckEmojiCaret();
+    XOS::UI::CheckImmediateCandidateGeometry();
+    XOS::UI::CheckEditorVerticalAlignment();
+    XOS::UI::CheckSingleLineVerticalAlignment();
+    XOS::UI::CheckSingleLineCaretAlignment();
+    XOS::UI::CheckReentrantFocus();
+    XOS::UI::CheckByteAddressedIme();
+    XOS::UI::CheckClipboardAndDragging();
+    XOS::UI::CheckClosePolicy();
+    if (argc > 1) {
+        const std::string_view mode(argv[1]);
+        if (mode == "--native" || mode == "--native-x11" || mode == "--native-wayland") {
+            const auto kind = mode == "--native-x11"       ? XOS::UI::BackendKind::X11
+                              : mode == "--native-wayland" ? XOS::UI::BackendKind::WAYLAND
+                                                           : XOS::UI::BackendKind::AUTOMATIC;
+            XOS::UI::CheckNative(kind);
+        }
+    }
+    std::cout << "UI checks passed\n";
+    return 0;
+}

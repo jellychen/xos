@@ -1,0 +1,158 @@
+/**
+ * @file frame.h
+ * @brief Backend-neutral frame in execution order. Reused by the compositor on subsequent frames.
+ */
+
+#ifndef NXR_ADAPTER_FRAME_H
+#define NXR_ADAPTER_FRAME_H
+
+#include "../core/mesh-instance-stats.h"
+#include "../postprocess/pass/bokeh.h"
+#include "../postprocess/pass/halftone-atlas.h"
+#include "../postprocess/pass/halftone.h"
+#include "../postprocess/pass/image-pass.h"
+#include "../postprocess/pass/lut.h"
+#include "../postprocess/pass/outline.h"
+#include "../postprocess/pass/render-pixelated.h"
+#include "../postprocess/pass/smaa-weights.h"
+#include "../postprocess/pass/occlusion-pass.h"
+#include "../postprocess/pass/shader-pass.h"
+#include "../postprocess/pass/unreal-bloom-composite.h"
+#include "canvas-instance.h"
+#include "pass/canvas-pass.h"
+#include "pass/clear-pass.h"
+#include "pass/composite-pass.h"
+#include "pass/copy-color.h"
+#include "pass/depth-preview-pass.h"
+#include "pass/draw-pass.h"
+#include "draw.h"
+#include "pass/output-pass.h"
+#include "scene-lighting.h"
+#include "pass/skia-pass.h"
+#include "frame-target.h"
+#include "planar-depth-uniforms.h"
+#include "../postprocess/pass/transition.h"
+
+#include <memory>
+#include <optional>
+#include <variant>
+#include <vector>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Backend-neutral frame in execution order. Reused by the compositor on subsequent frames.
+ */
+struct Frame {
+    /**
+     * @brief Physical attachments in planning order. Slot zero is the host or readback target.
+     */
+    std::vector<FrameTarget> targets_;
+
+    /**
+     * @brief Transient color attachments available to sequential View and frame effects.
+     */
+    std::vector<unsigned> post_process_scratch_;
+
+    /**
+     * @brief Reflected scene attachments reusable once an earlier View has drawn its mirrors.
+     */
+    std::vector<unsigned> planar_scratch_;
+
+    /**
+     * @brief Depth reconstruction and blending data for captures that read shader-visible depth.
+     */
+    std::vector<PlanarDepthUniforms> planar_depth_;
+
+    /**
+     * @brief Intermediate parent attachments that nested View effects must keep alive.
+     */
+    std::vector<unsigned> occupied_scratch_;
+
+    /**
+     * @brief Lazily sampled film grain phase shared by every animated Film pass in a submission.
+     */
+    std::optional<float> film_phase_;
+
+    /**
+     * @brief Shared packet storage addressed by draw passes.
+     */
+    std::vector<Draw> draws_;
+
+    /**
+     * @brief Exact native command counts accumulated by scene encoders on the submission thread.
+     */
+    mutable MeshInstanceStats mesh_instance_stats_;
+
+    /**
+     * @brief Record a native color draw of an InstancedMesh placement or batch.
+     * @param draw First placement represented by the command that was just recorded.
+     * @param count Number of placements submitted by that command.
+     */
+    void RecordMeshInstances(const Draw& draw, std::size_t count) const noexcept {
+        if (draw.instance_group_) {
+            mesh_instance_stats_.placements_ += count;
+            ++mesh_instance_stats_.draw_calls_;
+        }
+    }
+
+    /**
+     * @brief World-space lighting for each scene draw pass.
+     */
+    std::vector<SceneLighting> lighting_;
+
+    /**
+     * @brief Stable owner of light-space shadow plans shared by scene samples.
+     */
+    std::vector<std::unique_ptr<const ShadowPlan>> shadow_plans_;
+
+    /**
+     * @brief Packed rectangle instances addressed by canvas passes.
+     */
+    std::vector<CanvasInstance> canvas_;
+
+    /**
+     * @brief Independent Skia layers with targets kept live through their composite passes.
+     */
+    std::vector<SkiaPass> skia_;
+
+    /**
+     * @brief Format for newly prepared offscreen content, including update-only submissions.
+     */
+    bool hdr_{};
+
+    /**
+     * @brief Return whether intermediate color must preserve values above one.
+     */
+    [[nodiscard]] bool Hdr() const noexcept {
+        return hdr_;
+    }
+
+    /**
+     * @brief Ordered 3D, canvas, and composition passes.
+     */
+    std::vector<std::variant<
+        ClearPass,
+        DrawPass,
+        CanvasPass,
+        DepthPreviewPass,
+        CompositePass,
+        CopyColorPass,
+        OutputPass,
+        BokehPass,
+        OcclusionPass,
+        RenderPixelatedPass,
+        OutlinePass,
+        UnrealBloomCompositePass,
+        SmaaWeightsPass,
+        LutPass,
+        HalftoneAtlasPass,
+        HalftonePass,
+        TransitionPass,
+        ShaderPass,
+        PostProcessPass>>
+        passes_;
+};
+
+}  // namespace XOS::Nerion::Detail
+#endif

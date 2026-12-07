@@ -1,0 +1,476 @@
+/**
+ * @file lit-draw.h
+ * @brief Translates public material settings into the three backend shader interfaces.
+ */
+
+#ifndef NXR_ADAPTER_LIT_DRAW_H
+#define NXR_ADAPTER_LIT_DRAW_H
+
+#include "draw.h"
+#include "material-data-layout.h"
+#include "raster-instance.h"
+#include "texture-uv.h"
+
+#include <glm/ext/matrix_transform.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Packed data and borrowed texture references for one lit draw.
+ */
+struct LitDraw {
+    /**
+     * @brief First material vector assigned to the UV rows.
+     */
+    static constexpr unsigned uv_offset_ = 11;
+
+    /**
+     * @brief Strength-weighted anisotropy direction and map presence, following the UV rows.
+     */
+    static constexpr unsigned anisotropy_offset_ = uv_offset_ + 2 * unsigned(TextureUvSlot::COUNT);
+
+    /**
+     * @brief Thin-film coverage, index of refraction, and thickness range in nanometers.
+     */
+    static constexpr unsigned iridescence_offset_ = anisotropy_offset_ + 1;
+
+    /**
+     * @brief Linear fiber reflectance and perceptual roughness.
+     */
+    static constexpr unsigned sheen_offset_ = iridescence_offset_ + 1;
+
+    /**
+     * @brief Rough diffuse factor, map presence, and first metadata row of the data atlas.
+     */
+    static constexpr unsigned diffuse_roughness_offset_ = sheen_offset_ + 1;
+    static constexpr unsigned material_data_offset_     = diffuse_roughness_offset_ + 1;
+
+    // These vector indices match the lit fragment layouts in GLES, Metal, and Vulkan.
+    static_assert(diffuse_roughness_offset_ == 52 && material_data_offset_ == 53 &&
+                  material_data_offset_ + MaterialDataLayout::COUNT == 59);
+
+    /**
+     * @brief Material bit selecting wavelength-dependent transmission in the lit shader.
+     */
+    static constexpr unsigned dispersion_bit_ = 1u << 15;
+
+    /**
+     * @brief Material bits selecting a normal-only output and its flat shading option.
+     */
+    static constexpr unsigned normal_bit_ = 1u << 16;
+    static constexpr unsigned flat_normal_bit_ = 1u << 17;
+
+    /**
+     * @brief This opaque mesh is integrated by the separate world-space emitter solver.
+     */
+    static constexpr unsigned world_emitter_bit_ = 1u << 18;
+
+    /**
+     * @brief Exclude the material from the current View's fog.
+     */
+    static constexpr unsigned no_fog_bit_ = 1u << 19;
+
+    /**
+     * @brief Select the view-space material capture and its optional baked texture.
+     */
+    static constexpr unsigned matcap_bit_     = 1u << 20;
+    static constexpr unsigned matcap_map_bit_ = 1u << 21;
+
+    /**
+     * @brief Apply the Toon ramp to direct-light irradiance.
+     */
+    static constexpr unsigned toon_bit_ = 1u << 22;
+
+    /**
+     * @brief Output shadow color and coverage through the shared atlas sampling path.
+     */
+    static constexpr unsigned shadow_material_bit_ = 1u << 23;
+
+    /**
+     * @brief Select unlit sprite color in the signed depth/output selector lane.
+     */
+    static constexpr float sprite_output_ = -5.0f;
+    static_assert(static_cast<float>(DepthPacking::RGBA) < -sprite_output_);
+
+    /**
+     * @brief Material uniforms in shader order, including height controls and blend coverage.
+     */
+    std::array<glm::vec4, material_data_offset_ + MaterialDataLayout::row_count_> parameters_{};
+
+    /**
+     * @brief Borrowed extension sources and their optional packed sampler metadata.
+     */
+    MaterialDataLayout material_data_;
+
+    /**
+     * @brief Normal transform with the orientation sign in its bottom-right component.
+     */
+    Matrix normal_matrix_;
+
+    /**
+     * @brief Base, property, surface, emission, and model-specific occlusion or opacity maps.
+     */
+    std::array<const std::shared_ptr<const Texture>*, 5> maps_;
+
+    /**
+     * @brief Shared binding for PBR specular intensity or classic baked irradiance.
+     */
+    const std::shared_ptr<const Texture>* specular_or_light_map_{};
+
+    /**
+     * @brief Shared binding for specular color, Lambert environment strength, Phong AO, or Toon.
+     */
+    const std::shared_ptr<const Texture>* specular_color_slot_{};
+
+    /**
+     * @brief Texture for vertex displacement, borrowed from the material.
+     */
+    const std::shared_ptr<const Texture>& displacement_map_;
+
+    /**
+     * @brief Whether back faces are enabled.
+     */
+    bool double_sided_;
+
+    /**
+     * @brief Collect surface settings and prepare the inverse-transpose normal transform.
+     * @param draw Draw that owns the source material for the lifetime of this packet.
+     */
+    explicit LitDraw(const Draw& draw)
+        : material_data_(draw.material_.Standard()),
+          displacement_map_(draw.material_.Surface()->displacement_map_) {
+        // MeshMaterial represents exactly one model, selected before this packet is constructed.
+        const auto* standard = draw.material_.Standard();
+        const auto* phong    = draw.material_.Phong();
+        const auto* lambert  = draw.material_.Diffuse();
+        const auto* toon     = draw.material_.Toon();
+        const auto* normal   = draw.material_.Normal();
+        const auto* matcap   = draw.material_.Matcap();
+        const auto* shadow   = draw.material_.Shadow();
+        const auto* depth    = draw.material_.Depth();
+        const auto* sprite   = draw.material_.SpriteSettings();
+        const auto& surface  = *draw.material_.Surface();
+        // Nonuniform scaling requires the inverse-transpose for vertex normals.
+        const glm::mat3 basis{draw.model_};
+        normal_matrix_ = RasterNormalMatrix(draw.model_);
+        double_sided_        = surface.double_sided_;
+
+        // Float4 packing uses the same column stride on each backend.
+        const auto  color    = draw.material_.color_;
+        const auto  emission = surface.emissive_;
+        const float normalSource =
+            surface.normal_map_
+                ? (surface.normal_map_space_ == NormalMapSpace::TANGENT ? 1.0f : 2.0f)
+                : (surface.bump_map_ ? 3.0f : 0.0f);
+        parameters_[0] = {color.r_, color.g_, color.b_, color.a_};
+        parameters_[1] = {
+            emission.r_ * surface.emissive_intensity_,
+            emission.g_ * surface.emissive_intensity_,
+            emission.b_ * surface.emissive_intensity_,
+            normalSource};
+        parameters_[3] = {
+            surface.normal_scale_.x_, surface.normal_scale_.y_, surface.alpha_test_, 0};
+        parameters_[4] = {
+            surface.bump_scale_,
+            surface.displacement_scale_,
+            surface.displacement_bias_,
+            displacement_map_ ? 1.0f : 0.0f};
+        parameters_[5] = {draw.material_.transparent_ ? 1.0f : 0.0f, 0, 0, 0};
+
+        // Keep uniform opacity separate from coverage so it cannot move alpha cutout edges.
+        parameters_[7].w = draw.material_.Opacity();
+        maps_            = {
+            (normal || shadow) ? nullptr : &draw.material_.map_,
+            nullptr,
+            surface.normal_map_ ? &surface.normal_map_ : &surface.bump_map_,
+            &surface.emissive_map_,
+            nullptr};
+        if (standard) {
+            // Square the Fresnel reflection amplitude at a dielectric's exterior surface.
+            // glTF's zero IOR sentinel uses the limiting Fresnel value and refraction direction.
+            const bool  legacyIor = standard->ior_ == 0.0f;
+            const float ior       = legacyIor ? 1e6f : std::max(1.0f, standard->ior_);
+            const float amplitude = legacyIor ? 1.0f : 1.0f - 2.0f / (ior + 1.0f);
+            parameters_[2]        = {
+                standard->roughness_, standard->metalness_, amplitude * amplitude, -1};
+            parameters_[3].w = std::clamp(standard->ao_map_intensity_, 0.0f, 1.0f);
+            maps_[1]         = &standard->metallic_roughness_map_;
+            maps_[4]         = &standard->ao_map_;
+            specular_or_light_map_ = &standard->specular_intensity_map_;
+            specular_color_slot_ = &standard->specular_color_map_;
+            const auto tint  = standard->specular_color_;
+            parameters_[9]   = {
+                tint.r_, tint.g_, tint.b_, std::clamp(standard->specular_intensity_, 0.0f, 1.0f)};
+            parameters_[5].w += (standard->specular_intensity_map_ ? 64 : 0) +
+                                (standard->specular_color_map_ ? 128 : 0);
+            if (standard->clearcoat_ > 0) {
+                // Cover, roughness and tangent normal gain belong to the top dielectric layer.
+                parameters_[10] = {
+                    standard->clearcoat_,
+                    standard->clearcoat_roughness_,
+                    standard->clearcoat_normal_scale_.x_,
+                    standard->clearcoat_normal_scale_.y_};
+                parameters_[5].w += (standard->clearcoat_map_ ? 256 : 0) +
+                                    (standard->clearcoat_roughness_map_ ? 512 : 0) +
+                                    (standard->clearcoat_normal_map_ ? 1024 : 0);
+            }
+            if (standard->anisotropy_ > 0) {
+                // Bake rotation once per draw. The shader rotates and scales the map direction.
+                const float strength = std::min(standard->anisotropy_, 1.0f);
+                const float rotation = standard->anisotropy_rotation_;
+                parameters_[anisotropy_offset_] = {
+                    strength * std::cos(rotation), strength * std::sin(rotation), strength,
+                    standard->anisotropy_map_ ? 1.0f : 0.0f};
+            }
+            if (material_data_.FilmEnabled()) {
+                parameters_[iridescence_offset_] = {
+                    std::min(standard->iridescence_, 1.0f),
+                    std::max(standard->iridescence_ior_, 1.0f),
+                    std::max(0.0f, standard->iridescence_thickness_min_),
+                    std::max(0.0f, standard->iridescence_thickness_max_)};
+                parameters_[5].w += (standard->iridescence_map_ ? 2048 : 0) +
+                                    (standard->iridescence_thickness_map_ ? 4096 : 0);
+            }
+            if (material_data_.SheenEnabled()) {
+                const auto color = standard->sheen_color_;
+                parameters_[sheen_offset_] = glm::clamp(
+                    glm::vec4{color.r_, color.g_, color.b_, standard->sheen_roughness_},
+                    glm::vec4{0}, glm::vec4{1});
+                parameters_[5].w += (standard->sheen_color_map_ ? 8192 : 0) +
+                                    (standard->sheen_roughness_map_ ? 16384 : 0);
+            }
+            if (standard->diffuse_roughness_ > 0) {
+                parameters_[diffuse_roughness_offset_] = {
+                    standard->diffuse_roughness_,
+                    standard->diffuse_roughness_map_ ? 1.0f : 0.0f,
+                    0,
+                    0};
+            }
+            if (draw.material_.Transmissive()) {
+                // Thickness is measured before node scaling, absorption after it.
+                const float distance = standard->attenuation_distance_;
+                const auto  color    = standard->attenuation_color_;
+                parameters_[6]       = {
+                    standard->transmission_,
+                    std::max(0.0f, standard->thickness_),
+                    ior,
+                    distance > 0 ? 1.0f / distance : 0};
+                parameters_[7] = {color.r_, color.g_, color.b_, parameters_[7].w};
+                parameters_[8] = {
+                    glm::length(basis[0]), glm::length(basis[1]), glm::length(basis[2]), 0};
+                // Split the F-to-C separation equally around the green reference index.
+                // The legacy zero-IOR limit keeps a single ray along the normal.
+                const float spread =
+                    legacyIor ? 0.0f : (ior - 1.0f) * 0.025f * standard->dispersion_;
+                if (spread > 0 && (ior - spread < ior || ior + spread > ior)) {
+                    // Preserve the negative standard-material tag while reusing its free magnitude.
+                    parameters_[2].w = -spread;
+                    parameters_[5].w += float(dispersion_bit_);
+                }
+                if (standard->transmission_map_) {
+                    parameters_[5].w += 16;
+                }
+                if (standard->thickness_map_) {
+                    parameters_[5].w += 32;
+                }
+            }
+        } else if (phong) {
+            parameters_[2] = {
+                phong->specular_.r_,
+                phong->specular_.g_,
+                phong->specular_.b_,
+                std::max(0.0001f, phong->shininess_)};
+            maps_[1] = &phong->specular_map_;
+            maps_[4] = &phong->alpha_map_;
+            if (phong->light_map_ && phong->light_map_intensity_ != 0.0f) {
+                specular_or_light_map_ = &phong->light_map_;
+                parameters_[9].x       = phong->light_map_intensity_;
+            }
+            if (phong->ao_map_ && phong->ao_map_intensity_ != 0.0f) {
+                // Keep specular, baked light, and alpha in their independent native bindings.
+                specular_color_slot_ = &phong->ao_map_;
+                parameters_[3].w     = phong->ao_map_intensity_;
+                parameters_[5].w     = 128;
+            }
+            if (phong->flat_shaded_) {
+                parameters_[5].w += static_cast<float>(flat_normal_bit_);
+            }
+        } else if (lambert) {
+            // Zero selects Lambert, between negative PBR tags and positive Phong exponents.
+            if (lambert->light_map_ && lambert->light_map_intensity_ != 0.0f) {
+                specular_or_light_map_ = &lambert->light_map_;
+                parameters_[9].x       = lambert->light_map_intensity_;
+            }
+            if (lambert->ao_map_intensity_ != 0.0f) {
+                maps_[1]         = &lambert->ao_map_;
+                parameters_[3].w = lambert->ao_map_intensity_;
+            }
+            maps_[4] = &lambert->alpha_map_;
+            if (lambert->flat_shaded_) {
+                parameters_[5].w = static_cast<float>(flat_normal_bit_);
+            }
+            if (toon) {
+                // Reuse the inactive specular-color binding for the Toon ramp.
+                specular_color_slot_ = &toon->gradient_map_;
+                parameters_[5].w += static_cast<float>(toon_bit_) +
+                                     (toon->gradient_map_ ? 128.0f : 0.0f);
+            }
+        } else if (matcap) {
+            // The property unit can sample a baked sphere after the normal is evaluated.
+            maps_[1] = &matcap->matcap_;
+            maps_[4] = &matcap->alpha_map_;
+            parameters_[5].w = static_cast<float>(
+                matcap_bit_ | (matcap->matcap_ ? matcap_map_bit_ : 0u) |
+                (matcap->flat_shaded_ ? flat_normal_bit_ : 0u));
+        } else if (depth) {
+            // Negative values select depth packing in the lane otherwise used for GLES shadow state.
+            parameters_[5].y = -static_cast<float>(depth->depth_packing_);
+            maps_[4]         = &depth->alpha_map_;
+        } else if (sprite) {
+            parameters_[5].x = draw.material_.Transparent() ? 1.0f : 0.0f;
+            parameters_[5].y = sprite_output_;
+            maps_[4]         = &sprite->alpha_map_;
+        } else if (shadow) {
+            // Coverage comes from the shadow atlas rather than a surface texture.
+            parameters_[5].w = static_cast<float>(shadow_material_bit_);
+        } else {
+            // The normal shader only uses surface maps and the opacity set above.
+            parameters_[5].w = static_cast<float>(
+                normal_bit_ | (normal->flat_shaded_ ? flat_normal_bit_ : 0u));
+        }
+        if (const auto* environment = draw.material_.EnvironmentParameters();
+            environment && environment->env_map_) {
+            // An explicit cube overrides scene irradiance even at zero reflectivity.
+            parameters_[10] = {
+                environment->reflectivity_,
+                std::clamp(environment->refraction_ratio_, 0.0f, 1.0f),
+                static_cast<float>(environment->combine_),
+                environment->env_map_mode_ == MeshEnvironmentParameters::Mapping::REFRACTION
+                    ? 1.0f : 0.0f};
+            if (environment->reflectivity_ != 0.0f) {
+                // Classic materials reuse the transmission vectors for the inverse cube rotation.
+                // The columns of Rx Ry Rz are the rows of its inverse.
+                const auto& angles = environment->env_map_rotation_;
+                Matrix rotation{1};
+                if (angles.x_ != 0.0f || angles.y_ != 0.0f || angles.z_ != 0.0f) {
+                    rotation = glm::rotate(rotation, angles.x_, glm::vec3{1, 0, 0});
+                    rotation = glm::rotate(rotation, angles.y_, glm::vec3{0, 1, 0});
+                    rotation = glm::rotate(rotation, angles.z_, glm::vec3{0, 0, 1});
+                }
+                parameters_[6] = rotation[0];
+                parameters_[7] = {glm::vec3(rotation[1]), parameters_[7].w};
+                parameters_[8] = rotation[2];
+                if (lambert && lambert->specular_map_) {
+                    specular_color_slot_ = &lambert->specular_map_;
+                    parameters_[5].w += 128;
+                }
+            }
+        }
+        // Only draws that use the authored tangent axes need the vertex-stage bitangent.
+        const bool coatNormal = standard && standard->clearcoat_ > 0 && standard->clearcoat_normal_map_;
+        const bool brush      = standard && standard->anisotropy_ > 0;
+        parameters_[8].w = normalSource == 1 || coatNormal || brush ? 1.0f : 0.0f;
+        // Float-backed uniform bitmask. Its bits skip the corresponding white fallback fetch.
+        parameters_[5].w += (Map(0) ? 1 : 0) + (!matcap && Map(1) ? 2 : 0) +
+                            (Map(3) ? 4 : 0) +
+                            (Map(4) && (!standard || parameters_[3].w > 0) ? 8 : 0);
+        if (draw.world_emitter_) {
+            parameters_[5].w += static_cast<float>(world_emitter_bit_);
+        }
+        if (!draw.material_.fog_) {
+            parameters_[5].w += static_cast<float>(no_fog_bit_);
+        }
+        if (draw.Wireframe()) {
+            // A rasterized edge has no polygon derivatives for a flat face normal.
+            parameters_[5].w = static_cast<float>(unsigned(parameters_[5].w) & ~flat_normal_bit_);
+        }
+
+        // Keep each map's UV routing independent even when it aliases another slot's pixels.
+        const bool secondaryUvs = !draw.geometry_->SecondaryUvs().empty();
+        const auto set = [&](TextureUvSlot slot, const std::shared_ptr<const Texture>& map) {
+            const auto rows = PackTextureUv(map, secondaryUvs);
+            const auto first = uv_offset_ + 2 * unsigned(slot);
+            parameters_[first]     = rows[0];
+            parameters_[first + 1] = rows[1];
+        };
+        set(TextureUvSlot::BASE, Map(0));
+        if (!matcap) {
+            // Matcap samples view-space coordinates and does not need a geometry UV transform.
+            set(TextureUvSlot::PROPERTY, Map(1));
+        }
+        set(TextureUvSlot::SURFACE, Map(2));
+        set(TextureUvSlot::EMISSIVE, Map(3));
+        set(TextureUvSlot::OCCLUSION, Map(4));
+        set(TextureUvSlot::DISPLACEMENT, displacement_map_);
+        set(TextureUvSlot::SPECULAR_INTENSITY, SpecularOrLightMap());
+        if (specular_color_slot_ && !toon) {
+            // The ramp address comes from normal/light alignment instead of mesh UVs.
+            set(TextureUvSlot::SPECULAR_COLOR, *specular_color_slot_);
+        }
+        if (standard) {
+            set(TextureUvSlot::TRANSMISSION, standard->transmission_map_);
+            set(TextureUvSlot::THICKNESS, standard->thickness_map_);
+            set(TextureUvSlot::CLEARCOAT, standard->clearcoat_map_);
+            set(TextureUvSlot::CLEARCOAT_ROUGHNESS, standard->clearcoat_roughness_map_);
+            set(TextureUvSlot::CLEARCOAT_NORMAL, standard->clearcoat_normal_map_);
+            if (material_data_.Source(MaterialDataLayout::ANISOTROPY)) {
+                set(TextureUvSlot::ANISOTROPY, standard->anisotropy_map_);
+            }
+            if (material_data_.Source(MaterialDataLayout::FILM)) {
+                set(TextureUvSlot::IRIDESCENCE, standard->iridescence_map_);
+            }
+            if (material_data_.Source(MaterialDataLayout::FILM_THICKNESS)) {
+                set(TextureUvSlot::IRIDESCENCE_THICKNESS, standard->iridescence_thickness_map_);
+            }
+            if (material_data_.Source(MaterialDataLayout::SHEEN_COLOR)) {
+                set(TextureUvSlot::SHEEN_COLOR, standard->sheen_color_map_);
+            }
+            if (material_data_.Source(MaterialDataLayout::SHEEN_ROUGHNESS)) {
+                set(TextureUvSlot::SHEEN_ROUGHNESS, standard->sheen_roughness_map_);
+            }
+            if (material_data_.Source(MaterialDataLayout::DIFFUSE_ROUGHNESS)) {
+                set(TextureUvSlot::DIFFUSE_ROUGHNESS, standard->diffuse_roughness_map_);
+            }
+        }
+        const auto& rows = material_data_.Rows();
+        std::ranges::copy(rows, parameters_.begin() + material_data_offset_);
+    }
+
+    /**
+     * @brief Borrow a bound map or an empty texture handle for a white fallback.
+     * @param slot Texture unit in shader order.
+     * @return Texture ownership token consumed by the backend texture cache.
+     */
+    [[nodiscard]] const std::shared_ptr<const Texture>& Map(std::size_t slot) const noexcept {
+        static const std::shared_ptr<const Texture> white;
+        return maps_[slot] ? *maps_[slot] : white;
+    }
+
+    /**
+     * @brief Borrow the model's texture occupying the shared specular or baked-light slot.
+     * @return The authored texture or an empty handle for the backend's white fallback.
+     */
+    [[nodiscard]] const std::shared_ptr<const Texture>& SpecularOrLightMap() const noexcept {
+        static const std::shared_ptr<const Texture> empty;
+        return specular_or_light_map_ ? *specular_or_light_map_ : empty;
+    }
+
+    /**
+     * @brief Borrow the model's texture occupying the shared specular color slot.
+     * @return The authored texture or an empty handle for the backend's white fallback.
+     */
+    [[nodiscard]] const std::shared_ptr<const Texture>& SpecularColorSlot() const noexcept {
+        static const std::shared_ptr<const Texture> empty;
+        return specular_color_slot_ ? *specular_color_slot_ : empty;
+    }
+
+};
+
+}  // namespace XOS::Nerion::Detail
+#endif

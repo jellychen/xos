@@ -1,0 +1,91 @@
+if not is_plat("macosx", "windows", "linux") then
+    raise("The UI module requires macOS, Windows, or Linux.")
+end
+
+local skia_root = get_config("skia_root")
+local skia_libdir = get_config("skia_libdir") or ""
+local expat_root = get_config("ui_expat_root") or ""
+local fmt_root = get_config("ui_fmt_root") or ""
+if not skia_root or skia_root == "" then
+    raise("Set --skia_root to a Skia SDK with the SVG, Skottie and desktop font modules.")
+end
+
+if is_plat("windows") and expat_root == "" then
+    add_requires("expat")
+end
+if fmt_root == "" then
+    add_requires("fmt >=10.0")
+end
+
+target("ui")
+    add_files("system-support.cc")
+    add_defines("XOS_UI_DESKTOP")
+    add_headerfiles("(system-support.h)", {prefixdir = "ui"})
+    add_includedirs("../..", {public = true})
+    add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
+    set_kind("static")
+    add_deps("common")
+    add_includedirs("..", "view/layout", {public = true})
+    add_sysincludedirs(skia_root, {public = true})
+    add_linkdirs(skia_libdir ~= "" and skia_libdir or path.join(skia_root, "lib"), {public = true})
+    local ui_skia_libs = get_config("ui_skia_libs") or ""
+    if ui_skia_libs ~= "" then
+        add_links(ui_skia_libs:split(","), {public = true})
+    end
+    add_links(get_config("skia_libs"):split(","), {public = true})
+
+    if fmt_root ~= "" then
+        add_sysincludedirs(path.join(fmt_root, "include"))
+        add_linkdirs(path.join(fmt_root, "lib"), {public = true})
+        add_links("fmt", {public = true})
+    else
+        add_packages("fmt", {public = true})
+    end
+
+    add_files("platform/*.cc", "builder/*.cc", "builder/xml/*.cc", "i18n/*.cc", "animation/*.cc",
+        "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/*/*.cc", "view/layout/yoga/*.cpp",
+        "view/layout/yoga/**/*.cpp")
+    add_headerfiles("(platform/*.h)", "(builder/*.h)", "(i18n/*.h)", "(animation/*.h)",
+        "(attr/*.h)", "(renderer/*.h)", "(renderer/*/*.h)", "(view/views.h)", "(view/*/*.h)",
+        {prefixdir = "ui"})
+    add_headerfiles("view/layout/(yoga/**.h)", "view/layout/(yoga/*.h)")
+
+    if expat_root ~= "" then
+        add_sysincludedirs(path.join(expat_root, "include"))
+        add_linkdirs(path.join(expat_root, "lib"), {public = true})
+        add_links("expat", {public = true})
+    elseif is_plat("windows") then
+        add_packages("expat", {public = true})
+    else
+        add_syslinks("expat", {public = true})
+    end
+
+    if is_plat("macosx") then
+        add_files("platform/backend/macos/*.mm")
+        add_mxflags("-fobjc-arc", {force = true})
+        add_defines("SK_METAL", "XOS_UI_APPKIT")
+        add_frameworks("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "CoreVideo",
+            "Foundation", "ImageIO", "Metal", "QuartzCore", "WebKit", {public = true})
+    elseif is_plat("windows") then
+        add_files("platform/backend/windows/*.cc")
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
+        local webview2_sdk = get_config("ui_webview2_sdk") or ""
+        if webview2_sdk ~= "" then
+            local headers = path.join(webview2_sdk, "build", "native", "include")
+            if not os.isfile(path.join(headers, "WebView2.h")) then
+                raise("--ui_webview2_sdk must point to an extracted Microsoft.Web.WebView2 SDK.")
+            end
+            add_sysincludedirs(headers)
+            add_defines("NXR_UI_WEBVIEW2")
+        end
+        add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
+            "oleaut32", "uiautomationcore", "opengl32", {public = true})
+    elseif is_plat("linux") then
+        add_files("platform/backend/linux/*.cc", "platform/backend/linux/x11/*.cc",
+            "platform/backend/linux/wayland/*.cc")
+        add_defines("SK_GL")
+        add_syslinks("X11-xcb", "X11", "xcb", "xcb-randr", "xcb-present", "xcb-render",
+            "wayland-client", "wayland-cursor", "wayland-egl", "xkbcommon", "fontconfig",
+            "freetype", "EGL", "pthread", "rt", {public = true})
+    end
+target_end()

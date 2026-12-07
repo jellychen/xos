@@ -1,0 +1,50 @@
+/**
+ * @file occlusion-pass.h
+ * @brief Fullscreen ambient obscurance, reflection and depth-guided filter operations.
+ */
+
+#ifndef NXR_POSTPROCESS_PASS_OCCLUSION_PASS_H
+#define NXR_POSTPROCESS_PASS_OCCLUSION_PASS_H
+
+#include <array>
+#include <optional>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Process a mesh-guided fullscreen stage alongside a native depth attachment.
+ */
+struct OcclusionPass {
+    /**
+     * @brief Normal guide, prior scalar image or scene radiance selected by the stage.
+     */
+    unsigned source_;
+
+    /**
+     * @brief Index of the attachment that owns the mesh guide depth.
+     */
+    unsigned depth_;
+
+    /**
+     * @brief Destination of the gather, filter, or diagnostic depth visualization.
+     */
+    unsigned target_;
+
+    /**
+     * @brief Projection, clip planes and stage selector, effect weights and optional GTAO box.
+     */
+    std::array<float, 32> controls_;
+
+    /**
+     * @brief Retained SSR receiver mask. Other stages reuse the normal guide binding.
+     */
+    std::optional<unsigned> selection_{};
+
+    /**
+     * @brief Separate normal image when SSR traces against the retained beauty depth.
+     */
+    std::optional<unsigned> normals_{};
+};
+
+}  // namespace XOS::Nerion::Detail
+#endif

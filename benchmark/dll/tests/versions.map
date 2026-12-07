@@ -1,0 +1,2 @@
+DLL_1 { };
+DLL_2 { local: DllVersion1; DllVersion2; } DLL_1;

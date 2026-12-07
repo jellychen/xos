@@ -1,0 +1,83 @@
+/**
+ * @file wide-line-uniforms.h
+ * @brief Packs camera, appearance and dash controls for instanced line shaders.
+ */
+
+#ifndef NXR_ADAPTER_WIDE_LINE_UNIFORMS_H
+#define NXR_ADAPTER_WIDE_LINE_UNIFORMS_H
+
+#include "clip-shift.h"
+
+#include "draw.h"
+#include "pass/draw-pass.h"
+#include "scene-lighting.h"
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Keep the native layout within Vulkan's guaranteed push constant size.
+ */
+struct WideLineUniforms {
+    /**
+     * @brief Local-to-output-clip transform.
+     */
+    Matrix transform_;
+
+    /**
+     * @brief Straight linear tint with inherited opacity.
+     */
+    Color tint_;
+
+    /**
+     * @brief Inverse physical extent, full line width, and raster flags.
+     */
+    glm::vec4 raster_;
+
+    /**
+     * @brief Dash scale, phase offset, length and following gap.
+     */
+    glm::vec4 dash_;
+
+    /**
+     * @brief Projection coefficients for world-unit expansion in eye space.
+     */
+    glm::vec4 projection_;
+};
+
+static_assert(sizeof(WideLineUniforms) == 128);
+
+/**
+ * @brief Pack one line's raster parameters for a native scene pass.
+ * @param draw Recorded appearance, geometry and model transform.
+ * @param pass Scene View supplying its logical-to-physical pixel scale.
+ * @param size Full target size in physical pixels.
+ * @param lighting Camera data for the pass.
+ * @return Native data shared by the vertex and fragment shaders.
+ */
+[[nodiscard]] inline WideLineUniforms MakeWideLineUniforms(
+    const Draw&          draw,
+    const DrawPass&      pass,
+    PixelSize            size,
+    const SceneLighting& lighting) noexcept {
+    const auto&    style = draw.wide_line_;
+    const auto&    tint  = style.color_;
+    // Analytic coverage needs blending even on an opaque stroke. Keep authored alpha policy separate.
+    const bool     authoredAlpha = style.transparent_ || draw.material_.Opacity() < 1;
+    const unsigned flags = unsigned(style.dashed_) | (unsigned(style.world_units_) << 1) |
+                           (unsigned(style.vertex_colors_) << 2) |
+                           (unsigned(authoredAlpha) << 3) |
+                           (unsigned(lighting.eye_direction_.w != 0) << 4) |
+                           (unsigned(style.antialias_) << 5) |
+                           (unsigned(!draw.material_.fog_) << 6);
+    const float width = style.world_units_ ? style.width_ : style.width_ * pass.pixel_ratio_;
+    return {
+        ShiftClip(draw.transform_, pass.clip_shift_),
+        {           tint.r_,             tint.g_,          tint.b_, tint.a_ * draw.material_.Opacity()},
+        {1.0f / size.width_, 1.0f / size.height_,            width,                       float(flags)},
+        { style.dash_scale_,  style.dash_offset_, style.dash_size_,                    style.gap_size_},
+        lighting.line_projection_
+    };
+}
+
+}  // namespace XOS::Nerion::Detail
+#endif

@@ -1,0 +1,290 @@
+diff --git a/db/c.cc b/db/c.cc
+--- a/db/c.cc
++++ b/db/c.cc
+@@ -17,6 +17,10 @@
+ #include "leveldb/iterator.h"
+ #include "leveldb/options.h"
+ #include "leveldb/status.h"
++
++#if defined(_MSC_VER)
++#define strdup _strdup
++#endif
+ #include "leveldb/write_batch.h"
+ 
+ using leveldb::Cache;
+diff --git a/util/env_windows.cc b/util/env_windows.cc
+--- a/util/env_windows.cc
++++ b/util/env_windows.cc
+@@ -4,6 +4,10 @@
+ 
+ // Prevent Windows headers from defining min/max macros and instead
+ // use STL.
++#ifndef _CRT_SECURE_NO_WARNINGS
++#define _CRT_SECURE_NO_WARNINGS
++#endif
++
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif  // ifndef NOMINMAX
+@@ -11,6 +15,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <cerrno>
+ #include <chrono>
+ #include <condition_variable>
+ #include <cstddef>
+@@ -45,19 +50,45 @@
+ // Can be set by by EnvWindowsTestHelper::SetReadOnlyMMapLimit().
+ int g_mmap_limit = kDefaultMmapLimit;
+ 
++// Env filenames are UTF-8. Windows filesystems use UTF-16 paths regardless of
++// the process code page. Normalize separators for extended-length paths.
++std::wstring WindowsPath(const std::string& path) {
++  const int size =
++      ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1,
++                            nullptr, 0);
++  if (size == 0) return {};
++  std::wstring result(size, L'\0');
++  if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1,
++                            &result[0], size) == 0) {
++    return {};
++  }
++  result.pop_back();
++  std::replace(result.begin(), result.end(), L'/', L'\\');
++  return result;
++}
++
++std::string Utf8(const wchar_t* text) {
++  const int size =
++      ::WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
++  if (size == 0) return {};
++  std::string result(size, '\0');
++  if (::WideCharToMultiByte(CP_UTF8, 0, text, -1, &result[0], size, nullptr,
++                            nullptr) == 0) {
++    return {};
++  }
++  result.pop_back();
++  return result;
++}
++
+ std::string GetWindowsErrorMessage(DWORD error_code) {
+-  std::string message;
+-  char* error_text = nullptr;
+-  // Use MBCS version of FormatMessage to match return value.
+-  size_t error_text_size = ::FormatMessageA(
+-      FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER |
+-          FORMAT_MESSAGE_IGNORE_INSERTS,
+-      nullptr, error_code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+-      reinterpret_cast<char*>(&error_text), 0, nullptr);
+-  if (!error_text) {
+-    return message;
+-  }
+-  message.assign(error_text, error_text_size);
++  wchar_t* error_text = nullptr;
++  ::FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER |
++                       FORMAT_MESSAGE_IGNORE_INSERTS,
++                   nullptr, error_code,
++                   MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
++                   reinterpret_cast<wchar_t*>(&error_text), 0, nullptr);
++  if (!error_text) return {};
++  const std::string message = Utf8(error_text);
+   ::LocalFree(error_text);
+   return message;
+ }
+@@ -375,8 +406,8 @@
+     *result = nullptr;
+     DWORD desired_access = GENERIC_READ;
+     DWORD share_mode = FILE_SHARE_READ;
+-    ScopedHandle handle = ::CreateFileA(
+-        filename.c_str(), desired_access, share_mode,
++    ScopedHandle handle = ::CreateFileW(
++        WindowsPath(filename).c_str(), desired_access, share_mode,
+         /*lpSecurityAttributes=*/nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+         /*hTemplateFile=*/nullptr);
+     if (!handle.is_valid()) {
+@@ -393,7 +424,7 @@
+     DWORD desired_access = GENERIC_READ;
+     DWORD share_mode = FILE_SHARE_READ;
+     ScopedHandle handle =
+-        ::CreateFileA(filename.c_str(), desired_access, share_mode,
++        ::CreateFileW(WindowsPath(filename).c_str(), desired_access, share_mode,
+                       /*lpSecurityAttributes=*/nullptr, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_READONLY,
+                       /*hTemplateFile=*/nullptr);
+@@ -413,7 +444,7 @@
+     }
+ 
+     ScopedHandle mapping =
+-        ::CreateFileMappingA(handle.get(),
++        ::CreateFileMappingW(handle.get(),
+                              /*security attributes=*/nullptr, PAGE_READONLY,
+                              /*dwMaximumSizeHigh=*/0,
+                              /*dwMaximumSizeLow=*/0,
+@@ -438,8 +469,8 @@
+                          WritableFile** result) override {
+     DWORD desired_access = GENERIC_WRITE;
+     DWORD share_mode = 0;  // Exclusive access.
+-    ScopedHandle handle = ::CreateFileA(
+-        filename.c_str(), desired_access, share_mode,
++    ScopedHandle handle = ::CreateFileW(
++        WindowsPath(filename).c_str(), desired_access, share_mode,
+         /*lpSecurityAttributes=*/nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+         /*hTemplateFile=*/nullptr);
+     if (!handle.is_valid()) {
+@@ -455,8 +486,8 @@
+                            WritableFile** result) override {
+     DWORD desired_access = FILE_APPEND_DATA;
+     DWORD share_mode = 0;  // Exclusive access.
+-    ScopedHandle handle = ::CreateFileA(
+-        filename.c_str(), desired_access, share_mode,
++    ScopedHandle handle = ::CreateFileW(
++        WindowsPath(filename).c_str(), desired_access, share_mode,
+         /*lpSecurityAttributes=*/nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+         /*hTemplateFile=*/nullptr);
+     if (!handle.is_valid()) {
+@@ -469,14 +500,14 @@
+   }
+ 
+   bool FileExists(const std::string& filename) override {
+-    return GetFileAttributesA(filename.c_str()) != INVALID_FILE_ATTRIBUTES;
++    return ::GetFileAttributesW(WindowsPath(filename).c_str()) != INVALID_FILE_ATTRIBUTES;
+   }
+ 
+   Status GetChildren(const std::string& directory_path,
+                      std::vector<std::string>* result) override {
+-    const std::string find_pattern = directory_path + "\\*";
+-    WIN32_FIND_DATAA find_data;
+-    HANDLE dir_handle = ::FindFirstFileA(find_pattern.c_str(), &find_data);
++    const std::wstring find_pattern = WindowsPath(directory_path) + L"\\*";
++    WIN32_FIND_DATAW find_data;
++    HANDLE dir_handle = ::FindFirstFileW(find_pattern.c_str(), &find_data);
+     if (dir_handle == INVALID_HANDLE_VALUE) {
+       DWORD last_error = ::GetLastError();
+       if (last_error == ERROR_FILE_NOT_FOUND) {
+@@ -485,14 +516,8 @@
+       return WindowsError(directory_path, last_error);
+     }
+     do {
+-      char base_name[_MAX_FNAME];
+-      char ext[_MAX_EXT];
+-
+-      if (!_splitpath_s(find_data.cFileName, nullptr, 0, nullptr, 0, base_name,
+-                        ARRAYSIZE(base_name), ext, ARRAYSIZE(ext))) {
+-        result->emplace_back(std::string(base_name) + ext);
+-      }
+-    } while (::FindNextFileA(dir_handle, &find_data));
++      result->emplace_back(Utf8(find_data.cFileName));
++    } while (::FindNextFileW(dir_handle, &find_data));
+     DWORD last_error = ::GetLastError();
+     ::FindClose(dir_handle);
+     if (last_error != ERROR_NO_MORE_FILES) {
+@@ -502,21 +527,21 @@
+   }
+ 
+   Status RemoveFile(const std::string& filename) override {
+-    if (!::DeleteFileA(filename.c_str())) {
++    if (!::DeleteFileW(WindowsPath(filename).c_str())) {
+       return WindowsError(filename, ::GetLastError());
+     }
+     return Status::OK();
+   }
+ 
+   Status CreateDir(const std::string& dirname) override {
+-    if (!::CreateDirectoryA(dirname.c_str(), nullptr)) {
++    if (!::CreateDirectoryW(WindowsPath(dirname).c_str(), nullptr)) {
+       return WindowsError(dirname, ::GetLastError());
+     }
+     return Status::OK();
+   }
+ 
+   Status RemoveDir(const std::string& dirname) override {
+-    if (!::RemoveDirectoryA(dirname.c_str())) {
++    if (!::RemoveDirectoryW(WindowsPath(dirname).c_str())) {
+       return WindowsError(dirname, ::GetLastError());
+     }
+     return Status::OK();
+@@ -524,8 +549,8 @@
+ 
+   Status GetFileSize(const std::string& filename, uint64_t* size) override {
+     WIN32_FILE_ATTRIBUTE_DATA file_attributes;
+-    if (!::GetFileAttributesExA(filename.c_str(), GetFileExInfoStandard,
+-                                &file_attributes)) {
++    if (!::GetFileAttributesExW(WindowsPath(filename).c_str(),
++                                GetFileExInfoStandard, &file_attributes)) {
+       return WindowsError(filename, ::GetLastError());
+     }
+     ULARGE_INTEGER file_size;
+@@ -538,7 +563,9 @@
+   Status RenameFile(const std::string& from, const std::string& to) override {
+     // Try a simple move first. It will only succeed when |to| doesn't already
+     // exist.
+-    if (::MoveFileA(from.c_str(), to.c_str())) {
++    const auto source = WindowsPath(from);
++    const auto destination = WindowsPath(to);
++    if (::MoveFileW(source.c_str(), destination.c_str())) {
+       return Status::OK();
+     }
+     DWORD move_error = ::GetLastError();
+@@ -547,7 +574,7 @@
+     // succeed when |to| does exist. When writing to a network share, we may not
+     // be able to change the ACLs. Ignore ACL errors then
+     // (REPLACEFILE_IGNORE_MERGE_ERRORS).
+-    if (::ReplaceFileA(to.c_str(), from.c_str(), /*lpBackupFileName=*/nullptr,
++    if (::ReplaceFileW(destination.c_str(), source.c_str(), /*lpBackupFileName=*/nullptr,
+                        REPLACEFILE_IGNORE_MERGE_ERRORS,
+                        /*lpExclude=*/nullptr, /*lpReserved=*/nullptr)) {
+       return Status::OK();
+@@ -567,8 +594,8 @@
+   Status LockFile(const std::string& filename, FileLock** lock) override {
+     *lock = nullptr;
+     Status result;
+-    ScopedHandle handle = ::CreateFileA(
+-        filename.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
++    ScopedHandle handle = ::CreateFileW(
++        WindowsPath(filename).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+         /*lpSecurityAttributes=*/nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+         nullptr);
+     if (!handle.is_valid()) {
+@@ -602,18 +629,22 @@
+   }
+ 
+   Status GetTestDirectory(std::string* result) override {
+-    const char* env = getenv("TEST_TMPDIR");
+-    if (env && env[0] != '\0') {
+-      *result = env;
++    const wchar_t* env = _wgetenv(L"TEST_TMPDIR");
++    if (env && env[0] != L'\0') {
++      *result = Utf8(env);
+       return Status::OK();
+     }
+ 
+-    char tmp_path[MAX_PATH];
+-    if (!GetTempPathA(ARRAYSIZE(tmp_path), tmp_path)) {
++    wchar_t tmp_path[MAX_PATH + 1];
++    const DWORD size = ::GetTempPathW(ARRAYSIZE(tmp_path), tmp_path);
++    if (size >= ARRAYSIZE(tmp_path)) {
++      return Status::IOError("GetTempPath", "temporary path is too long");
++    }
++    if (size == 0) {
+       return WindowsError("GetTempPath", ::GetLastError());
+     }
+     std::stringstream ss;
+-    ss << tmp_path << "leveldbtest-" << std::this_thread::get_id();
++    ss << Utf8(tmp_path) << "leveldbtest-" << std::this_thread::get_id();
+     *result = ss.str();
+ 
+     // Directory may already exist
+@@ -622,10 +653,10 @@
+   }
+ 
+   Status NewLogger(const std::string& filename, Logger** result) override {
+-    std::FILE* fp = std::fopen(filename.c_str(), "w");
++    std::FILE* fp = _wfopen(WindowsPath(filename).c_str(), L"w");
+     if (fp == nullptr) {
+       *result = nullptr;
+-      return WindowsError(filename, ::GetLastError());
++      return Status::IOError(filename, std::strerror(errno));
+     } else {
+       *result = new WindowsLogger(fp);
+       return Status::OK();

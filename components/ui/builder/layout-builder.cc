@@ -1,0 +1,375 @@
+/**
+ * @file layout-builder.cc
+ * @brief Applies declarative styles and attaches XML components to a view tree.
+ */
+
+#include "layout-builder.h"
+
+#include "view-factory.h"
+#include "../view/base/element-group.h"
+#include "xml/xml-element.h"
+
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <utility>
+
+namespace XOS::UI {
+namespace {
+
+using Detail::XmlElement;
+
+/**
+ * @brief Format a builder error with the originating XML element.
+ * @param element Element carrying the source line and name.
+ * @param message Issue to report.
+ * @return Source diagnostic.
+ */
+std::string Error(const XmlElement& element, std::string message) {
+    return "line " + std::to_string(element.line_) + " <" + element.name_ + ">: " + message;
+}
+
+/**
+ * @brief Read an element attribute without allocating.
+ * @param element Parsed element.
+ * @param name Attribute name.
+ * @return Attribute view or empty when absent.
+ */
+std::string_view Attribute(const XmlElement& element, std::string_view name) {
+    const auto found = element.attributes_.find(name);
+    return found == element.attributes_.end() ? std::string_view{} : found->second;
+}
+
+/**
+ * @brief Verify attributes accepted by a theme grammar element.
+ * @param element Parsed theme element.
+ * @param names Allowed attribute names.
+ * @return True when each attribute is known.
+ */
+bool HasOnly(const XmlElement& element, std::initializer_list<std::string_view> names) {
+    return std::all_of(
+        element.attributes_.begin(), element.attributes_.end(), [&](const auto& entry) {
+            return std::find(names.begin(), names.end(), entry.first) != names.end();
+        });
+}
+
+/**
+ * @brief Read an entire UTF-8 document from a local file.
+ * @param file Local file path.
+ * @param error Output diagnostic when reading fails.
+ * @return File text or no value.
+ */
+std::optional<std::string> ReadDocument(const std::filesystem::path& file, std::string& error) {
+    std::ifstream input(file, std::ios::binary);
+    if (!input) {
+        error = "could not open " + file.string();
+        return {};
+    }
+    std::string text(std::istreambuf_iterator<char>(input), {});
+    if (input.bad()) {
+        error = "could not read " + file.string();
+        return {};
+    }
+    return text;
+}
+
+/**
+ * @brief Resolve and apply one effective attribute or named event binding.
+ * @param view Component receiving the property.
+ * @param name XML attribute name.
+ * @param value Literal attribute or theme reference.
+ * @param options Build options.
+ * @param definition Registration supplying custom file attributes.
+ * @return True for valid properties and bindings.
+ */
+bool Apply(
+    Element&              view,
+    std::string_view      name,
+    std::string_view      value,
+    const LayoutOptions&  options,
+    const ViewDefinition& definition) {
+    if (name.starts_with("on-")) {
+        if (!options.on_event_ || value.empty() || name.size() <= 3) {
+            return false;
+        }
+        const std::string action(value);
+        return view.AddEventListener(
+                   std::string(name.substr(3)),
+                   EventPhase::TARGET,
+                   [dispatch = options.on_event_, action](ViewEvent& event) {
+                       dispatch(action, event);
+                   }) != 0;
+    }
+
+    if (name == "id" && (value.starts_with("@+id/") || value.starts_with("@id/"))) {
+        value.remove_prefix(value.starts_with("@+id/") ? 5 : 4);
+        return !value.empty() && view.SetAttribute(name, value);
+    }
+
+    const auto resolved = [&]() -> std::optional<std::string> {
+        if (value.starts_with("@string/")) {
+            const auto  id           = value.substr(8);
+            const auto& localization = LocalizationManager::GetInstance();
+            return options.string_arguments_ ? localization.Format(id, *options.string_arguments_)
+                                             : localization.Format(id);
+        }
+        return options.theme_ ? options.theme_->Resolve(value) : Theme{}.Resolve(value);
+    }();
+    if (!resolved) {
+        return false;
+    }
+    if (name == "cursor") {
+        return view.SetCursorStyle(*resolved, options.directory_);
+    }
+    if ((name == "src" && definition.src_is_file_) || name == "icon-src" || name == "svg-icon-src" ||
+        std::ranges::find(definition.file_attributes_, name) != definition.file_attributes_.end()) {
+        if (resolved->empty()) {
+            return false;
+        }
+        const auto* utf8 = reinterpret_cast<const char8_t*>(resolved->data());
+        auto        path = std::filesystem::path(std::u8string_view(utf8, resolved->size()));
+        if (path.is_relative() && !options.directory_.empty()) {
+            path = options.directory_ / path;
+        }
+        const auto encoded = path.u8string();
+        return view.SetAttribute(
+            name, std::string_view(reinterpret_cast<const char*>(encoded.data()), encoded.size()));
+    }
+    return view.SetAttribute(name, *resolved);
+}
+
+/**
+ * @brief Build a detached subtree using the registered component's property stages.
+ * @param element Source element.
+ * @param options Build options.
+ * @param factory Component registry in effect.
+ * @param ids Output set of assigned layout identifiers.
+ * @param error Output diagnostic on failure.
+ * @return Owned detached subtree or null.
+ */
+std::shared_ptr<Element> Build(
+    const XmlElement&                   element,
+    const LayoutOptions&                options,
+    const ViewFactory&                  factory,
+    std::set<std::string, std::less<>>& ids,
+    std::string&                        error) {
+    const auto definition = factory.FindDefinition(element.name_);
+    auto       view       = definition ? definition->create_() : nullptr;
+    if (!view) {
+        error = Error(element, "unknown or unavailable component");
+        return {};
+    }
+    const auto style = Attribute(element, "style");
+    const auto inherited =
+        options.theme_
+            ? options.theme_->GetAttributes(element.name_, style)
+            : (style.empty() ? std::optional<Theme::Attributes>(std::in_place) : std::nullopt);
+    if (!inherited) {
+        error = Error(element, "unknown or cyclic style");
+        return {};
+    }
+    auto effective = *inherited;
+    for (const auto& [name, value] : element.attributes_) {
+        if (name != "style") {
+            effective.insert_or_assign(name, value);
+        }
+    }
+
+    const auto deferred = [&](std::string_view name) {
+        return std::ranges::find(definition->after_children_, name) !=
+                   definition->after_children_.end() ||
+               std::ranges::find(definition->after_configuration_, name) !=
+                   definition->after_configuration_.end();
+    };
+    // By default assets load before properties such as animation progress that depend on them.
+    for (const auto name : {"src", "svg", "json"}) {
+        if (const auto asset = effective.find(name); asset != effective.end() && !deferred(name)) {
+            if (!Apply(*view, asset->first, asset->second, options, *definition)) {
+                error = Error(element, "could not load attribute '" + asset->first + "'");
+                return {};
+            }
+            effective.erase(asset);
+        }
+    }
+    const auto applyProperty = [&](const std::string& name, const std::string& value) {
+        if (Apply(*view, name, value, options, *definition)) {
+            return true;
+        }
+        error = Error(element, "unknown or invalid attribute '" + name + "'");
+        return false;
+    };
+    for (const auto& [name, value] : effective) {
+        if (!deferred(name) && !applyProperty(name, value)) {
+            return {};
+        }
+    }
+    const auto id = view->GetId();
+    if (!id.empty() && !ids.emplace(id).second) {
+        error = Error(element, "duplicate id '" + std::string(id) + "'");
+        return {};
+    }
+
+    auto* group = dynamic_cast<ElementGroup*>(view.get());
+    if ((!group || !definition->accepts_children_) && !element.children_.empty()) {
+        error = Error(element, "this component cannot have child views");
+        return {};
+    }
+    for (const auto& child : element.children_) {
+        auto descendant = Build(child, options, factory, ids, error);
+        if (!descendant) {
+            return {};
+        }
+        if (!group->AddChild(std::move(descendant))) {
+            error = Error(child, "could not attach the child view");
+            return {};
+        }
+    }
+    const auto applyStage = [&](const std::vector<std::string>& names) {
+        for (const auto& name : names) {
+            if (const auto found = effective.find(name);
+                found != effective.end() && !applyProperty(found->first, found->second)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!applyStage(definition->after_children_) || !applyStage(definition->after_configuration_)) {
+        return {};
+    }
+    return view;
+}
+
+}
+
+/**
+ * @brief Load theme resource, style and default component declarations.
+ * @param xml Source UTF-8 theme.
+ * @param error Output source diagnostic on failure.
+ * @return Loaded theme or no value.
+ */
+std::optional<Theme> LoadThemeXml(std::string_view xml, std::string& error) {
+    XmlElement root;
+    if (!Detail::ParseXml(xml, root, error)) {
+        return {};
+    }
+    if (root.name_ != "Theme" || !root.attributes_.empty()) {
+        error = Error(root, "expected a Theme root with no attributes");
+        return {};
+    }
+
+    Theme                              theme;
+    std::set<std::string, std::less<>> resources;
+    std::set<std::string, std::less<>> styles;
+    std::set<std::string, std::less<>> defaults;
+    for (const auto& element : root.children_) {
+        const auto name = Attribute(element, "name");
+        if (element.name_ == "Resource" && HasOnly(element, {"name", "value"}) && !name.empty() &&
+            element.attributes_.contains("value") && element.children_.empty() &&
+            resources.emplace(name).second) {
+            theme.SetResource(std::string(name), std::string(Attribute(element, "value")));
+            continue;
+        }
+        if (element.name_ == "Style" && HasOnly(element, {"name", "parent", "component"}) &&
+            !name.empty() && styles.emplace(name).second) {
+            Theme::Attributes attributes;
+            for (const auto& item : element.children_) {
+                const auto key = Attribute(item, "name");
+                if (item.name_ != "Item" || !HasOnly(item, {"name", "value"}) || key.empty() ||
+                    !item.attributes_.contains("value") || !item.children_.empty() ||
+                    !attributes.emplace(key, Attribute(item, "value")).second) {
+                    error = Error(item, "invalid or duplicate style item");
+                    return {};
+                }
+            }
+            theme.SetStyle(
+                std::string(name),
+                std::move(attributes),
+                std::string(Attribute(element, "parent")));
+            if (const auto component = Attribute(element, "component"); !component.empty()) {
+                if (!defaults.emplace(component).second) {
+                    error = Error(element, "duplicate component default");
+                    return {};
+                }
+                theme.SetDefault(std::string(component), std::string(name));
+            }
+            continue;
+        }
+        error = Error(element, "invalid or duplicate theme declaration");
+        return {};
+    }
+
+    for (const auto& style : styles) {
+        if (!theme.GetAttributes({}, style)) {
+            error = "theme style '" + style + "' has an unknown or cyclic parent";
+            return {};
+        }
+    }
+    for (const auto& resource : resources) {
+        if (!theme.Resolve("@" + resource)) {
+            error = "theme resource '" + resource + "' has an unknown or cyclic reference";
+            return {};
+        }
+    }
+    return theme;
+}
+
+/**
+ * @brief Load a theme directly from a UTF-8 file.
+ * @param file Local theme path.
+ * @param error Output diagnostic on failure.
+ * @return Loaded theme or no value.
+ */
+std::optional<Theme> LoadThemeFile(const std::filesystem::path& file, std::string& error) {
+    const auto text = ReadDocument(file, error);
+    return text ? LoadThemeXml(*text, error) : std::nullopt;
+}
+
+/**
+ * @brief Parse the layout and assemble an owned tree with theme resolution.
+ * @param xml Source UTF-8 layout.
+ * @param options Optional theme, registry and event routing.
+ * @param error Output source diagnostic.
+ * @return Detached root or null on failure.
+ */
+std::shared_ptr<Element>
+BuildLayoutXml(std::string_view xml, const LayoutOptions& options, std::string& error) {
+    XmlElement root;
+    if (!Detail::ParseXml(xml, root, error)) {
+        return {};
+    }
+    static const ViewFactory           kBuiltins;
+    std::set<std::string, std::less<>> ids;
+    auto                               layout =
+        Build(root, options, options.factory_ ? *options.factory_ : kBuiltins, ids, error);
+    if (layout && !root.attributes_.contains("direction")) {
+        if (const auto direction = LocalizationManager::GetInstance().GetDirection()) {
+            static_cast<void>(layout->SetAttribute("direction", *direction));
+        }
+    }
+    return layout;
+}
+
+/**
+ * @brief Load a layout file and use its parent directory for relative assets.
+ * @param file Local layout file path.
+ * @param options Optional build settings.
+ * @param error Output diagnostic on failure.
+ * @return Detached root or null on failure.
+ */
+std::shared_ptr<Element> BuildLayoutFile(
+    const std::filesystem::path& file,
+    const LayoutOptions&         options,
+    std::string&                 error) {
+    const auto text = ReadDocument(file, error);
+    if (!text) {
+        return {};
+    }
+    auto local = options;
+    if (local.directory_.empty()) {
+        local.directory_ = file.parent_path();
+    }
+    return BuildLayoutXml(*text, local, error);
+}
+
+}

@@ -1,0 +1,70 @@
+# Load the OS SDK relative to its installed location.
+if(TARGET XOS::os)
+    return()
+endif()
+
+get_filename_component(_nxr_os_include "@INCLUDE_DIR@" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+get_filename_component(_nxr_os_lib "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(_nxr_os_archive "${_nxr_os_lib}/@OS_LIBRARY@")
+set(_nxr_os_common "@COMMON_LIBRARY@")
+set(_nxr_os_dependencies "@SYSTEM_LIBRARIES@")
+
+foreach(_nxr_os_file IN ITEMS "${_nxr_os_include}/os/os.h"
+                             "${_nxr_os_include}/os/system-preferences.h"
+                             "${_nxr_os_include}/os/system-preference-subscription.h"
+                             "${_nxr_os_include}/os/system-theme.h"
+                             "${_nxr_os_include}/common/path/path.h"
+                             "${_nxr_os_include}/common/types/result.h"
+                             "${_nxr_os_archive}")
+    if(NOT EXISTS "${_nxr_os_file}")
+        set(NXROs_FOUND FALSE)
+        set(NXROs_NOT_FOUND_MESSAGE "Incomplete OS SDK. Missing ${_nxr_os_file}")
+        return()
+    endif()
+endforeach()
+
+if(_nxr_os_common)
+    if(NOT EXISTS "${_nxr_os_lib}/${_nxr_os_common}")
+        set(NXROs_FOUND FALSE)
+        set(NXROs_NOT_FOUND_MESSAGE "Incomplete OS SDK. Missing ${_nxr_os_common}")
+        return()
+    endif()
+    list(PREPEND _nxr_os_dependencies "${_nxr_os_lib}/${_nxr_os_common}")
+endif()
+
+if(@DESKTOP_PORTAL@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(PkgConfig)
+    pkg_check_modules(NXROsGio QUIET IMPORTED_TARGET gio-2.0)
+    if(NOT TARGET PkgConfig::NXROsGio)
+        set(NXROs_FOUND FALSE)
+        set(NXROs_NOT_FOUND_MESSAGE "This OS SDK was built with the desktop portal and requires gio-2.0.")
+        return()
+    endif()
+    list(APPEND _nxr_os_dependencies PkgConfig::NXROsGio)
+endif()
+
+add_library(XOS::os STATIC IMPORTED)
+add_library(NXR::os ALIAS XOS::os)
+set_target_properties(XOS::os PROPERTIES
+    IMPORTED_LOCATION "${_nxr_os_archive}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_nxr_os_include}"
+    INTERFACE_COMPILE_FEATURES cxx_std_20
+    INTERFACE_LINK_LIBRARIES "${_nxr_os_dependencies}"
+)
+if(@WASI_NO_EXCEPTIONS@)
+    target_compile_options(XOS::os INTERFACE -fno-exceptions)
+endif()
+set(_nxr_os_frameworks "@FRAMEWORKS@")
+foreach(_nxr_os_framework IN LISTS _nxr_os_frameworks)
+    target_link_options(XOS::os INTERFACE "SHELL:-framework ${_nxr_os_framework}")
+endforeach()
+
+unset(_nxr_os_include)
+unset(_nxr_os_lib)
+unset(_nxr_os_archive)
+unset(_nxr_os_common)
+unset(_nxr_os_dependencies)
+unset(_nxr_os_file)
+unset(_nxr_os_frameworks)
+unset(_nxr_os_framework)

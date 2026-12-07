@@ -1,0 +1,2239 @@
+/**
+ * @file device.cc
+ * @brief Vulkan adapter lifecycle, command submission, presentation, and coherent readback.
+ */
+
+#include "../../device.h"
+#include "ambient-occlusion.h"
+#include "indirect-light.h"
+#include "screen-reflections.h"
+#include "buffer.h"
+#include "composite-pipeline.h"
+#include "context.h"
+#include "frame-slot.h"
+#include "image.h"
+#include "scene-pipeline.h"
+#include "texture-cache.h"
+#include "../../gpu-frame-times.h"
+#include "../../../postprocess/pass/smaa-lookup.h"
+#include "../../../postprocess/fullscreen-shader.h"
+#if defined(NXR_HAS_SKIA)
+#include "skia-context.h"
+#endif
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <type_traits>
+
+namespace XOS::Nerion::Detail {
+namespace {
+
+/**
+ * @brief Color pixel layout used by the headless Vulkan target.
+ */
+constexpr auto rgbaFormat = VK_FORMAT_R8G8B8A8_UNORM;
+
+/**
+ * @brief Subresource range for transfer operations on a single color image.
+ */
+constexpr VkImageSubresourceRange colorRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+/**
+ * @brief Vulkan uses premultiplied clear color consistently with the frame compositor.
+ * @param color Color value or attachment used by the operation.
+ * @return Vulkan clear color with RGB premultiplied by alpha.
+ */
+VkClearColorValue Premultiply(Color color) {
+    return {
+        {color.r_ * color.a_, color.g_ * color.a_, color.b_ * color.a_, color.a_}
+    };
+}
+
+/**
+ * @brief Validate the currently executable Vulkan frame before acquiring a presentation image.
+ * @param frame Planned attachments and operations for the next submission.
+ * @throws std::length_error If a Canvas2D batch exceeds Vulkan's instance count limit.
+ * @throws std::logic_error If the plan requires a feature unavailable on this build.
+ */
+void ValidateFrame(const Frame& frame) {
+#if !defined(NXR_HAS_SKIA)
+    if (!frame.skia_.empty()) {
+        throw std::logic_error("SkiaView requires a Skia-enabled renderer build");
+    }
+#endif
+    for (const auto& operation : frame.passes_) {
+        if (const auto* canvas = std::get_if<CanvasPass>(&operation);
+            canvas && canvas->count_ > std::numeric_limits<uint32_t>::max()) {
+            throw std::length_error("Vulkan Canvas2D batch exceeds the native instance range");
+        }
+    }
+}
+
+/**
+ * @brief Verify operations performed on a tiled render attachment before allocating it.
+ * @param device Backend device that owns the affected resources.
+ * @param format Native format of the target resource.
+ * @param required State that must be available before the operation can proceed.
+ * @param message Diagnostic text or message delivered by the underlying subsystem.
+ */
+void ValidateFormat(
+    VkPhysicalDevice     device,
+    VkFormat             format,
+    VkFormatFeatureFlags required,
+    const char*          message) {
+    VkFormatProperties formats{};
+    vkGetPhysicalDeviceFormatProperties(device, format, &formats);
+    if ((formats.optimalTilingFeatures & required) != required) {
+        throw std::runtime_error(message);
+    }
+}
+
+/**
+ * @brief Move scene depth between the retained attachment layout and fragment shader reads.
+ * @param commands Native command recording context for the current frame.
+ * @param image Image resource accessed by the operation.
+ * @param sample True before sampling, false to restore the retained attachment layout.
+ */
+void TransitionDepth(VkCommandBuffer commands, VkImage image, bool sample) {
+    constexpr auto tests =
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    constexpr auto attachment = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    constexpr auto readOnly   = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    const VkImageMemoryBarrier barrier{
+        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask       = sample ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                      : VK_ACCESS_SHADER_READ_BIT,
+        .dstAccessMask       = sample ? VkAccessFlags{VK_ACCESS_SHADER_READ_BIT}
+                                      : VkAccessFlags{VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
+        .oldLayout           = sample ? attachment : readOnly,
+        .newLayout           = sample ? readOnly : attachment,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image               = image,
+        .subresourceRange    = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
+    };
+    vkCmdPipelineBarrier(
+        commands,
+        sample ? tests : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        sample ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : tests,
+        0,
+        0,
+        nullptr,
+        0,
+        nullptr,
+        1,
+        &barrier);
+}
+
+/**
+ * @brief Validate the final framebuffer clear shared by presentation and readback.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @return The clear operation that initializes the frame output.
+ */
+const ClearPass& InitialClear(const Frame& frame) {
+    ValidateFrame(frame);
+    const auto* clear =
+        frame.passes_.empty() ? nullptr : std::get_if<ClearPass>(&frame.passes_.front());
+    if (!clear || (frame.passes_.size() == 1 && clear->target_ != 0)) {
+        throw std::logic_error("Invalid Vulkan clear frame");
+    }
+    return *clear;
+}
+
+/**
+ * @brief Transition a color image and order writes across transfer, raster and presentation work.
+ * @param commands Native command recording context for the current frame.
+ * @param image Image resource accessed by the operation.
+ * @param previous Previous value used as an input for comparison or reuse.
+ * @param next Next value or state after the transition.
+ */
+void ColorLayout(
+    VkCommandBuffer commands,
+    VkImage         image,
+    VkImageLayout   previous,
+    VkImageLayout   next) {
+    const bool           drawn      = previous == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    const bool           copied     = previous == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    const bool           copiedFrom = previous == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    const bool           sampled    = previous == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const auto           start      = drawn ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                      : (copied || copiedFrom) ? VK_PIPELINE_STAGE_TRANSFER_BIT
+                                      : sampled ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                                                : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkPipelineStageFlags finish     = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkAccessFlags        access     = 0;
+    switch (next) {
+    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+        finish = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        access = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        break;
+    case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:      finish = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT; break;
+    case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: access = VK_ACCESS_TRANSFER_WRITE_BIT; break;
+    case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: access = VK_ACCESS_TRANSFER_READ_BIT; break;
+    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+        finish = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        access = VK_ACCESS_SHADER_READ_BIT;
+        break;
+    default: break;
+    }
+    const VkImageMemoryBarrier barrier{
+        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask       = drawn        ? VkAccessFlags{VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT}
+                               : copied     ? VkAccessFlags{VK_ACCESS_TRANSFER_WRITE_BIT}
+                               : copiedFrom ? VkAccessFlags{VK_ACCESS_TRANSFER_READ_BIT}
+                               : sampled    ? VkAccessFlags{VK_ACCESS_SHADER_READ_BIT}
+                                            : VkAccessFlags{},
+        .dstAccessMask       = access,
+        .oldLayout           = previous,
+        .newLayout           = next,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image               = image,
+        .subresourceRange    = colorRange,
+    };
+    vkCmdPipelineBarrier(commands, start, finish, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+/**
+ * @brief Initialize a previously unused color attachment with the view's premultiplied clear.
+ * @param commands Native command recording context for the current frame.
+ * @param image Image resource accessed by the operation.
+ * @param color Color value or attachment used by the operation.
+ * @param previous Previous value used as an input for comparison or reuse.
+ */
+void ClearTarget(
+    VkCommandBuffer commands,
+    VkImage         image,
+    Color           color,
+    VkImageLayout   previous = VK_IMAGE_LAYOUT_UNDEFINED) {
+    ColorLayout(commands, image, previous, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const auto value = Premultiply(color);
+    vkCmdClearColorImage(
+        commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &colorRange);
+}
+
+/**
+ * @brief Vulkan device for host-driven presentation and synchronous image readback.
+ */
+class VulkanDevice final : public Device {
+public:
+
+    /**
+     * @brief Configure optional timestamps before creating the submission device.
+     * @param options Options controlling the requested operation.
+     */
+    explicit VulkanDevice(const IsolatedOptions& options)
+        : measure_gpu_(options.enable_gpu_timing_) {
+    }
+
+    /**
+     * @brief Wait for submitted work and then release resources in dependency order.
+     */
+    ~VulkanDevice() override;
+
+    /**
+     * @brief Identify the Vulkan implementation through the public Isolated interface.
+     * @return Graphics backend implemented by this device.
+     */
+    [[nodiscard]] Backend GetBackend() const noexcept override {
+        return Backend::VULKAN;
+    }
+
+    /**
+     * @brief Report the availability of Vulkan's native opaque contact occlusion.
+     */
+    [[nodiscard]] bool SupportsScreenSpaceAmbientOcclusion() const noexcept override {
+        return true;
+    }
+
+    /**
+     * @brief Report the physical device selected for this Vulkan renderer.
+     */
+    [[nodiscard]] std::string_view GetDriverName() const noexcept override {
+        return context_.DriverName();
+    }
+
+#if defined(NXR_HAS_SKIA)
+    /**
+     * @brief Report native Skia support through this build's Vulkan bridge.
+     * @return True when this backend can record Skia layers.
+     */
+    [[nodiscard]] bool SupportsSkia() const noexcept override {
+        return true;
+    }
+#endif
+
+    /**
+     * @brief Attach a native surface, retaining the old one if selection fails.
+     * @param surface Native presentation surface supplied by the host.
+     */
+    void Attach(const Surface& surface) override;
+
+    /**
+     * @brief Detach presentation while preserving the Vulkan device and offscreen resources.
+     */
+    void Detach() override;
+
+    /**
+     * @brief Mark the presentation image configuration stale after a host resize.
+     * @param size Requested dimensions or storage size for the resource.
+     */
+    void Resize(PixelSize size, float) override {
+        if (requested_ != size) {
+            requested_       = size;
+            swapchain_dirty_ = true;
+        }
+    }
+
+    /**
+     * @brief Enqueue frame work and submit exactly one image to the host surface.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @return Whether the frame was rendered or could not be submitted.
+     */
+    [[nodiscard]] PresentResult Present(const Frame& frame) override;
+
+    /**
+     * @brief Return top-down RGBA bytes copied from a native Vulkan image.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @return Owning image containing the requested pixels.
+     */
+    [[nodiscard]] Image Readback(const Frame& frame) override;
+
+    /**
+     * @brief Drain available native graphics command timings without blocking on GPU completion.
+     * @return A batch of completed timing samples, removing them from the device.
+     */
+    [[nodiscard]] std::vector<float> TakeGpuFrameTimes() override;
+
+    /**
+     * @brief Paint retained images on the graphics queue without accessing the swapchain.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     */
+    void Update(const Frame& frame) override;
+
+private:
+
+    /**
+     * @brief Ensure command buffers and fences exist after choosing a graphics queue.
+     * @param surface Native presentation surface supplied by the host.
+     */
+    void SetupCommands(VkSurfaceKHR surface = VK_NULL_HANDLE);
+
+    /**
+     * @brief Allocate reusable timestamp pairs when the graphics queue supports them.
+     */
+    void SetupGpuTiming();
+
+    /**
+     * @brief Read completed timestamp pairs in graphics submission order.
+     */
+    void CollectGpuTiming();
+
+    /**
+     * @brief Reset and start a slot's timestamp pair inside its new command buffer.
+     * @param slot Per-frame resource slot used for command recording.
+     */
+    void BeginGpuTiming(const VulkanFrameSlot& slot) const;
+
+    /**
+     * @brief Write the final timestamp before queuing a command buffer.
+     * @param slot Per-frame resource slot used for command recording.
+     */
+    void EndGpuTiming(const VulkanFrameSlot& slot) const;
+
+    /**
+     * @brief Track a successfully submitted timestamp pair until its fence signals.
+     * @param slot Per-frame resource slot used for command recording.
+     * @param presents Whether this operation presents its output.
+     */
+    void PublishGpuTiming(VulkanFrameSlot& slot, bool presents) noexcept;
+
+    /**
+     * @brief Wait for offscreen work or acquire an idle window command buffer.
+     * @param slot Per-frame resource slot used for command recording.
+     * @param wait Dependency or semaphore to wait on before submission.
+     * @return True when the frame slot can safely record a new submission.
+     */
+    [[nodiscard]] bool CanBegin(const VulkanFrameSlot& slot, bool wait) const;
+
+    /**
+     * @brief Reset an idle command buffer and put it into one-time recording mode.
+     * @param slot Per-frame resource slot used for command recording.
+     */
+    void Begin(const VulkanFrameSlot& slot) const;
+
+    /**
+     * @brief Submit recorded work with optional swapchain acquire and presentation signals.
+     * @param slot Per-frame resource slot used for command recording.
+     * @param signal Completion dependency or semaphore to signal after submission.
+     */
+    void Submit(const VulkanFrameSlot& slot, VkSemaphore signal = VK_NULL_HANDLE) const;
+
+    /**
+     * @brief Create a FIFO swapchain for the latest nonempty host framebuffer extent.
+     * @return True when the presentation resources were recreated successfully.
+     */
+    [[nodiscard]] bool RecreateSwapchain();
+
+    /**
+     * @brief Release synchronization names and images owned by the prior swapchain.
+     */
+    void DestroySwapchain() noexcept;
+
+    /**
+     * @brief Destroy command-pool children and synchronization names after GPU completion.
+     */
+    void DestroyCommands() noexcept;
+
+    /**
+     * @brief Reuse or prepare the target and its retained resources before recording a scene.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param slot Per-frame resource slot used for command recording.
+     */
+    void PrepareScene(const Frame& frame, VulkanFrameSlot& slot);
+
+    /**
+     * @brief Prepare pipelines and reusable descriptors for authored fullscreen stages.
+     * @param frame Recorded pass graph and its retained sources.
+     * @param slot Frame resources available after waiting on the slot fence.
+     */
+    void PrepareShaders(const Frame& frame, VulkanFrameSlot& slot);
+
+    /** @brief Return the highest supported sample count within the View request. */
+    [[nodiscard]] VkSampleCountFlagBits SceneSamples(bool hdr, unsigned requested);
+
+    /**
+     * @brief Encode clears, scene views and ordered blends into the slot's targets.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param slot Per-frame resource slot used for command recording.
+     * @param finalOutput Output image that leaves the pass sequence.
+     */
+    void EncodeScene(const Frame& frame, VulkanFrameSlot& slot, bool finalOutput);
+
+#if defined(NXR_HAS_SKIA)
+    /**
+     * @brief Submit GPU Skia draws on the same queue ahead of the compositor commands.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param slot Per-frame resource slot used for command recording.
+     */
+    void DrawSkiaLayers(const Frame& frame, const VulkanFrameSlot& slot);
+#endif
+
+    /**
+     * @brief Instance and logical device, destroyed after all resources declared below.
+     */
+    VulkanContext context_;
+
+    /**
+     * @brief Current native presentation surface. The public renderer holds its host owner.
+     */
+    VkSurfaceKHR surface_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Swapchain associated with the attached native surface.
+     */
+    VkSwapchainKHR swapchain_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Extent requested by the host and actual swapchain extent.
+     */
+    PixelSize requested_, presented_;
+
+    /**
+     * @brief True when the window system or host resize invalidates the old swapchain.
+     */
+    bool swapchain_dirty_{true};
+
+    /**
+     * @brief Images owned by the swapchain.
+     */
+    std::vector<VkImage> swap_images_;
+
+    /**
+     * @brief Present semaphores associated with images and reused only after reacquisition.
+     */
+    std::vector<VkSemaphore> display_ready_;
+
+    /**
+     * @brief Pool owning the graphics command buffers and permitting individual resets.
+     */
+    VkCommandPool pool_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Optional presentation timer. View updates accumulate toward the next presented frame.
+     */
+    bool          measure_gpu_{};
+    VkQueryPool   timing_pool_{VK_NULL_HANDLE};
+    double        timing_scale_{};
+    std::uint64_t timing_mask_{};
+    std::uint64_t timing_sequence_{};
+    float         timing_updates_{};
+    GpuFrameTimes timing_frames_;
+
+    /**
+     * @brief Basic graphics pipeline initialized on first use.
+     */
+    std::unique_ptr<VulkanScenePipeline> scene_pipeline_;
+
+    /**
+     * @brief Resident material textures and samplers shared by all Vulkan frame slots.
+     */
+    std::unique_ptr<VulkanTextureCache> texture_cache_;
+
+    /**
+     * @brief Shared color blend pipeline initialized on first composite.
+     */
+    std::unique_ptr<VulkanCompositePipeline> compositor_;
+
+    /**
+     * @brief Add premultiplied supersampling results using the fullscreen composite shader.
+     */
+    std::unique_ptr<VulkanCompositePipeline> accumulator_;
+
+    /**
+     * @brief Cached rectangle blend pipeline shared by all CanvasView targets.
+     */
+    std::unique_ptr<VulkanCompositePipeline> canvas_pipeline_;
+
+    /**
+     * @brief Cached linear-filtered replacement pipeline for FXAA.
+     */
+    std::unique_ptr<VulkanCompositePipeline> fxaa_;
+
+    /**
+     * @brief Cached replacement pipeline shared by configurable color effects.
+     */
+    std::unique_ptr<VulkanCompositePipeline> color_effects_;
+
+    /**
+     * @brief Device-side program cache. In-flight slots separately keep used pipelines alive.
+     */
+    std::map<const FullscreenShader*, std::pair<
+        std::weak_ptr<const FullscreenShader>, std::shared_ptr<VulkanCompositePipeline>>>
+        shader_pipelines_;
+
+    /**
+     * @brief Cached replacement pipeline with a separate sampled depth binding.
+     */
+    std::unique_ptr<VulkanCompositePipeline> bokeh_;
+
+    /**
+     * @brief Fullscreen mesh-based occlusion pipeline compatible with both color formats.
+     */
+    std::unique_ptr<VulkanCompositePipeline> occlusion_;
+
+    /**
+     * @brief Cached resolve pipeline shared by pixelated SceneViews.
+     */
+    std::unique_ptr<VulkanCompositePipeline> pixelated_;
+
+    /**
+     * @brief Lazy pipelines for linear outline colors and nearest native depth comparisons.
+     */
+    std::array<std::unique_ptr<VulkanCompositePipeline>, 2> outline_;
+
+    /**
+     * @brief Lazily prepared fullscreen crossfade and texture wipe pipeline.
+     */
+    std::unique_ptr<VulkanCompositePipeline> transition_;
+
+    /**
+     * @brief Cached linear resolve for the five-level bloom pyramid.
+     */
+    std::unique_ptr<VulkanCompositePipeline> unreal_bloom_;
+
+    /**
+     * @brief Cached SMAA weight pipeline, initialized only when an edge mask is used.
+     */
+    std::unique_ptr<VulkanCompositePipeline> smaa_weights_;
+
+    /**
+     * @brief Cached color lookup pipeline supporting either final color format.
+     */
+    std::unique_ptr<VulkanCompositePipeline> lut_;
+
+    /**
+     * @brief Lazily prepared halftone pipeline for byte and floating-point color.
+     */
+    std::unique_ptr<VulkanCompositePipeline> halftone_;
+
+    /**
+     * @brief Sampler and raster state for the packed RGBA8 mark atlas.
+     */
+    std::unique_ptr<VulkanCompositePipeline> halftone_atlas_;
+
+    /**
+     * @brief Cached replacement pipeline for scene-linear display conversion.
+     */
+    std::unique_ptr<VulkanCompositePipeline> output_;
+
+    /**
+     * @brief Cached fullscreen resolve for opaque depth previews.
+     */
+    std::unique_ptr<VulkanCompositePipeline> depth_preview_;
+
+    /** @brief Lazily created screen-space ambient occlusion pipeline family. */
+    std::unique_ptr<VulkanAmbientOcclusion> ambient_occlusion_;
+
+    /**
+     * @brief Lazily initialized diffuse gather, filter and resolve pipelines.
+     */
+    std::unique_ptr<VulkanIndirectLight> indirect_light_;
+
+    /**
+     * @brief Lazily initialized screen-reflection pipeline family.
+     */
+    std::unique_ptr<VulkanScreenReflections> screen_reflections_;
+
+    /**
+     * @brief Whether this logical device's floating-point target features have been checked.
+     */
+    bool hdr_validated_{};
+
+    /**
+     * @brief Whether this device can use its scene depth format as a sampled image.
+     */
+    bool depth_validated_{};
+
+    /** @brief Common color and depth sample counts for each scene format, queried on demand. */
+    std::array<VkSampleCountFlags, 2> scene_sample_masks_{};
+
+    /**
+     * @brief Formats verified for the linear blits used to build transmission mipmaps.
+     */
+    std::array<bool, 2> transmission_validated_{};
+
+#if defined(NXR_HAS_SKIA)
+    /**
+     * @brief Ganesh context sharing the renderer's Vulkan device and graphics queue.
+     */
+    sk_sp<GrDirectContext> skia_;
+#endif
+
+    /**
+     * @brief Small rotating presentation queue with one separate synchronous readback slot.
+     */
+    std::array<VulkanFrameSlot, 2> window_slots_{};
+    VulkanFrameSlot                readback_slot_;
+
+    /**
+     * @brief Persistent images shared by update, readback and presentation command buffers.
+     */
+    std::map<std::weak_ptr<const std::byte>, std::shared_ptr<VulkanSceneTarget>, std::owner_less<>>
+        retained_targets_;
+
+    /**
+     * @brief Index of the next submission slot.
+     */
+    std::size_t next_{};
+
+    /**
+     * @brief Reused GPU render destination and coherent host staging allocation.
+     */
+    std::unique_ptr<VulkanImage>  readback_image_;
+    std::unique_ptr<VulkanBuffer> readback_bytes_;
+};
+
+/**
+ * @brief Wait for submitted work and then release resources in dependency order.
+ */
+VulkanDevice::~VulkanDevice() {
+    if (context_.device_) {
+        vkDeviceWaitIdle(context_.device_);
+        DestroySwapchain();
+        DestroyCommands();
+    }
+    if (surface_) {
+        vkDestroySurfaceKHR(context_.instance_, surface_, nullptr);
+    }
+}
+
+/**
+ * @brief Attach a native surface, retaining the old one if selection fails.
+ * @param surface Native presentation surface supplied by the host.
+ */
+void VulkanDevice::Attach(const Surface& surface) {
+    const auto replacement = context_.CreateSurface(surface);
+    try {
+        SetupCommands(replacement);
+        Detach();
+    } catch (...) {
+        vkDestroySurfaceKHR(context_.instance_, replacement, nullptr);
+        throw;
+    }
+    surface_         = replacement;
+    swapchain_dirty_ = true;
+}
+
+/**
+ * @brief Detach presentation while preserving the Vulkan device and offscreen resources.
+ */
+void VulkanDevice::Detach() {
+    if (surface_) {
+        CheckVulkan(
+            vkDeviceWaitIdle(context_.device_), "Completing Vulkan presentation before detaching");
+        DestroySwapchain();
+        vkDestroySurfaceKHR(context_.instance_, surface_, nullptr);
+        surface_ = VK_NULL_HANDLE;
+    }
+}
+
+/**
+ * @brief Ensure command buffers and fences exist after choosing a graphics queue.
+ * @param surface Native presentation surface supplied by the host.
+ */
+void VulkanDevice::SetupCommands(VkSurfaceKHR surface) {
+    context_.OpenDevice(surface);
+    if (pool_) {
+        return;
+    }
+    const VkCommandPoolCreateInfo poolInfo{
+        .sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+        .queueFamilyIndex = context_.graphics_family_,
+    };
+    CheckVulkan(
+        vkCreateCommandPool(context_.device_, &poolInfo, nullptr, &pool_),
+        "Creating Vulkan command pool");
+    const VkFenceCreateInfo fenceInfo{
+        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+        .flags = VK_FENCE_CREATE_SIGNALED_BIT,
+    };
+    constexpr VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    const VkCommandBufferAllocateInfo allocation{
+        .sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool        = pool_,
+        .level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1,
+    };
+    // Allocate all frame resources together so a partial failure can be retried safely.
+    const std::array slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    try {
+        for (auto* slot : slots) {
+            CheckVulkan(
+                vkAllocateCommandBuffers(context_.device_, &allocation, &slot->commands_),
+                "Allocating Vulkan frame commands");
+            CheckVulkan(
+                vkCreateFence(context_.device_, &fenceInfo, nullptr, &slot->complete_),
+                "Creating Vulkan frame fence");
+            if (slot != &readback_slot_) {
+                CheckVulkan(
+                    vkCreateSemaphore(context_.device_, &semaphoreInfo, nullptr, &slot->acquired_),
+                    "Creating Vulkan image acquire semaphore");
+            }
+        }
+        SetupGpuTiming();
+    } catch (...) {
+        DestroyCommands();
+        throw;
+    }
+}
+
+/**
+ * @brief Destroy command-pool children and synchronization names after GPU completion.
+ */
+void VulkanDevice::DestroyCommands() noexcept {
+    const std::array slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    for (auto* slot : slots) {
+        vkDestroyFence(context_.device_, slot->complete_, nullptr);
+        vkDestroySemaphore(context_.device_, slot->acquired_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->composite_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->sample_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->fxaa_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->color_effects_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->shader_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->bokeh_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->occlusion_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->pixelated_pool_, nullptr);
+        for (auto pool : slot->outline_pools_) {
+            vkDestroyDescriptorPool(context_.device_, pool, nullptr);
+        }
+        vkDestroyDescriptorPool(context_.device_, slot->transition_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->unreal_bloom_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->smaa_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->lut_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->halftone_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->halftone_atlas_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->output_pool_, nullptr);
+        vkDestroyDescriptorPool(context_.device_, slot->depth_pool_, nullptr);
+        for (const auto pool : slot->ambient_pools_) {
+            vkDestroyDescriptorPool(context_.device_, pool, nullptr);
+        }
+        for (const auto pool : slot->indirect_pools_) {
+            vkDestroyDescriptorPool(context_.device_, pool, nullptr);
+        }
+        vkDestroyDescriptorPool(context_.device_, slot->reflection_pool_, nullptr);
+        *slot = {};
+    }
+    vkDestroyCommandPool(context_.device_, pool_, nullptr);
+    pool_ = VK_NULL_HANDLE;
+    vkDestroyQueryPool(context_.device_, timing_pool_, nullptr);
+    timing_pool_ = VK_NULL_HANDLE;
+}
+
+/**
+ * @brief Allocate reusable timestamp pairs when the graphics queue supports them.
+ */
+void VulkanDevice::SetupGpuTiming() {
+    if (!measure_gpu_) {
+        return;
+    }
+    std::uint32_t families{};
+    vkGetPhysicalDeviceQueueFamilyProperties(context_.physical_, &families, nullptr);
+    std::vector<VkQueueFamilyProperties> properties(families);
+    vkGetPhysicalDeviceQueueFamilyProperties(context_.physical_, &families, properties.data());
+    const auto bits = properties[context_.graphics_family_].timestampValidBits;
+    if (bits == 0) {
+        return;
+    }
+    VkPhysicalDeviceProperties device{};
+    vkGetPhysicalDeviceProperties(context_.physical_, &device);
+    timing_scale_ = double(device.limits.timestampPeriod) / 1'000'000.0;
+    timing_mask_  = bits >= 64 ? UINT64_MAX : (std::uint64_t{1} << bits) - 1;
+    const std::array            slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    const VkQueryPoolCreateInfo info{
+        .sType      = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+        .queryType  = VK_QUERY_TYPE_TIMESTAMP,
+        .queryCount = 2 * static_cast<std::uint32_t>(slots.size())};
+    CheckVulkan(
+        vkCreateQueryPool(context_.device_, &info, nullptr, &timing_pool_),
+        "Creating Vulkan frame timestamp queries");
+    for (std::uint32_t i = 0; i < slots.size(); ++i) {
+        slots[i]->timing_query_ = 2 * i;
+    }
+}
+
+/**
+ * @brief Read completed timestamp pairs in graphics submission order.
+ */
+void VulkanDevice::CollectGpuTiming() {
+    if (!timing_pool_) {
+        return;
+    }
+    const std::array slots{&window_slots_[0], &window_slots_[1], &readback_slot_};
+    // A slot's fence distinguishes its completed query pair from stale results left by a
+    // previous use of that pair, including when a reset command is still in flight.
+    for (;;) {
+        VulkanFrameSlot* earliest = nullptr;
+        for (auto* slot : slots) {
+            if (slot->timing_sequence_ &&
+                (!earliest || slot->timing_sequence_ < earliest->timing_sequence_)) {
+                earliest = slot;
+            }
+        }
+        if (!earliest || vkGetFenceStatus(context_.device_, earliest->complete_) != VK_SUCCESS) {
+            break;
+        }
+        std::array<std::uint64_t, 2> values{};
+        const auto                   result = vkGetQueryPoolResults(
+            context_.device_,
+            timing_pool_,
+            earliest->timing_query_,
+            values.size(),
+            sizeof(values),
+            values.data(),
+            sizeof(values[0]),
+            VK_QUERY_RESULT_64_BIT);
+        earliest->timing_sequence_ = 0;
+        if (result == VK_SUCCESS) {
+            const auto ticks = (values[1] - values[0]) & timing_mask_;
+            timing_updates_ += static_cast<float>(double(ticks) * timing_scale_);
+        }
+        if (earliest->timing_present_) {
+            if (result == VK_SUCCESS) {
+                timing_frames_.Record(timing_updates_);
+            }
+            timing_updates_ = 0;
+        }
+    }
+}
+
+/**
+ * @brief Reset and start a slot's timestamp pair inside its new command buffer.
+ * @param slot Per-frame resource slot used for command recording.
+ */
+void VulkanDevice::BeginGpuTiming(const VulkanFrameSlot& slot) const {
+    if (timing_pool_) {
+        vkCmdResetQueryPool(slot.commands_, timing_pool_, slot.timing_query_, 2);
+        vkCmdWriteTimestamp(
+            slot.commands_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timing_pool_, slot.timing_query_);
+    }
+}
+
+/**
+ * @brief Write the final timestamp before queuing a command buffer.
+ * @param slot Per-frame resource slot used for command recording.
+ */
+void VulkanDevice::EndGpuTiming(const VulkanFrameSlot& slot) const {
+    if (timing_pool_) {
+        vkCmdWriteTimestamp(
+            slot.commands_,
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+            timing_pool_,
+            slot.timing_query_ + 1);
+    }
+}
+
+/**
+ * @brief Track a successfully submitted timestamp pair until its fence signals.
+ * @param slot Per-frame resource slot used for command recording.
+ * @param presents Whether this operation presents its output.
+ */
+void VulkanDevice::PublishGpuTiming(VulkanFrameSlot& slot, bool presents) noexcept {
+    if (timing_pool_) {
+        slot.timing_sequence_ = ++timing_sequence_;
+        slot.timing_present_  = presents;
+    }
+}
+
+/**
+ * @brief Drain available native graphics command timings without blocking on GPU completion.
+ * @return A batch of completed timing samples, removing them from the device.
+ */
+std::vector<float> VulkanDevice::TakeGpuFrameTimes() {
+    CollectGpuTiming();
+    return timing_frames_.Take();
+}
+
+/**
+ * @brief Negotiate multisampling against the actual color and depth attachment formats.
+ * @param hdr Whether to query RGBA16F instead of RGBA8.
+ * @param requested Maximum sample count of this View, already validated by the scene API.
+ * @return Compatible native sample count for both raster attachments.
+ */
+VkSampleCountFlagBits VulkanDevice::SceneSamples(bool hdr, unsigned requested) {
+    if (requested == 1) {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    auto& mask = scene_sample_masks_[hdr];
+    if (!mask) {
+        const auto counts = [&](VkFormat format, VkImageUsageFlags usage) {
+            VkImageFormatProperties properties{};
+            const auto              result = vkGetPhysicalDeviceImageFormatProperties(
+                context_.physical_,
+                format,
+                VK_IMAGE_TYPE_2D,
+                VK_IMAGE_TILING_OPTIMAL,
+                usage,
+                0,
+                &properties);
+            if (result == VK_ERROR_FORMAT_NOT_SUPPORTED) {
+                return VkSampleCountFlags{VK_SAMPLE_COUNT_1_BIT};
+            }
+            CheckVulkan(result, "Querying Vulkan scene sample counts");
+            return properties.sampleCounts;
+        };
+        mask =
+            VK_SAMPLE_COUNT_1_BIT |
+            (counts(VulkanSceneTarget::ColorFormat(hdr), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &
+             counts(VulkanSceneTarget::depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
+    }
+    while (!(mask & requested)) {
+        requested >>= 1;
+    }
+    return static_cast<VkSampleCountFlagBits>(requested);
+}
+
+/**
+ * @brief Bind all custom stages using one descriptor pool and an immutable program cache.
+ * @param frame Submission containing planned color attachments and shader inputs.
+ * @param slot Resources free to overwrite after their earlier submission completes.
+ */
+void VulkanDevice::PrepareShaders(const Frame& frame, VulkanFrameSlot& slot) {
+    // Commands in other slots can outlive the effect that authored a pipeline.
+    std::erase_if(
+        shader_pipelines_, [](const auto& entry) { return entry.second.first.expired(); });
+    slot.shader_pipelines_.clear();
+    const auto count = std::ranges::count_if(
+        frame.passes_, [](const auto& pass) { return std::holds_alternative<ShaderPass>(pass); });
+    slot.shader_sets_.resize(static_cast<std::size_t>(count));
+    slot.shader_pipelines_.reserve(slot.shader_sets_.size());
+    for (const auto& operation : frame.passes_) {
+        const auto* pass = std::get_if<ShaderPass>(&operation);
+        if (!pass) {
+            continue;
+        }
+        const auto& shader   = pass->options_->program_;
+        const auto& fragment = shader->Fragment().vulkan_;
+        if (fragment.empty()) {
+            throw std::invalid_argument("NXR custom post shader has no Vulkan fragment stage");
+        }
+        auto entry = shader_pipelines_.find(shader.get());
+        if (entry == shader_pipelines_.end()) {
+            entry =
+                shader_pipelines_
+                    .emplace(
+                        shader.get(),
+                        std::pair{
+                            std::weak_ptr{shader},
+                            std::make_shared<VulkanCompositePipeline>(
+                                context_.device_, VulkanCompositePipeline::Mode::CUSTOM_SHADER)})
+                    .first;
+        }
+        const auto& pipeline = entry->second.second;
+        const auto  index    = slot.shader_pipelines_.size();
+        slot.shader_pipelines_.push_back(pipeline);
+        auto& target = *slot.targets_[pass->target_];
+        target.PrepareColor(
+            pipeline->PrepareRaster(target.hdr_, fragment, shader->Vertex().vulkan_));
+        if (index == 0) {
+            // All authored shaders use compatible descriptor layouts, including sampler slots.
+            pipeline->Prepare(slot.shader_pool_, slot.shader_capacity_, slot.shader_sets_);
+        }
+        constexpr auto                       readOnly = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        std::array<VkDescriptorImageInfo, 4> images;
+        images.fill({VK_NULL_HANDLE, slot.targets_[pass->source_]->color_.view_, readOnly});
+        for (unsigned binding = 1; binding < images.size(); ++binding) {
+            const auto& texture = Texture::ImageSource(pass->options_->textures_[binding - 1]);
+            if (texture) {
+                const auto& native = slot.textures_->OverlayAt(*texture);
+                images[binding]    = {native.sampler_, native.image_.view_, readOnly};
+            }
+        }
+        pipeline->BindShader(slot.shader_sets_[index], images);
+    }
+}
+
+/**
+ * @brief Reuse or prepare the target and its retained resources before recording a scene.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param slot Per-frame resource slot used for command recording.
+ */
+void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
+    std::erase_if(retained_targets_, [](const auto& entry) { return entry.first.expired(); });
+    slot.targets_.resize(frame.targets_.size());
+    slot.transient_targets_.resize(frame.targets_.size());
+    slot.layouts_.resize(frame.targets_.size());
+    // Match each target's extent and usage before creating framebuffers. A retained view may
+    // outlive any particular frame slot.
+    for (std::size_t index = 0; index < frame.targets_.size(); ++index) {
+        const auto& attachment = frame.targets_[index];
+        const auto  size       = attachment.size_;
+        const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
+        if (attachment.hdr_ && !hdr_validated_) {
+            ValidateFormat(
+                context_.physical_,
+                VulkanSceneTarget::hdr_format_,
+                VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                    VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
+                "Vulkan device does not support RGBA16F composition and sampling");
+            hdr_validated_ = true;
+        }
+        if (attachment.sample_depth_ && !depth_validated_) {
+            ValidateFormat(
+                context_.physical_,
+                VulkanSceneTarget::depth_format_,
+                VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
+                "Vulkan device does not support sampling its D32 scene depth format");
+            depth_validated_ = true;
+        }
+        auto& target = attachment.image_ ? retained_targets_[attachment.image_]
+                                         : slot.transient_targets_[index];
+        // Preserve compatible contents across submissions. A size, HDR, or depth-usage change needs
+        // a fresh image.
+        const bool reusable = target && target->color_.size_ == size &&
+                              target->hdr_ == attachment.hdr_ && target->samples_ == samples &&
+                              (!attachment.sample_depth_ || target->sample_depth_);
+        if (!reusable) {
+            target = std::make_shared<VulkanSceneTarget>(
+                context_, size, attachment.hdr_, attachment.sample_depth_, samples);
+        }
+        slot.targets_[index] = target;
+        // Only previously published retained images are known to start in shader-read layout.
+        slot.layouts_[index] = reusable && attachment.initialized_
+                                   ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                   : VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+    // The fence has retired previous readers. Keep one coherent upload per slot and grow its
+    // capacity geometrically, so painting the same View sizes never reallocates its stream.
+    if (!frame.canvas_.empty()) {
+        // Pack all CanvasView draws in frame order so each native draw can bind a byte offset.
+        const auto instances = std::as_bytes(std::span{frame.canvas_});
+        if (!slot.canvas_ || slot.canvas_->Bytes().size() < instances.size_bytes()) {
+            slot.canvas_ = std::make_unique<VulkanBuffer>(
+                context_, std::bit_ceil(instances.size_bytes()), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        }
+        std::memcpy(slot.canvas_->Bytes().data(), instances.data(), instances.size_bytes());
+    }
+
+    slot.transmissions_.clear();
+    slot.reflection_inputs_.clear();
+    VkRenderPass shadowPass    = VK_NULL_HANDLE;
+    bool         smaaNeeded    = false;
+    bool         lutNeeded     = false;
+    bool         overlayNeeded = false;
+    bool         ambientNeeded = false;
+    bool         indirectNeeded = false;
+    for (const auto& operation : frame.passes_) {
+        smaaNeeded |= std::holds_alternative<SmaaWeightsPass>(operation);
+        lutNeeded |= std::holds_alternative<LutPass>(operation);
+        if (const auto* effect = std::get_if<PostProcessPass>(&operation)) {
+            overlayNeeded |= bool(effect->EffectTexture());
+        } else if (const auto* shader = std::get_if<ShaderPass>(&operation)) {
+            overlayNeeded |= std::ranges::any_of(
+                shader->options_->textures_, [](const auto& texture) { return bool(texture); });
+        } else if (const auto* mix = std::get_if<TransitionPass>(&operation)) {
+            overlayNeeded |= bool(mix->mask_);
+        } else if (const auto* outline = std::get_if<OutlinePass>(&operation)) {
+            overlayNeeded |= bool(outline->pattern_);
+        }
+        if (const auto* canvas = std::get_if<CanvasPass>(&operation)) {
+            if (!canvas_pipeline_) {
+                canvas_pipeline_ = std::make_unique<VulkanCompositePipeline>(
+                    context_.device_, VulkanCompositePipeline::Mode::CANVAS);
+            }
+            auto& target = *slot.targets_[canvas->target_];
+            target.PrepareColor(canvas_pipeline_->PrepareRaster(target.hdr_));
+        } else if (const auto* draw = std::get_if<DrawPass>(&operation)) {
+            // Delay scene PSO and layout creation until a 3D draw occurs, so Skia-only frames avoid
+            // geometry setup.
+            if (!scene_pipeline_) {
+                scene_pipeline_ = std::make_unique<VulkanScenePipeline>(context_);
+            }
+            auto&      target     = *slot.targets_[draw->target_];
+            const auto draws      = std::span{frame.draws_}.subspan(draw->first_, draw->count_);
+            const bool ambient    = draw->screen_lighting_ && draw->screen_lighting_->occlusion_;
+            const bool diffuse    = draw->screen_lighting_ && draw->screen_lighting_->indirect_;
+            const bool reflection = draw->screen_lighting_ && draw->screen_lighting_->reflections_;
+            const bool fullResponse  = diffuse || reflection;
+            const unsigned guideMode = fullResponse ? 3u : ambient ? 2u : 0u;
+            const auto opaque = guideMode ? draw->screen_lighting_->opaque_end_ - draw->first_ : 0;
+            target.PrepareScene(
+                context_,
+                scene_pipeline_->PrepareRaster(
+                    target.hdr_,
+                    frame.targets_[draw->target_].sample_depth_,
+                    draw->transmission_start_.has_value() || guideMode != 0,
+                    draws.subspan(opaque),
+                    draw->shadows_ != nullptr,
+                    target.samples_));
+            if (guideMode) {
+                // Only the opaque prefix records guide images; glass and alpha blending resume
+                // the normal color/depth framebuffer after the AO resolve.
+                ambientNeeded |= ambient;
+                indirectNeeded |= diffuse;
+                target.PrepareAmbient(
+                    context_,
+                    scene_pipeline_->PrepareRaster(
+                        target.hdr_,
+                        true,
+                        false,
+                        draws.first(opaque),
+                        draw->shadows_ != nullptr,
+                        target.samples_,
+                        guideMode),
+                    fullResponse);
+            }
+            if (draw->shadows_) {
+                shadowPass = scene_pipeline_->PrepareShadowRaster(frame, *draw->shadows_);
+            }
+            if (reflection || draw->transmission_start_) {
+                const auto extent = draw->clip_.Size();
+                const auto format = VulkanSceneTarget::ColorFormat(target.hdr_);
+                if (!transmission_validated_[target.hdr_]) {
+                    ValidateFormat(
+                        context_.physical_,
+                        format,
+                        VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+                        "Vulkan color format cannot filter an opaque backdrop");
+                    transmission_validated_[target.hdr_] = true;
+                }
+                auto&      cache = slot.transmission_cache_;
+                const auto found = std::ranges::find_if(
+                    cache, [&](const auto& item) { return item->Matches(extent, format); });
+                VulkanTransmissionTarget* capture;
+                if (found != cache.end()) {
+                    capture = found->get();
+                } else {
+                    cache.push_back(
+                        std::make_unique<VulkanTransmissionTarget>(
+                            context_, extent, format, scene_pipeline_->SceneInputsLayout()));
+                    capture = cache.back().get();
+                }
+                if (reflection) {
+                    slot.reflection_inputs_.push_back(capture);
+                }
+                if (draw->transmission_start_) {
+                    slot.transmissions_.push_back(capture);
+                }
+            }
+        }
+    }
+    if (ambientNeeded && !ambient_occlusion_) {
+        ambient_occlusion_ = std::make_unique<VulkanAmbientOcclusion>(context_);
+    }
+    if (ambient_occlusion_) {
+        ambient_occlusion_->Prepare(frame, slot);
+    }
+    if (indirectNeeded && !indirect_light_) {
+        indirect_light_ = std::make_unique<VulkanIndirectLight>(context_);
+    }
+    if (indirect_light_) {
+        indirect_light_->Prepare(frame, slot);
+    }
+    // Both effects execute sequentially and can reuse the same pair. Release unused resize
+    // extents only after both have requested their attachments in this fenced slot.
+    std::erase_if(slot.screen_scratch_, [&](const auto& pair) {
+        const auto needed = [&](const auto& targets) { return targets[0] == pair[0].get(); };
+        return std::ranges::none_of(slot.ambient_targets_, needed) &&
+               std::ranges::none_of(slot.indirect_targets_, needed);
+    });
+    // The slot is fenced here. A resize can release its obsolete captures immediately.
+    std::erase_if(slot.transmission_cache_, [&](const auto& item) {
+        return std::ranges::find(slot.transmissions_, item.get()) == slot.transmissions_.end() &&
+               std::ranges::find(slot.reflection_inputs_, item.get()) == slot.reflection_inputs_.end();
+    });
+    if (shadowPass) {
+        if (!slot.shadows_) {
+            slot.shadows_ = std::make_unique<VulkanShadowFrame>(context_);
+        }
+        slot.shadows_->Prepare(
+            frame, slot.transmissions_, shadowPass, scene_pipeline_->SceneInputsLayout());
+    }
+    if (scene_pipeline_) {
+        scene_pipeline_->Prepare(frame, slot);
+        if (std::ranges::any_of(frame.draws_, [](const Draw& draw) { return draw.reflection_.has_value(); })) {
+            if (!slot.planar_) {
+                slot.planar_ = std::make_unique<VulkanPlanarFrame>(context_.device_);
+            }
+            slot.planar_->Prepare(
+                frame, slot.targets_, scene_pipeline_->TextureLayout(),
+                scene_pipeline_->DepthMirrorLayout());
+        }
+        const bool lighting = std::ranges::any_of(
+            frame.draws_, [](const Draw& draw) { return draw.material_.UsesSurfaceShader(); });
+        if (!frame.lighting_.empty()) {
+            if (!slot.lighting_) {
+                slot.lighting_ = std::make_unique<VulkanLitFrame>(context_);
+            }
+            slot.lighting_->Prepare(frame, scene_pipeline_->LitUniformLayout());
+        }
+        if (!texture_cache_ && (lighting || std::ranges::any_of(frame.draws_, [](const Draw& draw) {
+                                    return draw.material_.map_ || draw.points_.alpha_map_;
+                                }))) {
+            texture_cache_ = std::make_unique<VulkanTextureCache>(context_);
+        }
+    }
+    if ((smaaNeeded || lutNeeded || overlayNeeded) && !texture_cache_) {
+        // A 2D-only tree can sample post-process resources without a scene pipeline.
+        texture_cache_ = std::make_unique<VulkanTextureCache>(context_);
+    }
+    VkImageView smaaLookup = VK_NULL_HANDLE;
+    if (texture_cache_) {
+        if (!slot.textures_) {
+            slot.textures_ = std::make_unique<VulkanTextureFrame>(context_.device_);
+        }
+        smaaLookup = texture_cache_->Prepare(
+            frame,
+            *slot.textures_,
+            scene_pipeline_ ? scene_pipeline_->TextureLayout() : VK_NULL_HANDLE,
+            scene_pipeline_ ? scene_pipeline_->LitTextureLayout() : VK_NULL_HANDLE,
+            smaaNeeded ? SmaaLookupTexture() : nullptr);
+    }
+    if (!slot.reflection_inputs_.empty()) {
+        if (!screen_reflections_) {
+            screen_reflections_ = std::make_unique<VulkanScreenReflections>(context_);
+        }
+        screen_reflections_->Prepare(frame, slot);
+    }
+    PrepareShaders(frame, slot);
+    // Each shader mode uses its own sampler and shares descriptors across target formats.
+    const auto prepare = [&]<class Pass>(
+                             std::unique_ptr<VulkanCompositePipeline>& pipeline,
+                             VkDescriptorPool&                         pool,
+                             unsigned&                                 capacity,
+                             std::vector<VkDescriptorSet>&             sets,
+                             VulkanCompositePipeline::Mode             mode) {
+        const auto select = [mode](const auto& operation) -> const Pass* {
+            const auto* pass = std::get_if<Pass>(&operation);
+            // FXAA and color effects have different descriptor layouts. Assign each pass to its own
+            // slot before encoding.
+            if constexpr (std::is_same_v<Pass, PostProcessPass>) {
+                if (pass && ((pass->effect_.kind_ == PostEffect::FXAA) !=
+                             (mode == VulkanCompositePipeline::Mode::FXAA))) {
+                    return nullptr;
+                }
+            } else if constexpr (std::is_same_v<Pass, CompositePass>) {
+                if (pass && pass->accumulate_ != (mode == VulkanCompositePipeline::Mode::ACCUMULATE)) {
+                    return nullptr;
+                }
+            } else if constexpr (std::is_same_v<Pass, OutlinePass>) {
+                if (pass && (pass->stage_ == OutlinePass::Stage::MASK) !=
+                                (mode == VulkanCompositePipeline::Mode::OUTLINE_MASK)) {
+                    return nullptr;
+                }
+            }
+            return pass;
+        };
+        const auto count = std::ranges::count_if(
+            frame.passes_, [&](const auto& operation) { return select(operation) != nullptr; });
+        sets.resize(static_cast<std::size_t>(count));
+        if (sets.empty()) {
+            return;
+        }
+        if (!pipeline) {
+            pipeline = std::make_unique<VulkanCompositePipeline>(context_.device_, mode);
+        }
+        pipeline->Prepare(pool, capacity, sets);
+        std::size_t index = 0;
+        // Fill descriptors in frame execution order so the encoder can consume each pool without
+        // another map lookup.
+        for (const auto& operation : frame.passes_) {
+            if (const auto* pass = select(operation)) {
+                auto& destination = *slot.targets_[pass->target_];
+                destination.PrepareColor(pipeline->PrepareRaster(destination.hdr_));
+                // A depth preview samples the scene's own depth image. Other fullscreen stages read
+                // a separate color source.
+                if constexpr (std::is_same_v<Pass, DepthPreviewPass>) {
+                    pipeline->Bind(
+                        sets[index++],
+                        destination.Depth().view_,
+                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+                } else if constexpr (std::is_same_v<Pass, BokehPass>) {
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        slot.targets_[pass->depth_]->Depth().view_,
+                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+                } else if constexpr (std::is_same_v<Pass, OcclusionPass>) {
+                    const auto& guide       = *slot.targets_[pass->depth_];
+                    const auto  normalIndex = pass->normals_.value_or(pass->depth_);
+                    const auto& normals     = *slot.targets_[normalIndex];
+                    const auto& selection = *slot.targets_[pass->selection_.value_or(normalIndex)];
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        guide.Depth().view_,
+                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                        VK_NULL_HANDLE,
+                        normals.color_.view_,
+                        VK_NULL_HANDLE,
+                        selection.color_.view_);
+                } else if constexpr (std::is_same_v<Pass, RenderPixelatedPass>) {
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        slot.targets_[pass->source_]->Depth().view_,
+                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                        VK_NULL_HANDLE,
+                        slot.targets_[pass->normals_]->color_.view_);
+                } else if constexpr (std::is_same_v<Pass, OutlinePass>) {
+                    const bool mask = pass->stage_ == OutlinePass::Stage::MASK;
+                    std::array<VkDescriptorImageInfo, 5> images{};
+                    for (unsigned binding = 0; binding < images.size(); ++binding) {
+                        const auto& input = *slot.targets_[pass->inputs_[binding]];
+                        if (mask && binding < 2) {
+                            images[binding] = {
+                                {},
+                                input.Depth().view_,
+                                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+                        } else {
+                            images[binding] = {
+                                {}, input.color_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                        }
+                    }
+                    if (const auto& texture = Texture::ImageSource(pass->pattern_)) {
+                        const auto& pattern = slot.textures_->OverlayAt(*texture);
+                        images.back() = {
+                            pattern.sampler_, pattern.image_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                    }
+                    pipeline->BindOutline(sets[index++], images);
+                } else if constexpr (std::is_same_v<Pass, LutPass>) {
+                    pipeline->Bind(
+                        sets[index],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        slot.textures_->LookupAt(index));
+                    ++index;
+                } else if constexpr (std::is_same_v<Pass, TransitionPass>) {
+                    const auto& texture = Texture::ImageSource(pass->mask_);
+                    const auto* mask = texture ? &slot.textures_->OverlayAt(*texture) : nullptr;
+                    const auto coverage = pass->coverage_ ? slot.targets_[*pass->coverage_]->color_.view_
+                                                           : VK_NULL_HANDLE;
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        slot.targets_[pass->to_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_NULL_HANDLE,
+                        mask ? mask->image_.view_ : coverage,
+                        mask ? mask->sampler_ : VK_NULL_HANDLE);
+                } else if constexpr (std::is_same_v<Pass, SmaaWeightsPass>) {
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        smaaLookup);
+                } else if constexpr (std::is_same_v<Pass, HalftonePass>) {
+                    const auto overlay = pass->atlas_
+                                             ? slot.targets_[*pass->atlas_]->color_.view_
+                                             : VK_NULL_HANDLE;
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        overlay);
+                } else if constexpr (std::is_same_v<Pass, UnrealBloomCompositePass>) {
+                    std::array<VkImageView, UnrealBloomOptions::level_count_> levels;
+                    for (std::size_t mip = 0; mip < levels.size(); ++mip) {
+                        levels[mip] = slot.targets_[pass->levels_[mip]]->color_.view_;
+                    }
+                    pipeline->BindUnrealBloom(sets[index++], levels);
+                } else if constexpr (std::is_same_v<Pass, PostProcessPass>) {
+                    const auto& texture = Texture::ImageSource(pass->EffectTexture());
+                    const auto* sampled = texture ? &slot.textures_->OverlayAt(*texture) : nullptr;
+                    auto overlay = sampled ? sampled->image_.view_ : VK_NULL_HANDLE;
+                    if (pass->overlay_) {
+                        overlay = slot.targets_[*pass->overlay_]->color_.view_;
+                    }
+                    pipeline->Bind(
+                        sets[index++],
+                        slot.targets_[pass->source_]->color_.view_,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        overlay,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        sampled ? sampled->sampler_ : VK_NULL_HANDLE);
+                } else {
+                    pipeline->Bind(sets[index++], slot.targets_[pass->source_]->color_.view_);
+                }
+            }
+        }
+    };
+    using Mode = VulkanCompositePipeline::Mode;
+    prepare.operator()<CompositePass>(
+        compositor_,
+        slot.composite_pool_,
+        slot.composite_capacity_,
+        slot.composites_,
+        Mode::COMPOSITE);
+    prepare.operator()<CompositePass>(
+        accumulator_, slot.sample_pool_, slot.sample_capacity_, slot.samples_, Mode::ACCUMULATE);
+    prepare.operator()<PostProcessPass>(
+        fxaa_, slot.fxaa_pool_, slot.fxaa_capacity_, slot.effects_, Mode::FXAA);
+    prepare.operator()<PostProcessPass>(
+        color_effects_,
+        slot.color_effects_pool_,
+        slot.color_effects_capacity_,
+        slot.color_effects_,
+        Mode::COLOR_EFFECT);
+    prepare.operator()<OutputPass>(
+        output_, slot.output_pool_, slot.output_capacity_, slot.outputs_, Mode::OUTPUT);
+    prepare.operator()<BokehPass>(
+        bokeh_, slot.bokeh_pool_, slot.bokeh_capacity_, slot.bokeh_, Mode::BOKEH);
+    prepare.operator()<OcclusionPass>(
+        occlusion_, slot.occlusion_pool_, slot.occlusion_capacity_, slot.occlusion_, Mode::OCCLUSION);
+    prepare.operator()<RenderPixelatedPass>(
+        pixelated_, slot.pixelated_pool_, slot.pixelated_capacity_, slot.pixelated_, Mode::PIXELATED);
+    for (unsigned mask = 0; mask < outline_.size(); ++mask) {
+        prepare.operator()<OutlinePass>(
+            outline_[mask],
+            slot.outline_pools_[mask],
+            slot.outline_capacities_[mask],
+            slot.outlines_[mask],
+            mask ? Mode::OUTLINE_MASK : Mode::OUTLINE);
+    }
+    prepare.operator()<UnrealBloomCompositePass>(
+        unreal_bloom_,
+        slot.unreal_bloom_pool_,
+        slot.unreal_bloom_capacity_,
+        slot.unreal_bloom_,
+        Mode::UNREAL_BLOOM);
+    prepare.operator()<DepthPreviewPass>(
+        depth_preview_, slot.depth_pool_, slot.depth_capacity_, slot.depths_, Mode::DEPTH);
+    prepare.operator()<SmaaWeightsPass>(
+        smaa_weights_,
+        slot.smaa_pool_,
+        slot.smaa_capacity_,
+        slot.smaa_weights_,
+        Mode::SMAA_WEIGHTS);
+    prepare.operator()<LutPass>(
+        lut_, slot.lut_pool_, slot.lut_capacity_, slot.lookups_, Mode::LUT);
+    prepare.operator()<TransitionPass>(
+        transition_, slot.transition_pool_, slot.transition_capacity_, slot.transitions_,
+        Mode::TRANSITION);
+    prepare.operator()<HalftonePass>(
+        halftone_, slot.halftone_pool_, slot.halftone_capacity_, slot.halftones_, Mode::HALFTONE_PASS);
+    prepare.operator()<HalftoneAtlasPass>(
+        halftone_atlas_,
+        slot.halftone_atlas_pool_,
+        slot.halftone_atlas_capacity_,
+        slot.halftone_atlases_,
+        Mode::HALFTONE_ATLAS);
+}
+
+/**
+ * @brief Encode clears, scene views and ordered blends into the slot's targets.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param slot Per-frame resource slot used for command recording.
+ * @param finalOutput Output image that leaves the pass sequence.
+ */
+void VulkanDevice::EncodeScene(const Frame& frame, VulkanFrameSlot& slot, bool finalOutput) {
+    if (slot.textures_) {
+        texture_cache_->EncodeUploads(slot.commands_, *slot.textures_);
+    }
+    for (const auto& pass : frame.skia_) {
+        slot.layouts_[pass.target_] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    const auto transition = [&](unsigned target, VkImageLayout layout) {
+        auto& previous = slot.layouts_[target];
+        if (previous != layout) {
+            ColorLayout(slot.commands_, slot.targets_[target]->color_.image_, previous, layout);
+            previous = layout;
+        }
+    };
+    std::size_t compositeIndex    = 0;
+    std::size_t sampleIndex       = 0;
+    std::size_t effectIndex       = 0;
+    std::size_t colorEffectIndex  = 0;
+    std::size_t shaderIndex       = 0;
+    std::size_t bokehIndex        = 0;
+    std::size_t occlusionIndex         = 0;
+    std::size_t pixelatedIndex    = 0;
+    std::array<std::size_t, 2> outlineIndices{};
+    std::size_t unrealBloomIndex  = 0;
+    std::size_t smaaIndex         = 0;
+    std::size_t lutIndex          = 0;
+    std::size_t transitionIndex   = 0;
+    std::size_t halftoneIndex     = 0;
+    std::size_t halftoneAtlasIndex = 0;
+    std::size_t outputIndex       = 0;
+    std::size_t depthIndex        = 0;
+    std::size_t transmissionIndex = 0;
+    std::size_t shadowIndex       = 0;
+    std::size_t ambientIndex      = 0;
+    std::size_t indirectIndex     = 0;
+    std::size_t reflectionIndex   = 0;
+    // Reuse the atlas across camera samples. Each draw still binds its own scene descriptors.
+    const ShadowPlan* residentShadow = nullptr;
+    for (const auto& pass : frame.passes_) {
+        if (const auto* clear = std::get_if<ClearPass>(&pass)) {
+            ClearTarget(
+                slot.commands_,
+                slot.targets_[clear->target_]->color_.image_,
+                clear->color_,
+                slot.layouts_[clear->target_]);
+            slot.layouts_[clear->target_] = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        } else if (const auto* copy = std::get_if<CopyColorPass>(&pass)) {
+            const auto& source = slot.targets_[copy->source_]->color_;
+            const auto& target = slot.targets_[copy->target_]->color_;
+            transition(copy->source_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            // Order repeated writes even when this target already has transfer-destination layout.
+            auto& layout = slot.layouts_[copy->target_];
+            ColorLayout(slot.commands_, target.image_, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            const VkImageSubresourceLayers colorSubresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            const VkImageCopy region{
+                .srcSubresource = colorSubresource,
+                .dstSubresource = colorSubresource,
+                .extent = {static_cast<unsigned>(source.size_.width_),
+                           static_cast<unsigned>(source.size_.height_), 1}};
+            vkCmdCopyImage(
+                slot.commands_, source.image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                target.image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        } else if (const auto* canvas = std::get_if<CanvasPass>(&pass)) {
+            transition(canvas->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            canvas_pipeline_->DrawCanvas(
+                slot.commands_, *canvas, *slot.targets_[canvas->target_], slot.canvas_->buffer_);
+        } else if (const auto* draw = std::get_if<DrawPass>(&pass)) {
+            using Phase = VulkanScenePipeline::Phase;
+            // A mirror samples the resolved color of an earlier scene pass in this submission.
+            std::vector<unsigned> sampledDepth;
+            if (slot.planar_) {
+                for (const auto& item :
+                     std::span{frame.draws_}.subspan(draw->first_, draw->count_)) {
+                    if (item.reflection_) {
+                        transition(*item.reflection_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        if (item.reflection_depth_ &&
+                            std::ranges::find(sampledDepth, *item.reflection_) ==
+                                sampledDepth.end()) {
+                            const auto target = *item.reflection_;
+                            TransitionDepth(
+                                slot.commands_, slot.targets_[target]->Depth().image_, true);
+                            sampledDepth.push_back(target);
+                        }
+                    }
+                }
+            }
+            VkDescriptorSet shadows = VK_NULL_HANDLE;
+            if (draw->shadows_) {
+                if (draw->shadows_ != residentShadow) {
+                    scene_pipeline_->DrawShadows(frame, *draw, slot);
+                    residentShadow = draw->shadows_;
+                }
+                shadows = slot.shadows_->At(shadowIndex++);
+            }
+            if (draw->transmission_start_ || draw->screen_lighting_) {
+                // The opaque range clears even an empty backdrop, and stores color and depth
+                // samples so glass and subsequent blending can continue at the same coverage.
+                transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                scene_pipeline_->Draw(frame, *draw, slot, Phase::OPAQUE_DRAW, shadows);
+                if (const auto& effects = draw->screen_lighting_) {
+                    const auto& target = *slot.targets_[draw->target_];
+                    const auto depth = target.Depth().image_;
+                    TransitionDepth(slot.commands_, depth, true);
+                    const bool reflected = effects->reflections_.has_value();
+                    if (reflected) {
+                        // GI shares this pre-reflection snapshot when both effects are enabled.
+                        transition(draw->target_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                        slot.reflection_inputs_[reflectionIndex]->Capture(
+                            slot.commands_, target.color_.image_, draw->clip_);
+                        transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        screen_reflections_->Resolve(target, slot, reflectionIndex++);
+                    }
+                    if (effects->indirect_) {
+                        if (!reflected) {
+                            transition(draw->target_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        }
+                        indirect_light_->Gather(target, slot, indirectIndex, reflected);
+                        if (!reflected) {
+                            transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        }
+                        indirect_light_->Resolve(target, slot, indirectIndex++);
+                    }
+                    if (effects->occlusion_) {
+                        ambient_occlusion_->Encode(frame, *draw, slot, ambientIndex++);
+                    }
+                    TransitionDepth(slot.commands_, depth, false);
+                }
+                auto sceneInputs = shadows;
+                if (draw->transmission_start_) {
+                    transition(draw->target_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                    const auto& capture = *slot.transmissions_[transmissionIndex++];
+                    capture.Capture(
+                        slot.commands_, slot.targets_[draw->target_]->color_.image_, draw->clip_);
+                    transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    if (!sceneInputs) {
+                        sceneInputs = capture.Descriptor();
+                    }
+                }
+                if (!draw->screen_lighting_ ||
+                    draw->screen_lighting_->opaque_end_ < draw->first_ + draw->count_) {
+                    scene_pipeline_->Draw(frame, *draw, slot, Phase::TRANSMISSION, sceneInputs);
+                }
+            } else {
+                transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                scene_pipeline_->Draw(frame, *draw, slot, Phase::ALL, shadows);
+            }
+            // Later views can reuse these targets, so return their depth to the writable layout.
+            for (const auto target : sampledDepth) {
+                TransitionDepth(slot.commands_, slot.targets_[target]->Depth().image_, false);
+            }
+        } else if (const auto* occlusion = std::get_if<OcclusionPass>(&pass)) {
+            transition(occlusion->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(occlusion->depth_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (occlusion->normals_) {
+                transition(*occlusion->normals_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            if (occlusion->selection_) {
+                transition(*occlusion->selection_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            transition(occlusion->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            const auto depth = slot.targets_[occlusion->depth_]->Depth().image_;
+            TransitionDepth(slot.commands_, depth, true);
+            occlusion_->DrawWithControls(slot.commands_, *slot.targets_[occlusion->target_], occlusion->controls_,
+                                    slot.occlusion_[occlusionIndex++]);
+            // Retained guides return to the depth attachment layout before their next write.
+            TransitionDepth(slot.commands_, depth, false);
+        } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
+            transition(bokeh->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(bokeh->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            const auto depth = slot.targets_[bokeh->depth_]->Depth().image_;
+            TransitionDepth(slot.commands_, depth, true);
+            bokeh_->DrawBokeh(
+                slot.commands_, *slot.targets_[bokeh->target_], *bokeh, slot.bokeh_[bokehIndex++]);
+            // Compose-only frames borrow the same attachment. Publish depth in one known layout.
+            TransitionDepth(slot.commands_, depth, false);
+        } else if (const auto* outline = std::get_if<OutlinePass>(&pass)) {
+            const bool mask = outline->stage_ == OutlinePass::Stage::MASK;
+            for (unsigned binding = 0; binding < outline->inputs_.size(); ++binding) {
+                const auto index = outline->inputs_[binding];
+                if (mask && binding < 2) {
+                    TransitionDepth(slot.commands_, slot.targets_[index]->Depth().image_, true);
+                } else {
+                    transition(index, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                }
+            }
+            transition(outline->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            outline_[mask]->DrawWithControls(
+                slot.commands_, *slot.targets_[outline->target_], outline->controls_,
+                slot.outlines_[mask][outlineIndices[mask]++]);
+            if (mask) {
+                // Restore both attachments for the next scene that reuses these scratch slots.
+                for (unsigned binding = 0; binding < 2; ++binding) {
+                    const auto depth = slot.targets_[outline->inputs_[binding]]->Depth().image_;
+                    TransitionDepth(slot.commands_, depth, false);
+                }
+            }
+        } else if (const auto* pixel = std::get_if<RenderPixelatedPass>(&pass)) {
+            transition(pixel->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(pixel->normals_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(pixel->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            const auto depth = slot.targets_[pixel->source_]->Depth().image_;
+            TransitionDepth(slot.commands_, depth, true);
+            pixelated_->DrawWithControls(
+                slot.commands_, *slot.targets_[pixel->target_], pixel->controls_,
+                slot.pixelated_[pixelatedIndex++]);
+            TransitionDepth(slot.commands_, depth, false);
+        } else if (const auto* lut = std::get_if<LutPass>(&pass)) {
+            transition(lut->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(lut->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            lut_->DrawLut(
+                slot.commands_, *slot.targets_[lut->target_], *lut, slot.lookups_[lutIndex++]);
+        } else if (const auto* mix = std::get_if<TransitionPass>(&pass)) {
+            transition(mix->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(mix->to_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (mix->coverage_) {
+                transition(*mix->coverage_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            transition(mix->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            transition_->DrawWithControls(
+                slot.commands_, *slot.targets_[mix->target_], mix->controls_,
+                slot.transitions_[transitionIndex++]);
+        } else if (const auto* atlas = std::get_if<HalftoneAtlasPass>(&pass)) {
+            transition(atlas->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(atlas->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            halftone_atlas_->DrawWithControls(
+                slot.commands_, *slot.targets_[atlas->target_], atlas->controls_,
+                slot.halftone_atlases_[halftoneAtlasIndex++]);
+        } else if (const auto* halftone = std::get_if<HalftonePass>(&pass)) {
+            transition(halftone->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (halftone->atlas_) {
+                // Publish the atlas attachment writes before the resolve fetches its bytes.
+                transition(*halftone->atlas_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            transition(halftone->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            halftone_->DrawWithControls(
+                slot.commands_, *slot.targets_[halftone->target_], halftone->controls_,
+                slot.halftones_[halftoneIndex++]);
+        } else if (const auto* smaa = std::get_if<SmaaWeightsPass>(&pass)) {
+            transition(smaa->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(smaa->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            smaa_weights_->DrawSmaaWeights(
+                slot.commands_, *slot.targets_[smaa->target_], slot.smaa_weights_[smaaIndex++]);
+        } else if (const auto* bloom = std::get_if<UnrealBloomCompositePass>(&pass)) {
+            for (const auto level : bloom->levels_) {
+                transition(level, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            transition(bloom->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            unreal_bloom_->DrawUnrealBloom(
+                slot.commands_, *slot.targets_[bloom->target_], *bloom,
+                slot.unreal_bloom_[unrealBloomIndex++]);
+        } else if (const auto* shader = std::get_if<ShaderPass>(&pass)) {
+            transition(shader->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(shader->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            const auto controls = shader->Controls(frame.targets_[shader->source_].size_);
+            slot.shader_pipelines_[shaderIndex]->DrawWithControls(
+                slot.commands_,
+                *slot.targets_[shader->target_],
+                controls,
+                slot.shader_sets_[shaderIndex]);
+            ++shaderIndex;
+        } else if (const auto* effect = std::get_if<PostProcessPass>(&pass)) {
+            transition(effect->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (effect->overlay_) {
+                // The final bloom blend samples the completed halo. Afterimage reads its history.
+                transition(*effect->overlay_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            transition(effect->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            const auto  extent = frame.targets_[effect->source_].size_;
+            const auto& target = *slot.targets_[effect->target_];
+            if (effect->effect_.kind_ == PostEffect::FXAA) {
+                fxaa_->DrawFxaa(slot.commands_, target, extent, slot.effects_[effectIndex++]);
+            } else {
+                color_effects_->DrawColorEffect(
+                    slot.commands_,
+                    target,
+                    *effect,
+                    extent,
+                    slot.color_effects_[colorEffectIndex++]);
+            }
+        } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
+            transition(conversion->source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(conversion->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            output_->DrawOutput(
+                slot.commands_,
+                *slot.targets_[conversion->target_],
+                conversion->transform_,
+                slot.outputs_[outputIndex++]);
+        } else if (const auto* depth = std::get_if<DepthPreviewPass>(&pass)) {
+            const auto& target = *slot.targets_[depth->target_];
+            TransitionDepth(slot.commands_, target.Depth().image_, true);
+            transition(depth->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            depth_preview_->DrawDepth(slot.commands_, target, *depth, slot.depths_[depthIndex++]);
+            TransitionDepth(slot.commands_, target.Depth().image_, false);
+        } else {
+            const auto& composite = std::get<CompositePass>(pass);
+            transition(composite.source_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(composite.target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            auto& pipeline = composite.accumulate_ ? accumulator_ : compositor_;
+            const auto set = composite.accumulate_ ? slot.samples_[sampleIndex++]
+                                                   : slot.composites_[compositeIndex++];
+            pipeline->Draw(
+                slot.commands_,
+                composite,
+                *slot.targets_[composite.target_],
+                set);
+        }
+    }
+    // Return every retained color image to its documented layout for a later compose-only
+    // submission.
+    for (unsigned target = 1; target < frame.targets_.size(); ++target) {
+        if (frame.targets_[target].image_) {
+            transition(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+    }
+    if (finalOutput) {
+        transition(0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+}
+
+#if defined(NXR_HAS_SKIA)
+
+/**
+ * @brief Submit GPU Skia draws on the same queue ahead of the compositor commands.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param slot Per-frame resource slot used for command recording.
+ */
+void VulkanDevice::DrawSkiaLayers(const Frame& frame, const VulkanFrameSlot& slot) {
+    if (frame.skia_.empty()) {
+        return;
+    }
+    if (!skia_) {
+        skia_ = CreateVulkanSkiaContext(context_);
+    }
+    try {
+        for (const auto& pass : frame.skia_) {
+            PaintVulkanSkia(
+                *skia_, context_, *slot.targets_[pass.target_], pass, slot.layouts_[pass.target_]);
+        }
+    } catch (...) {
+        skia_->flushAndSubmit(GrSyncCpu::kYes);
+        throw;
+    }
+    if (!skia_->submit()) {
+        throw std::runtime_error("Submitting Skia Vulkan layers failed");
+    }
+}
+#endif
+
+/**
+ * @brief Wait for offscreen work or acquire an idle window command buffer.
+ * @param slot Per-frame resource slot used for command recording.
+ * @param wait Dependency or semaphore to wait on before submission.
+ * @return True when the frame slot can safely record a new submission.
+ */
+bool VulkanDevice::CanBegin(const VulkanFrameSlot& slot, bool wait) const {
+    if (wait) {
+        CheckVulkan(
+            vkWaitForFences(context_.device_, 1, &slot.complete_, VK_TRUE, UINT64_MAX),
+            "Waiting for Vulkan frame");
+        return true;
+    }
+    const auto status = vkGetFenceStatus(context_.device_, slot.complete_);
+    if (status == VK_NOT_READY) {
+        return false;
+    }
+    CheckVulkan(status, "Checking Vulkan frame fence");
+    return true;
+}
+
+/**
+ * @brief Reset an idle command buffer and put it into one-time recording mode.
+ * @param slot Per-frame resource slot used for command recording.
+ */
+void VulkanDevice::Begin(const VulkanFrameSlot& slot) const {
+    CheckVulkan(vkResetCommandBuffer(slot.commands_, 0), "Resetting Vulkan frame commands");
+    constexpr VkCommandBufferBeginInfo begin{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    CheckVulkan(vkBeginCommandBuffer(slot.commands_, &begin), "Beginning Vulkan frame");
+}
+
+/**
+ * @brief Submit recorded work with optional swapchain acquire and presentation signals.
+ * @param slot Per-frame resource slot used for command recording.
+ * @param signal Completion dependency or semaphore to signal after submission.
+ */
+void VulkanDevice::Submit(const VulkanFrameSlot& slot, VkSemaphore signal) const {
+    CheckVulkan(vkEndCommandBuffer(slot.commands_), "Ending Vulkan frame");
+    CheckVulkan(
+        vkResetFences(context_.device_, 1, &slot.complete_), "Resetting Vulkan frame fence");
+    constexpr VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const VkSubmitInfo             submission{
+                    .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                    .waitSemaphoreCount   = signal ? 1u : 0u,
+                    .pWaitSemaphores      = &slot.acquired_,
+                    .pWaitDstStageMask    = &waitStage,
+                    .commandBufferCount   = 1,
+                    .pCommandBuffers      = &slot.commands_,
+                    .signalSemaphoreCount = signal ? 1u : 0u,
+                    .pSignalSemaphores    = &signal,
+    };
+    CheckVulkan(
+        vkQueueSubmit(context_.graphics_queue_, 1, &submission, slot.complete_),
+        "Submitting Vulkan frame");
+}
+
+/**
+ * @brief Release synchronization names and images owned by the prior swapchain.
+ */
+void VulkanDevice::DestroySwapchain() noexcept {
+    for (const auto semaphore : display_ready_) {
+        vkDestroySemaphore(context_.device_, semaphore, nullptr);
+    }
+    display_ready_.clear();
+    swap_images_.clear();
+    vkDestroySwapchainKHR(context_.device_, swapchain_, nullptr);
+    swapchain_ = VK_NULL_HANDLE;
+}
+
+/**
+ * @brief Create a FIFO swapchain for the latest nonempty host framebuffer extent.
+ * @return True when the presentation resources were recreated successfully.
+ */
+bool VulkanDevice::RecreateSwapchain() {
+    if (!surface_ || requested_.width_ <= 0 || requested_.height_ <= 0) {
+        return false;
+    }
+    VkSurfaceCapabilitiesKHR caps{};
+    CheckVulkan(
+        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_, surface_, &caps),
+        "Querying Vulkan surface capabilities");
+    auto extent = caps.currentExtent;
+    // A variable extent is chosen by the client. Clamp the request to what the native surface can
+    // allocate.
+    if (extent.width == std::numeric_limits<uint32_t>::max()) {
+        extent.width = std::clamp(
+            static_cast<uint32_t>(requested_.width_),
+            caps.minImageExtent.width,
+            caps.maxImageExtent.width);
+        extent.height = std::clamp(
+            static_cast<uint32_t>(requested_.height_),
+            caps.minImageExtent.height,
+            caps.maxImageExtent.height);
+    }
+    // A minimized native surface cannot acquire a drawable. Wait for the
+    // next resize without changing retained views.
+    if (extent.width == 0 || extent.height == 0) {
+        return false;
+    }
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        throw std::runtime_error("The Vulkan surface does not support transfer writes");
+    }
+    uint32_t formatCount = 0;
+    CheckVulkan(
+        vkGetPhysicalDeviceSurfaceFormatsKHR(context_.physical_, surface_, &formatCount, nullptr),
+        "Counting Vulkan surface formats");
+    std::vector<VkSurfaceFormatKHR> formats(formatCount);
+    CheckVulkan(
+        vkGetPhysicalDeviceSurfaceFormatsKHR(
+            context_.physical_, surface_, &formatCount, formats.data()),
+        "Querying Vulkan surface formats");
+    const auto choice = std::ranges::find_if(formats, [](const auto& format) {
+        return (format.format == rgbaFormat || format.format == VK_FORMAT_B8G8R8A8_UNORM ||
+                format.format == VK_FORMAT_UNDEFINED) &&
+               format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    });
+    if (choice == formats.end()) {
+        throw std::runtime_error("No linear-unorm Vulkan presentation format is available");
+    }
+    const auto           imageCount = std::max(2u, caps.minImageCount);
+    const auto           limit      = caps.maxImageCount ? caps.maxImageCount : imageCount;
+    constexpr std::array alphaModes{
+        VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+        VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+        VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+    };
+    const auto alpha = std::ranges::find_if(
+        alphaModes, [&](auto mode) { return (caps.supportedCompositeAlpha & mode) != 0; });
+    if (alpha == alphaModes.end()) {
+        throw std::runtime_error("No Vulkan presentation alpha mode is available");
+    }
+#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+    // The composited image is already sized in the host window's orientation. Identity tells
+    // Android that we did not pre-rotate the buffer when the display turns.
+    constexpr auto preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+#else
+    const auto preTransform = caps.currentTransform;
+#endif
+    CheckVulkan(vkDeviceWaitIdle(context_.device_), "Completing old Vulkan swapchain work");
+    DestroySwapchain();
+    const VkSwapchainCreateInfoKHR info{
+        .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+        .surface          = surface_,
+        .minImageCount    = std::min(imageCount, limit),
+        .imageFormat      = choice->format == VK_FORMAT_UNDEFINED ? rgbaFormat : choice->format,
+        .imageColorSpace  = choice->colorSpace,
+        .imageExtent      = extent,
+        .imageArrayLayers = 1,
+        .imageUsage       = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .preTransform     = preTransform,
+        .compositeAlpha   = *alpha,
+        .presentMode      = VK_PRESENT_MODE_FIFO_KHR,
+        .clipped          = VK_TRUE,
+    };
+    try {
+        CheckVulkan(
+            vkCreateSwapchainKHR(context_.device_, &info, nullptr, &swapchain_),
+            "Creating Vulkan swapchain");
+        uint32_t count = 0;
+        CheckVulkan(
+            vkGetSwapchainImagesKHR(context_.device_, swapchain_, &count, nullptr),
+            "Counting Vulkan presentation images");
+        swap_images_.resize(count);
+        CheckVulkan(
+            vkGetSwapchainImagesKHR(context_.device_, swapchain_, &count, swap_images_.data()),
+            "Obtaining Vulkan presentation images");
+        display_ready_.resize(count);
+        constexpr VkSemaphoreCreateInfo semaphore{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        // Presentation semaphores follow swapchain images. A frame fence alone does not prove the
+        // display has consumed a semaphore.
+        for (auto& ready : display_ready_) {
+            CheckVulkan(
+                vkCreateSemaphore(context_.device_, &semaphore, nullptr, &ready),
+                "Creating Vulkan presentation semaphore");
+        }
+    } catch (...) {
+        DestroySwapchain();
+        throw;
+    }
+    presented_       = {static_cast<int>(extent.width), static_cast<int>(extent.height)};
+    swapchain_dirty_ = false;
+    return true;
+}
+
+/**
+ * @brief Enqueue frame work and submit exactly one image to the host surface.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @return Whether the frame was rendered or could not be submitted.
+ */
+PresentResult VulkanDevice::Present(const Frame& frame) {
+    const auto& clear = InitialClear(frame);
+    if (swapchain_dirty_ && !RecreateSwapchain()) {
+        return {FrameStatus::SKIPPED};
+    }
+    if (frame.targets_.front().size_ != presented_) {
+        swapchain_dirty_ = true;
+        return {FrameStatus::SKIPPED};
+    }
+    auto& slot = window_slots_[next_];
+    if (!CanBegin(slot, false)) {
+        return {FrameStatus::SKIPPED};
+    }
+    CollectGpuTiming();
+    const bool draws = frame.passes_.size() > 1;
+    if (draws) {
+        PrepareScene(frame, slot);
+    }
+#if defined(NXR_HAS_SKIA)
+    DrawSkiaLayers(frame, slot);
+#endif
+    uint32_t   index    = 0;
+    const auto acquired = vkAcquireNextImageKHR(
+        context_.device_, swapchain_, 0, slot.acquired_, VK_NULL_HANDLE, &index);
+    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR && !frame.skia_.empty()) {
+        // Fence the queued Skia writes even when presentation fails to acquire its target.
+        Begin(slot);
+        Submit(slot);
+    }
+    if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT ||
+        acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+        swapchain_dirty_ = acquired == VK_ERROR_OUT_OF_DATE_KHR;
+        return {FrameStatus::SKIPPED, !frame.skia_.empty()};
+    }
+    if (acquired != VK_SUBOPTIMAL_KHR) {
+        CheckVulkan(acquired, "Acquiring Vulkan presentation image");
+    }
+
+    Begin(slot);
+    BeginGpuTiming(slot);
+    const auto image = swap_images_[index];
+    if (draws) {
+        EncodeScene(frame, slot, true);
+        ColorLayout(
+            slot.commands_, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        const VkOffset3D  end{presented_.width_, presented_.height_, 1};
+        const VkImageBlit region{
+            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .srcOffsets     = {{}, end},
+            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .dstOffsets     = {{}, end},
+        };
+        vkCmdBlitImage(
+            slot.commands_,
+            slot.targets_[0]->color_.image_,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1,
+            &region,
+            VK_FILTER_NEAREST);
+    } else {
+        ClearTarget(slot.commands_, image, clear.color_);
+    }
+    ColorLayout(
+        slot.commands_,
+        image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    EndGpuTiming(slot);
+    Submit(slot, display_ready_[index]);
+    if (draws && slot.textures_) {
+        texture_cache_->CommitUploads(*slot.textures_);
+    }
+    next_ = (next_ + 1) % window_slots_.size();
+    const VkPresentInfoKHR show{
+        .sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores    = &display_ready_[index],
+        .swapchainCount     = 1,
+        .pSwapchains        = &swapchain_,
+        .pImageIndices      = &index,
+    };
+    const auto result = vkQueuePresentKHR(context_.graphics_queue_, &show);
+    PublishGpuTiming(slot, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
+    // Android may report suboptimal on every present while the system owns display rotation.
+    // Its host Resize callback and OUT_OF_DATE still invalidate buffers that need replacement.
+    swapchain_dirty_ = acquired == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
+#if !defined(VK_USE_PLATFORM_ANDROID_KHR)
+    swapchain_dirty_ = swapchain_dirty_ || result == VK_SUBOPTIMAL_KHR;
+#endif
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        // Presentation rejected the image after offscreen passes were already submitted.
+        return {FrameStatus::SKIPPED, draws || !frame.skia_.empty()};
+    }
+    if (result != VK_SUBOPTIMAL_KHR) {
+        CheckVulkan(result, "Presenting Vulkan frame");
+    }
+    return {FrameStatus::RENDERED};
+}
+
+/**
+ * @brief Paint retained images on the graphics queue without accessing the swapchain.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ */
+void VulkanDevice::Update(const Frame& frame) {
+    ValidateFrame(frame);
+    SetupCommands();
+    static_cast<void>(CanBegin(readback_slot_, true));
+    CollectGpuTiming();
+    PrepareScene(frame, readback_slot_);
+#if defined(NXR_HAS_SKIA)
+    DrawSkiaLayers(frame, readback_slot_);
+#endif
+    Begin(readback_slot_);
+    BeginGpuTiming(readback_slot_);
+    EncodeScene(frame, readback_slot_, false);
+    EndGpuTiming(readback_slot_);
+    Submit(readback_slot_);
+    PublishGpuTiming(readback_slot_, false);
+    if (readback_slot_.textures_) {
+        texture_cache_->CommitUploads(*readback_slot_.textures_);
+    }
+}
+
+/**
+ * @brief Return top-down RGBA bytes copied from a native Vulkan image.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @return Owning image containing the requested pixels.
+ */
+Image VulkanDevice::Readback(const Frame& frame) {
+    const auto& clear = InitialClear(frame);
+    SetupCommands();
+    static_cast<void>(CanBegin(readback_slot_, true));
+    CollectGpuTiming();
+    const auto size      = frame.targets_.front().size_;
+    const auto byteCount = static_cast<std::size_t>(size.width_) * size.height_ * 4;
+    const bool draws     = frame.passes_.size() > 1;
+    if (draws) {
+        PrepareScene(frame, readback_slot_);
+    } else if (!readback_image_ || readback_image_->size_ != size) {
+        readback_image_ = std::make_unique<VulkanImage>(
+            context_,
+            size,
+            rgbaFormat,
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    }
+    if (!readback_bytes_ || readback_bytes_->Bytes().size() < byteCount) {
+        readback_bytes_ =
+            std::make_unique<VulkanBuffer>(context_, byteCount, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+#if defined(NXR_HAS_SKIA)
+    DrawSkiaLayers(frame, readback_slot_);
+#endif
+    Begin(readback_slot_);
+    const auto commands = readback_slot_.commands_;
+    const auto image = draws ? readback_slot_.targets_[0]->color_.image_ : readback_image_->image_;
+    if (draws) {
+        EncodeScene(frame, readback_slot_, true);
+    } else {
+        ClearTarget(commands, image, clear.color_);
+        ColorLayout(
+            commands,
+            image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+    const VkBufferImageCopy copy{
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageExtent = {static_cast<uint32_t>(size.width_), static_cast<uint32_t>(size.height_), 1},
+    };
+    vkCmdCopyImageToBuffer(
+        commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_bytes_->buffer_, 1, &copy);
+    const VkMemoryBarrier visible{
+        .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+    };
+    vkCmdPipelineBarrier(
+        commands,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT,
+        0,
+        1,
+        &visible,
+        0,
+        nullptr,
+        0,
+        nullptr);
+    Submit(readback_slot_);
+    if (draws && readback_slot_.textures_) {
+        texture_cache_->CommitUploads(*readback_slot_.textures_);
+    }
+    static_cast<void>(CanBegin(readback_slot_, true));
+    const auto bytes = readback_bytes_->Bytes().first(byteCount);
+    return {
+        size, {bytes.begin(), bytes.end()}
+    };
+}
+
+}  // namespace
+
+/**
+ * @brief Constructs the Vulkan backend with its owned device resources.
+ * @param options Options controlling the requested operation.
+ * @return The owned graphics backend device, or null if initialization failed.
+ */
+std::unique_ptr<Device> MakeVulkanDevice(const IsolatedOptions& options) {
+    return std::make_unique<VulkanDevice>(options);
+}
+
+}  // namespace XOS::Nerion::Detail

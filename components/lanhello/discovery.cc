@@ -1,0 +1,142 @@
+/**
+ * @file discovery.cc
+ * @brief High-level publish-and-scan API that remains usable without multicast.
+ */
+
+#include "discovery.h"
+#include "lanhello.h"
+
+#if defined(XOS_LANHELLO_NATIVE)
+#include <limits>
+#include <new>
+#endif
+
+#if defined(XOS_LANHELLO_LEGACY_API)
+#include <stdexcept>
+#endif
+
+namespace XOS::LanHello {
+
+/**
+ * @brief Owns a native publication when the build has a multicast backend.
+ */
+struct Discovery::State {
+#if defined(XOS_LANHELLO_NATIVE)
+    /**
+     * @brief Publication whose identifier is excluded from scans.
+     */
+    Advertiser advertiser_;
+
+    /**
+     * @brief Start a publication that can recover from network errors after startup.
+     * @param name Display name.
+     * @param port TCP application port.
+     */
+    State(std::string_view name, std::uint16_t port) : advertiser_(name, port, true) {
+    }
+#endif
+};
+
+/**
+ * @brief Check whether this build has a multicast backend.
+ * @return True when native multicast code is linked.
+ */
+bool IsSupported() noexcept {
+#if defined(XOS_LANHELLO_NATIVE)
+    return true;
+#else
+    return false;
+#endif
+}
+
+/**
+ * @brief Start local publication when a multicast backend is available.
+ * @param name UTF-8 display name.
+ * @param port TCP listener port in the range 1 through 65535.
+ * @throws std::invalid_argument If the native backend rejects the name or port.
+ * @throws std::system_error If the native identity or worker cannot be created.
+ */
+Discovery::Discovery([[maybe_unused]] std::string_view name, [[maybe_unused]] int port) {
+#if defined(XOS_LANHELLO_NATIVE)
+    if (port < 1 || port > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument("LanHello: port must be between 1 and 65535");
+    }
+    state_ = std::make_unique<State>(name, static_cast<std::uint16_t>(port));
+#endif
+}
+
+/**
+ * @brief Release the publication if a native backend started it.
+ */
+Discovery::~Discovery() = default;
+
+/**
+ * @brief Run a blocking scan with explicit error reporting.
+ * @param timeout Nonnegative discovery window.
+ * @return Devices or the error that prevented discovery.
+ */
+ScanResult Discovery::TryScan([[maybe_unused]] std::chrono::milliseconds timeout) const {
+#if defined(XOS_LANHELLO_NATIVE)
+    try {
+        return {Discover(timeout, Id()), {}};
+    } catch (const std::system_error& error) {
+        return {{}, error.code()};
+    } catch (const std::invalid_argument&) {
+        return {{}, std::make_error_code(std::errc::invalid_argument)};
+    } catch (const std::bad_alloc&) {
+        return {{}, std::make_error_code(std::errc::not_enough_memory)};
+    }
+#else
+    return {{}, std::make_error_code(std::errc::operation_not_supported)};
+#endif
+}
+
+#if defined(XOS_LANHELLO_LEGACY_API)
+/**
+ * @brief Run a blocking scan that filters this publication's identity.
+ * @param timeout Time allowed for the scan.
+ * @return Other devices observed on the local network.
+ * @throws std::invalid_argument If the timeout is negative.
+ * @throws std::system_error If discovery fails or multicast is unsupported.
+ */
+std::vector<Device> Discovery::Scan(std::chrono::milliseconds timeout) const {
+    return Discover(timeout, Id());
+}
+#endif
+
+/**
+ * @brief Start an independently owned scan.
+ * @param timeout Time allowed for the scan.
+ * @return Task owning an asynchronous scan, or an already completed unsupported result.
+ * @throws std::invalid_argument If a native scan's timeout is negative.
+ * @throws std::system_error If a native scan worker cannot be started.
+ */
+ScanTask Discovery::ScanAsync(std::chrono::milliseconds timeout) const {
+    return ScanTask(timeout, Id());
+}
+
+/**
+ * @brief Read the identifier assigned to this publication.
+ * @return A borrowed identifier, or empty without a backend.
+ */
+std::string_view Discovery::Id() const noexcept {
+#if defined(XOS_LANHELLO_NATIVE)
+    return state_->advertiser_.Id();
+#else
+    return {};
+#endif
+}
+
+/**
+ * @brief Read the current publication status.
+ * @return Error code from the publisher, or operation_not_supported without a backend.
+ */
+std::error_code Discovery::PublicationError() const {
+#if defined(XOS_LANHELLO_NATIVE)
+    return state_->advertiser_.Error();
+#else
+    return std::make_error_code(std::errc::operation_not_supported);
+#endif
+}
+
+}  // namespace XOS::LanHello

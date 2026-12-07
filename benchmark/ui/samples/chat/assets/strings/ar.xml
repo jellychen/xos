@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Strings>
+  <Locale id="ar" direction="rtl">
+    <String id="app" value="المدّ"/>
+    <String id="messages" value="الدردشات"/>
+    <String id="unread" value="غير مقروء"/>
+    <String id="conversations" value="المحادثات"/>
+    <String id="search" value="ابحث في المحادثات أو الرسائل الأخيرة"/>
+    <String id="no_results" value="لا توجد محادثات مطابقة"/>
+    <String id="local_demo" value="عرض محلي"/>
+    <String id="details" value="تفاصيل المحادثة"/>
+    <String id="hide_details" value="إخفاء التفاصيل"/>
+    <String id="composer" value="اكتب رسالة…"/>
+    <String id="send_hint" value="اضغط Enter للإرسال"/>
+    <String id="send" value="إرسال"/>
+    <String id="thread_count" value="المحادثات: {count}"/>
+    <String id="group" value="دردشة جماعية · عدد الأعضاء: {count}"/>
+    <String id="direct" value="رسالة مباشرة"/>
+  </Locale>
+</Strings>

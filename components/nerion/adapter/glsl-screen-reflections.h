@@ -1,0 +1,169 @@
+/**
+ * @file glsl-screen-reflections.h
+ * @brief Shared GLES and Vulkan opaque reflection trace and IBL replacement.
+ */
+
+#ifndef NXR_ADAPTER_GLSL_SCREEN_REFLECTIONS_H
+#define NXR_ADAPTER_GLSL_SCREEN_REFLECTIONS_H
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Follow a reflected ray through the opaque depth buffer and replace valid IBL hits.
+ */
+inline constexpr auto glslScreenReflections = R"glsl(
+ivec2 NativePixel(ivec2 pixel, ivec2 size) {
+#ifdef NXR_GLES
+    return ivec2(pixel.x, size.y - 1 - pixel.y);
+#else
+    return pixel;
+#endif
+}
+
+float RayDepth(vec2 uv, ivec2 size) {
+    ivec2 pixel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+    return texelFetch(depthImage, NativePixel(pixel, size), 0).r;
+}
+
+vec3 NxrReflectionUnit(vec3 value) {
+    float squared = dot(value, value);
+    return squared > 1e-20 ? value * inversesqrt(squared) : vec3(0.0);
+}
+
+float EyeDepth(float deviceDepth, bool orthographic) {
+    return orthographic ? mix(trace.x, trace.y, deviceDepth)
+        : trace.x * trace.y / mix(trace.y, trace.x, deviceDepth);
+}
+
+float TraceLength(vec4 start, vec4 delta, bool orthographic) {
+    float depth = orthographic ? start.z : start.w;
+    float direction = orthographic ? delta.z : delta.w;
+    float low = orthographic ? 0.0 : trace.x;
+    float high = orthographic ? 1.0 : trace.y;
+    if (depth < low || depth > high) {
+        return 0.0;
+    }
+    if (direction < 0.0) {
+        return min(trace.z, (depth - low) / -direction);
+    }
+    return direction > 0.0 ? min(trace.z, (high - depth) / direction) : trace.z;
+}
+
+vec3 Project(vec4 clip) {
+    return clip.xyz / clip.w * vec3(0.5, -0.5, 1.0) + vec3(0.5, 0.5, 0.0);
+}
+
+void main() {
+    ivec2 size = textureSize(normalImage, 0);
+    ivec2 native = ivec2(gl_FragCoord.xy);
+    ivec2 pixel = NativePixel(native, size);
+    vec4 surface = texelFetch(normalImage, native, 0);
+    float roughness = abs(surface.w);
+    float roughnessFade = 1.0 - smoothstep(0.28, 0.72, roughness);
+    if (roughnessFade <= 0.0) {
+        discard;
+    }
+    vec3 response = NxrScreenSpecular(texelFetch(responseImage, native, 0));
+    if (max(response.x, max(response.y, response.z)) < 0.002) {
+        discard;
+    }
+
+    // Recover the shaded world position and the material's perturbed normal.
+    float depth = texelFetch(depthImage, native, 0).r;
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    vec2 ndc = uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+    vec4 world = clipToWorld * vec4(ndc, depth, 1.0);
+    vec3 origin = world.xyz / world.w;
+    vec3 normal = NxrReflectionUnit(surface.xyz);
+    bool orthographic = weights.z > 0.0;
+    vec3 incident = orthographic ? -camera.xyz : NxrReflectionUnit(origin - camera.xyz);
+    vec3 ray = reflect(incident, normal);
+    float bias = min(trace.w * 0.1, 0.02);
+    vec4 start = worldToClip * vec4(origin + normal * bias, 1.0);
+    vec4 delta = worldToClip * vec4(ray, 0.0);
+    float distance = TraceLength(start, delta, orthographic);
+    if (distance <= bias) {
+        discard;
+    }
+
+    // Clip the projected segment to the View before reading its depth pixels.
+    vec3 first = Project(start);
+    vec4 finish = start + delta * distance;
+    vec3 projected = Project(finish) - first;
+    vec2 boundary = mix(vec2(0.0), vec2(1.0), greaterThan(projected.xy, vec2(0.0)));
+    vec2 limits = mix(vec2(1.0), (boundary - first.xy) / projected.xy,
+        greaterThan(abs(projected.xy), vec2(1e-6)));
+    float end = clamp(min(limits.x, limits.y), 0.0, 1.0);
+    float span = max(abs(projected.x) * float(size.x), abs(projected.y) * float(size.y));
+    if (span * end <= 3.0) {
+        discard;
+    }
+
+    // Skip the source footprint and refine the first plausible front-to-back depth crossing.
+    int count = clamp(int(ceil(span * end * 0.5)), 1, int(weights.y));
+    float skip = 2.0 / span;
+    float stride = (end - skip) / float(count);
+    float previous = skip;
+    vec3 initial = first + projected * skip;
+    bool inFront = initial.z < RayDepth(initial.xy, size);
+    for (int stepIndex = 1; stepIndex <= count; ++stepIndex) {
+        float t = skip + float(stepIndex) * stride;
+        vec3 point = first + projected * t;
+        float hitDepth = RayDepth(point.xy, size);
+        if (hitDepth < 1.0 && point.z >= hitDepth && inFront) {
+            float low = previous;
+            float high = t;
+            for (int refinement = 0; refinement < 5; ++refinement) {
+                float midpoint = (low + high) * 0.5;
+                vec3 candidate = first + projected * midpoint;
+                if (candidate.z < RayDepth(candidate.xy, size)) {
+                    low = midpoint;
+                } else {
+                    high = midpoint;
+                }
+            }
+
+            vec3 hit = first + projected * high;
+            float depthAtHit = RayDepth(hit.xy, size);
+            float thickness = EyeDepth(hit.z, orthographic) - EyeDepth(depthAtHit, orthographic);
+            if (depthAtHit < 1.0 && thickness >= 0.0 && thickness < trace.w) {
+                vec2 border = min(hit.xy, 1.0 - hit.xy);
+                float edge = smoothstep(0.0, 0.065, min(border.x, border.y));
+                float travel = high * start.w / mix(finish.w, start.w, high);
+                float range = 1.0 - smoothstep(0.7, 1.0, travel);
+                float footprint = span * high * roughness * roughness * 0.35;
+                float lod = log2(max(1.0, footprint));
+#ifdef NXR_GLES
+                vec2 sampleUv = vec2(hit.x, 1.0 - hit.y);
+#else
+                vec2 sampleUv = hit.xy;
+#endif
+                vec4 incoming = textureLod(sceneImage, sampleUv, lod);
+                float nearConfidence = smoothstep(2.0, 6.0, span * high);
+                float confidence = roughnessFade * edge * range * nearConfidence * incoming.a *
+                    (1.0 - smoothstep(trace.w * 0.4, trace.w, thickness));
+                vec3 fallback = vec3(0.0);
+                if (environment.x > 0.0) {
+                    float lobe = roughness * roughness;
+                    vec3 direction = NxrReflectionUnit(mix(ray, normal, lobe * lobe));
+                    fallback = environment.x * NxrEnvironmentRadiance(
+                        environmentImage, direction, roughness, environment.yz);
+                }
+
+                // Exchange only the primary specular term. Preserve scene alpha and other lobes.
+                vec4 original = texelFetch(sceneImage, native, 0);
+                vec3 correction = (incoming.rgb / max(incoming.a, 1e-4) - fallback) *
+                    response * (weights.x * confidence * original.a);
+                outputColor = vec4(max(original.rgb + correction, vec3(0.0)), original.a);
+                return;
+            }
+        }
+        inFront = point.z < hitDepth;
+        previous = t;
+    }
+    discard;
+}
+)glsl";
+
+}  // namespace XOS::Nerion::Detail
+#endif

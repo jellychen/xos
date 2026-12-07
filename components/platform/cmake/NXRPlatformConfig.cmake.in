@@ -1,0 +1,66 @@
+# Imports the platform SDK from its current installation directory.
+if(TARGET NXR::platform_backend)
+    return()
+endif()
+
+get_filename_component(_nxr_include "@INCLUDE_DIR@" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+get_filename_component(_nxr_lib "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(_nxr_library "${_nxr_lib}/@PLATFORM_LIBRARY@")
+set(_nxr_dependencies "@SYSTEM_LIBRARIES@")
+
+foreach(_nxr_file IN ITEMS "${_nxr_include}/platform/adapter.h" "${_nxr_library}")
+    if(NOT EXISTS "${_nxr_file}")
+        set(NXRPlatform_FOUND FALSE)
+        set(NXRPlatform_NOT_FOUND_MESSAGE "Incomplete platform SDK. Missing ${_nxr_file}")
+        return()
+    endif()
+endforeach()
+
+set(_nxr_common "@COMMON_LIBRARY@")
+if(_nxr_common)
+    if(NOT EXISTS "${_nxr_lib}/${_nxr_common}")
+        set(NXRPlatform_FOUND FALSE)
+        set(NXRPlatform_NOT_FOUND_MESSAGE "Incomplete platform SDK. Missing ${_nxr_common}")
+        return()
+    endif()
+    list(PREPEND _nxr_dependencies "${_nxr_lib}/${_nxr_common}")
+endif()
+
+set(_nxr_desktop_packages "@DESKTOP_PACKAGES@")
+if(_nxr_desktop_packages)
+    include(CMakeFindDependencyMacro)
+    find_dependency(PkgConfig)
+    pkg_check_modules(NXRPlatformDesktop QUIET IMPORTED_TARGET ${_nxr_desktop_packages})
+    if(NOT TARGET PkgConfig::NXRPlatformDesktop)
+        set(NXRPlatform_FOUND FALSE)
+        set(NXRPlatform_NOT_FOUND_MESSAGE "Platform SDK requires these pkg-config modules: ${_nxr_desktop_packages}")
+        return()
+    endif()
+    list(APPEND _nxr_dependencies PkgConfig::NXRPlatformDesktop)
+endif()
+
+add_library(NXR::platform_backend @LIBRARY_KIND@ IMPORTED)
+set_target_properties(NXR::platform_backend PROPERTIES
+    IMPORTED_LOCATION "${_nxr_library}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_nxr_include}"
+    INTERFACE_COMPILE_FEATURES cxx_std_20
+    INTERFACE_LINK_LIBRARIES "${_nxr_dependencies}"
+)
+if(@WASI_NO_EXCEPTIONS@)
+    target_compile_options(NXR::platform_backend INTERFACE "-fno-exceptions")
+endif()
+
+set(_nxr_frameworks "@FRAMEWORKS@")
+foreach(_nxr_framework IN LISTS _nxr_frameworks)
+    target_link_options(NXR::platform_backend INTERFACE "SHELL:-framework ${_nxr_framework}")
+endforeach()
+
+unset(_nxr_include)
+unset(_nxr_lib)
+unset(_nxr_library)
+unset(_nxr_dependencies)
+unset(_nxr_file)
+unset(_nxr_common)
+unset(_nxr_desktop_packages)
+unset(_nxr_frameworks)
+unset(_nxr_framework)

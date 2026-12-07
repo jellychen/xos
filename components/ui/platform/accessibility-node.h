@@ -1,0 +1,149 @@
+/**
+ * @file accessibility-node.h
+ * @brief Describes Skia-drawn controls to native accessibility adapters.
+ */
+
+#ifndef NXR_UI_PLATFORM_ACCESSIBILITY_NODE_H
+#define NXR_UI_PLATFORM_ACCESSIBILITY_NODE_H
+
+#include "accessibility-list.h"
+#include "accessibility-row-id.h"
+
+#include "include/core/SkRect.h"
+
+#include <optional>
+#include <string>
+#include <variant>
+
+namespace XOS::UI {
+
+/**
+ * @brief Semantic roles independent of the native accessibility API.
+ */
+enum class AccessibilityRole {
+    /**
+     * @brief A decorative or layout-only view with no independent semantic node.
+     */
+    NONE,
+
+    /**
+     * @brief Non-editable text.
+     */
+    LABEL,
+
+    /**
+     * @brief A control with a press action.
+     */
+    BUTTON,
+
+    /**
+     * @brief An independent checked or unchecked control.
+     */
+    CHECK_BOX,
+
+    /**
+     * @brief One choice within a mutually exclusive group.
+     */
+    RADIO_BUTTON,
+
+    /**
+     * @brief A single-line text editor.
+     */
+    TEXT_FIELD,
+
+    /**
+     * @brief A text editor that accepts line breaks.
+     */
+    TEXT_AREA,
+
+    /**
+     * @brief A private editor whose contents are never sent to the native adapter.
+     */
+    PASSWORD_FIELD,
+
+    /**
+     * @brief Container exposing a logical list independently of its render tree.
+     */
+    LIST,
+
+    /**
+     * @brief A logical list row, whether or not a row view is currently realized.
+     */
+    ROW,
+
+};
+
+/**
+ * @brief User actions offered by a native accessibility client.
+ */
+enum class AccessibilityAction {
+    /**
+     * @brief Invoke the control's existing semantic activation handler.
+     */
+    PRESS,
+
+    /**
+     * @brief Move logical keyboard focus to this control.
+     */
+    FOCUS,
+
+    /**
+     * @brief Replace the committed value of a non-private editable text control.
+     */
+    SET_TEXT,
+
+    /**
+     * @brief Bring a logical row into its list's viewport.
+     */
+    SCROLL_TO_VISIBLE,
+
+};
+
+/**
+ * @brief Current semantic data and geometry for one visible control.
+ */
+struct AccessibilityNode {
+    /**
+     * @brief Semantic role selected by the component.
+     */
+    AccessibilityRole role_ = AccessibilityRole::NONE;
+
+    /**
+     * @brief Clipped bounds in logical window coordinates, with a top-left origin.
+     */
+    SkRect bounds_ = SkRect::MakeEmpty();
+
+    /**
+     * @brief Accessible name in UTF-8, distinct from an editor's current value.
+     */
+    std::string name_;
+
+    /**
+     * @brief Optional UTF-8 text or checked state. A password has no value here.
+     */
+    std::variant<std::monostate, bool, std::string> value_;
+
+    /**
+     * @brief Whether the control is currently available for interaction.
+     */
+    bool enabled_ = true;
+
+    /**
+     * @brief Whether the control currently owns the window's keyboard focus.
+     */
+    bool focused_ = false;
+
+    /**
+     * @brief Logical children and visible range when this element represents a list.
+     */
+    std::optional<AccessibilityList> list_;
+
+    /**
+     * @brief Whether a logical row has an application activation handler.
+     */
+    bool row_pressable_ = false;
+};
+
+}
+
+#endif

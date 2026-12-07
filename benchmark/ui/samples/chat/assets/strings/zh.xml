@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Strings>
+  <Locale id="zh-CN" direction="ltr">
+    <String id="app" value="潮汐"/>
+    <String id="messages" value="消息"/>
+    <String id="unread" value="未读"/>
+    <String id="conversations" value="会话"/>
+    <String id="search" value="搜索会话或最新消息"/>
+    <String id="no_results" value="未找到匹配的会话"/>
+    <String id="local_demo" value="本地演示"/>
+    <String id="details" value="会话资料"/>
+    <String id="hide_details" value="收起资料"/>
+    <String id="composer" value="写一条消息…"/>
+    <String id="send_hint" value="Enter 发送"/>
+    <String id="send" value="发送"/>
+    <String id="thread_count" value="{count} 个会话"/>
+    <String id="group" value="群聊  ·  {count} 位成员"/>
+    <String id="direct" value="单人会话"/>
+  </Locale>
+</Strings>

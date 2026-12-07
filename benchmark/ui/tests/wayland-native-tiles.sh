@@ -1,0 +1,41 @@
+#!/bin/sh
+# Verify 2x EGL rendering and frame recovery under the same native compositor.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo 'Usage: wayland-native-tiles.sh UI_TESTS' >&2
+    exit 2
+fi
+tests=$(realpath -- "$1")
+test -x "$tests"
+
+exec xvfb-run -a -s '-noreset -screen 0 2300x1500x24 -nolisten tcp' sh -eu -c '
+    XDG_RUNTIME_DIR=$(mktemp -d)
+    export XDG_RUNTIME_DIR WAYLAND_DISPLAY=nxr-direct-scale
+    weston --no-config --backend=x11 --renderer=pixman --shell=desktop --idle-time=0 \
+        --width=1000 --height=700 --scale=2 --socket="$WAYLAND_DISPLAY" \
+        --log="$XDG_RUNTIME_DIR/weston.log" &
+    compositor=$!
+    cleanup() {
+        kill "$compositor" 2>/dev/null || true
+        wait "$compositor" 2>/dev/null || true
+        rm -rf -- "$XDG_RUNTIME_DIR"
+    }
+    trap cleanup EXIT
+    trap "exit 143" TERM
+    for attempt in $(seq 1 100); do
+        if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+        kill -0 "$compositor"
+        sleep 0.05
+    done
+    test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    if ! WAYLAND_DEBUG=client timeout 20s "$1" --native-wayland \
+         > "$XDG_RUNTIME_DIR/protocol.log" 2>&1 ||
+       ! grep -q "set_buffer_scale(2)" "$XDG_RUNTIME_DIR/protocol.log"; then
+        tail -40 "$XDG_RUNTIME_DIR/protocol.log" >&2
+        exit 1
+    fi
+    for phase in swap-initial swap-mapped bind-mapped; do
+        timeout 10s "$1" --native-egl-recovery wayland "$phase"
+    done
+' wayland-native-tiles "$tests"

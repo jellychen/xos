@@ -1,0 +1,268 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "NXR punctual-light fixture"
+  },
+  "extensionsUsed": [
+    "KHR_lights_punctual"
+  ],
+  "extensionsRequired": [
+    "KHR_lights_punctual"
+  ],
+  "extensions": {
+    "KHR_lights_punctual": {
+      "lights": [
+        {
+          "name": "RedKey",
+          "type": "directional",
+          "color": [
+            1,
+            0,
+            0
+          ],
+          "intensity": 0.8
+        },
+        {
+          "name": "BlueFill",
+          "type": "point",
+          "color": [
+            0,
+            0,
+            1
+          ],
+          "intensity": 1.4,
+          "range": 1.2
+        },
+        {
+          "name": "GreenSpot",
+          "type": "spot",
+          "color": [
+            0,
+            1,
+            0
+          ],
+          "intensity": 2.2,
+          "range": 1.8,
+          "spot": {
+            "innerConeAngle": 0.17,
+            "outerConeAngle": 0.45
+          }
+        }
+      ]
+    }
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Receiver",
+      "mesh": 0
+    },
+    {
+      "name": "KeyRig",
+      "rotation": [
+        0,
+        0.242556325,
+        0,
+        0.970137325
+      ],
+      "children": [
+        2
+      ]
+    },
+    {
+      "name": "KeyMount",
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 0
+        }
+      }
+    },
+    {
+      "name": "PointUpper",
+      "translation": [
+        0.55,
+        0.52,
+        0.55
+      ],
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 1
+        }
+      }
+    },
+    {
+      "name": "PointLower",
+      "translation": [
+        0.85,
+        -0.55,
+        0.62
+      ],
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 1
+        }
+      }
+    },
+    {
+      "name": "SpotRig",
+      "translation": [
+        -0.65,
+        0,
+        0.9
+      ],
+      "rotation": [
+        0,
+        0.179029573,
+        0,
+        0.983843693
+      ],
+      "scale": [
+        1.5,
+        0.7,
+        1.25
+      ],
+      "children": [
+        6
+      ]
+    },
+    {
+      "name": "SpotMount",
+      "extensions": {
+        "KHR_lights_punctual": {
+          "light": 2
+        }
+      }
+    }
+  ],
+  "animations": [
+    {
+      "name": "SpotSweep",
+      "samplers": [
+        {
+          "input": 2,
+          "output": 3,
+          "interpolation": "LINEAR"
+        }
+      ],
+      "channels": [
+        {
+          "sampler": 0,
+          "target": {
+            "node": 5,
+            "path": "translation"
+          }
+        }
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1
+          },
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8,
+          0.8,
+          0.8,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1
+      }
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 176,
+      "uri": "data:application/octet-stream;base64,MzOzvwAAgL8AAAAAMzOzPwAAgL8AAAAAMzOzvwAAgD8AAAAAMzOzvwAAgD8AAAAAMzOzPwAAgL8AAAAAMzOzPwAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD9mZia/AAAAAGZmZj+amRk+AAAAAGZmZj8="
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 72,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 72,
+      "byteLength": 72,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 144,
+      "byteLength": 8
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 152,
+      "byteLength": 24
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 6,
+      "type": "VEC3",
+      "min": [
+        -1.4,
+        -1,
+        0
+      ],
+      "max": [
+        1.4,
+        1,
+        0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 6,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 2,
+      "type": "SCALAR",
+      "min": [
+        0
+      ],
+      "max": [
+        1
+      ]
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 2,
+      "type": "VEC3"
+    }
+  ]
+}

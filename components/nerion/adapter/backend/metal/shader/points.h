@@ -1,0 +1,178 @@
+/**
+ * @file points.h
+ * @brief Metal point sprite stages for the depth-tested scene encoder.
+ */
+
+#ifndef NXR_ADAPTER_METAL_POINTS_H
+#define NXR_ADAPTER_METAL_POINTS_H
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Expand one interleaved center and color into an instanced screen-aligned strip.
+ */
+inline constexpr auto metalPoints = R"msl(
+struct NxrPointInstance {
+    packed_float3 position;
+    packed_float4 tint;
+};
+
+struct NxrPointControls {
+    float4x4 transform;
+    float4 tint;
+    float4 raster;
+    float4 uvX;
+    float4 uvY;
+};
+
+struct NxrPointVarying {
+    float4 position [[position]];
+    float2 uv;
+    float4 color;
+    float size [[point_size]];
+};
+
+NxrPointVarying RasterPoint(
+    uint cornerId, uint index, bool unit, float3 position, float4 tint,
+    constant NxrPointControls& controls, device const packed_float2* pointUvs) {
+    float4 center = controls.transform * float4(position, 1.0);
+    float2 uv = float2(0.5);
+    if (!unit) {
+        // Reject the near and far planes before using clip W to scale the quad.
+        if (!(center.w > 0.0) || center.z < 0.0 || center.z > center.w) {
+            return {float4(2.0, 2.0, 2.0, 1.0), float2(0.0), float4(0.0), 1.0};
+        }
+        const float2 corner = float2(cornerId & 1, cornerId >> 1);
+        float size = controls.raster.w;
+        if (controls.raster.z > 0.0) {
+            size *= controls.raster.z / center.w;
+        }
+        center.xy += (2.0 * corner - 1.0) * controls.raster.xy * max(size, 1.0) * center.w;
+        uv = float2(corner.x, 1.0 - corner.y);
+    }
+    const int flags = int(controls.uvY.w);
+    const float4 color = (flags & 1) != 0 ? controls.tint * tint : controls.tint;
+    if ((flags & 8) != 0) {
+        uv = float2(pointUvs[index]);
+    }
+    return {center, uv, color, 1.0};
+}
+
+void NxrMorphPoint(
+    uint index, uint count, constant uint4* entries, device const float4* deltas,
+    bool colored, thread float3& position, thread float4& tint) {
+    bool colorMorphed = false;
+    for (uint i = 0; i < count; ++i) {
+        const uint4 entry = entries[i];
+        const float weight = as_type<float>(entry.w);
+        position += NxrMorphDelta(deltas, index, entry.x) * weight;
+        if (colored && entry.y != 0xffffffffu) {
+            tint += deltas[entry.y + index] * weight;
+            colorMorphed = true;
+        }
+    }
+    if (colorMorphed) {
+        tint = clamp(tint, 0.0, 1.0);
+    }
+}
+
+vertex NxrPointVarying PointVertex(
+    uint id [[vertex_id]], uint instance [[instance_id]],
+    device const NxrPointInstance* points [[buffer(0)]],
+    constant NxrPointControls& controls [[buffer(1)]],
+    device const packed_float2* pointUvs [[buffer(2)]]) {
+    return RasterPoint(id, instance, false, float3(points[instance].position),
+                       float4(points[instance].tint), controls, pointUvs);
+}
+
+vertex NxrPointVarying UnitPointVertex(
+    uint id [[vertex_id]], device const NxrPointInstance* points [[buffer(0)]],
+    constant NxrPointControls& controls [[buffer(1)]],
+    device const packed_float2* pointUvs [[buffer(2)]]) {
+    return RasterPoint(0, id, true, float3(points[id].position), float4(points[id].tint),
+                       controls, pointUvs);
+}
+
+vertex NxrPointVarying MorphPointVertex(
+    uint id [[vertex_id]], uint instance [[instance_id]],
+    device const NxrPointInstance* points [[buffer(0)]],
+    constant NxrPointControls& controls [[buffer(1)]],
+    device const packed_float2* pointUvs [[buffer(2)]],
+    constant uint& count [[buffer(8)]], constant uint4* entries [[buffer(9)]],
+    device const float4* deltas [[buffer(10)]]) {
+    float3 position = float3(points[instance].position);
+    float4 tint = float4(points[instance].tint);
+    NxrMorphPoint(instance, count, entries, deltas, (int(controls.uvY.w) & 1) != 0, position, tint);
+    return RasterPoint(id, instance, false, position, tint, controls, pointUvs);
+}
+
+vertex NxrPointVarying MorphUnitPointVertex(
+    uint id [[vertex_id]], device const NxrPointInstance* points [[buffer(0)]],
+    constant NxrPointControls& controls [[buffer(1)]],
+    device const packed_float2* pointUvs [[buffer(2)]],
+    constant uint& count [[buffer(8)]], constant uint4* entries [[buffer(9)]],
+    device const float4* deltas [[buffer(10)]]) {
+    float3 position = float3(points[id].position);
+    float4 tint = float4(points[id].tint);
+    NxrMorphPoint(id, count, entries, deltas, (int(controls.uvY.w) & 1) != 0, position, tint);
+    return RasterPoint(0, id, true, position, tint, controls, pointUvs);
+}
+
+float4 SamplePoint(
+    NxrPointVarying in, constant NxrPointControls& controls, NxrFogData sceneFog,
+    texture2d<float> colorMap, texture2d<float> alphaMap, sampler colorSampler, sampler alphaSampler) {
+    const int flags = int(controls.uvY.w);
+    float4 color = in.color;
+    if ((flags & 4) != 0) {
+        const float3 point = float3(in.uv, 1.0);
+        const float2 uv = float2(dot(point, controls.uvX.xyz), dot(point, controls.uvY.xyz));
+        color *= colorMap.sample(colorSampler, uv);
+        color.a *= alphaMap.sample(alphaSampler, uv).g;
+    }
+    if (color.a < controls.uvX.w) {
+        discard_fragment();
+    }
+    float alpha = (flags & 2) != 0 ? clamp(color.a, 0.0, 1.0) : 1.0;
+    const float visibility = NxrFogVisibility(in.position, sceneFog, (flags & 16) != 0);
+    return NxrFogged(float4(color.rgb * alpha, alpha), sceneFog, visibility);
+}
+
+fragment float4 PointFragment(
+    NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
+    texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
+    sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
+    constant NxrFogData& sceneFog [[buffer(4)]]) {
+    return SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler);
+}
+
+// Point sprites have depth but no surface response for screen-space lighting.
+fragment ScreenSurfaceOutput1 ScreenPointFragment1(
+    NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
+    texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
+    sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
+    constant NxrFogData& sceneFog [[buffer(4)]]) {
+    return {SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler),
+            float4(0, 0, 0, 1), float4(0)};
+}
+
+fragment ScreenSurfaceOutput2 ScreenPointFragment2(
+    NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
+    texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
+    sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
+    constant NxrFogData& sceneFog [[buffer(4)]]) {
+    return {SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler),
+            float4(0, 0, 0, 1), float4(0), float4(0)};
+}
+
+fragment ScreenSurfaceOutput3 ScreenPointFragment3(
+    NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
+    texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
+    sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
+    constant NxrFogData& sceneFog [[buffer(4)]]) {
+    return {SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler),
+            float4(0, 0, 0, 1), float4(0), float4(0), float4(0)};
+}
+)msl";
+
+}  // namespace XOS::Nerion::Detail
+#endif

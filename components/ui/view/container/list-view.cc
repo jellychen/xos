@@ -1,0 +1,694 @@
+/**
+ * @file list-view.cc
+ * @brief Reuses only the rows intersecting the viewport of a large list.
+ */
+
+#include "list-view.h"
+
+#include "../../attr/attributes.h"
+#include "../controller/scroll-bar.h"
+#include "../../../../common/functional/scope-exit.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace XOS::UI {
+
+/**
+ * @brief Withhold transient row views because an assistive client can retain old handles.
+ * @return False for recycled descendants.
+ */
+bool ListView::ExposesAccessibleDescendants() const noexcept {
+    return false;
+}
+namespace {
+
+/**
+ * @brief Largest model count accepted by either row source.
+ */
+constexpr auto kMaxRows = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+
+/**
+ * @brief Width reserved for an enabled vertical scrollbar.
+ */
+constexpr float kBarWidth = 12;
+
+/**
+ * @brief Extra rows retained on each side of the visible range.
+ */
+constexpr std::size_t kOverscan = 2;
+
+}
+
+/**
+ * @brief Install the list's overlay scrollbar and fixed viewport layout.
+ */
+ListView::ListView() : scrollbar_(std::make_shared<ScrollBar>()) {
+    scrollbar_->EditLayout([](YGNodeRef node) {
+        YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+        YGNodeStyleSetPosition(node, YGEdgeRight, 0);
+        YGNodeStyleSetPosition(node, YGEdgeTop, 0);
+        YGNodeStyleSetPosition(node, YGEdgeBottom, 0);
+        YGNodeStyleSetWidth(node, kBarWidth);
+    });
+    scrollbar_->SetOnScroll([this](double offset) { ScrollTo(offset); });
+    AddChild(scrollbar_);
+}
+
+/**
+ * @brief Break the scrollbar callback's borrowed reference to the container.
+ */
+ListView::~ListView() {
+    scrollbar_->SetOnScroll({});
+}
+
+/**
+ * @brief Update list metrics from the builder or application.
+ * @param name Declarative property.
+ * @param value Attribute token.
+ * @return True when recognized and applied.
+ */
+bool ListView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "smooth-scrolling") {
+        if (const auto enabled = Detail::ParseBoolean(value)) {
+            SetSmoothScrolling(*enabled);
+            return true;
+        }
+        return false;
+    }
+    if (name == "row-height") {
+        const auto height = Detail::ParseNumber(value);
+        return height && SetRowHeight(*height);
+    }
+    if (name == "scrollbar") {
+        if (auto enabled = Detail::ParseBoolean(value)) {
+            show_scrollbar_ = *enabled;
+            ReconcileRows();
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
+    if (name.starts_with("scrollbar-")) {
+        return scrollbar_->SetAttribute(name.substr(10), value);
+    }
+    return ElementGroup::SetAttribute(name, value);
+}
+
+/**
+ * @brief Update uniform-height list geometry and reconcile the viewport.
+ * @param height Finite logical row height between 1 and 32767 inclusive.
+ * @return True when the height is within range.
+ */
+bool ListView::SetRowHeight(float height) {
+    if (!std::isfinite(height) || height < 1 || height > 32767) {
+        return false;
+    }
+    row_height_ = height;
+    ReconcileRows();
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Update the model without allocating storage proportional to its size.
+ * @param count Logical row count.
+ * @param create Factory for reusable views.
+ * @param bind Callback applying each row's model data.
+ * @return True if the callbacks and count are valid.
+ */
+bool ListView::SetItems(std::size_t count, CreateRow create, BindRow bind) {
+    if (count > kMaxRows || (count && (!create || !bind))) {
+        return false;
+    }
+    SetModel(
+        count ? std::make_shared<Model>(Model{count, std::move(create), std::move(bind), {}})
+              : nullptr);
+    return true;
+}
+
+/**
+ * @brief Index variable-height rows in one pass without constructing their views.
+ * @param heights Known logical height for each row.
+ * @param create Factory for detached reusable rows.
+ * @param bind Callback applying data for a visible index.
+ * @return True when a new model was installed.
+ */
+bool ListView::SetSizedItems(std::span<const float> heights, CreateRow create, BindRow bind) {
+    if (heights.empty()) {
+        return SetItems(0, {}, {});
+    }
+    if (heights.size() > kMaxRows || !create || !bind) {
+        return false;
+    }
+    Detail::ListRowHeights indexed;
+    if (!indexed.Assign(heights)) {
+        return false;
+    }
+    SetModel(std::make_shared<Model>(
+        Model{heights.size(), std::move(create), std::move(bind), std::move(indexed)}));
+    return true;
+}
+
+/**
+ * @brief Install a model that learns the height of each row when Yoga lays out its content.
+ * @param count Logical model size.
+ * @param estimate Initial logical height of an unmeasured row.
+ * @param create Factory for reusable views.
+ * @param bind Callback applying each absolute row's content.
+ * @return True when the estimate and callbacks are valid.
+ */
+bool ListView::SetMeasuredItems(std::size_t count, float estimate, CreateRow create, BindRow bind) {
+    if (count == 0) {
+        return SetItems(0, {}, {});
+    }
+    if (count > kMaxRows || !create || !bind) {
+        return false;
+    }
+    Detail::ListRowHeights geometry;
+    if (!geometry.AssignEstimated(count, estimate)) {
+        return false;
+    }
+    SetModel(std::make_shared<Model>(
+        Model{count, std::move(create), std::move(bind), std::move(geometry)}));
+    return true;
+}
+
+/**
+ * @brief Commit a new data source and request its initial realization.
+ * @param model New data source, or null when empty.
+ */
+void ListView::SetModel(std::shared_ptr<Model> model) {
+    scroll_motion_.Cancel();
+    ++accessibility_generation_;
+    model_ = std::move(model);
+    ReconcileRows();
+    Invalidate();
+}
+
+/**
+ * @brief Extend the cumulative geometry without rebuilding retained rows.
+ * @param height Logical height of the new final row.
+ * @return True after the boundary is appended to the current sized model.
+ */
+bool ListView::AppendSizedItem(float height) {
+    if (!model_ || model_->count_ == kMaxRows || !model_->heights_.Append(height)) {
+        return false;
+    }
+    ++model_->count_;
+    ReconcileRows();
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Apply an indexed height change and preserve the viewport when it was above the view.
+ * @param index Absolute item index.
+ * @param height New logical height.
+ * @return True when the list accepted the height.
+ */
+bool ListView::SetItemHeight(std::size_t index, float height) {
+    return SetItemHeights(index, std::span(&height, 1));
+}
+
+/**
+ * @brief Update indexed heights as a batch and preserve the viewport's leading row position.
+ * @param first First affected row.
+ * @param heights Logical heights in model order.
+ * @return True when the range and current model permit the update.
+ */
+bool ListView::SetItemHeights(std::size_t first, std::span<const float> heights) {
+    if (!model_ || model_ != realized_model_ || reconciling_ || model_->heights_.IsEmpty()) {
+        return false;
+    }
+    auto&      geometry = model_->heights_;
+    const auto anchor   = geometry.Find(offset_, false);
+    const auto oldTop   = geometry.GetTop(anchor);
+    const auto changed  = geometry.SetRange(first, heights);
+    if (!changed) {
+        return false;
+    }
+    if (*changed == 0) {
+        return true;
+    }
+    geometry.UpdateEstimate();
+    PreserveScrollAnchor(*model_, anchor, oldTop);
+    const auto end = first + heights.size();
+    for (auto row = rows_.lower_bound(first); row != rows_.end() && row->first < end; ++row) {
+        ApplyRowStyle(*row->second, *model_, row->first, reserved_scrollbar_);
+    }
+    ReconcileRows();
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Refresh a realized item's contents in place, preserving its absolute index.
+ * @param index Logical row to update.
+ * @return True after the refresh, or when the item is already offscreen.
+ */
+bool ListView::RefreshItem(std::size_t index) {
+    return RefreshItems(index, 1);
+}
+
+/**
+ * @brief Update the viewport's realized rows whose model entries changed.
+ * @param first First changed absolute item index.
+ * @param count Number of changed items.
+ * @return True when the bounds are valid and row reconciliation is idle.
+ */
+bool ListView::RefreshItems(std::size_t first, std::size_t count) {
+    if (!model_ || model_ != realized_model_ || first > model_->count_ ||
+        count > model_->count_ - first || reconciling_) {
+        return false;
+    }
+    const auto end   = first + count;
+    auto       found = rows_.lower_bound(first);
+    if (found == rows_.end() || found->first >= end) {
+        return true;
+    }
+    const auto model = realized_model_;
+    {
+        reconciling_ = true;
+        const XOS::Common::ScopeExit finish([&]() noexcept { reconciling_ = false; });
+        while (found != rows_.end() && found->first < end && model == model_) {
+            const auto index = found->first;
+            const auto row   = found->second;
+            model->bind_(*row, index);
+            if (row_indices_.contains(row.get())) {
+                ApplyRowStyle(*row, *model, index, reserved_scrollbar_);
+                MarkChildPaintDirty(*row);
+            }
+            // A binder may remove this or another realized row.
+            found = rows_.upper_bound(index);
+        }
+    }
+    if (reconcile_pending_) {
+        ReconcileRows();
+    }
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Scroll the logical model without touching offscreen row data.
+ * @param offset Requested pixel offset.
+ */
+void ListView::ScrollTo(double offset) {
+    scroll_motion_.Cancel();
+    ApplyScrollOffset(offset);
+}
+
+/**
+ * @brief Toggle smooth scrolling without changing the current offset.
+ * @param enabled True to enable damping and honor native momentum.
+ */
+void ListView::SetSmoothScrolling(bool enabled) noexcept {
+    scroll_motion_.SetEnabled(enabled);
+}
+
+/**
+ * @brief Reconcile rows at the sampled or programmatic scroll offset.
+ * @param offset Requested scroll offset in logical pixels.
+ */
+void ListView::ApplyScrollOffset(double offset) {
+    if (!std::isfinite(offset)) {
+        return;
+    }
+    const auto requested = std::max(0.0, offset);
+    if (requested == requested_offset_) {
+        return;
+    }
+    requested_offset_   = requested;
+    const auto previous = offset_;
+    ReconcileRows();
+    if (offset_ != previous) {
+        Invalidate();
+    }
+}
+
+/**
+ * @brief Compute a row's logical position with double precision.
+ * @param index Item index.
+ */
+void ListView::ScrollToIndex(std::size_t index) {
+    ScrollTo(model_ ? GetRowTop(*model_, std::min(index, model_->count_)) : 0);
+}
+
+/**
+ * @brief Return the current scroll displacement after clamping to the viewport.
+ * @return Logical distance from the start of the list.
+ */
+double ListView::GetScrollOffset() const noexcept {
+    return offset_;
+}
+
+/**
+ * @brief Resolve an indexed boundary using either uniform or cumulative geometry.
+ * @param model Row model that owns the geometry.
+ * @param index Boundary index no greater than the model count.
+ * @return Logical distance from the start of the list.
+ */
+double ListView::GetRowTop(const Model& model, std::size_t index) const noexcept {
+    return model.heights_.IsEmpty() ? static_cast<double>(index) * row_height_
+                                    : model.heights_.GetTop(index);
+}
+
+/**
+ * @brief Size an absolute Yoga row while leaving its scroll translation in double precision.
+ * @param row Realized model row.
+ * @param model Geometry owner.
+ * @param index Logical row index.
+ * @param bar Whether to reserve vertical scrollbar space.
+ */
+void ListView::ApplyRowStyle(Element& row, const Model& model, std::size_t index, bool bar) {
+    const auto height    = model.heights_.IsEmpty() ? row_height_ : model.heights_.GetHeight(index);
+    const bool estimated = model.heights_.IsEstimated();
+    row.EditLayout([bar, height, estimated](YGNodeRef node) {
+        YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+        YGNodeStyleSetPosition(node, YGEdgeLeft, 0);
+        YGNodeStyleSetPosition(node, YGEdgeRight, bar ? kBarWidth : 0);
+        YGNodeStyleSetPosition(node, YGEdgeTop, 0);
+        if (estimated) {
+            YGNodeStyleSetHeightAuto(node);
+        } else {
+            YGNodeStyleSetHeight(node, height);
+        }
+    });
+}
+
+/**
+ * @brief Refine cumulative positions from the heights of the realized rows.
+ */
+void ListView::UpdateMeasuredRows() {
+    if (!model_ || model_ != realized_model_ || !model_->heights_.IsEstimated() || rows_.empty() ||
+        reconciling_) {
+        return;
+    }
+    auto&                      geometry = model_->heights_;
+    std::array<float, 64>      measured;
+    std::size_t                first = 0;
+    std::size_t                count = 0;
+    std::optional<std::size_t> anchor;
+    double                     oldTop = 0;
+    const auto                 commit = [&] {
+        if (!anchor) {
+            anchor = geometry.Find(offset_, false);
+            oldTop = geometry.GetTop(*anchor);
+        }
+        static_cast<void>(geometry.SetRange(first, std::span(measured).first(count)));
+        count = 0;
+    };
+
+    // Scan the realized rows once. Commit contiguous changes together and keep the
+    // buffer bounded even when many very short rows fit in the viewport.
+    for (const auto& [index, row] : rows_) {
+        const auto& bounds = row->GetBounds();
+        if (!(bounds.width() > 0) || !std::isfinite(bounds.height())) {
+            continue;
+        }
+        const auto height = std::clamp(bounds.height(), 1.f, 32767.f);
+        if (height == geometry.GetKnownHeight(index)) {
+            continue;
+        }
+        if (count != 0 && (index != first + count || count == measured.size())) {
+            commit();
+        }
+        if (count == 0) {
+            first = index;
+        }
+        measured[count++] = height;
+    }
+    if (count != 0) {
+        commit();
+    }
+    if (anchor) {
+        geometry.UpdateEstimate();
+        PreserveScrollAnchor(*model_, *anchor, oldTop);
+    }
+}
+
+/**
+ * @brief Rebase the viewport and wheel trajectory while retaining the current reading position.
+ * @param model Updated cumulative height index.
+ * @param anchor Leading row before the geometry changed.
+ * @param previousTop Former start of that row in logical pixels.
+ */
+void ListView::PreserveScrollAnchor(
+    const Model& model,
+    std::size_t  anchor,
+    double       previousTop) noexcept {
+    const auto top      = model.heights_.GetTop(anchor);
+    auto       position = top + std::max(0.0, offset_ - previousTop);
+    if (anchor < model.count_) {
+        const auto bottom = model.heights_.GetTop(anchor + 1);
+        position          = std::min(position, std::nextafter(bottom, top));
+    }
+    const auto delta = position - offset_;
+    requested_offset_ += delta;
+    scroll_motion_.Translate(delta);
+}
+
+/**
+ * @brief Report the viewport-sized current row allocation.
+ * @return Number of attached rows, excluding the scrollbar.
+ */
+std::size_t ListView::GetRealizedCount() const noexcept {
+    return rows_.size();
+}
+
+/**
+ * @brief Forget an externally removed row so reconciliation can restore its index.
+ * @param child Direct child requested for removal.
+ * @return Detached child, or null when it is unavailable or internally pinned.
+ */
+std::shared_ptr<Element> ListView::RemoveChild(const Element& child) {
+    if (&child == scrollbar_.get()) {
+        return {};
+    }
+    auto detached = ElementGroup::RemoveChild(child);
+    if (detached) {
+        if (const auto index = row_indices_.find(&child); index != row_indices_.end()) {
+            rows_.erase(index->second);
+            row_indices_.erase(index);
+            reconcile_pending_ = true;
+        }
+    }
+    return detached;
+}
+
+/**
+ * @brief Reconcile rows when the layout viewport changes.
+ */
+void ListView::OnLayout() {
+    UpdateMeasuredRows();
+    ReconcileRows();
+}
+
+/**
+ * @brief Adjust the current logical offset for wheel or trackpad input.
+ * @param event Element-local pointer action.
+ * @return True if the current list consumed the scroll input.
+ */
+bool ListView::OnPointer(const PointerEvent& event) {
+    if (event.type_ != PointerEvent::Type::SCROLL) {
+        if (event.type_ == PointerEvent::Type::DOWN || event.type_ == PointerEvent::Type::CANCEL) {
+            scroll_motion_.Cancel();
+        }
+        return false;
+    }
+    const auto previous = offset_;
+    const auto limit = GetScrollLimit();
+    const auto target   = std::clamp(offset_ + event.scroll_y_, 0.0, limit);
+    if (!std::isfinite(event.scroll_y_) || target == previous) {
+        return false;
+    }
+    if (scroll_motion_.IsEnabled() && event.scroll_source_ == PointerEvent::ScrollSource::WHEEL &&
+        HasDisplayClock()) {
+        if (scroll_motion_.Queue(offset_, event.scroll_y_, limit, Window::Clock::now())) {
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
+    if (!scroll_motion_.IsEnabled() && event.scroll_source_ == PointerEvent::ScrollSource::MOMENTUM) {
+        return true;
+    }
+    ScrollTo(target);
+    static_cast<void>(EmitEvent("scroll-changed", static_cast<float>(target / limit)));
+    return true;
+}
+
+/**
+ * @brief Read the scroll limit without scanning the logical model.
+ * @return Maximum displacement in logical pixels.
+ */
+double ListView::GetScrollLimit() const noexcept {
+    const auto content = model_ ? GetRowTop(*model_, model_->count_) : 0;
+    return std::max(0.0, content - GetBounds().height());
+}
+
+/**
+ * @brief Catch up to model mutations that ran out of synchronous reconciliation passes.
+ * @param timestamp Current display frame time.
+ * @return True while damped scrolling needs another display tick.
+ */
+bool ListView::OnFrame(Window::Clock::time_point timestamp) {
+    if (reconcile_pending_) {
+        ReconcileRows();
+    }
+    if (scroll_motion_.IsActive()) {
+        const auto limit = GetScrollLimit();
+        if (const auto position = scroll_motion_.Advance(timestamp, limit)) {
+            const auto previous = offset_;
+            ApplyScrollOffset(*position);
+            if (offset_ != previous && limit > 0) {
+                static_cast<void>(EmitEvent("scroll-changed", static_cast<float>(offset_ / limit)));
+            }
+        }
+    }
+    return scroll_motion_.IsActive();
+}
+
+/**
+ * @brief Leave the Yoga row size stable and scroll only the drawn and hit-tested position.
+ * @param child Direct child whose viewport position is needed.
+ * @return Position relative to the current scroll offset, or zero for pinned children.
+ */
+SkPoint ListView::GetChildOffset(const Element& child) const noexcept {
+    const auto row = row_indices_.find(&child);
+    if (row == row_indices_.end()) {
+        return SkPoint::Make(0, 0);
+    }
+    const auto top = GetRowTop(*realized_model_, row->second) - offset_;
+    return SkPoint::Make(0, static_cast<float>(top));
+}
+
+/**
+ * @brief Apply reentrant model requests after the current row callback returns.
+ */
+void ListView::ReconcileRows() {
+    reconcile_pending_ = true;
+    if (reconciling_) {
+        return;
+    }
+    reconciling_ = true;
+    XOS::Common::ScopeExit finish([&]() noexcept { reconciling_ = false; });
+    // A binder may keep asking for new work. Yield to the frame loop after a bounded batch.
+    for (int pass = 0; pass < 2 && reconcile_pending_; ++pass) {
+        reconcile_pending_ = false;
+        ReconcileVisibleRows();
+    }
+    if (reconcile_pending_) {
+        Invalidate();
+    }
+}
+
+/**
+ * @brief Reconcile the visible range and update Yoga only when row sizes or membership change.
+ */
+void ListView::ReconcileVisibleRows() {
+    if (realized_model_ != model_) {
+        DiscardRows();
+        realized_model_ = model_;
+    }
+    const auto model    = realized_model_;
+    const auto count    = model ? model->count_ : 0;
+    const auto viewport = static_cast<double>(std::max(0.f, GetBounds().height()));
+    const auto content  = model ? GetRowTop(*model, count) : 0;
+    offset_             = std::clamp(requested_offset_, 0.0, std::max(0.0, content - viewport));
+    const bool bar      = show_scrollbar_ && viewport > 0 && content > viewport;
+    scrollbar_->SetVisible(bar);
+    scrollbar_->SetMetrics(content, viewport, offset_);
+
+    if (viewport <= 0 || count == 0) {
+        DiscardRows();
+        return;
+    }
+
+    // The visible window is calculated in double precision, including at the end of very large
+    // models.
+    const auto  bottom  = std::min(content, offset_ + viewport);
+    const auto& heights = model->heights_;
+    const auto  first   = heights.IsEmpty()
+                              ? static_cast<std::size_t>(std::floor(offset_ / row_height_))
+                              : heights.Find(offset_, false);
+    const auto  last = heights.IsEmpty() ? static_cast<std::size_t>(std::ceil(bottom / row_height_))
+                                         : heights.Find(bottom, true);
+    const auto  end  = std::min(count, last + kOverscan);
+    const auto  begin   = first >= kOverscan ? first - kOverscan : 0;
+    const bool  restyle = laid_out_row_height_ != row_height_ || reserved_scrollbar_ != bar;
+    if (!restyle && first_visible_row_ == begin && end_visible_row_ == end &&
+        rows_.size() == end - begin) {
+        return;
+    }
+    const auto rowHeight = row_height_;
+    for (auto it = rows_.begin(); it != rows_.end();) {
+        if (it->first < begin || it->first >= end) {
+            const bool reusable = !ContainsInputTarget(*it->second);
+            auto       row      = ElementGroup::RemoveChild(*it->second);
+            row_indices_.erase(it->second.get());
+            if (row && reusable) {
+                pool_.push_back(std::move(row));
+            }
+            it = rows_.erase(it);
+        } else {
+            if (restyle) {
+                ApplyRowStyle(*it->second, *model, it->first, bar);
+            }
+            ++it;
+        }
+    }
+    for (auto index = begin; index < end && !reconcile_pending_; ++index) {
+        if (rows_.contains(index)) {
+            continue;
+        }
+        std::shared_ptr<Element> row;
+        if (pool_.empty()) {
+            row = model->create_();
+        } else {
+            row = std::move(pool_.back());
+            pool_.pop_back();
+        }
+        if (reconcile_pending_ || !row || ContainsInputTarget(*row)) {
+            continue;
+        }
+        const auto children  = GetChildren();
+        const auto scrollbar = std::find(children.begin(), children.end(), scrollbar_);
+        if (!InsertChild(static_cast<std::size_t>(scrollbar - children.begin()), row)) {
+            continue;
+        }
+        rows_.emplace(index, row);
+        row_indices_.emplace(row.get(), index);
+        ApplyRowStyle(*row, *model, index, bar);
+        model->bind_(*row, index);
+        if (row_indices_.contains(row.get())) {
+            ApplyRowStyle(*row, *model, index, bar);
+            MarkChildPaintDirty(*row);
+        }
+    }
+    laid_out_row_height_ = rowHeight;
+    reserved_scrollbar_  = bar;
+    first_visible_row_   = begin;
+    end_visible_row_     = end;
+    if (pool_.size() > end - begin) {
+        pool_.resize(end - begin);
+    }
+}
+
+/**
+ * @brief Detach all model-generated children and discard their recycled instances.
+ */
+void ListView::DiscardRows() {
+    for (const auto& [index, row] : rows_) {
+        static_cast<void>(ElementGroup::RemoveChild(*row));
+    }
+    rows_.clear();
+    row_indices_.clear();
+    pool_.clear();
+}
+
+}

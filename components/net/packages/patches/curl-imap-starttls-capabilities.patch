@@ -1,0 +1,13 @@
+diff --git a/lib/imap.c b/lib/imap.c
+--- a/lib/imap.c
++++ b/lib/imap.c
+@@ -568,6 +568,9 @@ static CURLcode imap_perform_upgrade_tls(struct Curl_easy *data,
+   if(!result && ssldone) {
+     imapc->ssldone = ssldone;
++    /* The pre-TLS capabilities no longer apply to the upgraded connection. */
++    imapc->login_disabled = FALSE;
++    imapc->ir_supported = FALSE;
+     /* perform CAPA now, changes imapc->state out of IMAP_UPGRADETLS */
+     result = imap_perform_capability(data, imapc);
+   }
+ out:

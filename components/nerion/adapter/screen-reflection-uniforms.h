@@ -1,0 +1,73 @@
+/**
+ * @file screen-reflection-uniforms.h
+ * @brief Shared projection, environment and ray limits for the native SSR implementations.
+ */
+
+#ifndef NXR_ADAPTER_SCREEN_REFLECTION_UNIFORMS_H
+#define NXR_ADAPTER_SCREEN_REFLECTION_UNIFORMS_H
+
+#include "pass/draw-pass.h"
+#include "scene-lighting.h"
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Columns followed by packed vectors matching the Metal and GLSL uniform layout.
+ */
+struct ScreenReflectionUniforms {
+    /**
+     * @brief Project world-space reflected rays into the zero-to-one clip volume.
+     */
+    Matrix world_to_clip_;
+
+    /**
+     * @brief Reconstruct a world-space receiver from its device depth.
+     */
+    Matrix clip_to_world_;
+
+    /**
+     * @brief World camera position or orthographic view direction.
+     */
+    glm::vec4 camera_;
+
+    /**
+     * @brief Environment intensity and planar rotation cosine and sine.
+     */
+    glm::vec4 environment_;
+
+    /**
+     * @brief Camera near/far planes, maximum trace distance, and allowed surface thickness.
+     */
+    glm::vec4 trace_;
+
+    /**
+     * @brief Hit strength, depth sample cap, orthographic mode and padding.
+     */
+    glm::vec4 weights_;
+
+    /**
+     * @brief Pack the camera and explicit SSR controls for the current opaque draw.
+     * @param pass Draw whose screen-lighting settings enable reflections.
+     * @param lighting Projection and environment from the same View.
+     */
+    ScreenReflectionUniforms(const DrawPass& pass, const SceneLighting& lighting)
+        : world_to_clip_(lighting.world_to_clip_),
+          clip_to_world_(glm::inverse(world_to_clip_)),
+          camera_(lighting.eye_direction_.w > 0 ? lighting.eye_direction_ : lighting.camera_),
+          environment_(lighting.environment_) {
+        const auto& effects    = *pass.screen_lighting_;
+        const auto& reflection = *effects.reflections_;
+        trace_                 = {
+            effects.near_plane_,
+            effects.far_plane_,
+            reflection.max_distance_,
+            reflection.thickness_};
+        weights_ = {
+            reflection.strength_, float(reflection.max_steps_), lighting.eye_direction_.w, 0};
+    }
+};
+
+static_assert(sizeof(ScreenReflectionUniforms) == 192);
+
+}  // namespace XOS::Nerion::Detail
+#endif

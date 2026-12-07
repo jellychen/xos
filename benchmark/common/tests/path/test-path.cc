@@ -1,0 +1,165 @@
+/**
+ * @file test-path.cc
+ * @brief Checks Python os.path behavior for lexical and native path operations.
+ */
+
+#include "../../../../common/path/path.h"
+#include "../../../../common/diagnostics/check.h"
+#include "../../../../common/files/file.h"
+#include "../../../../common/files/temporary-directory.h"
+#include "../../../../common/files/util.h"
+#include "../../../../common/functional/scope-exit.h"
+
+#include <cstdlib>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace XOS::Common::Tests {
+namespace {
+
+/**
+ * @brief Exercise roots, trailing separators, drive-relative paths and borrowed input types.
+ */
+void CheckLexicalPaths() {
+    using namespace XOS::Common::Path;
+    const std::filesystem::path native("alpha");
+    const std::string           beta("beta");
+    const std::string_view      empty;
+#ifdef _WIN32
+    CHECK(Join(native, beta, empty) == "alpha\\beta\\");
+    CHECK(Join("C:\\root", "\\part", "tail") == "C:\\part\\tail");
+    CHECK(Join("C:", "leaf") == "C:leaf");
+    CHECK(Join("C:\\root", "d:leaf") == "d:leaf");
+    CHECK(Join("//host/share", "leaf") == "//host/share\\leaf");
+    CHECK(SplitDrive("//host/share/a") == Parts("//host/share", "/a"));
+    CHECK(SplitRoot("C:/a") == (RootParts{"C:", "/", "a"}));
+    CHECK(Split("C:/dir///") == Parts("C:/dir", ""));
+    CHECK(NormPath("C:/base/./a/../") == "C:\\base");
+    CHECK(NormCase("C:/A/B") == "c:\\a\\b");
+    CHECK(IsAbs("//host/share") && IsAbs("C:/a") && !IsAbs("/a") && !IsAbs("C:a"));
+    CHECK(IsReserved("C:/AUX.txt") && IsReserved("name:stream") && !IsReserved(".."));
+    CHECK(CommonPath({"C:/Alpha/Foo", "c:/alpha/Other"}).GetValue() == "C:\\Alpha");
+    const auto different = RelPath("C:/foo", "D:/bar");
+    CHECK(!different && different.GetError() == std::errc::cross_device_link);
+#else
+    CHECK(Join(native, beta, empty) == "alpha/beta/");
+    CHECK(Join("a/", "/reset", "/final", "p") == "/final/p");
+    CHECK(SplitRoot("//a") == (RootParts{"", "//", "a"}));
+    CHECK(SplitRoot("///a") == (RootParts{"", "/", "//a"}));
+    CHECK(SplitDrive("C:/a") == Parts("", "C:/a"));
+    CHECK(Split("///") == Parts("///", ""));
+    CHECK(Split("dir///name") == Parts("dir", "name"));
+    CHECK(NormPath("//a//b/.//../") == "//a");
+    CHECK(NormPath("///../../a") == "/a");
+    CHECK(NormCase("A/B") == "A/B");
+    CHECK(IsAbs("/a") && !IsAbs("x/a") && !IsReserved("name:stream"));
+    CHECK(CommonPath({"/usr/lib", "/usr/local/lib"}).GetValue() == "/usr");
+    CHECK(RelPath("/x/a/child", "/x/b").GetValue() == "../a/child");
+#endif
+    CHECK(SplitExt("foo.tar.gz") == Parts("foo.tar", ".gz"));
+    CHECK(SplitExt("...file") == Parts("...file", ""));
+    CHECK(SplitExt("...file.") == Parts("...file", "."));
+    CHECK(SplitExt("/x/.profile") == Parts("/x/.profile", ""));
+    CHECK(BaseName("dir/") == "" && DirName("dir/") == "dir");
+    CHECK(NormPath("") == "." && NormPath("a/..") == ".");
+    CHECK(CommonPrefix({"extra", "extract", "ex"}) == "ex");
+    CHECK(CommonPrefix({"test-é", "test-ê"}) == "test-");
+    CHECK(CommonPrefix({}).empty() && !CommonPath({}));
+    CHECK(!CommonPath({"/absolute", "relative"}) && !RelPath(""));
+    const std::array nativePaths{std::filesystem::path("dir/a"), std::filesystem::path("dir/b")};
+    CHECK(CommonPath(nativePaths).GetValue() == "dir");
+}
+
+/**
+ * @brief Verify variable expansion, environment round trips and platform quoting behavior.
+ */
+void CheckExpansion() {
+    using namespace XOS::Common::Path;
+#ifdef _WIN32
+    CHECK(SetEnvironmentVariableW(L"COMMON_PATH_TEST_VALUE", L"known") != 0);
+    const ScopeExit restore(
+        []() noexcept { SetEnvironmentVariableW(L"COMMON_PATH_TEST_VALUE", nullptr); });
+    CHECK(ExpandVars("'%COMMON_PATH_TEST_VALUE%'") == "'%COMMON_PATH_TEST_VALUE%'");
+    CHECK(ExpandVars("%COMMON_PATH_TEST_VALUE%/%%/$$") == "known/%/$");
+#else
+    CHECK(setenv("COMMON_PATH_TEST_VALUE", "known", 1) == 0);
+    const ScopeExit restore([]() noexcept { unsetenv("COMMON_PATH_TEST_VALUE"); });
+    CHECK(ExpandVars("'$COMMON_PATH_TEST_VALUE'") == "'known'");
+#endif
+    CHECK(
+        ExpandVars("a/${COMMON_PATH_TEST_VALUE}/$COMMON_PATH_TEST_VALUE") ==
+        "a/known/known");
+    CHECK(ExpandVars("${COMMON_PATH_TEST_VALUE") == "${COMMON_PATH_TEST_VALUE");
+    CHECK(ExpandVars("$COMMON_PATH_TEST_MISSING") == "$COMMON_PATH_TEST_MISSING");
+    CHECK(ExpandUser("a/~") == "a/~");
+    CHECK(IsAbs(AbsPath("").GetValue()));
+}
+
+/**
+ * @brief Verify symlink and metadata behavior on a disposable filesystem fixture.
+ */
+void CheckNativePaths() {
+    using namespace XOS::Common::Path;
+    const auto temporary = TemporaryDirectory::Create();
+    CHECK(temporary);
+    const auto&                       root   = temporary.GetValue().Path();
+    const auto                        file   = root / "file";
+    const auto                        absent = root / "missing";
+    const std::array<std::uint8_t, 3> content{2, 0, 3};
+    CHECK(WriteFileAtomically(file, content));
+    CHECK(Exists(file) && LExists(file) && IsFile(file) && IsDir(root));
+    CHECK(!Exists(absent) && !LExists(absent) && !IsFile(root) && !IsMount(root));
+    CHECK(!Exists(std::string_view("x\0suffix", 8)));
+    CHECK(GetSize(file).GetValue() == content.size() && !GetSize(absent));
+    CHECK(GetATime(file) && GetMTime(file) && GetCTime(file));
+    const auto info = Stat(file);
+    CHECK(info && SameStat(info.GetValue(), Stat(file).GetValue()));
+    CHECK(SameFile(file, file).GetValue() && !SameFile(file, root).GetValue());
+    const auto owner  = File::Open(file);
+    const auto second = File::Open(file);
+    CHECK(owner && second && Exists(owner.GetValue().GetNativeHandle()));
+    CHECK(SameOpenFile(owner.GetValue().GetNativeHandle(), second.GetValue().GetNativeHandle())
+                  .GetValue());
+    CHECK(!Exists(File::invalid_handle_));
+    CHECK(
+        RealPath(file, RealPathMode::REQUIRE_EXISTING) &&
+        !RealPath(absent, RealPathMode::REQUIRE_EXISTING));
+    CHECK(RealPath(absent, RealPathMode::ALLOW_MISSING));
+#ifndef _WIN32
+    CHECK(IsMount("/") && !IsDevDrive(root) && !IsJunction(root));
+    std::filesystem::create_directories(root / "outer" / "inner");
+    const auto link   = root / "link";
+    const auto broken = root / "broken";
+    std::filesystem::create_symlink("outer/inner", link);
+    std::filesystem::create_symlink("missing", broken);
+    CHECK(Exists(link) && IsLink(link) && IsDir(link));
+    CHECK(!Exists(broken) && LExists(broken) && IsLink(broken));
+    const auto canonical = std::filesystem::canonical(root);
+    CHECK(RealPath(link / "..").GetValue() == (canonical / "outer").native());
+    CHECK(
+        RealPath(broken, RealPathMode::ALLOW_MISSING).GetValue() ==
+        (canonical / "missing").native());
+    const auto nonDirectory = RealPath(file / "..", RealPathMode::ALLOW_MISSING);
+    CHECK(!nonDirectory && nonDirectory.GetError() == std::errc::not_a_directory);
+    const auto loop = root / "loop";
+    std::filesystem::create_symlink("loop", loop);
+    const auto cycle = RealPath(loop, RealPathMode::REQUIRE_EXISTING);
+    CHECK(!cycle && cycle.GetError() == std::errc::too_many_symbolic_link_levels);
+    CHECK(RealPath(loop).GetValue() == (canonical / "loop").native());
+#endif
+}
+
+}  // namespace
+
+/**
+ * @brief Run lexical, expansion and filesystem path regressions.
+ */
+void TestPath() {
+    CheckLexicalPaths();
+    CheckExpansion();
+    CheckNativePaths();
+}
+
+}  // namespace XOS::Common::Tests

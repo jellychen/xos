@@ -1,0 +1,290 @@
+/**
+ * @file lit-shaders.h
+ * @brief Binds the shared lighting implementation to GLES 3.0 shader entry points.
+ */
+
+#ifndef NXR_ADAPTER_GLES_LIT_SHADERS_H
+#define NXR_ADAPTER_GLES_LIT_SHADERS_H
+
+#include "lit-shading.h"
+#include "../../../fog-shading.h"
+#include "../../../matcap-shading.h"
+#include "../../../toon-shading.h"
+#include "../../../punctual-light-shading.h"
+#include "../../../pbr-shading.h"
+#include "../../../transmission-shading.h"
+#include "../../../glsl-environment-radiance.h"
+#include "../../../glsl-screen-response.h"
+#include "deformation-shader.h"
+#include "mesh-instances.h"
+#include "shadow-shading.h"
+#include "../../../scene-lighting.h"
+#include "../../../glsl-texture-uv.h"
+#include "../../../shadow-uniforms.h"
+#include "../../../shadow-material-shading.h"
+#include "../../../depth-material-shading.h"
+#include "../../../sprite-shading.h"
+
+#include <string>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Transform the mesh position and surface frame into clip and world coordinates.
+ * @param instanced Whether the view consumes the instance uniforms.
+ */
+inline std::string GlesLitVertex(bool instanced = false) {
+    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanced) +
+        glslTextureUv + R"glsl(
+layout(location=0) in vec3 position;
+layout(location=1) in vec2 uv;
+layout(location=2) in vec3 normal;
+layout(location=3) in vec4 tangent;
+layout(location=6) in vec2 uv1;
+layout(location=7) in vec2 uv2;
+layout(location=8) in vec2 uv3;
+layout(location=9) in vec4 vertexColor;
+uniform mat4 transform;
+uniform mat4 model;
+uniform mat4 normalMatrix;
+uniform vec4 material[61];
+uniform highp sampler2D displacementMap;
+out vec2 texcoord;
+out vec4 uv01;
+out vec4 uv23;
+out vec3 worldPosition;
+out vec3 worldNormal;
+out vec4 worldTangent;
+out vec3 worldBitangent;
+out vec4 interpolatedColor;
+out vec2 clipDepth;
+void main() {
+    vec3 displaced = position;
+    vec3 localNormal = normal;
+    vec3 localTangent = tangent.xyz;
+#ifdef NXR_MESH_INSTANCES
+    NxrRasterInstance instance = instances[gl_InstanceID];
+    mat4 transform = instance.transform;
+    mat4 model = instance.model;
+    mat4 normalMatrix = instance.normal;
+    interpolatedColor = vertexColor * instance.tint;
+#else
+    NxrApplyMorph(displaced, localNormal, localTangent);
+    if (skinned) {
+        mat4 skin = NxrSkinMatrix();
+        displaced = (skin * vec4(displaced, 1.0)).xyz;
+        localNormal = mat3(skin) * localNormal;
+        localTangent = mat3(skin) * localTangent;
+    }
+    interpolatedColor = vertexColor;
+#endif
+    bool secondary = material[12].w > 0.0;
+    uv01 = vec4(uv, secondary ? uv1 : vec2(0.0));
+    uv23 = secondary ? vec4(uv2, uv3) : vec4(0.0);
+    if (material[4].w > 0.0 && dot(localNormal, localNormal) > 0.0) {
+        vec2 displacementUv = NxrTextureUv(uv01, uv23, material[21], material[22]);
+        float height = textureLod(displacementMap, displacementUv, 0.0).r * material[4].y + material[4].z;
+        displaced += height * normalize(localNormal);
+    }
+    gl_Position = transform * vec4(displaced, 1.0);
+    clipDepth = gl_Position.zw;
+    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+    texcoord = NxrTextureUv(uv01, uv23, material[11], material[12]);
+    worldPosition = (model * vec4(displaced, 1.0)).xyz;
+    vec3 transformedNormal = mat3(normalMatrix) * localNormal;
+    worldNormal = transformedNormal * inversesqrt(max(dot(transformedNormal, transformedNormal), 1e-20));
+    worldTangent = vec4(mat3(model) * localTangent, tangent.w * normalMatrix[3][3]);
+    worldBitangent = vec3(0.0);
+    if (material[8].w > 0.0 && abs(worldTangent.w) > 0.5) {
+        // Resolve each axis at the vertices before interpolating the glTF tangent frame.
+        vec3 tAxis = worldTangent.xyz * inversesqrt(max(dot(worldTangent.xyz, worldTangent.xyz), 1e-20));
+        vec3 bAxis = cross(worldNormal, tAxis);
+        worldTangent.xyz = tAxis;
+        worldBitangent = bAxis * (worldTangent.w * inversesqrt(max(dot(bAxis, bAxis), 1e-20)));
+    }
+}
+)glsl";
+}
+
+/**
+ * @brief Assemble a GLES fragment shader with C++-matched uniform layout and samplers.
+ * @param clearcoat Whether to compile the extra clearcoat lobe and its maps.
+ * @param ambientGuides Whether to write the opaque normal and ambient radiance targets.
+ * @return GLSL ES source with the selected sampler interface.
+ */
+inline std::string GlesLitFragment(bool clearcoat, bool ambientGuides = false) {
+    // GLSL spellings of the shader operations shared with Metal.
+    std::string source = "#version 300 es\n#extension GL_EXT_texture_query_lod : enable\n";
+    if (clearcoat) {
+        source += "#define NXR_CLEARCOAT\n";
+    }
+    if (ambientGuides) {
+        source += "#define NXR_AMBIENT_GUIDES\n";
+    }
+    source += R"glsl(precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define float4x4 mat4
+#define int2 ivec2
+#define NXR_CONSTANT const
+#define NXR_DX dFdx
+#define NXR_DY dFdy
+#define rsqrt inversesqrt
+#define NXR_SAMPLE(map,coord) texture(map,coord)
+#define NXR_DATA_PARAMETERS
+#define NXR_DATA_ARGUMENTS
+#define NXR_DATA_NATIVE(uv) NXR_SAMPLE(dfgMap,uv)
+#define NXR_DATA_NATIVE_LOD(uv,lod) textureLod(dfgMap,uv,lod)
+#define NXR_DATA_READ(pixel) texelFetch(dfgMap,pixel,0)
+#ifdef GL_EXT_texture_query_lod
+#define NXR_DATA_LOD(uv,extent) textureQueryLOD(dfgMap, (uv) * vec2(extent) / vec2(textureSize(dfgMap, 0))).y
+#endif
+#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
+#define NXR_DFG(uv) NxrDfgLookup(uv, material[59].x >= 0.0)
+#define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
+#define NXR_TRANSFORM_NORMAL(value) (mat3(normalMatrix) * (value))
+#define NXR_DISCARD() discard
+#ifdef NXR_AMBIENT_GUIDES
+#define NXR_OUTPUT(color) outputColor = color; guideNormal = vec4(normal, (materialMaps & 262144) != 0 ? -roughness : roughness); guideResponse = NxrPackScreenResponse(ambientDiffuse * coatTransmittance, diffuseResponse, specularResponse)
+#else
+#define NXR_OUTPUT(color) outputColor = color
+#endif
+#define NXR_MAY_TRANSMIT true
+#define NXR_ALPHA_TEST true
+#define NXR_BACKDROP_SIZE(lod) vec2(textureSize(backdropMap,int(lod)))
+#define NXR_BACKDROP_SAMPLE(uv,lod) textureLod(backdropMap,uv,lod)
+#define NXR_BACKDROP_PARAMETERS
+#define NXR_BACKDROP_ARGUMENTS
+#define NXR_RECEIVE_SHADOWS (material[5].y > 0.0)
+#define NXR_SHADOW_DISK(a,b,c,d,e) float2[5](a,b,c,d,e)
+#define NXR_SHADOW_PARAMETERS
+#define NXR_SHADOW_ARGUMENTS
+#define NXR_SHADOW_UV_Y(y) ((y) * 0.5 + 0.5)
+#define NXR_SHADOW_OFFSET_Y(y) (y)
+#ifdef NXR_CLEARCOAT
+#define NXR_SHADOW_COMPARE(uv,depth) NxrGlesShadowCompare(uv,depth)
+#else
+#define NXR_SHADOW_COMPARE(uv,depth) texture(shadowMap, vec3(uv,depth))
+#endif
+#define NXR_SHADOW_READ(uv) textureLod(shadowDepthMap, uv, 0.0).r
+#define NXR_SHADOW_PIXEL gl_FragCoord.xy
+)glsl";
+    source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
+    source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
+    source.append("#define NXR_FOG_BOTTOM_UP\n")
+        .append(fogShading)
+        .append(litLightingType)
+        .append(shadowLightingType)
+        .append(R"glsl(
+layout(std140) uniform SceneLighting { Lighting lighting; };
+layout(std140) uniform DfgTable { uvec4 dfgTable[64]; };
+layout(std140) uniform ShadowBlock { ShadowData shadowData; };
+uniform vec4 material[61];
+uniform mat4 normalMatrix;
+uniform sampler2D baseMap, propertyMap, surfaceMap, emissiveMap, aoMap, dfgMap, environmentMap;
+uniform sampler2D transmissionMap, thicknessMap, backdropMap;
+uniform sampler2D specularIntensityMap, specularColorMap;
+uniform sampler2D shadowDepthMap;
+#ifdef NXR_CLEARCOAT
+uniform sampler2D clearcoatMap, clearcoatRoughnessMap, clearcoatNormalMap;
+
+float NxrGlesShadowCompare(vec2 uv, float depth) {
+    // Use the raw atlas for both blocker search and comparison so the coated variant stays
+    // within the GLES 3 fragment sampler minimum. Compare before bilinear interpolation.
+    ivec2 lastPixel = textureSize(shadowDepthMap, 0) - 1;
+    vec2 pixel = uv * vec2(lastPixel + 1) - 0.5;
+    ivec2 first = ivec2(floor(pixel));
+    ivec2 low = clamp(first, ivec2(0), lastPixel);
+    ivec2 high = clamp(first + 1, ivec2(0), lastPixel);
+    vec2 weight = fract(pixel);
+    vec4 samples = vec4(
+        texelFetch(shadowDepthMap, low, 0).r,
+        texelFetch(shadowDepthMap, ivec2(high.x, low.y), 0).r,
+        texelFetch(shadowDepthMap, ivec2(low.x, high.y), 0).r,
+        texelFetch(shadowDepthMap, high, 0).r);
+    vec4 visible = step(vec4(depth), samples);
+    return mix(mix(visible.x, visible.y, weight.x), mix(visible.z, visible.w, weight.x), weight.y);
+}
+#else
+uniform sampler2DShadow shadowMap;
+#endif
+in vec2 texcoord;
+in vec4 uv01;
+in vec4 uv23;
+in vec3 worldPosition;
+in vec3 worldNormal;
+in vec4 worldTangent;
+in vec3 worldBitangent;
+in vec4 interpolatedColor;
+in vec2 clipDepth;
+layout(location=0) out vec4 outputColor;
+#ifdef NXR_AMBIENT_GUIDES
+layout(location=1) out vec4 guideNormal;
+layout(location=2) out uvec4 guideResponse;
+#endif
+)glsl")
+        .append(glslTextureUv)
+        .append(litNormalFunctions)
+        .append(kPbrShadingFunctions)
+        .append(litDfgSampling)
+        .append(kPbrEnvironmentAlbedo)
+        .append(kTransmissionShadingFunctions)
+        .append(matcapShading)
+        .append(toonShading)
+        .append(punctualLightShading)
+        .append(glslEnvironmentRadiance)
+        .append(glslScreenResponse)
+        .append(shadowLightingFunctions)
+        .append(kShadowMaterialShading)
+        .append(kDepthMaterialShading)
+        .append(kSpriteShading)
+        .append(R"glsl(
+void main() {
+    vec2 uv = texcoord;
+    float face = gl_FrontFacing ? 1.0 : -1.0;
+)glsl");
+    return source.append(litShadingBody).append("}\n");
+}
+
+/**
+ * @brief Depth-only fragment entry for opaque casters.
+ */
+inline constexpr auto glesShadowDepth = R"glsl(#version 300 es
+void main() {
+}
+)glsl";
+
+/**
+ * @brief Assemble the depth fragment that applies the color material's cutout coverage.
+ * @return Shader source with the same UV selection function as the forward shader.
+ */
+inline std::string GlesShadowMask() {
+    return std::string{R"glsl(#version 300 es
+precision highp float;
+)glsl"} + glslTextureUv + R"glsl(
+uniform vec4 coverage;
+uniform highp sampler2D baseMap;
+uniform highp sampler2D alphaMap;
+uniform vec4 alphaUv[2];
+in vec2 texcoord;
+in vec4 uv01;
+in vec4 uv23;
+in vec4 interpolatedColor;
+void main() {
+    float alpha = texture(baseMap, texcoord).a * interpolatedColor.a * coverage.x;
+    if (coverage.z > 0.0) {
+        alpha *= texture(alphaMap, NxrTextureUv(uv01, uv23, alphaUv[0], alphaUv[1])).g;
+    }
+    if (alpha < coverage.y) {
+        discard;
+    }
+}
+)glsl";
+}
+
+}  // namespace XOS::Nerion::Detail
+#endif

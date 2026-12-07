@@ -1,0 +1,8 @@
+target("crypto_tests")
+    set_kind("binary")
+    set_default(false)
+    set_exceptions("cxx")
+    add_deps("crypto")
+    add_files("crypto-tests.cc")
+    add_tests("crypto", {timeout = 60})
+target_end()

@@ -1,0 +1,338 @@
+/**
+ * @file lit-shaders.h
+ * @brief Binds the shared lighting implementation to native Metal shader entry points.
+ */
+
+#ifndef NXR_ADAPTER_METAL_LIT_SHADERS_H
+#define NXR_ADAPTER_METAL_LIT_SHADERS_H
+
+#include "lit-shading.h"
+#include "lit-varying-msl.h"
+#include "shadow-shading.h"
+#include "../../../scene-lighting.h"
+#include "../../../matcap-shading.h"
+#include "../../../toon-shading.h"
+#include "../../../punctual-light-shading.h"
+#include "../../../pbr-shading.h"
+#include "../../../transmission-shading.h"
+#include "../../../shadow-uniforms.h"
+#include "../../../shadow-material-shading.h"
+#include "../../../depth-material-shading.h"
+#include "../../../sprite-shading.h"
+
+#include <string>
+#include <bit>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Assemble the Metal entry points and declarations for the lit pipeline.
+ */
+inline std::string MetalLitShaderSource() {
+    // Convert Metal's down-screen Y derivative into the common up-screen convention.
+    std::string source = R"msl(
+#if __METAL_VERSION__ >= 230
+#include <metal_interpolate>
+#endif
+#define NXR_CONSTANT constant
+#define NXR_DX dfdx
+#define NXR_DY(value) (-dfdy(value))
+#define NXR_SAMPLE(map,coord) (map.sample(map##Sampler,coord))
+#define NXR_MATCAP_PARAMETERS texture2d<float> propertyMap, sampler propertyMapSampler, texture2d<float> aoMap, sampler aoMapSampler,
+#define NXR_MATCAP_ARGUMENTS propertyMap, propertyMapSampler, aoMap, aoMapSampler,
+#define NXR_BASE_ALPHA_PARAMETERS texture2d<float> baseMap, sampler baseMapSampler, texture2d<float> aoMap, sampler aoMapSampler,
+#define NXR_BASE_ALPHA_ARGUMENTS baseMap, baseMapSampler, aoMap, aoMapSampler,
+#define NXR_TOON_PARAMETERS texture2d<float> specularColorMap, sampler specularColorMapSampler,
+#define NXR_TOON_ARGUMENTS specularColorMap, specularColorMapSampler,
+#define NXR_DATA_PARAMETERS texture2d<float> dataMap, sampler dataMapSampler,
+#define NXR_DATA_ARGUMENTS dataMap, dataMapSampler,
+#define NXR_DATA_NATIVE(uv) NXR_SAMPLE(dataMap,uv)
+#define NXR_DATA_NATIVE_LOD(uv,lod) dataMap.sample(dataMapSampler,uv,level(lod))
+#define NXR_DATA_READ(pixel) dataMap.read(uint2(pixel))
+#if __METAL_VERSION__ >= 230
+#define NXR_DATA_LOD(uv,extent) dataMap.calculate_unclamped_lod(dataMapSampler, (uv) * float2(extent) / float2(dataMap.get_width(), dataMap.get_height()))
+#endif
+#define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
+#define NXR_DFG(uv) NxrDfgLookup(dfgMap.sample(radianceSampler, uv, level(0)))
+#define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
+// The normal and bump routines accept native raster gradients, with Y pointing down.
+#if __METAL_VERSION__ >= 230
+#define NXR_SAMPLE_VOLUME(map,coord,grad) (map.sample(map##Sampler,coord,gradient2d((grad).xy,(grad).zw)))
+#define NXR_POSITION_GRADIENT \
+    NxrPrimitivePositionGradient(input.worldPosition, worldPosition, worldNormalAndClipW.w, edgeW, lane)
+#define NXR_UV_GRADIENT(slot,coord) \
+    NxrMaterialGradient(input.uv01, input.uv23, uv01, uv23, material[11+2*(slot)], \
+                        material[12+2*(slot)], worldNormalAndClipW.w, edgeW, lane)
+#else
+#define NXR_SAMPLE_VOLUME(map,coord,grad) NXR_SAMPLE(map,coord)
+#define NXR_POSITION_GRADIENT float2x3(dfdx(worldPosition), dfdy(worldPosition))
+#define NXR_UV_GRADIENT(slot,coord) float4(dfdx(coord), dfdy(coord))
+#endif
+#define NXR_TRANSFORM_NORMAL(value) ((normalMatrix * float4((value), 0.0)).xyz)
+#define NXR_DISCARD() discard_fragment()
+#define NXR_MAY_TRANSMIT nxrMayTransmit
+#define NXR_ALPHA_TEST nxrAlphaTest
+#define NXR_CLEARCOAT
+#define NXR_BACKDROP_SIZE(lod) float2(backdropMap.get_width(uint(lod)), backdropMap.get_height(uint(lod)))
+#define NXR_BACKDROP_SAMPLE(uv,lod) (backdropMap.sample(radianceSampler, float2((uv).x, 1.0-(uv).y), level(lod)))
+#define NXR_BACKDROP_PARAMETERS texture2d<float> backdropMap, sampler radianceSampler,
+#define NXR_BACKDROP_ARGUMENTS backdropMap, radianceSampler,
+#define NXR_RECEIVE_SHADOWS nxrReceiveShadows
+#define NXR_SHADOW_DISK(a,b,c,d,e) {a,b,c,d,e}
+#define NXR_SHADOW_PARAMETERS constant ShadowData& shadowData, depth2d<float> shadowMap,
+#define NXR_SHADOW_ARGUMENTS shadowData, shadowMap,
+#define NXR_SHADOW_UV_Y(y) (0.5 - (y) * 0.5)
+#define NXR_SHADOW_OFFSET_Y(y) (-(y))
+#define NXR_SHADOW_COMPARE(uv,depth) shadowMap.sample_compare(nxrShadowSampler, uv, depth)
+#define NXR_SHADOW_READ(uv) shadowMap.sample(nxrBlockerSampler, uv, level(0))
+#define NXR_SHADOW_PIXEL float2(input.position.x, shadowData.raster.x - input.position.y)
+#define NXR_SHADOW_MATERIAL_PARAMETERS constant Lighting& lighting, NXR_SHADOW_PARAMETERS
+#define NXR_SHADOW_MATERIAL_ARGUMENTS lighting, NXR_SHADOW_ARGUMENTS
+#define NXR_SHADOW_MATERIAL_TOP_DOWN
+constant bool nxrAlphaTest [[function_constant(0)]];
+constant bool nxrMayTransmit [[function_constant(1)]];
+constant bool nxrReceiveShadows [[function_constant(2)]];
+constant bool nxrHasClearcoat [[function_constant(3)]];
+constant bool nxrHasSubstrateEffects [[function_constant(4)]];
+constexpr sampler nxrShadowSampler(address::clamp_to_edge, filter::linear, compare_func::less_equal);
+constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
+)msl";
+    source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
+    source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
+    source.append(metalLitVaryingType)
+        .append(litLightingType)
+        .append(shadowLightingType)
+        .append(litNormalFunctions)
+        .append(kPbrShadingFunctions)
+        .append(litDfgSampling)
+        .append(kPbrEnvironmentAlbedo)
+        .append(metalLitEnvironmentSampling)
+        .append(kTransmissionShadingFunctions)
+        .append(matcapShading)
+        .append(toonShading)
+        .append(punctualLightShading)
+        .append(shadowLightingFunctions)
+        .append(kShadowMaterialShading)
+        .append(kDepthMaterialShading)
+        .append(kSpriteShading)
+        .append(R"msl(
+#if __METAL_VERSION__ >= 230
+struct LitFragmentVarying {
+    float4 position [[position]];
+    interpolant<float2, interpolation::perspective> uv;
+    interpolant<float3, interpolation::perspective> worldPosition;
+    interpolant<float4, interpolation::perspective> worldNormalAndClipW;
+    float4 worldTangent;
+    float3 worldBitangent;
+    interpolant<float4, interpolation::perspective> uv01;
+    interpolant<float4, interpolation::perspective> uv23;
+    interpolant<float4, interpolation::perspective> volumeUv;
+    float4 vertexColor;
+    float2 clipDepth;
+};
+#else
+using LitFragmentVarying = LitVarying;
+#endif
+
+// Emit the same world frame for either rigid instances or deformed standalone meshes.
+inline LitVarying NxrLitVertexOutput(
+    float3 displaced, float3 normal, float3 tangent, float tangentSign,
+    float4 vertexColor, float4 uv01, float4 uv23, constant float4x4& transform,
+    constant float4x4& model, constant float4x4& normalMatrix, constant float4& heightControls,
+    constant float4* uvRows, texture2d<float> displacementMap, sampler displacementSampler) {
+    if (heightControls.w > 0.0 && dot(normal, normal) > 0.0) {
+        float2 displacementUv = NxrTextureUv(uv01, uv23, uvRows[10], uvRows[11]);
+        float height = displacementMap.sample(displacementSampler, displacementUv, level(0)).r;
+        displaced += normalize(normal) * (height * heightControls.y + heightControls.z);
+    }
+    const float4 position = float4(displaced, 1.0);
+    const float4 clipPosition = transform * position;
+    const float3 transformedNormal = NxrUnit((normalMatrix * float4(normal, 0.0)).xyz);
+    // Resolve the two optical UVs before interpolation so their stable gradients can be
+    // recovered independently in the fragment stage.
+    float4 volumeUv(
+        NxrTextureUv(uv01, uv23, uvRows[12], uvRows[13]),
+        NxrTextureUv(uv01, uv23, uvRows[14], uvRows[15]));
+    float4 transformedTangent((model * float4(tangent, 0.0)).xyz, tangentSign * normalMatrix[3][3]);
+    float3 bitangent(0.0);
+    if (heightControls.x > 0.0 && abs(transformedTangent.w) > 0.5) {
+        // The other materials keep their original tangent interpolation.
+        transformedTangent.xyz = NxrUnit(transformedTangent.xyz);
+        bitangent = NxrUnit(cross(transformedNormal, transformedTangent.xyz)) * transformedTangent.w;
+    }
+    return {clipPosition, NxrTextureUv(uv01, uv23, uvRows[0], uvRows[1]), (model * position).xyz,
+            float4(transformedNormal, clipPosition.w), transformedTangent, bitangent,
+            uv01, uv23, volumeUv, vertexColor, clipPosition.zw};
+}
+
+vertex LitVarying LitVertex(uint index [[vertex_id]], device const Vertex* vertices [[buffer(0)]],
+                            constant float4x4& transform [[buffer(1)]],
+                            constant float4x4& model [[buffer(2)]],
+                            constant float4x4& normalMatrix [[buffer(3)]],
+                            constant float4& heightControls [[buffer(4)]],
+                            device const SkinVertex* influences [[buffer(5)]],
+                            constant float4x4* jointMatrices [[buffer(6)]],
+                            constant uint& skinned [[buffer(7)]],
+                            constant uint& morphCount [[buffer(8)]],
+                            constant uint4* morphEntries [[buffer(9)]],
+                            device const float4* morphDeltas [[buffer(10)]],
+                            device const packed_float2* secondary [[buffer(11)]],
+                            device const packed_float4* colors [[buffer(12)]],
+                            constant float4* uvRows [[buffer(13)]],
+                            texture2d<float> displacementMap [[texture(0)]],
+                            sampler displacementSampler [[sampler(0)]]) {
+    const Vertex v = vertices[index];
+    float3 displaced = float3(v.position);
+    float3 normal = float3(v.normal);
+    float3 tangent = float3(v.tangent.xyz);
+    float4 uv01, uv23;
+    NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
+    NxrApplyMorph(index, morphCount, morphEntries, morphDeltas, displaced, normal, tangent);
+    if (skinned != 0) {
+        const float4x4 skin = NxrSkinMatrix(influences[index], jointMatrices);
+        displaced = (skin * float4(displaced, 1.0)).xyz;
+        normal = (skin * float4(normal, 0.0)).xyz;
+        tangent = (skin * float4(tangent, 0.0)).xyz;
+    }
+    return NxrLitVertexOutput(displaced, normal, tangent, v.tangent.w,
+        NxrVertexColor(index, colors, uvRows[1].w), uv01, uv23, transform, model, normalMatrix,
+        heightControls, uvRows, displacementMap, displacementSampler);
+}
+
+vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[instance_id]],
+                            device const Vertex* vertices [[buffer(0)]],
+                            constant float4& heightControls [[buffer(4)]],
+                            device const packed_float2* secondary [[buffer(11)]],
+                            device const packed_float4* colors [[buffer(12)]],
+                            constant float4* uvRows [[buffer(13)]],
+                            constant NxrRasterInstance* instances [[buffer(14)]],
+                            texture2d<float> displacementMap [[texture(0)]],
+                            sampler displacementSampler [[sampler(0)]]) {
+    const Vertex v = vertices[index];
+    constant NxrRasterInstance& placement = instances[instance];
+    float4 uv01, uv23;
+    NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
+    return NxrLitVertexOutput(float3(v.position), float3(v.normal), float3(v.tangent.xyz), v.tangent.w,
+        NxrVertexColor(index, colors, uvRows[1].w) * placement.tint, uv01, uv23,
+        placement.transform, placement.model, placement.normal, heightControls,
+        uvRows, displacementMap, displacementSampler);
+}
+
+fragment void ShadowMask(LitVarying input [[stage_in]],
+                         constant float4& coverage [[buffer(0)]],
+                         constant float4* alphaUv [[buffer(1)]],
+                         texture2d<float> baseMap [[texture(0)]],
+                         sampler baseMapSampler [[sampler(0)]],
+                         texture2d<float> alphaMap [[texture(1)]],
+                         sampler alphaMapSampler [[sampler(1)]]) {
+    float alpha = baseMap.sample(baseMapSampler, input.uv).a * input.vertexColor.a * coverage.x;
+    if (coverage.z > 0.0) {
+        float2 uv = NxrTextureUv(input.uv01, input.uv23, alphaUv[0], alphaUv[1]);
+        alpha *= alphaMap.sample(alphaMapSampler, uv).g;
+    }
+    if (alpha < coverage.y) {
+        discard_fragment();
+    }
+}
+
+)msl");
+    // Both entry points evaluate the same textures, deformed normals, and lighting.
+    constexpr std::string_view fragmentParameters = R"msl(
+(LitFragmentVarying input [[stage_in]], bool front [[front_facing]],
+                            constant float4* material [[buffer(0)]],
+                            constant Lighting& lighting [[buffer(1)]],
+                            constant float4x4& normalMatrix [[buffer(2)]],
+                            constant ShadowData& shadowData [[buffer(3), function_constant(nxrReceiveShadows)]],
+                            texture2d<float> baseMap [[texture(0)]],
+                            texture2d<float> propertyMap [[texture(1)]],
+                            texture2d<float> surfaceMap [[texture(2)]],
+                            texture2d<float> emissiveMap [[texture(3)]],
+                            texture2d<float> aoMap [[texture(4)]],
+                            texture2d<float> dfgMap [[texture(5)]],
+                            texture2d<float> environmentMap [[texture(6)]],
+                            texture2d<float> transmissionMap [[texture(7)]],
+                            texture2d<float> thicknessMap [[texture(8)]],
+                            texture2d<float> backdropMap [[texture(9)]],
+                            depth2d<float> shadowMap [[texture(10), function_constant(nxrReceiveShadows)]],
+                            texture2d<float> specularIntensityMap [[texture(11)]],
+                            texture2d<float> specularColorMap [[texture(12)]],
+                            texture2d<float> clearcoatMap [[texture(13), function_constant(nxrHasClearcoat)]],
+                            texture2d<float> clearcoatRoughnessMap [[texture(14), function_constant(nxrHasClearcoat)]],
+                            texture2d<float> clearcoatNormalMap [[texture(15), function_constant(nxrHasClearcoat)]],
+                            texture2d<float> dataMap [[texture(16), function_constant(nxrHasSubstrateEffects)]],
+                            sampler dataMapSampler [[sampler(5), function_constant(nxrHasSubstrateEffects)]],
+                            sampler baseMapSampler [[sampler(0)]],
+                            sampler propertyMapSampler [[sampler(1)]],
+                            sampler surfaceMapSampler [[sampler(2)]],
+                            sampler emissiveMapSampler [[sampler(3)]],
+                            sampler aoMapSampler [[sampler(4)]],
+                            sampler environmentMapSampler [[sampler(6)]],
+                            sampler transmissionMapSampler [[sampler(7)]],
+                            sampler thicknessMapSampler [[sampler(8)]],
+                            sampler specularIntensityMapSampler [[sampler(11)]],
+                            sampler specularColorMapSampler [[sampler(12)]],
+                            sampler clearcoatMapSampler [[sampler(13), function_constant(nxrHasClearcoat)]],
+                            sampler clearcoatRoughnessMapSampler [[sampler(14), function_constant(nxrHasClearcoat)]],
+                            sampler clearcoatNormalMapSampler [[sampler(15), function_constant(nxrHasClearcoat)]]) {
+    // The BRDF lookup, view radiance atlas and transmission backdrop use fixed linear clamp.
+    // Sharing the sampler leaves room for all three coating maps when shadows are enabled.
+    constexpr sampler radianceSampler(address::clamp_to_edge, filter::linear, mip_filter::linear);
+#if __METAL_VERSION__ >= 230
+    const float4 uv01 = input.uv01.interpolate_at_center(), uv23 = input.uv23.interpolate_at_center();
+    const float3 worldPosition = input.worldPosition.interpolate_at_center();
+    const float2 uv = input.uv.interpolate_at_center();
+    const float4 volumeUv = input.volumeUv.interpolate_at_center();
+    const float4 worldNormalAndClipW = input.worldNormalAndClipW.interpolate_at_center();
+#else
+    const float4 uv01 = input.uv01, uv23 = input.uv23;
+    const float3 worldPosition = input.worldPosition;
+    const float2 uv = input.uv;
+    const float4 volumeUv = input.volumeUv;
+    const float4 worldNormalAndClipW = input.worldNormalAndClipW;
+#endif
+    const float3 worldNormal = worldNormalAndClipW.xyz;
+    const float4 worldTangent = input.worldTangent;
+    const float3 worldBitangent = input.worldBitangent;
+    const float face = front ? 1.0 : -1.0;
+)msl";
+    // Keep color evaluation identical across the plain, single-effect, and combined pipelines.
+    constexpr std::string_view macros[] = {
+        "NXR_RECORD_REFLECTION", "NXR_RECORD_DIFFUSE", "NXR_RECORD_AMBIENT"};
+    constexpr std::string_view responses[] = {"specular", "diffuseResponse", "ambientResponse"};
+    for (unsigned mask = 0; mask < 8; ++mask) {
+        // A negative roughness marks sources whose emission is evaluated in world space.
+        std::string outputs =
+            mask ? "{color, float4(normal, material[5].z > 0.0 ? -roughness : roughness)" : "color";
+        std::string declarations;
+        for (unsigned i = 0; i < std::size(macros); ++i) {
+            source.append("#define ").append(macros[i]).append("(value)");
+            if ((mask & (1u << i)) != 0) {
+                source.append(" ").append(responses[i]).append(" = float4(value, 1.0)");
+                outputs.append(", ").append(responses[i]);
+                declarations.append("    float4 ").append(responses[i]).append("(0.0);\n");
+            }
+            source.append("\n");
+        }
+        if (mask) {
+            outputs.append("}");
+        }
+        source.append("#define NXR_OUTPUT(color) return ")
+            .append(outputs)
+            .append("\n")
+            .append("fragment ")
+            .append(mask ? "ScreenSurfaceOutput" + std::to_string(std::popcount(mask)) : "float4")
+            .append(" LitScreenFragment")
+            .append(std::to_string(mask))
+            .append(fragmentParameters)
+            .append(declarations)
+            .append(litShadingBody)
+            .append("}\n#undef NXR_OUTPUT\n");
+        for (const auto macro : macros) {
+            source.append("#undef ").append(macro).append("\n");
+        }
+    }
+    return source;
+}
+
+}  // namespace XOS::Nerion::Detail
+#endif

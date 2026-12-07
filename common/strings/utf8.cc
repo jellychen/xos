@@ -1,0 +1,234 @@
+/**
+ * @file utf8.cc
+ * @brief Rejects malformed UTF-8 and supports scalar-oriented operations without copying views.
+ */
+
+#include "utf8.h"
+#include "../numerics/checked-math.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <exception>
+#include <stdexcept>
+
+namespace XOS::Common {
+namespace {
+
+/**
+ * @brief Determine the shortest UTF-8 encoding width of a Unicode scalar.
+ * @param scalar Candidate Unicode code point.
+ * @return Width in bytes, or zero for an invalid scalar.
+ */
+unsigned int Utf8Width(char32_t scalar) noexcept {
+    if ((scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff) {
+        return 0;
+    }
+    if (scalar < 0x80) {
+        return 1;
+    }
+    return scalar < 0x800 ? 2 : (scalar < 0x10000 ? 3 : 4);
+}
+
+/**
+ * @brief Append an already validated scalar of known encoded width.
+ * @param output Destination string.
+ * @param scalar Valid Unicode scalar.
+ * @param width Number of encoded bytes, from one to four.
+ * @throws std::length_error If the result exceeds string capacity.
+ * @throws std::bad_alloc If destination storage cannot grow.
+ */
+void AppendEncoded(std::string& output, char32_t scalar, unsigned int width) {
+    if (width == 1) {
+        output.push_back(static_cast<char>(scalar));
+        return;
+    }
+
+    // Each continuation byte receives the next six bits of the scalar.
+    std::array<char, 4> bytes;
+    unsigned int        shift  = (width - 1) * 6;
+    const unsigned int  prefix = (0xffu << (8 - width)) & 0xffu;
+    bytes[0]                   = static_cast<char>(prefix | (scalar >> shift));
+    for (unsigned int index = 1; index < width; ++index) {
+        shift -= 6;
+        bytes[index] = static_cast<char>(0x80u | ((scalar >> shift) & 0x3fu));
+    }
+    output.append(bytes.data(), width);
+}
+
+}  // namespace
+
+/**
+ * @brief Read the first scalar and advance only after complete validation.
+ * @param text Cursor into borrowed UTF-8 bytes.
+ * @return Decoded scalar, with no value for the end of input or invalid encoding.
+ */
+std::optional<char32_t> ConsumeUtf8(std::string_view& text) noexcept {
+    if (text.empty()) {
+        return std::nullopt;
+    }
+    const auto lead = static_cast<unsigned char>(text.front());
+    if (lead < 0x80) {
+        text.remove_prefix(1);
+        return static_cast<char32_t>(lead);
+    }
+    if (lead < 0xc2 || lead > 0xf4) {
+        return std::nullopt;
+    }
+
+    // The lead byte determines each sequence's width and its minimum scalar value.
+    const std::size_t   count   = lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4);
+    const std::uint32_t minimum = count == 2 ? 0x80 : (count == 3 ? 0x800 : 0x10000);
+    std::uint32_t       scalar  = lead & (0x7fu >> count);
+    if (text.size() < count) {
+        return std::nullopt;
+    }
+
+    // Append six payload bits from each continuation byte.
+    for (std::size_t index = 1; index < count; ++index) {
+        const auto byte = static_cast<unsigned char>(text[index]);
+        if ((byte & 0xc0) != 0x80) {
+            return std::nullopt;
+        }
+        scalar = (scalar << 6) | (byte & 0x3f);
+    }
+    if (scalar < minimum || (scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff) {
+        return std::nullopt;
+    }
+    text.remove_prefix(count);
+    return static_cast<char32_t>(scalar);
+}
+
+/**
+ * @brief Verify that the input is comprised entirely of complete scalar encodings.
+ * @param text Borrowed UTF-8 bytes.
+ * @return True for valid UTF-8, including the empty string.
+ */
+bool IsValidUtf8(std::string_view text) noexcept {
+    while (!text.empty()) {
+        if (!ConsumeUtf8(text)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Count complete scalar encodings without allocating.
+ * @param text Borrowed UTF-8 bytes.
+ * @return Scalar count or an empty optional when validation fails.
+ */
+std::optional<std::size_t> CountUtf8(std::string_view text) noexcept {
+    std::size_t count = 0;
+    while (!text.empty()) {
+        if (!ConsumeUtf8(text)) {
+            return std::nullopt;
+        }
+        ++count;
+    }
+    return count;
+}
+
+/**
+ * @brief Normalize scalar indices and recover their corresponding input byte offsets.
+ * @param text Borrowed UTF-8 bytes.
+ * @param start Inclusive scalar index.
+ * @param end Exclusive scalar index.
+ * @return Valid borrowed slice, or no slice when any part of the input is malformed.
+ */
+std::optional<std::string_view>
+SliceUtf8(std::string_view text, std::ptrdiff_t start, std::ptrdiff_t end) noexcept {
+    const auto count = CountUtf8(text);
+    if (!count) {
+        return std::nullopt;
+    }
+    if (*count == text.size()) {
+        // ASCII byte and scalar offsets coincide.
+        return Slice(text, start, end);
+    }
+    const auto first = Detail::ClampStringIndex(start, *count);
+    const auto last  = std::max(first, Detail::ClampStringIndex(end, *count));
+
+    // The first pass validated each scalar, so consuming up to last cannot fail.
+    auto remainder = text;
+    for (std::size_t index = 0; index < first; ++index) {
+        static_cast<void>(ConsumeUtf8(remainder));
+    }
+    const auto offset = text.size() - remainder.size();
+    for (std::size_t index = first; index < last; ++index) {
+        static_cast<void>(ConsumeUtf8(remainder));
+    }
+    return text.substr(offset, text.size() - remainder.size() - offset);
+}
+
+/**
+ * @brief Validate and append one encoded scalar.
+ * @param output Destination string.
+ * @param scalar Candidate Unicode code point.
+ * @return True on append and false for invalid input.
+ * @throws std::length_error If the result exceeds string capacity.
+ * @throws std::bad_alloc If destination storage cannot grow.
+ */
+bool AppendUtf8(std::string& output, char32_t scalar) {
+    const auto width = Utf8Width(scalar);
+    if (width == 0) {
+        return false;
+    }
+    AppendEncoded(output, scalar, width);
+    return true;
+}
+
+/**
+ * @brief Size and encode a complete scalar sequence with one result allocation.
+ * @param scalars Borrowed Unicode code points.
+ * @return UTF-8 string or an empty optional when a scalar is invalid.
+ * @throws std::length_error If the result exceeds string capacity.
+ * @throws std::bad_alloc If output storage cannot be allocated.
+ */
+std::optional<std::string> EncodeUtf8(std::span<const char32_t> scalars) {
+    // Compute the exact result width and validate before allocating.
+    std::size_t length = 0;
+    for (const auto scalar : scalars) {
+        const auto width = Utf8Width(scalar);
+        if (width == 0) {
+            return std::nullopt;
+        }
+        const auto updated = CheckedAdd(length, static_cast<std::size_t>(width));
+        if (!updated) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+            throw std::length_error("UTF-8 output is too large");
+#else
+            std::terminate();
+#endif
+        }
+        length = *updated;
+    }
+    std::string output;
+    output.reserve(length);
+    for (const auto scalar : scalars) {
+        AppendEncoded(output, scalar, Utf8Width(scalar));
+    }
+    return output;
+}
+
+/**
+ * @brief Validate and decode directly into one pre-sized UTF-32 result.
+ * @param text Borrowed UTF-8 bytes.
+ * @return UTF-32 string or an empty optional for invalid input.
+ * @throws std::length_error If the result exceeds string capacity.
+ * @throws std::bad_alloc If output storage cannot be allocated.
+ */
+std::optional<std::u32string> DecodeUtf8(std::string_view text) {
+    const auto count = CountUtf8(text);
+    if (!count) {
+        return std::nullopt;
+    }
+    std::u32string decoded;
+    decoded.reserve(*count);
+    while (!text.empty()) {
+        decoded.push_back(*ConsumeUtf8(text));
+    }
+    return decoded;
+}
+
+}  // namespace XOS::Common

@@ -1,0 +1,315 @@
+/**
+ * @file scene-pipeline.h
+ * @brief Native Vulkan triangle pipeline for basic scene draws with depth and clip rectangles.
+ */
+
+#ifndef NXR_ADAPTER_VULKAN_SCENE_PIPELINE_H
+#define NXR_ADAPTER_VULKAN_SCENE_PIPELINE_H
+
+#include "../../frame.h"
+#include "buffer.h"
+#include "deformation-frame.h"
+#include "lit-frame.h"
+#include "scene-target.h"
+#include "texture-frame.h"
+
+#include <array>
+#include <map>
+
+namespace XOS::Nerion::Detail {
+
+struct VulkanFrameSlot;
+
+/**
+ * @brief Encodes forward mesh shading, material maps and GPU deformation.
+ */
+class VulkanScenePipeline final {
+public:
+
+    /**
+     * @brief Draw the whole scene or one side of an opaque transmission capture.
+     */
+    enum class Phase {
+        ALL,
+        OPAQUE_DRAW,
+        TRANSMISSION
+    };
+
+    /**
+     * @brief Create layouts shared by depth-tested draws in either color format.
+     */
+    explicit VulkanScenePipeline(const VulkanContext& context);
+
+    /**
+     * @brief Release the graphics pipeline, render pass and geometry cache.
+     */
+    ~VulkanScenePipeline();
+
+    /**
+     * @brief Disallows duplicating ownership of the owned Vulkan resources.
+     */
+    VulkanScenePipeline(const VulkanScenePipeline&) = delete;
+
+    /**
+     * @brief Disallows replacing the owned Vulkan resources by copy.
+     */
+    VulkanScenePipeline& operator=(const VulkanScenePipeline&) = delete;
+
+    /**
+     * @brief Upload before acquisition and retain geometry until the slot can be reused.
+     */
+    void Prepare(const Frame& frame, VulkanFrameSlot& slot);
+
+    /**
+     * @brief Record one depth-tested scene pass, retaining buffers until its slot is recycled.
+     * @param frame Camera transforms and geometry packets compiled by the compositor.
+     * @param pass Draw range and target-space scissor.
+     * @param slot Attachments, command buffer and fenced per-draw resources.
+     * @param phase Section of the pass to encode.
+     * @param sceneInputs Depth and opaque color bindings required by the active variants.
+     */
+    void Draw(
+        const Frame&           frame,
+        const DrawPass&        pass,
+        const VulkanFrameSlot& slot,
+        Phase                  phase       = Phase::ALL,
+        VkDescriptorSet        sceneInputs = VK_NULL_HANDLE);
+
+    /**
+     * @brief Prepare the pipelines for this target format and borrow their render pass.
+     */
+    [[nodiscard]] VkRenderPass PrepareRaster(
+        bool                          hdr,
+        bool                          sampleDepth,
+        bool                          split,
+        std::span<const Detail::Draw> draws,
+        bool                          shadows,
+        VkSampleCountFlagBits         samples,
+        unsigned                      guideMode = 0);
+
+    /**
+     * @brief Prepare the depth pipelines used by this view's casters and return their pass.
+     */
+    [[nodiscard]] VkRenderPass PrepareShadowRaster(const Frame& frame, const ShadowPlan& plan);
+
+    /**
+     * @brief Rasterize all active shadow faces before either scene draw phase samples the atlas.
+     */
+    void DrawShadows(const Frame& frame, const DrawPass& pass, const VulkanFrameSlot& slot) const;
+
+    /**
+     * @brief Borrow the descriptor layout used for a basic material's sampled base color.
+     */
+    [[nodiscard]] VkDescriptorSetLayout TextureLayout() const noexcept {
+        return texture_bindings_;
+    }
+
+    /**
+     * @brief Borrow the color and depth image layout used by blended planar receivers.
+     * @return Native layout valid for the lifetime of this scene pipeline cache.
+     */
+    [[nodiscard]] VkDescriptorSetLayout DepthMirrorLayout() const noexcept {
+        return depth_mirror_bindings_;
+    }
+
+    /**
+     * @brief Borrow the texture layout for forward lit materials.
+     */
+    [[nodiscard]] VkDescriptorSetLayout LitTextureLayout() const noexcept {
+        return lit_texture_bindings_;
+    }
+
+    /**
+     * @brief Borrow the dynamic draw and scene uniform layout.
+     */
+    [[nodiscard]] VkDescriptorSetLayout LitUniformLayout() const noexcept {
+        return lit_uniform_bindings_;
+    }
+
+    /**
+     * @brief Borrow the per-view atlas, backdrop and uniform descriptor layout.
+     */
+    [[nodiscard]] VkDescriptorSetLayout SceneInputsLayout() const noexcept {
+        return scene_inputs_bindings_;
+    }
+
+private:
+
+    /**
+     * @brief Compile one layout, color format and shader combination on first use.
+     */
+    void CreateRaster(
+        VkRenderPass          renderPass,
+        VkSampleCountFlagBits samples,
+        bool                  deformed,
+        bool                  textured,
+        bool                  lit,
+        bool                  blended,
+        bool                  glass,
+        bool                  shadowed,
+        unsigned              facing,
+        bool                  vertexColors,
+        PrimitiveTopology     topology,
+        bool                  depthWrite,
+        VkPipeline&           pipeline,
+        unsigned              guideMode,
+        bool                  instanced = false);
+
+    /**
+     * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
+     */
+    [[nodiscard]] const std::shared_ptr<VulkanBuffer>& GeometryBuffer(
+        const std::shared_ptr<const Geometry>& geometry);
+
+    /**
+     * @brief Borrow a cached element-only wireframe allocation for a triangle geometry.
+     * @param geometry Shared geometry owning the cache entry's lifetime.
+     * @return Native buffer to retain in each submission that draws its edges.
+     */
+    [[nodiscard]] const std::shared_ptr<VulkanBuffer>& WireframeBuffer(
+        const std::shared_ptr<const Geometry>& geometry);
+
+    /**
+     * @brief Borrow immutable morph and skin attributes from the geometry cache.
+     */
+    [[nodiscard]] const std::shared_ptr<VulkanBuffer>& DeformationBuffer(
+        const std::shared_ptr<const Geometry>& geometry,
+        std::size_t                            texels);
+
+    /**
+     * @brief Destroy created native handles, including on a partially failed construction.
+     */
+    void Reset() noexcept;
+
+    /**
+     * @brief Device and memory-type provider, retained by the parent Vulkan backend.
+     */
+    const VulkanContext& context_;
+
+    /** @brief Eight sample/format variants and four single-sample guide variants. */
+    static constexpr unsigned raster_count_ = 12;
+
+    /** @brief Scene render passes indexed by sample count, format and ambient guide output. */
+    std::array<VkRenderPass, raster_count_> render_passes_{};
+
+    /**
+     * @brief Compatible render passes that store depth for a subsequent sampled pass.
+     */
+    std::array<VkRenderPass, raster_count_> depth_passes_{};
+
+    /**
+     * @brief Load opaque depth after a capture. Indices select format and subsequent depth saving.
+     */
+    std::array<std::array<VkRenderPass, 2>, raster_count_> resume_passes_{};
+
+    /**
+     * @brief Layout of shader push constants used by this pipeline.
+     */
+    VkPipelineLayout layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Forward pipelines by shaders, blend, facing, vertex colors and receiver depth.
+     */
+    std::array<std::array<VkPipeline, 560>, raster_count_> pipelines_{};
+
+    /**
+     * @brief Unlit line pipelines by topology, material and depth policy.
+     */
+    std::array<std::array<VkPipeline, 64>, raster_count_> line_pipelines_{};
+
+    /**
+     * @brief Depth-fading mirror pipelines by framebuffer and front-face orientation.
+     */
+    std::array<std::array<VkPipeline, 4>, raster_count_> depth_mirror_pipelines_{};
+
+    /**
+     * @brief Instanced wide-line pipelines by target format, blending and depth-write policy.
+     */
+    std::array<std::array<VkPipeline, 4>, raster_count_> wide_line_pipelines_{};
+
+    /**
+     * @brief Point pipelines indexed by color format, topology, maps, blend and depth write.
+     */
+    std::array<std::array<VkPipeline, 64>, raster_count_> point_pipelines_{};
+
+    /**
+     * @brief Depth-only variants selected by topology, material, deformation and culling.
+     */
+    VkRenderPass                shadow_pass_{VK_NULL_HANDLE};
+    std::array<VkPipeline, 180> shadow_pipelines_{};
+
+    /**
+     * @brief Descriptor layout for immutable geometry and mapped frame pose storage.
+     */
+    VkDescriptorSetLayout deformation_bindings_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Draw constants and descriptor layout used by the deformed pipeline.
+     */
+    VkPipelineLayout deformed_layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Descriptor layout for the sampled base-color resource.
+     */
+    VkDescriptorSetLayout texture_bindings_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Deformation and material sets in a layout shared by all textured variants.
+     */
+    VkPipelineLayout textured_layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Projective receiver layout with a pair of color and depth sampler bindings.
+     */
+    VkDescriptorSetLayout depth_mirror_bindings_{VK_NULL_HANDLE};
+    VkPipelineLayout      depth_mirror_layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Two single-texture sets for mapped sprites, reusing the material descriptors.
+     */
+    VkPipelineLayout point_layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Point maps at sets 0 and 1, plus immutable deltas and active influences at set 2.
+     */
+    VkPipelineLayout deformed_point_layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Forward-shading texture descriptors and dynamic uniform descriptors.
+     */
+    VkDescriptorSetLayout lit_texture_bindings_{VK_NULL_HANDLE};
+    VkDescriptorSetLayout lit_uniform_bindings_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Immutable samplers and view descriptors used by shadowed and transmissive PSOs.
+     */
+    VkSampler             backdrop_sampler_{VK_NULL_HANDLE};
+    VkSampler             shadow_sampler_{VK_NULL_HANDLE};
+    VkDescriptorSetLayout scene_inputs_bindings_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Layout shared by rigid and deforming Phong and metallic-roughness variants.
+     */
+    VkPipelineLayout lit_layout_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Keep immutable GPU geometry until the source geometry is no longer referenced.
+     */
+    std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
+        geometry_;
+
+    /**
+     * @brief Keep wireframe indices independent of vertex streams and triangle connectivity.
+     */
+    std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
+        wireframes_;
+
+    /**
+     * @brief Keep shared GPU deltas and skin attributes independent of animated weight updates.
+     */
+    std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
+        deformation_;
+};
+
+}  // namespace XOS::Nerion::Detail
+#endif

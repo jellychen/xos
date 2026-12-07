@@ -1,0 +1,127 @@
+/**
+ * @file device.h
+ * @brief Defines the common graphics device interface used by the renderer.
+ */
+
+#ifndef NXR_ADAPTER_DEVICE_H
+#define NXR_ADAPTER_DEVICE_H
+
+#include "../core/image.h"
+#include "../platform/surface.h"
+#include "../isolated-options.h"
+#include "frame.h"
+#include "present-result.h"
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Backend interface for a single submission device. Only Isolated calls these methods.
+ */
+class Device {
+public:
+
+    /**
+     * @brief Release API objects on the submission thread.
+     */
+    virtual ~Device() = default;
+
+    /**
+     * @brief Identify the active graphics implementation.
+     */
+    [[nodiscard]] virtual Backend GetBackend() const noexcept = 0;
+
+    /**
+     * @brief Report whether this device can record the opaque contact occlusion passes.
+     */
+    [[nodiscard]] virtual bool SupportsScreenSpaceAmbientOcclusion() const noexcept = 0;
+
+    /**
+     * @brief Return a native driver description when the backend exposes one.
+     */
+    [[nodiscard]] virtual std::string_view GetDriverName() const noexcept {
+        return {};
+    }
+
+    /**
+     * @brief Report whether this build and backend can render a GPU-backed SkiaView.
+     */
+    [[nodiscard]] virtual bool SupportsSkia() const noexcept {
+        return false;
+    }
+
+    /**
+     * @brief Bind the surface owned by the host.
+     */
+    virtual void Attach(const Surface& surface) = 0;
+
+    /**
+     * @brief Stop using the native surface while retaining device resources.
+     */
+    virtual void Detach() = 0;
+
+    /**
+     * @brief Resize backend resources after the host drawable has been updated.
+     */
+    virtual void Resize(PixelSize, float) {
+    }
+
+    /**
+     * @brief Encode the submitted frame and attempt one presentation.
+     * @param frame Recorded operations and their retained attachment bindings.
+     * @return Surface status and whether a rejected presentation still touched retained images.
+     */
+    [[nodiscard]] virtual PresentResult Present(const Frame& frame) = 0;
+
+    /**
+     * @brief Submit offscreen View updates on the graphics queue without presentation or readback.
+     */
+    virtual void Update(const Frame& frame) = 0;
+
+    /**
+     * @brief Return completed GPU durations where the device supports optional timing.
+     */
+    [[nodiscard]] virtual std::vector<float> TakeGpuFrameTimes() {
+        return {};
+    }
+
+    /**
+     * @brief Encode the frame offscreen and return top-down RGBA8 pixels after GPU completion.
+     */
+    [[nodiscard]] virtual Image Readback(const Frame& frame) = 0;
+};
+
+#if defined(NXR_HAS_METAL)
+
+/**
+ * @brief Create a Metal device and the initial shader pipelines.
+ */
+[[nodiscard]] std::unique_ptr<Device> MakeMetalDevice(const IsolatedOptions& options);
+#endif
+
+#if defined(NXR_HAS_GLES)
+
+/**
+ * @brief Load the supplied EGL implementation and initialize one GLES context.
+ */
+[[nodiscard]] std::unique_ptr<Device> MakeGlesDevice(const IsolatedOptions& options);
+#endif
+
+#if defined(NXR_HAS_VULKAN)
+
+/**
+ * @brief Create the Vulkan device for this build.
+ */
+[[nodiscard]] std::unique_ptr<Device> MakeVulkanDevice(const IsolatedOptions& options);
+#endif
+
+/**
+ * @brief Select the requested backend or the platform default, reporting unavailable choices.
+ */
+[[nodiscard]] std::unique_ptr<Device> MakeDevice(const IsolatedOptions& options);
+
+}  // namespace XOS::Nerion::Detail
+#endif

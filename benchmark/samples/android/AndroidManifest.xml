@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="org.nxr.render.smoke">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="32" />
+    <application android:label="Nerion Android smoke" android:hasCode="false"
+                 android:extractNativeLibs="true"
+                 android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name="android.app.NativeActivity" android:exported="true"
+                  android:launchMode="singleTop"
+                  android:configChanges="orientation|screenSize|keyboardHidden|density">
+            <meta-data android:name="android.app.lib_name" android:value="nxr_android_smoke" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

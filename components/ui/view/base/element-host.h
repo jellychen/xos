@@ -1,0 +1,485 @@
+/**
+ * @file element-host.h
+ * @brief Connects a view tree to the native window client.
+ */
+
+#ifndef NXR_UI_VIEW_BASE_ELEMENT_HOST_H
+#define NXR_UI_VIEW_BASE_ELEMENT_HOST_H
+
+#include "../../platform/tool-popup-placement.h"
+#include "../../platform/window-client.h"
+#include "element.h"
+
+#include <memory>
+#include <span>
+
+namespace XOS::UI {
+
+class WebView;
+
+namespace Detail {
+struct AnchoredPopupState;
+}
+
+/**
+ * @brief Owns a root view, renders its Yoga layout, and routes window pointer input.
+ */
+class ElementHost final : public WindowClient, public std::enable_shared_from_this<ElementHost> {
+public:
+
+    /**
+     * @brief Attach a detached root to a live window.
+     * @param window Shared native window.
+     * @param root Shared view whose layout and drawing are driven by this host.
+     * @return Owned host to keep alive while the UI is attached, or null for invalid input.
+     */
+    [[nodiscard]] static std::shared_ptr<ElementHost> Attach(
+        std::shared_ptr<Window>  window,
+        std::shared_ptr<Element> root);
+
+    /**
+     * @brief Detach the view tree from native drawing and input.
+     */
+    ~ElementHost() override;
+
+    /**
+     * @brief Request an update to the native window's content.
+     */
+    void Invalidate() noexcept;
+
+    /**
+     * @brief Layout, advance and draw the root in window-local coordinates.
+     * @param canvas Borrowed Skia drawing target.
+     * @param metrics Native area and scale.
+     */
+    void Draw(SkCanvas& canvas, WindowMetrics metrics) override;
+
+    /**
+     * @brief Pick the frontmost element at a position in this host's client area.
+     * @param position Logical client coordinates from the upper-left corner.
+     * @return Shared deepest hit in the latest laid out tree, or empty outside the scene.
+     */
+    [[nodiscard]] std::shared_ptr<Element> PickElement(SkPoint position) const;
+
+    /**
+     * @brief Route input to the frontmost visible hit and bubble through its ancestors.
+     * @param event Pointer event in logical window coordinates.
+     */
+    void OnPointer(PointerEvent event) override;
+
+    /**
+     * @brief Discard the pointer position when the cursor leaves the native client area.
+     */
+    void OnPointerLeave() override;
+
+    /**
+     * @brief Replace the current root with a detached view tree.
+     * @param root New root, which must have no parent or host.
+     * @return True on successful replacement.
+     */
+    bool SetRoot(std::shared_ptr<Element> root);
+
+    /**
+     * @brief Route a keyboard command or composition event to the focused view.
+     * @param event Portable edit or command.
+     * @return True when the event was handled.
+     */
+    bool OnTextInput(const TextInputEvent& event) override;
+
+    /**
+     * @brief Clear native composition in the focused view without dispatching a user edit.
+     */
+    void CancelTextComposition() noexcept override;
+
+    /**
+     * @brief Describe the focused text editing context in native client coordinates.
+     * @return Active or disabled context.
+     */
+    [[nodiscard]] TextInputState GetTextInputState() const override;
+
+    /**
+     * @brief Collect semantic controls in the visible layout and in-window popup.
+     * @return Live controls in their layout order.
+     */
+    [[nodiscard]] std::vector<std::shared_ptr<Element>> GetAccessibleElements() const override;
+
+    /**
+     * @brief Pick the frontmost semantic node, respecting the scene's clips and stacking.
+     * @param position Logical window point.
+     * @return Accessible element and optional virtual row under that point.
+     */
+    [[nodiscard]] AccessibilityHit HitTestAccessibility(SkPoint position) const override;
+
+    /**
+     * @brief Resolve a visible control's semantic properties and clipped bounds.
+     * @param element Candidate previously exposed to native accessibility.
+     * @return Current node, or empty after detachment, hiding or clipping.
+     */
+    [[nodiscard]] std::optional<AccessibilityNode> GetAccessibilityNode(
+        const Element& element) const override;
+
+    /**
+     * @brief Read a logical row's current attributes and clipped window geometry.
+     * @param list Owning accessible element.
+     * @param row Logical row handle from its list descriptor.
+     * @return Row properties, or empty when the identifier is stale.
+     */
+    [[nodiscard]] std::optional<AccessibilityNode> GetAccessibilityRow(
+        const Element& list, AccessibilityRowId row) const override;
+
+    /**
+     * @brief Validate the list's ownership and dispatch a row action to its model.
+     * @param list Owning accessible element.
+     * @param row Logical row handle from its list descriptor.
+     * @param action Requested semantic action.
+     * @return True when the logical row handles the action.
+     */
+    bool PerformAccessibilityRowAction(
+        Element& list, AccessibilityRowId row, AccessibilityAction action) override;
+
+    /**
+     * @brief Find the live control with native keyboard focus.
+     * @return Shared element, or empty for inaccessible or missing focus.
+     */
+    [[nodiscard]] std::shared_ptr<Element> GetAccessibleFocus() const override;
+
+    /**
+     * @brief Dispatch focus, activation or an edit to a validated control.
+     * @param element Element selected by the platform adapter.
+     * @param action Requested accessibility action.
+     * @param text UTF-16 replacement for SET_TEXT.
+     * @return True when the control handled the action.
+     */
+    bool PerformAccessibilityAction(
+        Element& element, AccessibilityAction action, std::u16string_view text) override;
+
+private:
+
+    /**
+     * @brief Select which elements can terminate a geometric hit test.
+     */
+    enum class HitTestMode { INPUT, INSPECTION, ACCESSIBILITY };
+
+    friend class Element;
+    friend class Dialog;
+    friend class Popup;
+    friend class WebView;
+
+    /**
+     * @brief Register an actual native browser without traversing ordinary scene elements.
+     * @param browser Visible element entering this host.
+     */
+    void TrackWebView(const std::shared_ptr<WebView>& browser);
+
+    /**
+     * @brief Move native browser children after the final layout for this frame.
+     * @param scale Window device scale.
+     */
+    void SynchronizeWebViews(float scale);
+
+    /**
+     * @brief Remove native browsers before the native parent disappears.
+     */
+    void OnWindowClosing() noexcept override;
+
+    /**
+     * @brief Attach a detached popup root in this window.
+     * @param anchor Visible owner in the main tree.
+     * @param content Detached popup root.
+     * @param preferredSize Requested logical size before clipping to the viewport.
+     * @param useToolWindow Whether the content can use a nonactivating native window.
+     * @return True once the popup has valid placement.
+     */
+    bool OpenPopup(
+        Element&                 anchor,
+        std::shared_ptr<Element> content,
+        SkSize                   preferredSize,
+        bool                     useToolWindow);
+
+    /**
+     * @brief Schedule new placement for the same attached popup.
+     * @param anchor Current popup owner.
+     * @param preferredSize New requested extent in logical pixels.
+     * @return True when a valid resize was accepted.
+     */
+    bool ResizePopup(const Element& anchor, SkSize preferredSize);
+
+    /**
+     * @brief Detach the popup, cancel its capture and restore focus when appropriate.
+     * @param restoreFocus True to restore focus to the anchor from within the popup.
+     */
+    void ClosePopup(bool restoreFocus = true);
+
+    /**
+     * @brief Check the active popup's owner.
+     * @param anchor View in the main tree.
+     * @return True when this view owns the popup.
+     */
+    [[nodiscard]] bool OwnsPopup(const Element& anchor) const noexcept;
+
+    /**
+     * @brief Find the visible portion of the anchor after ancestor clipping.
+     * @param anchor Candidate owner.
+     * @return Window-local visible bounds or no value when the anchor is outside the view.
+     */
+    [[nodiscard]] std::optional<SkRect> GetVisibleAnchor(const Element& anchor) const noexcept;
+
+    /**
+     * @brief Describe native menu geometry after laying out the main tree.
+     * @param popup Currently opening or visible popup.
+     * @return Placement in the owning client area, or no placement after anchor removal.
+     */
+    [[nodiscard]] std::optional<ToolPopupPlacement> GetToolPopupPlacement(
+        const Detail::AnchoredPopupState& popup) const noexcept;
+
+    /**
+     * @brief Fit popup geometry beside the current visible anchor.
+     * @param popup Popup to place.
+     * @return True when the popup has room for content.
+     */
+    bool PlacePopup(Detail::AnchoredPopupState& popup) const noexcept;
+
+    /**
+     * @brief Layout, animate and paint the attached popup above the main tree.
+     * @param canvas Borrowed logical window canvas.
+     * @param timestamp Frame time shared with the main tree.
+     * @return True when popup animation requests another frame.
+     */
+    bool DrawPopup(SkCanvas& canvas, Window::Clock::time_point timestamp);
+
+    /**
+     * @brief Hit test the transient popup before the main tree.
+     * @param point Logical position in the window.
+     * @param path Optional retained view path with the hit target last.
+     * @param mode Selection rule for candidate elements.
+     * @return Borrowed target, or null if neither root contains the point.
+     */
+    Element* HitWindow(
+        SkPoint point,
+        std::vector<std::shared_ptr<Element>>* path = nullptr,
+        HitTestMode mode = HitTestMode::INPUT) const;
+
+    /**
+     * @brief Check a logical point against the current client layout dimensions.
+     * @param point Logical window point.
+     * @return True when the current client area contains the point.
+     */
+    [[nodiscard]] bool ContainsClientPoint(SkPoint point) const noexcept;
+
+    /**
+     * @brief Verify that a view is detached and eligible to be hosted.
+     * @param root Candidate view, or null.
+     * @return True when it has neither a parent nor another host.
+     */
+    [[nodiscard]] static bool IsDetachedRoot(const Element* root) noexcept;
+
+    /**
+     * @brief Resolve the current cursor after a property or layout change under the pointer.
+     */
+    void UpdatePointerCursor();
+
+    /**
+     * @brief Apply the nearest explicit cursor or default control cursor in a hit path.
+     * @param target Frontmost visible target, or null for the default cursor.
+     */
+    void UpdatePointerCursor(Element* target);
+
+    /**
+     * @brief Update the visual hover flags along the current frontmost hit path.
+     * @param target Deepest geometric hit, or null when the pointer leaves the tree.
+     */
+    void UpdateHoverState(Element* target);
+
+    /**
+     * @brief Clear capture, focus and popup ownership when their branch is disabled.
+     */
+    void RetireDisabledInput();
+
+    /**
+     * @brief Request the next paint when a view's deferred update is due.
+     * @param due Earliest monotonic time for that paint.
+     */
+    void InvalidateAt(Window::Clock::time_point due) noexcept;
+
+    /**
+     * @brief Check whether the host and native window can route keyboard input to a view.
+     * @param view Candidate for keyboard input.
+     * @return True if the view is the active recipient.
+     */
+    [[nodiscard]] bool HasActiveKeyboardFocus(const Element& view) const noexcept;
+
+    /**
+     * @brief Stack entry for a pointer dispatch that can call back into the view tree.
+     */
+    struct InputDispatch {
+        /**
+         * @brief Original default-action path retained by the enclosing pointer dispatch.
+         */
+        std::span<const std::shared_ptr<Element>> path_;
+
+        /**
+         * @brief Enclosing dispatch when a listener causes nested input.
+         */
+        const InputDispatch* previous_;
+    };
+
+    /**
+     * @brief Determine whether a subtree is in use by an input action.
+     * @param subtree Candidate reusable content.
+     * @return True when this host still references input targets inside the subtree.
+     */
+    [[nodiscard]] bool HasInputInSubtree(const Element& subtree) const noexcept;
+
+    /**
+     * @brief Dispatch capture, target and bubble with a retained path.
+     * @param event Dispatch-local event.
+     * @param host Optional host used to localize a pointer payload.
+     */
+    static void DispatchEvent(ViewEvent& event, const ElementHost* host = nullptr);
+
+    /**
+     * @brief Change the keyboard recipient and update native IME.
+     * @param view Visible hosted component or null to clear focus.
+     * @return True when focus can change.
+     */
+    bool SetFocus(std::shared_ptr<Element> view);
+
+    /**
+     * @brief Route a clipboard command through the native window for the focused editor.
+     * @param command Copy, cut or paste.
+     * @param view Focused text recipient.
+     * @return True if the focused input consumed the command.
+     */
+    bool HandleClipboard(TextCommand command, const std::shared_ptr<Element>& view);
+
+    /**
+     * @brief Move through focusable views in Yoga insertion order.
+     * @param backwards True to traverse in reverse order.
+     * @return True if the tree contains a focusable view.
+     */
+    bool FocusNext(bool backwards);
+
+    /**
+     * @brief Adopt a selected native window and rooted view tree.
+     * @param window Shared target window.
+     * @param root Root of the hosted tree.
+     */
+    ElementHost(std::shared_ptr<Window> window, std::shared_ptr<Element> root);
+
+    /**
+     * @brief Return the frontmost visible target using the same clip as painting.
+     * @param view Subtree to scan.
+     * @param point Pointer in the subtree's parent coordinates.
+     * @param path Optional retained path for routing input.
+     * @param mode Selection rule for candidate elements.
+     * @return Borrowed deepest target or null on a miss.
+     */
+    static Element* Hit(
+        const std::shared_ptr<Element>&        view,
+        SkPoint                                point,
+        std::vector<std::shared_ptr<Element>>* path,
+        HitTestMode                            mode);
+
+    /**
+     * @brief Resolve the matrix used for this view's rendering and input.
+     * @param view Candidate in the current tree.
+     * @return Local-to-window transform, or no value when hidden or detached.
+     */
+    [[nodiscard]] std::optional<SkMatrix> GetTransformToWindow(const Element& view) const noexcept;
+
+    /**
+     * @brief Get the window-space rectangle covered by this presented element.
+     * @param element Candidate element to map.
+     * @return Transformed bounds, or an empty rectangle for an unavailable element.
+     */
+    [[nodiscard]] SkRect GetAccessibilityBounds(const Element& element) const noexcept;
+
+    /**
+     * @brief Retained native window used for invalidation and frame scheduling.
+     */
+    std::shared_ptr<Window> window_;
+
+    /**
+     * @brief Element tree root retained while the window hosts its UI.
+     */
+    std::shared_ptr<Element> root_;
+
+    /**
+     * @brief Browser elements registered by their first frame in this window.
+     */
+    std::vector<std::weak_ptr<WebView>> web_views_;
+
+    /**
+     * @brief Current transient popup, retained across possible reentrant callbacks.
+     */
+    std::shared_ptr<Detail::AnchoredPopupState> popup_;
+
+    /**
+     * @brief Logical viewport used for the latest frame and next popup placement.
+     */
+    SkSize viewport_ = SkSize::Make(0, 0);
+
+    /**
+     * @brief Inherited layout direction for a separate native popup root.
+     */
+    YGDirection root_direction_ = YGDirectionLTR;
+
+    /**
+     * @brief True while layout and animation are preparing a paint for the current root.
+     */
+    bool preparing_frame_ = false;
+
+    /**
+     * @brief View invalidation raised while preparing the current frame.
+     */
+    bool preparation_invalidated_ = false;
+
+    /**
+     * @brief True when a popup consumed an outside down and must consume its next up.
+     */
+    bool popup_dismiss_press_ = false;
+
+    /**
+     * @brief Receiver which consumed the current primary press.
+     */
+    std::weak_ptr<Element> captured_;
+
+    /**
+     * @brief Current native pointer location for refreshing styles during layout or scrolling.
+     */
+    std::optional<SkPoint> pointer_position_;
+
+    /**
+     * @brief Last hovered path from the deepest element to its root.
+     */
+    std::vector<std::weak_ptr<Element>> hovered_path_;
+
+    /**
+     * @brief Innermost active pointer dispatch, valid only while its path is retained.
+     */
+    const InputDispatch* active_input_ = nullptr;
+
+    /**
+     * @brief Latest paste request generation, invalidated by focus transitions.
+     */
+    std::uint64_t paste_request_ = 0;
+
+    /**
+     * @brief Keyboard session generation advanced by focus changes and root replacement.
+     */
+    std::uint64_t focus_session_ = 0;
+
+    /**
+     * @brief Weak keyboard recipient, cleared when detached or hidden.
+     */
+    std::weak_ptr<Element> focused_;
+};
+
+/**
+ * @brief Compatibility name for the original window binding type.
+ */
+using ViewHost = ElementHost;
+
+}
+
+#endif

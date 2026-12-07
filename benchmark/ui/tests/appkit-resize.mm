@@ -1,0 +1,338 @@
+/**
+ * @file appkit-resize.mm
+ * @brief Verifies layout, presentation and timers while AppKit tracks window geometry.
+ */
+
+#include "ui/platform/application.h"
+#include "ui/platform/backend/macos/appkit-raster-renderer.h"
+#include "ui/platform/window-options.h"
+#include "ui/view/base/element-group.h"
+#include "ui/view/base/element-host.h"
+#include "ui/view/controller/canvas-view.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPixmap.h"
+
+#include <cmath>
+#include <memory>
+#include <type_traits>
+#include <utility>
+
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Drive only the AppKit tracking mode until the requested geometry is painted.
+ * @param view Native drawing view whose layer stores the Skia image.
+ * @param child Yoga child sized at half the window width and the entire height.
+ * @param size Expected client size in points.
+ * @return True if layout and the backing image match the requested size in tracking mode.
+ */
+bool WaitForTrackingFrame(NSView* view, const Element& child, NSSize size) {
+    const auto mode    = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
+    const auto backing = [view convertSizeToBacking:size];
+    const auto width   = static_cast<std::size_t>(std::lround(backing.width));
+    const auto height  = static_cast<std::size_t>(std::lround(backing.height));
+    const auto end     = CFAbsoluteTimeGetCurrent() + 0.5;
+    for (auto remaining = end - CFAbsoluteTimeGetCurrent(); remaining > 0;
+         remaining      = end - CFAbsoluteTimeGetCurrent()) {
+        CFRunLoopRunInMode(mode, remaining, true);
+        const auto bounds   = child.GetBounds();
+        const auto contents = (__bridge CGImageRef)view.layer.contents;
+        if (contents && CGImageGetWidth(contents) == width &&
+            CGImageGetHeight(contents) == height && bounds.width() == size.width / 2 &&
+            bounds.height() == size.height) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Read the RGB channels of the first pixel in a native BGRA backing image.
+ * @param image Retained Core Animation backing image.
+ * @return Pixel with an opaque alpha channel, or transparent if no pixel is available.
+ */
+SkColor ReadFirstPixel(CGImageRef image) {
+    if (!image || CGImageGetBitsPerPixel(image) != 32) {
+        return SK_ColorTRANSPARENT;
+    }
+    const auto data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+    if (!data) {
+        return SK_ColorTRANSPARENT;
+    }
+    const auto* bytes = CFDataGetBytePtr(data);
+    const auto  color = CFDataGetLength(data) >= 4 ? SkColorSetRGB(bytes[2], bytes[1], bytes[0])
+                                                   : SK_ColorTRANSPARENT;
+    CFRelease(data);
+    return color;
+}
+
+/**
+ * @brief Prove that a native reader keeps its pixels and released storage survives a resize.
+ * @return True when a nearby size reuses only a buffer whose image was released.
+ */
+bool CheckRasterReuse() {
+    auto renderer = std::make_unique<Detail::AppKitRasterRenderer>();
+    using Image   = std::unique_ptr<std::remove_pointer_t<CGImageRef>, decltype(&CGImageRelease)>;
+    const auto paint = [&](int width, SkColor color) -> std::pair<Image, const void*> {
+        const auto surface = renderer->Acquire({width, 600, 1, 60});
+        if (!surface) {
+            return {Image(nullptr, CGImageRelease), nullptr};
+        }
+        surface->getCanvas()->clear(color);
+        SkPixmap pixels;
+        if (!surface->peekPixels(&pixels)) {
+            renderer->Finish();
+            return {Image(nullptr, CGImageRelease), nullptr};
+        }
+        Image image(renderer->MakeImage(pixels), CGImageRelease);
+        renderer->Finish();
+        return {std::move(image), pixels.addr()};
+    };
+
+    auto [first, firstPixels]         = paint(800, SK_ColorRED);
+    const auto [second, secondPixels] = paint(808, SK_ColorBLUE);
+    if (!first || !second || firstPixels == secondPixels ||
+        ReadFirstPixel(first.get()) != SK_ColorRED) {
+        return false;
+    }
+    first.reset();
+    const auto [third, thirdPixels] = paint(816, SK_ColorGREEN);
+    renderer.reset();
+    return third && thirdPixels == firstPixels && ReadFirstPixel(second.get()) == SK_ColorBLUE &&
+           ReadFirstPixel(third.get()) == SK_ColorGREEN;
+}
+
+/**
+ * @brief Repaint repeatedly at the same size while a prior raster remains retained.
+ * @param app Application driving the native event pump.
+ * @param view Drawing view with a red frame already published.
+ * @param child Element whose visible color changes in the next frame.
+ * @return True when each new image and the retained original have the expected colors.
+ */
+bool CheckRetainedRaster(Application& app, NSView* view, Element& child) {
+    using namespace std::chrono_literals;
+    const id oldContents = view.layer.contents;
+    if (ReadFirstPixel((__bridge CGImageRef)oldContents) != SK_ColorRED) {
+        return false;
+    }
+    for (auto color :
+         {SK_ColorBLUE, SK_ColorGREEN, SK_ColorYELLOW, SK_ColorMAGENTA, SK_ColorCYAN}) {
+        const id previous = view.layer.contents;
+        child.SetBackground(color);
+        const auto deadline = Window::Clock::now() + 1s;
+        while (view.layer.contents == previous && Window::Clock::now() < deadline &&
+               app.Pump(20ms)) {
+        }
+        if (ReadFirstPixel((__bridge CGImageRef)view.layer.contents) != color ||
+            ReadFirstPixel((__bridge CGImageRef)oldContents) != SK_ColorRED) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Verify that a resize requested in a display callback submits in that frame.
+ * @param app Application driving the native event pump.
+ * @param window Window exposing native frame timing.
+ * @param native AppKit window whose content size will change.
+ * @param child Yoga child sized at half the window width and the entire height.
+ * @return True if the new layout was submitted on the same display tick.
+ */
+bool CheckDisplayPacedResize(Application& app, Window& window, NSWindow* native, Element& child) {
+    using namespace std::chrono_literals;
+    const auto requested = NSMakeSize(482, 330);
+    const auto backing   = [native.contentView convertSizeToBacking:requested];
+    bool       submitted = false;
+    bool       correct   = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (frame.metrics_.pixel_width_ == std::lround(backing.width) &&
+            frame.metrics_.pixel_height_ == std::lround(backing.height)) {
+            const auto bounds = child.GetBounds();
+            submitted = true;
+            correct = frame.display_paced_ && bounds.width() == requested.width / 2 &&
+                      bounds.height() == requested.height;
+        }
+    });
+    const auto requestedTick = window.RequestVSync([native, requested](Window::Clock::time_point) {
+        [native setContentSize:requested];
+    });
+    const auto deadline = Window::Clock::now() + 1s;
+    while (requestedTick && !submitted && Window::Clock::now() < deadline && app.Pump(20ms)) {
+    }
+    window.SetFrameSubmissionCallback({});
+    return submitted && correct;
+}
+
+/**
+ * @brief Change geometry during drawing and ensure the superseded frame is discarded.
+ * @param app Application driving the native event pump.
+ * @param window Window exposing native frame timing.
+ * @param native AppKit window whose content size will change.
+ * @param child Canvas with a callback that resizes the window on its next draw.
+ * @return True if the first submitted frame matches the new geometry.
+ */
+bool CheckResizeDuringDraw(Application& app, Window& window, NSWindow* native, CanvasView& child) {
+    using namespace std::chrono_literals;
+    const auto requested = NSMakeSize(420, 296);
+    const auto backing   = [native.contentView convertSizeToBacking:requested];
+    bool       resized   = false;
+    bool       submitted = false;
+    bool       correct   = false;
+    child.SetDrawHandler([&](SkCanvas&, const SkRect&) {
+        if (!resized) {
+            resized = true;
+            [native setContentSize:requested];
+        }
+    });
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (resized && !submitted) {
+            submitted = true;
+            correct   = frame.metrics_.pixel_width_ == std::lround(backing.width) &&
+                      frame.metrics_.pixel_height_ == std::lround(backing.height) &&
+                      child.GetBounds().width() == requested.width / 2 &&
+                      child.GetBounds().height() == requested.height;
+        }
+    });
+    const auto deadline = Window::Clock::now() + 1s;
+    while (!submitted && Window::Clock::now() < deadline && app.Pump(20ms)) {
+    }
+    window.SetFrameSubmissionCallback({});
+    child.SetDrawHandler({});
+    return submitted && correct;
+}
+
+}
+
+/**
+ * @brief Resize a real NSWindow and wait for work in the tracking mode alone.
+ * @param app Application driving the AppKit backend under test.
+ * @return True when consecutive resizes and a UI timer run without entering Application::Pump.
+ */
+bool CheckAppKitLiveResize(Application& app) {
+    @autoreleasepool {
+        if (!CheckRasterReuse()) {
+            return false;
+        }
+        auto window = app.OpenWindow({
+            .title_ = "NXR UI resize check", .width_ = 320, .height_ = 240,
+            .render_mode_ = RenderMode::CPU});
+        if (!window) {
+            return false;
+        }
+        NSWindow* native = nil;
+        for (NSWindow* candidate in NSApp.windows) {
+            if ([candidate.title isEqualToString:@"NXR UI resize check"]) {
+                native = candidate;
+                break;
+            }
+        }
+        if (!native) {
+            window->Close();
+            return false;
+        }
+
+        auto root  = std::make_shared<ElementGroup>();
+        auto child = std::make_shared<CanvasView>();
+        child->SetBackground(SK_ColorRED);
+        if (!root->SetAttribute("width", "100%") || !root->SetAttribute("height", "100%") ||
+            !child->SetAttribute("width", "50%") || !child->SetAttribute("height", "100%") ||
+            !root->AddChild(child)) {
+            window->Close();
+            return false;
+        }
+        auto       host       = ElementHost::Attach(window, root);
+        bool       timerFired = false;
+        const auto timer =
+            app.StartTimer(std::chrono::milliseconds(10), false, [&] { timerFired = true; });
+
+        const auto larger  = NSMakeSize(516, 364);
+        const auto smaller = NSMakeSize(376, 268);
+        [native setContentSize:larger];
+        const bool grew     = WaitForTrackingFrame(native.contentView, *child, larger);
+        const bool retained = grew && CheckRetainedRaster(app, native.contentView, *child);
+        [native setContentSize:smaller];
+        const bool shrank = WaitForTrackingFrame(native.contentView, *child, smaller);
+        if (!timerFired) {
+            CFRunLoopRunInMode((__bridge CFStringRef)NSEventTrackingRunLoopMode, 0.2, false);
+        }
+        app.CancelTimer(timer);
+        const bool paced      = shrank && CheckDisplayPacedResize(app, *window, native, *child);
+        const bool superseded = paced && CheckResizeDuringDraw(app, *window, native, *child);
+        window->Close();
+        return host && grew && shrank && retained && timerFired && paced && superseded;
+    }
+}
+
+/**
+ * @brief Verify that an ordered, non-key AppKit window receives a native refresh and submits
+ * pixels.
+ * @param app Application whose native loop will deliver the display ticks.
+ * @return True when two consecutive paced frames are submitted while the window remains non-key.
+ */
+bool CheckAppKitNonKeyDisplayClock(Application& app) {
+    using namespace std::chrono_literals;
+    auto background = app.OpenWindow(
+        {.title_       = "NXR non-key display check",
+         .width_       = 384,
+         .height_      = 256,
+         .render_mode_ = RenderMode::CPU});
+    auto foreground = app.OpenWindow(
+        {.title_       = "NXR key display check",
+         .width_       = 176,
+         .height_      = 120,
+         .render_mode_ = RenderMode::CPU});
+    if (!background || !foreground) {
+        return false;
+    }
+
+    NSWindow* native = nil;
+    for (NSWindow* candidate in NSApp.windows) {
+        if ([candidate.title isEqualToString:@"NXR non-key display check"]) {
+            native = candidate;
+            break;
+        }
+    }
+    const auto host = ElementHost::Attach(background, std::make_shared<ElementGroup>());
+    const auto wait = [&](const auto& predicate) {
+        const auto timeout = Window::Clock::now() + 2s;
+        while (!predicate() && Window::Clock::now() < timeout && app.Pump(20ms)) {
+        }
+        return predicate();
+    };
+    const auto nonKey = [&] { return native && native.visible && !native.keyWindow; };
+    // The smaller front window leaves part of the test window visible at the same center.
+    static_cast<void>(foreground->BringToTop());
+    bool                         passed            = host && wait(nonKey);
+    int                          ticks             = 0;
+    int                          frames            = 0;
+    bool                         timestampsOrdered = true;
+    std::optional<std::uint64_t> lastTarget;
+    background->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        // Ignore startup drawing until a requested native tick has reached the client.
+        if (frame.display_paced_ && frames < ticks) {
+            if (@available(macOS 14, *)) {
+                const auto target =
+                    frame.display_tick_ ? frame.display_tick_->native_time_us_ : std::nullopt;
+                timestampsOrdered =
+                    timestampsOrdered && target && (!lastTarget || *lastTarget < *target);
+                lastTarget = target;
+            }
+            ++frames;
+        }
+    });
+    for (int step = 1; passed && step <= 2; ++step) {
+        passed = background->RequestVSync([&](Window::Clock::time_point) { ++ticks; }) &&
+                 wait([&] { return ticks == step && frames == step; }) && nonKey();
+    }
+    background->SetFrameSubmissionCallback({});
+    foreground->Close();
+    background->Close();
+    return passed && timestampsOrdered;
+}
+}

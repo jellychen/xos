@@ -1,0 +1,95 @@
+/**
+ * @file tab-view.h
+ * @brief Declares a Skia tab selector and Yoga page container.
+ */
+
+#ifndef NXR_UI_VIEW_CONTAINER_TAB_VIEW_H
+#define NXR_UI_VIEW_CONTAINER_TAB_VIEW_H
+
+#include "../base/element-group.h"
+
+namespace XOS::UI {
+
+class TabPage;
+
+/**
+ * @brief Hosts titled TabPage children and keeps the selected page in the layout.
+ */
+class TabView final : public ElementGroup {
+public:
+
+    /**
+     * @brief Construct a tab view with a horizontal selector.
+     */
+    TabView();
+
+    /**
+     * @brief Detach generated callbacks before retiring the selector.
+     */
+    ~TabView() override;
+
+    /**
+     * @brief Apply selected-index and other declarative layout attributes.
+     * @param name Declarative property name.
+     * @param value Property value.
+     * @return True when accepted.
+     */
+    bool SetAttribute(std::string_view name, std::string_view value) override;
+
+    /**
+     * @brief Insert a titled page in the tab sequence.
+     * @param index Requested logical page index.
+     * @param child Detached TabPage.
+     * @return True if the page was accepted.
+     */
+    bool InsertChild(std::size_t index, std::shared_ptr<Element> child) override;
+
+    /**
+     * @brief Reorder two page positions and retain the selection by identity.
+     * @param from Current page index.
+     * @param to Destination page index.
+     * @return True when both indices are valid.
+     */
+    bool MoveChild(std::size_t from, std::size_t to) override;
+
+    /**
+     * @brief Remove a page and its generated tab selector.
+     * @param child Direct TabPage child to detach.
+     * @return The detached page or null.
+     */
+    [[nodiscard]] std::shared_ptr<Element> RemoveChild(const Element& child) override;
+
+    /**
+     * @brief Select a tab by page index.
+     * @param index Zero-based page position.
+     * @return True for a valid page index.
+     */
+    bool Select(std::size_t index);
+
+    /**
+     * @brief Read the selected page index.
+     * @return Zero-based index, or no value if there are no pages.
+     */
+    [[nodiscard]] std::optional<std::size_t> GetSelectedIndex() const noexcept;
+
+private:
+
+    /**
+     * @brief Refresh the selector and apply page visibility.
+     */
+    void RefreshSelection();
+
+    /**
+     * @brief Generated horizontal selector retained as the first child.
+     */
+    std::shared_ptr<ElementGroup> bar_;
+
+    /**
+     * @brief Page index chosen by XML or an application gesture.
+     */
+    std::size_t selected_ = 0;
+};
+
+}
+
+#endif

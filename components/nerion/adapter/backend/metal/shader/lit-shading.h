@@ -1,0 +1,883 @@
+/**
+ * @file lit-shading.h
+ * @brief Shared material and light evaluation compiled as GLSL and Metal Shading Language.
+ */
+
+#ifndef NXR_ADAPTER_METAL_LIT_SHADING_H
+#define NXR_ADAPTER_METAL_LIT_SHADING_H
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Define normalization, derivatives and normal mapping for this backend.
+ */
+inline constexpr auto litNormalFunctions = R"shader(
+NXR_CONSTANT float nxrInvPi = 0.3183098861837907;
+NXR_CONSTANT float nxrEnvironmentMaxLevel = 5.0;
+
+float NxrSaturate(float x) {
+    return clamp(x, 0.0, 1.0);
+}
+
+float3 NxrUnit(float3 vector) {
+    return vector * rsqrt(max(dot(vector, vector), 1e-20));
+}
+
+#if __METAL_VERSION__ >= 230
+float3 NxrNormalAcrossPixel(float4 center, float4 edge, float direction, float3 normal) {
+    // The edge is half a pixel from the center. Extrapolate the linear normal/W and
+    // reciprocal W to the neighbor center, cancelling their common denominator.
+    const float step = direction * 2.0;
+    const float4 numerator = float4(center.xyz, 1.0) * (edge.w * (1.0 + step)) -
+                             float4(edge.xyz, 1.0) * (center.w * step);
+    return numerator.w == 0.0 ? normal :
+                                NxrUnit(numerator.xyz) * copysign(1.0, numerator.w);
+}
+
+float3 NxrPrimitiveNormalDerivative(float4 center, float4 left, float4 top,
+                                    float2 lane, float3 normal, float4x4 worldToView) {
+    // Pair pixel centers as dFdx/dFdy do, using the current primitive even at partial quad
+    // coverage. Metal helper-lane derivatives can vary here and make highlights and LOD flicker.
+    const float3 dx = NxrNormalAcrossPixel(center, left, lane.x, normal) - normal;
+    const float3 dy = NxrNormalAcrossPixel(center, top, lane.y, normal) - normal;
+    return max(abs((worldToView * float4(dx, 0.0)).xyz),
+               abs((worldToView * float4(dy, 0.0)).xyz));
+}
+
+template <typename T>
+T NxrProjectedGradient(T center, T edge, float centerW, float edgeW, float lane) {
+    // Convert the half-pixel offset to the other lane of this 2x2 quad in perspective space.
+    const float oppositeW = edgeW + (edgeW - centerW) * (2.0 * lane);
+    return oppositeW == 0.0 ? T(0.0) : (center - edge) * (2.0 * centerW / oppositeW);
+}
+
+float2 NxrUvPair(float2 coordinates, bool) {
+    return coordinates;
+}
+
+float2 NxrUvPair(float4 coordinates, bool secondPair) {
+    return secondPair ? coordinates.zw : coordinates.xy;
+}
+
+template <typename T>
+float4 NxrPrimitiveGradient(interpolant<T, interpolation::perspective> coordinates,
+                            float2 uv, float clipW, float2 edgeW, float2 lane,
+                            bool secondPair = false) {
+    // Derive the mip from this primitive. Helper lanes from another triangle can change
+    // the background color and the thickness sampled by refraction.
+    const float2 left = float2(0.0, 0.5);
+    const float2 top = float2(0.5, 0.0);
+    const float2 dx = NxrProjectedGradient(
+        uv, NxrUvPair(coordinates.interpolate_at_offset(left), secondPair), clipW, edgeW.x, lane.x);
+    const float2 dy = NxrProjectedGradient(
+        uv, NxrUvPair(coordinates.interpolate_at_offset(top), secondPair), clipW, edgeW.y, lane.y);
+    return float4(dx, dy);
+}
+
+float2x3 NxrPrimitivePositionGradient(interpolant<float3, interpolation::perspective> position,
+                                     float3 center, float clipW, float2 edgeW, float2 lane) {
+    // Match the UV gradient's two pixel pairs so the cotangent frame stays on this triangle.
+    const float3 left = position.interpolate_at_offset(float2(0.0, 0.5));
+    const float3 top = position.interpolate_at_offset(float2(0.5, 0.0));
+    return float2x3(NxrProjectedGradient(center, left, clipW, edgeW.x, lane.x),
+                    NxrProjectedGradient(center, top, clipW, edgeW.y, lane.y));
+}
+
+float4 NxrMaterialGradient(interpolant<float4, interpolation::perspective> first,
+                          interpolant<float4, interpolation::perspective> second,
+                          float4 uv01, float4 uv23, float4 rowX, float4 rowY,
+                          float clipW, float2 edgeW, float2 lane) {
+    // Use the same UV set as NxrTextureUv and differentiate its affine transform.
+    const float channel = rowX.w;
+    const float4 gradient = channel < 1.0
+        ? NxrPrimitiveGradient(first, uv01.xy, clipW, edgeW, lane)
+        : channel < 2.0 ? NxrPrimitiveGradient(first, uv01.zw, clipW, edgeW, lane, true)
+        : channel < 3.0 ? NxrPrimitiveGradient(second, uv23.xy, clipW, edgeW, lane)
+                        : NxrPrimitiveGradient(second, uv23.zw, clipW, edgeW, lane, true);
+    if (channel < 0.0) {
+        return gradient;
+    }
+    return float4(dot(rowX.xy, gradient.xy), dot(rowY.xy, gradient.xy),
+                  dot(rowX.xy, gradient.zw), dot(rowY.xy, gradient.zw));
+}
+#endif
+
+float3 NxrNormal(float3 vertexNormal, float3 position, float face) {
+    if (dot(vertexNormal, vertexNormal) > 1e-20) {
+        return NxrUnit(vertexNormal) * face;
+    }
+    // A flat primitive normal reconstructed from its world-space position.
+    return NxrUnit(cross(NXR_DX(position), NXR_DY(position)));
+}
+
+float3 NxrAuthoredNormal(float3 n, float3 t, float3 b, float3 map, float face) {
+    // The supplied axes are transformed at each vertex, then normalized after interpolation.
+    return NxrUnit((NxrUnit(t) * map.x + NxrUnit(b) * map.y) * face + n * map.z);
+}
+
+float3 NxrCotangentNormal(float3 n, float2x3 position, float4 uv, float3 map, float face) {
+    // Reconstruct the cotangent frame from the UV gradients, preserving mirrored UVs.
+    // Metal raster Y increases downwards. The reference frame differentiates upwards.
+    float3 x = cross(-position[1], n);
+    float3 y = cross(n, position[0]);
+    float3 tangent = x * uv.x - y * uv.z;
+    float3 bitangent = x * uv.y - y * uv.w;
+    float scale = rsqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20));
+    return NxrUnit((tangent * map.x + bitangent * map.y) * (scale * face) + n * map.z);
+}
+
+float3 NxrBumpedNormal(float3 n, float2x3 position, float2 heightGradient, float face) {
+    // Project the height's screen-space gradient onto the surface (Mikkelsen's formulation).
+    float3 dx = NxrUnit(position[0]);
+    float3 dy = NxrUnit(-position[1]);
+    float3 x = cross(dy, n);
+    float3 y = cross(n, dx);
+    float determinant = dot(dx, x) * face;
+    return NxrUnit(abs(determinant) * n - sign(determinant) * (heightGradient.x * x + heightGradient.y * y));
+}
+
+)shader";
+
+/**
+ * @brief Read the packed Fresnel coefficients through this backend's material bindings.
+ */
+inline constexpr auto litDfgSampling = R"shader(// Both Fresnel coefficients are stored as linearly filterable base-255 digit pairs.
+float2 NxrDfgLookup(float4 packedDfg) {
+    return packedDfg.rb + packedDfg.ga * (1.0 / 255.0);
+}
+
+)shader";
+
+/**
+ * @brief Address and sample the Metal environment atlas.
+ */
+inline constexpr auto metalLitEnvironmentSampling = R"shader(float3 NxrEnvironmentFace(float3 ray, float2 rotation) {
+    // Rotate in world space and choose the major cube face before sampling any roughness level.
+    ray = float3(rotation.x * ray.x + rotation.y * ray.z, ray.y,
+                 rotation.x * ray.z - rotation.y * ray.x);
+    float3 axes = abs(ray);
+    if (axes.x >= axes.y && axes.x >= axes.z) {
+        bool positive = ray.x >= 0.0;
+        float2 uv = float2(positive ? -ray.z : ray.z, -ray.y) * (0.5 / axes.x) + 0.5;
+        return float3(uv, positive ? 0.0 : 1.0);
+    }
+    if (axes.y >= axes.z) {
+        bool positive = ray.y >= 0.0;
+        float2 uv = float2(ray.x, positive ? ray.z : -ray.z) * (0.5 / axes.y) + 0.5;
+        return float3(uv, positive ? 2.0 : 3.0);
+    }
+    bool positive = ray.z >= 0.0;
+    float2 uv = float2(positive ? ray.x : -ray.x, -ray.y) * (0.5 / axes.z) + 0.5;
+    return float3(uv, positive ? 4.0 : 5.0);
+}
+
+// Sample an authored LDR cube with its native texture color space and filter.
+float3 NxrMaterialCube(texture2d<float> map, sampler filterSampler, float3 ray) {
+    // Each texel gutter copies a neighboring face so linear sampling remains seamless.
+    float3 location = NxrEnvironmentFace(ray, float2(1.0, 0.0));
+    float2 extent = float2(map.get_width(), map.get_height());
+    float row = floor(location.z / 3.0);
+    float2 tile = float2(location.z - 3.0 * row, row);
+    float stride = extent.x / 3.0;
+    float2 uv = (tile * stride + 1.0 + location.xy * (stride - 2.0)) / extent;
+    return map.sample(filterSampler, uv, level(0.0)).rgb;
+}
+
+float2 NxrEnvironmentUV(float3 location, float level) {
+    // The atlas stores three padded faces across each row. Lower levels share the lower band.
+    float size = exp2(8.0 - level);
+    float row = floor(location.z / 3.0);
+    float2 face = float2(location.z - 3.0 * row, row);
+    float2 origin = level < 2.0 ? float2(0.0, 516.0 * level)
+        : float2(390.0, 516.0 + 2.0 * (128.0 - 2.0 * size + 2.0 * (level - 2.0)));
+    return (origin + face * (size + 2.0) + 1.0 + clamp(location.xy, 0.0, 1.0) * size) /
+        float2(774.0, 776.0);
+}
+
+float3 NxrDecodeHDR(float4 rgbm) {
+    return rgbm.rgb * rgbm.a * 16.0;
+}
+
+
+// Each packed cube level lives in the base texture. Explicit sampling avoids implicit
+// derivatives across atlas tiles when neighboring fragments reflect different cube faces.
+float3 NxrEnvironmentSample(texture2d<float> environmentMap, sampler environmentMapSampler,
+                            float3 location, float mip) {
+    float2 uv = NxrEnvironmentUV(location, mip);
+    return NxrDecodeHDR(environmentMap.sample(environmentMapSampler, uv, level(0.0)));
+}
+
+// Filter spatially within both cube levels before blending their decoded linear radiance.
+float3 NxrEnvironmentRadiance(texture2d<float> environmentMap, sampler environmentMapSampler,
+                              float3 ray, float roughness, float2 rotation) {
+    float level = roughness * (2.0 - roughness) * nxrEnvironmentMaxLevel;
+    float band = floor(level);
+    float3 location = NxrEnvironmentFace(ray, rotation);
+    float3 sharp = NxrEnvironmentSample(environmentMap, environmentMapSampler, location, band);
+    float3 soft = NxrEnvironmentSample(
+        environmentMap, environmentMapSampler, location, min(band + 1.0, nxrEnvironmentMaxLevel));
+    return mix(sharp, soft, level - band);
+}
+
+)shader";
+
+/**
+ * @brief Lighting evaluation shared by both fragment entry points.
+ */
+inline constexpr auto litShadingBody = R"shader(
+    // A shadow receiver uses only its geometric normal. Skip gradients and material samples.
+    int materialMaps = int(material[5].w);
+    if (material[5].y < 0.0) {
+        int outputMode = int(-material[5].y);
+        float4 color;
+        if (outputMode == 5) {
+            color = NxrSpriteColor(NXR_BASE_ALPHA_ARGUMENTS material[0], uv, NXR_MAP_UV(4),
+                input.position, lighting.fog, materialMaps, material[7].w, material[3].z,
+                material[5].x > 0.0);
+        } else {
+            float opacity = outputMode == 1 ? material[7].w : 1.0;
+            if (!NxrDepthMaterialCovers(NXR_BASE_ALPHA_ARGUMENTS uv, NXR_MAP_UV(4),
+                                        materialMaps, opacity, material[3].z)) {
+                NXR_DISCARD();
+            }
+            color = NxrDepthMaterialColor(input.clipDepth, outputMode, opacity);
+        }
+        float3 normal = NxrNormal(worldNormal, worldPosition, face);
+        float roughness = 1.0;
+        NXR_OUTPUT(color);
+    }
+    if ((materialMaps & 8388608) != 0) {
+        float3 normal = NxrNormal(worldNormal, worldPosition, face);
+        float roughness = 1.0;
+        float4 color(0.0);
+        // The unshadowed specialization has no atlas resources in its signature.
+        if (NXR_RECEIVE_SHADOWS) {
+            color = NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_ARGUMENTS input.position,
+                worldPosition, normal, material[0].rgb, material[7].w, (materialMaps & 524288) != 0);
+        }
+        NXR_OUTPUT(color);
+    }
+#if __METAL_VERSION__ >= 230
+    // Reuse the same primitive sample positions for roughness and all explicit texture gradients.
+    const float4 leftNormal = input.worldNormalAndClipW.interpolate_at_offset(float2(0.0, 0.5));
+    const float4 topNormal = input.worldNormalAndClipW.interpolate_at_offset(float2(0.5, 0.0));
+    const float2 edgeW = float2(leftNormal.w, topNormal.w);
+    const float2 lane = 1.0 - 2.0 * float2(uint2(input.position.xy) & 1u);
+#endif
+    // Missing maps evaluate to their exact white fallback.
+    float4 base = material[0];
+    if ((materialMaps & 1) != 0) {
+#if __METAL_VERSION__ >= 230
+        if (baseMap.get_num_mip_levels() > 1) {
+            const float4 gradient = NxrPrimitiveGradient(
+                input.uv, uv, worldNormalAndClipW.w, edgeW, lane);
+            base *= NXR_SAMPLE_VOLUME(baseMap, uv, gradient);
+        } else
+#endif
+        {
+            base *= NXR_SAMPLE(baseMap, uv);
+        }
+    }
+    base *= input.vertexColor;
+    float4 channels = float4(1.0);
+    if ((materialMaps & 2) != 0) {
+        channels = NXR_SAMPLE(propertyMap, NXR_MAP_UV(1));
+    }
+    bool flatNormal = (materialMaps & 131072) != 0;
+    float3 geometricNormal;
+#if __METAL_VERSION__ >= 230
+    if (flatNormal) {
+        // Sample two points on the same primitive so a neighboring face cannot flip the normal.
+        const float3 left = input.worldPosition.interpolate_at_offset(float2(0.0, 0.5));
+        const float3 top = input.worldPosition.interpolate_at_offset(float2(0.5, 0.0));
+        geometricNormal = NxrUnit(cross(worldPosition - left, top - worldPosition));
+    } else
+#endif
+    {
+        geometricNormal = NxrNormal(flatNormal ? float3(0.0) : worldNormal, worldPosition, face);
+    }
+    float3 normal = geometricNormal;
+    // These branches are uniform per draw and keep unmapped surfaces sampler-free here.
+    if (material[1].w == 1.0) {
+        float2 surfaceUv = NXR_MAP_UV(2);
+        float3 mapped = NXR_SAMPLE(surfaceMap, surfaceUv).xyz * 2.0 - 1.0;
+        mapped.xy *= material[3].xy;
+        normal = abs(worldTangent.w) > 0.5
+            ? NxrAuthoredNormal(normal, worldTangent.xyz, worldBitangent, mapped, face)
+            : NxrCotangentNormal(normal, NXR_POSITION_GRADIENT, NXR_UV_GRADIENT(2, surfaceUv), mapped, face);
+    } else if (material[1].w == 2.0) {
+        float2 surfaceUv = NXR_MAP_UV(2);
+        float3 mapped = NXR_SAMPLE(surfaceMap, surfaceUv).xyz * 2.0 - 1.0;
+        normal = NxrUnit(NXR_TRANSFORM_NORMAL(mapped)) * face;
+    } else if (material[1].w == 3.0) {
+        float2 surfaceUv = NXR_MAP_UV(2);
+        float4 uvGradient = NXR_UV_GRADIENT(2, surfaceUv);
+        float height = NXR_SAMPLE(surfaceMap, surfaceUv).r;
+        // The second height sample follows the upward derivative used by the bump frame.
+        float2 gradient = float2(NXR_SAMPLE(surfaceMap, surfaceUv + uvGradient.xy).r - height,
+                                 NXR_SAMPLE(surfaceMap, surfaceUv - uvGradient.zw).r - height);
+        normal = NxrBumpedNormal(normal, NXR_POSITION_GRADIENT, gradient * material[4].x, face);
+    }
+    // Screen-lighting entry points also write a roughness guide, even for unlit normals.
+    float roughness = 1.0;
+    if ((materialMaps & 65536) != 0) {
+        // MeshNormalMaterial encodes the fully mapped view-space normal without illumination.
+        float3 encoded = NxrUnit((lighting.worldToView * float4(normal, 0.0)).xyz) * 0.5 + 0.5;
+        float opacity = material[7].w;
+        NXR_OUTPUT(float4(encoded * opacity, opacity));
+    }
+    if ((materialMaps & 1048576) != 0) {
+        // The default zero response buffers preserve the baked shading under screen lighting.
+        const float4 color = NxrMatcapColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
+            NXR_MAP_UV(4), input.position, lighting.worldToView, lighting.fog, materialMaps,
+            material[7].w, material[3].z, material[5].x > 0.0);
+        NXR_OUTPUT(color);
+    }
+    float3 view = lighting.eyeDirection.w > 0.0
+        ? lighting.eyeDirection.xyz : NxrUnit(lighting.camera.xyz - worldPosition);
+    // Use the unperturbed tangent frame. Perturbing the normal leaves the brush direction in
+    // the material's UV frame, as in the reference anisotropic GGX model.
+    float anisotropy = nxrHasSubstrateEffects ? material[49].z : 0.0;
+    float3 anisotropicTangent = float3(0.0);
+    float3 anisotropicBitangent = float3(0.0);
+    float2 anisotropicView = float2(0.0);
+    if (anisotropy > 0.0) {
+        float2 brush = material[49].xy / anisotropy;
+        if (material[49].w > 0.0) {
+            float3 directionMap = NXR_SAMPLE_DATA(0, NXR_MAP_UV(13)).rgb;
+            float2 direction = directionMap.rg * 2.0 - 1.0;
+            float lengthSquared = dot(direction, direction);
+            // Bilinear filtering can cancel opposite directions at the center of the texture.
+            direction = lengthSquared > 1e-20 ? direction * rsqrt(lengthSquared)
+                                               : float2(1.0, 0.0);
+            brush = brush.x * direction + brush.y * float2(-direction.y, direction.x);
+            anisotropy *= directionMap.b;
+        }
+        float3 tangent;
+        float3 bitangent;
+        if (abs(worldTangent.w) > 0.5) {
+            // Normalize the interpolated axes individually to preserve the authored frame.
+            tangent = NxrUnit(worldTangent.xyz) * face;
+            bitangent = NxrUnit(worldBitangent) * face;
+        } else {
+            // A normal texture defines the UV chart when the glTF primitive omits tangents.
+            float2 tangentUv = uv01.xy;
+            if (material[1].w == 1.0) {
+                tangentUv = NXR_MAP_UV(2);
+            }
+#ifdef NXR_CLEARCOAT
+            else if ((materialMaps & 1024) != 0) {
+                tangentUv = NXR_MAP_UV(12);
+            }
+#endif
+            float3 x = cross(NXR_DY(worldPosition), geometricNormal);
+            float3 y = cross(geometricNormal, NXR_DX(worldPosition));
+            float2 du = NXR_DX(tangentUv);
+            float2 dv = NXR_DY(tangentUv);
+            tangent = (x * du.x + y * dv.x) * face;
+            bitangent = (x * du.y + y * dv.y) * face;
+            // One scale for both axes retains the relative gradients of the UV chart.
+            float scale = rsqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20));
+            tangent *= scale;
+            bitangent *= scale;
+        }
+        anisotropicTangent = tangent * brush.x + bitangent * brush.y;
+        anisotropicBitangent = bitangent * brush.x - tangent * brush.y;
+        // A degenerate UV chart has no defined direction, so preserve isotropic reflection.
+        if (max(dot(tangent, tangent), dot(bitangent, bitangent)) < 1e-12) {
+            anisotropy = 0.0;
+        }
+        anisotropicView = float2(dot(anisotropicTangent, view), dot(anisotropicBitangent, view));
+    }
+    bool standard = material[2].w < 0.0;
+    float fogVisibility = NxrFogVisibility(input.position, lighting.fog,
+                                          (materialMaps & 524288) != 0);
+    float transmission = 0.0;
+    if (NXR_MAY_TRANSMIT && standard) {
+        transmission = material[6].x;
+        if ((materialMaps & 16) != 0) {
+#if __METAL_VERSION__ >= 230
+            const float4 gradient = NxrPrimitiveGradient(
+                input.volumeUv, volumeUv.xy, worldNormalAndClipW.w, edgeW, lane);
+#endif
+            transmission *= NXR_SAMPLE_VOLUME(transmissionMap, volumeUv.xy, gradient).r;
+        }
+        transmission = NxrSaturate(transmission);
+    }
+    float diffuseWeight = 1.0 - transmission;
+    float opticalAlpha = 1.0;
+    float nv = NxrSaturate(dot(normal, view));
+    bool lambert = material[2].w == 0.0;
+    bool toon = (materialMaps & 4194304) != 0;
+    if (!standard && (materialMaps & 8) != 0) {
+        base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
+    }
+    float3 diffuse = base.rgb * nxrInvPi;
+    float diffuseRoughness = 0.0;
+    float diffuseNorm = 1.0;
+    float3 diffuseSingle = float3(0.0);
+    float3 diffuseMultiple = float3(0.0);
+    float3 dielectric = material[2].xyz;
+    float3 f0 = dielectric;
+    float dielectricF90 = 1.0;
+    float f90 = 1.0;
+    float3 ambientIrradiance = lighting.ambient.rgb;
+    if (lighting.ambient.w > 0.0) {
+        // View collection sums hemisphere lights and probes in world space before shading.
+        ambientIrradiance += lighting.diffuseGradient[0].rgb * normal.x +
+                             lighting.diffuseGradient[1].rgb * normal.y +
+                             lighting.diffuseGradient[2].rgb * normal.z;
+        if (lighting.ambient.w > 1.0) {
+            // Only higher-order probe data needs the five quadratic terms.
+            ambientIrradiance +=
+                lighting.diffuseCurvature[0].rgb * (normal.x * normal.y) +
+                lighting.diffuseCurvature[1].rgb * (normal.y * normal.z) +
+                lighting.diffuseCurvature[2].rgb * (normal.z * normal.z) +
+                lighting.diffuseCurvature[3].rgb * (normal.x * normal.z) +
+                lighting.diffuseCurvature[4].rgb * (normal.x * normal.x - normal.y * normal.y);
+        }
+    }
+    float3 indirect = ambientIrradiance * diffuse;
+    float cubeBlend = standard ? 0.0 : material[10].z;
+    if (!standard && !toon && cubeBlend == 0.0 && lighting.environment.x > 0.0) {
+        // The final atlas band is the cosine integral divided by pi, matching Lambert response.
+        float3 location = NxrEnvironmentFace(normal, lighting.environment.yz);
+        indirect += base.rgb * lighting.environment.x * NxrEnvironmentSample(
+            environmentMap, radianceSampler, location, nxrEnvironmentMaxLevel);
+    }
+    float classicOcclusion = 1.0;
+    if (!standard) {
+        // Classic light maps reuse the PBR specular-intensity sampler, with independent UVs.
+        if (material[9].x != 0.0) {
+            indirect += NXR_SAMPLE(specularIntensityMap, NXR_MAP_UV(8)).rgb *
+                        (material[9].x * diffuse);
+        }
+        if (lambert) {
+            classicOcclusion = mix(1.0, channels.r, material[3].w);
+        } else if ((materialMaps & 128) != 0) {
+            // Phong retains its separate gloss and alpha textures while borrowing this sampler.
+            classicOcclusion = mix(
+                1.0, NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).r, material[3].w);
+        }
+        indirect *= classicOcclusion;
+    }
+    float3 ambientDiffuse = indirect;
+    float3 compensation = float3(1.0);
+    float filmCoverage = 0.0;
+    float3 filmFresnel = float3(0.0);
+    float3 sheenColor = float3(0.0);
+    float sheenStrength = 0.0;
+    float sheenViewAlbedo = 0.0;
+    float sheenInverseAlpha = 0.0;
+    float2 sheenCurve = float2(0.0);
+#ifdef NXR_CLEARCOAT
+    float coatCoverage = 0.0;
+    float coatRoughness = 1.0;
+    float coatNv = 0.0;
+    float coatTransmittance = 1.0;
+    float3 coatNormal = geometricNormal;
+    float3 coatRadiance = float3(0.0);
+#endif
+    if (standard) {
+        float metal = NxrSaturate(material[2].y * channels.b);
+#if __METAL_VERSION__ >= 230
+        // The fallback geometric normal is flat on its primitive, so its variance is zero.
+        float3 derivative = float3(0.0);
+        if (dot(worldNormal, worldNormal) > 1e-20) {
+            derivative = NxrPrimitiveNormalDerivative(
+                worldNormalAndClipW, leftNormal, topNormal, lane, geometricNormal * face,
+                lighting.worldToView);
+        }
+#else
+        // Older Metal language versions use hardware derivatives in view space.
+        float3 viewNormal = (lighting.worldToView * float4(geometricNormal, 0.0)).xyz;
+        float3 derivative = max(abs(NXR_DX(viewNormal)), abs(NXR_DY(viewNormal)));
+#endif
+        float variance = max(max(derivative.x, derivative.y), derivative.z);
+        roughness = min(max(material[2].x * channels.g, 0.045) + variance, 1.0);
+#ifdef NXR_CLEARCOAT
+        // Authoring flags are uniform across the draw, so map derivatives remain defined
+        // even where the clearcoat coverage texture fades the layer out.
+        if (nxrHasClearcoat && material[10].x > 0.0) {
+            coatCoverage = material[10].x;
+            if ((materialMaps & 256) != 0) {
+                coatCoverage *= NXR_SAMPLE(clearcoatMap, NXR_MAP_UV(10)).r;
+            }
+            coatCoverage = NxrSaturate(coatCoverage);
+            coatRoughness = material[10].y;
+            if ((materialMaps & 512) != 0) {
+                coatRoughness *= NXR_SAMPLE(clearcoatRoughnessMap, NXR_MAP_UV(11)).g;
+            }
+            coatRoughness = min(max(coatRoughness, 0.045) + variance, 1.0);
+            if ((materialMaps & 1024) != 0) {
+                float2 coatUv = NXR_MAP_UV(12);
+                float3 mapped = NXR_SAMPLE(clearcoatNormalMap, coatUv).xyz * 2.0 - 1.0;
+                mapped.xy *= material[10].zw;
+                if (abs(worldTangent.w) > 0.5) {
+                    coatNormal = NxrAuthoredNormal(geometricNormal, worldTangent.xyz, worldBitangent, mapped, face);
+                } else {
+                    // This frame follows increasing image rows, so reverse the coating's Y input.
+                    mapped.y = -mapped.y;
+                    coatNormal = NxrCotangentNormal(geometricNormal, NXR_POSITION_GRADIENT,
+                        NXR_UV_GRADIENT(12, coatUv), mapped, face);
+                }
+            }
+            // The air-to-coating interface uses IOR 1.5 regardless of the substrate IOR.
+            coatNv = NxrSaturate(dot(coatNormal, view));
+            coatTransmittance = 1.0 - coatCoverage * NxrSchlick(float3(0.04), 1.0, coatNv).x;
+            if (lighting.environment.x > 0.0) {
+                float alpha = coatRoughness * coatRoughness;
+                float3 ray = NxrUnit(mix(reflect(-view, coatNormal), coatNormal, alpha * alpha));
+                float2 dfgCoat = NXR_DFG(float2(coatRoughness, coatNv));
+                coatRadiance = lighting.environment.x * (0.04 * dfgCoat.x + dfgCoat.y) *
+                    NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, coatRoughness, lighting.environment.yz);
+            }
+        }
+#endif
+        float3 specularTint = material[9].rgb;
+        dielectricF90 = material[9].w;
+        if ((materialMaps & 64) != 0) {
+            dielectricF90 *= NXR_SAMPLE(specularIntensityMap, NXR_MAP_UV(8)).a;
+        }
+        if ((materialMaps & 128) != 0) {
+            specularTint *= NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).rgb;
+        }
+        // Clamp the IOR-scaled tint before weighting the dielectric interface.
+        dielectric = clamp(material[2].z * specularTint, float3(0.0), float3(1.0)) * dielectricF90;
+        f0 = mix(dielectric, base.rgb, metal);
+        f90 = mix(dielectricF90, 1.0, metal);
+        diffuse *= 1.0 - metal;
+        float3 indirectDiffuse = diffuse;
+        // EON restores multiple scattering to the rough diffuse lobe. Precompute the terms
+        // independent of the incident direction once, then use them for the light loop and IBL.
+        if (nxrHasSubstrateEffects && material[52].x > 0.0) {
+            float amount = material[52].x;
+            if (material[52].y > 0.0) {
+                amount *= NXR_SAMPLE_DATA(5, NXR_MAP_UV(18)).r;
+            }
+            diffuseRoughness = NxrSaturate(amount);
+            if (diffuseRoughness > 1e-7) {
+                float3 rho = clamp(base.rgb, float3(0.0), float3(1.0));
+                diffuseNorm = 1.0 / (1.0 + (0.5 - 2.0 * nxrInvPi / 3.0) * diffuseRoughness);
+                float average = diffuseNorm *
+                    (1.0 + (2.0 / 3.0 - 28.0 * nxrInvPi / 15.0) * diffuseRoughness);
+                float viewAlbedo = NxrRoughDiffuseAlbedo(nv, diffuseRoughness, diffuseNorm);
+                float3 trapped = rho * rho * average /
+                    max(float3(1e-7), float3(1.0) - rho * (1.0 - average));
+                float weight = (1.0 - metal) * nxrInvPi;
+                diffuseSingle = rho * (diffuseNorm * weight);
+                diffuseMultiple = trapped *
+                    (max(1e-7, 1.0 - viewAlbedo) / max(1e-7, 1.0 - average) * weight);
+                indirectDiffuse = (rho * viewAlbedo + trapped * (1.0 - viewAlbedo)) * weight;
+            }
+        }
+        // Each coefficient is split into two linearly filtered base-255 digits.
+        float2 dfg = NXR_DFG(float2(roughness, nv));
+        float ess = clamp(dfg.x + dfg.y, 0.001, 1.0);
+        compensation += f0 * (1.0 / ess - 1.0);
+        float occlusion = 1.0;
+        float specularOcclusion = 1.0;
+        if ((materialMaps & 8) != 0) {
+            occlusion = mix(1.0, NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).r, material[3].w);
+            if (occlusion < 1.0) {
+                // The base specular lobe needs a view-dependent occlusion term. Diffuse,
+                // clearcoat and sheen still use the authored ambient-occlusion texture directly.
+                float exponent = exp2(-16.0 * roughness - 1.0);
+                specularOcclusion = NxrSaturate(
+                    pow(max(nv + occlusion, 0.0), exponent) - 1.0 + occlusion);
+            }
+        }
+#ifdef NXR_CLEARCOAT
+        // AO attenuates the reflected environment. Punctual clearcoat is added separately below.
+        if (nxrHasClearcoat) {
+            coatRadiance *= occlusion;
+        }
+#endif
+        float3 dielectricAlbedo = NxrAlbedo(dielectric, dielectricF90, dfg, ess);
+        float3 diffuseEnergy = diffuseRoughness > 1e-7
+            ? 1.0 - dielectricAlbedo : float3(1.0 - NxrMaxComponent(dielectricAlbedo));
+        float3 filmSingle = float3(0.0);
+        float3 filmMultiple = float3(0.0);
+        if (nxrHasSubstrateEffects && material[50].x > 0.0) {
+            filmCoverage = material[50].x;
+            float filmThickness = material[50].w;
+            if ((materialMaps & 2048) != 0) {
+                filmCoverage *= NXR_SAMPLE_DATA(1, NXR_MAP_UV(14)).r;
+            }
+            if ((materialMaps & 4096) != 0) {
+                float weight = NXR_SAMPLE_DATA(2, NXR_MAP_UV(15)).g;
+                filmThickness = mix(material[50].z, material[50].w, weight);
+            }
+            // At zero thickness the interfaces coincide and the substrate is unchanged.
+            if (filmCoverage > 0.0 && filmThickness > 0.0) {
+                float3 filmDielectric = NxrThinFilm(material[50].y, nv, filmThickness, dielectric);
+                float3 filmMetal = NxrThinFilm(material[50].y, nv, filmThickness, base.rgb);
+                filmFresnel = mix(filmDielectric, filmMetal, metal);
+                float3 dieF0 = mix(dielectric, NxrFilmF0(filmDielectric, nv), filmCoverage);
+                float3 metalF0 = mix(base.rgb, NxrFilmF0(filmMetal, nv), filmCoverage);
+                float3 dieSingle = dieF0 * dfg.x + f90 * dfg.y;
+                float3 metalSingle = metalF0 * dfg.x + f90 * dfg.y;
+                float3 dieMultiple = NxrFilmMultiScatter(dieF0, dieSingle, ess);
+                float3 metalMultiple = NxrFilmMultiScatter(metalF0, metalSingle, ess);
+                filmSingle = mix(dieSingle, metalSingle, metal);
+                filmMultiple = mix(dieMultiple, metalMultiple, metal);
+                diffuseEnergy = 1.0 - dieSingle - dieMultiple;
+            } else {
+                filmCoverage = 0.0;
+            }
+        }
+        // Both map lookups run under the draw-uniform fiber color so mip derivatives stay valid.
+        if (nxrHasSubstrateEffects && NxrMaxComponent(material[51].rgb) > 0.0) {
+            sheenColor = material[51].rgb;
+            float sheenRoughness = max(material[51].w, 0.0001);
+            if ((materialMaps & 8192) != 0) {
+                sheenColor *= NXR_SAMPLE_DATA(3, NXR_MAP_UV(16)).rgb;
+            }
+            if ((materialMaps & 16384) != 0) {
+                sheenRoughness *= NXR_SAMPLE_DATA(4, NXR_MAP_UV(17)).a;
+            }
+            // A fully black alpha texel approaches a smooth fiber lobe without dividing by zero.
+            sheenRoughness = max(sheenRoughness, 0.0001);
+            sheenInverseAlpha = 1.0 / (sheenRoughness * sheenRoughness);
+            sheenCurve = NxrSheenAlbedoCurve(sheenRoughness);
+            sheenViewAlbedo = NxrSheenAlbedo(sheenCurve, nv);
+            sheenStrength = NxrMaxComponent(sheenColor);
+        }
+        float sheenEnergy = 1.0 - sheenStrength * sheenViewAlbedo;
+        float3 singleScatter = filmCoverage > 0.0 ? filmSingle : f0 * dfg.x + f90 * dfg.y;
+        NXR_RECORD_REFLECTION(singleScatter * (specularOcclusion * coatTransmittance * sheenEnergy * fogVisibility));
+        NXR_RECORD_DIFFUSE(indirectDiffuse * (coatTransmittance * diffuseEnergy * occlusion * diffuseWeight * sheenEnergy * fogVisibility / nxrInvPi));
+        indirect = ambientIrradiance * indirectDiffuse * diffuseEnergy * occlusion * diffuseWeight;
+        if (sheenStrength > 0.0) {
+            float3 sheenAmbient = ambientIrradiance * (nxrInvPi * sheenViewAlbedo * occlusion) * sheenColor;
+            indirect = indirect * sheenEnergy + sheenAmbient;
+        }
+        ambientDiffuse = indirect;
+        if (lighting.environment.x > 0.0) {
+            float2 rotation = lighting.environment.yz;
+            float3 normalFace = NxrEnvironmentFace(normal, rotation);
+            float3 irradiance = NxrEnvironmentSample(
+                environmentMap, radianceSampler, normalFace, nxrEnvironmentMaxLevel);
+            // Keep a broad lobe pointed into the receiver's visible hemisphere.
+            float squaredRoughness = roughness * roughness;
+            float3 reflectionNormal = normal;
+            if (anisotropy > 0.0) {
+                // The displaced normal steers one PMREM sample along the narrow lobe.
+                float3 bent = NxrUnit(cross(cross(anisotropicBitangent, view), anisotropicBitangent));
+                float blend = 1.0 - anisotropy * (1.0 - roughness);
+                blend *= blend;
+                reflectionNormal = NxrUnit(mix(bent, normal, blend * blend));
+            }
+            float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
+                                     squaredRoughness * squaredRoughness));
+            float3 radiance = NxrEnvironmentRadiance(
+                environmentMap, radianceSampler, ray, roughness, rotation);
+            float3 multiScatter = filmCoverage > 0.0 ? filmMultiple : NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
+            float3 reflectedDiffuse = diffuseEnergy * indirectDiffuse / nxrInvPi;
+            float skyGain = lighting.environment.x;
+            float3 ambientSky = irradiance * (reflectedDiffuse * diffuseWeight * occlusion);
+            float3 skyResponse = ambientSky +
+                (irradiance * multiScatter + radiance * singleScatter) * specularOcclusion;
+            if (sheenStrength > 0.0) {
+                // The irradiance atlas stores the cosine integral divided by pi.
+                float3 sheenSky = irradiance * sheenColor * (sheenViewAlbedo * occlusion);
+                skyResponse = skyResponse * sheenEnergy + sheenSky;
+                // AO attenuates the broad fiber reflection along with the substrate irradiance.
+                ambientSky = ambientSky * sheenEnergy + sheenSky;
+            }
+            indirect += skyGain * skyResponse;
+            ambientDiffuse += skyGain * ambientSky;
+        }
+        if (NXR_MAY_TRANSMIT && transmission > 0.0) {
+            // Follow the ray through the thickness map and project its exit into opaque scene color.
+            float thickness = material[6].y;
+            if ((materialMaps & 32) != 0) {
+#if __METAL_VERSION__ >= 230
+                const float4 gradient = NxrPrimitiveGradient(
+                    input.volumeUv, volumeUv.zw, worldNormalAndClipW.w, edgeW, lane, true);
+#endif
+                thickness *= NXR_SAMPLE_VOLUME(thicknessMap, volumeUv.zw, gradient).g;
+            }
+            float ior = material[6].z;
+            float3 modelScale = material[8].xyz;
+            float lodScale = log2(NXR_BACKDROP_SIZE(0).x) * roughness;
+            float3 attenuation = base.rgb * (1.0 - metal);
+            float4 incident = float4(0.0);
+            if ((materialMaps & 32768) != 0) {
+                // Spectral RGB uses the authored IOR at green and the half spread on either side.
+                float spread = -material[2].w;
+                float3 indices = float3(max(1.0, ior - spread), ior, ior + spread);
+                for (int channel = 0; channel < 3; ++channel) {
+                    float index = indices[channel];
+                    float3 ray = NxrVolumeRay(view, normal, index, thickness, modelScale);
+                    float mip = lodScale * NxrSaturate(2.0 * index - 2.0);
+                    float4 sampleColor = NxrVolumeBackdrop(NXR_BACKDROP_ARGUMENTS
+                        worldPosition, ray, lighting.worldToClip, lighting.backdropUV, mip);
+                    float depth = length(ray) * material[6].w;
+                    if (depth > 0.0) {
+                        // Only the wavelength that exits on this ray contributes to the pixel.
+                        attenuation[channel] *= pow(clamp(material[7][channel], 1e-6, 1.0), depth);
+                    }
+                    incident[channel] = sampleColor[channel];
+                    incident.a += sampleColor.a;
+                }
+                // One optical coverage value represents the three refracted background footprints.
+                incident.a *= 1.0 / 3.0;
+            } else {
+                // Ordinary glass still reads the backdrop once.
+                float3 ray = NxrVolumeRay(view, normal, ior, thickness, modelScale);
+                float mip = lodScale * NxrSaturate(2.0 * ior - 2.0);
+                incident = NxrVolumeBackdrop(NXR_BACKDROP_ARGUMENTS
+                    worldPosition, ray, lighting.worldToClip, lighting.backdropUV, mip);
+                attenuation *= NxrVolumeAbsorption(material[7].rgb, length(ray) * material[6].w);
+            }
+            float3 reflection = dielectric * dfg.x + dielectricF90 * dfg.y;
+            indirect += (1.0 - reflection) * attenuation * incident.rgb * transmission;
+            opticalAlpha -= (1.0 - incident.a) * dot(attenuation, float3(1.0 / 3.0)) * transmission;
+        }
+    }
+
+    // Toon still needs light derivatives at the edge of an alpha cutout.
+    float cutoffAlpha = toon ? base.a * material[7].w : base.a;
+    bool masked = NXR_ALPHA_TEST && cutoffAlpha < material[3].z;
+    if (!toon && masked) {
+        NXR_DISCARD();
+    }
+    float3 reflected = indirect;
+    for (int index = 0; index < int(lighting.camera.w); ++index) {
+        float4 light = lighting.lights[index];
+        NxrPunctualSample directLight = NxrEvaluatePunctualLight(
+            worldPosition, light, lighting.cones[index], lighting.energy[index].w,
+            lighting.lightDecay[index / 4][index % 4]);
+        float3 direction = directLight.direction;
+        float intensity = directLight.attenuation;
+        float alignment = dot(normal, direction);
+        // Evaluate this ramp before any fragment-dependent light or shadow rejection.
+        float nl = toon ? NxrToonIrradiance(NXR_TOON_ARGUMENTS alignment, (materialMaps & 128) != 0)
+                        : NxrSaturate(alignment);
+        float coatNl = 0.0;
+#ifdef NXR_CLEARCOAT
+        if (nxrHasClearcoat && coatCoverage > 0.0) {
+            coatNl = NxrSaturate(dot(coatNormal, direction));
+        }
+#endif
+        // Layers can have different normals. Retain a light that reaches either surface.
+        if (max(nl, coatNl) <= 0.0 || intensity <= 0.0) {
+            continue;
+        }
+        if (NXR_RECEIVE_SHADOWS) {
+            intensity *= NxrShadowVisibility(NXR_SHADOW_ARGUMENTS index, worldPosition,
+                                             geometricNormal, light.xyz, NXR_SHADOW_PIXEL);
+        }
+        if (lambert) {
+            // Pure diffuse reflection requires neither a half vector nor Fresnel.
+            reflected += diffuse * lighting.energy[index].rgb * (nl * intensity);
+            continue;
+        }
+        float3 halfway = NxrUnit(direction + view);
+        float nh = NxrSaturate(dot(normal, halfway));
+        float vh = NxrSaturate(dot(view, halfway));
+        float3 specular = NxrSchlick(f0, f90, vh);
+        float3 directDiffuse = diffuse;
+        if (standard) {
+            if (diffuseRoughness > 1e-7) {
+                float tangentAlignment = dot(direction, view) - nl * nv;
+                float angular = tangentAlignment > 0.0
+                    ? tangentAlignment / max(1e-7, max(nl, nv)) : tangentAlignment;
+                float lightAlbedo = NxrRoughDiffuseAlbedo(nl, diffuseRoughness, diffuseNorm);
+                directDiffuse = diffuseSingle * (1.0 + diffuseRoughness * angular) +
+                                diffuseMultiple * max(1e-7, 1.0 - lightAlbedo);
+            }
+            float lobe;
+            if (anisotropy > 0.0) {
+                float alphaB = roughness * roughness;
+                float alphaT = mix(alphaB, 1.0, anisotropy * anisotropy);
+                float2 tl = float2(dot(anisotropicTangent, direction), dot(anisotropicBitangent, direction));
+                float2 th = float2(dot(anisotropicTangent, halfway), dot(anisotropicBitangent, halfway));
+                lobe = NxrAnisotropicGGX(float2(alphaT, alphaB), anisotropicView, tl, th, nl, nv, nh);
+            } else {
+                lobe = NxrGGX(roughness, nl, nv, nh);
+            }
+            if (filmCoverage > 0.0) {
+                specular = mix(specular, filmFresnel, filmCoverage);
+                directDiffuse *= 1.0 - NxrSchlick(dielectric, f90, vh);
+            } else {
+                float3 reflectedEnergy = NxrSchlick(dielectric, dielectricF90, vh);
+                directDiffuse *= diffuseRoughness > 1e-7
+                    ? 1.0 - reflectedEnergy : float3(1.0 - NxrMaxComponent(reflectedEnergy));
+            }
+            specular *= lobe * compensation;
+        } else {
+            float exponent = material[2].w;
+            specular *= nxrInvPi * 0.25 * (exponent * 0.5 + 1.0) * pow(nh, exponent) * channels.r;
+        }
+#ifdef NXR_CLEARCOAT
+        if (nxrHasClearcoat && coatNl > 0.0) {
+            float coatNh = NxrSaturate(dot(coatNormal, halfway));
+            float fresnel = NxrSchlick(float3(0.04), 1.0, vh).x;
+            float coatBrdf = fresnel * NxrGGX(coatRoughness, coatNl, coatNv, coatNh);
+            coatRadiance += coatBrdf * lighting.energy[index].rgb * (coatNl * intensity);
+        }
+#endif
+        float3 response = directDiffuse * diffuseWeight + specular;
+        if (sheenStrength > 0.0 && nl > 0.0) {
+            float absorbed = sheenStrength * max(sheenViewAlbedo, NxrSheenAlbedo(sheenCurve, nl));
+            response = response * (1.0 - absorbed) +
+                       sheenColor * NxrSheenBrdf(sheenInverseAlpha, nl, nv, nh);
+        }
+        reflected += response * lighting.energy[index].rgb * (nl * intensity);
+    }
+    if (toon && masked) {
+        NXR_DISCARD();
+    }
+    float3 emission = material[1].rgb;
+    if ((materialMaps & 4) != 0) {
+        emission *= NXR_SAMPLE(emissiveMap, NXR_MAP_UV(3)).rgb;
+    }
+    // The compositor and both devices blend in premultiplied linear color.
+    // Apply the uniform fade after the cutout test so the coverage boundary stays fixed.
+    float opacity = material[7].w * (material[5].x > 0.0 ? NxrSaturate(base.a) : 1.0);
+    float3 outgoing = reflected + emission;
+    float3 classicResponse = diffuse * (classicOcclusion / nxrInvPi);
+    if (cubeBlend > 0.0 && material[10].x != 0.0) {
+        // Invert the authored XYZ rotation, then apply the loaded cube's X-axis convention.
+        float3 ray = material[10].w > 0.0
+            ? refract(-view, normal, material[10].y) : reflect(-view, normal);
+        ray = float3(-dot(material[6].xyz, ray), dot(material[7].xyz, ray),
+                     dot(material[8].xyz, ray));
+        float3 cubeColor = NxrMaterialCube(environmentMap, environmentMapSampler, ray);
+        float strength = lambert ? 1.0 : channels.r;
+        if (lambert && (materialMaps & 128) != 0) {
+            strength = NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).r;
+        }
+        float weight = strength * material[10].x;
+        float3 attenuation = float3(1.0);
+        float3 contribution = float3(0.0);
+        if (cubeBlend == 1.0) {
+            attenuation = mix(float3(1.0), cubeColor, weight);
+        } else {
+            // Mix removes part of the lit response. Add preserves it.
+            attenuation = float3(cubeBlend == 2.0 ? 1.0 - weight : 1.0);
+            contribution = cubeColor * weight;
+        }
+        outgoing = outgoing * attenuation + contribution;
+        // Screen-space AO and GI only change the portion that came from lighting the surface.
+        ambientDiffuse *= attenuation;
+        classicResponse *= attenuation;
+    }
+    if (!standard) {
+        NXR_RECORD_DIFFUSE(classicResponse * fogVisibility);
+    }
+    NXR_RECORD_AMBIENT(ambientDiffuse * (coatTransmittance * fogVisibility));
+#ifdef NXR_CLEARCOAT
+    // Attenuate all light exiting the substrate, then add the top layer's reflection.
+    if (nxrHasClearcoat) {
+        outgoing = outgoing * coatTransmittance + coatCoverage * coatRadiance;
+    }
+#endif
+    NXR_OUTPUT(NxrFogged(float4(outgoing * opacity, opacity * opticalAlpha),
+                        lighting.fog, fogVisibility));
+)shader";
+
+}  // namespace XOS::Nerion::Detail
+#endif

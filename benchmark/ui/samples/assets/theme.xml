@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Theme>
+  <Resource name="color/surface" value="#F9FBFF"/>
+  <Resource name="color/primary" value="#285BC2"/>
+  <Resource name="color/muted" value="#596B87"/>
+  <Resource name="gradient/header" value="100 #FFFFFF #EDF3FF"/>
+  <Style name="HeaderCard">
+    <Item name="background-gradient" value="@gradient/header"/>
+    <Item name="corner-radius" value="10"/>
+    <Item name="border-width" value="1"/>
+    <Item name="border-color" value="#D3DFF3"/>
+    <Item name="shadow" value="0 2 3 #180A204A"/>
+    <Item name="padding-horizontal" value="8"/>
+  </Style>
+  <Style name="PrimaryButton" component="Button">
+    <Item name="button-color" value="@color/primary"/>
+    <Item name="text-color" value="#FFFFFF"/>
+    <Item name="min-height" value="34"/>
+    <Item name="corner-radius" value="8"/>
+    <Item name="focus-ring-color" value="#BDD4FF"/>
+    <Item name="pressed-color" value="#1B469B"/>
+    <Item name="font-weight" value="600"/>
+  </Style>
+  <Style name="QuietButton" parent="PrimaryButton">
+    <Item name="button-color" value="#E7EDF8"/>
+    <Item name="text-color" value="#203858"/>
+    <Item name="pressed-color" value="#C9D9F2"/>
+  </Style>
+  <Style name="Title"><Item name="font-weight" value="700"/></Style>
+  <Style name="HeadingSize"><Item name="font-size" value="23"/></Style>
+</Theme>

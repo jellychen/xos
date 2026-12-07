@@ -1,0 +1,711 @@
+/**
+ * @file text-input.cc
+ * @brief Implements optional Wayland IME and XKB keyboard events.
+ */
+
+#include "text-input.h"
+
+#include "wayland-window.h"
+#include "../../../unicode.h"
+#include "../../../../../../common/functional/scope-exit.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <limits>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <utility>
+
+namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Native text-input-v3 protocol metadata from wayland-protocols.
+ */
+extern const wl_interface kInputInterface;
+const wl_interface*       kCreateArgs[]{&kInputInterface, &wl_seat_interface};
+const wl_message          kManagerRequests[]{
+    {       "destroy",   "",     nullptr},
+    {"get_text_input", "no", kCreateArgs},
+};
+const wl_interface kManagerInterface{
+    "zwp_text_input_manager_v3",
+    1,
+    2,
+    kManagerRequests,
+    0,
+    nullptr,
+};
+const wl_message kInputRequests[]{
+    {              "destroy",     "", nullptr},
+    {               "enable",     "", nullptr},
+    {              "disable",     "", nullptr},
+    { "set_surrounding_text",  "sii", nullptr},
+    {"set_text_change_cause",    "u", nullptr},
+    {     "set_content_type",   "uu", nullptr},
+    { "set_cursor_rectangle", "iiii", nullptr},
+    {               "commit",     "", nullptr},
+};
+const wl_interface* kSurfaceArgs[]{&wl_surface_interface};
+const wl_message    kInputEvents[]{
+    {                  "enter",    "o", kSurfaceArgs},
+    {                  "leave",    "o", kSurfaceArgs},
+    {         "preedit_string", "?sii",      nullptr},
+    {          "commit_string",   "?s",      nullptr},
+    {"delete_surrounding_text",   "uu",      nullptr},
+    {                   "done",    "u",      nullptr},
+};
+const wl_interface kInputInterface{"zwp_text_input_v3", 1, 8, kInputRequests, 6, kInputEvents};
+
+/**
+ * @brief Release an owned v1 text-input-v3 protocol proxy.
+ * @param proxy Proxy to destroy, if present.
+ */
+void Destroy(wl_proxy* proxy) {
+    if (proxy) {
+        wl_proxy_marshal_flags(proxy, 0, nullptr, 1, WL_MARSHAL_FLAG_DESTROY);
+    }
+}
+
+/**
+ * @brief Choose a locale for XKB's native Compose table.
+ * @return Environment locale or C as a stable fallback.
+ */
+const char* GetLocale() {
+    for (const auto name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+        if (const auto* locale = std::getenv(name); locale && *locale) {
+            return locale;
+        }
+    }
+    return "C";
+}
+
+/**
+ * @brief Normalize key symbols used for desktop focus and editing.
+ * @param key XKB key symbol.
+ * @param control Whether a Control modifier was applied.
+ * @param shift Whether a Shift modifier was applied.
+ * @param editor Whether the focused control accepts text.
+ * @return Portable command or no value for an ordinary printable key.
+ */
+std::optional<TextCommand> GetCommand(xkb_keysym_t key, bool control, bool shift, bool editor) {
+    if (control) {
+        if (key == XKB_KEY_c || key == XKB_KEY_C || key == XKB_KEY_Insert) {
+            return TextCommand::COPY;
+        }
+        if (key == XKB_KEY_x || key == XKB_KEY_X) {
+            return TextCommand::CUT;
+        }
+        if (key == XKB_KEY_v || key == XKB_KEY_V) {
+            return TextCommand::PASTE;
+        }
+        if (key == XKB_KEY_a || key == XKB_KEY_A) {
+            return TextCommand::SELECT_ALL;
+        }
+        if (key == XKB_KEY_z || key == XKB_KEY_Z) {
+            return shift ? TextCommand::REDO : TextCommand::UNDO;
+        }
+        if (key == XKB_KEY_y || key == XKB_KEY_Y) {
+            return TextCommand::REDO;
+        }
+    }
+    if (shift && key == XKB_KEY_Insert) {
+        return TextCommand::PASTE;
+    }
+    if (shift && key == XKB_KEY_Delete) {
+        return TextCommand::CUT;
+    }
+    switch (key) {
+    case XKB_KEY_Left:         return TextCommand::LEFT;
+    case XKB_KEY_Right:        return TextCommand::RIGHT;
+    case XKB_KEY_Up:           return TextCommand::UP;
+    case XKB_KEY_Down:         return TextCommand::DOWN;
+    case XKB_KEY_Home:         return TextCommand::HOME;
+    case XKB_KEY_End:          return TextCommand::END;
+    case XKB_KEY_BackSpace:    return TextCommand::BACKSPACE;
+    case XKB_KEY_Delete:       return TextCommand::DELETE_FORWARD;
+    case XKB_KEY_Return:
+    case XKB_KEY_KP_Enter:     return TextCommand::ENTER;
+    case XKB_KEY_Tab:
+    case XKB_KEY_ISO_Left_Tab: return TextCommand::TAB;
+    case XKB_KEY_Escape:       return TextCommand::ESCAPE;
+    case XKB_KEY_space:        return editor ? std::nullopt : std::optional(TextCommand::ACTIVATE);
+    }
+    return {};
+}
+
+/**
+ * @brief Determine whether two snapshots refer to the same surrounding-text range.
+ * @param left Previously advertised editor state.
+ * @param right Current editor state.
+ * @return True when the text and range still identify the same bytes.
+ */
+bool SameSurrounding(const TextInputState& left, const TextInputState& right) {
+    return left.text_ == right.text_ && left.anchor_ == right.anchor_ &&
+           left.caret_ == right.caret_ && left.marked_replacement_ == right.marked_replacement_;
+}
+
+/**
+ * @brief Determine whether consecutive editor snapshots require a protocol commit.
+ * @param left Previously advertised state.
+ * @param right Current state.
+ * @return True when native input method options or coordinates changed.
+ */
+bool Changed(const TextInputState& left, const TextInputState& right) {
+    return left.enabled_ != right.enabled_ || left.multiline_ != right.multiline_ ||
+           left.numeric_ != right.numeric_ || left.password_ != right.password_ ||
+           !SameSurrounding(left, right) || left.x_ != right.x_ || left.y_ != right.y_ ||
+           left.height_ != right.height_;
+}
+
+/**
+ * @brief Test whether an acknowledgement is recent enough, including serial rollover.
+ * @param serial Incoming native commit count.
+ * @param reference Client commit being checked.
+ * @return True when the acknowledgement is no older than the reference commit.
+ */
+bool IsCurrent(std::uint32_t serial, std::uint32_t reference) noexcept {
+    return serial - reference <= std::numeric_limits<std::int32_t>::max();
+}
+
+}
+
+/**
+ * @brief Set up the keyboard layout and locale composition engines.
+ */
+WaylandTextInput::WaylandTextInput() : xkb_(xkb_context_new(XKB_CONTEXT_NO_FLAGS)) {
+    if (xkb_) {
+        if (auto* table = xkb_compose_table_new_from_locale(
+                xkb_, GetLocale(), XKB_COMPOSE_COMPILE_NO_FLAGS)) {
+            compose_ = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS);
+            xkb_compose_table_unref(table);
+        }
+    }
+}
+
+/**
+ * @brief Retire native keyboard and input method resources before disconnect.
+ */
+WaylandTextInput::~WaylandTextInput() {
+    SetSeat(nullptr);
+    Destroy(manager_);
+    xkb_compose_state_unref(compose_);
+    xkb_state_unref(keys_);
+    xkb_context_unref(xkb_);
+}
+
+/**
+ * @brief Replace the seat and its keyboard or IME state.
+ * @param seat New borrowed seat or null.
+ */
+void WaylandTextInput::SetSeat(wl_seat* seat) {
+    if (seat == seat_) {
+        return;
+    }
+    SetKeyboard(nullptr);
+    Destroy(std::exchange(input_, nullptr));
+    input_target_ = nullptr;
+    ClearInputState();
+    seat_ = seat;
+    BindSeat();
+}
+
+/**
+ * @brief Subscribe to the keyboard keymap, focus, and modifier events.
+ * @param keyboard Owned native keyboard or null.
+ */
+void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
+    if (keyboard_ == keyboard) {
+        return;
+    }
+    SetKeyboardTarget(nullptr);
+    if (keyboard_) {
+        if (wl_keyboard_get_version(keyboard_) >= WL_KEYBOARD_RELEASE_SINCE_VERSION) {
+            wl_keyboard_release(keyboard_);
+        } else {
+            wl_keyboard_destroy(keyboard_);
+        }
+    }
+    keyboard_ = keyboard;
+    if (!keyboard_) {
+        return;
+    }
+    static const wl_keyboard_listener kListener = [] {
+        wl_keyboard_listener listener{};
+        listener.keymap =
+            [](void* data, wl_keyboard*, std::uint32_t format, int fd, std::uint32_t size) {
+                auto& self = *static_cast<WaylandTextInput*>(data);
+                if (self.xkb_ && format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
+                    // The compositor writes a NUL-terminated keymap into the shared descriptor.
+                    auto* bytes = static_cast<const char*>(
+                        mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+                    if (bytes != MAP_FAILED) {
+                        auto* map = xkb_keymap_new_from_buffer(
+                            self.xkb_,
+                            bytes,
+                            bytes[size - 1] == '\0' ? size - 1 : size,
+                            XKB_KEYMAP_FORMAT_TEXT_V1,
+                            XKB_KEYMAP_COMPILE_NO_FLAGS);
+                        munmap(const_cast<char*>(bytes), size);
+                        if (map) {
+                            self.ResetCompose();
+                            xkb_state_unref(self.keys_);
+                            self.keys_ = xkb_state_new(map);
+                            xkb_keymap_unref(map);
+                        }
+                    }
+                }
+                close(fd);
+            };
+        listener.enter =
+            [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
+                auto& self = *static_cast<WaylandTextInput*>(data);
+                self.SetKeyboardTarget(
+                    static_cast<WaylandWindow*>(wl_surface_get_user_data(surface)));
+            };
+        listener.leave = [](void* data, wl_keyboard*, std::uint32_t, wl_surface*) {
+            static_cast<WaylandTextInput*>(data)->SetKeyboardTarget(nullptr);
+        };
+        listener.key = [](void* data,
+                          wl_keyboard*,
+                          std::uint32_t serial,
+                          std::uint32_t,
+                          std::uint32_t key,
+                          std::uint32_t state) {
+            if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+                static_cast<WaylandTextInput*>(data)->Key(serial, key);
+            }
+        };
+        listener.modifiers = [](void* data,
+                                wl_keyboard*,
+                                std::uint32_t,
+                                std::uint32_t depressed,
+                                std::uint32_t latched,
+                                std::uint32_t locked,
+                                std::uint32_t group) {
+            if (auto* keys = static_cast<WaylandTextInput*>(data)->keys_) {
+                xkb_state_update_mask(keys, depressed, latched, locked, 0, 0, group);
+            }
+        };
+        listener.repeat_info = [](void*, wl_keyboard*, std::int32_t, std::int32_t) {};
+        return listener;
+    }();
+    wl_keyboard_add_listener(keyboard_, &kListener, this);
+}
+
+/**
+ * @brief Publish a compositor keyboard focus transition to its affected views.
+ * @param target Borrowed window becoming focused, or null on loss of focus.
+ */
+void WaylandTextInput::SetKeyboardTarget(WaylandWindow* target) noexcept {
+    if (keyboard_target_ == target) {
+        return;
+    }
+    ResetCompose();
+    if (auto* previous = std::exchange(keyboard_target_, target)) {
+        previous->OnKeyboardFocusChanged(false);
+    }
+    if (target) {
+        target->OnKeyboardFocusChanged(true);
+    }
+}
+
+/**
+ * @brief Reset XKB and release the unfinished sequence's editor identity.
+ */
+void WaylandTextInput::ResetCompose() noexcept {
+    if (compose_) {
+        xkb_compose_state_reset(compose_);
+    }
+    compose_focus_session_.reset();
+}
+
+/**
+ * @brief Keep local Compose within the editor that received its first key.
+ * @param state Current editor snapshot from the keyboard target.
+ */
+void WaylandTextInput::ResetComposeIfFocusChanged(const TextInputState& state) noexcept {
+    if (compose_focus_session_ &&
+        (!state.enabled_ || *compose_focus_session_ != state.focus_session_)) {
+        ResetCompose();
+    }
+}
+
+/**
+ * @brief Bind the optional global Wayland input-method client protocol.
+ * @param registry Borrowed Wayland registry.
+ * @param id Advertised manager identity.
+ */
+void WaylandTextInput::Bind(wl_registry* registry, std::uint32_t id) {
+    if (!manager_) {
+        manager_    = static_cast<wl_proxy*>(wl_registry_bind(registry, id, &kManagerInterface, 1));
+        manager_id_ = id;
+        BindSeat();
+    }
+}
+
+/**
+ * @brief Drop the protocol objects when the compositor removes the input global.
+ * @param id Removed global name.
+ */
+void WaylandTextInput::Remove(std::uint32_t id) {
+    if (manager_ && manager_id_ == id) {
+        Destroy(std::exchange(input_, nullptr));
+        Destroy(std::exchange(manager_, nullptr));
+        input_target_ = nullptr;
+        ClearInputState();
+    }
+}
+
+/**
+ * @brief Remove all non-owning references to the closing toplevel.
+ * @param view Closing Wayland window.
+ */
+void WaylandTextInput::Unregister(WaylandWindow* view) noexcept {
+    if (keyboard_target_ == view) {
+        ResetCompose();
+        keyboard_target_ = nullptr;
+    }
+    if (input_target_ == view) {
+        input_target_ = nullptr;
+        ClearInputState();
+    }
+}
+
+/**
+ * @brief Reset buffered edits so a native event cannot carry them into a different focus session.
+ */
+void WaylandTextInput::ClearPendingInput() noexcept {
+    preedit_.reset();
+    commit_.reset();
+    delete_before_ = 0;
+    delete_after_  = 0;
+    preedit_start_ = -1;
+    preedit_end_   = -1;
+}
+
+/**
+ * @brief Forget all editor snapshots on native focus loss or protocol replacement.
+ */
+void WaylandTextInput::ClearInputState() noexcept {
+    ClearPendingInput();
+    submitted_ = {};
+    surrounding_.reset();
+    deferred_ime_state_.reset();
+    deferred_external_change_ = false;
+    awaiting_serial_          = false;
+    composing_                = false;
+}
+
+/**
+ * @brief Distinguish a new external change from a previously deferred IME result.
+ * @param state Current snapshot of the same editor while awaiting a matching done.
+ */
+void WaylandTextInput::RecordExternalChange(const TextInputState& state) {
+    if (!deferred_external_change_) {
+        const auto& imeState      = deferred_ime_state_ ? *deferred_ime_state_ : submitted_;
+        deferred_external_change_ = !SameSurrounding(imeState, state);
+    }
+}
+
+/**
+ * @brief Submit candidate coordinates, content purpose and nearby text to the active IME.
+ * @param view Source native window.
+ * @param state Current client editor context.
+ */
+void WaylandTextInput::Update(WaylandWindow* view, const TextInputState& state) {
+    if (view == keyboard_target_) {
+        // Local XKB composition is independent of the optional text-input-v3 context.
+        ResetComposeIfFocusChanged(state);
+    }
+    SubmitState(view, state, false);
+}
+
+/**
+ * @brief Send changed native state, starting a fresh session for a different editor.
+ * @param view Native editor window.
+ * @param state Current editor snapshot.
+ * @param fromInputMethod True when the compositor caused the context change.
+ */
+void WaylandTextInput::SubmitState(
+    WaylandWindow*        view,
+    const TextInputState& state,
+    bool                  fromInputMethod) {
+    if (!input_ || input_target_ != view || dispatching_ || view->IsClosed()) {
+        return;
+    }
+    const bool newEditor = state.enabled_ && (!submitted_.enabled_ ||
+                                              submitted_.focus_session_ != state.focus_session_ ||
+                                              submitted_.password_ != state.password_);
+    if (!newEditor && awaiting_serial_ && state.enabled_) {
+        // The compositor has not yet acknowledged the last client state. Keep the source of
+        // deferred changes without sending a new revision ahead of that acknowledgement.
+        if (fromInputMethod) {
+            deferred_ime_state_ = state;
+        } else {
+            RecordExternalChange(state);
+        }
+        return;
+    }
+    if (!newEditor && !Changed(submitted_, state)) {
+        deferred_ime_state_.reset();
+        deferred_external_change_ = false;
+        return;
+    }
+    constexpr std::size_t kSurroundingLimit = 4000;
+    auto surrounding = state.enabled_ ? (newEditor || !SameSurrounding(submitted_, state)
+                                             ? MakeUtf8SurroundingText(state, kSurroundingLimit)
+                                             : surrounding_)
+                                      : std::nullopt;
+    if (!state.enabled_) {
+        wl_proxy_marshal_flags(input_, 2, nullptr, 1, 0);
+        ClearInputState();
+    } else {
+        // A new enable clears any prior private or no-longer-representable surrounding text.
+        const bool reset = newEditor || surrounding_.has_value() != surrounding.has_value();
+        if (reset) {
+            if (newEditor) {
+                ClearPendingInput();
+                awaiting_serial_   = false;
+                composing_         = false;
+                activation_serial_ = serial_ + 1;
+            }
+            wl_proxy_marshal_flags(input_, 1, nullptr, 1, 0);
+        }
+        constexpr std::uint32_t kPasswordHints   = 0x40 | 0x80;
+        constexpr std::uint32_t kMultilineHint   = 0x200;
+        constexpr std::uint32_t kNumberPurpose   = 3;
+        constexpr std::uint32_t kPasswordPurpose = 8;
+        const auto              hint =
+            state.password_ ? kPasswordHints : (state.multiline_ ? kMultilineHint : 0u);
+        const auto purpose =
+            state.password_ ? kPasswordPurpose : (state.numeric_ ? kNumberPurpose : 0u);
+        wl_proxy_marshal_flags(input_, 5, nullptr, 1, 0, hint, purpose);
+        if (surrounding && (reset || surrounding != surrounding_)) {
+            if ((!fromInputMethod || deferred_external_change_) && !newEditor) {
+                constexpr std::uint32_t kOtherChange = 1;
+                wl_proxy_marshal_flags(input_, 4, nullptr, 1, 0, kOtherChange);
+            }
+            wl_proxy_marshal_flags(
+                input_,
+                3,
+                nullptr,
+                1,
+                0,
+                surrounding->text_.c_str(),
+                static_cast<int>(surrounding->cursor_),
+                static_cast<int>(surrounding->anchor_));
+            surrounding_serial_ = serial_ + 1;
+        }
+        wl_proxy_marshal_flags(
+            input_,
+            6,
+            nullptr,
+            1,
+            0,
+            static_cast<int>(state.x_),
+            static_cast<int>(state.y_),
+            1,
+            std::max(1, static_cast<int>(state.height_)));
+    }
+    submitted_   = state;
+    surrounding_ = std::move(surrounding);
+    deferred_ime_state_.reset();
+    deferred_external_change_ = false;
+    wl_proxy_marshal_flags(input_, 7, nullptr, 1, 0);
+    ++serial_;
+}
+
+/**
+ * @brief Register a text-input-v3 object and process its batched events.
+ */
+void WaylandTextInput::BindSeat() {
+    if (!manager_ || !seat_ || input_) {
+        return;
+    }
+    input_ = wl_proxy_marshal_flags(manager_, 1, &kInputInterface, 1, 0, nullptr, seat_);
+    if (!input_) {
+        return;
+    }
+    serial_ = 0;
+    static void (*kListener[])(void){
+        reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*, wl_surface* surface) {
+            auto& self         = *static_cast<WaylandTextInput*>(data);
+            self.input_target_ = static_cast<WaylandWindow*>(wl_surface_get_user_data(surface));
+            self.ClearInputState();
+            if (auto* view = self.input_target_) {
+                self.Update(view, view->GetEditorState());
+            }
+        }),
+        reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*, wl_surface*) {
+            auto& self = *static_cast<WaylandTextInput*>(data);
+            auto* view = std::exchange(self.input_target_, nullptr);
+            self.ClearInputState();
+            if (view) {
+                TextInputEvent event;
+                event.type_ = TextInputEvent::Type::UNMARK;
+                view->ForwardTextInput(event);
+            }
+        }),
+        reinterpret_cast<void (*)(void)>(
+            +[](void* data, wl_proxy*, const char* text, int start, int end) {
+                auto& self          = *static_cast<WaylandTextInput*>(data);
+                self.preedit_       = text ? std::optional<std::string>(text) : std::nullopt;
+                self.preedit_start_ = start;
+                self.preedit_end_   = end;
+            }),
+        reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*, const char* text) {
+            static_cast<WaylandTextInput*>(data)->commit_ =
+                text ? std::optional<std::string>(text) : std::nullopt;
+        }),
+        reinterpret_cast<void (*)(void)>(
+            +[](void* data, wl_proxy*, std::uint32_t before, std::uint32_t after) {
+                auto& self          = *static_cast<WaylandTextInput*>(data);
+                self.delete_before_ = before;
+                self.delete_after_  = after;
+            }),
+        reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*, std::uint32_t serial) {
+            static_cast<WaylandTextInput*>(data)->Done(serial);
+        }),
+    };
+    wl_proxy_add_listener(input_, kListener, this);
+}
+
+/**
+ * @brief Translate the XKB key symbol and optional local compose sequence.
+ * @param serial Compositor keyboard serial.
+ * @param key Native Wayland evdev key number.
+ */
+void WaylandTextInput::Key(std::uint32_t serial, std::uint32_t key) {
+    if (!keys_ || !keyboard_target_) {
+        return;
+    }
+    auto* view = keyboard_target_;
+    view->RecordKeyboardSerial(serial);
+    const auto state = view->GetEditorState();
+    ResetComposeIfFocusChanged(state);
+    const auto code   = key + 8;
+    const auto symbol = xkb_state_key_get_one_sym(keys_, code);
+    const bool shift =
+        xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+    const bool control =
+        xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+    if (const auto command = GetCommand(symbol, control, shift, state.enabled_)) {
+        if (view->ForwardTextInput(
+                MakeTextCommand(*command, shift || symbol == XKB_KEY_ISO_Left_Tab))) {
+            return;
+        }
+    }
+    if (!state.enabled_ || control) {
+        return;
+    }
+
+    char text[128]{};
+    if (compose_ && xkb_compose_state_feed(compose_, symbol) == XKB_COMPOSE_FEED_ACCEPTED) {
+        const auto status = xkb_compose_state_get_status(compose_);
+        if (status == XKB_COMPOSE_COMPOSING) {
+            compose_focus_session_ = state.focus_session_;
+            return;
+        }
+        if (status == XKB_COMPOSE_COMPOSED) {
+            xkb_compose_state_get_utf8(compose_, text, sizeof(text));
+            ResetCompose();
+        } else if (status == XKB_COMPOSE_CANCELLED) {
+            ResetCompose();
+            return;
+        }
+    }
+    if (!text[0]) {
+        xkb_state_key_get_utf8(keys_, code, text, sizeof(text));
+    }
+    if (static_cast<unsigned char>(text[0]) >= 32 && text[0] != 127) {
+        TextInputEvent event;
+        event.type_ = TextInputEvent::Type::COMMIT;
+        event.text_ = ToUtf16(text);
+        view->ForwardTextInput(event);
+    }
+}
+
+/**
+ * @brief Apply an input-method transaction, then refresh the context once.
+ * @param serial Last compositor-acknowledged client commit.
+ */
+void WaylandTextInput::Done(std::uint32_t serial) {
+    auto view =
+        input_target_
+            ? std::static_pointer_cast<WaylandWindow>(input_target_->weak_from_this().lock())
+            : nullptr;
+    const auto result  = std::exchange(commit_, {});
+    const auto preedit = std::exchange(preedit_, {});
+    const auto before  = std::exchange(delete_before_, 0);
+    const auto after   = std::exchange(delete_after_, 0);
+    const auto start   = std::exchange(preedit_start_, -1);
+    const auto end     = std::exchange(preedit_end_, -1);
+    if (!view || !submitted_.enabled_ || !IsCurrent(serial, activation_serial_)) {
+        return;
+    }
+
+    auto       state    = view->GetEditorState();
+    const auto focus    = submitted_.focus_session_;
+    const auto password = submitted_.password_;
+    if (!state.enabled_ || state.focus_session_ != focus || state.password_ != password) {
+        SubmitState(view.get(), state, false);
+        return;
+    }
+
+    if (awaiting_serial_) {
+        // A programmatic edit can precede the acknowledgement without an intervening draw.
+        RecordExternalChange(state);
+    }
+    awaiting_serial_                   = serial != serial_;
+    const Utf8SurroundingText* context = nullptr;
+    if ((before || after) && surrounding_ && IsCurrent(serial, surrounding_serial_) &&
+        SameSurrounding(state, submitted_)) {
+        context = &*surrounding_;
+    }
+    const auto edit = MakeUtf8SurroundingEdit(
+        state,
+        context,
+        before,
+        after,
+        result ? std::optional<std::string_view>(*result) : std::nullopt);
+    const bool hasPreedit = preedit && !preedit->empty();
+    if (!edit && !composing_ && !hasPreedit) {
+        SubmitState(view.get(), state, true);
+        return;
+    }
+    {
+        dispatching_ = true;
+        const XOS::Common::ScopeExit finish([&]() noexcept { dispatching_ = false; });
+        if (edit) {
+            view->ForwardTextInput(*edit);
+        } else if (composing_ && !hasPreedit) {
+            TextInputEvent event;
+            event.type_ = TextInputEvent::Type::UNMARK;
+            view->ForwardTextInput(event);
+        }
+
+        if (input_target_ != view.get() || view->IsClosed()) {
+            return;
+        }
+        state = view->GetEditorState();
+        const bool sameEditor =
+            state.enabled_ && state.focus_session_ == focus && state.password_ == password;
+        composing_ = sameEditor && hasPreedit;
+        if (composing_) {
+            TextInputEvent event;
+            event.type_            = TextInputEvent::Type::MARK;
+            event.text_            = ToUtf16(*preedit);
+            event.mark_start_      = GetUtf16Offset(*preedit, start).value_or(event.text_.size());
+            event.mark_end_        = GetUtf16Offset(*preedit, end).value_or(event.text_.size());
+            event.hide_mark_caret_ = start == -1 && end == -1;
+            view->ForwardTextInput(event);
+            state = view->GetEditorState();
+        }
+    }
+    if (input_target_ == view.get() && !view->IsClosed()) {
+        SubmitState(view.get(), state, true);
+    }
+}
+
+}

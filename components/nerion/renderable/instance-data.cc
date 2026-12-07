@@ -1,0 +1,78 @@
+/**
+ * @file instance-data.cc
+ * @brief Validate and share local mesh instance data.
+ */
+
+#include "instance-data.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace XOS::Nerion {
+
+/**
+ * @brief Initialize the editable slots with the neutral instance values.
+ * @param count Maximum number of slots this array can render.
+ */
+InstanceData::InstanceData(std::size_t count) : instances_(count) {
+}
+
+/**
+ * @brief Adopt imported instance streams after checking their shared dimensions and values.
+ * @param instances Local transforms and colors supplied in file order.
+ * @param attributes Optional extra scalar or vector values per instance.
+ */
+InstanceData::InstanceData(
+    std::vector<MeshInstance>&&      instances,
+    std::vector<InstanceAttribute>&& attributes)
+    : instances_(std::move(instances)) {
+    for (const auto& instance : instances_) {
+        Validate(instance);
+    }
+    if (attributes.empty()) {
+        return;
+    }
+    // Sort by name once so queries do not scan the custom attribute array.
+    std::ranges::sort(attributes, {}, &InstanceAttribute::name_);
+    std::string_view previous;
+    for (const auto& attribute : attributes) {
+        if (!attribute.name_.starts_with('_') || attribute.name_ == previous ||
+            attribute.components_ == 0 || attribute.components_ > 16 ||
+            attribute.values_.size() % attribute.components_ != 0 ||
+            attribute.values_.size() / attribute.components_ != instances_.size()) {
+            throw std::invalid_argument("Invalid custom mesh instance attribute");
+        }
+        previous = attribute.name_;
+    }
+    attributes_ = std::make_shared<const std::vector<InstanceAttribute>>(std::move(attributes));
+}
+
+/**
+ * @brief Reject matrix values that would invalidate culling or projection.
+ * @param instance Transform and color authored for a single instance.
+ */
+void InstanceData::Validate(const MeshInstance& instance) {
+    const auto& matrix = instance.matrix_;
+    const auto& color  = instance.color_;
+    if (matrix[3] != 0 || matrix[7] != 0 || matrix[11] != 0 || matrix[15] != 1 ||
+        !std::ranges::all_of(matrix, [](float entry) { return std::isfinite(entry); }) ||
+        !std::isfinite(color.x_) || !std::isfinite(color.y_) || !std::isfinite(color.z_)) {
+        throw std::invalid_argument("Mesh instance requires a finite affine matrix and RGB color");
+    }
+}
+
+/**
+ * @brief Look up a semantic in the immutable attribute array.
+ * @param name Case-sensitive name supplied by the caller.
+ * @return Attribute record or null when absent.
+ */
+const InstanceAttribute* InstanceData::Attribute(std::string_view name) const noexcept {
+    if (!attributes_) {
+        return nullptr;
+    }
+    const auto entry = std::ranges::lower_bound(*attributes_, name, {}, &InstanceAttribute::name_);
+    return entry != attributes_->end() && entry->name_ == name ? &*entry : nullptr;
+}
+
+}  // namespace XOS::Nerion

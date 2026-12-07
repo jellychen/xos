@@ -1,0 +1,792 @@
+/**
+ * @file wayland-window.cc
+ * @brief Implements xdg-shell configuration and EGL or shared-memory presentation.
+ */
+
+#include "wayland-window.h"
+
+#include "wayland-clipboard.h"
+
+#include "shm-buffer.h"
+#include "text-input.h"
+#include "wayland-connection.h"
+#include "xdg-activation.h"
+#include "xdg-shell.h"
+#include "../egl-renderer.h"
+#include "../../../pointer-event.h"
+#include "../../../../../../common/functional/scope-exit.h"
+#include "../../../window-options.h"
+
+#include "include/core/SkPixmap.h"
+
+#include <algorithm>
+#include <span>
+#include <utility>
+#include <wayland-egl.h>
+
+namespace XOS::UI::Detail {
+
+/**
+ * @brief Create and commit an empty xdg-shell surface to request its initial configure.
+ * @param backend Borrowed native Wayland runtime.
+ * @param options Initial client dimensions, title and behavior.
+ */
+WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& options)
+    : Window(options),
+      backend_(backend),
+      try_egl_(options.render_mode_ == RenderMode::GPU),
+      width_(options.width_),
+      height_(options.height_),
+      normal_width_(options.width_),
+      normal_height_(options.height_),
+      resizable_(options.resizable_) {
+    SetNativeKeyboardFocus(false);
+    surface_ = wl_compositor_create_surface(backend_.GetCompositor());
+    if (!surface_) {
+        return;
+    }
+    static const wl_surface_listener kSurfaceListener = [] {
+        wl_surface_listener listener{};
+        listener.enter = OnEnter;
+        listener.leave = OnLeave;
+        return listener;
+    }();
+    wl_surface_add_listener(surface_, &kSurfaceListener, this);
+    shell_surface_ = XdgShell::CreateSurface(backend_.GetShell(), surface_);
+    if (!shell_surface_) {
+        return;
+    }
+    static void (*kConfigureListener[])(void) = {reinterpret_cast<void (*)(void)>(OnConfigure)};
+    wl_proxy_add_listener(shell_surface_, kConfigureListener, this);
+    if (options.popup_placement_) {
+        const auto parent = std::dynamic_pointer_cast<WaylandWindow>(options.owner_);
+        if (!parent || !parent->SupportsNativeToolPopup()) {
+            return;
+        }
+        popup_ = XdgShell::CreatePopup(
+            backend_.GetShell(), shell_surface_, parent->shell_surface_, *options.popup_placement_);
+        if (!popup_) {
+            return;
+        }
+        static void (*kPopupListener[])(void) = {
+            reinterpret_cast<void (*)(void)>(OnPopupConfigure),
+            reinterpret_cast<void (*)(void)>(OnPopupDone),
+            reinterpret_cast<void (*)(void)>(+[](void*, wl_proxy*, std::uint32_t) {}),
+        };
+        wl_proxy_add_listener(popup_, kPopupListener, this);
+        popup_placement_ = options.popup_placement_;
+        scale_           = parent->scale_;
+        wl_surface_commit(surface_);
+        return;
+    }
+    toplevel_ = XdgShell::CreateToplevel(shell_surface_);
+    if (!toplevel_) {
+        return;
+    }
+    static void (*kToplevelListener[])(void) = {
+        reinterpret_cast<void (*)(void)>(OnToplevelConfigure),
+        reinterpret_cast<void (*)(void)>(OnClose),
+    };
+    wl_proxy_add_listener(toplevel_, kToplevelListener, this);
+    SetNativeTitle(options.title_);
+    XdgShell::SetAppId(toplevel_, "nxr-ui");
+    if (auto owner = std::dynamic_pointer_cast<WaylandWindow>(options.owner_)) {
+        XdgShell::SetParent(toplevel_, owner->toplevel_);
+    }
+    static void (*kDecorationListener[])(void) = {
+        reinterpret_cast<void (*)(void)>(OnDecoration),
+    };
+    decoration_ = XdgShell::RequestDecoration(
+        backend_.GetDecorationManager(), toplevel_, options.borderless_, kDecorationListener, this);
+    XdgShell::SetSizeLimits(
+        toplevel_,
+        options.resizable_ ? options.min_width_ : width_,
+        options.resizable_ ? options.min_height_ : height_,
+        options.resizable_ ? options.max_width_ : width_,
+        options.resizable_ ? options.max_height_ : height_);
+
+    wl_surface_commit(surface_);
+}
+
+/**
+ * @brief Release the native role objects in reverse order.
+ */
+WaylandWindow::~WaylandWindow() {
+    DestroyNative();
+}
+
+/**
+ * @brief Check whether a toplevel was created.
+ * @return True for a valid native role.
+ */
+bool WaylandWindow::IsValid() const noexcept {
+    return toplevel_ || popup_;
+}
+
+/**
+ * @brief Check whether the mapped toplevel can own a repositionable compositor popup.
+ * @return True when the installed xdg-shell version supports the required lifecycle.
+ */
+bool WaylandWindow::SupportsNativeToolPopup() const noexcept {
+    return toplevel_ && mapped_ && wl_proxy_get_version(shell_surface_) >= 3;
+}
+
+/**
+ * @brief Reposition a menu only after the first surface commit and only when its anchor changes.
+ * @param owner Parent Wayland window originally assigned to the native role.
+ * @param placement New owner-relative geometry.
+ * @return True when retained or forwarded to the compositor.
+ */
+bool WaylandWindow::PositionNativeToolPopup(Window& owner, const ToolPopupPlacement& placement) {
+    if (!popup_ || GetOwner().get() != &owner) {
+        return false;
+    }
+    if (!mapped_ || (popup_placement_ && popup_placement_->anchor_ == placement.anchor_ &&
+                     popup_placement_->size_ == placement.size_ &&
+                     popup_placement_->align_right_ == placement.align_right_)) {
+        return true;
+    }
+    if (!XdgShell::RepositionPopup(backend_.GetShell(), popup_, placement, ++reposition_token_)) {
+        return false;
+    }
+    popup_placement_ = placement;
+    return true;
+}
+
+/**
+ * @brief Unmap and retire the popup role before another can be put on the compositor stack.
+ */
+void WaylandWindow::DismissNativeToolPopup() noexcept {
+    XdgShell::Destroy(std::exchange(popup_, nullptr));
+}
+
+/**
+ * @brief Use the compositor-chosen popup size on the corresponding xdg_surface transaction.
+ * @param data Borrowed window wrapper.
+ * @param popup Proxy carrying this geometry.
+ * @param x Applied screen-independent horizontal position.
+ * @param y Applied screen-independent vertical position.
+ * @param width Logical width chosen by the compositor.
+ * @param height Logical height chosen by the compositor.
+ */
+void WaylandWindow::OnPopupConfigure(
+    void*     data,
+    wl_proxy* popup,
+    int       x,
+    int       y,
+    int       width,
+    int       height) {
+    static_cast<void>(popup);
+    static_cast<void>(x);
+    static_cast<void>(y);
+    auto& self              = *static_cast<WaylandWindow*>(data);
+    self.pending_configure_ = ToplevelConfiguration{width, height, false};
+}
+
+/**
+ * @brief Close when the compositor dismisses the transient surface.
+ * @param data Borrowed window wrapper.
+ * @param popup Role carrying the dismissal.
+ */
+void WaylandWindow::OnPopupDone(void* data, wl_proxy* popup) {
+    static_cast<void>(popup);
+    auto& self = *static_cast<WaylandWindow*>(data);
+    self.Close();
+    if (const auto owner = self.GetOwner()) {
+        owner->RequestFrame();
+    }
+}
+
+/**
+ * @brief Forward normalized Wayland input.
+ * @param event Window-local logical event.
+ * @param serial Compositor serial for the primary press.
+ */
+void WaylandWindow::ForwardPointer(PointerEvent event, std::uint32_t serial) {
+    if (serial && !IsClosed() && !IsInputBlocked()) {
+        backend_.RecordActivationInput(surface_, serial);
+    }
+    if (event.type_ == PointerEvent::Type::DOWN && !IsClosed() && !IsInputBlocked() &&
+        ResizeFromEdge(event, serial)) {
+        return;
+    }
+    const auto        previous = std::exchange(move_serial_, serial);
+    XOS::Common::ScopeExit restore([&]() noexcept { move_serial_ = previous; });
+    DispatchPointer(event);
+}
+
+/**
+ * @brief Forward Wayland text input to the focused window client.
+ * @param event Translated input.
+ * @return True if consumed.
+ */
+bool WaylandWindow::ForwardTextInput(const TextInputEvent& event) {
+    return DispatchTextInput(event);
+}
+
+/**
+ * @brief Make compositor focus available to the hosted editor.
+ * @param focused True when the window receives keyboard focus.
+ */
+void WaylandWindow::OnKeyboardFocusChanged(bool focused) noexcept {
+    SetNativeKeyboardFocus(focused);
+}
+
+/**
+ * @brief Return the view editor state for protocol context and candidate placement.
+ * @return Current editor state.
+ */
+TextInputState WaylandWindow::GetEditorState() const {
+    return QueryTextInput();
+}
+
+/**
+ * @brief Stop hover-style resolution after a compositor leave event.
+ */
+void WaylandWindow::ForwardPointerLeave() {
+    DispatchPointerLeave();
+}
+
+/**
+ * @brief Share the requested client cursor with the active pointer seat.
+ * @param cursor Portable shape and optional custom image.
+ */
+void WaylandWindow::SetNativeCursor(const Cursor& cursor) {
+    backend_.SetPointerCursor(this, cursor);
+}
+
+/**
+ * @brief Hand the current implicit pointer grab to the Wayland compositor.
+ * @return True when the move request was sent for a valid seat and press.
+ */
+bool WaylandWindow::BeginNativeMove() {
+    if (auto* seat = backend_.GetSeat(); toplevel_ && seat && move_serial_) {
+        XdgShell::Move(toplevel_, seat, move_serial_);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Record genuine seat input for clipboard and window activation.
+ * @param serial Compositor-issued keyboard serial.
+ */
+void WaylandWindow::RecordKeyboardSerial(std::uint32_t serial) noexcept {
+    backend_.Clipboard().SetSerial(serial);
+    backend_.RecordActivationInput(surface_, serial);
+}
+
+/**
+ * @brief Set plain text using the seat's latest input event.
+ * @param text Validated UTF-16 clipboard content.
+ * @return True when submitted.
+ */
+bool WaylandWindow::SetNativeClipboardText(std::u16string_view text) {
+    return backend_.Clipboard().SetText(text);
+}
+
+/**
+ * @brief Register a one-shot asynchronous Wayland clipboard receiver.
+ * @param callback Owned result callback.
+ * @return True for an accepted read.
+ */
+bool WaylandWindow::RequestNativeClipboardText(ClipboardTextCallback callback) {
+    return backend_.Clipboard().RequestText(std::move(callback));
+}
+
+/**
+ * @brief Forward updated editor context to the seat input adapter.
+ * @param state Portable current editor state.
+ */
+void WaylandWindow::UpdateNativeTextInput(const TextInputState& state) {
+    backend_.GetTextInput().Update(this, state);
+}
+
+/**
+ * @brief Select the highest participating output scale.
+ * @param removed Output removed from the registry, if any.
+ */
+void WaylandWindow::UpdateOutputs(wl_output* removed) {
+    if (removed) {
+        outputs_.erase(removed);
+    }
+    int   scale = 1;
+    float rate  = 0;
+    for (auto* native : outputs_) {
+        const auto output = backend_.GetOutput(native);
+        if (output.scale_ >= scale) {
+            rate  = output.scale_ > scale ? output.refresh_hz_ : std::max(rate, output.refresh_hz_);
+            scale = static_cast<int>(output.scale_);
+        }
+    }
+    if (scale != scale_) {
+        scale_                = scale;
+        refresh_hz_           = rate;
+        needs_geometry_frame_ = true;
+        RequestGeometryFrame();
+    } else if (rate != refresh_hz_) {
+        refresh_hz_ = rate;
+        RequestFrame();
+    }
+}
+
+/**
+ * @brief Let the compositor handle frame input when it owns the visible decorations.
+ * @param data Borrowed window instance.
+ * @param decoration Proxy that delivered the new mode.
+ * @param mode Wire decoration mode.
+ */
+void WaylandWindow::OnDecoration(void* data, wl_proxy* decoration, std::uint32_t mode) {
+    static_cast<void>(decoration);
+    constexpr std::uint32_t kServerSide                    = 2;
+    static_cast<WaylandWindow*>(data)->server_decorations_ = mode == kServerSide;
+}
+
+/**
+ * @brief Delegate a press in the borderless client edge to the native resize operation.
+ * @param event Window-local primary pointer press.
+ * @param serial Compositor serial for that press.
+ * @return True when an edge resize was requested.
+ */
+bool WaylandWindow::ResizeFromEdge(PointerEvent event, std::uint32_t serial) {
+    if (!serial || !resizable_ || server_decorations_) {
+        return false;
+    }
+    auto* seat = backend_.GetSeat();
+    if (!seat || event.x_ < 0 || event.y_ < 0 || event.x_ >= width_ || event.y_ >= height_) {
+        return false;
+    }
+    constexpr float         kResizeBorder = 6;
+    constexpr std::uint32_t kTop          = 1;
+    constexpr std::uint32_t kBottom       = 2;
+    constexpr std::uint32_t kLeft         = 4;
+    constexpr std::uint32_t kRight        = 8;
+    const auto              borderX       = std::min(kResizeBorder, width_ * 0.5f);
+    const auto              borderY       = std::min(kResizeBorder, height_ * 0.5f);
+    const auto              edges         = (event.x_ < borderX             ? kLeft
+                                             : event.x_ >= width_ - borderX ? kRight
+                                                                            : 0u) |
+                       (event.y_ < borderY              ? kTop
+                        : event.y_ >= height_ - borderY ? kBottom
+                                                        : 0u);
+    if (!edges) {
+        return false;
+    }
+    XdgShell::Resize(toplevel_, seat, serial, edges);
+    return true;
+}
+
+/**
+ * @brief Stage the compositor's latest toplevel size and state.
+ * @param data Borrowed WaylandWindow.
+ * @param toplevel Native role carrying the event.
+ * @param width Suggested logical width, or zero for client choice.
+ * @param height Suggested logical height, or zero for client choice.
+ * @param states Current toplevel states.
+ */
+void WaylandWindow::OnToplevelConfigure(
+    void*     data,
+    wl_proxy* toplevel,
+    int       width,
+    int       height,
+    wl_array* states) {
+    static_cast<void>(toplevel);
+    // xdg_toplevel.state values for the two compositor-controlled geometries.
+    constexpr std::uint32_t kMaximized  = 1;
+    constexpr std::uint32_t kFullscreen = 2;
+    constexpr std::uint32_t kActivated  = 4;
+    const std::span         stateValues(
+        static_cast<const std::uint32_t*>(states->data), states->size / sizeof(std::uint32_t));
+    const bool constrained = std::ranges::any_of(stateValues, [](std::uint32_t state) {
+        return state == kMaximized || state == kFullscreen;
+    });
+
+    auto& self              = *static_cast<WaylandWindow*>(data);
+    self.pending_configure_ = ToplevelConfiguration{width, height, constrained};
+    if (std::ranges::find(stateValues, kActivated) != stateValues.end()) {
+        self.minimize_requested_ = false;
+    }
+}
+
+/**
+ * @brief Queue a close after the current Wayland dispatch.
+ * @param data Borrowed WaylandWindow.
+ * @param toplevel Native toplevel receiving the event.
+ */
+void WaylandWindow::OnClose(void* data, wl_proxy* toplevel) {
+    static_cast<void>(toplevel);
+    static_cast<void>(static_cast<WaylandWindow*>(data)->RequestClose());
+}
+
+/**
+ * @brief Apply the toplevel state associated with this serial before rendering the new size.
+ * @param data Borrowed WaylandWindow.
+ * @param surface Native xdg_surface.
+ * @param serial Configure serial.
+ */
+void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t serial) {
+    auto& self = *static_cast<WaylandWindow*>(data);
+    if (self.IsClosed()) {
+        return;
+    }
+    if (const auto pending = std::exchange(self.pending_configure_, std::nullopt)) {
+        const auto [width, height, constrained] = *pending;
+
+        // On restore, a zero hint lets the client choose its last normal size.
+        const auto defaultWidth  = constrained ? self.width_ : self.normal_width_;
+        const auto defaultHeight = constrained ? self.height_ : self.normal_height_;
+        self.width_              = width > 0 ? width : defaultWidth;
+        self.height_             = height > 0 ? height : defaultHeight;
+        if (!constrained) {
+            self.normal_width_  = self.width_;
+            self.normal_height_ = self.height_;
+        }
+    }
+    XdgShell::Acknowledge(surface, serial);
+    self.configured_           = true;
+    self.needs_geometry_frame_ = true;
+    self.ResetVSync();
+    // Paint the latest size after dispatching this batch, including any buffer releases.
+    self.RequestGeometryFrame();
+}
+
+/**
+ * @brief Track a newly intersecting output.
+ * @param data Borrowed WaylandWindow.
+ * @param surface Native surface.
+ * @param output Output entered by the surface.
+ */
+void WaylandWindow::OnEnter(void* data, wl_surface* surface, wl_output* output) {
+    static_cast<void>(surface);
+    auto& self = *static_cast<WaylandWindow*>(data);
+    self.outputs_.insert(output);
+    self.UpdateOutputs();
+}
+
+/**
+ * @brief Update the client when its surface leaves an output.
+ * @param data Borrowed WaylandWindow.
+ * @param surface Native surface.
+ * @param output Output left by the surface.
+ */
+void WaylandWindow::OnLeave(void* data, wl_surface* surface, wl_output* output) {
+    static_cast<void>(surface);
+    static_cast<WaylandWindow*>(data)->UpdateOutputs(output);
+}
+
+/**
+ * @brief Release the pending frame wait and consume its native callback.
+ * @param data Borrowed window.
+ * @param callback Native callback to destroy.
+ * @param time Compositor timestamp, which can wrap and has an unspecified origin.
+ */
+void WaylandWindow::OnFrame(void* data, wl_callback* callback, std::uint32_t time) {
+    static_cast<void>(time);
+    auto& self = *static_cast<WaylandWindow*>(data);
+    wl_callback_destroy(callback);
+    self.frame_ = nullptr;
+    self.SignalVSync();
+    if (!self.needs_geometry_frame_) {
+        self.PaintFromNativeCallback();
+    }
+}
+
+/**
+ * @brief Set the compositor-visible title.
+ * @param title Borrowed UTF-8 bytes.
+ */
+void WaylandWindow::SetNativeTitle(std::string_view title) {
+    if (toplevel_) {
+        XdgShell::SetTitle(toplevel_, std::string(title).c_str());
+    }
+}
+
+/**
+ * @brief Determine the physical raster dimensions and current output scale.
+ * @return Drawable metrics when buffers can be submitted.
+ */
+WindowMetrics WaylandWindow::GetNativeMetrics() const noexcept {
+    if (!configured_ || frame_stalled_ || width_ > 32767 / scale_ || height_ > 32767 / scale_) {
+        return {};
+    }
+    return {width_ * scale_, height_ * scale_, static_cast<float>(scale_), refresh_hz_};
+}
+
+/**
+ * @brief Attach one frame callback to the next surface commit.
+ * @return True when the compositor can receive the callback request.
+ */
+bool WaylandWindow::QueueFrameCallback() {
+    frame_ = wl_surface_frame(surface_);
+    if (!frame_) {
+        return false;
+    }
+    static const wl_callback_listener kListener{OnFrame};
+    wl_callback_add_listener(frame_, &kListener, this);
+    return true;
+}
+
+/**
+ * @brief Request a compositor frame after the surface has been mapped.
+ * @return True when a compositor tick is pending.
+ */
+bool WaylandWindow::ArmVSync() {
+    if (!mapped_ || needs_geometry_frame_) {
+        return false;
+    }
+    if (!frame_) {
+        if (!QueueFrameCallback()) {
+            return false;
+        }
+        // An idle surface needs a commit to activate a standalone VSync request.
+        wl_surface_commit(surface_);
+    }
+    return true;
+}
+
+/**
+ * @brief Query the native display clock for this drawable.
+ * @return True while a native subscription is supported.
+ */
+bool WaylandWindow::HasNativeVSync() const noexcept {
+    return toplevel_ != nullptr;
+}
+
+/**
+ * @brief Select the frame surface established when the window was opened.
+ * @param metrics Current drawable size.
+ * @return Skia surface in the configured rendering mode.
+ */
+sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
+    if (std::exchange(try_egl_, false)) {
+        const auto display = backend_.GetEglDisplay();
+        if (display != EGL_NO_DISPLAY) {
+            egl_window_ =
+                wl_egl_window_create(surface_, metrics.pixel_width_, metrics.pixel_height_);
+            if (egl_window_) {
+                egl_ = std::make_unique<EglRenderer>(display, egl_window_, std::nullopt, false);
+            }
+        }
+    }
+    if (egl_) {
+        wl_egl_window_resize(egl_window_, metrics.pixel_width_, metrics.pixel_height_, 0, 0);
+        if (auto surface = egl_->Acquire(metrics, false)) {
+            return surface;
+        }
+        RetireEgl();
+    }
+    // Skip layout and CPU drawing while all raster buffers are held by the compositor.
+    if (std::ranges::all_of(
+            buffers_, [](const auto& buffer) { return buffer && buffer->IsBusy(); })) {
+        frame_stalled_ = true;
+        return nullptr;
+    }
+    return Window::AcquireFrameSurface(metrics);
+}
+
+/**
+ * @brief Restore the previous graphics context after committing the rendered buffer.
+ */
+void WaylandWindow::FinishFrameSurface() noexcept {
+    if (egl_) {
+        egl_->Finish();
+    }
+}
+
+/**
+ * @brief Submit pixels from an available current-size shared buffer.
+ * @param pixels Borrowed top-down Skia pixels to copy.
+ * @return True after queuing a buffer attachment and surface commit.
+ */
+bool WaylandWindow::Present(const SkPixmap& pixels) {
+    auto* buffer = PrepareBuffer(pixels.width(), pixels.height());
+    return buffer && CommitBuffer(buffer->CopyPixels(pixels));
+}
+
+/**
+ * @brief Submit the GPU back buffer or use the CPU bitmap transport.
+ * @param surface Completed Skia frame.
+ * @return True when a raster or GPU frame was committed.
+ */
+bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
+    if (!surface.recordingContext()) {
+        return Window::PresentFrameSurface(surface);
+    }
+    wl_surface_set_buffer_scale(surface_, scale_);
+    if (IsVSyncEnabled() && !frame_) {
+        QueueFrameCallback();
+    }
+    // EGL attaches the GPU buffer and commits it together with scale and our frame callback.
+    if (egl_->Swap(surface)) {
+        OnFrameCommitted();
+        return true;
+    }
+    // The GPU surface is still borrowed by the paint scope. Switch targets on the next frame.
+    RetryGeometryFrame();
+    return false;
+}
+
+/**
+ * @brief Find an idle pixel buffer and preserve its shared pool across size changes.
+ * @param width Physical pixel width.
+ * @param height Physical pixel height.
+ * @return Borrowed initialized slot, or null while unavailable.
+ */
+ShmBuffer* WaylandWindow::PrepareBuffer(int width, int height) {
+    auto slot = std::find_if(buffers_.begin(), buffers_.end(), [&](const auto& buffer) {
+        return buffer && buffer->CanReuse(width, height);
+    });
+    if (slot != buffers_.end()) {
+        return slot->get();
+    }
+    slot = std::find_if(buffers_.begin(), buffers_.end(), [](const auto& buffer) {
+        return !buffer || !buffer->IsBusy();
+    });
+    if (slot == buffers_.end()) {
+        // Wait for a wl_buffer.release before redrawing so a busy compositor cannot spin us.
+        frame_stalled_ = true;
+        return nullptr;
+    }
+    if (!*slot) {
+        *slot = std::make_unique<ShmBuffer>(backend_.GetShm(), width, height, [this] {
+            if (std::exchange(frame_stalled_, false)) {
+                if (needs_geometry_frame_) {
+                    RetryGeometryFrame();
+                } else {
+                    RequestFrame();
+                }
+            }
+        });
+        return (*slot)->CanReuse(width, height) ? slot->get() : nullptr;
+    }
+    return (*slot)->Resize(width, height) ? slot->get() : nullptr;
+}
+
+/**
+ * @brief Commit the completed buffer and request the compositor's next display tick.
+ * @param buffer Finished buffer ready for the current surface size.
+ * @return True when queued.
+ */
+bool WaylandWindow::CommitBuffer(wl_buffer* buffer) {
+    if (!buffer) {
+        return false;
+    }
+    wl_surface_set_buffer_scale(surface_, scale_);
+    wl_surface_attach(surface_, buffer, 0, 0);
+    wl_surface_damage(surface_, 0, 0, width_, height_);
+    if (IsVSyncEnabled() && !frame_) {
+        // Include the next tick in the buffer commit so the compositor can schedule both.
+        QueueFrameCallback();
+    }
+    wl_surface_commit(surface_);
+    OnFrameCommitted();
+    return true;
+}
+
+/**
+ * @brief Complete mapping and geometry after the compositor accepts a buffer commit.
+ */
+void WaylandWindow::OnFrameCommitted() {
+    const bool wasMapped = std::exchange(mapped_, true);
+    if (!wasMapped && popup_) {
+        if (const auto owner = GetOwner()) {
+            owner->RequestFrame();
+        }
+    }
+    needs_geometry_frame_ = false;
+}
+
+/**
+ * @brief Release the graphics context and EGL surface before destroying their native window.
+ */
+void WaylandWindow::RetireEgl() noexcept {
+    egl_.reset();
+    if (egl_window_) {
+        wl_egl_window_destroy(std::exchange(egl_window_, nullptr));
+    }
+}
+
+/**
+ * @brief Destroy frame listeners, buffers and native surface roles.
+ */
+void WaylandWindow::DestroyNative() noexcept {
+    RetireEgl();
+    if (!surface_) {
+        return;
+    }
+    backend_.Unregister(this);
+    backend_.ForgetActivationInput(surface_);
+    XdgActivation::DestroyToken(std::exchange(activation_token_, nullptr));
+    if (frame_) {
+        wl_callback_destroy(std::exchange(frame_, nullptr));
+    }
+    for (auto& buffer : buffers_) {
+        buffer.reset();
+    }
+    XdgShell::Destroy(std::exchange(decoration_, nullptr));
+    DismissNativeToolPopup();
+    XdgShell::Destroy(std::exchange(toplevel_, nullptr));
+    XdgShell::Destroy(std::exchange(shell_surface_, nullptr));
+    wl_surface_destroy(std::exchange(surface_, nullptr));
+}
+
+/**
+ * @brief Forward client caption buttons as xdg-shell state requests.
+ * @param action Portable operation selected by the application.
+ * @return True when the compositor request was queued.
+ */
+bool WaylandWindow::PerformNativeFrameAction(WindowFrameAction action) {
+    if (!toplevel_) {
+        return false;
+    }
+    switch (action) {
+    case WindowFrameAction::MINIMIZE:
+        XdgShell::Minimize(toplevel_);
+        minimize_requested_ = true;
+        return true;
+    case WindowFrameAction::MAXIMIZE:
+        if (minimize_requested_ && !RequestActivation()) {
+            return false;
+        }
+        XdgShell::Maximize(toplevel_, true);
+        return true;
+    case WindowFrameAction::RESTORE:
+        if (minimize_requested_) {
+            return RequestActivation();
+        }
+        XdgShell::Maximize(toplevel_, false);
+        return true;
+    case WindowFrameAction::BRING_TO_TOP: return RequestActivation();
+    case WindowFrameAction::CLOSE:        return false;
+    }
+    return false;
+}
+
+/**
+ * @brief Keep at most one activation request outstanding for this window.
+ * @return True when a request is pending or was newly queued.
+ */
+bool WaylandWindow::RequestActivation() {
+    if (!activation_token_) {
+        static void (*kListener[])(void){reinterpret_cast<void (*)(void)>(OnActivationToken)};
+        activation_token_ = backend_.RequestActivation(kListener, this);
+    }
+    return activation_token_ != nullptr;
+}
+
+/**
+ * @brief Use the granted token only while the requesting window can receive input.
+ * @param data Borrowed window that owns the request proxy.
+ * @param proxy Completed token proxy.
+ * @param token Compositor-issued token, borrowed during this callback.
+ */
+void WaylandWindow::OnActivationToken(void* data, wl_proxy* proxy, const char* token) {
+    auto& self             = *static_cast<WaylandWindow*>(data);
+    self.activation_token_ = nullptr;
+    if (self.surface_ && token && *token && !self.IsClosed() && !self.IsInputBlocked()) {
+        self.backend_.Activate(self.surface_, token);
+    }
+    XdgActivation::DestroyToken(proxy);
+}
+
+}

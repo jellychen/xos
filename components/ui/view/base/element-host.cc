@@ -1,0 +1,972 @@
+/**
+ * @file element-host.cc
+ * @brief Drives Yoga and Skia and translates native input into local view events.
+ */
+
+#include "element-host.h"
+
+#include "anchored-popup-state.h"
+#include "../controller/web-view.h"
+#include "../../../../common/functional/scope-exit.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Translate a pointer action to the event subscription vocabulary.
+ * @param type Portable pointer action.
+ * @return Case-sensitive public type name.
+ */
+std::string_view GetPointerType(PointerEvent::Type type) {
+    switch (type) {
+    case PointerEvent::Type::MOVE:   return "pointer-move";
+    case PointerEvent::Type::DOWN:   return "pointer-down";
+    case PointerEvent::Type::UP:     return "pointer-up";
+    case PointerEvent::Type::CANCEL: return "pointer-cancel";
+    case PointerEvent::Type::SCROLL: return "scroll";
+    }
+    return "pointer";
+}
+
+}
+
+/**
+ * @brief Check whether the view can become a hosted root.
+ * @param root Candidate view, or null.
+ * @return True for an existing view with no parent or host.
+ */
+bool ElementHost::IsDetachedRoot(const Element* root) noexcept {
+    return root && !root->parent_ && !root->host_;
+}
+
+/**
+ * @brief Register a detached root with the native window.
+ * @param window Shared window that will host the tree.
+ * @param root Shared detached view.
+ * @return Owned host, or null if either input is invalid.
+ */
+std::shared_ptr<ElementHost> ElementHost::Attach(
+    std::shared_ptr<Window>  window,
+    std::shared_ptr<Element> root) {
+    if (!window || window->IsClosed() || window->HasClient() || !IsDetachedRoot(root.get())) {
+        return {};
+    }
+    auto host = std::shared_ptr<ElementHost>(new ElementHost(std::move(window), std::move(root)));
+    host->root_->host_ = host.get();
+    host->window_->SetClient(host);
+    return host;
+}
+
+/**
+ * @brief Retain the window and root for native drawing.
+ * @param window Target window.
+ * @param root Element tree root.
+ */
+ElementHost::ElementHost(std::shared_ptr<Window> window, std::shared_ptr<Element> root)
+    : window_(std::move(window)), root_(std::move(root)) {
+}
+
+/**
+ * @brief Detach the root and invalidate the native drawable.
+ */
+ElementHost::~ElementHost() {
+    UpdateHoverState(nullptr);
+    if (const auto focused = focused_.lock()) {
+        focused->interaction_focused_ = false;
+        focused->MarkPaintDirty();
+    }
+    OnWindowClosing();
+    root_->host_ = nullptr;
+    if (popup_) {
+        if (popup_->native_host_) {
+            popup_->native_host_->window_->Close();
+        } else {
+            popup_->content_->host_ = nullptr;
+        }
+        popup_.reset();
+    }
+    window_->UpdateTextInput();
+    Invalidate();
+}
+
+/**
+ * @brief Track this element so hidden or detached browsers can be retired as well.
+ * @param browser Attached browser element.
+ */
+void ElementHost::TrackWebView(const std::shared_ptr<WebView>& browser) {
+    if (window_->IsClosed()) {
+        browser->Detach(*this);
+        return;
+    }
+    if (std::ranges::none_of(web_views_, [&](const auto& entry) { return entry.lock() == browser; })) {
+        web_views_.push_back(browser);
+    }
+}
+
+/**
+ * @brief Update browser placement independently of paint damage and tile reuse.
+ * @param scale Physical pixels per logical pixel.
+ */
+void ElementHost::SynchronizeWebViews(float scale) {
+    if (web_views_.empty() || window_->IsClosed()) {
+        return;
+    }
+    const auto active = web_views_;
+    for (const auto& entry : active) {
+        const auto view = entry.lock();
+        if (!view || view->registered_host_ != this) {
+            continue;
+        }
+        if (view->GetHost() != this) {
+            view->Detach(*this);
+            continue;
+        }
+        const auto transform       = GetTransformToWindow(*view);
+        const bool nativePlacement = transform && transform->isScaleTranslate() &&
+                                     transform->getScaleX() > 0 && transform->getScaleY() > 0;
+        const auto clip =
+            nativePlacement && !window_->IsInputBlocked() ? GetVisibleAnchor(*view) : std::nullopt;
+        const auto bounds =
+            nativePlacement
+                ? transform->mapRect(SkRect::MakeWH(view->bounds_.width(), view->bounds_.height()))
+                : SkRect::MakeEmpty();
+        view->Synchronize(*window_, bounds, clip.value_or(SkRect::MakeEmpty()), scale);
+    }
+    std::erase_if(web_views_, [&](const auto& entry) {
+        const auto view = entry.lock();
+        return !view || view->registered_host_ != this;
+    });
+}
+
+/**
+ * @brief Close this window's native browser children before destroying their parent.
+ */
+void ElementHost::OnWindowClosing() noexcept {
+    for (const auto& entry : std::exchange(web_views_, {})) {
+        if (const auto view = entry.lock()) {
+            view->Detach(*this);
+        }
+    }
+}
+
+/**
+ * @brief Queue a coalesced redraw through the platform contract.
+ */
+void ElementHost::Invalidate() noexcept {
+    if (preparing_frame_) {
+        preparation_invalidated_ = true;
+        return;
+    }
+    window_->RequestFrame();
+}
+
+/**
+ * @brief Forward a deferred invalidation to the native frame scheduler.
+ * @param due Earliest monotonic time for the update.
+ */
+void ElementHost::InvalidateAt(Window::Clock::time_point due) noexcept {
+    window_->RequestFrameAt(due);
+}
+
+/**
+ * @brief Combine logical view focus with the window's keyboard and modal state.
+ * @param view Candidate for keyboard input.
+ * @return True if the candidate can receive keyboard input.
+ */
+bool ElementHost::HasActiveKeyboardFocus(const Element& view) const noexcept {
+    return focused_.lock().get() == &view && window_->HasNativeKeyboardFocus() &&
+           !window_->IsClosed() && !window_->IsInputBlocked();
+}
+
+/**
+ * @brief Size the root in logical pixels and run the Skia paint traversal.
+ * @param canvas Borrowed logical canvas.
+ * @param metrics Current physical size and scale.
+ */
+void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
+    auto       root = root_;
+    const auto viewport =
+        SkSize::Make(metrics.pixel_width_ / metrics.scale_, metrics.pixel_height_ / metrics.scale_);
+    viewport_ = viewport;
+    Window::Clock::time_point timestamp;
+    bool                      animate = false;
+    {
+        // Layout can invalidate while binding virtual rows. Paint those changes in this frame
+        // and request another only when preparation could not finish the same root.
+        bool prepared    = false;
+        preparing_frame_ = true;
+        const XOS::Common::ScopeExit finishPreparation([&]() noexcept {
+            preparing_frame_ = false;
+            if (std::exchange(preparation_invalidated_, false) &&
+                (!prepared || root->NeedsLayout(viewport, root_direction_))) {
+                window_->RequestFrame();
+            }
+        });
+        root->Layout(viewport, root_direction_);
+        if (root != root_) {
+            return;
+        }
+        timestamp = Window::Clock::now();
+        animate   = root->AdvanceFrame(timestamp, window_->HasVSync());
+        if (root != root_) {
+            return;
+        }
+        root->Layout(viewport, root_direction_);
+        if (root != root_) {
+            return;
+        }
+        prepared = true;
+    }
+    root->Paint(canvas);
+    if (root != root_) {
+        return;
+    }
+    const bool animatePopup = DrawPopup(canvas, timestamp);
+    SynchronizeWebViews(metrics.scale_);
+    UpdatePointerCursor();
+    if (auto focused = focused_.lock()) {
+        if (!focused->CanReceiveFocus() || !GetTransformToWindow(*focused)) {
+            SetFocus({});
+        } else {
+            window_->UpdateTextInput();
+        }
+    }
+    if (animate || animatePopup) {
+        // A native tick is required to continue playback. The next draw advances the scene.
+        static_cast<void>(window_->RequestVSync([](Window::Clock::time_point) {}));
+    }
+}
+
+/**
+ * @brief Dispatch captured gestures and bubble ordinary events through the hit path.
+ * @param event Logical pointer event from the native window.
+ */
+void ElementHost::OnPointer(PointerEvent event) {
+    if (event.type_ != PointerEvent::Type::CANCEL) {
+        pointer_position_ = SkPoint::Make(event.x_, event.y_);
+    }
+    if (event.type_ == PointerEvent::Type::UP && std::exchange(popup_dismiss_press_, false)) {
+        return;
+    }
+    if (event.type_ == PointerEvent::Type::DOWN || event.type_ == PointerEvent::Type::CANCEL) {
+        popup_dismiss_press_ = false;
+    }
+    if (event.type_ == PointerEvent::Type::CANCEL) {
+        ClosePopup();
+    }
+    auto capture = captured_.lock();
+    if (capture && (!capture->IsEnabled() || !GetTransformToWindow(*capture))) {
+        captured_.reset();
+        capture->DispatchPointer({PointerEvent::Type::CANCEL});
+        capture.reset();
+    }
+    const bool useCapture = capture && event.type_ != PointerEvent::Type::DOWN &&
+                            event.type_ != PointerEvent::Type::SCROLL;
+    std::vector<std::shared_ptr<Element>> path;
+    if (useCapture) {
+        UpdatePointerCursor();
+        path.push_back(capture);
+    } else {
+        if (event.type_ == PointerEvent::Type::CANCEL) {
+            return;
+        }
+        auto* target = HitWindow(SkPoint::Make(event.x_, event.y_), &path);
+        if (popup_ && event.type_ == PointerEvent::Type::DOWN &&
+            (path.empty() || path.front() != popup_->content_)) {
+            popup_dismiss_press_ = true;
+            ClosePopup();
+            UpdatePointerCursor();
+            return;
+        }
+        UpdatePointerCursor(target);
+        if (path.empty()) {
+            return;
+        }
+        if (!path.back()->IsEnabled()) {
+            if (event.type_ != PointerEvent::Type::SCROLL) {
+                return;
+            }
+            while (!path.empty() && !path.back()->IsEnabled()) {
+                path.pop_back();
+            }
+            if (path.empty()) {
+                return;
+            }
+        }
+    }
+
+    const auto          inputPopup = popup_;
+    const InputDispatch dispatch{path, active_input_};
+    active_input_ = &dispatch;
+    XOS::Common::ScopeExit restore([&]() noexcept { active_input_ = dispatch.previous_; });
+    ViewEvent         routed(GetPointerType(event.type_), *path.back(), event);
+    DispatchEvent(routed, this);
+    if (event.type_ == PointerEvent::Type::UP || event.type_ == PointerEvent::Type::CANCEL) {
+        captured_.reset();
+    }
+    if (event.type_ != PointerEvent::Type::CANCEL &&
+        (window_->IsInputBlocked() || window_->IsClosed() || !path.back()->IsEnabled())) {
+        return;
+    }
+    if (routed.IsDefaultPrevented() && event.type_ != PointerEvent::Type::CANCEL) {
+        if (capture && event.type_ == PointerEvent::Type::UP) {
+            capture->DispatchPointer({PointerEvent::Type::CANCEL});
+        }
+        return;
+    }
+
+    if (event.type_ == PointerEvent::Type::DOWN) {
+        std::shared_ptr<Element> focus;
+        for (auto it = path.rbegin(); it != path.rend(); ++it) {
+            if (GetTransformToWindow(**it)) {
+                if (auto* candidate = (*it)->GetPointerFocusTarget();
+                    candidate && (*it)->focusable_ != false && candidate->CanReceiveFocus() &&
+                    GetTransformToWindow(*candidate)) {
+                    focus = candidate->weak_from_this().lock();
+                    break;
+                }
+            }
+        }
+        if (focus || !inputPopup || path.front() != inputPopup->content_) {
+            SetFocus(std::move(focus));
+        }
+        if (window_->IsInputBlocked() || window_->IsClosed()) {
+            return;
+        }
+    }
+    for (auto iterator = path.rbegin(); iterator != path.rend(); ++iterator) {
+        const auto& view      = *iterator;
+        if (event.type_ != PointerEvent::Type::CANCEL && !view->IsEnabled()) {
+            continue;
+        }
+        const auto  transform = GetTransformToWindow(*view);
+        if (const auto inverse = transform ? transform->invert() : std::nullopt) {
+            const auto point = inverse->mapPoint(SkPoint::Make(event.x_, event.y_));
+            if (!point.isFinite()) {
+                continue;
+            }
+            auto local = event;
+            local.x_   = point.x();
+            local.y_   = point.y();
+            if (view->DispatchPointer(local)) {
+                if (event.type_ == PointerEvent::Type::DOWN && view->IsEnabled() &&
+                    GetTransformToWindow(*view)) {
+                    captured_ = view;
+                }
+                break;
+            }
+            if (event.type_ == PointerEvent::Type::DOWN && view->window_drag_ &&
+                GetTransformToWindow(*view) && window_->BeginMove()) {
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * @brief Stop recomputing cursor styles after a native leave event.
+ */
+void ElementHost::OnPointerLeave() {
+    pointer_position_.reset();
+    UpdateHoverState(nullptr);
+}
+
+/**
+ * @brief Re-hit-test the current pointer after layout or declarative style changes.
+ */
+void ElementHost::UpdatePointerCursor() {
+    if (pointer_position_ && !window_->IsClosed() && !window_->IsInputBlocked()) {
+        UpdatePointerCursor(HitWindow(*pointer_position_));
+    }
+}
+
+/**
+ * @brief Resolve the cursor with deepest view precedence and native control defaults.
+ * @param target Deepest visible view or null for the system arrow.
+ */
+void ElementHost::UpdatePointerCursor(Element* target) {
+    if (window_->IsInputBlocked()) {
+        UpdateHoverState(nullptr);
+        return;
+    }
+    UpdateHoverState(target);
+    for (auto* current = target; current; current = current->parent_) {
+        const auto& view = *current;
+        if (!view.IsEnabled()) {
+            continue;
+        }
+        if (view.cursor_ && view.cursor_->shape_ == CursorKind::INHERIT) {
+            continue;
+        }
+        const auto preferred = view.GetDefaultCursorKind();
+        if (view.cursor_ || preferred != CursorKind::AUTO) {
+            auto cursor = view.cursor_.value_or(Cursor{});
+            if (cursor.shape_ == CursorKind::AUTO) {
+                cursor.shape_ = preferred;
+            }
+            if (cursor.shape_ == CursorKind::AUTO) {
+                cursor.shape_ = CursorKind::ARROW;
+            }
+            window_->SetCursor(cursor);
+            return;
+        }
+    }
+    window_->SetCursor(Cursor{.shape_ = CursorKind::ARROW});
+}
+
+/**
+ * @brief Invalidate only the stateful elements entering or leaving the hovered branch.
+ * @param target Frontmost hit, or null outside the client area.
+ */
+void ElementHost::UpdateHoverState(Element* target) {
+    while (target && !target->IsEnabled()) {
+        target = target->parent_;
+    }
+    auto*       current = target;
+    std::size_t matched = 0;
+    for (const auto& previous : hovered_path_) {
+        const auto element = previous.lock();
+        if (!element || element.get() != current) {
+            break;
+        }
+        current = current->parent_;
+        ++matched;
+    }
+    if (!current && matched == hovered_path_.size()) {
+        return;
+    }
+    for (const auto& previous : hovered_path_) {
+        if (const auto element = previous.lock()) {
+            auto* ancestor = target;
+            while (ancestor && ancestor != element.get()) {
+                ancestor = ancestor->parent_;
+            }
+            if (!ancestor) {
+                element->hovered_ = false;
+                if (element->state_styles_) {
+                    element->Invalidate();
+                }
+            }
+        }
+    }
+    hovered_path_.clear();
+    for (auto* element = target; element; element = element->parent_) {
+        hovered_path_.push_back(element->weak_from_this());
+        if (!std::exchange(element->hovered_, true) && element->state_styles_) {
+            element->Invalidate();
+        }
+    }
+}
+
+/**
+ * @brief Cancel input from a disabled branch while allowing callbacks to replace the tree.
+ */
+void ElementHost::RetireDisabledInput() {
+    if (const auto capture = captured_.lock(); capture && !capture->IsEnabled()) {
+        captured_.reset();
+        capture->DispatchPointer({PointerEvent::Type::CANCEL});
+    }
+    if (const auto focus = focused_.lock(); focus && !focus->IsEnabled()) {
+        SetFocus({});
+    }
+    if (popup_) {
+        if (const auto anchor = popup_->anchor_.lock(); anchor && !anchor->IsEnabled()) {
+            ClosePopup(false);
+        }
+    }
+    UpdatePointerCursor();
+}
+
+/**
+ * @brief Inspect the current and nested input targets before a subtree is repurposed.
+ * @param subtree Candidate reusable content.
+ * @return True if focus, capture or an active route currently points into the subtree.
+ */
+bool ElementHost::HasInputInSubtree(const Element& subtree) const noexcept {
+    const auto contains = [&](const Element* view) {
+        for (; view; view = view->parent_) {
+            if (view == &subtree) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (contains(focused_.lock().get()) || contains(captured_.lock().get()) ||
+        (popup_ && contains(popup_->anchor_.lock().get()))) {
+        return true;
+    }
+    for (auto dispatch = active_input_; dispatch; dispatch = dispatch->previous_) {
+        // A listener can detach the target while the original ancestors still have default actions.
+        const auto& path = dispatch->path_;
+        if (contains(path.back().get()) ||
+            std::any_of(path.begin(), path.end(), [&](const auto& view) {
+                return view.get() == &subtree;
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Replace a hosted root and discard input captured by the old tree.
+ * @param root New detached tree root.
+ * @return True if installed.
+ */
+bool ElementHost::SetRoot(std::shared_ptr<Element> root) {
+    if (root == root_) {
+        return true;
+    }
+    if (!IsDetachedRoot(root.get())) {
+        return false;
+    }
+    auto previous   = std::move(root_);
+    UpdateHoverState(nullptr);
+    previous->host_ = nullptr;
+    root_           = std::move(root);
+    root_->host_    = this;
+
+    // Retire keyboard actions from the detached root, even when no editor had focus.
+    const auto session = ++focus_session_;
+    ClosePopup(false);
+    if (auto capture = captured_.lock()) {
+        captured_.reset();
+        capture->DispatchPointer({PointerEvent::Type::CANCEL});
+    }
+    // Cancellation can focus a view in the new tree or install another root.
+    if (focus_session_ == session) {
+        SetFocus({});
+    }
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Route focus navigation and editing commands through DOM listeners and the default handler.
+ * @param event Platform edit event.
+ * @return True when routed input was handled.
+ */
+bool ElementHost::OnTextInput(const TextInputEvent& event) {
+    const bool command = event.type_ == TextInputEvent::Type::COMMAND;
+    const bool tab     = command && event.command_ == TextCommand::TAB;
+    auto       view    = focused_.lock();
+    if (view && (!view->CanReceiveFocus() || !GetTransformToWindow(*view))) {
+        view.reset();
+    }
+    // Listeners may start a different keyboard session, even on the same element.
+    const auto session = focus_session_;
+    const auto target  = view ? view : root_;
+    if (!target->IsEnabled()) {
+        return false;
+    }
+    if (!target->EmitEvent(
+            command ? "key-command" : "text-input",
+            command ? ViewEvent::Value(event.command_) : ViewEvent::Value{})) {
+        return true;
+    }
+    if (focus_session_ != session || window_->IsInputBlocked() || window_->IsClosed() ||
+        (view && !GetTransformToWindow(*view))) {
+        return true;
+    }
+    if (command && popup_ && event.command_ == TextCommand::ESCAPE) {
+        if (view && !view->GetTextInputState().marked_.empty() && view->OnTextInput(event)) {
+            window_->UpdateTextInput();
+        } else {
+            ClosePopup();
+        }
+        return true;
+    }
+    if (tab) {
+        ClosePopup();
+        return FocusNext(event.extend_);
+    }
+    if (!view) {
+        return false;
+    }
+    if (event.type_ == TextInputEvent::Type::COMMAND &&
+        (event.command_ == TextCommand::COPY || event.command_ == TextCommand::CUT ||
+         event.command_ == TextCommand::PASTE)) {
+        return HandleClipboard(event.command_, view);
+    }
+    if (!view->OnTextInput(event)) {
+        return false;
+    }
+    window_->UpdateTextInput();
+    return true;
+}
+
+/**
+ * @brief Discard a retired native session's preedit while preserving logical focus.
+ */
+void ElementHost::CancelTextComposition() noexcept {
+    if (const auto view = focused_.lock()) {
+        view->CancelTextComposition();
+    }
+}
+
+/**
+ * @brief Copy or cut a valid selection and guard asynchronous paste against stale editing state.
+ * @param command Clipboard operation requested by native keyboard input.
+ * @param view Currently focused input recipient.
+ * @return True if the editor consumed the command.
+ */
+bool ElementHost::HandleClipboard(TextCommand command, const std::shared_ptr<Element>& view) {
+    const auto state = view->GetTextInputState();
+    if (!state.enabled_) {
+        return false;
+    }
+
+    if (command == TextCommand::PASTE) {
+        const auto request = ++paste_request_;
+        static_cast<void>(window_->RequestClipboardText([host   = weak_from_this(),
+                                                         target = std::weak_ptr<Element>(view),
+                                                         request,
+                                                         revision  = state.revision_,
+                                                         multiline = state.multiline_](
+                                                            std::optional<std::u16string> text) {
+            auto owner  = host.lock();
+            auto editor = target.lock();
+            if (!text || text->empty() || !owner || !editor || owner->window_->IsInputBlocked() ||
+                owner->paste_request_ != request || owner->focused_.lock() != editor ||
+                !owner->GetTransformToWindow(*editor) || editor->GetTextInputState().revision_ != revision) {
+                return;
+            }
+            // Normalize desktop line endings and keep pasted text valid for single-line controls.
+            TextInputEvent edit;
+            edit.type_ = TextInputEvent::Type::COMMIT;
+            edit.text_.reserve(text->size());
+            for (std::size_t index = 0; index < text->size(); ++index) {
+                const auto unit = (*text)[index];
+                if (unit == u'\r' || unit == u'\n' || unit == u'\u2028' || unit == u'\u2029') {
+                    if (unit == u'\r' && index + 1 < text->size() && (*text)[index + 1] == u'\n') {
+                        ++index;
+                    }
+                    edit.text_.push_back(multiline ? u'\n' : u' ');
+                } else {
+                    edit.text_.push_back(unit);
+                }
+            }
+            owner->OnTextInput(edit);
+        }));
+        return true;
+    }
+
+    const auto [first, last] = std::minmax(state.anchor_, state.caret_);
+    if (state.password_ || first == last || last > state.text_.size()) {
+        return true;
+    }
+    const auto selection = std::u16string_view(state.text_).substr(first, last - first);
+    if (window_->SetClipboardText(selection) && command == TextCommand::CUT &&
+        focused_.lock() == view && GetTransformToWindow(*view) &&
+        view->GetTextInputState().revision_ == state.revision_) {
+        TextInputEvent edit;
+        edit.type_        = TextInputEvent::Type::REPLACE;
+        edit.replacement_ = std::pair(first, last);
+        if (view->OnTextInput(edit)) {
+            window_->UpdateTextInput();
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Convert the editor's candidate rectangle to native client coordinates.
+ * @return Editing state of the live focused view.
+ */
+TextInputState ElementHost::GetTextInputState() const {
+    if (auto view = focused_.lock()) {
+        if (const auto transform = GetTransformToWindow(*view)) {
+            auto state           = view->GetTextInputState();
+            state.focus_session_ = focus_session_;
+            if (transform->isTranslate()) {
+                state.x_ += transform->getTranslateX();
+                state.y_ += transform->getTranslateY();
+            } else {
+                const auto bounds =
+                    transform->mapRect(SkRect::MakeXYWH(state.x_, state.y_, 1.f, state.height_));
+                state.x_      = bounds.left();
+                state.y_      = bounds.top();
+                state.height_ = bounds.height();
+            }
+            return state;
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Commit a focus change before dispatching reentrant notifications.
+ * @param view New keyboard recipient or null.
+ * @return True when the new recipient is valid.
+ */
+bool ElementHost::SetFocus(std::shared_ptr<Element> view) {
+    if (view && (!view->CanReceiveFocus() || !GetTransformToWindow(*view))) {
+        return false;
+    }
+    auto previous = focused_.lock();
+    if (previous == view) {
+        return true;
+    }
+    focused_           = view;
+    const auto session = ++focus_session_;
+    ++paste_request_;
+    if (previous) {
+        previous->interaction_focused_ = false;
+        if (previous->state_styles_) {
+            previous->Invalidate();
+        }
+        previous->OnFocusChanged(false);
+        static_cast<void>(previous->EmitEvent("blur"));
+    }
+    // A blur callback can supersede this transition, including by choosing the same view.
+    if (view && focus_session_ == session && view->IsEnabled() && GetTransformToWindow(*view)) {
+        view->interaction_focused_ = true;
+        if (view->state_styles_) {
+            view->Invalidate();
+        }
+        view->OnFocusChanged(true);
+        if (focus_session_ == session && GetTransformToWindow(*view)) {
+            static_cast<void>(view->EmitEvent("focus"));
+        }
+    }
+    window_->UpdateTextInput();
+    if (focus_session_ == session) {
+        window_->NotifyAccessibilityFocusChanged();
+    }
+    return true;
+}
+
+/**
+ * @brief Traverse visible focusable controls in tree order and wrap at the ends.
+ * @param backwards True to move to the preceding control.
+ * @return True if a valid focus target exists.
+ */
+bool ElementHost::FocusNext(bool backwards) {
+    std::vector<std::shared_ptr<Element>> focusable;
+    auto collect = [&](const auto& self, const std::shared_ptr<Element>& view) -> void {
+        if (!view->IsEnabled() || !view->IsPresented() || view->bounds_.isEmpty()) {
+            return;
+        }
+        if (view->CanReceiveFocus()) {
+            focusable.push_back(view);
+        }
+        const auto children = view->children_;
+        if (!children) {
+            return;
+        }
+        for (const auto& child : *children) {
+            if (child->parent_ != view.get()) {
+                continue;
+            }
+            self(self, child);
+        }
+    };
+    collect(collect, root_);
+    if (focusable.empty()) {
+        return false;
+    }
+    auto current = std::find(focusable.begin(), focusable.end(), focused_.lock());
+    if (backwards) {
+        if (current == focusable.begin()) {
+            current = focusable.end();
+        }
+        --current;
+    } else if (current == focusable.end() || ++current == focusable.end()) {
+        current = focusable.begin();
+    }
+    return SetFocus(*current);
+}
+
+/**
+ * @brief Traverse a stable DOM-style path while listeners may mutate the live tree.
+ * @param event Dispatch-local event.
+ * @param host Optional host used to convert window coordinates.
+ */
+void ElementHost::DispatchEvent(ViewEvent& event, const ElementHost* host) {
+    const auto listens = [&](const Element& view) {
+        return std::any_of(view.listeners_.begin(), view.listeners_.end(), [&](const auto& entry) {
+            return entry.second.type_ == event.GetType();
+        });
+    };
+    const auto* subscriber = &event.GetTarget();
+    while (subscriber && !listens(*subscriber)) {
+        subscriber = subscriber->parent_;
+    }
+    if (!subscriber) {
+        return;
+    }
+
+    // Holding references preserves the original path when a listener detaches an ancestor.
+    std::vector<std::shared_ptr<Element>> ancestors;
+    auto                                  target = event.GetTarget().weak_from_this().lock();
+    for (auto* parent = event.GetTarget().parent_; parent; parent = parent->parent_) {
+        if (auto owned = parent->weak_from_this().lock()) {
+            ancestors.push_back(std::move(owned));
+        }
+    }
+    const auto* pointer     = std::get_if<PointerEvent>(&event.value_);
+    const auto  source      = pointer ? std::optional(*pointer) : std::nullopt;
+    auto        targetPoint = source ? SkPoint::Make(source->x_, source->y_) : SkPoint::Make(0, 0);
+    std::vector<SkPoint> localPoints;
+    if (host && source) {
+        // Snapshot the coordinate chain before callbacks can mutate transforms or tree order.
+        localPoints.resize(ancestors.size());
+        const auto     windowPoint   = targetPoint;
+        auto           localToWindow = SkMatrix::I();
+        const Element* parent        = nullptr;
+        const auto     advance       = [&](const Element& view) {
+            const auto offset = parent ? parent->GetChildOffset(view)
+                                          : host->popup_ && host->popup_->content_.get() == &view
+                                              ? host->popup_->offset_
+                                              : SkPoint::Make(0, 0);
+            localToWindow.preConcat(view.GetParentTransform(offset));
+            parent             = &view;
+            const auto inverse = localToWindow.invert();
+            return inverse ? inverse->mapPoint(windowPoint) : windowPoint;
+        };
+        for (auto index = ancestors.size(); index > 0; --index) {
+            localPoints[index - 1] = advance(*ancestors[index - 1]);
+        }
+        targetPoint = advance(event.GetTarget());
+    }
+    auto deliver = [&](Element& view, EventPhase phase, SkPoint point) {
+        event.current_ = &view;
+        event.phase_   = phase;
+        if (source) {
+            auto local   = *source;
+            local.x_     = point.x();
+            local.y_     = point.y();
+            event.value_ = local;
+        }
+        if (phase == EventPhase::TARGET) {
+            view.Notify(event, EventPhase::CAPTURE);
+            view.Notify(event, EventPhase::TARGET);
+            view.Notify(event, EventPhase::BUBBLE);
+        } else {
+            view.Notify(event, phase);
+        }
+    };
+    for (auto index = ancestors.size(); index > 0 && !event.propagation_stopped_; --index) {
+        deliver(
+            *ancestors[index - 1],
+            EventPhase::CAPTURE,
+            localPoints.empty() ? targetPoint : localPoints[index - 1]);
+    }
+    if (!event.propagation_stopped_) {
+        deliver(event.GetTarget(), EventPhase::TARGET, targetPoint);
+    }
+    for (std::size_t index = 0; index < ancestors.size() && !event.propagation_stopped_; ++index) {
+        deliver(
+            *ancestors[index],
+            EventPhase::BUBBLE,
+            localPoints.empty() ? targetPoint : localPoints[index]);
+    }
+}
+
+/**
+ * @brief Hit test using the same clip and offsets as the Skia drawing tree.
+ * @param view Subtree root.
+ * @param point Pointer in parent coordinates.
+ * @param path Optional retained path for event dispatch.
+ * @param mode Selection rule for candidate elements.
+ * @return Deepest intersected view, or null when outside the clipped subtree.
+ */
+Element* ElementHost::Hit(
+    const std::shared_ptr<Element>&        view,
+    SkPoint                                point,
+    std::vector<std::shared_ptr<Element>>* path,
+    HitTestMode                            mode) {
+    if (!view->IsPresented()) {
+        return nullptr;
+    }
+    if (view->HasTransform()) {
+        const auto inverse = view->GetParentTransform().invert();
+        if (!inverse) {
+            return nullptr;
+        }
+        point = inverse->mapPoint(point);
+        if (!SkRect::MakeWH(view->bounds_.width(), view->bounds_.height())
+                 .contains(point.x(), point.y())) {
+            return nullptr;
+        }
+    } else {
+        if (!view->bounds_.contains(point.x(), point.y())) {
+            return nullptr;
+        }
+        point.offset(-view->bounds_.left(), -view->bounds_.top());
+    }
+    if (view->clip_to_outline_ && view->corner_radius_ > 0 && !view->ContainsLocalPoint(point)) {
+        return nullptr;
+    }
+    if (path) {
+        path->push_back(view);
+    }
+    if (mode == HitTestMode::ACCESSIBILITY) {
+        if (view->GetAccessibilityRole() != AccessibilityRole::NONE) {
+            return view.get();
+        }
+        if (!view->ExposesAccessibleDescendants()) {
+            return nullptr;
+        }
+    } else if (mode == HitTestMode::INPUT && !view->IsEnabled()) {
+        return view.get();
+    }
+    const auto stacked = view->indexed_children_ ? view->ReadStackedChildren() : nullptr;
+    const auto children = stacked ? std::span<const std::shared_ptr<Element>>(*stacked)
+                                  : view->ReadChildren();
+    for (auto it = children.rbegin(); it != children.rend(); ++it) {
+        const auto offset = view->GetChildOffset(**it);
+        if (auto* hit = Hit(
+                *it, SkPoint::Make(point.x() - offset.x(), point.y() - offset.y()), path,
+                mode)) {
+            return hit;
+        }
+    }
+    return mode == HitTestMode::ACCESSIBILITY ? nullptr : view.get();
+}
+
+/**
+ * @brief Resolve the transform shared by painting and window-local coordinate queries.
+ * @param view Target needing a local coordinate transform.
+ * @return Local-to-window matrix or no value after detach or visibility loss.
+ */
+std::optional<SkMatrix> ElementHost::GetTransformToWindow(const Element& view) const noexcept {
+    std::optional<SkMatrix> matrix;
+    auto                    translation = SkPoint::Make(0, 0);
+    for (const Element* current = &view; current; current = current->parent_) {
+        if (!current->IsPresented()) {
+            break;
+        }
+        const bool root   = current == root_.get();
+        const bool popup  = popup_ && current == popup_->content_.get();
+        const auto offset = popup              ? popup_->offset_
+                            : current->parent_ ? current->parent_->GetChildOffset(*current)
+                                               : SkPoint::Make(0, 0);
+        if (current->HasTransform()) {
+            if (!matrix) {
+                matrix = SkMatrix::Translate(translation.x(), translation.y());
+            }
+            matrix->postConcat(current->GetParentTransform(offset));
+        } else if (matrix) {
+            matrix->postTranslate(
+                current->bounds_.x() + offset.x(), current->bounds_.y() + offset.y());
+        } else {
+            translation.offset(current->bounds_.x(), current->bounds_.y());
+            translation += offset;
+        }
+        if (root || popup) {
+            if (matrix) {
+                return matrix->isFinite() ? matrix : std::nullopt;
+            }
+            return translation.isFinite()
+                       ? std::optional(SkMatrix::Translate(translation.x(), translation.y()))
+                       : std::nullopt;
+        }
+    }
+    return {};
+}
+
+}

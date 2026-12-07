@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flex width="100%" height="100%" background="@color/shell">
+  <Flex height="60" flex-direction="row" align-items="center" padding-horizontal="26"
+        gap="12" window-drag="true">
+    <SvgView src="proof-mark.svg" width="24" height="24"/>
+    <Label text="Proof Desk" font-size="16" font-weight="650" text-color="#FFFFFF"/>
+    <Label text="Field Notes  /  Cover 07" text-color="@color/soft-ink" text-align="right"
+           font-size="13" flex-grow="1"/>
+  </Flex>
+  <Flex flex-direction="row" flex-grow="1" flex-basis="0" min-height="0" padding-horizontal="14"
+        padding-bottom="14" gap="12">
+    <Flex flex-grow="1" flex-shrink="1" min-width="0" min-height="0" padding="24" gap="14"
+          background-gradient="@gradient/workspace" corner-radius="14" clip-to-outline="true">
+      <Flex flex-direction="row" align-items="center" justify-content="space-between" height="24">
+        <Label text="Canvas" font-size="14" font-weight="650" text-color="#F0EBFF"/>
+        <Label text="640 × 480 pt" font-size="13" text-color="@color/soft-ink"/>
+      </Flex>
+      <Flex flex-grow="1" flex-basis="0" min-height="0">
+        <SvgView src="field-notes.svg" position="absolute" left="0" top="0" right="0" bottom="0"/>
+      </Flex>
+      <Label text="Field Notes – Cover 07" font-size="13" text-color="@color/soft-ink"
+             text-align="center"/>
+    </Flex>
+    <Flex width="326" flex-shrink="0" padding="24" corner-radius="14" background="@color/paper">
+      <Label text="Export spec" font-size="31" font-weight="700" text-color="@color/ink"/>
+      <Label text="Set the file name and pixel density." style="Description"
+             margin-top="6" wrap="true"/>
+      <Flex gap="8" margin-top="28">
+        <Label text="File name" style="FieldLabel"/>
+        <TextField id="file" text="field-notes.png" placeholder="cover.png" max-length="128"
+                   height="44" font-size="14" text-vertical-align="center"
+                   text-color="@color/ink" background="#FFFFFF"
+                   corner-radius="8" outline-width="1" outline-color="@color/line"
+                   accent-color="@color/accent" on-text-changed="edit"/>
+      </Flex>
+      <Flex gap="8" margin-top="18">
+        <Label text="Pixel density" style="FieldLabel"/>
+        <ComboBox id="density" items="1× · Standard|2× · Retina|3× · High density" selected-index="1"
+                  style="Density" svg-icon-src="chevron.svg" icon-size="15" icon-gap="9"
+                  on-selection-changed="edit"/>
+      </Flex>
+      <Flex background="#EAE6F5" corner-radius="8" padding="14" gap="4" margin-top="19">
+        <Label text="Output size" style="Description" font-size="12"/>
+        <Label id="dimensions" text="1280 × 960 px" font-size="19" font-weight="650"
+               text-color="@color/ink"/>
+      </Flex>
+      <Flex flex-grow="1" min-height="12"/>
+      <Label id="status" text="Ready to copy" style="Description" height="22" margin-bottom="7"/>
+      <Button id="copy" text="Copy specification" height="46" font-size="14" font-weight="650"
+              style="Primary" on-click="copy"/>
+    </Flex>
+  </Flex>
+</Flex>

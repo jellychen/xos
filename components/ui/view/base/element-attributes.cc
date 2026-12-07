@@ -1,0 +1,285 @@
+/**
+ * @file element-attributes.cc
+ * @brief Applies shared declarative view and decoration attributes.
+ */
+
+#include "element.h"
+
+#include "../../attr/attributes.h"
+#include "../../attr/layout-attributes.h"
+#include "../../attr/transform-attributes.h"
+#include "../../renderer/view-decoration.h"
+
+#include <array>
+#include <charconv>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Whitespace separating the angle and colors in a gradient declaration.
+ */
+constexpr std::string_view kWhitespace = " \t\r\n";
+
+/**
+ * @brief Read a fixed-size list of space-separated values without allocation.
+ * @tparam Size Token count required by the attribute.
+ * @param value String containing the attribute values.
+ * @return Tokens, or no value if the count is incorrect.
+ */
+template <std::size_t Size>
+std::optional<std::array<std::string_view, Size>> ReadTokens(std::string_view value) {
+    std::array<std::string_view, Size> tokens;
+    for (auto& token : tokens) {
+        const auto first = value.find_first_not_of(kWhitespace);
+        if (first == std::string_view::npos) {
+            return {};
+        }
+        value.remove_prefix(first);
+        token = value.substr(0, value.find_first_of(kWhitespace));
+        value.remove_prefix(token.size());
+    }
+    return value.find_first_not_of(kWhitespace) == std::string_view::npos ? std::optional(tokens)
+                                                                          : std::nullopt;
+}
+
+/**
+ * @brief Parse a gradient declaration of the form angle start-color end-color.
+ * @param view Element receiving the gradient.
+ * @param value Declarative value, or none to clear it.
+ * @return True when the value was applied.
+ */
+bool SetGradient(Element& view, std::string_view value) {
+    if (value == "none") {
+        view.ClearBackgroundGradient();
+        return true;
+    }
+    const auto tokens = ReadTokens<3>(value);
+    if (!tokens) {
+        return false;
+    }
+    const auto angle = Detail::ParseNumber((*tokens)[0]);
+    const auto start = Detail::ParseColor((*tokens)[1]);
+    const auto end   = Detail::ParseColor((*tokens)[2]);
+    return angle && start && end && view.SetBackgroundGradient(*angle, *start, *end);
+}
+
+}
+
+/**
+ * @brief Apply common attributes before delegating layout syntax to Yoga.
+ * @param name Declarative property name.
+ * @param value UTF-8 property token.
+ * @return True if the corresponding property changed or was already valid.
+ */
+bool Element::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "enabled" || name == "disabled" || name == "focusable") {
+        const auto flag = Detail::ParseBoolean(value);
+        if (!flag) {
+            return false;
+        }
+        if (name == "focusable") {
+            SetFocusable(*flag);
+        } else {
+            SetEnabled(name == "enabled" ? *flag : !*flag);
+        }
+        return true;
+    }
+    if (const auto applied = SetStateAttribute(name, value)) {
+        return *applied;
+    }
+    if (name == "z-index") {
+        const auto first = value.find_first_not_of(kWhitespace);
+        if (first == std::string_view::npos) {
+            return false;
+        }
+        value = value.substr(first, value.find_last_not_of(kWhitespace) - first + 1);
+        if (value == "auto") {
+            SetZIndex(0);
+            return true;
+        }
+        if (value.front() == '+') {
+            value.remove_prefix(1);
+            if (value.empty() || value.front() < '0' || value.front() > '9') {
+                return false;
+            }
+        }
+        std::int32_t index  = 0;
+        const auto   end    = value.data() + value.size();
+        const auto   result = std::from_chars(value.data(), end, index);
+        if (result.ec != std::errc{} || result.ptr != end) {
+            return false;
+        }
+        SetZIndex(index);
+        return true;
+    }
+    if (name == "accessibility-label") {
+        accessibility_label_ = value.empty() ? nullptr : std::make_unique<std::string>(value);
+        return true;
+    }
+    if (name == "window-action") {
+        if (value == "close") {
+            frame_action_ = WindowFrameAction::CLOSE;
+        } else if (value == "minimize") {
+            frame_action_ = WindowFrameAction::MINIMIZE;
+        } else if (value == "maximize") {
+            frame_action_ = WindowFrameAction::MAXIMIZE;
+        } else if (value == "restore") {
+            frame_action_ = WindowFrameAction::RESTORE;
+        } else if (value == "bring-to-top") {
+            frame_action_ = WindowFrameAction::BRING_TO_TOP;
+        } else if (value == "none") {
+            frame_action_.reset();
+        } else {
+            return false;
+        }
+        return true;
+    }
+    if (name == "opacity") {
+        const auto opacity = Detail::ParseNumber(value);
+        return opacity && SetOpacity(*opacity);
+    }
+    if (name == "transform") {
+        const auto matrix = Detail::ParseTransform(value);
+        return matrix && SetTransform(*matrix);
+    }
+    if (name == "transform-origin") {
+        const auto origin = Detail::ParseTransformOrigin(value);
+        return origin && SetTransformOrigin(origin->first, origin->second);
+    }
+    if (name == "cursor") {
+        return SetCursorStyle(value);
+    }
+    if (name == "direction") {
+        auto direction = YGDirectionInherit;
+        if (value == "rtl") {
+            direction = YGDirectionRTL;
+        } else if (value == "ltr") {
+            direction = YGDirectionLTR;
+        } else if (value != "inherit") {
+            return false;
+        }
+        EditLayout([direction](YGNodeRef node) { YGNodeStyleSetDirection(node, direction); });
+        return true;
+    }
+    if (name == "id") {
+        id_ = value;
+        return true;
+    }
+    if (const auto applied = SetDecorationAttribute(name, value)) {
+        return *applied;
+    }
+    if (name == "visible") {
+        if (auto visible = Detail::ParseBoolean(value)) {
+            SetVisible(*visible);
+            return true;
+        }
+        return false;
+    }
+    if (name == "window-drag") {
+        if (const auto valueAsBool = Detail::ParseBoolean(value)) {
+            SetWindowDrag(*valueAsBool);
+            return true;
+        }
+        return false;
+    }
+    if (name == "tile-cache") {
+        if (const auto enabled = Detail::ParseBoolean(value)) {
+            SetTileCaching(*enabled);
+            return true;
+        }
+        return false;
+    }
+    if (!Detail::ApplyLayoutAttribute(node_, name, value)) {
+        return false;
+    }
+    if (YGNodeIsDirty(node_)) {
+        Invalidate();
+    }
+    return true;
+}
+
+/**
+ * @brief Set both responsive dimensions with a single layout invalidation.
+ * @param width Width in logical pixels, percentage or auto.
+ * @param height Height in logical pixels, percentage or auto.
+ * @return True when both axis tokens were valid.
+ */
+bool Element::SetSize(std::string_view width, std::string_view height) {
+    if (!Detail::ApplyLayoutSize(node_, width, height)) {
+        return false;
+    }
+    if (YGNodeIsDirty(node_)) {
+        Invalidate();
+    }
+    return true;
+}
+
+/**
+ * @brief Resolve a text resource before applying a component property.
+ * @param name Declarative text property.
+ * @param id Resource identifier without the @string/ prefix.
+ * @param arguments Named format values.
+ * @return True if the active translation was applied.
+ */
+bool Element::SetLocalizedAttribute(
+    std::string_view                      name,
+    std::string_view                      id,
+    const LocalizationManager::Arguments& arguments) {
+    const auto text = LocalizationManager::GetInstance().Format(id, arguments);
+    return text && SetAttribute(name, *text);
+}
+
+/**
+ * @brief Resolve generic drawing attributes before considering widget-specific layout.
+ * @param name Declarative attribute.
+ * @param value Resolved value from XML, a theme or application code.
+ * @return True or false for a recognized attribute, or no value when unknown.
+ */
+std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::string_view value) {
+    if (name == "background" || name == "border-color") {
+        if (const auto color = Detail::ParseColor(value)) {
+            if (name == "border-color") {
+                return SetBorder(decoration_ ? decoration_->border_width_ : 0, *color);
+            }
+            SetBackground(*color);
+            return true;
+        }
+        return false;
+    }
+    if (name == "corner-radius" || name == "border-width") {
+        const auto size = Detail::ParseNumber(value);
+        return size &&
+               (name == "corner-radius"
+                    ? SetCornerRadius(*size)
+                    : SetBorder(
+                          *size, decoration_ ? decoration_->border_color_ : SK_ColorTRANSPARENT));
+    }
+    if (name == "background-gradient") {
+        return SetGradient(*this, value);
+    }
+    if (name == "shadow") {
+        if (value == "none") {
+            return SetShadow(SkPoint::Make(0, 0), 0, SK_ColorTRANSPARENT);
+        }
+        const auto tokens = ReadTokens<4>(value);
+        if (!tokens) {
+            return false;
+        }
+        const auto x     = Detail::ParseNumber((*tokens)[0]);
+        const auto y     = Detail::ParseNumber((*tokens)[1]);
+        const auto sigma = Detail::ParseNumber((*tokens)[2]);
+        const auto color = Detail::ParseColor((*tokens)[3]);
+        return x && y && sigma && color && SetShadow(SkPoint::Make(*x, *y), *sigma, *color);
+    }
+    if (name == "clip-to-outline") {
+        if (const auto clip = Detail::ParseBoolean(value)) {
+            SetClipToOutline(*clip);
+            return true;
+        }
+        return false;
+    }
+    return {};
+}
+
+}

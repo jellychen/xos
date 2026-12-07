@@ -1,0 +1,11 @@
+@PACKAGE_INIT@
+
+set(XOSSubscriber_EXCEPTIONS @XOS_SUBSCRIBER_EXCEPTIONS@)
+
+if(@subscriber_needs_threads@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/XOSSubscriberTargets.cmake")
+check_required_components(XOSSubscriber)

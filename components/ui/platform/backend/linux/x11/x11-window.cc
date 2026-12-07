@@ -1,0 +1,948 @@
+/**
+ * @file x11-window.cc
+ * @brief Implements X11 window input, raster submission and Present synchronization.
+ */
+
+#include "x11-window.h"
+
+#include "x11-clipboard.h"
+
+#include "x11-connection.h"
+#include "../egl-renderer.h"
+#include "../../../pointer-event.h"
+#include "../../../text-input-event.h"
+#include "../../../text-input-state.h"
+#include "../../../unicode.h"
+#include "../../../window-options.h"
+
+#include "include/core/SkPixmap.h"
+
+#include <xcb/present.h>
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
+#include <X11/Xutil.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace XOS::UI::Detail {
+
+/**
+ * @brief Create a true-color native drawable, register it with Present and map it.
+ * @param connection Borrowed X11 runtime.
+ * @param options Initial size, title and resize behavior.
+ */
+X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
+    : Window(options), backend_(connection) {
+    SetNativeKeyboardFocus(false);
+    auto*       native = backend_.connection_;
+    const auto* screen = backend_.screen_;
+    metrics_.scale_    = backend_.scale_;
+    metrics_.pixel_width_ =
+        std::clamp(static_cast<int>(std::lround(options.width_ * metrics_.scale_)), 1, 32767);
+    metrics_.pixel_height_ =
+        std::clamp(static_cast<int>(std::lround(options.height_ * metrics_.scale_)), 1, 32767);
+    const auto          xid  = xcb_generate_id(native);
+    const std::uint32_t mask = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY |
+                               XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
+                               XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_FOCUS_CHANGE |
+                               XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW |
+                               XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE;
+    const std::array<std::uint32_t, 2> popupValues{1, mask};
+    const auto                         create = xcb_create_window_checked(
+        native,
+        screen->root_depth,
+        xid,
+        screen->root,
+        0,
+        0,
+        metrics_.pixel_width_,
+        metrics_.pixel_height_,
+        0,
+        XCB_WINDOW_CLASS_INPUT_OUTPUT,
+        screen->root_visual,
+        options.popup_placement_ ? XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK : XCB_CW_EVENT_MASK,
+        options.popup_placement_ ? popupValues.data() : &mask);
+    if (auto* error = xcb_request_check(native, create)) {
+        std::free(error);
+        return;
+    }
+    if (xcb_connection_has_error(native)) {
+        return;
+    }
+
+    xid_ = xid;
+    gc_  = xcb_generate_id(native);
+    xcb_create_gc(native, gc_, xid_, 0, nullptr);
+    if (options.render_mode_ == RenderMode::GPU) {
+        ::Window nativeWindow = xid_;
+        egl_                  = std::make_unique<EglRenderer>(
+            backend_.GetEglDisplay(), &nativeWindow, screen->root_visual, true);
+        if (!egl_->IsValid()) {
+            egl_.reset();
+        }
+    }
+    protocols_     = backend_.GetAtom("WM_PROTOCOLS");
+    delete_window_ = backend_.GetAtom("WM_DELETE_WINDOW");
+    xcb_change_property(
+        native, XCB_PROP_MODE_REPLACE, xid_, protocols_, XCB_ATOM_ATOM, 32, 1, &delete_window_);
+    SetNativeTitle(options.title_);
+    if (!options.resizable_ || options.min_width_ || options.min_height_ || options.max_width_ ||
+        options.max_height_) {
+        // ICCCM WM_SIZE_HINTS stores min and max width/height at words 5 through 8.
+        const auto toPixels = [&](int size) {
+            return std::clamp(static_cast<int>(std::lround(size * metrics_.scale_)), 1, 32767);
+        };
+        std::array<std::uint32_t, 18> hints{};
+        if (!options.resizable_ || options.min_width_ || options.min_height_) {
+            hints[0] |= 1u << 4;
+            hints[5] = options.resizable_ ? toPixels(options.min_width_) : metrics_.pixel_width_;
+            hints[6] = options.resizable_ ? toPixels(options.min_height_) : metrics_.pixel_height_;
+        }
+        if (!options.resizable_ || options.max_width_ || options.max_height_) {
+            hints[0] |= 1u << 5;
+            hints[7] = options.resizable_
+                           ? (options.max_width_ ? toPixels(options.max_width_) : 32767)
+                           : metrics_.pixel_width_;
+            hints[8] = options.resizable_
+                           ? (options.max_height_ ? toPixels(options.max_height_) : 32767)
+                           : metrics_.pixel_height_;
+        }
+        xcb_change_property(
+            native,
+            XCB_PROP_MODE_REPLACE,
+            xid_,
+            XCB_ATOM_WM_NORMAL_HINTS,
+            XCB_ATOM_WM_SIZE_HINTS,
+            32,
+            hints.size(),
+            hints.data());
+    }
+    if (options.borderless_ || !options.draggable_ || !options.closable_ || !options.resizable_) {
+        // When MWM_FUNC_ALL is present, additional flags indicate disabled WM functions.
+        constexpr std::uint32_t kFunctions   = 1u;
+        constexpr std::uint32_t kDecorations = 2u;
+        constexpr std::uint32_t kAll         = 1u << 0;
+        constexpr std::uint32_t kResize      = 1u << 1;
+        constexpr std::uint32_t kMove        = 1u << 2;
+        constexpr std::uint32_t kMaximize    = 1u << 4;
+        constexpr std::uint32_t kClose       = 1u << 5;
+        const auto              disabled     = (options.draggable_ ? 0u : kMove) |
+                              (options.closable_ ? 0u : kClose) |
+                              (options.resizable_ ? 0u : kResize | kMaximize);
+        const auto                         motif = backend_.GetAtom("_MOTIF_WM_HINTS");
+        const std::array<std::uint32_t, 5> hints{
+            (options.borderless_ ? kDecorations : 0u) | (disabled ? kFunctions : 0u),
+            kAll | disabled,
+            0,
+            0,
+            0,
+        };
+        xcb_change_property(
+            native, XCB_PROP_MODE_REPLACE, xid_, motif, motif, 32, hints.size(), hints.data());
+    }
+    if (options.tool_window_) {
+        const auto type = backend_.GetAtom("_NET_WM_WINDOW_TYPE_UTILITY");
+        xcb_change_property(
+            native,
+            XCB_PROP_MODE_REPLACE,
+            xid_,
+            backend_.GetAtom("_NET_WM_WINDOW_TYPE"),
+            XCB_ATOM_ATOM,
+            32,
+            1,
+            &type);
+    }
+    if (options.tool_window_ || options.modal_ || options.always_on_top_) {
+        std::vector<xcb_atom_t> states;
+        if (options.tool_window_) {
+            states.push_back(backend_.GetAtom("_NET_WM_STATE_SKIP_TASKBAR"));
+            states.push_back(backend_.GetAtom("_NET_WM_STATE_SKIP_PAGER"));
+        }
+        if (options.modal_) {
+            states.push_back(backend_.GetAtom("_NET_WM_STATE_MODAL"));
+        }
+        if (options.always_on_top_) {
+            states.push_back(backend_.GetAtom("_NET_WM_STATE_ABOVE"));
+        }
+        xcb_change_property(
+            native,
+            XCB_PROP_MODE_REPLACE,
+            xid_,
+            backend_.GetAtom("_NET_WM_STATE"),
+            XCB_ATOM_ATOM,
+            32,
+            states.size(),
+            states.data());
+    }
+    if (auto owner = std::dynamic_pointer_cast<X11Window>(options.owner_)) {
+        xcb_change_property(
+            native,
+            XCB_PROP_MODE_REPLACE,
+            xid_,
+            XCB_ATOM_WM_TRANSIENT_FOR,
+            XCB_ATOM_WINDOW,
+            32,
+            1,
+            &owner->xid_);
+        if (options.popup_placement_ &&
+            !PositionNativeToolPopup(*owner, *options.popup_placement_)) {
+            DestroyNative();
+            return;
+        }
+    }
+    if (backend_.has_present_) {
+        present_id_ = xcb_generate_id(native);
+        present_events_ =
+            xcb_register_for_special_xge(native, &xcb_present_id, present_id_, nullptr);
+        if (present_events_) {
+            const auto request = xcb_present_select_input_checked(
+                native, present_id_, xid_, XCB_PRESENT_EVENT_MASK_COMPLETE_NOTIFY);
+            if (auto* error = xcb_request_check(native, request)) {
+                std::free(error);
+                xcb_unregister_for_special_event(native, present_events_);
+                present_events_ = nullptr;
+            }
+        }
+    }
+    if (!options.popup_placement_ && backend_.input_method_ && backend_.input_style_) {
+        if (backend_.input_style_ & XIMPreeditPosition) {
+            XPoint spot{};
+            auto   attributes = XVaCreateNestedList(0, XNSpotLocation, &spot, nullptr);
+            input_context_    = XCreateIC(
+                backend_.input_method_,
+                XNInputStyle,
+                backend_.input_style_,
+                XNClientWindow,
+                static_cast<::Window>(xid_),
+                XNFocusWindow,
+                static_cast<::Window>(xid_),
+                XNPreeditAttributes,
+                attributes,
+                nullptr);
+            XFree(attributes);
+        } else {
+            input_context_ = XCreateIC(
+                backend_.input_method_,
+                XNInputStyle,
+                backend_.input_style_,
+                XNClientWindow,
+                static_cast<::Window>(xid_),
+                XNFocusWindow,
+                static_cast<::Window>(xid_),
+                nullptr);
+        }
+        if (input_context_) {
+            long filterMask = 0;
+            if (!XGetICValues(input_context_, XNFilterEvents, &filterMask, nullptr)) {
+                XSelectInput(backend_.display_, xid_, mask | filterMask);
+            }
+        }
+    }
+    xcb_map_window(native, xid_);
+    xcb_flush(native);
+}
+
+/**
+ * @brief Retire the XID if the common owner has not yet closed it.
+ */
+X11Window::~X11Window() {
+    DestroyNative();
+}
+
+/**
+ * @brief Translate a native X11 window event.
+ * @param event Borrowed XCB event for this window.
+ */
+void X11Window::Dispatch(XEvent& event) {
+    switch (event.type) {
+    case MapNotify:
+        mapped_          = true;
+        refresh_pending_ = true;
+        RequestFrame();
+        break;
+    case UnmapNotify:
+        mapped_          = false;
+        refresh_pending_ = false;
+        expose_pending_  = false;
+        present_msc_     = 0;
+        present_period_  = {};
+        SetNativeKeyboardFocus(false);
+        UpdateTextInput();
+        ResetVSync();
+        DispatchPointer({PointerEvent::Type::CANCEL});
+        break;
+    case Expose: expose_pending_ |= event.xexpose.count == 0; break;
+    case ConfigureNotify:
+        if (client_origin_) {
+            client_origin_.reset();
+            RequestFrame();
+        }
+        if (metrics_.pixel_width_ != event.xconfigure.width ||
+            metrics_.pixel_height_ != event.xconfigure.height) {
+            metrics_.pixel_width_  = event.xconfigure.width;
+            metrics_.pixel_height_ = event.xconfigure.height;
+            RequestGeometryFrame();
+        }
+        refresh_pending_ = true;
+        break;
+    case FocusIn:
+        SetNativeKeyboardFocus(true);
+        UpdateTextInput();
+        break;
+    case FocusOut:
+        SetNativeKeyboardFocus(false);
+        UpdateTextInput();
+        DispatchPointer({PointerEvent::Type::CANCEL});
+        break;
+    case KeyPress: HandleKey(event.xkey); break;
+    case DestroyNotify:
+        destroyed_ = true;
+        Close();
+        break;
+    case ClientMessage:
+        if (event.xclient.message_type == protocols_ && event.xclient.format == 32 &&
+            static_cast<xcb_atom_t>(event.xclient.data.l[0]) == delete_window_) {
+            static_cast<void>(RequestClose());
+        }
+        break;
+    case MotionNotify:
+        DispatchPointer(
+            {PointerEvent::Type::MOVE,
+             event.xmotion.x / metrics_.scale_,
+             event.xmotion.y / metrics_.scale_});
+        break;
+    case EnterNotify:
+        DispatchPointer(
+            {PointerEvent::Type::MOVE,
+             event.xcrossing.x / metrics_.scale_,
+             event.xcrossing.y / metrics_.scale_});
+        break;
+    case LeaveNotify:   DispatchPointerLeave(); break;
+    case ButtonPress:
+    case ButtonRelease: {
+        const auto&  button = event.xbutton;
+        PointerEvent input{
+            PointerEvent::Type::DOWN, button.x / metrics_.scale_, button.y / metrics_.scale_};
+        if (button.button == 1) {
+            if (event.type == ButtonPress) {
+                press_x_    = button.x_root;
+                press_y_    = button.y_root;
+                press_time_ = button.time;
+            }
+            input.type_ =
+                event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP;
+            DispatchPointer(input);
+        } else if (event.type == ButtonPress && button.button >= 4 && button.button <= 7) {
+            constexpr float kWheelStep = 48;
+            input.type_                = PointerEvent::Type::SCROLL;
+            input.scroll_source_       = PointerEvent::ScrollSource::WHEEL;
+            switch (button.button) {
+            case 4: input.scroll_y_ = -kWheelStep; break;
+            case 5: input.scroll_y_ = kWheelStep; break;
+            case 6: input.scroll_x_ = -kWheelStep; break;
+            case 7: input.scroll_x_ = kWheelStep; break;
+            }
+            DispatchPointer(input);
+        }
+        break;
+    }
+    }
+}
+
+/**
+ * @brief Report availability of independent X11 client-managed dropdown windows.
+ * @return True on X11.
+ */
+bool X11Window::SupportsNativeToolPopup() const noexcept {
+    return true;
+}
+
+/**
+ * @brief Translate a menu to its owner's monitor without involving the window manager.
+ * @param owner Parent X11 window.
+ * @param placement Owner-client anchor and desired extent.
+ * @return True after placing the menu on the relevant output.
+ */
+bool X11Window::PositionNativeToolPopup(Window& owner, const ToolPopupPlacement& placement) {
+    auto* parent = dynamic_cast<X11Window*>(&owner);
+    if (!parent || !parent->xid_ || !xid_) {
+        return false;
+    }
+    auto* const native = backend_.connection_;
+    if (!parent->client_origin_) {
+        const auto request =
+            xcb_translate_coordinates(native, parent->xid_, backend_.screen_->root, 0, 0);
+        const std::unique_ptr<xcb_translate_coordinates_reply_t, decltype(&std::free)> reply(
+            xcb_translate_coordinates_reply(native, request, nullptr), std::free);
+        if (!reply || !reply->same_screen) {
+            return false;
+        }
+        parent->client_origin_ = SkIPoint::Make(reply->dst_x, reply->dst_y);
+    }
+    const auto  origin = *parent->client_origin_;
+    const auto  scale  = parent->metrics_.scale_;
+    const auto& anchor = placement.anchor_;
+    const auto  screen = SkRect::MakeXYWH(
+        origin.x() + anchor.left() * scale,
+        origin.y() + anchor.top() * scale,
+        anchor.width() * scale,
+        anchor.height() * scale);
+    auto work =
+        SkRect::MakeWH(backend_.screen_->width_in_pixels, backend_.screen_->height_in_pixels);
+    if (const auto* output = backend_.FindOutput(screen.centerX(), screen.centerY())) {
+        work = SkRect::MakeXYWH(output->x_, output->y_, output->width_, output->height_);
+    }
+    const auto result = PlaceToolPopup(
+        screen,
+        SkSize::Make(
+            std::min(placement.size_.width(), 16384.f) * scale,
+            std::min(placement.size_.height(), 16384.f) * scale),
+        work,
+        placement.align_right_);
+    if (!result) {
+        return false;
+    }
+    const auto frame = result->round();
+    if (frame != popup_frame_) {
+        popup_frame_ = frame;
+        const std::array<std::uint32_t, 4> values{
+            static_cast<std::uint32_t>(frame.left()),
+            static_cast<std::uint32_t>(frame.top()),
+            static_cast<std::uint32_t>(std::max(1, frame.width())),
+            static_cast<std::uint32_t>(std::max(1, frame.height()))};
+        xcb_configure_window(
+            native,
+            xid_,
+            XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH |
+                XCB_CONFIG_WINDOW_HEIGHT,
+            values.data());
+        xcb_flush(native);
+    }
+    return true;
+}
+
+/**
+ * @brief Use the system layout and input method to normalize a key press.
+ * @param event X11 key event after native filtering.
+ */
+void X11Window::HandleKey(XKeyEvent& event) {
+    KeySym       symbol    = NoSymbol;
+    unsigned int modifiers = 0;
+    XkbLookupKeySym(backend_.display_, event.keycode, event.state, &modifiers, &symbol);
+    std::optional<TextCommand> command;
+    if (event.state & ControlMask) {
+        if (symbol == XK_c || symbol == XK_C || symbol == XK_Insert) {
+            command = TextCommand::COPY;
+        } else if (symbol == XK_x || symbol == XK_X) {
+            command = TextCommand::CUT;
+        } else if (symbol == XK_v || symbol == XK_V) {
+            command = TextCommand::PASTE;
+        } else if (symbol == XK_a || symbol == XK_A) {
+            command = TextCommand::SELECT_ALL;
+        } else if (symbol == XK_z || symbol == XK_Z) {
+            command = event.state & ShiftMask ? TextCommand::REDO : TextCommand::UNDO;
+        } else if (symbol == XK_y || symbol == XK_Y) {
+            command = TextCommand::REDO;
+        }
+    }
+    if (!command && (event.state & ShiftMask)) {
+        if (symbol == XK_Insert) {
+            command = TextCommand::PASTE;
+        } else if (symbol == XK_Delete) {
+            command = TextCommand::CUT;
+        }
+    }
+    if (!command) {
+        switch (symbol) {
+        case XK_Left:         command = TextCommand::LEFT; break;
+        case XK_Right:        command = TextCommand::RIGHT; break;
+        case XK_Up:           command = TextCommand::UP; break;
+        case XK_Down:         command = TextCommand::DOWN; break;
+        case XK_Home:         command = TextCommand::HOME; break;
+        case XK_End:          command = TextCommand::END; break;
+        case XK_BackSpace:    command = TextCommand::BACKSPACE; break;
+        case XK_Delete:       command = TextCommand::DELETE_FORWARD; break;
+        case XK_Return:
+        case XK_KP_Enter:     command = TextCommand::ENTER; break;
+        case XK_Tab:
+        case XK_ISO_Left_Tab: command = TextCommand::TAB; break;
+        case XK_Escape:       command = TextCommand::ESCAPE; break;
+        case XK_space:
+            if (!editor_enabled_) {
+                command = TextCommand::ACTIVATE;
+            }
+            break;
+        }
+    }
+    std::string text;
+    if (editor_enabled_ && input_context_ && !(event.state & ControlMask)) {
+        Status status = XLookupNone;
+        text.resize(64);
+        int size =
+            Xutf8LookupString(input_context_, &event, text.data(), text.size(), &symbol, &status);
+        if (status == XBufferOverflow && size > 0 && size < 1048576) {
+            text.resize(size);
+            size = Xutf8LookupString(
+                input_context_, &event, text.data(), text.size(), &symbol, &status);
+        }
+        if (size > 0 && (status == XLookupBoth || status == XLookupChars)) {
+            text.resize(size);
+        } else {
+            text.clear();
+        }
+    }
+    // A lookup containing committed text is authoritative even when Return triggered it.
+    if (!text.empty() && static_cast<unsigned char>(text.front()) >= 32 && text.front() != 127) {
+        TextInputEvent input;
+        input.type_ = TextInputEvent::Type::COMMIT;
+        input.text_ = ToUtf16(text);
+        DispatchTextInput(input);
+        return;
+    }
+    if (command && DispatchTextInput(MakeTextCommand(*command, (event.state & ShiftMask) != 0))) {
+        return;
+    }
+    if (!editor_enabled_ || input_context_ || (event.state & ControlMask)) {
+        return;
+    }
+    // Use the Unicode key symbol when no XIM server is installed.
+    char32_t unicode = 0;
+    if ((symbol >= 32 && symbol <= 126) || (symbol >= 160 && symbol <= 255)) {
+        unicode = static_cast<char32_t>(symbol);
+    } else if ((symbol & 0xff000000) == 0x01000000) {
+        unicode = static_cast<char32_t>(symbol & 0xffffff);
+    }
+    if (unicode && unicode <= 0x10ffff && !(unicode >= 0xd800 && unicode <= 0xdfff)) {
+        TextInputEvent input;
+        input.type_ = TextInputEvent::Type::COMMIT;
+        if (unicode <= 0xffff) {
+            input.text_.push_back(static_cast<char16_t>(unicode));
+        } else {
+            unicode -= 0x10000;
+            input.text_.push_back(static_cast<char16_t>(0xd800 + (unicode >> 10)));
+            input.text_.push_back(static_cast<char16_t>(0xdc00 + (unicode & 0x3ff)));
+        }
+        DispatchTextInput(input);
+    }
+}
+
+/**
+ * @brief Update the input method focus and a positioned preedit anchor.
+ * @param state Current client editor context.
+ */
+void X11Window::UpdateNativeTextInput(const TextInputState& state) {
+    const bool enabled         = state.enabled_ && HasNativeKeyboardFocus();
+    const bool previous        = std::exchange(editor_enabled_, enabled);
+    const auto previousSession = std::exchange(editor_focus_session_, state.focus_session_);
+    if (!input_context_) {
+        return;
+    }
+    if (previous && (!enabled || previousSession != state.focus_session_)) {
+        // Reset pending input before moving the caret or releasing the native context focus.
+        if (auto* preedit = Xutf8ResetIC(input_context_)) {
+            XFree(preedit);
+        }
+    }
+    if (previous != enabled) {
+        if (enabled) {
+            XSetICFocus(input_context_);
+        } else {
+            XUnsetICFocus(input_context_);
+        }
+    }
+    if (enabled && (backend_.input_style_ & XIMPreeditPosition)) {
+        XPoint spot{
+            static_cast<short>(std::clamp(state.x_ * metrics_.scale_, -32768.f, 32767.f)),
+            static_cast<short>(
+                std::clamp((state.y_ + state.height_) * metrics_.scale_, -32768.f, 32767.f))};
+        auto attributes = XVaCreateNestedList(0, XNSpotLocation, &spot, nullptr);
+        XSetICValues(input_context_, XNPreeditAttributes, attributes, nullptr);
+        XFree(attributes);
+    }
+}
+
+/**
+ * @brief Ask the X11 window manager to perform an EWMH interactive move.
+ * @return True if the root window advertises and receives the request.
+ */
+bool X11Window::BeginNativeMove() {
+    auto*      connection = backend_.connection_;
+    const auto root       = backend_.screen_->root;
+    const auto move       = backend_.GetAtom("_NET_WM_MOVERESIZE");
+    const auto cookie     = xcb_get_property(
+        connection, false, root, backend_.GetAtom("_NET_SUPPORTED"), XCB_ATOM_ATOM, 0, 1024);
+    const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> supported(
+        xcb_get_property_reply(connection, cookie, nullptr), std::free);
+    if (!move || !supported || supported->format != 32 || supported->type != XCB_ATOM_ATOM) {
+        return false;
+    }
+    const auto* begin = static_cast<const xcb_atom_t*>(xcb_get_property_value(supported.get()));
+    const auto* end   = begin + supported->value_len;
+    if (std::find(begin, end, move) == end) {
+        return false;
+    }
+
+    xcb_client_message_event_t request{};
+    request.response_type  = XCB_CLIENT_MESSAGE;
+    request.format         = 32;
+    request.window         = xid_;
+    request.type           = move;
+    request.data.data32[0] = static_cast<std::uint32_t>(press_x_);
+    request.data.data32[1] = static_cast<std::uint32_t>(press_y_);
+    request.data.data32[2] = 8;
+    request.data.data32[3] = 1;
+    request.data.data32[4] = 1;
+    std::array<char, 32> wire{};
+    static_assert(sizeof(request) == sizeof(wire));
+    std::memcpy(wire.data(), &request, sizeof(request));
+    xcb_ungrab_pointer(connection, press_time_);
+    xcb_send_event(
+        connection,
+        false,
+        root,
+        XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+        wire.data());
+    return xcb_flush(connection) > 0;
+}
+
+/**
+ * @brief Publish the encoded X11 selection through the application-owned request endpoint.
+ * @param text Borrowed UTF-16 clipboard text.
+ * @return True when the server accepted ownership.
+ */
+bool X11Window::SetNativeClipboardText(std::u16string_view text) {
+    return backend_.Clipboard().SetText(text);
+}
+
+/**
+ * @brief Request plain text from the application-wide X11 clipboard.
+ * @param callback Owned clipboard completion.
+ * @return True when accepted.
+ */
+bool X11Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
+    return backend_.Clipboard().RequestText(std::move(callback));
+}
+
+/**
+ * @brief Resolve the latest output and satisfy an exposure after consuming buffered geometry.
+ */
+void X11Window::DispatchPendingUpdates() noexcept {
+    if (IsClosed() || !mapped_) {
+        return;
+    }
+    if (refresh_pending_) {
+        UpdateRefresh();
+    }
+    if (std::exchange(expose_pending_, false)) {
+        PaintFromNativeCallback(true);
+    }
+}
+
+/**
+ * @brief Use the current Present notification to release a paced frame.
+ * @return True when a queued protocol event was consumed.
+ */
+bool X11Window::DispatchPresent() noexcept {
+    if (!present_events_) {
+        return false;
+    }
+    auto* event = xcb_poll_for_special_event(backend_.connection_, present_events_);
+    if (!event) {
+        return false;
+    }
+    const auto& completion = *reinterpret_cast<xcb_present_complete_notify_event_t*>(event);
+    if (completion.event_type == XCB_PRESENT_COMPLETE_NOTIFY &&
+        completion.kind == XCB_PRESENT_COMPLETE_KIND_NOTIFY_MSC &&
+        completion.serial == present_serial_) {
+        const auto sequence   = static_cast<std::uint64_t>(completion.msc);
+        const auto nativeTime = static_cast<std::uint64_t>(completion.ust);
+        // A skipped refresh still provides a usable period when divided by the counter delta.
+        present_period_ = {};
+        if (present_msc_ && sequence > present_msc_ && nativeTime > present_ust_) {
+            const auto interval = (nativeTime - present_ust_) / (sequence - present_msc_);
+            if (interval <= std::chrono::microseconds(std::chrono::seconds(1)).count()) {
+                present_period_ = std::chrono::microseconds(interval);
+            }
+        }
+        present_msc_      = sequence;
+        present_ust_      = nativeTime;
+        present_received_ = Clock::now();
+        SignalVSync(sequence, nativeTime);
+        PaintFromNativeCallback();
+    }
+    std::free(event);
+    return true;
+}
+
+/**
+ * @brief Update the drawable frequency after a move or an output change.
+ */
+void X11Window::UpdateRefresh() noexcept {
+    // Output geometry may move the drawable to a different counter source.
+    refresh_pending_ = false;
+    present_msc_     = 0;
+    present_period_  = {};
+    metrics_.refresh_hz_ =
+        backend_.GetRefreshRate(xid_, metrics_.pixel_width_, metrics_.pixel_height_);
+}
+
+/**
+ * @brief Set the modern UTF-8 and legacy X11 title properties.
+ * @param title UTF-8 title bytes.
+ */
+void X11Window::SetNativeTitle(std::string_view title) {
+    const auto length     = std::min<std::size_t>(title.size(), 4096);
+    auto*      connection = backend_.connection_;
+    xcb_change_property(
+        connection,
+        XCB_PROP_MODE_REPLACE,
+        xid_,
+        backend_.GetAtom("_NET_WM_NAME"),
+        backend_.GetAtom("UTF8_STRING"),
+        8,
+        length,
+        title.data());
+    xcb_change_property(
+        connection,
+        XCB_PROP_MODE_REPLACE,
+        xid_,
+        XCB_ATOM_WM_NAME,
+        XCB_ATOM_STRING,
+        8,
+        length,
+        title.data());
+    xcb_flush(connection);
+}
+
+/**
+ * @brief Return drawable metrics only while the X11 window is mapped.
+ * @return Current raster size and display scale.
+ */
+WindowMetrics X11Window::GetNativeMetrics() const noexcept {
+    return mapped_ ? metrics_ : WindowMetrics{};
+}
+
+/**
+ * @brief Request the next X11 Present counter tick for this drawable.
+ * @return True on an X server with a registered Present extension.
+ */
+bool X11Window::ArmVSync() {
+    if (!present_events_) {
+        return false;
+    }
+    // Continue an active redraw at the adjacent native MSC. A fresh or explicit callback
+    // starts at a future refresh selected by the server.
+    const bool adjacent = !HasPendingDisplayCallbacks() && present_period_.count() > 0 &&
+                          Clock::now() - present_received_ <= 2 * present_period_ &&
+                          present_msc_ < std::numeric_limits<std::uint64_t>::max();
+    xcb_present_notify_msc(
+        backend_.connection_,
+        xid_,
+        ++present_serial_,
+        adjacent ? present_msc_ + 1 : 0,
+        adjacent ? 0 : 1,
+        0);
+    return true;
+}
+
+/**
+ * @brief Query the native display clock for this drawable.
+ * @return True while a native subscription is supported.
+ */
+bool X11Window::HasNativeVSync() const noexcept {
+    return present_events_ != nullptr;
+}
+
+/**
+ * @brief Select the frame surface established when the window was opened.
+ * @param metrics Current drawable size.
+ * @return Skia surface in the configured rendering mode.
+ */
+sk_sp<SkSurface> X11Window::AcquireFrameSurface(WindowMetrics metrics) {
+    if (egl_) {
+        if (auto surface = egl_->Acquire(metrics, IsVSyncEnabled() && HasNativeVSync())) {
+            return surface;
+        }
+        egl_->Finish();
+        if (!egl_->IsValid()) {
+            egl_.reset();
+        }
+    }
+    return Window::AcquireFrameSurface(metrics);
+}
+
+/**
+ * @brief Present the EGL framebuffer without GPU-to-CPU staging when a native surface is active.
+ * @param surface Completed frame from the current drawing scope.
+ * @return True once submitted to EGL or to the XCB bitmap path.
+ */
+bool X11Window::PresentFrameSurface(SkSurface& surface) {
+    if (!surface.recordingContext()) {
+        return Window::PresentFrameSurface(surface);
+    }
+    if (egl_->Swap(surface)) {
+        return true;
+    }
+    // The frame still owns its Skia surface. Replace the renderer at the next acquisition.
+    RequestFrame();
+    return false;
+}
+
+/**
+ * @brief Restore the previous graphics context after XCB pixel submission.
+ */
+void X11Window::FinishFrameSurface() noexcept {
+    if (egl_) {
+        egl_->Finish();
+    }
+}
+
+/**
+ * @brief Upload BGRA pixels in stripes that fit the server request limit.
+ * @param pixels Borrowed top-down raster.
+ * @return True when the requests were flushed to the X11 connection.
+ */
+bool X11Window::Present(const SkPixmap& pixels) {
+    if (pixels.width() > INT16_MAX || pixels.height() > INT16_MAX) {
+        return false;
+    }
+    auto*      connection = backend_.connection_;
+    const auto rowBytes   = pixels.rowBytes();
+    const auto maxBytes = static_cast<std::size_t>(xcb_get_maximum_request_length(connection)) * 4;
+    const auto rows     = maxBytes > 32 ? (maxBytes - 32) / rowBytes : 0;
+    if (!rows) {
+        return false;
+    }
+    for (int top = 0; top < pixels.height();) {
+        const auto  count = std::min<std::size_t>(rows, pixels.height() - top);
+        const auto* data  = static_cast<const std::uint8_t*>(pixels.addr(0, top));
+        xcb_put_image(
+            connection,
+            XCB_IMAGE_FORMAT_Z_PIXMAP,
+            xid_,
+            gc_,
+            pixels.width(),
+            count,
+            0,
+            top,
+            0,
+            backend_.screen_->root_depth,
+            count * rowBytes,
+            data);
+        top += static_cast<int>(count);
+    }
+    return xcb_flush(connection) > 0;
+}
+
+/**
+ * @brief Unsubscribe and release the X11 window before disconnect.
+ */
+void X11Window::DestroyNative() noexcept {
+    egl_.reset();
+    if (!xid_) {
+        return;
+    }
+    if (input_context_) {
+        XDestroyIC(std::exchange(input_context_, nullptr));
+    }
+    auto* connection = backend_.connection_;
+    backend_.Unregister(xid_);
+    if (cursor_handle_) {
+        xcb_free_cursor(connection, std::exchange(cursor_handle_, XCB_CURSOR_NONE));
+    }
+    if (present_events_) {
+        xcb_unregister_for_special_event(connection, present_events_);
+        present_events_ = nullptr;
+    }
+    xcb_free_gc(connection, gc_);
+    if (!destroyed_) {
+        xcb_destroy_window(connection, xid_);
+    }
+    xid_ = XCB_WINDOW_NONE;
+    xcb_flush(connection);
+}
+
+/**
+ * @brief Send X11 iconification or EWMH window-state requests to the window manager.
+ * @param action Operation requested by the custom caption.
+ * @return True when dispatched to the native window manager.
+ */
+bool X11Window::PerformNativeFrameAction(WindowFrameAction action) {
+    if (!xid_) {
+        return false;
+    }
+    switch (action) {
+    case WindowFrameAction::MINIMIZE: {
+        const auto result =
+            XIconifyWindow(backend_.display_, xid_, DefaultScreen(backend_.display_));
+        XFlush(backend_.display_);
+        return result != 0;
+    }
+    case WindowFrameAction::RESTORE:
+        if (!mapped_) {
+            xcb_map_window(backend_.connection_, xid_);
+            return xcb_flush(backend_.connection_) > 0;
+        }
+        [[fallthrough]];
+    case WindowFrameAction::MAXIMIZE:
+        return RequestState(
+            action == WindowFrameAction::MAXIMIZE,
+            backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ"),
+            backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT"));
+    case WindowFrameAction::BRING_TO_TOP: {
+        const std::uint32_t mode = XCB_STACK_MODE_ABOVE;
+        xcb_configure_window(backend_.connection_, xid_, XCB_CONFIG_WINDOW_STACK_MODE, &mode);
+        return xcb_flush(backend_.connection_) > 0;
+    }
+    case WindowFrameAction::CLOSE: return false;
+    }
+    return false;
+}
+
+/**
+ * @brief Request the EWMH above state without changing window focus.
+ * @param enabled True to add the state.
+ * @return True when the display accepted the request.
+ */
+bool X11Window::SetNativeAlwaysOnTop(bool enabled) {
+    return RequestState(enabled, backend_.GetAtom("_NET_WM_STATE_ABOVE"));
+}
+
+/**
+ * @brief Send an EWMH state request for this toplevel to the root window.
+ * @param enabled True to add the named states, false to remove them.
+ * @param first First state atom.
+ * @param second Optional second state atom.
+ * @return True when the event was flushed to the display.
+ */
+bool X11Window::RequestState(bool enabled, xcb_atom_t first, xcb_atom_t second) {
+    if (!xid_ || first == XCB_ATOM_NONE) {
+        return false;
+    }
+    xcb_client_message_event_t request{};
+    request.response_type  = XCB_CLIENT_MESSAGE;
+    request.format         = 32;
+    request.window         = xid_;
+    request.type           = backend_.GetAtom("_NET_WM_STATE");
+    request.data.data32[0] = enabled ? 1 : 0;
+    request.data.data32[1] = first;
+    request.data.data32[2] = second;
+    request.data.data32[3] = 1;
+    xcb_send_event(
+        backend_.connection_,
+        false,
+        backend_.screen_->root,
+        XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+        reinterpret_cast<const char*>(&request));
+    return xcb_flush(backend_.connection_) > 0;
+}
+
+}

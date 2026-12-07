@@ -1,0 +1,61 @@
+/**
+ * @file packet-device.h
+ * @brief Defines a packet endpoint supplied by a native backend or an application host.
+ */
+
+#ifndef XOS_NET_PROXY_PACKET_DEVICE_H
+#define XOS_NET_PROXY_PACKET_DEVICE_H
+
+#include "../result.h"
+
+#include <common/time/deadline.h>
+
+#include <cstddef>
+#include <span>
+#include <string_view>
+
+namespace XOS::NetProxy {
+
+/**
+ * @brief Owns a native or host-provided channel for complete IPv4 and IPv6 packets.
+ * @details A single reader and a single writer may operate concurrently. The owner waits for
+ *          them before closing the device. The destructor releases the underlying resources.
+ */
+class PacketDevice {
+public:
+
+    /**
+     * @brief Release resources owned by a concrete packet device.
+     */
+    virtual ~PacketDevice() = default;
+
+    /**
+     * @brief Get a stable name for logs and native interface lookups.
+     * @return View valid while the device lives.
+     */
+    [[nodiscard]] virtual std::string_view GetName() const noexcept = 0;
+
+    /**
+     * @brief Read one complete packet from the system.
+     * @param buffer Borrowed destination for the duration of the call.
+     * @param deadline Monotonic deadline. Try a nonblocking read on an expired deadline.
+     * @return Packet size or an error such as timed_out or message_size.
+     */
+    [[nodiscard]] virtual Result<std::size_t> ReadPacket(
+        std::span<std::byte> buffer,
+        Common::Deadline     deadline) noexcept = 0;
+
+    /**
+     * @brief Deliver one complete packet to the system.
+     * @param packet Borrowed IP packet valid for the duration of the call.
+     * @param deadline Monotonic deadline. Try a nonblocking write on an expired deadline.
+     * @return Success when the complete packet was accepted, or an error.
+     */
+    [[nodiscard]] virtual Result<void> WritePacket(
+        std::span<const std::byte> packet,
+        Common::Deadline           deadline) noexcept = 0;
+};
+
+}  // namespace XOS::NetProxy
+
+#endif  // XOS_NET_PROXY_PACKET_DEVICE_H

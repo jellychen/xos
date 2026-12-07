@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Theme>
+  <Resource name="color/rail" value="#10141F"/>
+  <Resource name="color/canvas" value="#141923"/>
+  <Resource name="color/paper" value="#1B212D"/>
+  <Resource name="color/sidebar" value="#202632"/>
+  <Resource name="color/field" value="#292F3E"/>
+  <Resource name="color/ink" value="#EFF1F9"/>
+  <Resource name="color/muted" value="#A0ABC0"/>
+  <Resource name="color/rule" value="#343D50"/>
+  <Resource name="color/scroll" value="#666C88"/>
+  <Resource name="color/accent" value="#B6ACF0"/>
+  <Resource name="color/brand" value="#6153AA"/>
+  <Resource name="color/pressed" value="#9D91D7"/>
+  <Resource name="color/selected" value="#393450"/>
+  <Resource name="color/received" value="#2A3141"/>
+  <Resource name="color/sent" value="#B9EEE1"/>
+  <Resource name="color/sent-ink" value="#112B2C"/>
+  <Resource name="color/avatar-ink" value="#1E2832"/>
+  <Resource name="color/status" value="#8DCFC0"/>
+
+  <Style name="Body" component="Label"><Item name="font-size" value="14"/><Item name="text-color" value="@color/ink"/></Style>
+  <Style name="RailText" parent="Body"><Item name="font-size" value="12"/><Item name="text-color" value="@color/muted"/><Item name="font-weight" value="600"/></Style>
+  <Style name="SectionTitle" parent="Body"><Item name="font-size" value="24"/><Item name="font-weight" value="700"/></Style>
+  <Style name="ThreadTitle" parent="Body"><Item name="font-size" value="19"/><Item name="font-weight" value="650"/></Style>
+  <Style name="Secondary" parent="Body"><Item name="text-color" value="@color/muted"/><Item name="font-size" value="12"/></Style>
+  <Style name="ConversationAvatar" parent="Body"><Item name="text-align" value="center"/><Item name="text-color" value="@color/avatar-ink"/><Item name="corner-radius" value="13"/><Item name="font-weight" value="700"/><Item name="font-size" value="17"/></Style>
+
+  <Style name="QuietButton" component="Button">
+    <Item name="button-color" value="@color/field"/>
+    <Item name="pressed-color" value="@color/selected"/>
+    <Item name="text-color" value="@color/ink"/>
+    <Item name="font-size" value="12"/>
+    <Item name="corner-radius" value="8"/>
+    <Item name="focus-ring-color" value="@color/accent"/>
+    <Item name="border-width" value="1"/>
+    <Item name="border-color" value="@color/rule"/>
+  </Style>
+  <Style name="RailButton" parent="QuietButton">
+    <Item name="font-size" value="12"/>
+    <Item name="font-weight" value="650"/>
+    <Item name="min-height" value="0"/>
+    <Item name="corner-radius" value="9"/>
+    <Item name="padding" value="0"/>
+    <Item name="border-width" value="0"/>
+  </Style>
+  <Style name="SendButton" parent="QuietButton">
+    <Item name="button-color" value="@color/accent"/>
+    <Item name="pressed-color" value="@color/pressed"/>
+    <Item name="text-color" value="@color/sent-ink"/>
+    <Item name="font-size" value="13"/>
+    <Item name="font-weight" value="700"/>
+    <Item name="border-width" value="0"/>
+  </Style>
+  <Style name="SearchField">
+    <Item name="background" value="@color/field"/>
+    <Item name="text-color" value="@color/ink"/>
+    <Item name="accent-color" value="@color/accent"/>
+    <Item name="outline-width" value="0"/>
+    <Item name="font-size" value="13"/>
+  </Style>
+  <Style name="Composer" parent="SearchField">
+    <Item name="corner-radius" value="6"/>
+    <Item name="background" value="@color/paper"/>
+    <Item name="outline-width" value="1"/>
+    <Item name="outline-color" value="@color/paper"/>
+    <Item name="font-size" value="15"/>
+  </Style>
+</Theme>

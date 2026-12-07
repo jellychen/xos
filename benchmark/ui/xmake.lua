@@ -1,0 +1,75 @@
+target("ui_demo")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/main.cc")
+    add_defines('NXR_UI_SAMPLE_DIRECTORY="' ..
+        path.join(os.scriptdir(), "samples", "assets"):gsub("\\", "/") .. '"')
+target_end()
+
+target("ui_web_demo")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/web/main.cc")
+target_end()
+
+target("ui_gallery")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/gallery/*.cc", "samples/design/png-proof.cc")
+    local fmt_root = get_config("ui_fmt_root") or ""
+    if fmt_root ~= "" then
+        add_sysincludedirs(path.join(fmt_root, "include"))
+    end
+    add_defines('NXR_UI_GALLERY_DIRECTORY="' ..
+        path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
+    add_tests("gallery", {runargs = {"--check"}})
+target_end()
+
+target("ui_design_preview")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/design/main.cc", "samples/design/png-proof.cc")
+    add_files("samples/design/dashboard/dashboard.cc")
+    add_defines('NXR_UI_DESIGN_ASSETS="' ..
+        path.join(os.scriptdir(), "samples", "design", "assets"):gsub("\\", "/") .. '"')
+    add_defines('NXR_UI_FIGMA_DASHBOARD="' ..
+        path.join(os.scriptdir(), "samples", "design", "dashboard"):gsub("\\", "/") .. '"')
+target_end()
+
+target("ui_chat_demo")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("samples/chat/*.cc")
+    if is_plat("macosx") then
+        add_files("samples/chat/*.mm")
+        add_mxflags("-fobjc-arc", {force = true})
+    end
+    add_defines('NXR_UI_CHAT_ASSETS="' ..
+        path.join(os.scriptdir(), "samples", "chat", "assets"):gsub("\\", "/") .. '"')
+    add_tests("chat", {runargs = {"--check"}})
+    add_tests("chat-stress", {runargs = {"--benchmark"}})
+target_end()
+
+target("ui_tests")
+    set_kind("binary")
+    set_default(false)
+    add_deps("ui")
+    add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc")
+    if is_plat("macosx") then
+        add_files("tests/appkit-*.mm")
+        add_mxflags("-fobjc-arc", {force = true})
+    elseif is_plat("windows") then
+        add_files("tests/win32-*.cc")
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00")
+    elseif is_plat("linux") then
+        add_files("tests/x11-input.cc", "tests/wayland-input.cc", "tests/wayland-configure-client.cc")
+        add_files("tests/wayland-ime-client.cc", "tests/egl-recovery.cc")
+        add_ldflags("-Wl,--wrap=eglMakeCurrent", "-Wl,--wrap=eglSwapBuffers", {force = true})
+    end
+    add_tests("ui")
+target_end()

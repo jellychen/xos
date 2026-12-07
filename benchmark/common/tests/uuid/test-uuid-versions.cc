@@ -1,0 +1,97 @@
+/**
+ * @file test-uuid-versions.cc
+ * @brief Verifies UUID representations and RFC 9562 generation families.
+ */
+
+#include "../../../../common/uuid/uuid.h"
+#include "../../../../common/diagnostics/check.h"
+
+#include <chrono>
+#include <unordered_set>
+
+namespace XOS::Common::Tests {
+namespace {
+
+/**
+ * @brief Verify RFC namespace digests for ordinary names and block boundaries.
+ */
+void CheckNamedIds() {
+    CHECK(
+        Uuid3(kUuidNamespaceDns, "www.widgets.com").AsLowercaseString() ==
+        "3d813cbb-47fb-32ba-91df-831e1593ac29");
+    CHECK(
+        Uuid5(kUuidNamespaceDns, "www.widgets.com").AsLowercaseString() ==
+        "21f7f8de-8051-5b89-8680-0195ef798b6a");
+    const std::string boundary(48, 'x');
+    const std::string multiBlock(103, 'x');
+    CHECK(
+        Uuid3(kUuidNamespaceDns, boundary).AsLowercaseString() ==
+        "0ab17325-9505-3328-9d17-eff4a7e95f21");
+    CHECK(
+        Uuid5(kUuidNamespaceDns, boundary).AsLowercaseString() ==
+        "83993b6c-dea9-55ca-be5b-9989c85943fc");
+    CHECK(
+        Uuid3(kUuidNamespaceDns, multiBlock).AsLowercaseString() ==
+        "4ecd45a3-43b8-3e2b-a61e-1cfffdc0c518");
+    CHECK(
+        Uuid5(kUuidNamespaceDns, multiBlock).AsLowercaseString() ==
+        "69b5a616-6ae8-5c37-8b46-37d527314c4d");
+}
+
+/**
+ * @brief Verify sortable UUID layouts and explicitly supplied field packing.
+ */
+void CheckTimedIds() {
+    constexpr std::uint64_t kNode = 0x102030405060ULL;
+    const auto              v1    = Uuid1(kNode, 0x1abc);
+    const auto              v6    = Uuid6(kNode, 0x1abc);
+    CHECK(v1 && v6 && v1.GetValue().GetVersion() == 1 && v6.GetValue().GetVersion() == 6);
+    CHECK(v1.GetValue().GetFields().node_ == kNode && v6.GetValue().GetFields().node_ == kNode);
+    CHECK(v1.GetValue().GetClockSequence() == 0x1abc && v6.GetValue().GetClockSequence() == 0x1abc);
+    CHECK(v1.GetValue().GetTime() < v6.GetValue().GetTime());
+
+    const auto custom = Uuid8(0x12345678, 0x9abcdef0, 0x11223344);
+    CHECK(
+        custom && custom.GetValue().AsLowercaseString() == "00001234-5678-8ef0-8000-000011223344");
+    const auto node = GetUuidNode();
+    if (node) {
+        CHECK(node.GetValue() == GetUuidNode().GetValue() && node.GetValue() >> 48 == 0);
+    }
+    const auto first = Uuid7();
+    if (!first && first.GetError() == std::errc::operation_not_supported) {
+        return;
+    }
+    CHECK(first && first.GetValue().GetVersion() == 7 && first.GetValue().GetTime());
+    UUID previous = first.GetValue();
+    for (unsigned index = 0; index < 64; ++index) {
+        const auto next = Uuid7();
+        CHECK(next && next.GetValue() > previous);
+        previous = next.GetValue();
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Verify generalized UUID representations and generator versions.
+ */
+void TestUuidVersions() {
+    const auto compact = UUID::Parse("12345678123456781234567812345678");
+    CHECK(compact && compact.GetValue().AsHex() == "12345678123456781234567812345678");
+    const auto value = compact.GetValue();
+    CHECK(UUID::Parse("{12345678-1234-5678-1234-567812345678}").GetValue() == value);
+    CHECK(UUID::Parse(value.AsUrn()).GetValue() == value);
+    CHECK(UUID::FromBytesLE(value.GetBytesLE()) == value);
+    CHECK(UUID::FromFields(value.GetFields()).GetValue() == value);
+    const auto [high, low] = value.GetInteger();
+    CHECK(UUID::FromInteger(high, low) == value);
+    const std::unordered_set<UUID> keys{value, kNilUuid};
+    CHECK(keys.contains(UUID::Parse(value.AsUrn()).GetValue()));
+    CHECK(UUID::Parse(value.AsHex(), 7).GetValue().GetVersion() == 7);
+    CHECK(!value.WithVersion(9) && !UUID::Parse("invalid"));
+    CHECK(kNilUuid.IsNil() && kMaxUuid.GetVariant() == UuidVariant::RESERVED_FUTURE);
+    CheckNamedIds();
+    CheckTimedIds();
+}
+
+}  // namespace XOS::Common::Tests

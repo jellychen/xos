@@ -1,0 +1,178 @@
+/**
+ * @file scene-target.h
+ * @brief Cached Vulkan color and depth attachments for the basic scene pass.
+ */
+
+#ifndef NXR_ADAPTER_VULKAN_SCENE_TARGET_H
+#define NXR_ADAPTER_VULKAN_SCENE_TARGET_H
+
+#include "image.h"
+
+#include <array>
+#include <optional>
+#include <span>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Owns the framebuffer and attachments for one reusable frame target.
+ */
+class VulkanSceneTarget final {
+public:
+
+    /**
+     * @brief Allocate the retained or transient color image in the graph's requested format.
+     */
+    VulkanSceneTarget(
+        const VulkanContext&  context,
+        PixelSize             size,
+        bool                  hdr,
+        bool                  sampleDepth,
+        VkSampleCountFlagBits samples);
+
+    /**
+     * @brief Release the framebuffer before destroying its images.
+     */
+    ~VulkanSceneTarget();
+
+    /**
+     * @brief Disallows duplicating ownership of the owned Vulkan resources.
+     */
+    VulkanSceneTarget(const VulkanSceneTarget&) = delete;
+
+    /**
+     * @brief Disallows replacing the owned Vulkan resources by copy.
+     */
+    VulkanSceneTarget& operator=(const VulkanSceneTarget&) = delete;
+
+    /**
+     * @brief Destination format shared by the scene pipeline and readback path.
+     */
+    static constexpr auto color_format_ = VK_FORMAT_R8G8B8A8_UNORM;
+
+    /**
+     * @brief Scene-linear color format for highlights and blending before final output.
+     */
+    static constexpr auto hdr_format_ = VK_FORMAT_R16G16B16A16_SFLOAT;
+
+    /**
+     * @brief Select the actual Vulkan format used for the corresponding graph target.
+     */
+    [[nodiscard]] static constexpr VkFormat ColorFormat(bool hdr) noexcept {
+        return hdr ? hdr_format_ : color_format_;
+    }
+
+    /**
+     * @brief Bind, clear, copy and sample the same image across the View Tree.
+     */
+    static constexpr VkImageUsageFlags color_usage_ =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    /**
+     * @brief Depth format used by the device's initial scene render pass.
+     */
+    static constexpr auto depth_format_ = VK_FORMAT_D32_SFLOAT;
+
+    /**
+     * @brief Create the framebuffer layout for a scene or color-only render pass.
+     */
+    [[nodiscard]] static VkRenderPass CreateRenderPass(
+        VkDevice              device,
+        bool                  hdr,
+        bool                  depth,
+        VkAttachmentLoadOp    colorLoad,
+        VkAttachmentStoreOp   depthStore    = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        VkAttachmentLoadOp    depthLoad     = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        VkSampleCountFlagBits samples       = VK_SAMPLE_COUNT_1_BIT,
+        bool                  retainSamples = false,
+        unsigned              guideMode = 0);
+
+    /**
+     * @brief Attach depth on first use as a 3D target and cache the framebuffer.
+     */
+    void PrepareScene(const VulkanContext& context, VkRenderPass renderPass);
+
+    /**
+     * @brief Attach single-sample world normals and ambient radiance to the opaque framebuffer.
+     * @param context Device for the two sampleable guide images.
+     * @param renderPass Opaque pass with color, depth and the two guides in this order.
+     */
+    void PrepareAmbient(const VulkanContext& context, VkRenderPass renderPass, bool fullResponse);
+
+    /**
+     * @brief Create one compatible framebuffer for fullscreen writes with no depth attachment.
+     */
+    void PrepareColor(VkRenderPass renderPass);
+
+    /**
+     * @brief Borrow the depth allocation after PrepareScene() has attached it.
+     */
+    [[nodiscard]] const VulkanImage& Depth() const noexcept {
+        return *depth_;
+    }
+
+    /**
+     * @brief True when this target retains floating-point scene radiance.
+     */
+    const bool hdr_;
+
+    /**
+     * @brief True when depth can also be bound as a shader input.
+     */
+    const bool sample_depth_;
+
+    /** @brief Native sample count shared by the scene's raster color and depth images. */
+    const VkSampleCountFlagBits samples_;
+
+    /**
+     * @brief Loaded when drawing meshes, then available for presentation or copy.
+     */
+    VulkanImage color_;
+
+    /**
+     * @brief Framebuffer used by depth-tested draws, after PrepareScene().
+     */
+    VkFramebuffer scene_framebuffer_{VK_NULL_HANDLE};
+
+    /** @brief Opaque framebuffer with AO guides, created only for requesting Views. */
+    std::array<VkFramebuffer, 2> ambient_framebuffers_{};
+
+    /** @brief Shading normal and removable diffuse ambient radiance in framebuffer coordinates. */
+    std::optional<VulkanImage> normal_;
+
+    /**
+     * @brief Opaque ambient-only or combined ambient, diffuse and specular response textures.
+     */
+    std::array<std::optional<VulkanImage>, 2> responses_;
+
+    /**
+     * @brief Framebuffer used by compositing and fullscreen effects, after PrepareColor().
+     */
+    VkFramebuffer color_framebuffer_{VK_NULL_HANDLE};
+
+private:
+
+    /**
+     * @brief Create a framebuffer from the ordered views in the requested render pass.
+     */
+    [[nodiscard]] VkFramebuffer CreateFramebuffer(
+        VkRenderPass                 renderPass,
+        std::span<const VkImageView> attachments) const;
+
+    /**
+     * @brief Depth allocation used only by 3D draws.
+     */
+    std::optional<VulkanImage> depth_;
+
+    /** @brief Color samples used by the scene pass and resolved into color_. */
+    std::optional<VulkanImage> multisample_;
+
+    /**
+     * @brief Borrowed parent device.
+     */
+    VkDevice device_;
+};
+
+}  // namespace XOS::Nerion::Detail
+#endif

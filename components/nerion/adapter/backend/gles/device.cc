@@ -1,0 +1,3683 @@
+/**
+ * @file device.cc
+ * @brief Owns one EGL context and executes NXR frame passes in GLES 3.0.
+ */
+
+#include "../../device.h"
+#include "../../clip-shift.h"
+#include "ambient-occlusion.h"
+#include "angle-display.h"
+#include "api.h"
+#include "frame-timer.h"
+#include "lit-program.h"
+#include "mesh-program.h"
+#include "shader-program.h"
+#include "shader/postprocess/fullscreen-shader.h"
+#include "../../../postprocess/fullscreen-shader.h"
+#include "shader/postprocess/ambient-occlusion.h"
+#include "shader/postprocess/indirect-light.h"
+#include "shader/postprocess/screen-reflections.h"
+#include "shader/postprocess/fxaa.h"
+#include "shader/postprocess/color-effects.h"
+#include "shader/postprocess/halftone.h"
+#include "shader/points.h"
+#include "point-program.h"
+#include "../../point-uniforms.h"
+#include "shader/postprocess/bokeh.h"
+#include "shader/postprocess/occlusion.h"
+#include "shader/postprocess/transition.h"
+#include "shader/postprocess/render-pixelated.h"
+#include "shader/postprocess/outline.h"
+#include "shader/postprocess/lut.h"
+#include "shader/postprocess/smaa-weights.h"
+#include "shader/postprocess/unreal-bloom-composite.h"
+#include "shader/postprocess/depth-preview.h"
+#include "shader/postprocess/output-shader.h"
+#include "../../../postprocess/pass/color-controls.h"
+#include "../../../postprocess/pass/smaa-lookup.h"
+#include "shader/lit-shaders.h"
+#include "render-target.h"
+#include "shader/shaders.h"
+#include "shader/wide-line.h"
+#include "shadow-program.h"
+#include "wide-line-program.h"
+#include "../../lit-draw.h"
+#include "../../material-data-cache.h"
+#include "../../morph-deltas.h"
+#include "../../wireframe-indices.h"
+#include "../../shadow-draw.h"
+#include "../../vertex-bytes.h"
+#include "../../wide-line-uniforms.h"
+#include "../../../scene/ibl/specular-integration.h"
+#if defined(NXR_HAS_SKIA)
+#include "skia-context.h"
+#endif
+
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace XOS::Nerion::Detail {
+namespace {
+
+/**
+ * @brief Highest combined texture unit consumed by either forward program, plus one.
+ */
+constexpr unsigned kForwardTextureUnitCount = 19;
+
+/**
+ * @brief Uniform block binding reserved for scene instance transforms.
+ */
+constexpr GLuint kInstanceBinding = 5;
+
+/**
+ * @brief Serializes EGL display initialization and termination across devices.
+ */
+std::mutex displayMutex;
+
+/**
+ * @brief Reference counts are scoped to the EGL provider since different providers own their
+ * handles.
+ */
+std::unordered_map<decltype(&::eglInitialize), std::unordered_map<EGLDisplay, std::size_t>>
+    displayOwners;
+
+/**
+ * @brief Returns a failing EGL operation together with the driver error sampled on this thread.
+ * @param api Resolved native graphics entry points.
+ * @param operation Provider operation to dispatch.
+ * @return The error carrying diagnostic details for this failure.
+ */
+std::runtime_error EglError(const GlesApi& api, const char* operation) {
+    // Formats the operation and thread-local EGL error as a single exception.
+    std::ostringstream message;
+    message << operation << " failed (EGL 0x" << std::hex << api.egl_get_error_() << ')';
+    return std::runtime_error(message.str());
+}
+
+/**
+ * @brief Renders all logical passes on one physical GLES context owned by the submission thread.
+ */
+class GlesDevice final : public Device {
+public:
+
+#if defined(NXR_HAS_SKIA)
+    /**
+     * @brief Report native Skia support through this build's GLES bridge.
+     * @return True when this backend can record Skia layers.
+     */
+    [[nodiscard]] bool SupportsSkia() const noexcept override {
+        return true;
+    }
+#endif
+
+    /**
+     * @brief Configures GPU timing for the GLES device.
+     * @param options Options controlling the requested operation.
+     */
+    explicit GlesDevice(const IsolatedOptions& options)
+        : api_(options.gles_binding_, options.angle_library_directory_),
+          gpu_timing_(options.enable_gpu_timing_) {
+    }
+
+    /**
+     * @brief Release cached objects while the renderer's own context is current.
+     */
+    ~GlesDevice() override;
+
+    /**
+     * @brief Create the context, its idle pbuffer, and the default shader pipelines.
+     */
+    void Initialize();
+
+    /**
+     * @brief Identifies the native GLES adapter selected for the device.
+     * @return Graphics backend implemented by this device.
+     */
+    [[nodiscard]] Backend GetBackend() const noexcept override {
+        return Backend::GLES;
+    }
+
+    /**
+     * @brief Report whether the selected GLES driver supports the half-float AO guides.
+     */
+    [[nodiscard]] bool SupportsScreenSpaceAmbientOcclusion() const noexcept override {
+        return ambient_supported_;
+    }
+
+    /**
+     * @brief Identify the chosen translation driver or native EGL implementation.
+     * @return Borrowed view of the backend’s driver label.
+     */
+    [[nodiscard]] std::string_view GetDriverName() const noexcept override {
+        return driver_name_;
+    }
+
+    /**
+     * @brief Bind a replacement surface before destroying the previous window surface.
+     * @param surface Native presentation surface supplied by the host.
+     */
+    void Attach(const Surface& surface) override;
+
+    /**
+     * @brief Park the device on its idle surface before releasing the host window.
+     */
+    void Detach() override;
+
+    /**
+     * @brief Render to the window drawable and perform its single buffer swap.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @return Whether the frame was rendered or could not be submitted.
+     */
+    [[nodiscard]] PresentResult Present(const Frame& frame) override;
+
+    /**
+     * @brief Render without a window and convert GLES bottom-up pixels to top-down storage.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @return Owning image containing the requested pixels.
+     */
+    [[nodiscard]] Image Readback(const Frame& frame) override;
+    /**
+     * @brief Paint retained attachments on the shared EGL context without swapping buffers.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     */
+    void Update(const Frame& frame) override;
+
+    /**
+     * @brief Consumes the completed GPU timing samples and retains unresolved query results.
+     * @return A batch of completed timing samples, removing them from the device.
+     */
+    [[nodiscard]] std::vector<float> TakeGpuFrameTimes() override;
+
+private:
+
+    /**
+     * @brief Finish initializing one EGL display, including its GLES 3 context and pipelines.
+     * @param display Native graphics display connection.
+     */
+    void InitializeDisplay(EGLDisplay display);
+
+    /**
+     * @brief Release all context-owned resources, allowing another ANGLE candidate to be tried.
+     */
+    void Reset() noexcept;
+
+    /**
+     * @brief Bind the real context only when the active context or draw surface differs.
+     * @param surface Native presentation surface supplied by the host.
+     */
+    void MakeCurrent(EGLSurface surface);
+
+    /**
+     * @brief Share one initialization lease among devices that receive the same EGL display.
+     */
+    void RetainDisplay();
+
+    /**
+     * @brief Terminate EGL only when the last SDK context releases this display.
+     */
+    void ReleaseDisplay() noexcept;
+
+    /**
+     * @brief Compile one shader and collect the driver log on failure.
+     * @param type Requested native format or resource type.
+     * @param source Source resource read by the operation.
+     * @return The OpenGL object name associated with the resource.
+     */
+    [[nodiscard]] GLuint Shader(GLenum type, const char* source);
+
+    /**
+     * @brief Link a vertex and fragment shader and release the temporary shader objects.
+     * @param vertex Vertex shader or vertex data consumed by the operation.
+     * @param fragment Fragment shader or fragment-stage input.
+     * @return The OpenGL object name associated with the resource.
+     */
+    [[nodiscard]] GLuint Program(const char* vertex, const char* fragment);
+    /**
+     * @brief Link another program against an already compiled vertex stage.
+     * @param vertex Compiled vertex shader used by the pipeline.
+     * @param fragment Fragment shader or fragment-stage input.
+     * @return The OpenGL object name associated with the resource.
+     */
+    [[nodiscard]] GLuint Program(GLuint vertex, const char* fragment);
+
+    /**
+     * @brief Create a sampleable RGBA8 texture, optionally populated with CPU data.
+     * @param size Texture dimensions in pixels.
+     * @param bytes Optional tightly packed RGBA8 source.
+     * @param colorSpace RGB encoding used to select the internal format.
+     * @return Driver texture name.
+     * @param hdr Whether this operation uses an HDR target.
+     */
+    [[nodiscard]] GLuint GetTexture(
+        PixelSize         size,
+        const void*       bytes,
+        TextureColorSpace colorSpace = TextureColorSpace::LINEAR,
+        bool              hdr        = false);
+
+    /**
+     * @brief Reuse an existing GPU texture or upload lazily on the first draw.
+     * @param source Source resource read by the operation.
+     * @return The OpenGL object name associated with the resource.
+     */
+    [[nodiscard]] GLuint GetTexture(const std::shared_ptr<const Texture>& source);
+
+    /**
+     * @brief Upload the lookup volume on first use and keep it resident while its owner exists.
+     * @param lookup Shared immutable color table used as the cache key.
+     * @return Name of the resident GLES 3D texture.
+     */
+    [[nodiscard]] GLuint GetLookup(const std::shared_ptr<const ColorLut>& lookup);
+
+    /**
+     * @brief Cache immutable vertex data followed by the optional index range in a single GL
+     * buffer.
+     * @param source Source resource read by the operation.
+     * @return The OpenGL object name associated with the resource.
+     */
+    [[nodiscard]] GLuint Buffer(const std::shared_ptr<const Geometry>& source);
+
+    /**
+     * @brief Bind a matching framebuffer, adding a depth attachment only when needed.
+     * @param index Index of the selected item or resource.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param depth Depth attachment or depth data consumed by the operation.
+     * @return The target resource record that owns the offscreen attachments.
+     */
+    [[nodiscard]] GlesRenderTarget& Target(unsigned index, const Frame& frame, bool depth);
+
+    /**
+     * @brief Delete the attachments and erase their names from the cached target record.
+     * @param target Render target receiving the pass output.
+     */
+    void Destroy(GlesRenderTarget& target) noexcept;
+
+    /** @brief Bind or allocate the raster attachments for a multisampled scene. */
+    void BindMultisample(GlesRenderTarget& target, unsigned samples);
+
+    /** @brief Choose a supported sample count for both scene color and depth. */
+    [[nodiscard]] unsigned SceneSamples(bool hdr, unsigned requested);
+
+    /** @brief Delete multisample attachments while preserving the single-sample View image. */
+    void DestroyMultisample(GlesRenderTarget& target) noexcept;
+
+    /**
+     * @brief Upload the canvas stream once and execute planned passes on the same real context.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param offscreen Whether to use an offscreen render target.
+     */
+    void Execute(const Frame& frame, bool offscreen);
+
+    /**
+     * @brief Choose framebuffer zero for presentation or a cached offscreen framebuffer.
+     * @param index Index of the selected item or resource.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param offscreen Whether to use an offscreen render target.
+     * @param depth Depth attachment or depth data consumed by the operation.
+     */
+    void BindTarget(unsigned index, const Frame& frame, bool offscreen, bool depth);
+
+    /**
+     * @brief Apply a complete depth-tested scene pass within its current scissor.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param pass Recorded pass configuration and resource references.
+     * @param offscreen Whether to use an offscreen render target.
+     * @param residentShadow Light-space plan whose atlas is already available.
+     */
+    void Draw(
+        const Frame& frame, const DrawPass& pass, bool offscreen, const ShadowPlan*& residentShadow);
+
+    /**
+     * @brief Select the color destination and backdrop source for the native scene draw.
+     */
+    enum class SceneStage {
+        /** @brief Draw the full View, capturing a backdrop at the transmission boundary. */
+        VIEW,
+        /** @brief Resolve just the opaque prefix into the separate backdrop texture. */
+        BACKDROP,
+        /** @brief Draw the full View while sampling an already resolved backdrop. */
+        VIEW_WITH_BACKDROP,
+        /** @brief Draw the opaque prefix into scene color and the AO guides. */
+        AMBIENT_OPAQUE,
+        /** @brief Draw transmission and transparency using the resolved opaque attachments. */
+        AMBIENT_RESUME,
+    };
+
+    /**
+     * @brief Rasterize scene packets and resolve the stage's color output.
+     * @param frame Recorded frame and resources referenced by the pass.
+     * @param pass Scene, View attachment and ordered draw range.
+     * @param offscreen Whether to use an offscreen render target.
+     * @param samples Supported raster sample count for the View attachments.
+     * @param stage Selects the range and whether transmission can sample a finished backdrop.
+     */
+    void DrawScene(
+        const Frame& frame, const DrawPass& pass, bool offscreen, unsigned samples, SceneStage stage);
+
+    /**
+     * @brief Resolve opaque depth into the view's retained color target for inspection.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param pass Recorded pass configuration and resource references.
+     */
+    void PreviewDepth(const Frame& frame, const DepthPreviewPass& pass);
+
+    /**
+     * @brief Bind the input texture and replacement pipeline for a fullscreen pass.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param source Source resource read by the operation.
+     * @param target Render target receiving the pass output.
+     * @param offscreen Whether to use an offscreen render target.
+     * @param program Shader program bound or updated by the operation.
+     */
+    void BeginFullscreen(
+        const Frame& frame,
+        unsigned     source,
+        unsigned     target,
+        bool         offscreen,
+        GLuint       program);
+
+    /**
+     * @brief Configure mesh vertex streams in the shared scene vertex array.
+     * @param buffer OpenGL buffer containing the packed vertex streams.
+     * @param geometry Geometry and draw data referenced by the command.
+     */
+    void BindVertexStreams(GLuint buffer, const Geometry& geometry);
+    /**
+     * @brief Upload and retain wireframe elements without touching the source vertex streams.
+     * @param source Original triangle geometry owning the cache entry's lifetime.
+     * @return The native element buffer and its index count.
+     */
+    [[nodiscard]] std::pair<GLuint, GLsizei> WireframeBuffer(
+        const std::shared_ptr<const Geometry>& source);
+
+    /**
+     * @brief Submit indexed or nonindexed geometry from the active streams.
+     * @param buffer OpenGL buffer containing the packed vertex streams.
+     * @param draw Packet selecting the source geometry and raster topology.
+     * @param elementBuffer Index buffer associated with indexed draws.
+     * @param instances Number of consecutive placements submitted with the bound inputs.
+     */
+    void DrawGeometry(
+        GLuint                           buffer,
+        const XOS::Nerion::Detail::Draw& draw,
+        GLuint&                          elementBuffer,
+        GLsizei                          instances = 1);
+
+    /**
+     * @brief Fill and bind the active prefix of the GLES instance block.
+     * @param draws Consecutive compatible placements in this render pass.
+     * @param shift Subpixel offset for the sample being rendered.
+     */
+    void BindMeshInstances(std::span<const XOS::Nerion::Detail::Draw> draws, glm::vec2 shift);
+
+    /**
+     * @brief Submit a single batch of wide-line instances.
+     * @param draw Recorded wide line with its geometry and depth policy.
+     * @param controls Native shader data packed for the current view.
+     * @param ambientGuides Whether surviving fragments should clear the guides.
+     */
+    void DrawWideLines(
+        const XOS::Nerion::Detail::Draw& draw,
+        const WideLineUniforms&          controls,
+        bool                             ambientGuides);
+
+    /**
+     * @brief Upload an active palette and select rigid or skinned vertex processing.
+     * @param location Shader uniform or binding location to update.
+     * @param item Recorded item processed by this operation.
+     */
+    void BindSkin(GLint location, const XOS::Nerion::Detail::Draw& item);
+    /**
+     * @brief Set the resource slots common to every mesh vertex program.
+     * @param program Shader program bound or updated by the operation.
+     * @return Uniform location for the morph target count, or a negative location if absent.
+     */
+    [[nodiscard]] GLint ConfigureMorphProgram(GLuint program);
+    /**
+     * @brief Bind a cached geometry delta atlas and upload only this instance's active weights.
+     * @param countLocation Shader location receiving the element count.
+     * @param item Recorded item processed by this operation.
+     */
+    void BindMorph(GLint countLocation, const XOS::Nerion::Detail::Draw& item);
+    /**
+     * @brief Obtain the immutable vertex displacement texture for a geometry.
+     * @param geometry Geometry and draw data referenced by the command.
+     * @return The OpenGL object name associated with the resource.
+     */
+    [[nodiscard]] GLuint MorphTexture(const std::shared_ptr<const Geometry>& geometry);
+    /**
+     * @brief Rasterize the light depth atlas for a scene view.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param plan Compiled pass plan to execute.
+     */
+    void DrawShadows(const Frame& frame, const ShadowPlan& plan);
+    /**
+     * @brief Set up comparison depth storage bound to the shadow sampling unit.
+     * @param size Requested dimensions or storage size for the resource.
+     */
+    void PrepareShadowAtlas(PixelSize size);
+#if defined(NXR_HAS_SKIA)
+    /**
+     * @brief Reestablish the renderer's GL state after the Skia command stream.
+     */
+    void RestoreRendererState();
+
+    /**
+     * @brief Paint the frame's Skia layers on this device's current physical EGL context.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     */
+    void DrawSkiaLayers(const Frame& frame);
+#endif
+    /**
+     * @brief Link the opaque or alpha-cutout caster program on its first use.
+     * @param alphaMask Mask data used by cutout rendering.
+     * @return Cached shader program variant for the requested shadow pass.
+     */
+    [[nodiscard]] const GlesShadowProgram& ShadowProgram(bool alphaMask);
+
+    /**
+     * @brief Find or link the existing or clearcoat forward program and its cached uniforms.
+     * @param clearcoat Whether this draw evaluates a separate clearcoat lobe.
+     * @param ambientGuides Whether to also emit world normal and ambient radiance.
+     * @return Cached program for subsequent draws with the same shader features.
+     */
+    [[nodiscard]] const GlesLitProgram& LitProgram(
+        bool clearcoat, bool ambientGuides = false, bool instanced = false);
+
+    /**
+     * @brief Find or link the unlit mesh program for the current framebuffer output layout.
+     * @param ambientGuides Whether to write zero to the AO guides for surviving fragments.
+     * @return Cached mesh program with its native uniform locations.
+     */
+    [[nodiscard]] const GlesMeshProgram& MeshProgram(
+        bool ambientGuides, bool depthMirror = false, bool instanced = false);
+
+    /**
+     * @brief Draw a custom image shader with the ordered stack's primary and auxiliary textures.
+     * @param frame Submission owning the attachments and effect inputs.
+     * @param pass Recorded shader evaluation.
+     * @param offscreen Whether target zero is an image rather than the window.
+     */
+    void DrawShader(const Frame& frame, const ShaderPass& pass, bool offscreen);
+
+    /**
+     * @brief Allocate the scene-linear refraction image or reuse matching storage.
+     * @param size Pixel dimensions of the View backdrop.
+     * @param hdr Whether the source uses half-float color.
+     */
+    void PrepareBackdrop(PixelSize size, bool hdr);
+
+    /**
+     * @brief Copy and mipmap the opaque view rectangle, preserving the depth attachment.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param pass Recorded pass configuration and resource references.
+     * @param framebuffer Native scene framebuffer containing the opaque samples.
+     */
+    void CaptureBackdrop(const Frame& frame, const DrawPass& pass, GLuint framebuffer);
+
+    /**
+     * @brief Blend a batch of logical rectangles using one instanced draw.
+     */
+    void DrawCanvas(const Frame& frame, const CanvasPass& pass, bool offscreen);
+
+    /**
+     * @brief Sample the filtered target into its parent using premultiplied alpha.
+     * @param frame Recorded frame and the resources referenced by its passes.
+     * @param pass Recorded pass configuration and resource references.
+     * @param offscreen Whether to use an offscreen render target.
+     */
+    void Composite(const Frame& frame, const CompositePass& pass, bool offscreen);
+
+    /**
+     * @brief Owns the matching EGL and GLES dispatch libraries.
+     */
+    GlesApi api_;
+
+    /**
+     * @brief Context-local AO programs and framebuffer attachments.
+     */
+    GlesAmbientOcclusion ambient_{api_};
+
+    /**
+     * @brief Whether the selected context can render to the AO half-float color attachments.
+     */
+    bool ambient_supported_{};
+
+    /**
+     * @brief Optional timer queries owned by this device's one physical EGL context.
+     */
+    std::unique_ptr<GlesFrameTimer> timer_;
+
+    /**
+     * @brief Request timestamp queries on the successfully initialized context.
+     */
+    bool gpu_timing_;
+
+    /**
+     * @brief Isolated description captured from the selected driver.
+     */
+    std::string driver_name_;
+
+    /**
+     * @brief Avoid an in-pass resolve on ANGLE Metal builds that lose the multisample contents.
+     */
+    bool separate_multisample_backdrop_{};
+
+    /**
+     * @brief EGL display shared by this device's surfaces.
+     */
+    EGLDisplay display_{EGL_NO_DISPLAY};
+
+    /**
+     * @brief RGBA8/depth configuration for the window and idle surface.
+     */
+    EGLConfig config_{};
+
+    /**
+     * @brief Keeps object names local to this GLES device.
+     */
+    EGLContext context_{EGL_NO_CONTEXT};
+    EGLSurface idle_{/**
+                      * @brief Keeps the context usable when the host window is detached.
+                      */
+                     EGL_NO_SURFACE};
+
+    /**
+     * @brief EGL surface for presenting into the host window.
+     */
+    EGLSurface window_{EGL_NO_SURFACE};
+
+    /**
+     * @brief Detects redundant attachment calls for the same native object.
+     */
+    void* window_handle_{};
+
+    /**
+     * @brief Whether this instance holds an EGL display reference.
+     */
+    bool initialized_{};
+
+    /**
+     * @brief True once all GLES cleanup entry points are available.
+     */
+    bool loaded_{};
+
+    /**
+     * @brief Textured unlit mesh variants indexed by whether their pass has AO guides.
+     */
+    std::array<GlesMeshProgram, 5> mesh_programs_{};
+
+    /**
+     * @brief Orphaned uniform storage for in-flight native mesh instance batches.
+     */
+    GLuint instance_buffer_{};
+
+    /**
+     * @brief Linked custom programs retained independently of each pass's uniforms.
+     */
+    std::map<const FullscreenShader*, GlesShaderProgram> custom_programs_;
+
+    /**
+     * @brief Forward programs indexed by coating usage and presence of AO guides.
+     */
+    std::array<GlesLitProgram, 8> lit_programs_{};
+
+    /**
+     * @brief Reusable mipmapped backdrop color and its framebuffer.
+     */
+    GlesRenderTarget backdrop_;
+
+    /**
+     * @brief Reusable depth storage and framebuffer for the current scene light atlas.
+     */
+    GLuint shadow_texture_{}, shadow_framebuffer_{};
+    /**
+     * @brief Read the depth atlas with comparisons disabled during blocker search.
+     */
+    GLuint shadow_depth_sampler_{};
+#if defined(NXR_HAS_SKIA)
+    /**
+     * @brief Logical Skia GPU context sharing the physical GLES object namespace.
+     */
+    sk_sp<GrDirectContext> skia_;
+#endif
+    PixelSize shadow_size_{};
+
+    /**
+     * @brief Uniform storage and lazily compiled shadow depth programs.
+     */
+    GLuint                           shadow_buffer_{};
+    std::array<GlesShadowProgram, 2> shadow_programs_{};
+
+    /**
+     * @brief Shared lighting block streamed once per lit view.
+     */
+    GLuint lighting_buffer_{};
+
+    /**
+     * @brief Streamed joint matrices bound to the lit vertex program.
+     */
+    GLuint palette_buffer_{};
+
+    /**
+     * @brief GPU block streamed with the current draw's active entries.
+     */
+    GLuint morph_buffer_{};
+
+    /**
+     * @brief Immutable GGX lookup for draws that use its texture slot for anisotropy.
+     */
+    GLuint dfg_buffer_{};
+
+    /**
+     * @brief Immutable deformation textures keyed by the geometry that owns their deltas.
+     */
+    std::map<std::weak_ptr<const Geometry>, GLuint, std::owner_less<void>> morph_textures_;
+
+    /**
+     * @brief Pipeline for instanced Canvas2D rectangles.
+     */
+    GLuint canvas_program_{};
+
+    /**
+     * @brief Pipeline for texture sampling and post-composite filters.
+     */
+    GLuint composite_program_{};
+
+    /**
+     * @brief Last-pass color conversion and its settings uniform.
+     */
+    GLuint output_program_{};
+    GLint  output_location_{};
+
+    /**
+     * @brief Pipeline and clip-plane uniform for linear opaque depth.
+     */
+    GLuint depth_preview_program_{};
+    GLint  depth_clip_location_{};
+
+    /**
+     * @brief Lazily linked FXAA program and inverse input-size uniform.
+     */
+    GLuint fxaa_program_{};
+    GLint  fxaa_pixel_size_{};
+
+    /**
+     * @brief Shared color effect program and its two uniform locations.
+     */
+    GLuint color_effects_program_{};
+    GLint  color_effects_info_{}, color_effects_controls_{};
+
+    /**
+     * @brief Lazily linked depth-of-field program and its lens and projection locations.
+     */
+    GLuint bokeh_program_{};
+    GLint  bokeh_lens_{}, bokeh_projection_{};
+
+    /**
+     * @brief Cached program and camera controls for mesh-based occlusion.
+     */
+    GLuint occlusion_program_{};
+    GLint occlusion_controls_{};
+
+    /**
+     * @brief Lazily linked pixelated resolve and its edge controls.
+     */
+    GLuint pixelated_program_{};
+    GLint  pixelated_controls_{};
+
+    /**
+     * @brief Lazily linked OutlinePass shader and its stage controls.
+     */
+    GLuint outline_program_{};
+    GLint  outline_controls_{};
+
+    /**
+     * @brief Lazily linked transition program and its packed mix controls.
+     */
+    GLuint transition_program_{};
+    GLint  transition_controls_{};
+
+    /**
+     * @brief Lazily linked five-texture bloom resolve and its weighted tint array location.
+     */
+    GLuint unreal_bloom_program_{};
+    GLint  unreal_bloom_gains_{};
+
+    /**
+     * @brief Shared SMAA area-search program and its inverse-extent uniform.
+     */
+    GLuint smaa_weights_program_{};
+    GLint  smaa_pixel_step_{};
+
+    /**
+     * @brief Cached 3D lookup program and the two vectors describing the current grade.
+     */
+    GLuint lut_program_{};
+    GLint  lut_minimum_{}, lut_domain_{};
+
+    /**
+     * @brief One linked halftone program and its three per-draw control vectors.
+     */
+    GLuint halftone_program_{};
+    GLint  halftone_controls_{};
+
+    /**
+     * @brief Atlas writer and its packed grid uniforms, linked on first use.
+     */
+    GLuint halftone_atlas_program_{};
+    GLint  halftone_atlas_controls_{};
+
+    /**
+     * @brief Attribute state owned by this context.
+     */
+    GLuint vao_{};
+
+    /**
+     * @brief Canvas rectangle attributes with an instance divisor.
+     */
+    GLuint canvas_vao_{};
+
+    /**
+     * @brief Lazily linked point programs indexed by raster, UV, morph and AO output features.
+     */
+    std::array<GlesPointProgram, 16> point_programs_{};
+
+    /**
+     * @brief Wide line programs with ordinary color or color and empty AO guides.
+     */
+    std::array<GlesWideLineProgram, 2> wide_line_programs_{};
+
+    /**
+     * @brief Streamed rectangle instances for the current frame.
+     */
+    GLuint canvas_buffer_{};
+
+    /**
+     * @brief Default texture for untextured draws.
+     */
+    GLuint white_{};
+
+    /**
+     * @brief Composite grayscale and opacity uniform index.
+     */
+    GLint filter_location_{};
+    /**
+     * @brief Transient frame attachments, including the readback framebuffer.
+     */
+    std::vector<GlesRenderTarget> targets_;
+
+    /**
+     * @brief Device-local FBOs that survive changes in View Tree order or visibility.
+     */
+    std::map<std::weak_ptr<const std::byte>, GlesRenderTarget, std::owner_less<>> retained_targets_;
+
+    /** @brief Sample counts supported for RGBA8 and RGBA16F scene targets, queried on demand. */
+    std::array<unsigned, 2> scene_sample_masks_{};
+
+    /**
+     * @brief Resolved transient or retained attachments used by the current plan.
+     */
+    std::vector<GlesRenderTarget*> attachments_;
+
+    // Immutable geometry buffers keyed by CPU ownership.
+    std::map<std::weak_ptr<const Geometry>, GLuint, std::owner_less<void>> buffers_;
+    /**
+     * @brief Lazy element-only allocations for the meshes drawn as wireframes.
+     */
+    std::map<std::weak_ptr<const Geometry>, std::pair<GLuint, GLsizei>, std::owner_less<void>>
+        wireframes_;
+    // Color textures keyed by CPU ownership.
+    std::map<std::weak_ptr<const Texture>, GLuint, std::owner_less<void>> textures_;
+
+    /**
+     * @brief Shared color lookup volumes with the same lifetime policy as material textures.
+     */
+    std::map<std::weak_ptr<const ColorLut>, GLuint, std::owner_less<void>> lookups_;
+
+    /**
+     * @brief Combined PBR data textures that share the ordinary GGX lookup's unit.
+     */
+    MaterialDataCache material_data_;
+};
+
+/**
+ * @brief Build the window/pbuffer configuration and leave the idle drawable current.
+ */
+void GlesDevice::Initialize() {
+    const char*            reported      = api_.AllowsAnglePlatform()
+                                               ? api_.egl_query_string_(EGL_NO_DISPLAY, EGL_EXTENSIONS)
+                                               : nullptr;
+    const std::string_view extensions    = reported ? reported : "";
+    const auto             captureDriver = [&](std::string_view label) {
+        const auto* renderer = reinterpret_cast<const char*>(api_.gl_get_string_(GL_RENDERER));
+        driver_name_.assign(label);
+        const auto* version = reinterpret_cast<const char*>(api_.gl_get_string_(GL_VERSION));
+        // The Emulator build can lose opaque depth after resolving a live multisample pass.
+        separate_multisample_backdrop_ = label == "Metal" && version &&
+            std::string_view{version}.find("fbf66f49c7cc") != std::string_view::npos;
+        if (renderer && *renderer) {
+            driver_name_.append(" / ").append(renderer);
+        }
+    };
+    if (!HasExtensionToken(extensions, "EGL_ANGLE_platform_angle")) {
+        InitializeDisplay(api_.egl_get_display_(EGL_DEFAULT_DISPLAY));
+        captureDriver("System EGL");
+        return;
+    }
+
+    const auto platformDisplay = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
+        api_.egl_get_proc_address_("eglGetPlatformDisplayEXT"));
+    if (!platformDisplay) {
+        throw EglError(api_, "Resolving the ANGLE platform display");
+    }
+    std::string failures;
+    // ANGLE backends vary by platform. Test actual context and shader creation before committing to
+    // one candidate.
+    for (const auto& candidate : angleDisplays) {
+        if (!HasExtensionToken(extensions, candidate.extension_)) {
+            continue;
+        }
+        try {
+            const auto attributes = candidate.Attributes();
+            InitializeDisplay(platformDisplay(anglePlatform, nullptr, attributes.data()));
+            captureDriver(candidate.name_);
+            return;
+        } catch (const std::runtime_error& error) {
+            Reset();
+            failures.append("\n").append(candidate.name_).append(": ").append(error.what());
+        }
+    }
+    if (failures.empty()) {
+        failures = " No supported hardware backend extensions were advertised.";
+    }
+    throw std::runtime_error("Could not initialize ANGLE with a GLES 3 context." + failures);
+}
+
+/**
+ * @brief Finish initializing one EGL display, including its GLES 3 context and pipelines.
+ * @param display Native graphics display connection.
+ */
+void GlesDevice::InitializeDisplay(EGLDisplay display) {
+    display_ = display;
+    if (display_ == EGL_NO_DISPLAY) {
+        throw EglError(api_, "Creating the EGL display");
+    }
+    RetainDisplay();
+    if (!api_.egl_bind_api_(EGL_OPENGL_ES_API)) {
+        throw EglError(api_, "Selecting OpenGL ES");
+    }
+    // Framebuffer format required by both window and idle surfaces.
+    const EGLint attributes[]{
+        EGL_RENDERABLE_TYPE,
+        EGL_OPENGL_ES3_BIT_KHR,
+        EGL_SURFACE_TYPE,
+        EGL_PBUFFER_BIT | EGL_WINDOW_BIT,
+        EGL_RED_SIZE,
+        8,
+        EGL_GREEN_SIZE,
+        8,
+        EGL_BLUE_SIZE,
+        8,
+        EGL_ALPHA_SIZE,
+        8,
+        EGL_DEPTH_SIZE,
+        24,
+        EGL_NONE};
+    // Number of usable configurations returned by the driver.
+    EGLint configCount{};
+    if (!api_.egl_choose_config_(display_, attributes, &config_, 1, &configCount) ||
+        configCount == 0) {
+        throw EglError(api_, "Finding a window and pbuffer GLES 3 framebuffer configuration");
+    }
+    // Request an OpenGL ES 3 client context.
+    const EGLint contextAttributes[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    context_ = api_.egl_create_context_(display_, config_, EGL_NO_CONTEXT, contextAttributes);
+    if (context_ == EGL_NO_CONTEXT) {
+        throw EglError(api_, "Creating a GLES 3 context");
+    }
+    // Minimal drawable used to keep offscreen work available.
+    const EGLint pbufferAttributes[]{EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    idle_ = api_.egl_create_pbuffer_surface_(display_, config_, pbufferAttributes);
+    if (idle_ == EGL_NO_SURFACE) {
+        throw EglError(api_, "Creating the idle pbuffer");
+    }
+    MakeCurrent(idle_);
+    api_.LoadGles();
+    loaded_            = true;
+    GLint majorVersion = 0;
+    api_.gl_get_integerv_(GL_MAJOR_VERSION, &majorVersion);
+    if (majorVersion < 3) {
+        throw std::runtime_error("The selected driver did not create a GLES 3 context");
+    }
+
+    const auto* extensions = reinterpret_cast<const char*>(api_.gl_get_string_(GL_EXTENSIONS));
+    ambient_supported_ = extensions &&
+        (HasExtensionToken(extensions, "GL_EXT_color_buffer_half_float") ||
+         HasExtensionToken(extensions, "GL_EXT_color_buffer_float"));
+    static_cast<void>(MeshProgram(false));
+    static_cast<void>(LitProgram(false));
+    canvas_program_             = Program(glesCanvasVertex, glesCanvasFragment);
+    const auto fullscreenVertex = Shader(GL_VERTEX_SHADER, glesCompositeVertex);
+    try {
+        composite_program_     = Program(fullscreenVertex, glesCompositeFragment);
+        output_program_        = Program(fullscreenVertex, glesOutputFragment);
+        depth_preview_program_ = Program(fullscreenVertex, glesDepthPreview);
+    } catch (...) {
+        api_.gl_delete_shader_(fullscreenVertex);
+        throw;
+    }
+    api_.gl_delete_shader_(fullscreenVertex);
+    output_location_     = api_.gl_get_uniform_location_(output_program_, "parameters");
+    depth_clip_location_ = api_.gl_get_uniform_location_(depth_preview_program_, "clipPlanes");
+    filter_location_     = api_.gl_get_uniform_location_(composite_program_, "filters");
+    api_.gl_gen_buffers_(1, &lighting_buffer_);
+    api_.gl_gen_buffers_(1, &shadow_buffer_);
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, shadow_buffer_);
+    const ShadowUniforms empty{};
+    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(empty), &empty, GL_STREAM_DRAW);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 2, shadow_buffer_);
+    api_.gl_gen_buffers_(1, &palette_buffer_);
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, palette_buffer_);
+    api_.gl_buffer_data_(
+        GL_UNIFORM_BUFFER, Skin::capacity_ * sizeof(Matrix), nullptr, GL_STREAM_DRAW);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffer_);
+    api_.gl_gen_buffers_(1, &morph_buffer_);
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, morph_buffer_);
+    api_.gl_buffer_data_(
+        GL_UNIFORM_BUFFER, MorphWeights::capacity_ * sizeof(glm::uvec4), nullptr, GL_STREAM_DRAW);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 3, morph_buffer_);
+    const auto& dfg = SpecularIntegrationWords();
+    api_.gl_gen_buffers_(1, &dfg_buffer_);
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, dfg_buffer_);
+    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(dfg), dfg.data(), GL_STATIC_DRAW);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 4, dfg_buffer_);
+    api_.gl_use_program_(composite_program_);
+    api_.gl_uniform1i_(api_.gl_get_uniform_location_(composite_program_, "image"), 0);
+    api_.gl_use_program_(output_program_);
+    api_.gl_uniform1i_(api_.gl_get_uniform_location_(output_program_, "image"), 0);
+    api_.gl_use_program_(depth_preview_program_);
+    api_.gl_uniform1i_(api_.gl_get_uniform_location_(depth_preview_program_, "depthImage"), 0);
+    api_.gl_gen_vertex_arrays_(1, &vao_);
+    api_.gl_gen_vertex_arrays_(1, &canvas_vao_);
+    api_.gl_gen_buffers_(1, &canvas_buffer_);
+    api_.gl_bind_vertex_array_(canvas_vao_);
+    api_.gl_enable_vertex_attrib_array_(0);
+    api_.gl_enable_vertex_attrib_array_(1);
+    api_.gl_vertex_attrib_divisor_(0, 1);
+    api_.gl_vertex_attrib_divisor_(1, 1);
+    // Opaque white RGBA pixel for material draws without a map.
+    constexpr std::uint32_t white = 0xffffffff;
+    white_                        = GetTexture({1, 1}, &white);
+    api_.gl_active_texture_(GL_TEXTURE13);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, white_);
+    api_.gl_gen_samplers_(1, &shadow_depth_sampler_);
+    api_.gl_sampler_parameteri_(shadow_depth_sampler_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    api_.gl_sampler_parameteri_(shadow_depth_sampler_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    api_.gl_sampler_parameteri_(shadow_depth_sampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    api_.gl_sampler_parameteri_(shadow_depth_sampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    api_.gl_bind_sampler_(12, shadow_depth_sampler_);
+    PrepareShadowAtlas({1, 1});
+    api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, 0);
+    api_.gl_active_texture_(GL_TEXTURE0);
+    if (gpu_timing_) {
+        auto timer = std::make_unique<GlesFrameTimer>();
+        if (timer->Initialize(api_)) {
+            timer_ = std::move(timer);
+        }
+    }
+}
+
+/**
+ * @brief Share one initialization lease among devices that receive the same EGL display.
+ */
+void GlesDevice::RetainDisplay() {
+    // Serializes display lifetime changes across SDK instances.
+    const std::scoped_lock lock{displayMutex};
+    // Lease record and whether EGL initialization is required.
+    auto& displays               = displayOwners[api_.egl_initialize_];
+    const auto [entry, inserted] = displays.try_emplace(display_, 0);
+    if (inserted && !api_.egl_initialize_(display_, nullptr, nullptr)) {
+        displays.erase(entry);
+        if (displays.empty()) {
+            displayOwners.erase(api_.egl_initialize_);
+        }
+        throw EglError(api_, "Initializing EGL");
+    }
+    ++entry->second;
+    initialized_ = true;
+}
+
+/**
+ * @brief Terminate EGL only when the last SDK context releases this display.
+ */
+void GlesDevice::ReleaseDisplay() noexcept {
+    // Serializes display lifetime changes across SDK instances.
+    const std::scoped_lock lock{displayMutex};
+    // Display lease owned by this initialized device.
+    const auto provider = displayOwners.find(api_.egl_initialize_);
+    auto&      displays = provider->second;
+    const auto entry    = displays.find(display_);
+    if (--entry->second == 0) {
+        api_.egl_terminate_(display_);
+        displays.erase(entry);
+        if (displays.empty()) {
+            displayOwners.erase(provider);
+        }
+    }
+}
+
+/**
+ * @brief Release cached objects while the renderer's own context is current.
+ */
+GlesDevice::~GlesDevice() {
+    Reset();
+}
+
+/**
+ * @brief Release all context-owned resources, allowing another ANGLE candidate to be tried.
+ */
+void GlesDevice::Reset() noexcept {
+    if (!initialized_) {
+        return;
+    }
+    if (idle_ != EGL_NO_SURFACE) {
+        if (api_.egl_make_current_(display_, idle_, idle_, context_) && loaded_) {
+#if defined(NXR_HAS_SKIA)
+            skia_.reset();
+#endif
+            if (timer_) {
+                timer_->Release();
+            }
+            for (auto& entry : targets_) {
+                Destroy(entry);
+            }
+            for (auto& entry : retained_targets_) {
+                Destroy(entry.second);
+            }
+            Destroy(backdrop_);
+            for (const auto& [owner, name] : buffers_) {
+                api_.gl_delete_buffers_(1, &name);
+            }
+            for (const auto& [owner, resource] : wireframes_) {
+                api_.gl_delete_buffers_(1, &resource.first);
+            }
+            for (const auto& [owner, name] : textures_) {
+                api_.gl_delete_textures_(1, &name);
+            }
+            for (const auto& entry : morph_textures_) {
+                api_.gl_delete_textures_(1, &entry.second);
+            }
+            api_.gl_delete_buffers_(1, &morph_buffer_);
+            api_.gl_delete_buffers_(1, &instance_buffer_);
+            api_.gl_delete_buffers_(1, &dfg_buffer_);
+            api_.gl_delete_vertex_arrays_(1, &vao_);
+            api_.gl_delete_vertex_arrays_(1, &canvas_vao_);
+            api_.gl_delete_buffers_(1, &canvas_buffer_);
+            api_.gl_delete_buffers_(1, &lighting_buffer_);
+            api_.gl_delete_buffers_(1, &shadow_buffer_);
+            api_.gl_delete_framebuffers_(1, &shadow_framebuffer_);
+            api_.gl_delete_textures_(1, &shadow_texture_);
+            api_.gl_delete_samplers_(1, &shadow_depth_sampler_);
+            for (const auto& shadow : shadow_programs_) {
+                api_.gl_delete_program_(shadow.name_);
+            }
+            api_.gl_delete_buffers_(1, &palette_buffer_);
+            api_.gl_delete_textures_(1, &white_);
+            ambient_.Reset();
+            for (const auto& program : mesh_programs_) {
+                api_.gl_delete_program_(program.name_);
+            }
+            for (const auto& [owner, program] : custom_programs_) {
+                api_.gl_delete_program_(program.name_);
+            }
+            for (const auto& program : lit_programs_) {
+                api_.gl_delete_program_(program.name_);
+            }
+            api_.gl_delete_program_(canvas_program_);
+            api_.gl_delete_program_(composite_program_);
+            api_.gl_delete_program_(output_program_);
+            api_.gl_delete_program_(depth_preview_program_);
+            api_.gl_delete_program_(fxaa_program_);
+            api_.gl_delete_program_(color_effects_program_);
+            api_.gl_delete_program_(bokeh_program_);
+            api_.gl_delete_program_(occlusion_program_);
+            api_.gl_delete_program_(pixelated_program_);
+            api_.gl_delete_program_(outline_program_);
+            api_.gl_delete_program_(transition_program_);
+            api_.gl_delete_program_(unreal_bloom_program_);
+            api_.gl_delete_program_(smaa_weights_program_);
+            api_.gl_delete_program_(lut_program_);
+            api_.gl_delete_program_(halftone_program_);
+            api_.gl_delete_program_(halftone_atlas_program_);
+            for (const auto& point : point_programs_) {
+                api_.gl_delete_vertex_arrays_(1, &point.vao_);
+                api_.gl_delete_program_(point.name_);
+            }
+            for (const auto& program : wide_line_programs_) {
+                api_.gl_delete_vertex_arrays_(1, &program.vao_);
+                api_.gl_delete_program_(program.name_);
+            }
+            for (const auto& [owner, name] : lookups_) {
+                api_.gl_delete_textures_(1, &name);
+            }
+        }
+        if (api_.egl_get_current_context_() == context_) {
+            api_.egl_make_current_(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
+        api_.egl_destroy_surface_(display_, idle_);
+    }
+    if (window_ != EGL_NO_SURFACE) {
+        api_.egl_destroy_surface_(display_, window_);
+    }
+    if (context_ != EGL_NO_CONTEXT) {
+        api_.egl_destroy_context_(display_, context_);
+    }
+    ReleaseDisplay();
+    display_       = EGL_NO_DISPLAY;
+    config_        = {};
+    context_       = EGL_NO_CONTEXT;
+    idle_          = EGL_NO_SURFACE;
+    window_        = EGL_NO_SURFACE;
+    window_handle_ = nullptr;
+    initialized_   = false;
+    loaded_        = false;
+    timer_.reset();
+    attachments_.clear();
+    retained_targets_.clear();
+    scene_sample_masks_ = {};
+    targets_.clear();
+    buffers_.clear();
+    wireframes_.clear();
+    textures_.clear();
+    lookups_.clear();
+    lut_program_ = 0;
+    transition_program_ = 0;
+    pixelated_program_  = 0;
+    outline_program_    = 0;
+    halftone_program_ = 0;
+    halftone_atlas_program_ = 0;
+    point_programs_ = {};
+    wide_line_programs_ = {};
+    morph_textures_.clear();
+    backdrop_ = {};
+    vao_ = canvas_vao_ = canvas_buffer_ = 0;
+    lighting_buffer_ = palette_buffer_ = morph_buffer_ = white_ = 0;
+    dfg_buffer_ = 0;
+    instance_buffer_ = 0;
+#if defined(NXR_HAS_SKIA)
+    if (skia_) {
+        skia_->abandonContext();
+        skia_.reset();
+    }
+#endif
+    shadow_texture_ = shadow_framebuffer_ = shadow_buffer_ = shadow_depth_sampler_ = 0;
+    shadow_size_                                                                   = {};
+    shadow_programs_                                                               = {};
+    lit_programs_                                                                  = {};
+    mesh_programs_ = {};
+    custom_programs_.clear();
+    ambient_supported_ = false;
+    canvas_program_ = composite_program_ = output_program_ = depth_preview_program_ = 0;
+}
+
+/**
+ * @brief Bind the real context only when the active context or draw surface differs.
+ * @param surface Native presentation surface supplied by the host.
+ */
+void GlesDevice::MakeCurrent(EGLSurface surface) {
+    if ((api_.egl_get_current_context_() != context_ ||
+         api_.egl_get_current_surface_(EGL_DRAW) != surface) &&
+        !api_.egl_make_current_(display_, surface, surface, context_)) {
+        throw EglError(api_, "Binding the renderer's EGL context");
+    }
+}
+
+/**
+ * @brief Bind a replacement surface before destroying the previous window surface.
+ * @param surface Native presentation surface supplied by the host.
+ */
+void GlesDevice::Attach(const Surface& surface) {
+#if defined(__APPLE__)
+    // Native handle type permitted by the loader build.
+    constexpr SurfaceKind nativeKind = SurfaceKind::APPLE_LAYER;
+#elif defined(_WIN32)
+    // Native handle type permitted by the loader build.
+    constexpr SurfaceKind nativeKind = SurfaceKind::WIN32_WINDOW;
+#else
+    // Native handle type permitted by the loader build.
+    constexpr SurfaceKind nativeKind = SurfaceKind::ANDROID_WINDOW;
+#endif
+    if (surface.Kind() != nativeKind) {
+        throw std::invalid_argument("Surface type is incompatible with the GLES platform");
+    }
+    if (surface.NativeHandle() == window_handle_) {
+        return;
+    }
+    // Host window converted to the selected platform EGL ABI.
+    const auto window = reinterpret_cast<EGLNativeWindowType>(surface.NativeHandle());
+    // Replacement drawable kept private until eglMakeCurrent succeeds.
+    const auto attached = api_.egl_create_window_surface_(display_, config_, window, nullptr);
+    if (attached == EGL_NO_SURFACE) {
+        throw EglError(api_, "Attaching the GLES window");
+    }
+    try {
+        MakeCurrent(attached);
+    } catch (...) {
+        api_.egl_destroy_surface_(display_, attached);
+        throw;
+    }
+    if (window_ != EGL_NO_SURFACE) {
+        api_.egl_destroy_surface_(display_, window_);
+    }
+    window_        = attached;
+    window_handle_ = surface.NativeHandle();
+}
+
+/**
+ * @brief Park the device on its idle surface before releasing the host window.
+ */
+void GlesDevice::Detach() {
+    if (window_ != EGL_NO_SURFACE) {
+        MakeCurrent(idle_);
+        api_.egl_destroy_surface_(display_, window_);
+        window_        = EGL_NO_SURFACE;
+        window_handle_ = nullptr;
+    }
+}
+
+/**
+ * @brief Compile one shader and collect the driver log on failure.
+ * @param type Requested native format or resource type.
+ * @param source Source resource read by the operation.
+ * @return The OpenGL object name associated with the resource.
+ */
+GLuint GlesDevice::Shader(GLenum type, const char* source) {
+    // New shader name whose status and log are queried below.
+    const auto name = api_.gl_create_shader_(type);
+    api_.gl_shader_source_(name, 1, &source, nullptr);
+    api_.gl_compile_shader_(name);
+    // Reported shader compile status.
+    GLint compiled{};
+    api_.gl_get_shaderiv_(name, GL_COMPILE_STATUS, &compiled);
+    if (!compiled) {
+        // Zero-initialized bounded buffer for the driver's failure diagnostic.
+        char log[2048]{};
+        api_.gl_get_shader_info_log_(name, sizeof(log), nullptr, log);
+        api_.gl_delete_shader_(name);
+        throw std::runtime_error(std::string{"Compiling GLES shader failed: "} + log);
+    }
+    return name;
+}
+
+/**
+ * @brief Link a vertex and fragment shader and release the temporary shader objects.
+ * @param vertex Vertex shader or vertex data consumed by the operation.
+ * @param fragment Fragment shader or fragment-stage input.
+ * @return The OpenGL object name associated with the resource.
+ */
+GLuint GlesDevice::Program(const char* vertex, const char* fragment) {
+    // Compiled vertex stage retained until link or fragment failure.
+    const auto vertexShader = Shader(GL_VERTEX_SHADER, vertex);
+    try {
+        const auto result = Program(vertexShader, fragment);
+        api_.gl_delete_shader_(vertexShader);
+        return result;
+    } catch (...) {
+        api_.gl_delete_shader_(vertexShader);
+        throw;
+    }
+}
+
+/**
+ * @brief Link another program against an already compiled vertex stage.
+ * @param vertexShader Compiled vertex shader that remains owned by the caller.
+ * @param fragment Fragment shader or fragment-stage input.
+ * @return The OpenGL object name associated with the resource.
+ */
+GLuint GlesDevice::Program(GLuint vertexShader, const char* fragment) {
+    const auto fragmentShader = Shader(GL_FRAGMENT_SHADER, fragment);
+    // Program name receiving both compiled stages.
+    const auto name = api_.gl_create_program_();
+    api_.gl_attach_shader_(name, vertexShader);
+    api_.gl_attach_shader_(name, fragmentShader);
+    api_.gl_link_program_(name);
+    api_.gl_delete_shader_(fragmentShader);
+    // Reported pipeline link status.
+    GLint linked{};
+    api_.gl_get_programiv_(name, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        // Zero-initialized bounded buffer for the driver's failure diagnostic.
+        char log[2048]{};
+        api_.gl_get_program_info_log_(name, sizeof(log), nullptr, log);
+        api_.gl_delete_program_(name);
+        throw std::runtime_error(std::string{"Linking GLES program failed: "} + log);
+    }
+    return name;
+}
+
+/**
+ * @brief Create a sampleable RGBA8 texture, optionally populated with CPU data.
+ * @param size Texture dimensions in pixels.
+ * @param bytes Optional tightly packed RGBA8 source.
+ * @param colorSpace RGB encoding used to select the internal format.
+ * @return Driver texture name.
+ * @param hdr Whether this operation uses an HDR target.
+ */
+GLuint
+GlesDevice::GetTexture(PixelSize size, const void* bytes, TextureColorSpace colorSpace, bool hdr) {
+    // Driver-generated texture name.
+    GLuint name{};
+    api_.gl_gen_textures_(1, &name);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, name);
+    api_.gl_pixel_storei_(GL_UNPACK_ALIGNMENT, 1);
+    // The sRGB format decodes the RGB texels before the sampler interpolates them.
+    const GLint format =
+        hdr ? GL_RGBA16F : (colorSpace == TextureColorSpace::SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8);
+    api_.gl_tex_image2_d_(
+        GL_TEXTURE_2D,
+        0,
+        format,
+        size.width_,
+        size.height_,
+        0,
+        GL_RGBA,
+        hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE,
+        bytes);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+        api_.gl_delete_textures_(1, &name);
+        throw std::runtime_error(
+            "Allocating GLES texture failed (GL error " + std::to_string(error) + ")");
+    }
+    return name;
+}
+
+/**
+ * @brief Create a clamp-filtered 3D texture without adding mip or color-transfer work.
+ * @param lookup Immutable table that owns the packed voxel bytes.
+ * @return Ready-to-bind volume name, reused by subsequent grading passes.
+ */
+GLuint GlesDevice::GetLookup(const std::shared_ptr<const ColorLut>& lookup) {
+    const auto [entry, fresh] = lookups_.try_emplace(lookup, 0);
+    if (!fresh) {
+        return entry->second;
+    }
+    const auto size = static_cast<GLsizei>(lookup->Size());
+    const bool hdr  = lookup->IsHalfFloat();
+    GLuint     name{};
+    api_.gl_gen_textures_(1, &name);
+    api_.gl_bind_texture_(GL_TEXTURE_3D, name);
+    api_.gl_pixel_storei_(GL_UNPACK_ALIGNMENT, 1);
+    api_.gl_tex_image3_d_(
+        GL_TEXTURE_3D, 0, hdr ? GL_RGBA16F : GL_RGBA8, size, size, size, 0, GL_RGBA,
+        hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, lookup->Texels().data());
+    api_.gl_tex_parameteri_(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    api_.gl_tex_parameteri_(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    api_.gl_tex_parameteri_(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    api_.gl_tex_parameteri_(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    api_.gl_tex_parameteri_(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+        api_.gl_delete_textures_(1, &name);
+        lookups_.erase(entry);
+        throw std::runtime_error("Allocating GLES color LUT failed (GL error " +
+                                 std::to_string(error) + ")");
+    }
+    entry->second = name;
+    return name;
+}
+
+/**
+ * @brief Reuse an existing GPU texture or upload lazily on the first draw.
+ * @param binding Texture view whose backing image is cached.
+ * @return The OpenGL object name associated with the resource.
+ */
+GLuint GlesDevice::GetTexture(const std::shared_ptr<const Texture>& binding) {
+    const auto& source = Texture::ImageSource(binding);
+    if (!source) {
+        return white_;
+    }
+    // Shared cached color texture when previously uploaded.
+    const auto found = textures_.find(source);
+    if (found != textures_.end()) {
+        return found->second;
+    }
+    // Immutable RGBA8 data for the initial upload.
+    const auto& image = source->GetImage();
+    // Cache insertion rolled back if the texture allocation fails.
+    auto entry = textures_.emplace(source, 0).first;
+    try {
+        entry->second       = GetTexture(image.size_, image.pixels_.data(), source->ColorSpace());
+        using Filter        = TextureSampling::Filter;
+        using Mipmap        = TextureSampling::Mipmap;
+        using Wrap          = TextureSampling::Wrap;
+        const auto& sampler = source->Sampling();
+        const bool  nearest = sampler.minification_ == Filter::NEAREST;
+        GLint       minification = nearest ? GL_NEAREST : GL_LINEAR;
+        if (sampler.mipmap_ == Mipmap::NEAREST) {
+            minification = nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
+        } else if (sampler.mipmap_ == Mipmap::LINEAR) {
+            minification = nearest ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
+        }
+        const auto wrap = [](Wrap value) {
+            if (value == Wrap::REPEAT) {
+                return GL_REPEAT;
+            }
+            return value == Wrap::MIRRORED_REPEAT ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE;
+        };
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minification);
+        api_.gl_tex_parameteri_(
+            GL_TEXTURE_2D,
+            GL_TEXTURE_MAG_FILTER,
+            sampler.magnification_ == Filter::NEAREST ? GL_NEAREST : GL_LINEAR);
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap(sampler.wrap_u_));
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap(sampler.wrap_v_));
+        const auto mipImages = source->MipImages();
+        if (!mipImages.empty()) {
+            // Level zero was uploaded above. Bound incomplete authored chains to their last level.
+            const GLint format = source->ColorSpace() == TextureColorSpace::SRGB
+                                     ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+            for (std::size_t level = 1; level < mipImages.size(); ++level) {
+                const auto& mip = mipImages[level];
+                api_.gl_tex_image2_d_(
+                    GL_TEXTURE_2D, static_cast<GLint>(level), format,
+                    mip.size_.width_, mip.size_.height_, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                    mip.pixels_.data());
+            }
+            api_.gl_tex_parameteri_(
+                GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(mipImages.size() - 1));
+        } else if (sampler.mipmap_ != Mipmap::NONE) {
+            api_.gl_generate_mipmap_(GL_TEXTURE_2D);
+        }
+        if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+            throw std::runtime_error(
+                "Setting GLES material texture sampling failed (GL error " + std::to_string(error) +
+                ")");
+        }
+    } catch (...) {
+        api_.gl_delete_textures_(1, &entry->second);
+        textures_.erase(entry);
+        throw;
+    }
+    return entry->second;
+}
+
+/**
+ * @brief Cache immutable vertex data followed by the optional index range in a single GL buffer.
+ * @param source Source resource read by the operation.
+ * @return The OpenGL object name associated with the resource.
+ */
+GLuint GlesDevice::Buffer(const std::shared_ptr<const Geometry>& source) {
+    // Cache record and whether a GL vertex upload is needed.
+    const auto [entry, inserted] = buffers_.try_emplace(source, 0);
+    if (inserted) {
+        api_.gl_gen_buffers_(1, &entry->second);
+        api_.gl_bind_buffer_(GL_ARRAY_BUFFER, entry->second);
+        // Vertex data starts at offset zero. Any uint32 indices follow at a 4-byte boundary.
+        const auto vertices    = VertexBytes(*source);
+        const auto indices     = source->Indices();
+        const auto skin        = source->SkinVertices();
+        const auto alternate   = source->PointUvs().empty() ? std::as_bytes(source->SecondaryUvs())
+                                                            : std::as_bytes(source->PointUvs());
+        const auto colors      = source->Colors();
+        const auto uvOffset    = vertices.size_bytes() + indices.size_bytes() + skin.size_bytes();
+        const auto colorOffset = uvOffset + alternate.size_bytes();
+        const bool appendStreams =
+            !indices.empty() || !skin.empty() || !alternate.empty() || !colors.empty();
+        static_assert(sizeof(Vertex) % sizeof(std::uint32_t) == 0);
+        static_assert(sizeof(Color) == 4 * sizeof(float));
+        if (!appendStreams) {
+            api_.gl_buffer_data_(
+                GL_ARRAY_BUFFER, vertices.size_bytes(), vertices.data(), GL_STATIC_DRAW);
+        } else {
+            api_.gl_buffer_data_(
+                GL_ARRAY_BUFFER, colorOffset + colors.size_bytes(), nullptr, GL_STATIC_DRAW);
+        }
+        // Stop after a failed allocation so subsequent writes cannot leave stale driver errors.
+        auto error = api_.gl_get_error_();
+        if (error == GL_NO_ERROR && appendStreams) {
+            api_.gl_buffer_sub_data_(GL_ARRAY_BUFFER, 0, vertices.size_bytes(), vertices.data());
+            if (!indices.empty()) {
+                api_.gl_buffer_sub_data_(
+                    GL_ARRAY_BUFFER, vertices.size_bytes(), indices.size_bytes(), indices.data());
+            }
+            if (!skin.empty()) {
+                api_.gl_buffer_sub_data_(
+                    GL_ARRAY_BUFFER,
+                    vertices.size_bytes() + indices.size_bytes(),
+                    skin.size_bytes(),
+                    skin.data());
+            }
+            if (!alternate.empty()) {
+                api_.gl_buffer_sub_data_(
+                    GL_ARRAY_BUFFER, uvOffset, alternate.size_bytes(), alternate.data());
+            }
+            if (!colors.empty()) {
+                api_.gl_buffer_sub_data_(
+                    GL_ARRAY_BUFFER, colorOffset, colors.size_bytes(), colors.data());
+            }
+            error = api_.gl_get_error_();
+        }
+        if (error != GL_NO_ERROR) {
+            api_.gl_delete_buffers_(1, &entry->second);
+            buffers_.erase(entry);
+            throw std::runtime_error(
+                "Allocating GLES geometry buffer failed (GL error " + std::to_string(error) + ")");
+        }
+    }
+    return entry->second;
+}
+
+/**
+ * @brief Delete the attachments and erase their names from the cached target record.
+ * @param target Render target receiving the pass output.
+ */
+void GlesDevice::Destroy(GlesRenderTarget& target) noexcept {
+    DestroyMultisample(target);
+    api_.gl_delete_framebuffers_(1, &target.framebuffer_);
+    api_.gl_delete_textures_(1, &target.color_);
+    api_.gl_delete_renderbuffers_(1, &target.depth_);
+    api_.gl_delete_textures_(1, &target.depth_texture_);
+    target = {};
+}
+
+/**
+ * @brief Delete multisample attachments while preserving the single-sample View image.
+ * @param target Framebuffer whose raster attachments are being replaced or released.
+ */
+void GlesDevice::DestroyMultisample(GlesRenderTarget& target) noexcept {
+    api_.gl_delete_framebuffers_(1, &target.multisample_framebuffer_);
+    api_.gl_delete_renderbuffers_(1, &target.multisample_color_);
+    api_.gl_delete_renderbuffers_(1, &target.multisample_depth_);
+    target.multisample_framebuffer_ = target.multisample_color_ = target.multisample_depth_ = 0;
+    target.samples_                                                                         = 1;
+}
+
+/**
+ * @brief Choose a sample count supported by both native attachment formats.
+ * @param hdr Whether this Scene uses floating-point color.
+ * @param requested Validated upper bound on samples per pixel.
+ * @return Greatest supported count no larger than requested.
+ */
+unsigned GlesDevice::SceneSamples(bool hdr, unsigned requested) {
+    if (requested == 1) {
+        return 1;
+    }
+    auto& mask = scene_sample_masks_[hdr];
+    if (!mask) {
+        // GL_MAX_SAMPLES alone says nothing about a particular color or depth format.
+        const auto formatMask = [&](GLenum format) {
+            GLint count = 0;
+            api_.gl_get_internalformativ_(GL_RENDERBUFFER, format, GL_NUM_SAMPLE_COUNTS, 1, &count);
+            std::vector<GLint> counts(static_cast<std::size_t>(count));
+            if (count > 0) {
+                api_.gl_get_internalformativ_(
+                    GL_RENDERBUFFER, format, GL_SAMPLES, count, counts.data());
+            }
+            unsigned supported = 1;
+            for (const auto samples : counts) {
+                if (samples == 2 || samples == 4 || samples == 8) {
+                    supported |= static_cast<unsigned>(samples);
+                }
+            }
+            return supported;
+        };
+        mask = formatMask(hdr ? GL_RGBA16F : GL_RGBA8) & formatMask(GL_DEPTH_COMPONENT24);
+    }
+    while (!(mask & requested)) {
+        requested >>= 1;
+    }
+    return requested;
+}
+
+/**
+ * @brief Bind matching multisample storage, creating the color/depth pair on first use.
+ * @param target View image that will receive the resolved color.
+ * @param samples Supported samples per pixel, greater than one.
+ */
+void GlesDevice::BindMultisample(GlesRenderTarget& target, unsigned samples) {
+    if (target.samples_ == samples) {
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.multisample_framebuffer_);
+        return;
+    }
+    DestroyMultisample(target);
+    api_.gl_gen_framebuffers_(1, &target.multisample_framebuffer_);
+    api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.multisample_framebuffer_);
+    const auto attach = [&](GLuint& renderbuffer, GLenum attachment, GLenum format) {
+        api_.gl_gen_renderbuffers_(1, &renderbuffer);
+        api_.gl_bind_renderbuffer_(GL_RENDERBUFFER, renderbuffer);
+        api_.gl_renderbuffer_storage_multisample_(
+            GL_RENDERBUFFER,
+            static_cast<GLsizei>(samples),
+            format,
+            target.size_.width_,
+            target.size_.height_);
+        api_.gl_framebuffer_renderbuffer_(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, renderbuffer);
+    };
+    attach(target.multisample_color_, GL_COLOR_ATTACHMENT0, target.hdr_ ? GL_RGBA16F : GL_RGBA8);
+    attach(target.multisample_depth_, GL_DEPTH_ATTACHMENT, GL_DEPTH_COMPONENT24);
+    if (api_.gl_check_framebuffer_status_(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        DestroyMultisample(target);
+        throw std::runtime_error("Incomplete GLES multisample scene framebuffer");
+    }
+    target.samples_ = samples;
+}
+
+/**
+ * @brief Bind a matching framebuffer, adding a depth attachment only when needed.
+ * @param index Index of the selected item or resource.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param depth Depth attachment or depth data consumed by the operation.
+ * @return The target resource record that owns the offscreen attachments.
+ */
+GlesRenderTarget& GlesDevice::Target(unsigned index, const Frame& frame, bool depth) {
+    // Cached attachments and framebuffer name for this frame slot.
+    auto&      target = *attachments_[index];
+    const auto size   = frame.targets_[index].size_;
+    // Whether the old attachments fit the requested extent.
+    const bool hdr      = frame.targets_[index].hdr_;
+    const bool recreate = target.size_ != size || target.hdr_ != hdr;
+    if (recreate) {
+        Destroy(target);
+        target.color_ = GetTexture(size, nullptr, TextureColorSpace::LINEAR, hdr);
+        target.size_  = size;
+        target.hdr_   = hdr;
+        api_.gl_gen_framebuffers_(1, &target.framebuffer_);
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);
+        api_.gl_framebuffer_texture2_d_(
+            GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.color_, 0);
+    } else {
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);
+    }
+    // Whether this slot needs a new depth attachment for the scene pass.
+    const bool sampleDepth =
+        depth && frame.targets_[index].sample_depth_ && target.depth_texture_ == 0;
+    const bool attachDepth = depth && target.depth_ == 0 && target.depth_texture_ == 0;
+    if (sampleDepth) {
+        api_.gl_delete_renderbuffers_(1, &target.depth_);
+        target.depth_ = 0;
+        api_.gl_gen_textures_(1, &target.depth_texture_);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, target.depth_texture_);
+        api_.gl_tex_image2_d_(
+            GL_TEXTURE_2D,
+            0,
+            GL_DEPTH_COMPONENT24,
+            size.width_,
+            size.height_,
+            0,
+            GL_DEPTH_COMPONENT,
+            GL_UNSIGNED_INT,
+            nullptr);
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        api_.gl_framebuffer_texture2_d_(
+            GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, target.depth_texture_, 0);
+    } else if (attachDepth) {
+        api_.gl_gen_renderbuffers_(1, &target.depth_);
+        api_.gl_bind_renderbuffer_(GL_RENDERBUFFER, target.depth_);
+        api_.gl_renderbuffer_storage_(
+            GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size.width_, size.height_);
+        api_.gl_framebuffer_renderbuffer_(
+            GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, target.depth_);
+    }
+    if ((recreate || attachDepth || sampleDepth) &&
+        api_.gl_check_framebuffer_status_(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        Destroy(target);
+        throw std::runtime_error("Incomplete GLES framebuffer");
+    }
+    return target;
+}
+
+/**
+ * @brief Choose framebuffer zero for presentation or a cached offscreen framebuffer.
+ * @param index Index of the selected item or resource.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param offscreen Whether to use an offscreen render target.
+ * @param depth Depth attachment or depth data consumed by the operation.
+ */
+void GlesDevice::BindTarget(unsigned index, const Frame& frame, bool offscreen, bool depth) {
+    if (index == 0 && !offscreen) {
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, 0);
+        return;
+    }
+    static_cast<void>(Target(index, frame, depth));
+}
+
+/**
+ * @brief Ensure the reusable color-only refraction framebuffer fits the View.
+ * @param size Pixel dimensions of the View backdrop.
+ * @param hdr Whether the source uses half-float color.
+ */
+void GlesDevice::PrepareBackdrop(PixelSize size, bool hdr) {
+    api_.gl_active_texture_(GL_TEXTURE10);
+    if (backdrop_.size_ != size || backdrop_.hdr_ != hdr) {
+        Destroy(backdrop_);
+        backdrop_.color_ = GetTexture(size, nullptr, TextureColorSpace::LINEAR, hdr);
+        backdrop_.size_  = size;
+        backdrop_.hdr_   = hdr;
+        api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        api_.gl_gen_framebuffers_(1, &backdrop_.framebuffer_);
+        api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, backdrop_.framebuffer_);
+        api_.gl_framebuffer_texture2_d_(
+            GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, backdrop_.color_, 0);
+        if (api_.gl_check_framebuffer_status_(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            Destroy(backdrop_);
+            throw std::runtime_error("Incomplete GLES transmission framebuffer");
+        }
+    }
+}
+
+/**
+ * @brief Copy and mipmap the opaque view rectangle, preserving the depth attachment.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param pass Recorded pass configuration and resource references.
+ * @param framebuffer Native scene framebuffer containing the opaque samples.
+ */
+void GlesDevice::CaptureBackdrop(const Frame& frame, const DrawPass& pass, GLuint framebuffer) {
+    const auto size   = pass.clip_.Size();
+    const auto bottom = frame.targets_[pass.target_].size_.height_ - pass.clip_.y_ - size.height_;
+    PrepareBackdrop(size, frame.targets_[pass.target_].hdr_);
+    api_.gl_bind_framebuffer_(GL_READ_FRAMEBUFFER, framebuffer);
+    api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, backdrop_.framebuffer_);
+    api_.gl_disable_(GL_SCISSOR_TEST);
+    api_.gl_blit_framebuffer_(
+        pass.clip_.x_,
+        bottom,
+        pass.clip_.x_ + size.width_,
+        bottom + size.height_,
+        0,
+        0,
+        size.width_,
+        size.height_,
+        GL_COLOR_BUFFER_BIT,
+        GL_NEAREST);
+    api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, framebuffer);
+    api_.gl_enable_(GL_SCISSOR_TEST);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, backdrop_.color_);
+    api_.gl_generate_mipmap_(GL_TEXTURE_2D);
+}
+
+/**
+ * @brief Configure mesh vertex streams in the shared scene vertex array.
+ * @param name Name of the object looked up by the operation.
+ * @param geometry Geometry and draw data referenced by the command.
+ */
+void GlesDevice::BindVertexStreams(GLuint name, const Geometry& geometry) {
+    api_.gl_bind_buffer_(GL_ARRAY_BUFFER, name);
+    api_.gl_enable_vertex_attrib_array_(0);
+    api_.gl_enable_vertex_attrib_array_(1);
+    api_.gl_enable_vertex_attrib_array_(2);
+    api_.gl_enable_vertex_attrib_array_(3);
+    api_.gl_vertex_attrib_pointer_(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
+    api_.gl_vertex_attrib_pointer_(
+        1,
+        2,
+        GL_FLOAT,
+        GL_FALSE,
+        sizeof(Vertex),
+        reinterpret_cast<const void*>(offsetof(Vertex, uv_)));
+    api_.gl_vertex_attrib_pointer_(
+        2,
+        3,
+        GL_FLOAT,
+        GL_FALSE,
+        sizeof(Vertex),
+        reinterpret_cast<const void*>(offsetof(Vertex, normal_)));
+    api_.gl_vertex_attrib_pointer_(
+        3,
+        4,
+        GL_FLOAT,
+        GL_FALSE,
+        sizeof(Vertex),
+        reinterpret_cast<const void*>(offsetof(Vertex, tangent_)));
+    if (geometry.SkinVertices().empty()) {
+        api_.gl_disable_vertex_attrib_array_(4);
+        api_.gl_disable_vertex_attrib_array_(5);
+    } else {
+        const auto offset = geometry.Vertices().size_bytes() + geometry.Indices().size_bytes();
+        api_.gl_enable_vertex_attrib_array_(4);
+        api_.gl_enable_vertex_attrib_array_(5);
+        api_.gl_vertex_attrib_pointer_(
+            4,
+            4,
+            GL_FLOAT,
+            GL_FALSE,
+            sizeof(SkinVertex),
+            reinterpret_cast<const void*>(offset + offsetof(SkinVertex, joints_)));
+        api_.gl_vertex_attrib_pointer_(
+            5,
+            4,
+            GL_FLOAT,
+            GL_FALSE,
+            sizeof(SkinVertex),
+            reinterpret_cast<const void*>(offset + offsetof(SkinVertex, weights_)));
+    }
+
+    // Alternate UVs follow the original geometry ranges in the same buffer.
+    const auto uvOffset = geometry.Vertices().size_bytes() + geometry.Indices().size_bytes() +
+                          geometry.SkinVertices().size_bytes();
+    for (unsigned channel = 0; channel < 3; ++channel) {
+        const unsigned attribute = 6 + channel;
+        if (geometry.SecondaryUvs().empty()) {
+            api_.gl_disable_vertex_attrib_array_(attribute);
+        } else {
+            api_.gl_enable_vertex_attrib_array_(attribute);
+            api_.gl_vertex_attrib_pointer_(
+                attribute,
+                2,
+                GL_FLOAT,
+                GL_FALSE,
+                sizeof(Geometry::SecondaryUv),
+                reinterpret_cast<const void*>(uvOffset + channel * sizeof(Vec2)));
+        }
+    }
+    // Use the current generic value for uncolored geometry without storing a white stream.
+    constexpr unsigned kColorAttribute = 9;
+    if (geometry.Colors().empty()) {
+        api_.gl_disable_vertex_attrib_array_(kColorAttribute);
+        api_.gl_vertex_attrib4f_(kColorAttribute, 1, 1, 1, 1);
+    } else {
+        const auto colorOffset = uvOffset + geometry.SecondaryUvs().size_bytes();
+        api_.gl_enable_vertex_attrib_array_(kColorAttribute);
+        api_.gl_vertex_attrib_pointer_(
+            kColorAttribute,
+            4,
+            GL_FLOAT,
+            GL_FALSE,
+            sizeof(Color),
+            reinterpret_cast<const void*>(colorOffset));
+    }
+}
+
+/**
+ * @brief Allocate a reusable element buffer only on the first wireframe draw.
+ * @param source Borrowed triangle geometry with its immutable CPU index order.
+ * @return Native buffer name and index count valid for this device.
+ */
+std::pair<GLuint, GLsizei> GlesDevice::WireframeBuffer(
+    const std::shared_ptr<const Geometry>& source) {
+    if (const auto cached = wireframes_.find(source); cached != wireframes_.end()) {
+        return cached->second;
+    }
+    const auto indices = MakeWireframeIndices(*source);
+    const auto entry = wireframes_.try_emplace(source, 0, static_cast<GLsizei>(indices.size())).first;
+    auto& name = entry->second.first;
+    api_.gl_gen_buffers_(1, &name);
+    // A copy binding leaves the active VAO's vertex and element streams intact.
+    api_.gl_bind_buffer_(GL_COPY_WRITE_BUFFER, name);
+    api_.gl_buffer_data_(
+        GL_COPY_WRITE_BUFFER, indices.size() * sizeof(std::uint32_t), indices.data(), GL_STATIC_DRAW);
+    api_.gl_bind_buffer_(GL_COPY_WRITE_BUFFER, 0);
+    if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+        api_.gl_delete_buffers_(1, &name);
+        wireframes_.erase(entry);
+        throw std::runtime_error("Uploading GLES wireframe indices failed");
+    }
+    return entry->second;
+}
+
+/**
+ * @brief Submit indexed or nonindexed geometry from the active streams.
+ * @param name Name of the object looked up by the operation.
+ * @param draw Packet selecting the source geometry and topology.
+ * @param elementBuffer Index buffer associated with indexed draws.
+ * @param instances Number of placements represented by this native draw.
+ */
+void GlesDevice::DrawGeometry(
+    GLuint name, const XOS::Nerion::Detail::Draw& draw, GLuint& elementBuffer, GLsizei instances) {
+    // Submit the vertex span directly or use the indices stored after it.
+    const auto&  geometry = *draw.geometry_;
+    const auto   vertices = geometry.Vertices();
+    auto         count    = static_cast<GLsizei>(geometry.Indices().size());
+    auto         offset   = reinterpret_cast<const void*>(vertices.size_bytes());
+    const bool   wireframe = draw.Wireframe();
+    const bool   line      = wireframe || geometry.IsLine();
+    const GLenum topology =
+        geometry.UsesLineStrip() ? GL_LINE_STRIP : (line ? GL_LINES : GL_TRIANGLES);
+    if (wireframe) {
+        const auto [edges, edgeCount] = WireframeBuffer(draw.geometry_);
+        name   = edges;
+        count  = edgeCount;
+        offset = nullptr;
+    }
+    if (line) {
+        // A host or Skia may have used another line width on the shared EGL context.
+        api_.gl_line_width_(1.0f);
+    }
+    if (count == 0) {
+        if (instances == 1) {
+            api_.gl_draw_arrays_(topology, 0, static_cast<GLsizei>(vertices.size()));
+        } else {
+            api_.gl_draw_arrays_instanced_(topology, 0, static_cast<GLsizei>(vertices.size()), instances);
+        }
+    } else {
+        if (elementBuffer != name) {
+            api_.gl_bind_buffer_(GL_ELEMENT_ARRAY_BUFFER, name);
+            elementBuffer = name;
+        }
+        if (instances == 1) {
+            api_.gl_draw_elements_(topology, count, GL_UNSIGNED_INT, offset);
+        } else {
+            api_.gl_draw_elements_instanced_(topology, count, GL_UNSIGNED_INT, offset, instances);
+        }
+    }
+}
+
+/**
+ * @brief Upload instance transforms without overwriting data still referenced by the GL queue.
+ * @param draws Adjacent placements whose raster and material state match.
+ * @param shift Current subpixel projection offset.
+ */
+void GlesDevice::BindMeshInstances(
+    std::span<const XOS::Nerion::Detail::Draw> draws,
+    glm::vec2                                  shift) {
+    std::array<RasterInstance, kGlesMeshInstances> records;
+    for (std::size_t offset = 0; offset < draws.size(); ++offset) {
+        records[offset] = PackRasterInstance(draws[offset], shift);
+    }
+    if (!instance_buffer_) {
+        api_.gl_gen_buffers_(1, &instance_buffer_);
+    }
+    // The entire declared block must be addressable, even though only its live prefix is fetched.
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, instance_buffer_);
+    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(records), nullptr, GL_STREAM_DRAW);
+    api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, draws.size() * sizeof(RasterInstance), records.data());
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kInstanceBinding, instance_buffer_);
+}
+
+/**
+ * @brief Bind an immutable endpoint buffer and emit the shared eight-corner strip per segment.
+ * @param draw Recorded wide line and its depth-write state.
+ * @param controls Camera, stroke and dash values for the active pass.
+ * @param ambientGuides Whether to clear the guides for surviving unlit fragments.
+ */
+void GlesDevice::DrawWideLines(
+    const XOS::Nerion::Detail::Draw& draw,
+    const WideLineUniforms&  controls,
+    bool                     ambientGuides) {
+    auto& program = wide_line_programs_[ambientGuides];
+    if (!program.name_) {
+        const auto vertex   = GlesWideLineSource(glslWideLineVertex);
+        auto       fragment = GlesFogFragment(GlesWideLineSource(glslWideLineFragment));
+        if (ambientGuides) {
+            // Keep the analytic stroke coverage while removing any occluded surface's guides.
+            fragment = GlesUnlitGuides(std::move(fragment));
+        }
+        program.name_ = Program(vertex.c_str(), fragment.c_str());
+        api_.gl_uniform_block_binding_(program.name_,
+            api_.gl_get_uniform_block_index_(program.name_, "FogBlock"), 0);
+        program.transform_ = api_.gl_get_uniform_location_(program.name_, "lineTransform");
+        program.tint_ = api_.gl_get_uniform_location_(program.name_, "lineTint");
+        program.raster_ = api_.gl_get_uniform_location_(program.name_, "lineRaster");
+        program.dash_ = api_.gl_get_uniform_location_(program.name_, "lineDash");
+        program.projection_ = api_.gl_get_uniform_location_(program.name_, "lineProjection");
+        api_.gl_gen_vertex_arrays_(1, &program.vao_);
+        api_.gl_bind_vertex_array_(program.vao_);
+        for (GLuint attribute = 0; attribute < 5; ++attribute) {
+            api_.gl_enable_vertex_attrib_array_(attribute);
+            api_.gl_vertex_attrib_divisor_(attribute, 1);
+        }
+    }
+    api_.gl_use_program_(program.name_);
+    api_.gl_bind_vertex_array_(program.vao_);
+    api_.gl_bind_buffer_(GL_ARRAY_BUFFER, Buffer(draw.geometry_));
+    constexpr std::array widths{3, 3, 4, 4, 2};
+    constexpr std::array offsets{
+        offsetof(LineSegment, start_), offsetof(LineSegment, end_),
+        offsetof(LineSegment, start_color_), offsetof(LineSegment, end_color_),
+        offsetof(LineSegment, start_distance_)};
+    // One divisor advances the entire segment after all eight corners have read it.
+    for (GLuint attribute = 0; attribute < widths.size(); ++attribute) {
+        api_.gl_vertex_attrib_pointer_(
+            attribute, widths[attribute], GL_FLOAT, GL_FALSE, sizeof(LineSegment),
+            reinterpret_cast<const void*>(offsets[attribute]));
+    }
+    api_.gl_uniform_matrix4fv_(program.transform_, 1, GL_FALSE, glm::value_ptr(controls.transform_));
+    api_.gl_uniform4fv_(program.tint_, 1, &controls.tint_.r_);
+    api_.gl_uniform4fv_(program.raster_, 1, glm::value_ptr(controls.raster_));
+    api_.gl_uniform4fv_(program.dash_, 1, glm::value_ptr(controls.dash_));
+    api_.gl_uniform4fv_(program.projection_, 1, glm::value_ptr(controls.projection_));
+    api_.gl_depth_func_(GL_LEQUAL);
+    api_.gl_depth_mask_(draw.wide_line_.depth_write_ ? GL_TRUE : GL_FALSE);
+    api_.gl_draw_arrays_instanced_(
+        GL_TRIANGLE_STRIP, 0, 8, static_cast<GLsizei>(draw.geometry_->WideLineSegments().size()));
+    api_.gl_bind_vertex_array_(vao_);
+}
+
+/**
+ * @brief Upload an active palette and select rigid or skinned vertex processing.
+ * @param location Shader uniform or binding location to update.
+ * @param item Recorded item processed by this operation.
+ */
+void GlesDevice::BindSkin(GLint location, const XOS::Nerion::Detail::Draw& item) {
+    api_.gl_uniform1i_(location, !item.palette_.empty());
+    if (!item.palette_.empty()) {
+        api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, palette_buffer_);
+        api_.gl_buffer_sub_data_(
+            GL_UNIFORM_BUFFER, 0, std::span{item.palette_}.size_bytes(), item.palette_.data());
+    }
+}
+
+/**
+ * @brief Set shared morph bindings and the joint slot when the shader uses it.
+ * @param program Shader program bound or updated by the operation.
+ * @return Uniform location for the morph target count, or a negative location if absent.
+ */
+GLint GlesDevice::ConfigureMorphProgram(GLuint program) {
+    api_.gl_use_program_(program);
+    api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, "morphDeltas"), 13);
+    // Point shaders share morph resources without taking a joint palette binding.
+    if (const auto joints = api_.gl_get_uniform_block_index_(program, "JointPalette");
+        joints != GL_INVALID_INDEX) {
+        api_.gl_uniform_block_binding_(program, joints, 1);
+    }
+    api_.gl_uniform_block_binding_(
+        program, api_.gl_get_uniform_block_index_(program, "MorphWeights"), 3);
+    return api_.gl_get_uniform_location_(program, "morphCount");
+}
+
+/**
+ * @brief Obtain the immutable vertex displacement texture for a geometry.
+ * @param geometry Geometry and draw data referenced by the command.
+ * @return The OpenGL object name associated with the resource.
+ */
+GLuint GlesDevice::MorphTexture(const std::shared_ptr<const Geometry>& geometry) {
+    if (const auto found = morph_textures_.find(geometry); found != morph_textures_.end()) {
+        return found->second;
+    }
+    const auto count = MorphTexelCount(*geometry);
+    // GLES 3.0 guarantees at least 2048 texels per dimension.
+    const auto width  = std::min<std::size_t>(2048, count);
+    const auto height = (count + width - 1) / width;
+    GLint      maximum{};
+    api_.gl_get_integerv_(GL_MAX_TEXTURE_SIZE, &maximum);
+    if (height > static_cast<std::size_t>(maximum)) {
+        throw std::length_error("Morph displacement data exceeds the GLES texture size");
+    }
+    std::vector<glm::vec4> pixels(width * height);
+    PackMorphDeltas(*geometry, pixels);
+    auto [entry, inserted] = morph_textures_.try_emplace(geometry, 0);
+    auto& texture          = entry->second;
+    api_.gl_gen_textures_(1, &texture);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, texture);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    api_.gl_tex_image2_d_(
+        GL_TEXTURE_2D,
+        0,
+        GL_RGBA32F,
+        static_cast<GLsizei>(width),
+        static_cast<GLsizei>(height),
+        0,
+        GL_RGBA,
+        GL_FLOAT,
+        pixels.data());
+    if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+        api_.gl_delete_textures_(1, &texture);
+        morph_textures_.erase(entry);
+        throw std::runtime_error(
+            "Could not upload GLES morph deltas (GL error " + std::to_string(error) + ")");
+    }
+    return texture;
+}
+
+/**
+ * @brief Bind a cached geometry delta atlas and upload only this instance's active weights.
+ * @param countLocation Shader location receiving the element count.
+ * @param item Recorded item processed by this operation.
+ */
+void GlesDevice::BindMorph(GLint countLocation, const XOS::Nerion::Detail::Draw& item) {
+    api_.gl_uniform1i_(countLocation, static_cast<GLint>(item.morph_.size()));
+    if (item.morph_.empty()) {
+        return;
+    }
+    api_.gl_active_texture_(GL_TEXTURE13);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, MorphTexture(item.geometry_));
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, morph_buffer_);
+    api_.gl_buffer_sub_data_(
+        GL_UNIFORM_BUFFER, 0, std::span{item.morph_}.size_bytes(), item.morph_.data());
+}
+
+/**
+ * @brief Set up comparison depth storage bound to the shadow sampling unit.
+ * @param size Requested dimensions or storage size for the resource.
+ */
+void GlesDevice::PrepareShadowAtlas(PixelSize size) {
+    api_.gl_active_texture_(GL_TEXTURE11);
+    if (shadow_size_ == size) {
+        api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, shadow_framebuffer_);
+        return;
+    }
+    GLint maximum = 0;
+    api_.gl_get_integerv_(GL_MAX_TEXTURE_SIZE, &maximum);
+    if (size.width_ > maximum || size.height_ > maximum) {
+        throw std::runtime_error("Shadow atlas exceeds the GLES maximum texture size");
+    }
+    if (!shadow_texture_) {
+        api_.gl_gen_textures_(1, &shadow_texture_);
+        api_.gl_gen_framebuffers_(1, &shadow_framebuffer_);
+        api_.gl_active_texture_(GL_TEXTURE12);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+        api_.gl_active_texture_(GL_TEXTURE11);
+    }
+    api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+    api_.gl_tex_image2_d_(
+        GL_TEXTURE_2D,
+        0,
+        GL_DEPTH_COMPONENT24,
+        size.width_,
+        size.height_,
+        0,
+        GL_DEPTH_COMPONENT,
+        GL_UNSIGNED_INT,
+        nullptr);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, shadow_framebuffer_);
+    api_.gl_framebuffer_texture2_d_(
+        GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadow_texture_, 0);
+    constexpr GLenum none = GL_NONE;
+    api_.gl_draw_buffers_(1, &none);
+    api_.gl_read_buffer_(GL_NONE);
+    if (api_.gl_check_framebuffer_status_(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        throw std::runtime_error("Incomplete GLES shadow framebuffer");
+    }
+    shadow_size_ = size;
+}
+
+/**
+ * @brief Link the unlit shader for the pass and set its texture and vertex interface.
+ * @param ambientGuides Whether to write empty guide data for each surviving fragment.
+ * @param depthMirror Whether a transparent mirror reconstructs height from its captured depth.
+ * @param instanced Whether the vertex shader reads per-placement transforms and RGB.
+ * @return Device-owned cache entry, valid until the GLES context is closed.
+ */
+const GlesMeshProgram& GlesDevice::MeshProgram(bool ambientGuides, bool depthMirror, bool instanced) {
+    auto& program = mesh_programs_[instanced ? 3u + unsigned(ambientGuides)
+                                             : depthMirror ? 2u : unsigned(ambientGuides)];
+    if (program.name_) {
+        return program;
+    }
+    auto fragment =
+        ambientGuides ? GlesUnlitGuides(glesMeshFragment) : std::string{glesMeshFragment};
+    if (depthMirror) {
+        // Link the depth sampler only for mirrors so ordinary meshes keep their existing layout.
+        fragment.insert(fragment.find('\n') + 1, "#define NXR_DEPTH_MIRROR\n");
+    }
+    fragment = GlesFogFragment(std::move(fragment));
+    program.name_            = Program(GlesMeshVertex(instanced).c_str(), fragment.c_str());
+    api_.gl_uniform_block_binding_(program.name_,
+        api_.gl_get_uniform_block_index_(program.name_, "FogBlock"), 0);
+    if (instanced) {
+        api_.gl_uniform_block_binding_(program.name_,
+            api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
+    }
+    program.transform_       = api_.gl_get_uniform_location_(program.name_, "transform");
+    program.tint_            = api_.gl_get_uniform_location_(program.name_, "tint");
+    program.alpha_threshold_ = api_.gl_get_uniform_location_(program.name_, "alphaThreshold");
+    program.no_fog_          = api_.gl_get_uniform_location_(program.name_, "noFog");
+    program.skinned_         = api_.gl_get_uniform_location_(program.name_, "skinned");
+    program.morph_count_     = ConfigureMorphProgram(program.name_);
+    program.base_uv_         = api_.gl_get_uniform_location_(program.name_, "baseUv[0]");
+    api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "image"), 0);
+    if (depthMirror) {
+        program.planar_depth_ = api_.gl_get_uniform_location_(program.name_, "planarDepth[0]");
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "mirrorDepth"), 1);
+    }
+    return program;
+}
+
+/**
+ * @brief Link forward variants lazily so ordinary materials do not pay for optional shaders.
+ * @param clearcoat Whether the draw uses the additional coating samplers.
+ * @param ambientGuides Whether the framebuffer accepts normal and ambient outputs.
+ * @param instanced Whether the vertex shader reads the native instance block.
+ * @return Context-owned program and cached uniform locations.
+ */
+const GlesLitProgram& GlesDevice::LitProgram(bool clearcoat, bool ambientGuides, bool instanced) {
+    auto& program = lit_programs_[unsigned(clearcoat) + 2 * unsigned(ambientGuides) +
+                                  4 * unsigned(instanced)];
+    if (program.name_) {
+        return program;
+    }
+
+    // Both variants share vertex inputs. The coated fragment path uses one raw depth sampler
+    // instead of two shadow samplers so all maps fit at the GLES 3 minimum of 16 fragment units.
+    program.name_ =
+        Program(GlesLitVertex(instanced).c_str(), GlesLitFragment(clearcoat, ambientGuides).c_str());
+    if (instanced) {
+        api_.gl_uniform_block_binding_(program.name_,
+            api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
+    }
+    program.transform_ = api_.gl_get_uniform_location_(program.name_, "transform");
+    program.model_     = api_.gl_get_uniform_location_(program.name_, "model");
+    program.normal_    = api_.gl_get_uniform_location_(program.name_, "normalMatrix");
+    program.material_  = api_.gl_get_uniform_location_(program.name_, "material[0]");
+    program.skinned_   = api_.gl_get_uniform_location_(program.name_, "skinned");
+    api_.gl_use_program_(program.name_);
+
+    // The vertex morph texture remains on unit 13. Clearcoat maps use the combined unit space.
+    constexpr std::array<const char*, kForwardTextureUnitCount> litSamplers{
+        "baseMap",
+        "propertyMap",
+        "surfaceMap",
+        "emissiveMap",
+        "aoMap",
+        "dfgMap",
+        "displacementMap",
+        "environmentMap",
+        "transmissionMap",
+        "thicknessMap",
+        "backdropMap",
+        "shadowMap",
+        "shadowDepthMap",
+        nullptr,
+        "specularIntensityMap",
+        "specularColorMap",
+        "clearcoatMap",
+        "clearcoatRoughnessMap",
+        "clearcoatNormalMap",
+    };
+    for (GLint slot = 0; slot < static_cast<GLint>(litSamplers.size()); ++slot) {
+        // ConfigureMorphProgram owns the vertex-stage slot.
+        if (litSamplers[slot]) {
+            api_.gl_uniform1i_(
+                api_.gl_get_uniform_location_(program.name_, litSamplers[slot]), slot);
+        }
+    }
+    api_.gl_uniform_block_binding_(
+        program.name_, api_.gl_get_uniform_block_index_(program.name_, "SceneLighting"), 0);
+    api_.gl_uniform_block_binding_(
+        program.name_, api_.gl_get_uniform_block_index_(program.name_, "ShadowBlock"), 2);
+    api_.gl_uniform_block_binding_(
+        program.name_, api_.gl_get_uniform_block_index_(program.name_, "DfgTable"), 4);
+    program.morph_count_ = ConfigureMorphProgram(program.name_);
+    return program;
+}
+
+/**
+ * @brief Link the opaque or alpha-cutout caster program on its first use.
+ * @param alphaMask Mask data used by cutout rendering.
+ * @return Cached shader program variant for the requested shadow pass.
+ */
+const GlesShadowProgram& GlesDevice::ShadowProgram(bool alphaMask) {
+    auto& program = shadow_programs_[alphaMask];
+    if (!program.name_) {
+        const auto fragment = alphaMask ? GlesShadowMask() : std::string{glesShadowDepth};
+        program.name_ = Program(GlesLitVertex().c_str(), fragment.c_str());
+        program.transform_       = api_.gl_get_uniform_location_(program.name_, "transform");
+        program.skinned_         = api_.gl_get_uniform_location_(program.name_, "skinned");
+        program.displacement_    = api_.gl_get_uniform_location_(program.name_, "material[4]");
+        program.coverage_        = api_.gl_get_uniform_location_(program.name_, "coverage");
+        program.alpha_uv_        = api_.gl_get_uniform_location_(program.name_, "alphaUv[0]");
+        program.base_uv_         = api_.gl_get_uniform_location_(program.name_, "material[11]");
+        program.displacement_uv_ = api_.gl_get_uniform_location_(program.name_, "material[21]");
+        api_.gl_use_program_(program.name_);
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "baseMap"), 0);
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "alphaMap"), 4);
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "displacementMap"), 6);
+        program.morph_count_ = ConfigureMorphProgram(program.name_);
+    }
+    return program;
+}
+
+/**
+ * @brief Rasterize the light depth atlas for a scene view.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param plan Compiled pass plan to execute.
+ */
+void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
+    PrepareShadowAtlas(plan.Extent());
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, shadow_buffer_);
+    api_.gl_buffer_data_(
+        GL_UNIFORM_BUFFER, sizeof(plan.uniforms_), &plan.uniforms_, GL_STREAM_DRAW);
+    api_.gl_disable_(GL_SCISSOR_TEST);
+    api_.gl_disable_(GL_BLEND);
+    api_.gl_enable_(GL_DEPTH_TEST);
+    api_.gl_depth_mask_(GL_TRUE);
+    api_.gl_depth_func_(GL_LESS);
+    api_.gl_clear_depthf_(1);
+    api_.gl_clear_(GL_DEPTH_BUFFER_BIT);
+    api_.gl_bind_vertex_array_(vao_);
+    api_.gl_cull_face_(GL_FRONT);
+    GLuint vertexBuffer   = 0;
+    GLuint elementBuffer  = 0;
+    GLuint currentProgram = 0;
+    for (const auto index : plan.casters_) {
+        const auto&      item = frame.draws_[index];
+        const ShadowDraw shadow{item};
+        const auto&      program = ShadowProgram(shadow.alpha_mask_);
+        if (program.name_ != currentProgram) {
+            api_.gl_use_program_(program.name_);
+            currentProgram = program.name_;
+        }
+        const auto buffer = Buffer(item.geometry_);
+        if (buffer != vertexBuffer) {
+            BindVertexStreams(buffer, *item.geometry_);
+            vertexBuffer = buffer;
+        }
+        if (shadow.double_sided_) {
+            api_.gl_disable_(GL_CULL_FACE);
+        } else {
+            api_.gl_enable_(GL_CULL_FACE);
+            api_.gl_front_face_(shadow.mirrored_ ? GL_CW : GL_CCW);
+        }
+        BindSkin(program.skinned_, item);
+        BindMorph(program.morph_count_, item);
+        api_.gl_active_texture_(GL_TEXTURE6);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.displacement_map_));
+        api_.gl_uniform4fv_(program.displacement_, 1, glm::value_ptr(shadow.height_));
+        const bool secondaryUvs   = !item.geometry_->SecondaryUvs().empty();
+        const auto baseUv         = PackTextureUv(item.material_.map_, secondaryUvs);
+        const auto displacementUv = PackTextureUv(shadow.displacement_map_, secondaryUvs);
+        api_.gl_uniform4fv_(program.base_uv_, 2, glm::value_ptr(baseUv.front()));
+        api_.gl_uniform4fv_(program.displacement_uv_, 2, glm::value_ptr(displacementUv.front()));
+        if (shadow.alpha_mask_) {
+            api_.gl_active_texture_(GL_TEXTURE0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(item.material_.map_));
+            const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0.0f};
+            api_.gl_uniform4fv_(program.coverage_, 1, glm::value_ptr(coverage));
+            if (shadow.alpha_map_) {
+                const auto alphaUv = PackTextureUv(shadow.alpha_map_, secondaryUvs);
+                api_.gl_uniform4fv_(program.alpha_uv_, 2, glm::value_ptr(alphaUv.front()));
+                api_.gl_active_texture_(GL_TEXTURE4);
+                api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.alpha_map_));
+            }
+        }
+        // Use each light's atlas tile as both viewport and scissor so depth writes cannot change
+        // adjacent faces.
+        for (unsigned face = 0; face < plan.faces_; ++face) {
+            const auto tile = plan.Tile(face);
+            api_.gl_viewport_(tile.x_, tile.y_, tile.width_, tile.height_);
+            const Matrix transform = plan.uniforms_.transforms_[face] * item.model_;
+            api_.gl_uniform_matrix4fv_(program.transform_, 1, GL_FALSE, glm::value_ptr(transform));
+            DrawGeometry(buffer, item, elementBuffer);
+        }
+    }
+    api_.gl_disable_(GL_CULL_FACE);
+    api_.gl_cull_face_(GL_BACK);
+    api_.gl_active_texture_(GL_TEXTURE0);
+}
+
+/**
+ * @brief Apply a complete depth-tested scene pass within its current scissor.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param pass Recorded pass configuration and resource references.
+ * @param offscreen Whether to use an offscreen render target.
+ * @param residentShadow Light-space plan whose atlas is already available.
+ */
+void GlesDevice::Draw(
+    const Frame& frame, const DrawPass& pass, bool offscreen, const ShadowPlan*& residentShadow) {
+    // Jitter changes the sample camera while the light-space depth remains valid.
+    if (pass.shadows_ && pass.shadows_ != residentShadow) {
+        DrawShadows(frame, *pass.shadows_);
+        residentShadow = pass.shadows_;
+    }
+    if (const auto& lighting = pass.screen_lighting_) {
+        // Bind one immutable fullscreen program for each stage on its first use.
+        constexpr std::array kModes{
+            "#define NXR_AO_GATHER\n", "#define NXR_AO_FILTER\n", "#define NXR_AO_RESOLVE\n"};
+        constexpr std::array kDiffuseModes{
+            "#define NXR_GI_GATHER\n", "#define NXR_GI_FILTER\n", "#define NXR_GI_RESOLVE\n"};
+        for (std::size_t stage = 0; stage < kModes.size(); ++stage) {
+            if (lighting->occlusion_ && !ambient_.Program(stage)) {
+                ambient_.SetProgram(
+                    stage, Program(glesCompositeVertex, GlesAmbientSource(kModes[stage]).c_str()));
+            }
+            if (lighting->indirect_ && !ambient_.IndirectProgram(stage)) {
+                ambient_.SetIndirectProgram(
+                    stage,
+                    Program(glesCompositeVertex, GlesIndirectSource(kDiffuseModes[stage]).c_str()));
+            }
+        }
+        if (lighting->reflections_ && !ambient_.ReflectionProgram()) {
+            ambient_.SetReflectionProgram(Program(glesCompositeVertex, GlesReflectionSource().c_str()));
+        }
+        // Sampled View depth is single-sampled. The suffix retains it for glass and blending.
+        api_.gl_active_texture_(GL_TEXTURE0);
+        const auto& target = Target(pass.target_, frame, true);
+        ambient_.BeginGuides(target, lighting->indirect_ || lighting->reflections_);
+        try {
+            DrawScene(frame, pass, offscreen, 1, SceneStage::AMBIENT_OPAQUE);
+        } catch (...) {
+            ambient_.EndGuides(target);
+            throw;
+        }
+        ambient_.EndGuides(target);
+        const auto& scene = frame.lighting_[pass.lighting_];
+        auto opaque = target.color_;
+        if (lighting->reflections_) {
+            // Capture before SSR so diffuse rays do not feed the current reflection back in.
+            CaptureBackdrop(frame, pass, target.framebuffer_);
+            opaque = backdrop_.color_;
+            const auto environment = pass.environment_ ? GetTexture(pass.environment_) : white_;
+            ambient_.ResolveReflections(target, pass, scene, opaque, environment, vao_);
+        }
+        if (lighting->indirect_) {
+            ambient_.ResolveIndirect(target, pass, scene, opaque, vao_);
+        }
+        if (lighting->occlusion_) {
+            ambient_.Resolve(target, pass, scene, vao_);
+        }
+        if (lighting->opaque_end_ < pass.first_ + pass.count_) {
+            // The first transmission draw captures the scene after ambient light was resolved.
+            DrawScene(frame, pass, offscreen, 1, SceneStage::AMBIENT_RESUME);
+        }
+        return;
+    }
+    const auto& attachment = frame.targets_[pass.target_];
+    const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
+    if (samples > 1 && pass.transmission_start_ && separate_multisample_backdrop_) {
+        PrepareBackdrop(pass.clip_.Size(), attachment.hdr_);
+        if (*pass.transmission_start_ == pass.first_) {
+            // With no opaque draws, the backdrop consists entirely of the premultiplied clear.
+            const auto color = pass.clear_color_;
+            api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, backdrop_.framebuffer_);
+            api_.gl_disable_(GL_SCISSOR_TEST);
+            api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            api_.gl_clear_color_(color.r_ * color.a_, color.g_ * color.a_, color.b_ * color.a_, color.a_);
+            api_.gl_clear_(GL_COLOR_BUFFER_BIT);
+        } else {
+            // Resolve the opaque prefix into the refraction texture. The full pass below starts
+            // afresh on the same MSAA storage and keeps opaque depth live through the glass.
+            DrawScene(frame, pass, offscreen, samples, SceneStage::BACKDROP);
+        }
+        DrawScene(frame, pass, offscreen, samples, SceneStage::VIEW_WITH_BACKDROP);
+        return;
+    }
+    DrawScene(frame, pass, offscreen, samples, SceneStage::VIEW);
+}
+
+/**
+ * @brief Rasterize the selected draw range with the shared material and depth policy.
+ * @param frame Recorded frame and resources referenced by the pass.
+ * @param pass Scene, View attachment and ordered draw range.
+ * @param offscreen Whether to use an offscreen render target.
+ * @param samples Supported raster sample count for the View attachments.
+ * @param stage Selects the draw range and the source sampled by transmission.
+ */
+void GlesDevice::DrawScene(
+    const Frame& frame, const DrawPass& pass, bool offscreen, unsigned samples, SceneStage stage) {
+    const bool ambientGuides = stage == SceneStage::AMBIENT_OPAQUE;
+    const bool resume        = stage == SceneStage::AMBIENT_RESUME;
+    // Use unit zero for target allocations. A prepared backdrop may have left unit ten active.
+    api_.gl_active_texture_(GL_TEXTURE0);
+    const auto size = frame.targets_[pass.target_].size_;
+    BindTarget(pass.target_, frame, offscreen, samples == 1);
+    auto& target = *attachments_[pass.target_];
+    if (samples > 1) {
+        BindMultisample(target, samples);
+    }
+    if (stage == SceneStage::VIEW_WITH_BACKDROP) {
+        api_.gl_active_texture_(GL_TEXTURE10);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, backdrop_.color_);
+        api_.gl_generate_mipmap_(GL_TEXTURE_2D);
+    }
+    const auto framebuffer = samples > 1 ? target.multisample_framebuffer_ : target.framebuffer_;
+    api_.gl_viewport_(0, 0, size.width_, size.height_);
+    api_.gl_enable_(GL_SCISSOR_TEST);
+    // Pixel scissor for this scene or rectangle batch.
+    const auto& clip = pass.clip_;
+    api_.gl_scissor_(clip.x_, size.height_ - clip.y_ - clip.height_, clip.width_, clip.height_);
+    api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    api_.gl_enable_(GL_DEPTH_TEST);
+    api_.gl_depth_func_(GL_LESS);
+    api_.gl_depth_mask_(GL_TRUE);
+    if (!resume) {
+        api_.gl_clear_depthf_(1.0f);
+        const auto clear = pass.clear_color_;
+        const std::array color{clear.r_ * clear.a_, clear.g_ * clear.a_, clear.b_ * clear.a_, clear.a_};
+        if (ambientGuides) {
+            // Empty pixels have no normal or ambient radiance, even on an opaque background.
+            constexpr std::array<float, 4> empty{};
+            api_.gl_clear_bufferfv_(GL_COLOR, 0, color.data());
+            api_.gl_clear_bufferfv_(GL_COLOR, 1, empty.data());
+            constexpr std::array<GLuint, 4> noResponse{};
+            api_.gl_clear_bufferuiv_(GL_COLOR, 2, noResponse.data());
+            api_.gl_clear_(GL_DEPTH_BUFFER_BIT);
+        } else {
+            api_.gl_clear_color_(color[0], color[1], color[2], color[3]);
+            api_.gl_clear_(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        }
+    }
+    api_.gl_disable_(GL_BLEND);
+    api_.gl_bind_vertex_array_(vao_);
+    // Reuse material bindings while consecutive meshes share textures or use the white fallback.
+    std::array<std::optional<const Texture*>, kForwardTextureUnitCount> boundMaps;
+    std::optional<unsigned> boundReflection;
+    const auto bindMap = [&](unsigned unit, const std::shared_ptr<const Texture>& binding) {
+        if (unit == 0) {
+            boundReflection.reset();
+        }
+        const auto& source = Texture::ImageSource(binding);
+        if (boundMaps[unit] != source.get()) {
+            api_.gl_active_texture_(GL_TEXTURE0 + unit);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(source));
+            boundMaps[unit] = source.get();
+        }
+    };
+    // All scene geometry reads the same fog prefix, including draws without lighting.
+    const auto& lights = frame.lighting_[pass.lighting_];
+    api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, lighting_buffer_);
+    api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(lights), &lights, GL_STREAM_DRAW);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 0, lighting_buffer_);
+
+    // Cache pipeline selection and activate the refraction source only for lit draws.
+    GLuint currentProgram = 0;
+    bool   lightingBound  = false;
+    // execute() enters drawing with culling disabled; each scene restores that state.
+    GLenum frontWinding = 0;
+    bool   culling      = false;
+    bool   blending     = false;
+    // Lit and unlit draws share the same raster state. Submit only changes to it.
+    const auto setFaces = [&](bool doubleSided, bool mirrored) {
+        const GLenum winding = mirrored ? GL_CW : GL_CCW;
+        // Two-sided lit shaders still use gl_FrontFacing to orient their normals.
+        if (winding != frontWinding) {
+            api_.gl_front_face_(winding);
+            frontWinding = winding;
+        }
+        if (culling == doubleSided) {
+            culling = !doubleSided;
+            if (culling) {
+                api_.gl_enable_(GL_CULL_FACE);
+            } else {
+                api_.gl_disable_(GL_CULL_FACE);
+            }
+        }
+    };
+    // Previously bound vertex buffer within this scene pass.
+    GLuint lastBuffer = 0;
+    // Previously bound element buffer for an indexed draw in this pass.
+    GLuint lastElementBuffer = 0;
+    // Preserve the compositor's opaque, glass and translucent sequence when switching native shader
+    // state.
+    const auto first = resume ? pass.screen_lighting_->opaque_end_ : pass.first_;
+    auto       end   = pass.first_ + pass.count_;
+    if (stage == SceneStage::BACKDROP) {
+        end = *pass.transmission_start_;
+    } else if (ambientGuides) {
+        end = pass.screen_lighting_->opaque_end_;
+    }
+    for (std::size_t index = first; index < end; ++index) {
+        if (pass.transmission_start_ == index) {
+            if (stage == SceneStage::VIEW_WITH_BACKDROP) {
+                // Opaque material setup may have replaced the refraction unit with white.
+                api_.gl_active_texture_(GL_TEXTURE10);
+                api_.gl_bind_texture_(GL_TEXTURE_2D, backdrop_.color_);
+            } else {
+                CaptureBackdrop(frame, pass, framebuffer);
+            }
+        }
+        const auto& item = frame.draws_[index];
+        if (!blending && item.material_.Transparent()) {
+            // Transparent draws preserve the order prepared by the scene graph.
+            api_.gl_enable_(GL_BLEND);
+            api_.gl_blend_func_(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            api_.gl_depth_mask_(GL_FALSE);
+            blending = true;
+        }
+        if (!item.geometry_->WideLineSegments().empty()) {
+            // Stroke quads are visible from either side. Restore the ordinary mesh depth policy
+            // before the following packet, even if it reuses the same vertex buffer.
+            if (culling) {
+                api_.gl_disable_(GL_CULL_FACE);
+                culling = false;
+            }
+            DrawWideLines(
+                item, MakeWideLineUniforms(item, pass, size, frame.lighting_[pass.lighting_]),
+                ambientGuides);
+            api_.gl_depth_func_(GL_LESS);
+            api_.gl_depth_mask_(blending ? GL_FALSE : GL_TRUE);
+            currentProgram = wide_line_programs_[ambientGuides].name_;
+            continue;
+        }
+        const auto points = item.geometry_->PointVertices();
+        if (!points.empty()) {
+            const bool unit       = item.points_.native_unit_;
+            const bool authoredUv = HasPointMapCoordinates(item);
+            const bool morphed    = !item.morph_.empty();
+            auto& program = point_programs_[
+                unsigned(unit) + 2 * unsigned(authoredUv) + 4 * unsigned(morphed) +
+                8 * unsigned(ambientGuides)];
+            if (!program.name_) {
+                std::string vertex(glesPointVertex);
+                const auto  definitions = vertex.find('\n') + 1;
+                if (unit) {
+                    vertex.insert(definitions, "#define NXR_UNIT_POINTS\n");
+                }
+                if (authoredUv) {
+                    vertex.insert(definitions, "#define NXR_POINT_UV\n");
+                }
+                if (morphed) {
+                    vertex.insert(definitions, "#define NXR_POINT_MORPH\n" + GlesMorphSource());
+                }
+                const auto fragment = GlesFogFragment(ambientGuides
+                    ? GlesUnlitGuides(glesPointFragment) : std::string{glesPointFragment});
+                program.name_ = Program(vertex.c_str(), fragment.c_str());
+                api_.gl_uniform_block_binding_(program.name_,
+                    api_.gl_get_uniform_block_index_(program.name_, "FogBlock"), 0);
+                if (morphed) {
+                    program.morph_count_ = ConfigureMorphProgram(program.name_);
+                }
+                program.transform_ = api_.gl_get_uniform_location_(program.name_, "pointTransform");
+                program.tint_      = api_.gl_get_uniform_location_(program.name_, "pointTint");
+                program.raster_    = api_.gl_get_uniform_location_(program.name_, "pointRaster");
+                program.uv_x_ = api_.gl_get_uniform_location_(program.name_, "pointUvX");
+                program.uv_y_ = api_.gl_get_uniform_location_(program.name_, "pointUvY");
+                api_.gl_use_program_(program.name_);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "colorMap"), 0);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "alphaMap"), 1);
+                api_.gl_gen_vertex_arrays_(1, &program.vao_);
+                api_.gl_bind_vertex_array_(program.vao_);
+                // The compact position/color program never reads a third stream.
+                for (GLuint attribute = 0; attribute < 2 + unsigned(authoredUv); ++attribute) {
+                    api_.gl_enable_vertex_attrib_array_(attribute);
+                    api_.gl_vertex_attrib_divisor_(attribute, unit ? 0 : 1);
+                }
+            }
+            api_.gl_use_program_(program.name_);
+            api_.gl_bind_vertex_array_(program.vao_);
+            api_.gl_bind_buffer_(GL_ARRAY_BUFFER, Buffer(item.geometry_));
+            api_.gl_vertex_attrib_pointer_(
+                0,
+                3,
+                GL_FLOAT,
+                GL_FALSE,
+                sizeof(PointVertex),
+                reinterpret_cast<const void*>(offsetof(PointVertex, position_)));
+            api_.gl_vertex_attrib_pointer_(
+                1,
+                4,
+                GL_FLOAT,
+                GL_FALSE,
+                sizeof(PointVertex),
+                reinterpret_cast<const void*>(offsetof(PointVertex, color_)));
+            if (authoredUv) {
+                api_.gl_vertex_attrib_pointer_(
+                    2,
+                    2,
+                    GL_FLOAT,
+                    GL_FALSE,
+                    sizeof(Vec2),
+                    reinterpret_cast<const void*>(points.size_bytes()));
+            }
+            const auto controls =
+                MakePointUniforms(item, pass, size, frame.lighting_[pass.lighting_]);
+            api_.gl_uniform_matrix4fv_(
+                program.transform_, 1, GL_FALSE, glm::value_ptr(controls.transform_));
+            api_.gl_uniform4fv_(program.tint_, 1, &controls.tint_.r_);
+            api_.gl_uniform4fv_(program.raster_, 1, glm::value_ptr(controls.raster_));
+            api_.gl_uniform4fv_(program.uv_x_, 1, glm::value_ptr(controls.coordinates_[0]));
+            api_.gl_uniform4fv_(program.uv_y_, 1, glm::value_ptr(controls.coordinates_[1]));
+            if (morphed) {
+                BindMorph(program.morph_count_, item);
+            }
+            bindMap(0, item.material_.map_);
+            bindMap(1, item.points_.alpha_map_);
+            if (culling) {
+                api_.gl_disable_(GL_CULL_FACE);
+                culling = false;
+            }
+            api_.gl_depth_func_(GL_LEQUAL);
+            api_.gl_depth_mask_(item.points_.depth_write_ ? GL_TRUE : GL_FALSE);
+            const auto count = static_cast<GLsizei>(points.size());
+            if (unit) {
+                api_.gl_draw_arrays_(GL_POINTS, 0, count);
+            } else {
+                api_.gl_draw_arrays_instanced_(GL_TRIANGLE_STRIP, 0, 4, count);
+            }
+            // Restore the triangle array and its ordinary depth convention.
+            api_.gl_depth_func_(GL_LESS);
+            api_.gl_depth_mask_(blending ? GL_FALSE : GL_TRUE);
+            api_.gl_bind_vertex_array_(vao_);
+            currentProgram = program.name_;
+            continue;
+        }
+        // GPU buffer containing the current mesh's triangle list.
+        const auto name = Buffer(item.geometry_);
+        if (name != lastBuffer) {
+            BindVertexStreams(name, *item.geometry_);
+            lastBuffer = name;
+        }
+        // Cache the advanced program only when a coated material becomes visible.
+        const auto* standard = item.material_.Standard();
+        const bool  coated   = standard && standard->clearcoat_ > 0;
+        const auto candidates = std::span{frame.draws_}.subspan(index, end - index);
+        const auto instanceCount = RasterInstanceCount(candidates, kGlesMeshInstances);
+        const bool instanced = instanceCount > 1;
+        const auto* lit =
+            item.material_.UsesSurfaceShader() ? &LitProgram(coated, ambientGuides, instanced) : nullptr;
+        const auto* basic =
+            lit ? nullptr : &MeshProgram(ambientGuides, item.reflection_depth_.has_value(), instanced);
+        const GLuint program = lit ? lit->name_ : basic->name_;
+        if (program != currentProgram) {
+            api_.gl_use_program_(program);
+            currentProgram = program;
+        }
+        if (instanced) {
+            BindMeshInstances(candidates.first(instanceCount), pass.clip_shift_);
+        } else {
+            BindSkin(lit ? lit->skinned_ : basic->skinned_, item);
+            BindMorph(lit ? lit->morph_count_ : basic->morph_count_, item);
+        }
+        if (lit) {
+            if (!lightingBound) {
+                if (!pass.transmission_start_ || index < *pass.transmission_start_) {
+                    api_.gl_active_texture_(GL_TEXTURE10);
+                    api_.gl_bind_texture_(GL_TEXTURE_2D, white_);
+                }
+                lightingBound = true;
+            }
+            LitDraw settings{item};
+            if (instanced) {
+                settings.parameters_[0] = {1, 1, 1, settings.parameters_[0].w};
+            }
+            if (settings.parameters_[5].y == 0) {
+                settings.parameters_[5].y = pass.shadows_ && item.receive_shadow_ ? 1.0f : 0.0f;
+            }
+            setFaces(settings.double_sided_, settings.normal_matrix_[3][3] < 0);
+            api_.gl_uniform4fv_(
+                lit->material_,
+                settings.parameters_.size(),
+                glm::value_ptr(settings.parameters_[0]));
+            api_.gl_uniform_matrix4fv_(
+                lit->transform_, 1, GL_FALSE,
+                glm::value_ptr(ShiftClip(item.transform_, pass.clip_shift_)));
+            api_.gl_uniform_matrix4fv_(lit->model_, 1, GL_FALSE, glm::value_ptr(item.model_));
+            api_.gl_uniform_matrix4fv_(
+                lit->normal_, 1, GL_FALSE, glm::value_ptr(settings.normal_matrix_));
+            for (unsigned slot = 0; slot < settings.maps_.size(); ++slot) {
+                bindMap(slot, settings.Map(slot));
+            }
+            // The data texture borrows the BRDF unit while the lookup is read from its UBO.
+            const auto& data = material_data_.Get(settings.material_data_);
+            bindMap(5, data ? data : SpecularIntegration());
+            bindMap(6, settings.displacement_map_);
+            // The cached unit alternates between the view irradiance atlas and authored cubes.
+            const auto& cube = standard ? pass.environment_ : item.material_.EnvironmentAtlas();
+            bindMap(7, cube ? cube : pass.environment_);
+            bindMap(8, standard ? standard->transmission_map_ : nullptr);
+            bindMap(9, standard ? standard->thickness_map_ : nullptr);
+            bindMap(14, settings.SpecularOrLightMap());
+            bindMap(15, settings.SpecularColorSlot());
+            if (coated) {
+                bindMap(16, standard->clearcoat_map_);
+                bindMap(17, standard->clearcoat_roughness_map_);
+                bindMap(18, standard->clearcoat_normal_map_);
+            }
+        } else {
+            const bool doubleSided = item.material_.DoubleSided();
+            setFaces(doubleSided, !doubleSided && glm::determinant(glm::mat3(item.model_)) < 0);
+            auto tint = item.material_.UnlitTint();
+            if (instanced) {
+                tint = {1, 1, 1, tint.a_};
+            }
+            api_.gl_uniform4f_(basic->tint_, tint.r_, tint.g_, tint.b_, tint.a_);
+            api_.gl_uniform1f_(
+                basic->alpha_threshold_, item.material_.UnlitAlphaThreshold());
+            if (lights.fog_.color_.w > 0) {
+                api_.gl_uniform1i_(basic->no_fog_, !item.material_.fog_);
+            }
+            auto uv =
+                PackTextureUv(item.material_.map_, !item.geometry_->SecondaryUvs().empty());
+            if (item.reflection_) {
+                uv[0] = {1.0f / size.width_, 1.0f / size.height_, 0, -2};
+                uv[1] = {pass.clip_shift_.x * 0.5f, pass.clip_shift_.y * 0.5f, 0, 0};
+                if (boundReflection != item.reflection_) {
+                    api_.gl_active_texture_(GL_TEXTURE0);
+                    api_.gl_bind_sampler_(0, 0);
+                    api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[*item.reflection_]->color_);
+                    if (item.reflection_depth_) {
+                        api_.gl_active_texture_(GL_TEXTURE1);
+                        api_.gl_bind_texture_(
+                            GL_TEXTURE_2D, attachments_[*item.reflection_]->depth_texture_);
+                        boundMaps[1].reset();
+                    }
+                    boundMaps[0].reset();
+                    boundReflection = item.reflection_;
+                }
+                if (item.reflection_depth_) {
+                    const auto&      fade = frame.planar_depth_[*item.reflection_depth_];
+                    const std::array controls{
+                        fade.height_,
+                        fade.divisor_,
+                        glm::vec4{fade.range_, fade.opacity_, fade.inverse_far_, 0}
+                    };
+                    api_.gl_uniform4fv_(basic->planar_depth_, controls.size(), &controls[0].x);
+                }
+            } else {
+                bindMap(0, item.material_.map_);
+            }
+            api_.gl_uniform4fv_(basic->base_uv_, 2, glm::value_ptr(uv.front()));
+            api_.gl_uniform_matrix4fv_(
+                basic->transform_,
+                1,
+                GL_FALSE,
+                glm::value_ptr(ShiftClip(item.transform_, pass.clip_shift_)));
+        }
+        const bool line      = item.geometry_->IsLine();
+        const bool wireframe = item.Wireframe();
+        if (line || wireframe) {
+            // Lines retain WebGL's inclusive depth test and a material-owned write switch.
+            api_.gl_depth_func_(GL_LEQUAL);
+            api_.gl_depth_mask_((line ? item.line_depth_write_ : !blending) ? GL_TRUE : GL_FALSE);
+        }
+        const bool depthOverride = item.material_.DepthWrite() == blending;
+        if (!line && depthOverride) {
+            // Some materials keep a depth-write policy independent of the current blend range.
+            api_.gl_depth_mask_(item.material_.DepthWrite() ? GL_TRUE : GL_FALSE);
+        } else if (item.reflection_depth_) {
+            // A surviving mirror fragment remains a depth occluder after transparent blending.
+            api_.gl_depth_mask_(GL_TRUE);
+        }
+        DrawGeometry(name, item, lastElementBuffer, static_cast<GLsizei>(instanceCount));
+        frame.RecordMeshInstances(item, instanceCount);
+        index += instanceCount - 1;
+        if (line || wireframe || item.reflection_depth_ || depthOverride) {
+            api_.gl_depth_func_(GL_LESS);
+            api_.gl_depth_mask_(blending ? GL_FALSE : GL_TRUE);
+        }
+    }
+    if (culling) {
+        api_.gl_disable_(GL_CULL_FACE);
+    }
+    if (blending) {
+        api_.gl_depth_mask_(GL_TRUE);
+        api_.gl_disable_(GL_BLEND);
+    }
+    if (samples > 1) {
+        // Resolve this stage into its sampleable destination. The source samples are no longer
+        // needed, as the next scene pass starts with its own color and depth clear.
+        const auto resolved = stage == SceneStage::BACKDROP ? backdrop_.framebuffer_
+                                                           : target.framebuffer_;
+        api_.gl_disable_(GL_SCISSOR_TEST);
+        api_.gl_bind_framebuffer_(GL_DRAW_FRAMEBUFFER, resolved);
+        api_.gl_blit_framebuffer_(
+            0,
+            0,
+            size.width_,
+            size.height_,
+            0,
+            0,
+            size.width_,
+            size.height_,
+            GL_COLOR_BUFFER_BIT,
+            GL_NEAREST);
+        constexpr GLenum discard[]{GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT};
+        api_.gl_invalidate_framebuffer_(GL_READ_FRAMEBUFFER, 2, discard);
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);
+    }
+    api_.gl_active_texture_(GL_TEXTURE0);
+}
+
+/**
+ * @brief Bind the input texture and replacement pipeline for a fullscreen pass.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param source Source resource read by the operation.
+ * @param target Render target receiving the pass output.
+ * @param offscreen Whether to use an offscreen render target.
+ * @param program Shader program bound or updated by the operation.
+ */
+void GlesDevice::BeginFullscreen(
+    const Frame& frame,
+    unsigned     source,
+    unsigned     target,
+    bool         offscreen,
+    GLuint       program) {
+    BindTarget(target, frame, offscreen, false);
+    // The replacement shader covers the whole destination, which later passes can sample.
+    // Invalidation immediately before this draw loses the produced color on some ANGLE builds.
+    const auto extent = frame.targets_[target].size_;
+    api_.gl_viewport_(0, 0, extent.width_, extent.height_);
+    api_.gl_disable_(GL_SCISSOR_TEST);
+    api_.gl_disable_(GL_DEPTH_TEST);
+    api_.gl_disable_(GL_BLEND);
+    api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    api_.gl_bind_vertex_array_(vao_);
+    api_.gl_use_program_(program);
+    api_.gl_active_texture_(GL_TEXTURE0);
+    api_.gl_bind_sampler_(0, 0);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[source]->color_);
+}
+
+/**
+ * @brief Link an authored GLSL program on first use and execute its fullscreen pass.
+ * @param frame Frame containing the read and write attachments.
+ * @param pass Program, numeric parameters and auxiliary texture bindings.
+ * @param offscreen Whether to draw into the headless target instead of a native surface.
+ */
+void GlesDevice::DrawShader(const Frame& frame, const ShaderPass& pass, bool offscreen) {
+    const auto& shader = pass.options_->program_;
+    auto        entry  = custom_programs_.find(shader.get());
+    if (entry == custom_programs_.end()) {
+        if (shader->Fragment().gles_.empty()) {
+            throw std::invalid_argument("NXR custom post shader has no GLES fragment stage");
+        }
+        const auto&       vertex = shader->Vertex().gles_;
+        GlesShaderProgram linked{shader};
+        linked.name_ = Program(
+            vertex.empty() ? glesCustomVertex : vertex.c_str(), shader->Fragment().gles_.c_str());
+        try {
+            api_.gl_use_program_(linked.name_);
+            linked.controls_ = api_.gl_get_uniform_location_(linked.name_, "nxrParams[0]");
+            constexpr std::array names{"tDiffuse", "tAux0", "tAux1", "tAux2"};
+            for (unsigned unit = 0; unit < names.size(); ++unit) {
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(linked.name_, names[unit]), unit);
+            }
+            entry = custom_programs_.emplace(shader.get(), linked).first;
+        } catch (...) {
+            api_.gl_delete_program_(linked.name_);
+            throw;
+        }
+    }
+    BeginFullscreen(frame, pass.source_, pass.target_, offscreen, entry->second.name_);
+    // Custom coverage may discard pixels or leave areas outside an authored vertex triangle.
+    api_.gl_clear_color_(0, 0, 0, 0);
+    api_.gl_clear_(GL_COLOR_BUFFER_BIT);
+    for (unsigned index = 0; index < pass.options_->textures_.size(); ++index) {
+        const auto& texture = pass.options_->textures_[index];
+        api_.gl_active_texture_(GL_TEXTURE1 + index);
+        api_.gl_bind_sampler_(1 + index, 0);
+        api_.gl_bind_texture_(
+            GL_TEXTURE_2D, texture ? GetTexture(texture) : attachments_[pass.source_]->color_);
+    }
+    const auto controls = pass.Controls(frame.targets_[pass.source_].size_);
+    api_.gl_uniform4fv_(entry->second.controls_, 8, controls.data());
+    api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+}
+
+/**
+ * @brief Resolve opaque depth into the view's retained color target for inspection.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param pass Recorded pass configuration and resource references.
+ */
+void GlesDevice::PreviewDepth(const Frame& frame, const DepthPreviewPass& pass) {
+    auto& target = Target(pass.target_, frame, false);
+    // Avoid a GLES texture feedback loop while the depth texture is read as an input.
+    api_.gl_framebuffer_texture2_d_(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    api_.gl_viewport_(0, 0, target.size_.width_, target.size_.height_);
+    api_.gl_disable_(GL_SCISSOR_TEST);
+    api_.gl_disable_(GL_DEPTH_TEST);
+    api_.gl_disable_(GL_BLEND);
+    api_.gl_bind_vertex_array_(vao_);
+    api_.gl_use_program_(depth_preview_program_);
+    api_.gl_uniform2f_(
+        depth_clip_location_, pass.orthographic_ ? -1.0f : pass.near_plane_, pass.far_plane_);
+    api_.gl_active_texture_(GL_TEXTURE0);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, target.depth_texture_);
+    api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+    api_.gl_framebuffer_texture2_d_(
+        GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, target.depth_texture_, 0);
+}
+
+/**
+ * @brief Bind one rectangle instance range and blend in list order.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param pass Recorded pass configuration and resource references.
+ * @param offscreen Whether to use an offscreen render target.
+ */
+void GlesDevice::DrawCanvas(const Frame& frame, const CanvasPass& pass, bool offscreen) {
+    // Extent used to map top-down view coordinates to GLES.
+    const auto size = frame.targets_[pass.target_].size_;
+    BindTarget(pass.target_, frame, offscreen, false);
+    api_.gl_viewport_(0, 0, size.width_, size.height_);
+    api_.gl_enable_(GL_SCISSOR_TEST);
+    // Pixel scissor for this scene or rectangle batch.
+    const auto& clip = pass.clip_;
+    api_.gl_scissor_(clip.x_, size.height_ - clip.y_ - clip.height_, clip.width_, clip.height_);
+    api_.gl_disable_(GL_DEPTH_TEST);
+    api_.gl_enable_(GL_BLEND);
+    api_.gl_blend_func_(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    api_.gl_use_program_(canvas_program_);
+    api_.gl_bind_vertex_array_(canvas_vao_);
+    api_.gl_bind_buffer_(GL_ARRAY_BUFFER, canvas_buffer_);
+    // Byte offset to the rectangle batch's first instance.
+    const auto offset = pass.first_ * sizeof(CanvasInstance);
+    api_.gl_vertex_attrib_pointer_(
+        0,
+        4,
+        GL_FLOAT,
+        GL_FALSE,
+        sizeof(CanvasInstance),
+        reinterpret_cast<const void*>(offset + offsetof(CanvasInstance, bounds_)));
+    api_.gl_vertex_attrib_pointer_(
+        1,
+        4,
+        GL_FLOAT,
+        GL_FALSE,
+        sizeof(CanvasInstance),
+        reinterpret_cast<const void*>(offset + offsetof(CanvasInstance, color_)));
+    api_.gl_draw_arrays_instanced_(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(pass.count_));
+}
+
+/**
+ * @brief Sample the filtered target into its parent using premultiplied alpha.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param pass Recorded pass configuration and resource references.
+ * @param offscreen Whether to use an offscreen render target.
+ */
+void GlesDevice::Composite(const Frame& frame, const CompositePass& pass, bool offscreen) {
+    // Color image produced by the filtered subtree.
+    const auto source = attachments_[pass.source_]->color_;
+    // Extent used to map top-down view coordinates to GLES.
+    const auto size = frame.targets_[pass.target_].size_;
+    BindTarget(pass.target_, frame, offscreen, false);
+    // Parent-relative destination rectangle of the filter pass.
+    const auto& rect = pass.destination_;
+    // GLES viewport origin measured from the bottom row.
+    const int bottom = size.height_ - rect.y_ - rect.height_;
+    api_.gl_viewport_(rect.x_, bottom, rect.width_, rect.height_);
+    api_.gl_enable_(GL_SCISSOR_TEST);
+    const auto& clip = pass.clip_;
+    api_.gl_scissor_(clip.x_, size.height_ - clip.y_ - clip.height_, clip.width_, clip.height_);
+    api_.gl_disable_(GL_DEPTH_TEST);
+    api_.gl_enable_(GL_BLEND);
+    api_.gl_blend_func_(GL_ONE, pass.accumulate_ ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+    api_.gl_bind_vertex_array_(vao_);
+    api_.gl_use_program_(composite_program_);
+    api_.gl_uniform2f_(filter_location_, pass.grayscale_, pass.opacity_);
+    // Fullscreen passes with two inputs may leave unit one active. The compositor samples unit
+    // zero.
+    api_.gl_active_texture_(GL_TEXTURE0);
+    api_.gl_bind_sampler_(0, 0);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, source);
+    api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+}
+
+#if defined(NXR_HAS_SKIA)
+
+/**
+ * @brief Reestablish the renderer's GL state after the Skia command stream.
+ */
+void GlesDevice::RestoreRendererState() {
+    // Reapply owned state instead of querying the driver at the logical-context boundary.
+    api_.gl_disable_(GL_CULL_FACE);
+    api_.gl_disable_(GL_STENCIL_TEST);
+    api_.gl_disable_(GL_RASTERIZER_DISCARD);
+    api_.gl_disable_(GL_POLYGON_OFFSET_FILL);
+    api_.gl_disable_(GL_SAMPLE_ALPHA_TO_COVERAGE);
+    api_.gl_disable_(GL_SAMPLE_COVERAGE);
+    api_.gl_blend_equation_(GL_FUNC_ADD);
+    api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    api_.gl_depth_mask_(GL_TRUE);
+    api_.gl_bind_buffer_(GL_PIXEL_PACK_BUFFER, 0);
+    api_.gl_bind_buffer_(GL_PIXEL_UNPACK_BUFFER, 0);
+    api_.gl_pixel_storei_(GL_PACK_ROW_LENGTH, 0);
+    api_.gl_pixel_storei_(GL_PACK_SKIP_ROWS, 0);
+    api_.gl_pixel_storei_(GL_PACK_SKIP_PIXELS, 0);
+    api_.gl_pixel_storei_(GL_UNPACK_ROW_LENGTH, 0);
+    api_.gl_pixel_storei_(GL_UNPACK_SKIP_ROWS, 0);
+    api_.gl_pixel_storei_(GL_UNPACK_SKIP_PIXELS, 0);
+    api_.gl_pixel_storei_(GL_UNPACK_IMAGE_HEIGHT, 0);
+    api_.gl_pixel_storei_(GL_UNPACK_SKIP_IMAGES, 0);
+    // Skia may change sampled image and sampler bindings. Rebind the shared context's texture state
+    // for NXR.
+    for (unsigned unit = 0; unit < kForwardTextureUnitCount; ++unit) {
+        api_.gl_bind_sampler_(unit, 0);
+    }
+    api_.gl_active_texture_(GL_TEXTURE11);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+    api_.gl_active_texture_(GL_TEXTURE12);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+    api_.gl_bind_sampler_(12, shadow_depth_sampler_);
+    api_.gl_active_texture_(GL_TEXTURE13);
+    api_.gl_bind_texture_(GL_TEXTURE_2D, white_);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 1, palette_buffer_);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 2, shadow_buffer_);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 3, morph_buffer_);
+    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 4, dfg_buffer_);
+    api_.gl_active_texture_(GL_TEXTURE0);
+}
+
+/**
+ * @brief Paint the frame's Skia layers on this device's current physical EGL context.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ */
+void GlesDevice::DrawSkiaLayers(const Frame& frame) {
+    // Allocate all shared FBOs before yielding state ownership to Skia.
+    api_.gl_active_texture_(GL_TEXTURE0);
+    for (const auto& pass : frame.skia_) {
+        static_cast<void>(Target(pass.target_, frame, false));
+    }
+    try {
+        if (!skia_) {
+            skia_ = CreateGlesSkiaContext(api_);
+        }
+        // Ganesh invalidates its assumptions when NXR hands over its physical GL command stream.
+        skia_->resetContext();
+        for (const auto& pass : frame.skia_) {
+            PaintGlesSkia(*skia_, *attachments_[pass.target_], pass);
+        }
+        if (!skia_->submit()) {
+            throw std::runtime_error("Submitting Skia GLES layers failed");
+        }
+    } catch (...) {
+        RestoreRendererState();
+        throw;
+    }
+    RestoreRendererState();
+}
+#endif
+
+/**
+ * @brief Upload the canvas stream once and execute planned passes on the same real context.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @param offscreen Whether to use an offscreen render target.
+ */
+void GlesDevice::Execute(const Frame& frame, bool offscreen) {
+    bool drawsAmbient = false;
+    for (const auto& operation : frame.passes_) {
+        const auto* draw = std::get_if<DrawPass>(&operation);
+        if (!draw || !draw->screen_lighting_) {
+            continue;
+        }
+        if (!ambient_supported_) {
+            throw std::logic_error("GLES screen-space lighting requires renderable half-float color");
+        }
+        drawsAmbient = true;
+    }
+    // Compose-only submissions must keep the scratch used by a separate View update.
+    if (drawsAmbient) {
+        ambient_.BeginFrame();
+    }
+    std::erase_if(custom_programs_, [&](const auto& entry) {
+        if (!entry.second.owner_.expired()) {
+            return false;
+        }
+        api_.gl_delete_program_(entry.second.name_);
+        return true;
+    });
+    std::erase_if(buffers_, [&](const auto& entry) {
+        if (!entry.first.expired()) {
+            return false;
+        }
+        api_.gl_delete_buffers_(1, &entry.second);
+        return true;
+    });
+    std::erase_if(wireframes_, [&](const auto& entry) {
+        if (!entry.first.expired()) {
+            return false;
+        }
+        api_.gl_delete_buffers_(1, &entry.second.first);
+        return true;
+    });
+    material_data_.Collect();
+    std::erase_if(textures_, [&](const auto& entry) {
+        if (!entry.first.expired()) {
+            return false;
+        }
+        api_.gl_delete_textures_(1, &entry.second);
+        return true;
+    });
+    std::erase_if(lookups_, [&](const auto& entry) {
+        if (!entry.first.expired()) {
+            return false;
+        }
+        api_.gl_delete_textures_(1, &entry.second);
+        return true;
+    });
+    std::erase_if(morph_textures_, [&](const auto& entry) {
+        if (!entry.first.expired()) {
+            return false;
+        }
+        api_.gl_delete_textures_(1, &entry.second);
+        return true;
+    });
+    // Retire excess transient targets after a smaller plan while keeping separately retained view
+    // images.
+    for (auto i = frame.targets_.size(); i < targets_.size(); ++i) {
+        Destroy(targets_[i]);
+    }
+    targets_.resize(frame.targets_.size());
+    // Weak ownership lets destroyed views release their FBOs without touching images retained by
+    // live siblings.
+    for (auto it = retained_targets_.begin(); it != retained_targets_.end();) {
+        if (it->first.expired()) {
+            Destroy(it->second);
+            it = retained_targets_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    attachments_.resize(frame.targets_.size());
+    for (std::size_t index = 0; index < frame.targets_.size(); ++index) {
+        const auto& image   = frame.targets_[index].image_;
+        attachments_[index] = image ? &retained_targets_[image] : &targets_[index];
+    }
+    if (!frame.skia_.empty()) {
+#if defined(NXR_HAS_SKIA)
+        DrawSkiaLayers(frame);
+#else
+        throw std::logic_error("SkiaView requires a Skia-enabled renderer build");
+#endif
+    }
+    if (!frame.canvas_.empty()) {
+        api_.gl_bind_buffer_(GL_ARRAY_BUFFER, canvas_buffer_);
+        api_.gl_buffer_data_(
+            GL_ARRAY_BUFFER,
+            std::span{frame.canvas_}.size_bytes(),
+            frame.canvas_.data(),
+            GL_STREAM_DRAW);
+    }
+    api_.gl_bind_vertex_array_(vao_);
+    api_.gl_active_texture_(GL_TEXTURE0);
+    api_.gl_disable_(GL_CULL_FACE);
+    api_.gl_disable_(GL_STENCIL_TEST);
+    // Track the atlas contents only for the current ordered command stream.
+    const ShadowPlan* residentShadow = nullptr;
+    for (const auto& pass : frame.passes_) {
+        if (const auto* clear = std::get_if<ClearPass>(&pass)) {
+            BindTarget(clear->target_, frame, offscreen, false);
+            api_.gl_disable_(GL_SCISSOR_TEST);
+            api_.gl_color_mask_(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            // Straight-alpha input that becomes premultiplied on clear.
+            const auto c = clear->color_;
+            api_.gl_clear_color_(c.r_ * c.a_, c.g_ * c.a_, c.b_ * c.a_, c.a_);
+            api_.gl_clear_(GL_COLOR_BUFFER_BIT);
+        } else if (const auto* drawPass = std::get_if<DrawPass>(&pass)) {
+            Draw(frame, *drawPass, offscreen, residentShadow);
+        } else if (const auto* canvasPass = std::get_if<CanvasPass>(&pass)) {
+            DrawCanvas(frame, *canvasPass, offscreen);
+        } else if (const auto* depth = std::get_if<DepthPreviewPass>(&pass)) {
+            PreviewDepth(frame, *depth);
+        } else if (const auto* copy = std::get_if<CopyColorPass>(&pass)) {
+            // Bind the cached destination before selecting the source for the color-only blit.
+            const auto extent = frame.targets_[copy->source_].size_;
+            BindTarget(copy->target_, frame, offscreen, false);
+            api_.gl_bind_framebuffer_(GL_READ_FRAMEBUFFER, attachments_[copy->source_]->framebuffer_);
+            api_.gl_disable_(GL_SCISSOR_TEST);
+            api_.gl_blit_framebuffer_(
+                0, 0, extent.width_, extent.height_, 0, 0, extent.width_, extent.height_,
+                GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
+            BeginFullscreen(
+                frame, conversion->source_, conversion->target_, offscreen, output_program_);
+            api_.gl_uniform4f_(
+                output_location_,
+                conversion->transform_.exposure_,
+                static_cast<float>(conversion->transform_.tone_mapping_),
+                conversion->transform_.srgb_ ? 1.0f : 0.0f,
+                0.0f);
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
+            if (!bokeh_program_) {
+                bokeh_program_    = Program(glesCompositeVertex, glesBokehFragment);
+                bokeh_lens_       = api_.gl_get_uniform_location_(bokeh_program_, "lens");
+                bokeh_projection_ = api_.gl_get_uniform_location_(bokeh_program_, "projection");
+                api_.gl_use_program_(bokeh_program_);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(bokeh_program_, "image"), 0);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(bokeh_program_, "depthImage"), 1);
+            }
+            BeginFullscreen(frame, bokeh->source_, bokeh->target_, offscreen, bokeh_program_);
+            // The native depth texture uses nearest filtering and sits on a different FBO.
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[bokeh->depth_]->depth_texture_);
+            const auto controls = bokeh->Controls(frame.targets_[bokeh->source_].size_);
+            api_.gl_uniform4f_(
+                bokeh_lens_, controls[0], controls[1], controls[2], controls[3]);
+            api_.gl_uniform4f_(
+                bokeh_projection_, controls[4], controls[5], controls[6], controls[7]);
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* occlusion = std::get_if<OcclusionPass>(&pass)) {
+            if (!occlusion_program_) {
+                occlusion_program_ = Program(glesCompositeVertex, GlesOcclusionSource().c_str());
+                occlusion_controls_ = api_.gl_get_uniform_location_(occlusion_program_, "parameters[0]");
+                api_.gl_use_program_(occlusion_program_);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "sourceImage"), 0);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "depthImage"), 1);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "normalImage"), 2);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(occlusion_program_, "selectionImage"), 3);
+            }
+            BeginFullscreen(frame, occlusion->source_, occlusion->target_, offscreen, occlusion_program_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[occlusion->depth_]->depth_texture_);
+            // The guide's color remains independent of the obscurance input during denoising.
+            api_.gl_active_texture_(GL_TEXTURE2);
+            api_.gl_bind_sampler_(2, 0);
+            const auto normals = occlusion->normals_.value_or(occlusion->depth_);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[normals]->color_);
+            api_.gl_active_texture_(GL_TEXTURE3);
+            api_.gl_bind_sampler_(3, 0);
+            api_.gl_bind_texture_(
+                GL_TEXTURE_2D, attachments_[occlusion->selection_.value_or(normals)]->color_);
+            api_.gl_uniform4fv_(
+                occlusion_controls_, occlusion->controls_.size() / 4, occlusion->controls_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* outline = std::get_if<OutlinePass>(&pass)) {
+            if (!outline_program_) {
+                outline_program_  = Program(glesCompositeVertex, glesOutline);
+                outline_controls_ = api_.gl_get_uniform_location_(outline_program_, "controls[0]");
+                api_.gl_use_program_(outline_program_);
+                constexpr std::array kBindings{"image0", "image1", "image2", "image3", "image4"};
+                for (unsigned unit = 0; unit < kBindings.size(); ++unit) {
+                    api_.gl_uniform1i_(
+                        api_.gl_get_uniform_location_(outline_program_, kBindings[unit]), unit);
+                }
+            }
+            const auto pattern = outline->pattern_ ? GetTexture(outline->pattern_) : 0;
+            BeginFullscreen(frame, outline->inputs_[0], outline->target_, offscreen, outline_program_);
+            const bool mask = outline->stage_ == OutlinePass::Stage::MASK;
+            for (unsigned unit = 0; unit < outline->inputs_.size(); ++unit) {
+                const auto& input = *attachments_[outline->inputs_[unit]];
+                // Only the mask writer samples native depth. All color stages use linear images.
+                const auto texture = unit == 4 && pattern ? pattern
+                                     : mask && unit < 2 ? input.depth_texture_ : input.color_;
+                api_.gl_active_texture_(GL_TEXTURE0 + unit);
+                api_.gl_bind_sampler_(unit, 0);
+                api_.gl_bind_texture_(GL_TEXTURE_2D, texture);
+            }
+            api_.gl_uniform4fv_(outline_controls_, 3, outline->controls_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* pixel = std::get_if<RenderPixelatedPass>(&pass)) {
+            if (!pixelated_program_) {
+                pixelated_program_ = Program(glesCompositeVertex, glesRenderPixelated);
+                pixelated_controls_ = api_.gl_get_uniform_location_(pixelated_program_, "controls");
+                api_.gl_use_program_(pixelated_program_);
+                constexpr std::array kBindings{"beauty", "depths", "normals"};
+                for (std::size_t unit = 0; unit < kBindings.size(); ++unit) {
+                    api_.gl_uniform1i_(
+                        api_.gl_get_uniform_location_(pixelated_program_, kBindings[unit]),
+                        static_cast<GLint>(unit));
+                }
+            }
+            BeginFullscreen(frame, pixel->source_, pixel->target_, offscreen, pixelated_program_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[pixel->source_]->depth_texture_);
+            api_.gl_active_texture_(GL_TEXTURE2);
+            api_.gl_bind_sampler_(2, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[pixel->normals_]->color_);
+            api_.gl_uniform4fv_(pixelated_controls_, 1, pixel->controls_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* mix = std::get_if<TransitionPass>(&pass)) {
+            if (!transition_program_) {
+                transition_program_ = Program(glesCompositeVertex, glesTransition);
+                transition_controls_ =
+                    api_.gl_get_uniform_location_(transition_program_, "controls");
+                api_.gl_use_program_(transition_program_);
+                constexpr std::array kBindings{"fromImage", "toImage", "maskImage"};
+                for (std::size_t unit = 0; unit < kBindings.size(); ++unit) {
+                    api_.gl_uniform1i_(
+                        api_.gl_get_uniform_location_(transition_program_, kBindings[unit]),
+                        static_cast<GLint>(unit));
+                }
+            }
+            BeginFullscreen(frame, mix->source_, mix->target_, offscreen, transition_program_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[mix->to_]->color_);
+            // The shader still declares a mask during crossfades, so bind a complete sampler.
+            api_.gl_active_texture_(GL_TEXTURE2);
+            api_.gl_bind_sampler_(2, 0);
+            const auto mask = mix->coverage_ ? attachments_[*mix->coverage_]->color_
+                                             : mix->mask_ ? GetTexture(mix->mask_) : white_;
+            api_.gl_bind_texture_(GL_TEXTURE_2D, mask);
+            api_.gl_uniform4fv_(transition_controls_, 1, mix->controls_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* lut = std::get_if<LutPass>(&pass)) {
+            if (!lut_program_) {
+                lut_program_ = Program(glesCompositeVertex, glesLutFragment);
+                lut_minimum_ = api_.gl_get_uniform_location_(lut_program_, "minimumIntensity");
+                lut_domain_  = api_.gl_get_uniform_location_(lut_program_, "domainSize");
+                api_.gl_use_program_(lut_program_);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(lut_program_, "image"), 0);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(lut_program_, "lookup"), 1);
+            }
+            BeginFullscreen(frame, lut->source_, lut->target_, offscreen, lut_program_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_3D, GetLookup(lut->lookup_));
+            const auto controls = lut->Controls();
+            api_.gl_uniform4fv_(lut_minimum_, 1, controls.data());
+            api_.gl_uniform4fv_(lut_domain_, 1, controls.data() + 4);
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* smaa = std::get_if<SmaaWeightsPass>(&pass)) {
+            if (!smaa_weights_program_) {
+                smaa_weights_program_ = Program(glesCompositeVertex, glesSmaaWeights);
+                smaa_pixel_step_ =
+                    api_.gl_get_uniform_location_(smaa_weights_program_, "pixelStep");
+                api_.gl_use_program_(smaa_weights_program_);
+                api_.gl_uniform1i_(
+                    api_.gl_get_uniform_location_(smaa_weights_program_, "edges"), 0);
+                api_.gl_uniform1i_(
+                    api_.gl_get_uniform_location_(smaa_weights_program_, "atlas"), 1);
+            }
+            BeginFullscreen(frame, smaa->source_, smaa->target_, offscreen, smaa_weights_program_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(SmaaLookupTexture()));
+            const auto extent = frame.targets_[smaa->source_].size_;
+            api_.gl_uniform2f_(smaa_pixel_step_, 1.0f / extent.width_, 1.0f / extent.height_);
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* bloom = std::get_if<UnrealBloomCompositePass>(&pass)) {
+            if (!unreal_bloom_program_) {
+                unreal_bloom_program_ = Program(glesCompositeVertex, glesUnrealBloomComposite);
+                unreal_bloom_gains_ =
+                    api_.gl_get_uniform_location_(unreal_bloom_program_, "gains[0]");
+                api_.gl_use_program_(unreal_bloom_program_);
+                for (unsigned i = 0; i < bloom->levels_.size(); ++i) {
+                    const auto entry = "bloomLevels[" + std::to_string(i) + "]";
+                    api_.gl_uniform1i_(
+                        api_.gl_get_uniform_location_(unreal_bloom_program_, entry.c_str()), i);
+                }
+            }
+            BeginFullscreen(
+                frame, bloom->levels_.front(), bloom->target_, offscreen, unreal_bloom_program_);
+            // The first input was bound by BeginFullscreen. Use the target's linear sampler for
+            // each remaining mip, independent of material samplers previously bound to the unit.
+            for (unsigned i = 1; i < bloom->levels_.size(); ++i) {
+                api_.gl_active_texture_(GL_TEXTURE0 + i);
+                api_.gl_bind_sampler_(i, 0);
+                api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[bloom->levels_[i]]->color_);
+            }
+            api_.gl_uniform4fv_(
+                unreal_bloom_gains_, static_cast<GLsizei>(bloom->levels_.size()), bloom->gains_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* atlas = std::get_if<HalftoneAtlasPass>(&pass)) {
+            if (!halftone_atlas_program_) {
+                // Share shape and sampling functions with the resolve at shader compile time.
+                std::string shader(glesHalftone);
+                shader.insert(shader.find('\n') + 1, "#define NXR_HALFTONE_ATLAS\n");
+                halftone_atlas_program_ = Program(glesCompositeVertex, shader.c_str());
+                halftone_atlas_controls_ =
+                    api_.gl_get_uniform_location_(halftone_atlas_program_, "parameters[0]");
+            }
+            BeginFullscreen(frame, atlas->source_, atlas->target_, offscreen, halftone_atlas_program_);
+            api_.gl_uniform4fv_(halftone_atlas_controls_, 7, atlas->controls_.data());
+            // Every channel encodes exact bytes. Dither belongs to final image writes only.
+            const bool dither = api_.gl_is_enabled_(GL_DITHER) == GL_TRUE;
+            if (dither) {
+                api_.gl_disable_(GL_DITHER);
+            }
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+            if (dither) {
+                api_.gl_enable_(GL_DITHER);
+            }
+        } else if (const auto* halftone = std::get_if<HalftonePass>(&pass)) {
+            // Separate programs keep the more complex sampling out of other color shaders.
+            if (!halftone_program_) {
+                halftone_program_ = Program(glesCompositeVertex, glesHalftone);
+                halftone_controls_ =
+                    api_.gl_get_uniform_location_(halftone_program_, "parameters[0]");
+                api_.gl_use_program_(halftone_program_);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(halftone_program_, "image"), 0);
+                api_.gl_uniform1i_(api_.gl_get_uniform_location_(halftone_program_, "atlas"), 1);
+            }
+            BeginFullscreen(frame, halftone->source_, halftone->target_, offscreen, halftone_program_);
+            // Keep the second binding complete even when direct filtering omits its reads.
+            const auto atlas = halftone->atlas_.value_or(halftone->source_);
+            api_.gl_active_texture_(GL_TEXTURE1);
+            api_.gl_bind_sampler_(1, 0);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[atlas]->color_);
+            api_.gl_uniform4fv_(halftone_controls_, 7, halftone->controls_.data());
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else if (const auto* custom = std::get_if<ShaderPass>(&pass)) {
+            DrawShader(frame, *custom, offscreen);
+        } else if (const auto* effect = std::get_if<PostProcessPass>(&pass)) {
+            const auto extent = frame.targets_[effect->source_].size_;
+            if (effect->effect_.kind_ == PostEffect::FXAA) {
+                if (!fxaa_program_) {
+                    fxaa_program_    = Program(glesCompositeVertex, glesFxaaFragment);
+                    fxaa_pixel_size_ = api_.gl_get_uniform_location_(fxaa_program_, "pixelSize");
+                    api_.gl_use_program_(fxaa_program_);
+                    api_.gl_uniform1i_(api_.gl_get_uniform_location_(fxaa_program_, "image"), 0);
+                }
+                BeginFullscreen(frame, effect->source_, effect->target_, offscreen, fxaa_program_);
+                api_.gl_uniform2f_(fxaa_pixel_size_, 1.0f / extent.width_, 1.0f / extent.height_);
+            } else {
+                if (!color_effects_program_) {
+                    color_effects_program_ = Program(glesCompositeVertex, glesColorEffects);
+                    color_effects_info_ =
+                        api_.gl_get_uniform_location_(color_effects_program_, "imageInfo");
+                    color_effects_controls_ =
+                        api_.gl_get_uniform_location_(color_effects_program_, "controls");
+                    api_.gl_use_program_(color_effects_program_);
+                    api_.gl_uniform1i_(
+                        api_.gl_get_uniform_location_(color_effects_program_, "image"), 0);
+                    api_.gl_uniform1i_(
+                        api_.gl_get_uniform_location_(color_effects_program_, "overlayImage"), 1);
+                }
+                BeginFullscreen(
+                    frame, effect->source_, effect->target_, offscreen, color_effects_program_);
+                // Clear any sampler left by a 3D draw. The bound image carries its own sampler
+                // parameters, whether it is an uploaded texture or a render attachment.
+                const auto& texture = effect->EffectTexture();
+                const auto  overlay = effect->overlay_.value_or(effect->source_);
+                api_.gl_active_texture_(GL_TEXTURE1);
+                api_.gl_bind_sampler_(1, 0);
+                api_.gl_bind_texture_(GL_TEXTURE_2D, texture ? GetTexture(texture)
+                                                           : attachments_[overlay]->color_);
+                const auto c = ColorEffectControls(*effect, extent);
+                api_.gl_uniform4f_(color_effects_info_, c[0], c[1], c[2], c[3]);
+                api_.gl_uniform4f_(color_effects_controls_, c[4], c[5], c[6], c[7]);
+            }
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        } else {
+            Composite(frame, std::get<CompositePass>(pass), offscreen);
+        }
+    }
+    if (drawsAmbient) {
+        ambient_.EndFrame();
+    }
+    if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+        throw std::runtime_error(
+            "Executing GLES frame failed (GL error " + std::to_string(error) + ")");
+    }
+}
+
+/**
+ * @brief Render to the window drawable and perform its single buffer swap.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @return Whether the frame was rendered or could not be submitted.
+ */
+PresentResult GlesDevice::Present(const Frame& frame) {
+    MakeCurrent(window_);
+    const bool measured = timer_ && timer_->Begin(api_);
+    try {
+        Execute(frame, false);
+    } catch (...) {
+        if (measured) {
+            timer_->End(false);
+        }
+        throw;
+    }
+    if (measured) {
+        timer_->End(true);
+    }
+    if (!api_.egl_swap_buffers_(display_, window_)) {
+        throw EglError(api_, "Presenting the GLES window");
+    }
+    return {FrameStatus::RENDERED};
+}
+
+/**
+ * @brief Consumes the completed GPU timing samples and retains unresolved query results.
+ * @return A batch of completed timing samples, removing them from the device.
+ */
+std::vector<float> GlesDevice::TakeGpuFrameTimes() {
+    if (!timer_) {
+        return {};
+    }
+    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+    return timer_->Take(api_);
+}
+
+/**
+ * @brief Paint retained attachments on the shared EGL context without swapping buffers.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ */
+void GlesDevice::Update(const Frame& frame) {
+    MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
+    Execute(frame, true);
+}
+
+/**
+ * @brief Render without a window and convert GLES bottom-up pixels to top-down storage.
+ * @param frame Recorded frame and the resources referenced by its passes.
+ * @return Owning image containing the requested pixels.
+ */
+Image GlesDevice::Readback(const Frame& frame) {
+    MakeCurrent(idle_);
+    Execute(frame, true);
+    api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, targets_[0].framebuffer_);
+    // Extent of the final readback image.
+    const auto size = frame.targets_[0].size_;
+    // Number of tightly packed RGBA bytes per row.
+    const auto rowBytes = static_cast<std::size_t>(size.width_) * 4;
+    // Image initialized to receive a synchronous framebuffer read.
+    Image result{size, std::vector<std::uint8_t>(rowBytes * size.height_)};
+    api_.gl_pixel_storei_(GL_PACK_ALIGNMENT, 1);
+    api_.gl_read_pixels_(
+        0, 0, size.width_, size.height_, GL_RGBA, GL_UNSIGNED_BYTE, result.pixels_.data());
+    if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
+        throw std::runtime_error(
+            "Reading the GLES framebuffer failed (GL error " + std::to_string(error) + ")");
+    }
+    // OpenGL reads from a bottom-left origin. Swap rows once to expose the public top-down image
+    // layout.
+    for (int row = 0; row < size.height_ / 2; ++row) {
+        // First row in the pair swapped for a top-down image.
+        const auto top = result.pixels_.begin() + row * rowBytes;
+        // Opposite row in the pair.
+        const auto bottom = result.pixels_.begin() + (size.height_ - 1 - row) * rowBytes;
+        std::swap_ranges(top, top + rowBytes, bottom);
+    }
+    return result;
+}
+
+}  // namespace
+
+/**
+ * @brief Keep the device under RAII ownership during initialization.
+ * @param options Options controlling the requested operation.
+ * @return The owned graphics backend device, or null if initialization failed.
+ */
+std::unique_ptr<Device> MakeGlesDevice(const IsolatedOptions& options) {
+    // Device holder that also cleans up a partially initialized context.
+    auto device = std::make_unique<GlesDevice>(options);
+    device->Initialize();
+    return device;
+}
+
+}  // namespace XOS::Nerion::Detail

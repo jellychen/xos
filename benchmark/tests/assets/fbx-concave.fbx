@@ -1,0 +1,45 @@
+; NXR self-authored ASCII FBX fixture
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7500
+}
+Objects: {
+    Geometry: 4294967301, "Geometry::Face", "Mesh" {
+        Vertices: *15 {
+            a: -1,-1,0,1,-1,0,1,1,0,
+                0,0.2,0,-1,1,0
+        }
+        PolygonVertexIndex: *5 {
+            a: 0,1,2,3,-5
+        }
+        LayerElementUV: 0 {
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *10 {
+                a: 0,0,1,0,1,1,0.5,0.6,0,1
+            }
+            UVIndex: *5 {
+                a: 0,1,2,3,4
+            }
+        }
+    }
+    Model: 4294967302, "Model::Polygon", "Mesh" {
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 1.25,0,0
+        }
+    }
+    Model: 4294967303, "Model::Assembly", "Null" {
+    }
+    Material: 4294967304, "Material::Diffuse", "" {
+        ShadingModel: "Lambert"
+        Properties70: {
+            P: "DiffuseColor", "Color", "", "A",0.5,0.35,0.2
+        }
+    }
+}
+Connections: {
+    C: "OO",4294967301,4294967302
+    C: "OO",4294967302,4294967303
+    C: "OO",4294967303,0
+    C: "OO",4294967304,4294967302
+}

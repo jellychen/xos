@@ -1,0 +1,271 @@
+/**
+ * @file native-call.h
+ * @brief Adapts typed C++ callables to interpreter values.
+ */
+
+#ifndef COMPONENTS_INTERPRETER_NATIVE_CALL_H
+#define COMPONENTS_INTERPRETER_NATIVE_CALL_H
+
+#include "native-arguments.h"
+#include "native-object.h"
+
+#include <functional>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+namespace XOS::Interpreter {
+
+class Object;
+
+namespace Detail {
+
+/**
+ * @brief Identifies C++ data or an existing JS object that can be assigned to a property.
+ */
+template <class T>
+concept PropertyValue =
+    std::same_as<std::remove_cvref_t<T>, Object> || StructuredValue<std::remove_cvref_t<T>> ||
+    std::constructible_from<Value, const std::remove_reference_t<T>&>;
+
+/**
+ * @brief Tests whether a callable has a concrete signature that std::function can own.
+ */
+template <class F>
+concept NativeCallable = requires(F&& function) { std::function(std::forward<F>(function)); } &&
+                         std::is_copy_constructible_v<std::decay_t<F>>;
+
+/**
+ * @brief Native callback result before it is converted in the entered JavaScript isolate.
+ */
+using NativeResult = std::variant<Value, std::shared_ptr<ObjectHandle>, NativeObject>;
+
+/**
+ * @brief Invokes an exposed function with arguments borrowed for the call.
+ */
+using NativeFunction = std::function<NativeResult(const NativeArguments&)>;
+
+/**
+ * @brief Constructs a shared native instance using transferred arguments.
+ */
+using NativeConstructor = std::function<std::shared_ptr<void>(const NativeArguments&)>;
+
+/**
+ * @brief Names a method that receives the native instance of its registered class.
+ */
+struct NativeMethod {
+    /**
+     * @brief JavaScript property name.
+     */
+    std::string name_;
+
+    /**
+     * @brief Invoker with a native receiver borrowed for the call.
+     */
+    std::function<NativeResult(void*, const NativeArguments&)> invoke_;
+};
+
+/**
+ * @brief Convert an argument into data or retain it as a JavaScript object.
+ * @tparam T Declared C++ parameter type.
+ * @param arguments Borrowed argument adapter for the current call.
+ * @param index Position of the argument.
+ * @return Typed argument. String views borrow scratch data for this call.
+ */
+template <class T>
+auto ReadArgument(const NativeArguments& arguments, std::size_t index) {
+    using Argument = std::remove_cvref_t<T>;
+
+    /**
+     * @brief Custom converters receive the original transfer representation.
+     */
+    constexpr bool hasCustomConverter =
+        requires(const Value& value) { ValueConverter<Argument>::FromValue(value); };
+    if constexpr (std::same_as<Argument, Object>) {
+        return Argument(arguments.ReadHandle(index));
+    } else if constexpr (ByteSpan<Argument>) {
+        static_assert(
+            std::is_const_v<typename Argument::element_type>,
+            "native byte views must be read-only");
+
+        /**
+         * @brief Buffer borrowed from scratch storage until the callback ends.
+         */
+        const auto bytes = arguments.BorrowValue(index).GetBuffer();
+        if (!bytes ||
+            (Argument::extent != std::dynamic_extent && Argument::extent != bytes->size())) {
+            throw std::invalid_argument("native byte buffer has an incompatible type or length");
+        }
+        if constexpr (std::same_as<typename Argument::element_type, const std::byte>) {
+            return Argument(std::as_bytes(*bytes));
+        } else {
+            return Argument(*bytes);
+        }
+    } else if constexpr (std::same_as<Argument, std::string_view>) {
+        if (const auto text = arguments.BorrowValue(index).GetString()) {
+            return *text;
+        }
+        throw std::invalid_argument("native argument has an incompatible type");
+    } else if constexpr (std::same_as<Argument, Value> && !hasCustomConverter) {
+        return arguments.ReadValue(index);
+    } else {
+        if constexpr (std::same_as<Argument, std::int32_t> && !hasCustomConverter) {
+            if (const auto number = arguments.ReadInt32(index)) {
+                return *number;
+            }
+        }
+        return FromValue<Argument>(arguments.BorrowValue(index, SelectFields<Argument>()));
+    }
+}
+
+/**
+ * @brief Package C++ data or a retained JavaScript object for crossing the call boundary.
+ * @tparam Transfer Argument or result representation.
+ * @param value Data or object handle borrowed for conversion.
+ * @return Owned data or shared reference to the same JavaScript object.
+ */
+template <class Transfer = NativeValue, class T>
+Transfer MakeNativeValue(T&& value) {
+    if constexpr (std::same_as<std::remove_cvref_t<T>, Object>) {
+        return std::forward<T>(value).handle_;
+    } else {
+        return ToValue(std::forward<T>(value));
+    }
+}
+
+/**
+ * @brief Prepare a binding whose data is used during the current call only.
+ * @param value Native data or object handle that remains valid until publication returns.
+ * @return A byte view for binary data, or an owned value or object handle.
+ */
+template <class T>
+NativeValue MakeBindingValue(T&& value) {
+    if constexpr (DirectBuffer<std::remove_cvref_t<T>>) {
+        return std::as_bytes(std::span(value));
+    } else {
+        return MakeNativeValue(std::forward<T>(value));
+    }
+}
+
+/**
+ * @brief Select whether a script call keeps its object, copies its data, or discards the result.
+ * @tparam R Type requested by the C++ caller.
+ * @param read Callable that executes the script with a flag controlling result conversion.
+ * @param retain Callable that executes the script and retains its result by identity.
+ * @return Result in the requested representation.
+ */
+template <class R, class Read, class Retain>
+R ReadScriptResult(Read read, Retain retain) {
+    if constexpr (std::same_as<R, Object>) {
+        return retain();
+    } else if constexpr (std::is_void_v<R>) {
+        static_cast<void>(read(false));
+    } else {
+        return FromValue<R>(read(true));
+    }
+}
+
+/**
+ * @brief Invoke a callable with arguments in their declared C++ types.
+ * @tparam Args Native parameter types in order.
+ * @param function Callable borrowed for the invocation.
+ * @param arguments Borrowed adapter for the current call.
+ * @param indices Argument offsets generated from the parameter pack.
+ * @return Original native result, including void.
+ */
+template <class... Args, class F, std::size_t... Indices>
+decltype(auto)
+Invoke(F&& function, const NativeArguments& arguments, std::index_sequence<Indices...> indices) {
+    static_cast<void>(indices);
+    if constexpr (
+        sizeof...(Args) == 1 &&
+        (std::same_as<std::remove_cvref_t<Args>, std::span<const Value>> && ...)) {
+        return std::invoke(std::forward<F>(function), arguments.ReadValues());
+    } else {
+        if (arguments.Size() != sizeof...(Args)) {
+            throw std::invalid_argument("wrong number of arguments for native binding");
+        }
+
+        // List initialization copies arguments in JavaScript order, even when getters run.
+        std::tuple<std::remove_cvref_t<Args>...> converted{
+            ReadArgument<Args>(arguments, Indices)...};
+        return std::apply(std::forward<F>(function), std::move(converted));
+    }
+}
+
+/**
+ * @brief Invoke a native callback and preserve its registered class result when applicable.
+ * @tparam R Declared callback return type.
+ * @param invoke Callable that invokes the native callback once with prepared arguments.
+ * @return Transfer value or original native instance ownership.
+ */
+template <class R, class F>
+NativeResult InvokeResult(F&& invoke) {
+    using Result = std::remove_cvref_t<R>;
+    if constexpr (PropertyValue<Result>) {
+        return MakeNativeValue<NativeResult>(std::forward<F>(invoke)());
+    } else if constexpr (requires { OwnNativeObject(std::declval<R>()); }) {
+        return OwnNativeObject(std::forward<F>(invoke)());
+    } else if constexpr (std::is_class_v<Result> && !std::is_reference_v<R>) {
+        /**
+         * @brief Allocate the result and its ownership record together and construct it in place.
+         */
+        auto  storage = std::make_shared<NativeValueStorage<Result>>(std::forward<F>(invoke));
+        auto* object  = std::addressof(storage->value_);
+        return OwnNativeObject(std::shared_ptr<Result>(std::move(storage), object));
+    } else {
+        return MakeNativeValue<NativeResult>(std::forward<F>(invoke)());
+    }
+}
+
+/**
+ * @brief Invoke a native function and package its result for JavaScript.
+ * @tparam R Native return type.
+ * @tparam Args Native parameter types in order.
+ * @param function Callable borrowed for the invocation.
+ * @param arguments Borrowed adapter for the current call.
+ * @return Data or an object handle, with null representing a void result.
+ */
+template <class R, class... Args, class F>
+NativeResult InvokeFunction(F&& function, const NativeArguments& arguments) {
+    // A callback may return a reference or view into the converted argument tuple.
+    return Invoke<Args...>(
+        [&function](auto&&... values) -> NativeResult {
+            if constexpr (std::is_void_v<R>) {
+                std::invoke(std::forward<F>(function), std::forward<decltype(values)>(values)...);
+                return Value{};
+            } else {
+                return InvokeResult<R>([&]() -> decltype(auto) {
+                    return std::invoke(
+                        std::forward<F>(function), std::forward<decltype(values)>(values)...);
+                });
+            }
+        },
+        arguments,
+        std::index_sequence_for<Args...>{});
+}
+
+/**
+ * @brief Own a callable in the uniform representation used by the interpreter.
+ * @param function Typed callback whose ownership is transferred to the binding.
+ * @return Callback accepting transferred values.
+ * @throws std::invalid_argument If the callable is empty.
+ */
+template <class R, class... Args>
+NativeFunction AdaptFunction(std::function<R(Args...)>&& function) {
+    if (!function) {
+        throw std::invalid_argument("native function is empty");
+    }
+    return [function = std::move(function)](const NativeArguments& arguments) {
+        return InvokeFunction<R, Args...>(function, arguments);
+    };
+}
+
+}  // namespace Detail
+}  // namespace XOS::Interpreter
+
+#endif  // COMPONENTS_INTERPRETER_NATIVE_CALL_H

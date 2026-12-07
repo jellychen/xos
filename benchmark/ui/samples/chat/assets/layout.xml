@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flex width="100%" height="100%" background="@color/canvas" flex-direction="row">
+  <Flex width="74" flex-shrink="0" align-items="center" padding-vertical="20" gap="16"
+        background="@color/rail">
+    <Flex width="42" height="42" align-items="center" justify-content="center"
+          background="@color/brand" corner-radius="14">
+      <SvgView width="24" height="24" src="logo.svg"/>
+    </Flex>
+    <Label style="RailText" text="@string/app"/>
+    <View width="34" height="1" background="@color/rule"/>
+    <Button id="all-filter" style="RailButton" width="52" height="39" text="@string/messages" on-click="all"/>
+    <Button id="unread-filter" style="RailButton" width="52" height="39" text="@string/unread" on-click="unread"/>
+    <View flex-grow="1" min-height="0"/>
+    <ImageView id="account-photo" width="36" height="36" corner-radius="18" clip-to-outline="true"/>
+    <Label style="RailText" text="林舟"/>
+  </Flex>
+
+  <Flex width="314" flex-shrink="0" min-height="0" background="@color/sidebar">
+    <Flex padding-horizontal="19" padding-top="19" padding-bottom="15" gap="12" flex-shrink="0">
+      <Flex flex-direction="row" align-items="center" gap="7">
+        <Label style="SectionTitle" text="@string/conversations" flex-grow="1"/>
+        <Label id="thread-count" style="Secondary"/>
+      </Flex>
+      <Flex height="37" flex-direction="row" align-items="center" gap="5" padding-left="10"
+            background="@color/field" border-color="@color/rule" border-width="1" corner-radius="9">
+        <SvgView width="16" height="16" src="search.svg"/>
+        <TextField id="search" style="SearchField" flex-grow="1" height="35" placeholder="@string/search"/>
+      </Flex>
+    </Flex>
+    <Flex flex-basis="0" flex-grow="1" min-height="0" padding-horizontal="9">
+      <ListView id="conversations" flex-basis="0" flex-grow="1" min-height="0" row-height="65"
+                scrollbar-thumb-color="@color/scroll" scrollbar-track-color="transparent"/>
+      <Label id="empty" style="Secondary" text-align="center" height="64" visible="false"
+             text="@string/no_results"/>
+    </Flex>
+    <Flex height="39" flex-shrink="0" padding-horizontal="19" flex-direction="row" align-items="center" gap="8">
+      <View width="6" height="6" corner-radius="3" background="@color/status"/>
+      <Label style="Secondary" text="@string/local_demo"/>
+    </Flex>
+  </Flex>
+  <View width="1" flex-shrink="0" background="@color/rule"/>
+
+  <Flex flex-grow="1" min-width="0" min-height="0">
+    <Flex height="70" flex-shrink="0" flex-direction="row" align-items="center" gap="12"
+          padding-horizontal="23" background="@color/paper" window-drag="true">
+      <Label id="thread-avatar" style="ConversationAvatar" width="40" height="40"/>
+      <Flex flex-grow="1" min-width="0" gap="3">
+        <Label id="thread-title" style="ThreadTitle"/>
+        <Label id="thread-subtitle" style="Secondary"/>
+      </Flex>
+      <Button id="details-button" style="QuietButton" height="34" text="@string/details" on-click="details"/>
+      <Flex id="frame-controls" visible="false" flex-direction="row" align-items="center" gap="4">
+        <Button style="RailButton" width="29" height="30" text="−" window-action="minimize"/>
+        <Button style="RailButton" width="29" height="30" text="□" window-action="maximize"/>
+        <Button style="RailButton" width="29" height="30" text="↙" window-action="restore"/>
+        <Button style="RailButton" width="29" height="30" text="×" window-action="close"/>
+      </Flex>
+    </Flex>
+    <View height="1" flex-shrink="0" background="@color/rule"/>
+    <Flex flex-basis="0" flex-grow="1" min-height="0" flex-direction="row">
+      <Flex flex-grow="1" min-width="0" min-height="0">
+        <ListView id="history" flex-basis="0" flex-grow="1" min-height="0" width="100%"
+                  scrollbar-thumb-color="@color/scroll" scrollbar-track-color="transparent"/>
+        <Flex id="composer-dock" height="114" flex-shrink="0" margin-horizontal="18" margin-bottom="16"
+              padding-horizontal="13" padding-vertical="10" gap="5"
+              background="@color/paper" border-color="@color/rule" border-width="1" corner-radius="13">
+          <TextField id="composer" style="Composer" flex-grow="1" min-height="32"
+                     placeholder="@string/composer" max-length="2000" on-submit="send"/>
+          <Flex height="36" flex-direction="row" align-items="center" gap="10">
+            <Label style="Secondary" text="@string/send_hint" flex-grow="1"/>
+            <Button id="send-button" style="SendButton" text="@string/send" width="76" height="34" on-click="send"/>
+          </Flex>
+        </Flex>
+      </Flex>
+      <Flex id="details" width="191" flex-shrink="0" visible="false" background="@color/paper"
+            border-color="@color/rule" border-width="1" padding="15" gap="14">
+        <Label style="ThreadTitle" text="@string/details"/>
+        <Label id="details-summary" style="Secondary" wrap="true"/>
+        <Flex id="members" gap="10"/>
+      </Flex>
+    </Flex>
+  </Flex>
+</Flex>

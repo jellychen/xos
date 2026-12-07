@@ -1,0 +1,415 @@
+# 系统操作后端
+
+`platform_backend` 是独立的 C++20 系统操作库。宿主链接这个目标，包含 `<platform/adapter.h>`，再调用 `XOS::Platform::CreateBackend()`。构建会选择 Windows、macOS、Linux、Android、iOS、HarmonyOS、watchOS、tvOS 或 visionOS 的实现。Android 和 HarmonyOS 的适配器还可识别受支持的穿戴设备。其他可构建的 C++20 目标使用 `generic`，提供时钟及采样订阅、临时目录和存储空间查询。POSIX 后备实现也可读取内核名称、版本、架构与逻辑 CPU 数，并在系统提供物理页数时读取总内存。该实现识别 FreeBSD、OpenBSD、NetBSD、DragonFly BSD、SunOS、AIX、Haiku 和 QNX。Emscripten 和 WASI 有独立的系统标识。
+
+```lua
+add_deps("platform_backend")
+```
+
+使用安装后的静态库时，SDK 会一并安装 `platform_backend` 和它依赖的 `common`。手动链接时先放 `platform_backend`。在同一个 xmake 项目中使用 `add_deps("platform_backend")` 会自动处理该依赖。
+
+从仓库根目录可以单独构建并安装平台模块。该构建入口只加载平台后端和 `common`。
+
+```sh
+xmake f -P components/platform -m release
+xmake build -P components/platform platform_backend
+xmake install -P components/platform -o /path/to/sdk platform_backend
+```
+
+独立 CMake 项目可以通过 `find_package(NXRPlatform CONFIG REQUIRED)` 导入 SDK，再链接 `NXR::platform_backend`。将安装前缀加入 `CMAKE_PREFIX_PATH`。导入目标会传递 C++20 和该构建所需的系统库及框架。启用了 Linux 托盘的 SDK 通过 `pkg-config` 查找构建时选用的 GIO 组件。
+
+```cpp
+#include <platform/adapter.h>
+
+using namespace XOS::Platform;
+
+auto system = CreateBackend({"com.example.pet", {}});
+auto temporary = system->GetDirectory(Directory::TEMPORARY);
+if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
+    auto space = system->GetStorageInfo(*path);
+    // 读取 StorageInfo，或从同一个结果中获取 Error。
+}
+```
+
+系统查询和系统控制从公共接口进入。各平台使用的原生接口、系统命令、权限判断和宿主桥接由本模块封装。应用内 UI、渲染和网络通信使用各自的模块。
+
+各操作系统的实现和 `generic` 后备实现放在 `components/platform/backend/impls/`。`<platform/adapter.h>` 汇总系统操作、状态订阅、文件监控、日历提醒和桌面集成的公共声明。平台后端内部的头文件引用相对于包含它的源文件。
+
+## 回调重入
+
+状态、文件监控、快捷键和托盘回调可重新查询状态、创建订阅或取消当前及其他订阅。每个订阅串行交付事件，不同订阅可并行。同一个句柄的取消调用可并发，移动和销毁句柄时由调用方持有独占访问权。
+
+回调和回调捕获对象析构期间调用取消会请求停止，并把仍在使用的资源留到回调结束后释放。`StatusSubscription::CancelAndWait()` 可在外部线程等待清理完成，在回调中返回当前清理状态。原生接口的线程约束继续适用，例如 macOS 的菜单栏发布和快捷键注册、iOS 和 visionOS 的剪贴板文本读写使用主线程。
+
+权限和提醒完成回调可重入后端。一次请求至多交付一次完成结果。Apple 本地提醒按 ID 串行交付完成回调，回调内提交或取消同 ID 请求后的结果会在当前回调退出后交付。
+
+## 接口约定
+
+各平台使用同一套入口。操作系统、系统版本、硬件或桌面会话明确缺少某项功能时，操作返回 `ErrorCode::UNSUPPORTED`，查询返回 `Availability::UNSUPPORTED`。已确认不支持的状态订阅会直接返回该错误。权限不足使用 `PERMISSION_DENIED`，系统服务暂时不可访问使用 `UNAVAILABLE`。
+
+- `Query()` 可以分别查询目录、系统信息、设置页、进程匹配方式和电源操作。返回值区分可用、需要授权、当前环境不可用和平台不支持。系统权限、会话或设备状态变化时，以实际调用结果为准。
+- 目录接口返回路径，调用者按需创建目录。Windows 和 Linux 的应用目录和登录项使用 `application_id_`。macOS 的应用目录可从主应用的 bundle ID 取值。磁盘空间通过现有路径定位存储卷，容量以字节计。可用内存是平台提供的值或估计值，缺少同等数据时为空。
+- 进程查询采用系统可见范围内的精确匹配。macOS 支持 bundle ID，三个桌面平台支持进程名和绝对可执行文件路径。Linux 的进程名来自内核 `comm`，长文件名可用绝对路径查询。访问受限或无法完成枚举时可能返回 `Unknown`。进程状态只代表查询时的快照。
+- Windows 和 Linux 的 `Registered` 表示写入了当前应用自己的登录注册。启动时机和桌面策略由系统决定。macOS 使用 `SMAppService` 读取实际的登录项状态，要求 macOS 13 或更高版本以及有效的应用包。Windows 和 Linux 默认注册当前可执行文件，打包器可以传入稳定的 `startup_executable_`。
+- 打开 HTTP(S) 网页、打开文件或目录、在文件管理器中定位，以及打开设置页都通过系统分发。Linux 的浏览器入口使用 `xdg-open`，设置页随桌面环境变化。macOS 的具体设置页随系统版本变化。返回成功表示已提交请求，目标界面是否最终显示由系统决定。
+- 电源接口请求系统操作。macOS 通过登录窗口显示关机和重启对话框，宿主须满足系统的 Apple Events 授权要求。Linux 使用 `busctl` 查询并调用 `systemd-logind`。Windows 使用原生会话和关机接口。普通 Android 和 iOS 应用返回不支持。
+
+## 系统目录和应用存储
+
+`GetDirectory(Directory)` 返回系统登记或当前应用可见的绝对路径。`Query(Directory)` 可区分可用、暂不可用、需要授权和不支持。目录查询不负责创建业务子目录，写入时以文件操作的结果为准。
+
+- 用户目录包括 `HOME`、`DOWNLOADS`、`DESKTOP`、`DOCUMENTS`、`PICTURES`、`MUSIC`、`VIDEOS`、`PUBLIC_SHARE` 和 `TEMPLATES`，以各系统实际提供的目录为准。
+- 写应用数据使用 `DATA`，设置使用 `CONFIGURATION`，可清理内容使用 `CACHE`，短期文件使用 `TEMPORARY`。`LOCAL_APP_DATA` 返回系统的本地应用数据基址或应用沙盒根，Windows 还提供 `ROAMING_APP_DATA` 和 `SHARED_APP_DATA`。Linux 提供 `STATE` 和会话内的 `RUNTIME`。
+- Windows 使用 Known Folders，macOS 使用 Foundation。Linux 和通用 Unix 读取 XDG 配置，保留用户重定向的路径。已禁用的目录报告不支持，未配置时仅在常用目录实际存在的情况下返回路径。
+- Apple 移动目标的 `HOME` 是应用沙盒，受支持的 `DOCUMENTS` 也是应用内目录。tvOS 的可清理目录适合临时存储。Android 和 Wear OS 提供应用私有目录，共享下载文件通过 Android 存储接口访问。HarmonyOS 优先使用系统的应用上下文路径，下载、桌面和用户文档取决于设备和系统版本。
+- WASI 从宿主映射的绝对 `HOME` 和 `XDG_*_HOME` 基址解析家目录及应用存储。未配置 `XDG_*_HOME` 时使用 `HOME` 下的标准 XDG 子路径。应用路径按应用 ID 分隔，调用方可以在已映射的基址下创建子目录。`TEMPORARY` 使用绝对 `TMPDIR`，未设置时使用 `/tmp`。未映射、权限不足和相对路径会返回相应错误。
+
+```cpp
+using namespace XOS::Platform;
+auto system = CreateBackend({.application_id_ = "com.example.pet"});
+auto data = system->GetDirectory(Directory::DATA);
+if (const auto* directory = std::get_if<std::filesystem::path>(&data)) {
+    auto saveFile = *directory / "settings.json";
+}
+```
+
+## 进程环境变量
+
+`Query(Capability::ENVIRONMENT_VARIABLES)` 可查询支持情况。`GetEnvironmentValue(name)` 读取一个变量，缺失时返回 `std::nullopt`，已设置为空时返回空字符串。`ListEnvironmentVariables()` 返回当前进程环境的独立快照。应用启动方式和沙盒会决定能读取哪些变量。
+
+```cpp
+auto system = XOS::Platform::CreateBackend();
+auto path = system->GetEnvironmentValue("PATH");
+auto variables = system->ListEnvironmentVariables();
+```
+
+Windows 使用 UTF-8 并按系统规则忽略名称大小写。POSIX 保留原始字节并区分大小写。进程内调用 POSIX 接口修改环境时，调用方须与读取同步。快照可能含令牌或凭据，应避免整份写入日志。
+
+## 磁盘和内存
+
+`GetStorageVolumes()` 枚举当前进程可见的卷或挂载记录，包含原生标识、挂载路径、文件系统、来源和系统能报告的卷标签、只读、本地及可移动状态。Linux、Android 和 HarmonyOS 返回当前进程的挂载命名空间，Apple 平台读取系统可见的挂载表，Windows 按卷 GUID 枚举。没有卷枚举提供者的平台返回 `UNSUPPORTED`。
+
+`GetStorageInfo(path)` 按路径读取容量、当前用户可用空间和文件系统报告的空闲空间。能从同一口径计算时也返回已用空间。Windows 的用户配额可能导致容量与整个卷的空闲量口径不同，因此已用字段留空。
+
+`GetMemoryInfo()` 返回物理内存，系统能提供时还返回可用、空闲、估算已用、页大小、缓存和缓冲区、活跃和非活跃页、锁定和压缩页、交换空间及提交量。所有容量按字节报告，缺少的计数器为空。Android 和 HarmonyOS 在 procfs 受限时回退到物理容量与页大小。Apple 移动平台使用可公开获取的物理容量与页大小。
+
+## 全局键盘和鼠标事件
+
+`SubscribeGlobalInput()` 可选择键盘、鼠标或两者，在当前桌面会话中观察键盘按下和松开、鼠标移动和拖动、按键以及滚轮。回调由后台工作线程串行交付，用户可以持有句柄或调用 `Cancel()` 停止监听。队列有容量限制，短时间积压时可能丢弃事件。键码和修饰键状态来自原生系统，接口不生成输入文本。
+
+- Windows 使用只读低层钩子。macOS 使用只读事件监听，并通过 `Query(Capability::GLOBAL_INPUT)` 报告输入监控授权。应用可在主线程处理用户操作时调用 `RequestGlobalInputAccess()`。
+- Linux 需要本地 X11、XInput 2.1 及对应的 XCB 开发和运行依赖。滚轮以 X11 按钮步进事件提供。原始事件没有绝对坐标，应用可用 `SubscribePointerPosition()` 同时订阅位置。
+- Wayland 和其他没有全局输入提供者的平台返回 `UNSUPPORTED`。支持桌面全局组合键的业务可继续使用 `SubscribeGlobalShortcut()`。
+
+安装了 Xvfb 和 XCB XInput、XTEST 依赖的 Linux 可通过 `--nxr_platform_linux_input_tests=y` 启用独立 X 服务器上的输入验收。
+
+## 进程枚举和单实例
+
+Windows、macOS 和 Linux 可通过 `GetProcesses()` 获取当前会话可见的进程快照，通过 `GetProcessInfo(pid)` 按 PID 查询单个进程。记录按 PID 排序，包含系统能提供的进程名、父 PID、可执行文件路径、用户 ID、启动时间、累计用户及内核 CPU 时间、常驻内存和线程数。受保护字段留空。权限、沙箱和 PID 命名空间会限制能看到的范围，进程退出后 PID 可能被复用。
+
+在应用启动入口获取 `AcquireSingleInstance()`，并持有核验成功的句柄直至应用结束。再次启动时，新实例会收到 `ErrorCode::CONFLICT`，可据此退出。Windows 和 POSIX 目标都使用应用数据目录下的系统文件锁，进程异常退出后系统会释放锁。锁文件可以保留在数据目录中。各入口必须使用同一个应用 ID 和数据目录。未接入默认数据目录的宿主可传入自己的绝对应用数据路径。
+
+```cpp
+auto system = XOS::Platform::CreateBackend({.application_id_ = "com.example.app"});
+auto instance = system->AcquireSingleInstance();
+if (const auto* error = std::get_if<XOS::Platform::Error>(&instance)) {
+    return error->code_ == XOS::Platform::ErrorCode::CONFLICT ? 0 : 1;
+}
+// Keep instance in scope during application startup and the main loop.
+```
+
+## 移动端宿主
+
+Android 把后端构建为 `libplatform_backend.so`。安装后的 `share/nxr/platform/android-host` 包含宿主 Gradle 库、manifest 和 R8 规则。该库注册启动组件来加载原生库并保存应用上下文。业务 C++ 通过 `CreateBackend()` 调用共享库公开的适配器接口。
+
+配置发行构建时指定共享 C++ 运行库。将 `arm64-v8a` 替换为宿主需要打包的 ABI。
+
+```sh
+xmake f -P components/platform -p android -a arm64-v8a --ndk=/path/to/ndk --runtimes=c++_shared -m release
+xmake build -P components/platform platform_backend
+xmake install -P components/platform -o /path/to/android-sdk platform_backend
+```
+
+在宿主项目的 `settings.gradle.kts` 加入模块路径，并在应用的 `build.gradle.kts` 依赖该模块。使用宿主配置的 Android Gradle 插件版本。
+
+```kotlin
+// settings.gradle.kts
+include(":nxr-platform-host")
+project(":nxr-platform-host").projectDir = file("path/to/pet/components/platform/backend/impls/android/host")
+
+// app/build.gradle.kts
+dependencies {
+    implementation(project(":nxr-platform-host"))
+}
+```
+
+宿主应用按 ABI 打包 xmake 构建的 `libplatform_backend.so` 和同一套 NDK 的 `libc++_shared.so`。宿主其他链接该库的 native 目标也使用 `c++_shared`。打开网页和设置时，宿主应用应处于可见状态。Android 的临时目录使用私有缓存目录。
+
+iOS 和 visionOS 的网页和本应用设置入口在应用活跃时由后端提交给系统。从后台线程调用时，后端会把请求投递到主线程。基础信息和沙盒目录可通过默认工厂查询。
+
+## 穿戴、空间计算和电视设备
+
+- watchOS 返回 `OperatingSystem::WATCHOS`。支持沙盒目录、存储空间、系统信息、内存、时钟、电池电量和充电状态、蓝牙状态、应用音频输出音量及路由、日历读取和本地通知提醒。电量和充电状态通过采样获取，watchOS 9 起接收低电量模式变化的原生通知。系统日历写入、系统提醒事项、托盘、全局输入和文件监听返回 `UNSUPPORTED`。
+- Wear OS 使用 Android 宿主。声明 `android.hardware.type.watch` 的 Android 运行时返回 `OperatingSystem::WEAR_OS`。场景所需的硬件、系统 API 和授权由后端检查，应用继续使用相同的状态和操作接口。
+- HarmonyOS 原生应用运行时将设备类型报告为 `wearable` 或 `liteWearable` 时，返回 `OperatingSystem::HARMONYOS_WEARABLE`。具体能力由设备上的 NDK 接口决定。只能运行轻量应用且无法载入 C++ 库的设备需要相应宿主适配。
+- visionOS 返回 `OperatingSystem::VISIONOS`。接入沙盒目录、系统信息、内存、存储空间、时钟、供电、蓝牙、应用音频、剪贴板、日历和提醒，以及打开网页和本应用设置。头显物理亮度、全局输入、托盘和文件监听返回 `UNSUPPORTED`。
+- tvOS 返回 `OperatingSystem::TVOS`。支持临时目录、可清理的缓存目录、存储空间、系统信息、内存和时钟。时钟、蓝牙和应用音频状态支持通知，音频设备限当前会话可见的端口。持久应用目录、文件监听、输出音量写入和系统日历接口返回 `UNSUPPORTED`。[Apple TV 文件存储范围](https://developer.apple.com/videos/play/wwdc2023/10256/)
+
+watchOS、tvOS 和 visionOS 分别使用其 Xcode SDK 构建。以下命令面向设备。模拟器将 `--appledev` 改为 `simulator`，Apple Silicon 模拟器使用 `-a arm64`。
+
+```sh
+xmake f -P components/platform -p watchos -a arm64_32 --appledev=watchtv --target_minver=9.0 -m release
+xmake build -P components/platform platform_backend
+xmake f -P components/platform -p applexros -a arm64 --target_minver=1.0 -m release
+xmake build -P components/platform platform_backend
+xmake f -P components/platform -p appletvos -a arm64 --appledev=appletv --target_minver=15.0 -m release
+xmake build -P components/platform platform_backend
+```
+
+Garmin Connect IQ、Fitbit OS 等使用各自应用运行时的设备需要独立宿主。当前的 C++ 静态库无法直接部署到这些运行时。Tizen 穿戴设备尚无专用后端。
+
+## 状态与变化订阅
+
+`GetStatus()` 覆盖垃圾桶、电池与供电、系统时间、蓝牙、音量、Wi‑Fi、亮度、日历访问状态和全局鼠标位置。`Query(StatusTopic, StatusOperation::SUBSCRIBE)` 返回当前可用性和预计的观测来源，`StatusEvent::source_` 返回本次订阅实际使用的来源。`Query(SystemControl)` 查询写入能力。快照中的空字段表示当前数据源无法判断，例如电量、外部供电和充电状态可以分别缺失。
+
+```cpp
+using namespace XOS::Platform;
+
+auto system = CreateBackend();
+auto initial = system->GetPowerStatus();
+auto subscription = system->Subscribe(StatusTopic::POWER, [](const StatusEvent& event) {
+    if (const auto* snapshot = std::get_if<StatusValue>(&event.current_)) {
+        if (const auto* power = std::get_if<PowerStatus>(snapshot)) {
+            // 使用电量、接电与充电状态。空字段代表当前数据源无法判断。
+        }
+    }
+});
+// 保留返回的 StatusSubscription。调用 Cancel() 或销毁句柄即可取消。
+```
+
+订阅先发初始快照，之后在后台线程串行回调。回调抛出 C++ 异常后，订阅仍会接收后续更新。系统时钟报告跳变、时区或 UTC 偏移变化，普通秒数增长不触发回调。日历数据变化通过 `StatusEventReason::INVALIDATED` 通知。收到后可用日历查询接口重新读取所需的时间区间，即使日历访问权限快照和上一条事件相同。
+
+原生通知到达时会立即唤醒订阅并刷新快照。订阅支持以下三种观测来源。
+
+- `NATIVE` 由原生通知触发更新。
+- `NATIVE_AND_SAMPLED` 同时接收原生通知并按间隔采样，用于原生通知只覆盖部分字段的状态。
+- `SAMPLED` 按间隔读取快照。原生源暂时失效时可进入这一模式，并尝试重新连接。
+
+采样间隔默认 2 秒，可通过 `SubscribeOptions` 调整。使用 `std::chrono::milliseconds::max()` 关闭周期采样。原生源仍会单独尝试连接，连接成功后刷新并报告观测来源变化。一组接近的系统通知可能合并为一次刷新。没有周期读取时，系统读取失败或服务暂时不可用会触发退避重试，恢复后继续按原来的方式观测。权限错误和不支持只按订阅原有的更新条件重新查询。
+
+外部线程调用 `Cancel()` 会等待正在执行的回调结束，并释放回调捕获的对象。后端回调或其捕获对象的析构函数也可以发起取消，正在执行的回调允许先返回再释放资源，以免互相等待。已经启动的系统读取可以在后台结束。宿主退出时可调用 `CancelAndWait(timeout)`，确认该订阅的原生注册和回调对象已经释放。超时返回 `false` 时，取消请求仍然有效，可在之后用同一个句柄再次等待。后端回调中调用该接口会立即返回当前清理状态。
+
+- macOS 接入垃圾桶目录、供电、时钟、CoreBluetooth、CoreAudio、CoreWLAN、显示拓扑和 EventKit 通知。持续亮度变化由采样补足。
+- iOS 和 visionOS 接入电池、时钟、蓝牙、输出音量和路由、剪贴板及 EventKit 通知。iOS 另外接入前台屏幕亮度。普通应用的 Wi‑Fi 信号强度不可用。
+- watchOS 接入时钟、蓝牙、音频路由及 EventKit 通知。电量和充电状态通过采样补足，支持低电量模式的系统同时接收原生通知。
+- Windows 接入 Shell 回收站、供电与时钟消息、WASAPI、原生 WLAN、可用的 WinRT Radio 及 WMI 显示亮度事件。显示器和驱动决定亮度数据来源。
+- Linux 使用内核文件、时钟和设备事件，以及系统存在时的桌面垃圾桶、BlueZ、NetworkManager 和 PulseAudio 事件源。
+- Android 使用宿主广播、内容观察器和音频设备回调。音量变化也通过周期采样补足。
+- HarmonyOS 使用 CommonEvent 订阅系统时间和供电变化，并在支持的版本上使用 AudioKit 订阅媒体音量变化。
+
+- 垃圾桶结果包含实际范围。Windows 查询 Shell 回收站，macOS 查询主卷垃圾桶，Linux 可用 GIO 时使用桌面垃圾桶并在需要时回退到 XDG 主目录，Android 仅查询可见的回收媒体。
+- Linux 供电查询忽略内核标记为外设的供电，识别固定和可编程 USB-PD 输入。外接电源无法确定时保留空字段。多个已知输入类型同时在线时，`external_power_` 为真，`source_` 为 `UNKNOWN`。
+- Windows 输出音量使用系统端点，Linux 使用 WirePlumber 默认输出，Android 调整媒体流，macOS 查询可写的输出设备属性。iOS 和 HarmonyOS 原生接口提供音量读取。Windows 使用支持亮度控制的主显示器设备，macOS 使用公开 IOKit 参数，Linux 使用可访问的背光设备，Android 使用系统亮度设置值，iOS 使用当前前台窗口场景的亮度。
+- Android 蓝牙在允许时可交由系统确认开启，API 33 起本适配器将直接关闭标记为不支持。Android 的系统亮度写入需要「修改系统设置」权限，可以用 `OpenSettings(SettingsPage::WRITE_SYSTEM_SETTINGS)` 打开对应授权页。Apple 宿主在 `Info.plist` 声明 `NSBluetoothAlwaysUsageDescription` 后，可调用 `RequestBluetoothAccess()` 走系统授权。
+- Windows 蓝牙使用可用的 C++/WinRT Radio SDK。macOS 使用 CoreWLAN 读取 RSSI，Windows Native Wi‑Fi 和 Linux NetworkManager 回传系统质量值，Android 回传可访问链路的 RSSI。iOS 的普通应用缺少通用 RSSI 入口。Wi‑Fi 接口只读取本机链路状态。
+
+## 文件监控
+
+Windows、Linux 和 macOS 支持 `WatchFiles()`。其他平台的 `Query(Capability::FILE_WATCH)` 和 `WatchFiles()` 直接返回 `UNSUPPORTED`。
+
+用 `WatchFiles()` 监听单个文件或目录，回调接收 `CREATED`、`MODIFIED`、`DELETED` 和扫描失败时的 `ERROR`。目录默认只观察直接子项。开启 `recursive_` 后会观察子目录，目录符号链接作为单个条目处理。事件路径为绝对路径，指定路径是否可读由 `WatchFiles()` 返回。
+
+```cpp
+auto watch = system->WatchFiles(
+    "/path/to/observed-directory",
+    [](const XOS::Platform::FileEvent& event) {
+        if (event.kind_ == XOS::Platform::FileEventKind::CREATED) {
+            // Handle the new entry at event.path_.
+        }
+    },
+    {.recursive_ = true});
+```
+
+保留返回的订阅句柄即可继续监听。外部线程调用 `Cancel()` 或销毁句柄会等待正在执行的回调结束及原生资源释放。需要限制等待时间时可调用 `CancelAndWait(timeout)`。返回 `true` 表示原生注册和回调捕获对象均已释放，返回 `false` 表示已请求取消，可以保留句柄稍后再次等待。后端回调内发起取消会立即返回当前清理状态。单个文件可以在监听开始时尚未创建，其父目录需要可读。
+
+Windows 使用 `ReadDirectoryChangesW` 和 IOCP，Linux 使用 inotify，macOS 使用 FSEvents。Linux 递归监听会注册真实子目录，目录结构变化或事件队列溢出时会重建监听。适配器会在原生通知后合并扫描，同时按 `interval_` 定期核对，默认间隔为 250 毫秒。原生注册暂不可用时继续通过扫描检测变化，并自动重试注册。
+
+已有条目用作基线。重命名按旧路径删除和新路径创建报告。能获取文件标识时，同路径的文件替换报修改。目录替换会先报告旧目录及监控范围内的子项删除，再报告新目录及其子项创建。监控路径暂时消失时，订阅会绑定到最近存在的上级目录，并独立核对目录身份以便及时恢复。两次扫描之间的变化可能合并，短暂创建后立即删除的条目可能没有回调。扫描失败会报告 `ERROR` 并保留最近一次完整快照供重试使用。
+
+在各桌面系统上可分别运行 `xmake test -P components/platform platform_file_watch_tests/file_changes` 和 `xmake test -P components/platform platform_file_watch_tests/native_notifications`。原生通知测试使用 30 秒的扫描周期，验证递归事件、新建子目录以及同路径替换目录的回调。
+
+## 剪贴板、USB 和音频设备
+
+公共接口由 `platform/adapter.h` 导出。可用 `Query(StatusTopic, StatusOperation)` 检查 `CLIPBOARD`、`USB`、`AUDIO_DEVICES` 和 `AUDIO`，用 `Query(SystemControl::CLIPBOARD_TEXT)` 查询剪贴板写入能力。
+
+- `GetClipboardText()` 和 `SetClipboardText()` 读写最多 64 KiB 的 UTF-8 纯文本。空字符串是有效内容，空 optional 表示系统没有提供纯文本。`SubscribeClipboard()` 回调只返回 revision 或读取错误。Windows 使用系统通知，macOS 检查 AppKit change count。Linux X11 使用 XFixes 监听选区变化，可以在关闭采样时收到重复复制和非文本选区的更新，监听过程只读取选区元数据。构建机需要 XCB 和 XFixes 开发头文件，运行环境需要 `libxcb` 和 `libxcb-xfixes`。缺少 XFixes 时可回退采样。Wayland 通过 `wl-clipboard` 采样文本，同文本和非文本变更可能合并。Linux 显式读写使用本地 `wl-clipboard` 或 `xclip`。Android 读写受系统前台规则约束。iOS 和 visionOS 的文本读写在前台应用的主线程调用，后台查询 revision 会请求主线程刷新并返回最近的快照。
+- `GetUsbDevices()` 返回当前可见的 USB 设备。`SubscribeUsbDevices()` 从初次成功扫描建立基线，随后按批报告 `ATTACHED` 和 `DETACHED`。短时间内的通知可能合并。读取失败会报告错误，并在恢复后与最近一次成功读取比较。Android 需支持 USB Host，拔出由系统广播唤醒，插入通过采样发现。iOS 普通应用不提供通用 USB 设备清单。
+- `GetAudioDevices()` 和 `SubscribeAudioDevices()` 查询和订阅耳机、麦克风及扬声器。`HasMicrophone()` 和 `HasSpeaker()` 检查连接状态。空 optional 表示驱动或当前应用路由无法判定。可用 `built_in_` 区分内置和外接设备。Linux 需要支持 JSON 输出的 `pactl` 以及 PulseAudio 或 PipeWire PulseAudio 兼容服务。
+- `GetOutputVolume()` 读取当前输出音量，`GetAudioStatus()` 同时读取音量、静音和系统提供的输出标识。`SubscribeAudioStatus()` 先回调初始音频状态，再回调变化。音量范围为 0 到 100，系统未报告数值时返回空 optional。Linux 优先使用 `pactl`，也可通过 WirePlumber 的 `wpctl` 读取和采样。
+- HarmonyOS 在 SDK 和运行时提供相应接口时使用 AudioKit、Pasteboard 和 UsbManager。音量需要 AudioKit API 20，音频设备需要 AudioKit API 12，通用 USB Host 枚举需要 HarmonyOS 26.0.1 以上版本的 UsbManager C API。
+
+所有订阅在各自工作线程串行回调。订阅句柄销毁或调用 `Cancel()` 后结束监听。
+
+```cpp
+auto volume = system->GetOutputVolume();
+auto volumeWatch = system->SubscribeAudioStatus([](const XOS::Platform::StatusEvent& event) {
+    if (const auto* snapshot = std::get_if<XOS::Platform::StatusValue>(&event.current_)) {
+        const auto& audio = std::get<XOS::Platform::AudioStatus>(*snapshot);
+        // Use audio.volume_percent_ and audio.muted_.
+    }
+});
+```
+
+## 摄像头和输入设备
+
+- `GetCameras()` 返回系统捕获服务可见的摄像头标识。`GetCameraCount()` 和 `HasCamera()` 使用同一清单。系统可能把多镜头组合成一个逻辑设备。枚举仅请求设备元数据。
+- `GetInputDevices()` 返回设备类型、标识和系统可提供的名称。使用 `HasInputDevice(InputDeviceKind::KEYBOARD)` 等接口检查键盘、鼠标、触控板和手柄。`supported_kinds_` 列出适配器能区分的设备类型。同一设备可暴露多个类型。设备标识用于当前提供者的设备比对。
+- `SubscribeCameras()` 和 `SubscribeInputDevices()` 先交付初始快照，再交付设备清单变化。`Query(StatusTopic::CAMERAS, operation)` 和 `Query(StatusTopic::INPUT_DEVICES, operation)` 返回能力状态及订阅的观测来源。
+- 摄像头支持 Windows、Linux、macOS、Android、HarmonyOS，以及系统版本支持的 iOS、tvOS 和 visionOS。Linux 使用可访问的 V4L2 设备节点。Android 使用 `CameraManager`，HarmonyOS 需要 CameraKit API 11 或更新版本。Apple 使用 AVFoundation，tvOS 需要 17.0 或更新版本，visionOS 需要 2.1 或更新版本。
+- 输入设备使用 Windows Raw Input、Linux 内核设备属性、macOS IOKit、Android `InputManager`、HarmonyOS InputKit API 13 和 Apple 移动端的 Game Controller 框架。iOS、tvOS 和 visionOS 通过公开接口获取框架可见的配件，独立的触控板查询返回 `UNSUPPORTED`。
+
+## 网卡和本机 IP 地址
+
+`GetNetworkInterfaces()` 枚举当前进程可见的网络接口，包括物理网卡、VPN、虚拟网卡和回环接口。每项包含接口标识、名称、可见的 MAC 地址、连接状态和已分配的 IPv4/IPv6 地址。IP 地址记录同时提供可读取的前缀长度和 IPv6 作用域 ID。MAC 地址受系统权限和随机化策略影响，系统隐藏时为空。查询读取本机信息，无需建立网络连接或请求公网服务。
+
+`Query(StatusTopic::NETWORK_INTERFACES, StatusOperation::READ)` 查询读取能力。`SubscribeNetworkInterfaces()` 先交付初始清单，再报告网卡或地址变化，系统通知覆盖不足时由采样补充。平台不提供网卡清单时返回 `UNSUPPORTED`。
+
+## 全局鼠标位置
+
+用 `GetPointerPosition()` 读当前位置，用 `SubscribePointerPosition()` 获取初始坐标和后续移动。坐标向右、向下增大。macOS 和 Windows 以主屏左上角为原点，副屏坐标可以为负数。X11 以根窗口左上角为原点。macOS 返回屏幕点，Windows 和 X11 返回屏幕像素。
+
+```cpp
+using namespace XOS::Platform;
+
+auto system = CreateBackend();
+auto pointer = system->SubscribePointerPosition([](const StatusEvent& event) {
+    if (const auto* snapshot = std::get_if<StatusValue>(&event.current_)) {
+        if (const auto* point = std::get_if<PointerPosition>(snapshot)) {
+            // Use point->x_ and point->y_ in desktop coordinates.
+        }
+    }
+});
+```
+
+macOS、Windows 和具备 XInput2 的本地 X11 会话优先使用系统移动通知。macOS 可以用 `Query(SystemControl::REQUEST_POINTER_ACCESS)` 查询监听权限，并从应用主线程显式调用 `RequestPointerAccess()`。没有原生事件时，有效坐标仍可按默认约 33 毫秒的间隔采样。一次回调提供最新观测位置，连续移动可以合并为一次更新。Wayland、Android、iOS 和 HarmonyOS 当前不提供全局坐标。
+
+## 全局快捷键和系统托盘
+
+用 `Query(Capability::GLOBAL_SHORTCUT)` 和 `Query(Capability::SYSTEM_TRAY)` 查询当前会话的能力。两个创建接口都返回可移动的句柄，销毁句柄可以释放注册。回调由后端工作线程串行执行。
+
+```cpp
+using namespace XOS::Platform;
+
+auto system = CreateBackend();
+auto shortcut = system->SubscribeGlobalShortcut(
+    {ShortcutKey::K, ShortcutModifier::CONTROL | ShortcutModifier::ALT},
+    [] { /* Handle the shortcut activation. */ });
+
+TrayItemOptions tray;
+tray.tooltip_ = "Pet";
+tray.menu_ = {{1, "Open"}};
+auto item = system->AddTrayItem(tray, [](const TrayEvent& event) {
+    if (event.kind_ == TrayEventKind::MENU_ACTION && event.menu_id_ == 1) {
+        // Handle the selected system menu action.
+    }
+});
+```
+
+- macOS 支持系统快捷键和菜单栏状态项。创建时需要在应用主线程调用，并运行应用事件循环。从其他线程取消时会停止业务回调，原生资源由主循环释放。字母键使用 macOS 的 ANSI 虚拟键位。
+- Windows 支持全局快捷键和通知区域图标。自定义图标使用本地 ICO 文件。Explorer 重启时会恢复已发布的托盘图标。暂时发布失败时会退避重试，移除图标时取消重试。
+- Linux 支持本地 X11 会话的快捷键。构建需要 XCB 和 X11 头文件，运行时加载系统 XCB。Wayland 全局快捷键目前不可用。
+- Linux 托盘使用本地会话总线上的 StatusNotifierWatcher 和 D-Bus 菜单，支持提供该服务的 X11 或 Wayland 桌面。构建时通过 `pkg-config` 检测 `gio-2.0`。默认图标由桌面主题提供，编译时检测到 `gdk-pixbuf-2.0` 时可以传本地图标文件。启用这些适配器的发行包需要带上对应运行库。桌面 watcher 或会话总线重启后，已发布的托盘项会退避重试，并在当前会话地址重新可用后恢复菜单。移除托盘项会取消连接、重新发布及待执行的重试。
+- Linux 自定义图标从同一次打开的普通文件读取并解码。源文件上限为 8 MiB，源图像宽高上限各为 4096 像素。
+- Android、iOS、HarmonyOS 的这两项能力目前返回不支持。
+
+同一有效句柄可被多个线程取消。外部取消会等待正在执行的业务回调结束，并释放回调捕获的对象。后端回调发起取消时，由工作线程释放注册和捕获对象。移动或销毁句柄时，调用方应确保其他线程已经结束对该句柄的访问。快捷键与托盘每个句柄最多保留 256 个待处理事件，回调长时间阻塞时，超出容量的新事件会丢弃。
+
+## 登录自启动
+
+用 `Query(Capability::LOGIN_STARTUP)` 查询能力，用 `GetLoginStartup()` 读取状态，用 `SetLoginStartup(bool)` 开启或关闭。这里管理当前用户登录时的应用启动。
+
+- macOS 13+ 的签名应用包通过 ServiceManagement 注册。首次注册前没有登录项时返回 `DISABLED`，可以直接调用 `SetLoginStartup(true)`。登记后系统可能要求用户批准，此时返回 `AWAITING_APPROVAL`。
+- Windows 使用当前用户的 Run 注册项，Linux 使用 XDG Autostart。两者返回 `REGISTERED` 表示登录项已登记，实际启动由系统和用户设置决定。Linux 通过原子替换写入登录项，读取时对文件类型和大小设限。
+- Android（含 Wear OS）、iOS、watchOS、visionOS 和 HarmonyOS 的登录自启动查询、读取和设置均返回 `UNSUPPORTED`。系统调度的后台任务由各平台宿主管理。
+
+## 日历和提醒
+
+`Query(ScheduleCapability)` 分别检查日历读取、写入、系统提醒事项和应用通知。日历查询使用开始与结束时间区间，时间统一传入 `std::chrono::system_clock::time_point`。
+
+- macOS / iOS 使用 EventKit。通过 `RequestScheduleAccess()` 在用户操作时请求授权。写入默认日历可用仅写权限，列出日历、查询事件或指定日历 ID 需要完整访问。宿主按系统版本配置 Calendar 和 Reminders 对应的 `Info.plist` 用途说明，以及 macOS 沙盒所需权限。
+- Android 使用 CalendarContract。在应用权限中授权读写日历后，可以列出日历、查询事件并创建带提前提醒的事件。没有唯一的主日历或可写日历时，调用方通过 `calendar_id_` 选择。提醒需要应用通知权限及已启用的提醒频道，用户可用 `OpenSettings(SettingsPage::THIS_APP)` 进入设置。关闭通知后仍可取消已安排的提醒。
+- `AddSystemReminder()` 在支持 EventKit 的平台写入系统提醒事项。`ScheduleLocalReminder()` 用应用通知实现提醒，并通过回调返回系统提交结果。同 ID 可更新，`CancelLocalReminder()` 取消待触发提醒。Android 在没有精确闹钟权限或提交时精确闹钟被拒绝的情况下使用非精确闹钟，设备重启后需要由宿主根据自己的持久数据重新安排。
+- macOS 和 iOS 按提醒 ID 排定本地通知的提交和取消顺序。已开始提交的操作按顺序回调，即使后来提交的系统操作立即完成。回调中可以再提交提醒。取消会在已开始的提交完成后请求移除，排队中被替换的请求可立即收到 `CANCELLED`。
+- Windows、Linux 和 HarmonyOS 的日历及提醒目前由统一接口返回不支持。
+
+## HarmonyOS
+
+从项目根目录使用 HarmonyOS SDK 构建独立后端。架构按 SDK 支持列表选择。
+
+```sh
+xmake f -P components/platform -p harmony -a arm64-v8a --toolchain=hdk --sdk=/path/to/harmony/native
+xmake build -P components/platform platform_backend
+```
+
+如果 SDK 将 libc++ 头文件放在 `native/llvm/include/libcxx-ohos/include/c++/v1` 且编译器无法自动找到该目录，可在配置时通过 `--cxflags` 添加对应的 `-isystem` 搜索路径。
+
+本实现包含基础系统信息、内存、临时目录、存储空间、系统时钟，以及动态可用的原生 NDK 电量和外部供电（API 13）与媒体音量读取（API 20）。蓝牙、Wi‑Fi、屏幕亮度、日历与提醒仍需接入 ArkTS 宿主桥接，当前能力查询返回不支持。鸿蒙旧机型的 Android 兼容运行和 HarmonyOS NDK 目标分开验收。
+
+## 验证
+
+桌面目标可用 `xmake test -P components/platform --group=platform-release` 执行发布测试组。Linux 托盘可用 `--nxr_platform_linux_tray=required` 在配置时要求 GIO，发布测试也会要求私有 D-Bus 集成通过。默认值 `auto` 按依赖启用，`disabled` 关闭 Linux 托盘构建。
+
+安装后可用独立消费项目验证 SDK。桌面使用本机工具链，交叉构建时为 CMake 指定与 SDK 一致的目标工具链。冒烟测试连续创建和释放 8 个后端，逐次确认时钟订阅交付初始快照、取消后释放回调对象，并检查文件监控的能力查询和错误返回是否一致。
+
+```sh
+cmake -S benchmark/tests/platform-sdk-consumer -B /path/to/smoke-build -DCMAKE_PREFIX_PATH=/path/to/sdk
+cmake --build /path/to/smoke-build
+ctest --test-dir /path/to/smoke-build --output-on-failure
+```
+
+当交叉工具链只从目标搜索根目录查找包时，传入 `-DNXRPlatform_DIR=/path/to/target-sdk/lib/cmake/NXRPlatform` 可直接指定目标架构的安装包。
+
+WASI Preview 1 可用 `node benchmark/platform/verify-wasi-sdk.cjs /path/to/platform_sdk_consumer` 运行同一个消费程序。验收覆盖宿主环境、映射目录内的临时文件和应用数据写入、`HOME` 回退，以及相对或未映射的目录。
+
+iOS、tvOS 和 visionOS 的消费项目生成测试 `.app`。应用启动后在后台执行同一组检查，主线程处理系统通知。应用界面显示结果，应用数据容器的 `tmp/nxr-platform-sdk-result.txt` 同时记录 `PASS` 或 `FAIL`。在已启动的对应模拟器中可使用 `xcrun simctl install` 和 `xcrun simctl launch --terminate-running-process`，应用 ID 为 `org.nxr.platform-sdk-test`。运行结果可在 `xcrun simctl get_app_container booted org.nxr.platform-sdk-test data` 返回的目录读取。
+
+`xmake test -P components/platform platform_tests/platform` 在桌面目标验证目录、资源信息、进程枚举和详情、单实例锁的互斥和释放、进程匹配、输入验证、并发取消和回调内取消。macOS 额外验证长采样间隔下的原生时钟通知。Linux 上另外在临时配置目录中验证登录项的注册、关闭及异常文件处理。
+
+`xmake test -P components/platform platform_status_recovery_tests/native_recovery` 使用可控制的状态源验证首次连接失败后仍能恢复原生订阅，以及关闭周期采样后，连接失败的重试不会额外读取状态。
+
+`xmake test -P components/platform platform_status_recovery_tests/retired_callbacks` 验证已卸载的原生观察者延迟回调时，替代观察者仍可正常报告变化。
+
+`xmake test -P components/platform platform_status_recovery_tests/cross_cancel` 验证状态订阅与桌面事件回调能够互相取消，待处理事件会被丢弃，原生注册和捕获对象会释放。文件监听的互相取消在 `platform_file_watch_tests/file_changes` 中验证。
+
+`platform_status_recovery_tests` 的 `read_recovery`、`clock_extremes` 和 `cancel_drain` 用例分别验证关闭采样时的临时错误恢复、系统时间极值之间的前后跳变，以及有超时的注销和资源回收。Android、iOS、watchOS、tvOS、visionOS 和 HarmonyOS 目标也可构建该测试程序，在对应运行环境中使用 `--read-recovery`、`--clock-extremes` 和 `--cancel-drain` 运行。该程序使用进程内测试适配器，移动端的系统通知还需用接入真实后端的宿主验证。
+
+同一程序的 `--cancel-registration` 验证取消后正在返回的重连不会追加系统读取。`--sampled-registration-recovery` 验证关闭定期采样时，恢复的原生注册仍刷新一次快照，即使该注册的观测来源仍为 `SAMPLED`。
+
+`--subscription-reentry` 验证回调内替换当前订阅。`--schedule-reentry` 验证回调内查询、提交提醒和取消活动中的订阅，并验证重复原生完成只交付一次。`--reminder-reentry` 验证同 ID 的提醒被连续替换时，完成回调仍按顺序串行执行。
+
+watchOS、tvOS 和 visionOS 构建中的 `platform_apple_target_tests` 链接实际后端，用于验证系统标识和不支持能力的查询、调用及订阅结果。tvOS 和 visionOS 的独立消费应用启动时也运行这些检查。
+
+`xmake test -P components/platform platform_status_recovery_tests/peripherals` 验证 UTF-8 剪贴板读写和边界检查、USB 插拔批次和恢复、耳机状态与音量回调。该用例使用进程内测试适配器。
+
+macOS 可将 `platform_tests` 放入临时签名的 `.app`，使用以 `org.nxr.platform-startup-test.` 开头且唯一的 bundle ID。这个用例验证首次注册、状态查询、注销及重复关闭。
+
+```sh
+open -n -W --stdout /tmp/nxr-startup-test.out --stderr /tmp/nxr-startup-test.err \
+    /path/to/StartupTest.app --args --mac-login-startup
+```
+
+通过时标准输出记录 `macOS login startup registration and cleanup passed`，失败原因写入标准错误。
+
+桌面目标可用 `xmake test -P components/platform platform_file_watch_tests/file_changes` 验证文件创建、修改、删除、递归范围和取消。
+
+`platform_file_watch_recovery_tests/retired_callbacks` 模拟监控路径重新绑定，确认已卸载的文件观察者发送断线事件时，新观察者继续工作。
+
+`platform_file_watch_recovery_tests/cancel_drain` 验证取消期间原生观察者可以再次发出通知，以及回调内取消、等待超时、再次等待和最终释放资源的行为。
+
+Linux 上可运行 `xmake test -P components/platform platform_linux_command_tests/command_output`。测试覆盖本地系统命令的读取和退出超时、输出上限、权限错误、标准输入隔离和子进程回收。查询和事件监听使用的命令在独立进程组中运行，超时或取消时清理仍在该组内的进程。普通同步查询中的每条系统命令默认最多等待 5 秒，需要系统授权的电源操作有独立超时。
+
+Linux 发布组的 `platform_linux_clipboard_tests/helpers` 验证纯文本字节保真、空和非文本选区、错误脱敏、只通过元数据探测能力，以及读写能力独立判断。装有 `Xvfb` 和 `xclip` 的 Linux 环境可通过 `xmake f -P components/platform --nxr_platform_linux_x11_tests=y` 启用集成测试。运行 `xmake test -P components/platform --group=platform-linux-x11` 可在独立 X 服务器上验证采样关闭时的原生通知和重启恢复。
+
+Linux 上可运行 `xmake test -P components/platform platform_linux_power_tests/power_status`。测试使用独立的 sysfs 电源数据，覆盖 USB-PD 可编程供电、外设供电、输入状态缺失和多个供电类型同时在线。
+
+Linux 上可运行 `xmake test -P components/platform platform_linux_tray_tests/status_notifier` 检查菜单和图标协议数据。安装 `dbus-daemon` 后，同一测试会启动隔离会话总线，验证首次注册、菜单回调、watcher 和总线分别重启后的恢复，以及断线期间移除。测试不会修改当前桌面的托盘状态。

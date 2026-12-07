@@ -1,0 +1,168 @@
+/**
+ * @file test-tempfile.cc
+ * @brief Verifies private name reservation, lifecycle modes and transactional spool rollover.
+ */
+
+#include "../../../../common/files/tempfile/tempfile.h"
+#include "../../../../common/diagnostics/check.h"
+#include "../../../../common/functional/scope-exit.h"
+#include "../../../../common/path/path.h"
+
+#include <cstdlib>
+#include <optional>
+#include <string>
+
+namespace XOS::Common::Tests {
+namespace {
+
+#if defined(__unix__) || defined(__APPLE__)
+/**
+ * @brief Verify that a stale TMPDIR does not prevent using a writable TEMP directory.
+ * @param root Private writable parent provided by the test.
+ */
+void CheckTemporaryRootFallback(const std::filesystem::path& root) {
+    // Retain independent copies because setenv may invalidate pointers returned by getenv.
+    const char* const previousTmpDir = std::getenv("TMPDIR");
+    const char* const previousTemp   = std::getenv("TEMP");
+    const auto tmpDir = previousTmpDir ? std::optional<std::string>(previousTmpDir) : std::nullopt;
+    const auto temp   = previousTemp ? std::optional<std::string>(previousTemp) : std::nullopt;
+    const ScopeExit restore([&]() noexcept {
+        if (tmpDir) {
+            setenv("TMPDIR", tmpDir->c_str(), 1);
+        } else {
+            unsetenv("TMPDIR");
+        }
+        if (temp) {
+            setenv("TEMP", temp->c_str(), 1);
+        } else {
+            unsetenv("TEMP");
+        }
+    });
+    const auto      missing = root / "missing-temp-root";
+    CHECK(setenv("TMPDIR", missing.c_str(), 1) == 0);
+    CHECK(setenv("TEMP", root.c_str(), 1) == 0);
+
+    std::error_code nativeError;
+    static_cast<void>(std::filesystem::temp_directory_path(nativeError));
+    const auto directory = XOS::Common::TemporaryDirectory::Create();
+    CHECK(directory);
+    if (nativeError) {
+        CHECK(directory.GetValue().Path().parent_path() == root);
+    }
+}
+#endif
+
+/**
+ * @brief Exercise automatic and caller-managed deletion with explicit name fragments.
+ * @param root Private parent provided by the test.
+ */
+void CheckLifetimes(const std::filesystem::path& root) {
+    using namespace XOS::Common::TempFile;
+    const NameOptions options{root, "prefix-", ".temp"};
+    auto              persistent = MkSTemp(options);
+    CHECK(persistent && persistent.GetValue().path_.parent_path() == root);
+    const auto spelling = XOS::Common::Path::BaseName(persistent.GetValue().path_);
+    CHECK(spelling.starts_with("prefix-") && spelling.ends_with(".temp"));
+    CHECK(!persistent.GetValue().file_.Close());
+    CHECK(XOS::Common::Path::IsFile(persistent.GetValue().path_));
+#ifndef _WIN32
+    const auto mode = std::filesystem::status(persistent.GetValue().path_).permissions();
+    CHECK(
+        (mode & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) ==
+        std::filesystem::perms::none);
+#endif
+    auto defaultNamed = NamedTemporaryFile(options);
+    CHECK(defaultNamed && !defaultNamed.GetValue().Path().empty());
+    const auto onClose = defaultNamed.GetValue().Path();
+    CHECK(!defaultNamed.GetValue().Close() && !XOS::Common::Path::LExists(onClose));
+
+    std::filesystem::path deferred;
+    {
+        auto named = NamedTemporaryFile(options, DeleteMode::ON_DESTRUCTION);
+        CHECK(named);
+        deferred = named.GetValue().Path();
+        CHECK(!named.GetValue().Close() && XOS::Common::Path::LExists(deferred));
+        auto moved = std::move(named).GetValue();
+        CHECK(moved.Path() == deferred);
+    }
+    CHECK(!XOS::Common::Path::LExists(deferred));
+    {
+        const auto keep = NamedTemporaryFile(options, DeleteMode::KEEP);
+        CHECK(keep);
+        deferred = keep.GetValue().Path();
+    }
+    CHECK(XOS::Common::Path::IsFile(deferred));
+    const auto manualDir = MkDTemp(options);
+    CHECK(manualDir && XOS::Common::Path::IsDir(manualDir.GetValue()));
+    std::filesystem::path cleaned;
+    {
+        const auto automatic = TempFile::TemporaryDirectory(options);
+        CHECK(automatic);
+        cleaned = automatic.GetValue().Path();
+    }
+    CHECK(!XOS::Common::Path::LExists(cleaned));
+    {
+        const auto retained = TempFile::TemporaryDirectory(options, false, false);
+        CHECK(retained);
+        cleaned = retained.GetValue().Path();
+    }
+    CHECK(XOS::Common::Path::IsDir(cleaned));
+    const auto rejected = MkSTemp({root, "../escape-", ""});
+    CHECK(!rejected && rejected.GetError() == std::errc::invalid_argument);
+    CHECK(!MkTemp(options) && MkTemp(options).GetError() == std::errc::operation_not_supported);
+}
+
+/**
+ * @brief Check data and position through automatic, forced and failed rollover.
+ * @param root Private parent provided by the test.
+ */
+void CheckSpool(const std::filesystem::path& root) {
+    using namespace XOS::Common::TempFile;
+    auto raw = TemporaryFile({root});
+    CHECK(raw);
+#ifndef _WIN32
+    CHECK(raw.GetValue().Path().empty());
+#endif
+    auto                              spool = SpooledTemporaryFile(4, {root});
+    const std::array<std::uint8_t, 4> data{7, 9, 3, 2};
+    CHECK(spool.Write(data).GetValue() == 4 && !spool.IsRolledOver());
+    CHECK(spool.Seek(File::Origin::CURRENT, 2).GetValue() == 6);
+    CHECK(spool.Write(std::span(data).first(1)).GetValue() == 1 && spool.IsRolledOver());
+    CHECK(spool.Seek(File::Origin::BEGIN, 0).GetValue() == 0);
+    std::array<std::uint8_t, 7> read{};
+    CHECK(spool.Read(read).GetValue() == read.size());
+    CHECK(read == (std::array<std::uint8_t, 7>{7, 9, 3, 2, 0, 0, 7}));
+    CHECK(!spool.Truncate(4) && spool.GetLength().GetValue() == 4);
+    CHECK(spool.Seek(File::Origin::CURRENT, 0).GetValue() == 7 && !spool.Close());
+    CHECK(!spool.Read(read));
+
+    auto forced = SpooledTemporaryFile(0, {root});
+    CHECK(forced.Write(data) && !forced.IsRolledOver() && forced.GetFile());
+    CHECK(forced.IsRolledOver() && forced.GetLength().GetValue() == 4);
+
+    auto unavailable = SpooledTemporaryFile(4, {root / "nonexistent"});
+    CHECK(unavailable.Write(data));
+    CHECK(
+        !unavailable.Write(data) && !unavailable.IsRolledOver() &&
+        unavailable.GetLength().GetValue() == 4);
+    CHECK(unavailable.Seek(File::Origin::CURRENT, 0).GetValue() == 4);
+}
+
+}  // namespace
+
+/**
+ * @brief Verify temporary entry and spool behavior in a private test directory.
+ */
+void TestTempFile() {
+    const auto parent = XOS::Common::TemporaryDirectory::Create();
+    CHECK(parent);
+    CHECK(TempFile::GetTempDir() && TempFile::GetTempDirB());
+    CHECK(TempFile::GetTempPrefixB() == TempFile::GetTempPrefix());
+#if defined(__unix__) || defined(__APPLE__)
+    CheckTemporaryRootFallback(parent.GetValue().Path());
+#endif
+    CheckLifetimes(parent.GetValue().Path());
+    CheckSpool(parent.GetValue().Path());
+}
+
+}  // namespace XOS::Common::Tests

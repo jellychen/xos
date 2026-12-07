@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(ipc_sdk_consumer LANGUAGES CXX)
+find_package(XOSIpc 0.1 CONFIG REQUIRED)
+add_executable(ipc_sdk_consumer main.cc)
+target_link_libraries(ipc_sdk_consumer PRIVATE XOS::Ipc)
+enable_testing()
+add_test(NAME ipc_sdk_consumer COMMAND ipc_sdk_consumer)

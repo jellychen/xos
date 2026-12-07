@@ -1,0 +1,123 @@
+/**
+ * @file context.h
+ * @brief Vulkan instance, device and graphics queue shared by the Vulkan backend.
+ */
+
+#ifndef NXR_ADAPTER_VULKAN_CONTEXT_H
+#define NXR_ADAPTER_VULKAN_CONTEXT_H
+
+#include "../../../platform/surface.h"
+
+#include <string>
+#include <string_view>
+
+#include <vulkan/vulkan.h>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Owns the native Vulkan device and loads host-specific surface creation on demand.
+ */
+class VulkanContext final {
+public:
+
+    /**
+     * @brief Create a Vulkan instance without requiring a host window.
+     */
+    VulkanContext();
+
+    /**
+     * @brief Release the logical device and instance after child resources are destroyed.
+     */
+    ~VulkanContext();
+
+    /**
+     * @brief Disallows duplicating ownership of the owned Vulkan resources.
+     */
+    VulkanContext(const VulkanContext&) = delete;
+
+    /**
+     * @brief Disallows replacing the owned Vulkan resources by copy.
+     */
+    VulkanContext& operator=(const VulkanContext&) = delete;
+
+    /**
+     * @brief Select a graphics queue and create the logical device on first use.
+     * @param surface Optional native Vulkan surface used to require presentation support.
+     */
+    void OpenDevice(VkSurfaceKHR surface = VK_NULL_HANDLE);
+
+    /**
+     * @brief Create a Vulkan presentation surface from the existing host-owned native object.
+     */
+    [[nodiscard]] VkSurfaceKHR CreateSurface(const Surface& surface) const;
+
+    /**
+     * @brief Select a memory type that satisfies the allocation's mask and requested properties.
+     * @param bits Types accepted by the resource's memory requirements.
+     * @param properties Required memory property flags.
+     */
+    [[nodiscard]] uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags properties) const;
+
+    /**
+     * @brief Borrow the name of the selected physical device after OpenDevice().
+     */
+    [[nodiscard]] std::string_view DriverName() const noexcept {
+        return driver_name_;
+    }
+
+    /**
+     * @brief Instance from which this device and any presentation surfaces are created.
+     */
+    VkInstance instance_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Selected device supporting the renderer's graphics operations.
+     */
+    VkPhysicalDevice physical_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Logical device owning shaders, buffers, images, and synchronization objects.
+     */
+    VkDevice device_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Queue shared by graphics, copy and presentation commands.
+     */
+    VkQueue graphics_queue_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Queue family used to create command pools for the device.
+     */
+    uint32_t graphics_family_{};
+
+private:
+
+    /**
+     * @brief Device name advertised by the selected Vulkan implementation.
+     */
+    std::string driver_name_;
+
+    /**
+     * @brief Copy of the selected device's memory-type table.
+     */
+    VkPhysicalDeviceMemoryProperties memory_{};
+
+    /**
+     * @brief Whether this instance enabled the native platform's WSI extensions.
+     */
+    bool surface_enabled_{};
+
+    /**
+     * @brief Whether the chosen device enabled swapchain operations.
+     */
+    bool swapchain_enabled_{};
+};
+
+/**
+ * @brief Preserve the operation and Vulkan VkResult when the driver rejects an operation.
+ */
+void CheckVulkan(VkResult result, const char* operation);
+
+}  // namespace XOS::Nerion::Detail
+#endif

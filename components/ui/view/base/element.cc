@@ -1,0 +1,735 @@
+/**
+ * @file element.cc
+ * @brief Connects view state, tree painting and pointer dispatch to Yoga.
+ */
+
+#include "element.h"
+
+#include "element-transform.h"
+
+#include "element-host.h"
+#include "../../renderer/view-decoration.h"
+
+#include "include/core/SkBBHFactory.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Clamp an intrinsic content dimension to the measure mode given by Yoga.
+ * @param natural Unconstrained size in logical pixels.
+ * @param available Finite constraint for an exact or upper-bound measurement.
+ * @param mode Yoga measurement constraint.
+ * @return The resulting logical dimension.
+ */
+float FitMeasure(float natural, float available, YGMeasureMode mode) {
+    switch (mode) {
+    case YGMeasureModeExactly:   return available;
+    case YGMeasureModeAtMost:    return std::min(natural, available);
+    case YGMeasureModeUndefined: return natural;
+    }
+    return natural;
+}
+
+}
+
+/**
+ * @brief Construct a measurable leaf with a private Yoga node.
+ */
+Element::Element() : Element(true) {
+}
+
+/**
+ * @brief Register the node's measurement callback for leaves.
+ * @param measure True for an intrinsically measured leaf.
+ */
+Element::Element(bool measure) : Element(measure, true) {
+}
+
+/**
+ * @brief Register intrinsic measurement and frame behavior for this component.
+ * @param measure True for an intrinsically measured leaf.
+ * @param automaticFrame True when OnFrame is required even without a property animation.
+ */
+Element::Element(bool measure, bool automaticFrame)
+    : node_(YGNodeNew()), automatic_frame_(automaticFrame), frame_sources_(automaticFrame ? 1 : 0) {
+    // The node stores a borrowed pointer for its static measurement callback.
+    if (measure) {
+        YGNodeSetContext(node_, this);
+        YGNodeSetMeasureFunc(node_, Measure);
+    }
+}
+
+/**
+ * @brief Detach Yoga nodes before releasing child references.
+ */
+Element::~Element() {
+    YGNodeRemoveAllChildren(node_);
+    for (const auto& child : ReadChildren()) {
+        child->parent_ = nullptr;
+        child->RefreshEnabled(true);
+        child->available_.reset();
+        child->SetPresented(true);
+    }
+    YGNodeFree(node_);
+}
+
+/**
+ * @brief Apply a caller-supplied Yoga style edit.
+ * @param edit Callback that applies only YGNodeStyle setters.
+ */
+void Element::EditLayout(const std::function<void(YGNodeRef)>& edit) {
+    if (edit) {
+        edit(node_);
+        if (YGNodeIsDirty(node_)) {
+            Invalidate();
+        }
+    }
+}
+
+/**
+ * @brief Apply two finite point sizes together with one layout invalidation.
+ * @param size Requested logical extent.
+ * @return True for a finite and nonnegative extent.
+ */
+bool Element::SetSize(SkSize size) {
+    if (!std::isfinite(size.width()) || !std::isfinite(size.height()) || size.width() < 0 ||
+        size.height() < 0) {
+        return false;
+    }
+    YGNodeStyleSetWidth(node_, size.width());
+    YGNodeStyleSetHeight(node_, size.height());
+    if (YGNodeIsDirty(node_)) {
+        Invalidate();
+    }
+    return true;
+}
+
+/**
+ * @brief Check root constraints and Yoga's propagated layout dirtiness.
+ * @param available Available logical size.
+ * @param direction Root writing direction.
+ * @return True when layout must run before painting.
+ */
+bool Element::NeedsLayout(SkSize available, YGDirection direction) const noexcept {
+    return !parent_ && (available_ != available || direction_ != direction || YGNodeIsDirty(node_));
+}
+
+/**
+ * @brief Calculate root layout and refresh logical bounds.
+ * @param available Available logical size.
+ * @param direction Root writing direction.
+ */
+void Element::Layout(SkSize available, YGDirection direction) {
+    if (!NeedsLayout(available, direction)) {
+        return;
+    }
+    available_ = available;
+    direction_ = direction;
+    // A virtualized container may reconcile newly visible children in its layout callback.
+    constexpr int kMaxPasses = 2;
+    for (int pass = 0; pass < kMaxPasses; ++pass) {
+        YGNodeCalculateLayout(node_, available.width(), available.height(), direction);
+        UpdateBounds();
+        if (!YGNodeIsDirty(node_)) {
+            break;
+        }
+    }
+}
+
+/**
+ * @brief Get this view's most recent layout rectangle.
+ * @return Bounds in parent coordinates.
+ */
+SkRect Element::GetBounds() const noexcept {
+    return bounds_;
+}
+
+/**
+ * @brief Read the declarative identity assigned to the view.
+ * @return Borrowed UTF-8 identity.
+ */
+std::string_view Element::GetId() const noexcept {
+    return id_;
+}
+
+/**
+ * @brief Update the background color and request a paint.
+ * @param color New ARGB background.
+ */
+void Element::SetBackground(SkColor color) noexcept {
+    if (background_ != color) {
+        background_ = color;
+        InvalidatePaint(SkRect::MakeWH(bounds_.width(), bounds_.height()));
+    }
+}
+
+/**
+ * @brief Apply a cursor override and refresh the hovered style without needing a new frame.
+ * @param cursor Explicit cursor, or empty to restore inheritance.
+ */
+void Element::SetCursor(std::optional<Cursor> cursor) {
+    if (cursor_ == cursor) {
+        return;
+    }
+    cursor_    = std::move(cursor);
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    if (root->host_) {
+        root->host_->UpdatePointerCursor();
+    }
+}
+
+/**
+ * @brief Parse a cursor keyword, inherited value or local image with fallback.
+ * @param style CSS pointer style.
+ * @param directory Base location for image assets.
+ * @return True for a supported style.
+ */
+bool Element::SetCursorStyle(std::string_view style, const std::filesystem::path& directory) {
+    if (auto cursor = ParseCursorStyle(style, directory)) {
+        SetCursor(std::move(cursor));
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Allow passive views to inherit an ancestor's mouse cursor.
+ * @return AUTO because the base view supplies no mouse cursor preference.
+ */
+CursorKind Element::GetDefaultCursorKind() const noexcept {
+    return CursorKind::AUTO;
+}
+
+/**
+ * @brief Change visibility consistently for Yoga and visual traversal.
+ * @param visible True to participate in layout and drawing.
+ */
+void Element::SetVisible(bool visible) noexcept {
+    if (visible_ != visible) {
+        visible_ = visible;
+        UpdateVisibility();
+    }
+}
+
+/**
+ * @brief Query effective visibility at this node independently of its ancestors.
+ * @return True when the view participates in layout, drawing and input.
+ */
+bool Element::IsVisible() const noexcept {
+    return IsPresented();
+}
+
+/**
+ * @brief Determine whether both the application and container show this view.
+ * @return True when the view participates in layout, drawing and input.
+ */
+bool Element::IsPresented() const noexcept {
+    return visible_ && presented_;
+}
+
+/**
+ * @brief Show or hide a page without overwriting the application's visibility setting.
+ * @param presented True when the container presents this view.
+ */
+void Element::SetPresented(bool presented) noexcept {
+    if (presented_ != presented) {
+        presented_ = presented;
+        UpdateVisibility();
+    }
+}
+
+/**
+ * @brief Apply effective visibility to the Yoga node and schedule a frame.
+ */
+void Element::UpdateVisibility() noexcept {
+    YGNodeStyleSetDisplay(node_, IsPresented() ? YGDisplayFlex : YGDisplayNone);
+    Invalidate();
+}
+
+/**
+ * @brief Mark a view as a native drag region after its input handlers decline the press.
+ * @param draggable True to move the window from this view.
+ */
+void Element::SetWindowDrag(bool draggable) noexcept {
+    window_drag_ = draggable;
+}
+
+/**
+ * @brief Install a public input listener.
+ * @param handler Listener which may consume an event.
+ */
+void Element::SetPointerHandler(PointerHandler handler) {
+    pointer_handler_ = handler ? std::make_shared<PointerHandler>(std::move(handler)) : nullptr;
+}
+
+/**
+ * @brief Register a listener on this view.
+ * @param type Case-sensitive event name.
+ * @param phase Listener phase.
+ * @param handler Callback to retain.
+ * @return Listener ID or zero for an empty registration.
+ */
+Element::ListenerId
+Element::AddEventListener(std::string type, EventPhase phase, EventHandler handler) {
+    if (type.empty() || !handler) {
+        return 0;
+    }
+    const auto id = next_listener_++;
+    listeners_.emplace(
+        id, Listener{std::move(type), phase, std::make_shared<EventHandler>(std::move(handler))});
+    return id;
+}
+
+/**
+ * @brief Remove a registered event listener.
+ * @param id Listener identity.
+ */
+void Element::RemoveEventListener(ListenerId id) noexcept {
+    listeners_.erase(id);
+}
+
+/**
+ * @brief Deliver a semantic event using a snapshot of the target and its current ancestors.
+ * @param type Case-sensitive event name.
+ * @param value Optional owned payload.
+ * @return True if the default action is still permitted.
+ */
+bool Element::EmitEvent(std::string_view type, ViewEvent::Value value) {
+    ViewEvent event(type, *this, std::move(value));
+    ElementHost::DispatchEvent(event);
+    if (!event.IsDefaultPrevented() && type == "click" && frame_action_) {
+        auto* root = this;
+        while (root->parent_) {
+            root = root->parent_;
+        }
+        if (root->host_) {
+            static_cast<void>(root->host_->window_->PerformFrameAction(*frame_action_));
+        }
+    }
+    return !event.IsDefaultPrevented();
+}
+
+/**
+ * @brief Deliver matching listeners in registration order while honoring removal.
+ * @param event Dispatch-local event.
+ * @param phase Phase for matching listener registration.
+ */
+void Element::Notify(ViewEvent& event, EventPhase phase) {
+    // IDs are monotonic. Re-find after every callback so additions and removals are safe.
+    const auto end     = next_listener_;
+    auto       current = listeners_.begin();
+    while (!event.immediate_stopped_ && current != listeners_.end() && current->first < end) {
+        if (current->second.type_ != event.GetType() || current->second.phase_ != phase) {
+            ++current;
+            continue;
+        }
+        const auto id      = current->first;
+        const auto handler = current->second.handler_;
+        (*handler)(event);
+        current = listeners_.upper_bound(id);
+    }
+}
+
+/**
+ * @brief Move hosted focus to this visible view.
+ * @return True when focus was granted.
+ */
+bool Element::RequestFocus() {
+    if (!IsEnabled() || focusable_ == false) {
+        return false;
+    }
+    auto* target = GetProgrammaticFocusTarget();
+    if (!target) {
+        return false;
+    }
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ && root->host_->SetFocus(target->weak_from_this().lock());
+}
+
+/**
+ * @brief Return the owning container for structural or semantic queries.
+ * @return Borrowed current parent.
+ */
+Element* Element::GetParent() const noexcept {
+    return parent_;
+}
+
+/**
+ * @brief Walk up the tree to coalesce an invalidation at the hosted root.
+ */
+void Element::Invalidate() noexcept {
+    auto* root = this;
+    while (root->parent_) {
+        ++root->paint_revision_;
+        root = root->parent_;
+    }
+    ++root->paint_revision_;
+    if (root->host_) {
+        root->host_->Invalidate();
+    }
+}
+
+/**
+ * @brief Mark cached content stale along the path to the hosted root.
+ */
+void Element::MarkPaintDirty() noexcept {
+    for (auto* view = this; view; view = view->parent_) {
+        ++view->paint_revision_;
+    }
+}
+
+/**
+ * @brief Coalesce a deferred view invalidation at the owning window.
+ * @param due Earliest monotonic time for the update.
+ */
+void Element::InvalidateAt(Window::Clock::time_point due) noexcept {
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    if (root->host_) {
+        root->host_->InvalidateAt(due);
+    }
+}
+
+/**
+ * @brief Require both logical view focus and native keyboard focus.
+ * @return True if the host can route keyboard input to this view.
+ */
+bool Element::HasActiveKeyboardFocus() const noexcept {
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ && root->host_->HasActiveKeyboardFocus(*this);
+}
+
+/**
+ * @brief Query the native clock of the window containing this element.
+ * @return True when frame-driven scrolling can continue after this input event.
+ */
+bool Element::HasDisplayClock() const noexcept {
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ && root->host_->window_->HasVSync();
+}
+
+/**
+ * @brief Look up the closest explicit Yoga direction, then the root layout direction.
+ * @return Left-to-right or right-to-left for text shaping.
+ */
+YGDirection Element::GetWritingDirection() const noexcept {
+    for (auto* view = this; view; view = view->parent_) {
+        if (const auto direction = YGNodeStyleGetDirection(view->node_);
+            direction != YGDirectionInherit) {
+            return direction;
+        }
+        if (!view->parent_ && view->direction_ == YGDirectionRTL) {
+            return YGDirectionRTL;
+        }
+    }
+    return YGDirectionLTR;
+}
+
+/**
+ * @brief Dirty the Yoga cache for an intrinsically measured leaf.
+ */
+void Element::InvalidateMeasurement() noexcept {
+    if (YGNodeHasMeasureFunc(node_)) {
+        YGNodeMarkDirty(node_);
+    }
+    Invalidate();
+}
+
+/**
+ * @brief Protect active input targets in content about to be reused by a container.
+ * @param subtree Root of the content the container wants to reuse.
+ * @return True if the owning host still references an input target in the subtree.
+ */
+bool Element::ContainsInputTarget(const Element& subtree) const noexcept {
+    const auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ && root->host_->HasInputInSubtree(subtree);
+}
+
+/**
+ * @brief Give an unstyled leaf no intrinsic size.
+ * @return Zero logical dimensions.
+ */
+SkSize Element::MeasureContent() const {
+    return SkSize::Make(0, 0);
+}
+
+/**
+ * @brief Preserve unconstrained measurement for views without width-dependent content.
+ * @param width Optional available width supplied by Yoga.
+ * @return The component's intrinsic dimensions.
+ */
+SkSize Element::MeasureContentForWidth(std::optional<float> width) const {
+    static_cast<void>(width);
+    return MeasureContent();
+}
+
+/**
+ * @brief Allow a bare view to paint only its configured background.
+ * @param canvas Borrowed Skia canvas.
+ * @param bounds Element-local bounds.
+ */
+void Element::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    static_cast<void>(canvas);
+    static_cast<void>(bounds);
+}
+
+/**
+ * @brief Provide a default layout hook for static leaves.
+ */
+void Element::OnLayout() {
+}
+
+/**
+ * @brief Allow events to bubble through non-interactive views.
+ * @param event Element-local pointer event.
+ * @return False so ancestors can handle the event.
+ */
+bool Element::OnPointer(const PointerEvent& event) {
+    static_cast<void>(event);
+    return false;
+}
+
+/**
+ * @brief Exclude plain views from keyboard focus.
+ * @return False by default.
+ */
+bool Element::AcceptsFocus() const noexcept {
+    return focusable_.value_or(false);
+}
+
+/**
+ * @brief Keep ordinary programmatic focus requests directed to this view.
+ * @return This view when it accepts focus, or null otherwise.
+ */
+Element* Element::GetProgrammaticFocusTarget() noexcept {
+    return CanReceiveFocus() ? this : nullptr;
+}
+
+/**
+ * @brief Follow the standard focus target when a control has no pointer-specific target.
+ * @return This view when focusable, or null to leave the choice to the parent.
+ */
+Element* Element::GetPointerFocusTarget() noexcept {
+    return GetProgrammaticFocusTarget();
+}
+
+/**
+ * @brief Accept focus state changes on views without focus styling.
+ * @param focused Current focus state.
+ */
+void Element::OnFocusChanged(bool focused) {
+    static_cast<void>(focused);
+}
+
+/**
+ * @brief Allow keyboard commands to pass through non-interactive components.
+ * @param event Portable input method event.
+ * @return False to indicate no component action.
+ */
+bool Element::OnTextInput(const TextInputEvent& event) {
+    static_cast<void>(event);
+    return false;
+}
+
+/**
+ * @brief Leave non-editor controls unchanged when a native composition ends.
+ */
+void Element::CancelTextComposition() noexcept {
+}
+
+/**
+ * @brief Treat generic layout elements as structural rather than spoken controls.
+ * @return No independent accessibility role.
+ */
+AccessibilityRole Element::GetAccessibilityRole() const noexcept {
+    return AccessibilityRole::NONE;
+}
+
+/**
+ * @brief Leave label and value empty for components that lack content semantics.
+ * @param node Node receiving component-specific properties.
+ */
+void Element::DescribeAccessibility(AccessibilityNode& node) const {
+    static_cast<void>(node);
+}
+
+/**
+ * @brief Allow ordinary containers to expose their live child controls.
+ * @return True for children with normal view ownership.
+ */
+bool Element::ExposesAccessibleDescendants() const noexcept {
+    return true;
+}
+
+/**
+ * @brief Report that a non-editor does not enable native IME.
+ * @return Disabled input method state.
+ */
+TextInputState Element::GetTextInputState() const {
+    return {};
+}
+
+/**
+ * @brief End frame scheduling for static content.
+ * @param timestamp Current UI frame time.
+ * @return False for static views.
+ */
+bool Element::OnFrame(Window::Clock::time_point timestamp) {
+    static_cast<void>(timestamp);
+    return false;
+}
+
+/**
+ * @brief Leave ordinary children at their Yoga-computed positions.
+ * @param child Direct child.
+ * @return Zero content translation.
+ */
+SkPoint Element::GetChildOffset(const Element& child) const noexcept {
+    static_cast<void>(child);
+    return SkPoint::Make(0, 0);
+}
+
+/**
+ * @brief Produce an intrinsic size while honoring Yoga's requested axis limits.
+ * @param node Borrowed Yoga node with a view context.
+ * @param width Available width in logical pixels.
+ * @param widthMode Measurement mode for width.
+ * @param height Available height in logical pixels.
+ * @param heightMode Measurement mode for height.
+ * @return Constrained intrinsic content size.
+ */
+YGSize Element::Measure(
+    YGNodeConstRef node,
+    float          width,
+    YGMeasureMode  widthMode,
+    float          height,
+    YGMeasureMode  heightMode) {
+    const auto* view    = static_cast<const Element*>(YGNodeGetContext(node));
+    const auto  natural = view->MeasureContentForWidth(
+        widthMode == YGMeasureModeUndefined ? std::nullopt : std::optional(width));
+    return {
+        FitMeasure(natural.width(), width, widthMode),
+        FitMeasure(natural.height(), height, heightMode)};
+}
+
+/**
+ * @brief Borrow the current tree order for a traversal that invokes no callbacks.
+ * @return Borrowed sequence invalidated by a structural edit.
+ */
+std::span<const std::shared_ptr<Element>> Element::ReadChildren() const noexcept {
+    return children_ ? std::span<const std::shared_ptr<Element>>(*children_)
+                     : std::span<const std::shared_ptr<Element>>{};
+}
+
+/**
+ * @brief Copy the child sequence only when a live traversal already holds it.
+ * @return Current writable child sequence.
+ */
+Element::Children& Element::EditChildren() {
+    InvalidateChildStacking();
+    if (!children_) {
+        children_ = std::make_shared<Children>();
+    } else if (children_.use_count() != 1) {
+        children_ = std::make_shared<Children>(*children_);
+    }
+    return *children_;
+}
+
+/**
+ * @brief Copy Yoga rectangles and refresh cached content when local geometry changes.
+ * @return True if the subtree's geometry changed in its parent's coordinates.
+ */
+bool Element::UpdateBounds() {
+    const auto previous = bounds_;
+    bounds_             = SkRect::MakeXYWH(
+        YGNodeLayoutGetLeft(node_),
+        YGNodeLayoutGetTop(node_),
+        YGNodeLayoutGetWidth(node_),
+        YGNodeLayoutGetHeight(node_));
+    const bool moved = bounds_ != previous;
+    if (moved) {
+        InvalidateParentPaintIndex();
+    }
+    const bool resized = bounds_.width() != previous.width() || bounds_.height() != previous.height();
+    if (resized) {
+        child_paint_index_.reset();
+    }
+    bool changed = resized;
+    if (const auto children = children_) {
+        for (const auto& child : *children) {
+            if (child->parent_ == this) {
+                changed = child->UpdateBounds() || changed;
+            }
+        }
+    }
+    if (changed) {
+        ++paint_revision_;
+    }
+    OnLayout();
+    return changed || moved;
+}
+
+/**
+ * @brief Allow a public listener to consume an event before the default component behavior.
+ * @param event Element-local pointer event.
+ * @return True if this view handled the event.
+ */
+bool Element::DispatchPointer(const PointerEvent& event) {
+    // Retain the active listener if it replaces itself during dispatch.
+    const auto handler = pointer_handler_;
+    return (handler && (*handler)(event)) || OnPointer(event);
+}
+
+/**
+ * @brief Advance visible time-dependent content in the current frame.
+ * @param timestamp Monotonic UI frame time.
+ * @return True if another native frame is requested.
+ */
+bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
+    if (frame_sources_ == 0 || !IsPresented() || bounds_.isEmpty()) {
+        return false;
+    }
+    const bool properties = !animations_.empty() && AdvanceAnimations(timestamp, paced);
+    const bool content    = automatic_frame_ && OnFrame(timestamp);
+    if (content || frame_animated_) {
+        MarkPaintDirty();
+    }
+    frame_animated_ = content;
+    bool more       = properties || content;
+    const auto ownSources = static_cast<std::size_t>(automatic_frame_) + !animations_.empty();
+    if (frame_sources_ == ownSources) {
+        return more;
+    }
+    if (const auto children = children_) {
+        for (const auto& child : *children) {
+            if (child->frame_sources_ != 0 && child->parent_ == this) {
+                more = child->AdvanceFrame(timestamp, paced) || more;
+            }
+        }
+    }
+    return more;
+}
+
+}

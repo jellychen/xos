@@ -1,0 +1,429 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flex width="100%" height="100%" background="@color/page">
+  <!-- The header remains fixed while the dashboard body scrolls. -->
+  <Flex flex-direction="row" height="69" flex-shrink="0" align-items="center" background="#FFFFFF"
+    padding-horizontal="20" gap="10" window-drag="true">
+    <SvgView src="assets/logo.svg" width="35" height="33.1"/>
+    <Flex width="402" height="45" margin-left="22" corner-radius="16" background="@color/page"
+      border-width="1" border-color="@color/line">
+      <SvgView src="assets/search.svg" width="20" height="20" position="absolute" top="12.5" left="15"/>
+      <TextField id="search" position="absolute" top="-1" bottom="1" left="37" right="6"
+        placeholder="Search" placeholder-color="@color/muted" text-vertical-align="center"
+        font-family="Inter" font-size="16"
+        text-color="@color/ink" background="#00000000" outline-width="0" accent-color="@color/accent"
+        on-text-changed="filter"/>
+    </Flex>
+    <Flex flex-grow="1"/>
+    <SvgView src="assets/bell.svg" width="24" height="24" margin-right="6"/>
+    <ImageView src="assets/avatar-account.jpg" width="32" height="32" corner-radius="16"
+      clip-to-outline="true"/>
+  </Flex>
+  <Flex height="1" background="@color/line" flex-shrink="0"/>
+  <Flex flex-direction="row" flex-grow="1" flex-basis="0" min-height="0">
+    <Flex width="250" flex-shrink="0" background="#FFFFFF" padding-top="11" border-width="0">
+      <Flex width="1" position="absolute" right="0" top="0" bottom="0" background="@color/line"/>
+      <Flex margin-horizontal="12">
+        <Flex height="32" margin-bottom="14">
+          <SvgView src="assets/overview.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Button text="Overview" style="NavButton" on-click="overview" position="absolute" top="-1"
+            left="48" height="32" right="0" font-size="16" font-weight="500" text-align="left"
+            text-color="@color/accent"/>
+        </Flex>
+        <Flex height="32" margin-bottom="18">
+          <SvgView src="assets/pages.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Label text="Pages" position="absolute" top="-1" left="48" height="32" right="0" font-size="16"
+            font-weight="500" text-align="left" text-color="@color/ink"/>
+          <SvgView src="assets/chevron-down.svg" width="22" height="22" position="absolute" top="5"
+            right="8"/>
+        </Flex>
+        <Flex height="32" background="#F3F4F6" corner-radius="12">
+          <SvgView src="assets/sales.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Button id="sales-button" text="Sales" style="NavButton" on-click="sales" position="absolute" top="-1" left="48"
+            height="32" right="0" font-size="16" font-weight="500" text-align="left"
+            text-color="@color/ink"/>
+          <SvgView src="assets/chevron-up.svg" width="22" height="22" id="sales-arrow"
+            position="absolute" top="5" right="8"/>
+        </Flex>
+        <Flex id="sales-submenu" margin-top="6">
+          <Flex height="32" margin-top="5" margin-bottom="11">
+            <Button text="Product List" style="NavButton" on-click="products" position="absolute"
+              top="0" left="48" height="32" right="0" font-size="16" font-weight="500" text-align="left"
+              text-color="@color/ink"/>
+          </Flex>
+          <Flex height="32" margin-top="6" margin-bottom="12">
+            <Button id="billing-button" text="Billing" style="NavButton" on-click="billing" position="absolute" top="-1"
+              left="48" height="32" right="0" font-size="16" font-weight="500" text-align="left"
+              text-color="@color/ink"/>
+          </Flex>
+          <Flex height="32" margin-top="6" margin-bottom="24">
+            <Button text="Invoice" style="NavButton" on-click="billing" position="absolute" top="-1"
+              left="48" height="32" right="0" font-size="16" font-weight="500" text-align="left"
+              text-color="@color/ink"/>
+          </Flex>
+        </Flex>
+        <Flex height="32" margin-bottom="14">
+          <SvgView src="assets/messages.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Label text="Messages" position="absolute" top="-1" left="48" height="32" right="0"
+            font-size="16" font-weight="500" text-align="left" text-color="@color/ink"/>
+          <Label text="1" position="absolute" top="6" right="8" width="20" height="20"
+            background="#FBD5D5" text-color="#9B1C1C" text-align="center" font-size="12"
+            corner-radius="10"/>
+        </Flex>
+        <Flex height="32">
+          <SvgView src="assets/lock.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Label text="Authentication" position="absolute" top="-1" left="48" height="32" right="0"
+            font-size="16" font-weight="500" text-align="left" text-color="@color/ink"/>
+          <SvgView src="assets/chevron-down.svg" width="22" height="22" position="absolute" top="5"
+            right="8"/>
+        </Flex>
+      </Flex>
+      <Flex height="1" background="@color/line" margin-top="20" margin-bottom="20"/>
+      <Flex margin-horizontal="12" gap="14">
+        <Flex height="32">
+          <SvgView src="assets/docs.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Label text="Docs" position="absolute" top="-1" left="48" height="32" right="0" font-size="16"
+            font-weight="500" text-align="left" text-color="@color/ink"/>
+        </Flex>
+        <Flex height="32">
+          <SvgView src="assets/components.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Label text="Components" position="absolute" top="-1" left="48" height="32" right="0"
+            font-size="16" font-weight="500" text-align="left" text-color="@color/ink"/>
+        </Flex>
+        <Flex height="32">
+          <SvgView src="assets/help.svg" width="24" height="24" position="absolute" left="8" top="4"/>
+          <Label text="Help" position="absolute" top="-1" left="48" height="32" right="0" font-size="16"
+            font-weight="500" text-align="left" text-color="@color/ink"/>
+        </Flex>
+      </Flex>
+      <Flex flex-grow="1"/>
+      <Flex height="56" flex-direction="row" justify-content="center" gap="22" align-items="center">
+        <SvgView src="assets/adjust.svg" width="24" height="24"/>
+        <SvgView src="assets/globe.svg" width="24" height="24"/>
+        <SvgView src="assets/settings.svg" width="24" height="24"/>
+      </Flex>
+    </Flex>
+    <ScrollView id="dashboard-scroll" flex-grow="1" flex-basis="0" min-width="0" scrollbar="false"
+      padding="16" gap="16">
+      <!-- Chart headings and axis text remain independent editable labels. -->
+      <Flex id="sales-chart" style="Card" height="570.85" padding="32" flex-shrink="0">
+        <Flex flex-direction="row" height="58" align-items="center" gap="10">
+          <Label text="Sales" style="Heading" height="30"/>
+          <SvgView src="assets/info.svg" width="24" height="24"/>
+        </Flex>
+        <Flex margin-top="30" height="419">
+          <Label text="240K" style="Axis" position="absolute" left="0" top="-1" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="10" height="1" background="#F4F5F7"/>
+          <Label text="200K" style="Axis" position="absolute" left="0" top="59" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="70" height="1" background="#F4F5F7"/>
+          <Label text="160K" style="Axis" position="absolute" left="0" top="119" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="130" height="1" background="#F4F5F7"/>
+          <Label text="120K" style="Axis" position="absolute" left="0" top="179" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="190" height="1" background="#F4F5F7"/>
+          <Label text="80K" style="Axis" position="absolute" left="0" top="239" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="250" height="1" background="#F4F5F7"/>
+          <Label text="40K" style="Axis" position="absolute" left="0" top="299" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="310" height="1" background="#F4F5F7"/>
+          <Label text="0K" style="Axis" position="absolute" left="0" top="359" width="48" height="20"/>
+          <Flex position="absolute" left="85" right="9" top="370" height="1" background="#F4F5F7"/>
+          <SvgView src="assets/sales-curve.svg" content-fit="stretch" position="absolute" left="84"
+            right="1" top="8" height="383"/>
+          <Flex position="absolute" left="85" right="0" bottom="0" height="20" flex-direction="row"
+            justify-content="space-between">
+            <Label text="01 Apr" style="Axis" height="20"/>
+            <Label text="02 Apr" style="Axis" height="20"/>
+            <Label text="03 Apr" style="Axis" height="20"/>
+            <Label text="04 Apr" style="Axis" height="20"/>
+            <Label text="05 Apr" style="Axis" height="20"/>
+            <Label text="06 Apr" style="Axis" height="20"/>
+            <Label text="07 Apr" style="Axis" height="20"/>
+          </Flex>
+          <Flex position="absolute" left="85" right="0" top="8" height="383">
+            <SvgView src="assets/guide.svg" position="absolute" left="33.52%" top="1" width="5"
+              height="383"/>
+            <Flex position="absolute" left="33.28%" top="239.2" width="10" height="10"
+              background="@color/accent" corner-radius="5" border-width="2" border-color="#FFFFFF"/>
+            <!-- Lift the annotation as the horizontal distance between data points decreases. -->
+            <Flex position="absolute" left="0" right="0" top="0" aspect-ratio="4"
+              min-height="190.2" max-height="219.2">
+              <Flex position="absolute" left="33.52%" margin-left="-70" bottom="0"
+                width="155" height="101">
+                <SvgView src="assets/tooltip.svg" position="absolute" left="3" top="4" width="148"
+                  height="94"/>
+                <Label text="2 Apr, 2021" position="absolute" left="15" top="13.8" height="18"
+                  font-size="12" font-weight="600" text-color="@color/muted"/>
+                <Flex position="absolute" left="15" top="42" width="10" height="10"
+                  background="@color/accent" corner-radius="5"/>
+                <Label text="Sales:" position="absolute" left="30.7" top="34.8" height="22"
+                  text-color="@color/muted"/>
+                <Label text="$79k" position="absolute" left="81" top="34.8" height="22"
+                  font-weight="700" font-size="16"/>
+              </Flex>
+            </Flex>
+          </Flex>
+        </Flex>
+      </Flex>
+      <Flex flex-direction="row" gap="16" flex-shrink="0">
+        <Flex id="customers" style="Card" width="28.856%" min-width="248" padding="24">
+          <Label text="Latest Customers" style="Heading" height="30" margin-bottom="16"/>
+          <Label id="customers-empty" text="No matching results" style="ItemDetail" visible="false"/>
+          <Flex id="customer-1" style="DataRow">
+            <ImageView src="assets/avatar-neil.jpg" width="32" height="32" corner-radius="16"
+              clip-to-outline="true"/>
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Neil Sims" style="ItemTitle"/>
+              <Label text="email@example.com" style="ItemDetail"/>
+            </Flex>
+            <Label text="$367" style="ItemTitle" text-align="right"/>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="customer-2" style="DataRow">
+            <ImageView src="assets/avatar-bonnie.jpg" width="32" height="32" corner-radius="16"
+              clip-to-outline="true"/>
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Bonnie Green" style="ItemTitle"/>
+              <Label text="email@example.com" style="ItemDetail"/>
+            </Flex>
+            <Label text="$67" style="ItemTitle" text-align="right"/>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="customer-3" style="DataRow">
+            <ImageView src="assets/avatar-micheal.jpg" width="32" height="32" corner-radius="16"
+              clip-to-outline="true"/>
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Micheal Gough" style="ItemTitle"/>
+              <Label text="email@example.com" style="ItemDetail"/>
+            </Flex>
+            <Label text="$3467" style="ItemTitle" text-align="right"/>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="customer-4" style="DataRow">
+            <ImageView src="assets/avatar-thomas.jpg" width="32" height="32" corner-radius="16"
+              clip-to-outline="true"/>
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Thomas Lean" style="ItemTitle"/>
+              <Label text="email@example.com" style="ItemDetail"/>
+            </Flex>
+            <Label text="$2367" style="ItemTitle" text-align="right"/>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="customer-5" style="DataRow">
+            <ImageView src="assets/avatar-lana.jpg" width="32" height="32" corner-radius="16"
+              clip-to-outline="true"/>
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Lana Byrd" style="ItemTitle"/>
+              <Label text="email@example.com" style="ItemDetail"/>
+            </Flex>
+            <Label text="$367" style="ItemTitle" text-align="right"/>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="customer-6" style="DataRow">
+            <ImageView src="assets/avatar-karen.jpg" width="32" height="32" corner-radius="16"
+              clip-to-outline="true"/>
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Karen Nelson" style="ItemTitle"/>
+              <Label text="email@example.com" style="ItemDetail"/>
+            </Flex>
+            <Label text="$1367" style="ItemTitle" text-align="right"/>
+          </Flex>
+        </Flex>
+        <Flex id="products" style="Card" flex-grow="1" flex-basis="0" min-width="0" padding="24">
+          <Label text="Top products" style="Heading" height="30" margin-bottom="16"/>
+          <Label id="products-empty" text="No matching results" style="ItemDetail" visible="false"/>
+          <Flex id="product-1" style="DataRow">
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Restaurant Booking App" style="ItemTitle"/>
+              <Label text="React &amp; Bootstrap Framework" style="ItemDetail"/>
+            </Flex>
+            <Flex flex-direction="row" gap="4">
+              <Label text="70" style="ItemTitle"/>
+              <Label text="sales" style="ItemTitle" font-weight="400" text-color="@color/muted"/>
+            </Flex>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="product-2" style="DataRow">
+            <Flex flex-grow="1" min-width="0">
+              <Label text="UI Kit" style="ItemTitle"/>
+              <Label text="React &amp; Bootstrap Framework" style="ItemDetail"/>
+            </Flex>
+            <Flex flex-direction="row" gap="4">
+              <Label text="54" style="ItemTitle"/>
+              <Label text="sales" style="ItemTitle" font-weight="400" text-color="@color/muted"/>
+            </Flex>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="product-3" style="DataRow">
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Design System Pro" style="ItemTitle"/>
+              <Label text="Bootstrap Framework" style="ItemDetail"/>
+            </Flex>
+            <Flex flex-direction="row" gap="4">
+              <Label text="47" style="ItemTitle"/>
+              <Label text="sales" style="ItemTitle" font-weight="400" text-color="@color/muted"/>
+            </Flex>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="product-4" style="DataRow">
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Dashboard" style="ItemTitle"/>
+              <Label text="Tailwind, React" style="ItemDetail"/>
+            </Flex>
+            <Flex flex-direction="row" gap="4">
+              <Label text="43" style="ItemTitle"/>
+              <Label text="sales" style="ItemTitle" font-weight="400" text-color="@color/muted"/>
+            </Flex>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="product-5" style="DataRow">
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Glassmorphism UI" style="ItemTitle"/>
+              <Label text="Vue Js, Tailwind" style="ItemDetail"/>
+            </Flex>
+            <Flex flex-direction="row" gap="4">
+              <Label text="38" style="ItemTitle"/>
+              <Label text="sales" style="ItemTitle" font-weight="400" text-color="@color/muted"/>
+            </Flex>
+            <Flex style="Separator"/>
+          </Flex>
+          <Flex id="product-6" style="DataRow">
+            <Flex flex-grow="1" min-width="0">
+              <Label text="Multipurpose Template" style="ItemTitle"/>
+              <Label text="React &amp; Bootstrap Framework" style="ItemDetail"/>
+            </Flex>
+            <Flex flex-direction="row" gap="4">
+              <Label text="22" style="ItemTitle"/>
+              <Label text="sales" style="ItemTitle" font-weight="400" text-color="@color/muted"/>
+            </Flex>
+          </Flex>
+        </Flex>
+      </Flex>
+      <Flex id="billing" style="Card" padding="16" flex-shrink="0">
+        <Label text="Transactions" style="Heading" height="30"/>
+        <Label text="This is a list of latest transactions." height="20" font-size="14"
+          text-color="#71717A" margin-bottom="16"/>
+        <Flex corner-radius="12" clip-to-outline="true">
+          <Label id="billing-empty" text="No matching results" style="ItemDetail" visible="false"/>
+          <Flex style="TableRow" height="50" background="@color/page">
+            <Flex width="20.93385%" padding-left="16">
+              <Label text="TRANSACTION" style="TableHeader"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="DATE &amp; TIME" style="TableHeader"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="AMOUNT" style="TableHeader"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16">
+              <Label text="STATUS" style="TableHeader"/>
+            </Flex>
+          </Flex>
+          <Flex height="1" background="@color/line"/>
+          <Flex id="transaction-1" style="TableRow" height="54" background="#FFFFFF">
+            <Flex id="transaction-name-1" flex-direction="row" align-items="center" padding-left="16"
+              width="20.93385%" gap="3">
+              <Label text="Payment from" font-size="14"/>
+              <Label text="Bonnie Green" font-size="14" font-weight="600"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="Apr 23 ,2021" style="TableCell" text-color="@color/muted"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="$2300" style="TableCell" font-size="16" font-weight="500"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16" align-items="start">
+              <Label text="Completed" style="Badge" background="#DEF7EC" text-color="#03543F"/>
+            </Flex>
+          </Flex>
+          <Flex id="transaction-2" style="TableRow" height="54" background="@color/page">
+            <Flex id="transaction-name-2" flex-direction="row" align-items="center" padding-left="16"
+              width="20.93385%" gap="3">
+              <Label text="Payment refund to" font-size="14"/>
+              <Label text="#00910" font-size="14" font-weight="600"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="Apr 23, 2021" style="TableCell" text-color="@color/muted"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="-$670" style="TableCell" font-size="16" font-weight="500"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16" align-items="start">
+              <Label text="Completed" style="Badge" background="#DEF7EC" text-color="#03543F"/>
+            </Flex>
+          </Flex>
+          <Flex id="transaction-3" style="TableRow" height="54" background="#FFFFFF">
+            <Flex id="transaction-name-3" flex-direction="row" align-items="center" padding-left="16"
+              width="20.93385%" gap="3">
+              <Label text="Payment failed from" font-size="14"/>
+              <Label text="#087651" font-size="14" font-weight="600"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="Apr 18, 2021" style="TableCell" text-color="@color/muted"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="$234" style="TableCell" font-size="16" font-weight="500"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16" align-items="start">
+              <Label text="Cancelled" style="Badge" width="77" background="#FBD5D5" text-color="#9B1C1C"/>
+            </Flex>
+          </Flex>
+          <Flex id="transaction-4" style="TableRow" height="54" background="@color/page">
+            <Flex id="transaction-name-4" flex-direction="row" align-items="center" padding-left="16"
+              width="20.93385%" gap="3">
+              <Label text="Payment from" font-size="14"/>
+              <Label text="Bonnie Green" font-size="14" font-weight="600"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="Apr 15, 2021" style="TableCell" text-color="@color/muted"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="$5000" style="TableCell" font-size="16" font-weight="500"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16" align-items="start">
+              <Label text="In progress" style="Badge" width="84" background="#E1EFFE" text-color="#1E429F"/>
+            </Flex>
+          </Flex>
+          <Flex id="transaction-5" style="TableRow" height="54" background="#FFFFFF">
+            <Flex id="transaction-name-5" flex-direction="row" align-items="center" padding-left="16"
+              width="20.93385%" gap="3">
+              <Label text="Payment from" font-size="14"/>
+              <Label text="Jese Leos" font-size="14" font-weight="600"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="Apr 15, 2021" style="TableCell" text-color="@color/muted"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="$2300" style="TableCell" font-size="16" font-weight="500"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16" align-items="start">
+              <Label text="In progress" style="Badge" width="84" background="#E1EFFE" text-color="#1E429F"/>
+            </Flex>
+          </Flex>
+          <Flex id="transaction-6" style="TableRow" height="54" background="@color/page">
+            <Flex id="transaction-name-6" flex-direction="row" align-items="center" padding-left="16"
+              width="20.93385%" gap="3">
+              <Label text="Payment from" font-size="14"/>
+              <Label text="THEMSBERG LLC" font-size="14" font-weight="600" flex-shrink="1" wrap="true"/>
+            </Flex>
+            <Flex width="27.78210%" padding-left="16">
+              <Label text="Apr 11, 2021" style="TableCell" text-color="@color/muted"/>
+            </Flex>
+            <Flex width="31.51751%" padding-left="16">
+              <Label text="$280" style="TableCell" font-size="16" font-weight="500"/>
+            </Flex>
+            <Flex width="19.76654%" padding-left="16" align-items="start">
+              <Label text="Completed" style="Badge" background="#DEF7EC" text-color="#03543F"/>
+            </Flex>
+          </Flex>
+        </Flex>
+      </Flex>
+      <Flex flex-direction="row" align-items="center" background="#FFFFFF" corner-radius="16"
+        height="120" flex-shrink="0" padding-horizontal="32" gap="24">
+        <Label text="© 2021 Themesberg, LLC. All rights reserved." font-size="16"
+          text-color="@color/muted" flex-grow="1"/>
+        <SvgView src="assets/facebook.svg" width="24" height="24"/>
+        <SvgView src="assets/twitter.svg" width="24" height="24"/>
+        <SvgView src="assets/github.svg" width="24" height="24"/>
+        <SvgView src="assets/dribbble.svg" width="24" height="24"/>
+      </Flex>
+    </ScrollView>
+  </Flex>
+</Flex>

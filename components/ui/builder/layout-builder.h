@@ -1,0 +1,98 @@
+/**
+ * @file layout-builder.h
+ * @brief Builds a themed desktop view tree from XML.
+ */
+
+#ifndef NXR_UI_BUILDER_LAYOUT_BUILDER_H
+#define NXR_UI_BUILDER_LAYOUT_BUILDER_H
+
+#include "../i18n/localization-manager.h"
+#include "../attr/theme.h"
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace XOS::UI {
+
+class Element;
+class ViewEvent;
+class ViewFactory;
+
+/**
+ * @brief Controls theme, custom components, local assets and event bindings during loading.
+ */
+struct LayoutOptions {
+    /**
+     * @brief Optional theme borrowed until building finishes.
+     */
+    const Theme* theme_ = nullptr;
+
+    /**
+     * @brief Optional factory borrowed until building finishes.
+     */
+    const ViewFactory* factory_ = nullptr;
+
+    /**
+     * @brief Base path for relative asset paths in string-loaded XML.
+     */
+    std::filesystem::path directory_;
+
+    /**
+     * @brief Optional owned callback for events registered as on-* attributes.
+     * @details The name is the attribute value, such as submit in on-click="submit".
+     */
+    std::function<void(std::string_view, ViewEvent&)> on_event_;
+
+    /**
+     * @brief Values borrowed when resolving templates referenced by the layout.
+     */
+    const LocalizationManager::Arguments* string_arguments_ = nullptr;
+};
+
+/**
+ * @brief Parse an XML theme document.
+ * @param xml UTF-8 theme document.
+ * @param error Output diagnostic on failure.
+ * @return The resulting theme or no value when declarations are invalid.
+ */
+[[nodiscard]] std::optional<Theme> LoadThemeXml(std::string_view xml, std::string& error);
+
+/**
+ * @brief Parse a local XML theme file.
+ * @param file Path to a UTF-8 theme file.
+ * @param error Output diagnostic on failure.
+ * @return Parsed theme or no value when loading fails.
+ */
+[[nodiscard]] std::optional<Theme> LoadThemeFile(
+    const std::filesystem::path& file,
+    std::string&                 error);
+
+/**
+ * @brief Build a detached view tree from XML.
+ * @param xml UTF-8 layout document.
+ * @param options Theme, asset root, registry and event bindings.
+ * @param error Output diagnostic on failure.
+ * @return Root view or null when any component, attribute or binding is invalid.
+ */
+[[nodiscard]] std::shared_ptr<Element>
+BuildLayoutXml(std::string_view xml, const LayoutOptions& options, std::string& error);
+
+/**
+ * @brief Load and build a local layout file, resolving assets relative to that file.
+ * @param file Local UTF-8 layout document.
+ * @param options Theme, registry and event bindings. A supplied directory overrides the file's.
+ * @param error Output diagnostic on failure.
+ * @return Built root view or null on error.
+ */
+[[nodiscard]] std::shared_ptr<Element> BuildLayoutFile(
+    const std::filesystem::path& file,
+    const LayoutOptions&         options,
+    std::string&                 error);
+
+}
+
+#endif

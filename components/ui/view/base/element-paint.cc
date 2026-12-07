@@ -1,0 +1,194 @@
+/**
+ * @file element-paint.cc
+ * @brief Traverses and draws the element tree using Skia.
+ */
+
+#include "element.h"
+
+#include "../../renderer/solid-rect.h"
+#include "../../renderer/paint-border-style.h"
+#include "../../renderer/view-decoration.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkRRect.h"
+
+#include <algorithm>
+#include <cmath>
+#include <typeinfo>
+
+namespace XOS::UI {
+
+/**
+ * @brief Clip and paint this view, followed by children in front-to-back stacking order.
+ * @param canvas Borrowed canvas in parent coordinates.
+ */
+void Element::Paint(SkCanvas& canvas) {
+    PaintAt(canvas, SkPoint::Make(0, 0));
+}
+
+/**
+ * @brief Identify a rectangular fill that does not depend on element clipping or custom drawing.
+ * @return True for a plain leaf whose opacity and outline need no canvas state changes.
+ */
+bool Element::IsPlainFill() const noexcept {
+    return !children_ && !decoration_ && !tile_cache_ && !state_styles_ && corner_radius_ == 0 &&
+           !HasTransform() && typeid(*this) == typeid(Element);
+}
+
+/**
+ * @brief Cull the subtree in parent coordinates and paint it in a single local transform.
+ * @param canvas Borrowed canvas in parent coordinates.
+ * @param offset Additional child translation, in logical pixels.
+ */
+void Element::PaintAt(SkCanvas& canvas, SkPoint offset) {
+    const auto opacity = GetOpacity();
+    if (!IsPresented() || bounds_.isEmpty() || opacity <= 0) {
+        return;
+    }
+    const bool transformed = HasTransform();
+    const auto positioned = transformed ? GetTransformedBounds(offset) : bounds_.makeOffset(offset);
+    if (transformed && (!positioned.isFinite() || positioned.isEmpty())) {
+        return;
+    }
+    if (IsPlainFill()) {
+        // The fill is the entire rectangular clip and has no custom draw hooks.
+        if (SkColorGetA(background_) != 0) {
+            SkPaint paint;
+            paint.setColor(background_);
+            if (opacity < 1) {
+                paint.setAlphaf(paint.getAlphaf() * opacity);
+            }
+            canvas.drawRect(positioned, paint);
+        }
+        return;
+    }
+    if (canvas.quickReject(positioned) &&
+        (!decoration_ || (!transformed && !CanPaintShadow(canvas, positioned)))) {
+        return;
+    }
+
+    // Keep each child in the same coordinate space used by the hit tester.
+    SkAutoCanvasRestore restore(&canvas, true);
+    if (transformed) {
+        canvas.concat(GetParentTransform(offset));
+    } else {
+        canvas.translate(bounds_.left() + offset.x(), bounds_.top() + offset.y());
+    }
+    const auto local = SkRect::MakeWH(bounds_.width(), bounds_.height());
+    if (opacity < 1) {
+        auto layer = local;
+        if (decoration_ && SkColorGetA(decoration_->shadow_color_) != 0) {
+            const auto extent = std::ceil(decoration_->shadow_sigma_ * 3) + 1;
+            layer.join(local.makeOffset(decoration_->shadow_offset_).makeOutset(extent, extent));
+        }
+        canvas.saveLayerAlphaf(&layer, opacity);
+    }
+    if (decoration_) {
+        PaintShadow(canvas, local);
+    }
+    if (!tile_cache_ || !PaintTiles(canvas, local)) {
+        PaintContents(canvas, local);
+    }
+}
+
+/**
+ * @brief Draw clipped backgrounds, content, descendants and border using local coordinates.
+ * @param canvas Borrowed destination or tile recorder.
+ * @param local Content bounds in logical pixels.
+ * @param tiles Areas of the physical tiles that need content, in logical pixels.
+ */
+void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles) {
+    const bool rounded = clip_to_outline_ && corner_radius_ > 0;
+    canvas.clipRect(local);
+    if (canvas.isClipEmpty()) {
+        return;
+    }
+    auto border   = GetPaintBorder();
+    border.color_ = GetStateValue(&ElementStateStyle::border_color_).value_or(border.color_);
+    const bool framed =
+        border.paint_with_background_ && PaintFramedBackground(canvas, local, border);
+    if (!framed && (SkColorGetA(background_) != 0 || decoration_ || state_styles_)) {
+        PaintBackground(canvas, local);
+    }
+    const auto children = ReadStackedChildren();
+    {
+        SkAutoCanvasRestore restoreClip(&canvas, rounded);
+        if (rounded) {
+            canvas.clipRRect(SkRRect::MakeRectXY(local, corner_radius_, corner_radius_), true);
+        }
+        {
+            SkAutoCanvasRestore restoreContent(&canvas, true);
+            OnDraw(canvas, local);
+        }
+        if (children && (tiles.empty() || !PaintClippedChildren(canvas, *children, tiles))) {
+            PaintChildren(canvas, *children);
+        }
+    }
+    if (!framed && border.width_ > 0) {
+        PaintBorder(canvas, local, border);
+    }
+}
+
+/**
+ * @brief Combine consecutive opaque child fills while keeping custom drawing in stacking order.
+ * @param canvas Borrowed parent-local destination.
+ * @param children Sibling paint order captured before custom drawing.
+ */
+void Element::PaintChildren(SkCanvas& canvas, const Children& children) {
+    constexpr std::size_t kMinimumChildren = 16;
+    const bool            batch            = [&] {
+        if (children.size() < kMinimumChildren || !canvas.recordingContext() ||
+            !canvas.isClipRect()) {
+            return false;
+        }
+        const auto  info       = canvas.imageInfo();
+        const auto* colorSpace = info.colorSpace();
+        return (!colorSpace || colorSpace->isSRGB()) &&
+               canvas.getLocalToDeviceAs3x3().isScaleTranslate();
+    }();
+    if (!batch) {
+        for (const auto& child : children) {
+            if (child->parent_ == this) {
+                child->PaintAt(canvas, GetChildOffset(*child));
+            }
+        }
+        return;
+    }
+
+    const auto                     clip = canvas.getLocalClipBounds();
+    std::vector<Detail::SolidRect> fills;
+    for (const auto& child : children) {
+        if (child->parent_ != this) {
+            continue;
+        }
+        const auto offset = GetChildOffset(*child);
+        if (child->opacity_ == 1 && SkColorGetA(child->background_) == SK_AlphaOPAQUE &&
+            child->IsPlainFill()) {
+            const auto bounds = child->bounds_.makeOffset(offset);
+            if (child->IsPresented() && bounds.isFinite() && SkRect::Intersects(clip, bounds)) {
+                if (fills.capacity() == 0) {
+                    fills.reserve(std::min(children.size(), Detail::kSolidRectBatchLimit));
+                }
+                fills.push_back({bounds, child->background_});
+                if (fills.size() == Detail::kSolidRectBatchLimit) {
+                    Detail::DrawSolidRects(canvas, fills);
+                    fills.clear();
+                }
+            }
+            continue;
+        }
+        // Custom rendering may modify the tree or read pixels from preceding siblings.
+        if (!fills.empty()) {
+            Detail::DrawSolidRects(canvas, fills);
+            fills.clear();
+        }
+        child->PaintAt(canvas, offset);
+    }
+    if (!fills.empty()) {
+        Detail::DrawSolidRects(canvas, fills);
+    }
+}
+
+}

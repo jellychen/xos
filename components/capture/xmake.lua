@@ -1,0 +1,135 @@
+local desktop_devices = is_plat("windows", "mingw", "linux", "bsd")
+local apple = is_plat("macosx", "iphoneos", "appletvos", "applexros", "watchos")
+local mobile = is_plat("android", "harmony")
+local have_backend = desktop_devices or apple or mobile
+local have_file_output = have_backend and not is_plat("watchos")
+local ffmpeg_root = get_config("capture_ffmpeg_root") or ""
+if ffmpeg_root == "" then
+    ffmpeg_root = get_config("audio_ffmpeg_root") or ""
+end
+
+local packaged_ffmpeg = not is_plat("harmony", "appletvos", "applexros", "bsd")
+if have_file_output and ffmpeg_root == "" and packaged_ffmpeg then
+    add_requires("ffmpeg >=6.1", {system = false, configs = {shared = true, gpl = false, ffmpeg = false, zlib = true}})
+end
+
+rule("nxr.capture.wayland")
+    on_load(function (target)
+        local config = import("core.project.config")
+        local find_package = import("lib.detect.find_package")
+        local dependencies = {}
+        for _, name in ipairs({"gio-unix-2.0", "gstreamer-app-1.0", "gstreamer-video-1.0"}) do
+            local package = find_package("pkgconfig::" .. name, {system = true, external = true})
+            if not package then
+                assert(not config.get("capture_strict"), "Capture release requires " .. name .. " for Wayland")
+                return
+            end
+            table.insert(dependencies, package)
+        end
+        target:add("defines", "NXR_CAPTURE_HAS_WAYLAND")
+        for _, package in ipairs(dependencies) do
+            target:add("sysincludedirs", package.sysincludedirs or {})
+            target:add("linkdirs", package.linkdirs or {}, {public = true})
+            target:add("links", package.links or {}, {public = true})
+        end
+    end)
+rule_end()
+
+rule("nxr.capture.x11")
+    on_load(function (target)
+        local config = import("core.project.config")
+        local find_package = import("lib.detect.find_package")
+        local xcb = find_package("pkgconfig::xcb", {system = true, external = true})
+        assert(xcb or not config.get("capture_strict"), "Capture release requires xcb for X11")
+        if xcb then
+            target:add("files", path.join(os.scriptdir(), "platform/x11.cc"))
+            target:add("defines", "NXR_CAPTURE_HAS_X11")
+            target:add("sysincludedirs", xcb.sysincludedirs or {})
+            target:add("linkdirs", xcb.linkdirs or {}, {public = true})
+            target:add("links", xcb.links or {}, {public = true})
+        end
+    end)
+rule_end()
+
+target("capture")
+    add_files("system-support.cc")
+    add_headerfiles("(system-support.h)", {prefixdir = "components/capture"})
+    add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
+    set_kind(is_plat("android") and "shared" or "static")
+    add_deps("common")
+    add_includedirs("../..", {public = true})
+    add_headerfiles("(capture.h)", {prefixdir = "components/capture"})
+    add_installfiles("README.md", {prefixdir = "share/nxr/capture"})
+    add_files("capture.cc")
+    if have_backend then
+        add_defines("XOS_CAPTURE_NATIVE")
+    end
+    if is_plat("macosx", "windows", "mingw") then
+        add_defines("XOS_CAPTURE_DESKTOP")
+    end
+    if have_file_output then
+        add_files("file-encoder.cc")
+        if apple or mobile then
+            add_files("pixels.cc")
+        end
+        if ffmpeg_root ~= "" then
+            add_sysincludedirs(path.join(ffmpeg_root, "include"))
+            add_linkdirs(path.join(ffmpeg_root, "lib"), {public = true})
+            if desktop_devices then
+                add_links("avdevice", {public = true})
+            end
+            add_links("avformat", "avcodec", "swscale", "swresample", "avutil", {public = true})
+            -- External static FFmpeg archives do not carry their PNG encoder's zlib dependency.
+            if not is_plat("windows", "mingw") and os.isfile(path.join(ffmpeg_root, "lib", "libavcodec.a")) then
+                add_syslinks("z", {public = true})
+            end
+            if is_plat("macosx", "linux", "bsd") then
+                add_rpathdirs(path.join(ffmpeg_root, "lib"), {public = true})
+            end
+        elseif packaged_ffmpeg then
+            add_packages("ffmpeg", {public = true})
+        else
+            on_load(function ()
+                raise("Configure Capture with --capture_ffmpeg_root=PATH for the target FFmpeg SDK")
+            end)
+        end
+    else
+        add_files("unsupported-encoding.cc")
+    end
+    if desktop_devices then
+        add_files("platform/ffmpeg-device.cc")
+        if is_plat("windows", "mingw") then
+            add_files("platform/windows-screen.cc", "platform/windows-input.cc")
+            add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+            add_syslinks("gdi32", "user32", "ole32", "strmiids", {public = true})
+        end
+        if is_plat("linux", "bsd") then
+            add_rules("nxr.capture.x11")
+            add_files("platform/wayland.cc")
+            add_rules("nxr.capture.wayland")
+        end
+    elseif apple then
+        add_files("platform/apple.mm")
+        add_mxflags("-fobjc-arc")
+        add_frameworks("Foundation", "AVFoundation", "AVFAudio", "CoreMedia", "CoreVideo", {public = true})
+        if is_plat("macosx") then
+            add_frameworks("CoreGraphics", {public = true})
+            add_ldflags("-Wl,-weak_framework,ScreenCaptureKit", {public = true, force = true})
+        elseif is_plat("iphoneos", "appletvos", "applexros") then
+            add_frameworks("ReplayKit", {public = true})
+        end
+    elseif is_plat("android") then
+        set_runtimes("c++_shared")
+        add_shflags("-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384", "-Wl,--no-undefined", {force = true})
+        add_files("platform/android.cc")
+        add_installfiles("platform/android/(org/nxr/capture/*.java)", {prefixdir = "share/nxr/capture/android/java"})
+        add_installfiles("platform/android/(AndroidManifest.xml)", "platform/android/(consumer-rules.pro)",
+            {prefixdir = "share/nxr/capture/android"})
+    elseif is_plat("harmony") then
+        add_files("platform/harmony.cc")
+        add_syslinks("native_avscreen_capture", "native_media_core", "native_buffer", "native_display_manager",
+            "ohaudio", "ohcamera", "image_receiver", "ohimage", "native_image", {public = true})
+    else
+        add_files("platform/unsupported.cc")
+    end
+target_end()

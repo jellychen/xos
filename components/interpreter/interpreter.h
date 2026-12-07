@@ -1,0 +1,534 @@
+/**
+ * @file interpreter.h
+ * @brief Provides a desktop V8 interpreter with typed C++ bindings.
+ */
+
+#ifndef COMPONENTS_INTERPRETER_INTERPRETER_H
+#define COMPONENTS_INTERPRETER_INTERPRETER_H
+
+#include "system-support.h"
+#include "class.h"
+#include "json.h"
+#include "memory-stats.h"
+#include "object.h"
+
+#include <filesystem>
+#include <initializer_list>
+
+namespace XOS::Interpreter {
+
+namespace Detail {
+
+class Runtime;
+
+}  // namespace Detail
+
+/**
+ * @brief Owns one isolated V8 heap and persistent JavaScript global environment.
+ * @details Construct each interpreter on the thread that will use and destroy it. Different
+ *          interpreters may run on different threads. Calls and native callbacks are synchronous.
+ */
+class Interpreter final {
+public:
+
+    /**
+     * @brief Start an isolated JavaScript environment, initializing V8 once per process.
+     * @throws std::runtime_error If the runtime or context cannot be initialized.
+     */
+    Interpreter();
+
+    /**
+     * @brief Release the JavaScript environment and its retained C++ bindings.
+     */
+    ~Interpreter();
+
+    /**
+     * @brief Request V8 garbage collection on the interpreter's thread.
+     * @details Unreachable native instances and callbacks are released once V8 reports collection.
+     */
+    void CollectGarbage();
+
+    /**
+     * @brief Inspect the current isolate's memory accounting and binding counts.
+     * @return Per-interpreter snapshot, with memory quantities measured in bytes.
+     */
+    [[nodiscard]] MemoryStats GetMemoryStats() const;
+
+    /**
+     * @brief Prevent copying an interpreter.
+     * @param other Interpreter that cannot be copied.
+     */
+    Interpreter(const Interpreter& other) = delete;
+
+    /**
+     * @brief Prevent assigning another interpreter.
+     * @param other Interpreter that cannot be assigned.
+     * @return Unavailable assignment result.
+     */
+    Interpreter& operator=(const Interpreter& other) = delete;
+
+    /**
+     * @brief Execute a UTF-8 script in this interpreter's persistent environment.
+     * @param script Borrowed JavaScript source.
+     * @param sourceName Borrowed name used in error diagnostics.
+     * @return Owned completion value. JavaScript undefined is represented by null.
+     * @throws std::runtime_error If compilation, execution or result conversion fails.
+     */
+    [[nodiscard]] Value Evaluate(std::string_view script, std::string_view sourceName = "<script>");
+
+    /**
+     * @brief Execute a script for its side effects.
+     * @param script Borrowed UTF-8 source.
+     * @param sourceName Borrowed name used in diagnostics and DevTools.
+     */
+    void Run(std::string_view script, std::string_view sourceName = "<script>") {
+        Evaluate<void>(script, sourceName);
+    }
+
+    /**
+     * @brief Run a script and select how its completion value is returned.
+     * @tparam T Owned data type, Object to retain identity, or void to discard the result.
+     * @param script Borrowed JavaScript source.
+     * @param sourceName Borrowed name used in errors.
+     * @return Converted script result.
+     */
+    template <class T>
+    T Evaluate(std::string_view script, std::string_view sourceName = "<script>") {
+        return Detail::ReadScriptResult<T>(
+            [&](bool copyResult) {
+                return EvaluateValue(script, sourceName, copyResult, Detail::SelectFields<T>());
+            },
+            [&] { return EvaluateObject(script, sourceName); });
+    }
+
+    /**
+     * @brief Read and execute a UTF-8 script file using its path as the source name.
+     * @tparam T Owned data type, Object to retain identity, or void to discard the result.
+     * @param path Native filesystem path of a regular file.
+     * @return Result selected by T.
+     * @throws std::filesystem::filesystem_error If the file cannot be read.
+     */
+    template <class T = Value>
+    T EvaluateFile(const std::filesystem::path& path) {
+        const auto [script, sourceName] = ReadScriptFile(path);
+        return Evaluate<T>(script, sourceName);
+    }
+
+    /**
+     * @brief Execute a UTF-8 script file for its side effects.
+     * @param path Native filesystem path of a regular file.
+     */
+    void RunFile(const std::filesystem::path& path) {
+        EvaluateFile<void>(path);
+    }
+
+    /**
+     * @brief Run a script with the requested result type using the original typed entry point.
+     * @param script Borrowed JavaScript source.
+     * @param sourceName Borrowed name used in errors.
+     * @return Converted, retained or discarded result as specified by T.
+     */
+    template <class T>
+    [[nodiscard]] T EvaluateAs(std::string_view script, std::string_view sourceName = "<script>") {
+        return Evaluate<T>(script, sourceName);
+    }
+
+    /**
+     * @brief Read a property from globalThis.
+     * @tparam T Owned data type, or Object to retain the original JavaScript object.
+     * @param name Global property name.
+     * @return Converted value or an object handle.
+     */
+    template <class T = Value>
+    [[nodiscard]] T Get(std::string_view name) {
+        if constexpr (std::same_as<T, Object>) {
+            return GetGlobalObject(name);
+        } else {
+            return FromValue<T>(ReadGlobal(name, Detail::SelectFields<T>()));
+        }
+    }
+
+    /**
+     * @brief Call a named property with globalThis as the receiver.
+     * @tparam R Owned data type, Object to retain identity, or void to discard the result.
+     * @param name Global property name.
+     * @param arguments Arguments transferred in the specified order.
+     * @return Converted, retained or discarded result as specified by R.
+     */
+    template <class R = Value, class... Args>
+    R Call(std::string_view name, const Args&... arguments) {
+        /**
+         * @brief Arguments prepared before entering JavaScript.
+         */
+        const std::array<Detail::NativeValue, sizeof...(Args)> values{
+            Detail::MakeNativeValue(arguments)...};
+        return Detail::ReadScriptResult<R>(
+            [&](bool copyResult) {
+                return InvokeValue(name, values, copyResult, Detail::SelectFields<R>());
+            },
+            [&] { return InvokeObject(name, values); });
+    }
+
+    /**
+     * @brief Instantiate a constructor stored on globalThis as with JavaScript new.
+     * @param name Global property containing the constructor.
+     * @param arguments Data and retained JavaScript objects passed to the constructor.
+     * @return The constructed JavaScript object.
+     */
+    template <class... Args>
+    [[nodiscard]] Object New(std::string_view name, const Args&... arguments) {
+        const std::array<Detail::NativeValue, sizeof...(Args)> values{
+            Detail::MakeNativeValue(arguments)...};
+        return InvokeObject(name, values, true);
+    }
+
+    /**
+     * @brief Get an existing object from a property of globalThis.
+     * @param name JavaScript global property name.
+     * @return Handle to the object.
+     * @throws std::runtime_error If the property is missing, cannot be read or is not an object.
+     */
+    [[nodiscard]] Object GetGlobalObject(std::string_view name);
+
+#ifdef GetObject
+#pragma push_macro("GetObject")
+#undef GetObject
+#define XOS_INTERPRETER_RESTORE_GET_OBJECT
+#endif
+
+    /**
+     * @brief Look up a JavaScript object by property name.
+     * @param name Property containing the JavaScript object.
+     * @return Persistent object handle.
+     */
+    [[nodiscard]] Object GetObject(std::string_view name) {
+        return GetGlobalObject(name);
+    }
+
+#ifdef XOS_INTERPRETER_RESTORE_GET_OBJECT
+#pragma pop_macro("GetObject")
+#undef XOS_INTERPRETER_RESTORE_GET_OBJECT
+#endif
+
+    /**
+     * @brief Evaluate a script and retain its object result without copying its properties.
+     * @param script Borrowed JavaScript source.
+     * @param sourceName Borrowed name used in errors.
+     * @return Handle to the result object.
+     * @throws std::runtime_error If evaluation fails or the result is not an object.
+     */
+    [[nodiscard]] Object EvaluateObject(
+        std::string_view script,
+        std::string_view sourceName = "<script>");
+
+    /**
+     * @brief Create an unbound JavaScript object with writable own properties.
+     * @param fields Named data, JavaScript objects or native callbacks.
+     * @return Handle to the created object.
+     */
+    [[nodiscard]] Object NewObject(std::initializer_list<Binding> fields = {});
+
+    /**
+     * @brief Create an independent JavaScript object, array or buffer from native data.
+     * @param data Transfer value borrowed during conversion.
+     * @return Handle to the newly created object.
+     * @throws std::runtime_error If the data does not produce an object or exceeds V8 limits.
+     */
+    [[nodiscard]] Object ToObject(const Value& data);
+
+    /**
+     * @brief Create a JavaScript object from a native record or container.
+     * @tparam T Type supported by ToValue that produces an object, array or buffer.
+     * @param data C++ data borrowed during conversion.
+     * @return Handle to the newly created object.
+     */
+    template <class T>
+        requires(
+            !std::same_as<std::remove_cvref_t<T>, Value> &&
+            Detail::StructuredValue<std::remove_cvref_t<T>>)
+    [[nodiscard]] Object ToObject(T&& data) {
+        return ToObject(ToValue(std::forward<T>(data)));
+    }
+
+    /**
+     * @brief Bind a constant, transferable data or an existing JavaScript object.
+     * @param name Nonempty unused global name.
+     * @param value C++ data or an object from this interpreter to publish by identity.
+     * @return This interpreter for chaining.
+     */
+    template <class T>
+        requires(
+            !Detail::NativeCallable<T> && (std::same_as<T, Object> || Detail::StructuredValue<T> ||
+                                           std::constructible_from<Value, const T&>))
+    Interpreter& Bind(std::string_view name, const T& value) {
+        return BindValue(name, Detail::MakeBindingValue(value));
+    }
+
+    /**
+     * @brief Reuse storage from data supplied by ownership when publishing a global value.
+     * @param name Nonempty unused global name.
+     * @param value Data that can be moved into the conversion.
+     * @return This interpreter for chaining.
+     */
+    template <Detail::MovableValue T>
+    Interpreter& Bind(std::string_view name, T&& value) {
+        return BindValue(name, Detail::MakeNativeValue(std::move(value)));
+    }
+
+    /**
+     * @brief Bind a free function or lambda with a concrete signature.
+     * @param name Nonempty unused global name.
+     * @param function Native callable copied or moved into the interpreter.
+     * @return This interpreter for chaining.
+     */
+    template <Detail::NativeCallable F>
+    Interpreter& Bind(std::string_view name, F&& function) {
+        ExposeFunction(name, std::forward<F>(function));
+        return *this;
+    }
+
+    /**
+     * @brief Publish a JavaScript object containing data and native functions.
+     * @param name Nonempty unused global name.
+     * @param fields Unique named properties installed before publication.
+     * @return This interpreter for chaining.
+     */
+    Interpreter& Bind(std::string_view name, std::initializer_list<Binding> fields);
+
+    /**
+     * @brief Assign a property on globalThis using JavaScript assignment semantics.
+     * @param name Global property name.
+     * @param value C++ data or an object from this interpreter.
+     * @return This interpreter for chaining.
+     * @throws std::runtime_error If JavaScript rejects the assignment.
+     */
+    template <Detail::PropertyValue T>
+    Interpreter& Set(std::string_view name, T&& value) {
+        return SetValue(name, Detail::MakeBindingValue(std::forward<T>(value)));
+    }
+
+    /**
+     * @brief Bind an existing shared C++ object and a list of its methods.
+     * @param name Nonempty unused global name.
+     * @param object Non-null shared instance retained by the interpreter.
+     * @param methods List of JavaScript method names and member function pointers.
+     * @return This interpreter for chaining.
+     */
+    template <class T>
+    Interpreter& Bind(
+        std::string_view                                              name,
+        const std::shared_ptr<T>&                                     object,
+        std::initializer_list<MethodBinding<std::type_identity_t<T>>> methods) {
+        ExposeObject(name, object, Class<T>(methods));
+        return *this;
+    }
+
+    /**
+     * @brief Install a JavaScript class with a constructor and a list of methods.
+     * @tparam T Native class to construct.
+     * @tparam Args Constructor argument types. Omit for a default constructor.
+     * @param name Nonempty unused global name.
+     * @param methods List of JavaScript method names and member function pointers.
+     * @return This interpreter for chaining.
+     */
+    template <class T, class... Args>
+    Interpreter& BindClass(
+        std::string_view                        name,
+        std::initializer_list<MethodBinding<T>> methods = {}) {
+        ExposeClass(name, Class<T>(methods).template Constructor<Args...>());
+        return *this;
+    }
+
+    /**
+     * @brief Install a class using an application-provided factory for JavaScript new.
+     * @tparam T Native receiver type.
+     * @param name Nonempty unused global name.
+     * @param factory Typed callable returning a shared or unique pointer to a compatible instance.
+     * @param methods List of JavaScript method names and member function pointers.
+     * @return This interpreter for chaining.
+     */
+    template <class T, Detail::NativeCallable F>
+    Interpreter&
+    BindClass(std::string_view name, F&& factory, std::initializer_list<MethodBinding<T>> methods) {
+        ExposeClass(name, Class<T>(methods).UseFactory(std::function(std::forward<F>(factory))));
+        return *this;
+    }
+
+    /**
+     * @brief Publish a non-writable, non-configurable global value.
+     * @param name Nonempty unused JavaScript global property name.
+     * @param value Transferred data copied into the JavaScript heap.
+     * @throws std::exception If registration fails.
+     */
+    void ExposeConstant(std::string_view name, const Value& value);
+
+    /**
+     * @brief Publish a function from a free function or a lambda with a concrete signature.
+     * @param name Nonempty unused JavaScript global property name.
+     * @param function Native callable copied or moved into the interpreter.
+     * @throws std::exception If registration fails.
+     */
+    template <class F>
+    void ExposeFunction(std::string_view name, F&& function) {
+        ExposeFunctionImpl(name, Detail::AdaptFunction(std::function(std::forward<F>(function))));
+    }
+
+    /**
+     * @brief Publish a JavaScript object with copied data properties.
+     * @param name Nonempty unused JavaScript global property name.
+     * @param fields Borrowed fields used to construct the object.
+     * @throws std::exception If registration fails.
+     */
+    void ExposeObject(std::string_view name, std::initializer_list<Val::Member> fields);
+
+    /**
+     * @brief Publish a JavaScript object from an existing transferred object value.
+     * @param name Nonempty unused JavaScript global property name.
+     * @param object Borrowed object whose data is copied.
+     * @throws std::exception If the value is not an object or registration fails.
+     */
+    void ExposeObject(std::string_view name, const Value& object);
+
+    /**
+     * @brief Publish an existing shared C++ object with the selected methods.
+     * @param name Nonempty unused JavaScript global property name.
+     * @param object Non-null shared instance retained until interpreter destruction.
+     * @param binding Descriptor whose method registrations are copied.
+     * @throws std::exception If registration fails.
+     */
+    template <class T>
+    void
+    ExposeObject(std::string_view name, const std::shared_ptr<T>& object, const Class<T>& binding) {
+        ExposeObjectImpl(name, object, binding.methods_);
+    }
+
+    /**
+     * @brief Publish a C++ class as a JavaScript constructor and prototype methods.
+     * @param name Nonempty unused JavaScript global property name.
+     * @param binding Descriptor with a constructor and optional methods.
+     * @throws std::exception If registration fails.
+     */
+    template <class T>
+    void ExposeClass(std::string_view name, const Class<T>& binding) {
+        ExposeClassImpl(name, &Detail::kNativeType<T>, binding.constructor_, binding.methods_);
+    }
+
+private:
+
+    /**
+     * @brief Allows runtime integrations to share the underlying isolate.
+     */
+    friend class Detail::Runtime;
+
+    /**
+     * @brief Read the source and prepare its name for diagnostics.
+     * @param path Native filesystem path of a regular file.
+     * @return Owned script bytes and UTF-8 source name.
+     */
+    [[nodiscard]] static std::pair<std::string, std::string> ReadScriptFile(
+        const std::filesystem::path& path);
+
+    /**
+     * @brief Run source and optionally copy its completion value.
+     * @param script Borrowed JavaScript source.
+     * @param sourceName Borrowed name used in diagnostics.
+     * @param copyResult Whether to convert the script result.
+     * @param fields Optional selection of top-level result properties.
+     * @return Owned result, or null if discarded.
+     */
+    [[nodiscard]] Value EvaluateValue(
+        std::string_view       script,
+        std::string_view       sourceName,
+        bool                   copyResult,
+        Detail::FieldSelection fields);
+
+    /**
+     * @brief Copy data from a global JavaScript property.
+     * @param name Name of the property on globalThis.
+     * @param fields Optional selection of top-level result properties.
+     * @return Owned data copied from the property.
+     */
+    [[nodiscard]] Value ReadGlobal(std::string_view name, Detail::FieldSelection fields);
+
+    /**
+     * @brief Call a global property and optionally translate its result.
+     * @param name Name of the property on globalThis.
+     * @param arguments Prepared native data or objects.
+     * @param copyResult Whether to translate the completion value.
+     * @param fields Optional selection of top-level result properties.
+     * @return Owned result, or null if discarded.
+     */
+    [[nodiscard]] Value InvokeValue(
+        std::string_view                     name,
+        std::span<const Detail::NativeValue> arguments,
+        bool                                 copyResult,
+        Detail::FieldSelection               fields);
+
+    /**
+     * @brief Call a global property and keep the original object result.
+     * @param name Name of the property on globalThis.
+     * @param arguments Prepared native data or objects.
+     * @param construct Whether to invoke the property as a constructor.
+     * @return Persistent handle to the completion object.
+     */
+    [[nodiscard]] Object InvokeObject(
+        std::string_view                     name,
+        std::span<const Detail::NativeValue> arguments,
+        bool                                 construct = false);
+
+    /**
+     * @brief Assign prepared data or a persistent object to a global property.
+     * @param name Name on globalThis.
+     * @param value Data or a persistent object handle used during assignment.
+     * @return This interpreter for chaining.
+     */
+    Interpreter& SetValue(std::string_view name, const Detail::NativeValue& value);
+
+    /**
+     * @brief Publish prepared data or a persistent object as a global value.
+     * @param name Nonempty unused global name.
+     * @param value Data or a persistent object handle used during publication.
+     * @return This interpreter for chaining.
+     */
+    Interpreter& BindValue(std::string_view name, const Detail::NativeValue& value);
+
+    /**
+     * @brief Install a type-erased global function.
+     * @param name Nonempty unused global name.
+     * @param function Callback transferred to the runtime.
+     */
+    void ExposeFunctionImpl(std::string_view name, Detail::NativeFunction&& function);
+
+    /**
+     * @brief Install methods bound to one existing C++ instance.
+     * @param name Nonempty unused global name.
+     * @param object Shared native instance retained by the runtime.
+     * @param methods Borrowed method descriptors copied during registration.
+     */
+    void ExposeObjectImpl(
+        std::string_view                      name,
+        const std::shared_ptr<void>&          object,
+        std::span<const Detail::NativeMethod> methods);
+
+    /**
+     * @brief Install a type-erased class constructor and its methods.
+     * @param name Nonempty unused global name.
+     * @param nativeType Identity of the C++ type produced by this class.
+     * @param constructor Factory copied during registration.
+     * @param methods Borrowed method descriptors copied during registration.
+     */
+    void ExposeClassImpl(
+        std::string_view                      name,
+        const void*                           nativeType,
+        const Detail::NativeConstructor&      constructor,
+        std::span<const Detail::NativeMethod> methods);
+
+    /**
+     * @brief Owns the isolate, global context and callback storage.
+     */
+    std::shared_ptr<Detail::Runtime> runtime_;
+};
+
+}  // namespace XOS::Interpreter
+
+#endif  // COMPONENTS_INTERPRETER_INTERPRETER_H

@@ -1,0 +1,38 @@
+# Phong maps carry distinct UVs and color spaces. Paths contain spaces on purpose.
+newmtl Repeated Diffuse
+Kd 0.80 0.72 0.65
+Ks 0 0 0
+map_Kd -s 2 1.5 1 -o 0.125 0.20 0 obj color.png
+
+newmtl Emission
+Kd 0 0 0
+Ks 0 0 0
+Ke 0.75 0.75 0.75
+map_Ke -s 1 1 1 -o 0.25 -0.125 0 obj color.png
+
+newmtl Opacity
+Kd 0.76 0.86 0.7
+Ks 0 0 0
+d 0.70
+map_Kd obj color.png
+map_d -s 1.5 1 1 -o 0.25 0 0 obj data.png
+
+newmtl Specular
+Kd 0.35 0.42 0.50
+Ks 0.85 0.8 0.75
+Ns 4
+map_Ks -o 0.25 0.125 0 obj data.png
+
+newmtl Bump
+Kd 0.61 0.70 0.75
+Ks 0.3 0.3 0.3
+Ns 9
+map_bump -bm 0.22 -s 1.5 1 1 obj data.png
+
+newmtl Relief
+Kd 0.72 0.60 0.57
+Ks 0.45 0.45 0.45
+Ns 11
+norm -s 1 1.25 1 -o 0 0.125 0 obj data.png
+disp -mm -0.1 0.5 obj data.png
+Tr 0.14

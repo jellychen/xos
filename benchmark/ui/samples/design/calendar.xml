@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flex width="100%" height="100%" background="@color/surface" padding="28" gap="18">
+  <Label text="Schedule" font-size="24" font-weight="700" text-color="@color/ink" />
+  <Flex flex-direction="row" gap="22" flex-grow="1" align-items="start">
+    <CalendarView date="2028-02-29" minimum-date="2028-02-01" maximum-date="2028-12-31"
+                  first-weekday="1" style="MonthPanel" />
+    <Flex flex-grow="1" style="DatePanel" gap="12">
+      <Label text="Project dates" font-size="18" font-weight="600" text-color="@color/ink" />
+      <Flex gap="5">
+        <Label text="Project range" text-color="@color/ink" font-size="13" />
+        <DateRangePicker date-range="2028-02-26|2028-03-05" minimum-date="2028-02-01"
+                         maximum-date="2028-12-31" first-weekday="1" style="DateField"
+                         calendar-width="0" calendar-range-color="@color/range"
+                         svg-icon-src="assets/chevron.svg" />
+      </Flex>
+      <Flex gap="5">
+        <Label text="Review date" text-color="@color/ink" font-size="13" />
+        <DatePicker placeholder="Choose review date" minimum-date="2028-02-15"
+                    maximum-date="2028-12-31" first-weekday="1" style="DateField"
+                    svg-icon-src="assets/chevron.svg" />
+      </Flex>
+      <Label text="Eligible dates range from February to December 2028."
+             wrap="true" font-size="12" text-color="@color/muted" />
+    </Flex>
+  </Flex>
+</Flex>

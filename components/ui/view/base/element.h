@@ -1,0 +1,1190 @@
+/**
+ * @file element.h
+ * @brief Defines the shared Yoga, Skia and event contract for UI components.
+ */
+
+#ifndef NXR_UI_VIEW_BASE_ELEMENT_H
+#define NXR_UI_VIEW_BASE_ELEMENT_H
+
+#include "../../animation/easing.h"
+#include "../../attr/element-state-style.h"
+#include "element-state.h"
+#include "event.h"
+#include "../../i18n/localization-manager.h"
+#include "../../platform/pointer-event.h"
+#include "../../platform/text-input-event.h"
+#include "../../platform/text-input-state.h"
+#include "../../platform/window.h"
+
+#include "include/core/SkColor.h"
+#include "include/core/SkMatrix.h"
+#include "include/core/SkRect.h"
+#include "include/core/SkRefCnt.h"
+#include "include/core/SkSize.h"
+
+#include <yoga/Yoga.h>
+
+#include <functional>
+#include <array>
+#include <memory>
+#include <cstdint>
+#include <map>
+#include <span>
+#include <string>
+#include <vector>
+
+class SkBBoxHierarchy;
+class SkCanvas;
+
+namespace XOS::UI {
+
+class ElementGroup;
+class ElementHost;
+class Popup;
+
+namespace Detail {
+class TileCache;
+struct AnimationTrack;
+struct ElementTransform;
+struct PaintBorderStyle;
+struct ViewDecoration;
+}
+
+/**
+ * @brief One element in a single-parent desktop view tree.
+ * @details An element owns a Yoga node. Containers manage descendants and the host schedules draws.
+ *          Use from the UI thread. Measurement callbacks must leave the tree unchanged.
+ */
+class Element : public std::enable_shared_from_this<Element> {
+public:
+
+    /**
+     * @brief Callback which consumes an event in the receiving view's coordinates.
+     */
+    using PointerHandler = std::function<bool(const PointerEvent&)>;
+
+    /**
+     * @brief Retains one external listener for capture, target or bubble dispatch.
+     */
+    using EventHandler = std::function<void(ViewEvent&)>;
+
+    /**
+     * @brief Listener identity for explicit removal.
+     */
+    using ListenerId = std::uint64_t;
+
+    /**
+     * @brief Per-view animation ID, with zero representing rejection.
+     */
+    using AnimationId = std::uint64_t;
+
+    /**
+     * @brief Apply eased progress to this view's properties during a native frame.
+     */
+    using AnimationStep = std::function<void(Element&, double)>;
+
+    /**
+     * @brief Create a leaf whose intrinsic content is measured by Yoga.
+     */
+    Element();
+
+    /**
+     * @brief Dispose of the node and detach its owned descendants from Yoga.
+     */
+    virtual ~Element();
+
+    /**
+     * @brief Prevent one object from copying its Yoga identity.
+     * @param other Source view.
+     */
+    Element(const Element& other) = delete;
+
+    /**
+     * @brief Prevent changes to the ownership of a view already in the tree.
+     * @param other Source view.
+     * @return This view.
+     */
+    Element& operator=(const Element& other) = delete;
+
+    /**
+     * @brief Set one case-sensitive declarative attribute.
+     * @param name Attribute name accepted by the component or common layout contract.
+     * @param value UTF-8 attribute value. Invalid values leave the previous value in place.
+     * @return True on success, false if the name or value is unsupported.
+     */
+    virtual bool SetAttribute(std::string_view name, std::string_view value);
+
+    /**
+     * @brief Set both requested layout dimensions and invalidate the owning view tree.
+     * @param size Finite nonnegative width and height in logical pixels.
+     * @return True when both dimensions were accepted. Yoga applies the parent constraints.
+     */
+    bool SetSize(SkSize size);
+
+    /**
+     * @brief Set a responsive extent using the same units as XML.
+     * @param width Width in logical pixels, a percentage of the parent width, or auto.
+     * @param height Height in logical pixels, a percentage of the parent height, or auto.
+     * @return True when both dimensions were accepted. An invalid token leaves both unchanged.
+     */
+    bool SetSize(std::string_view width, std::string_view height);
+
+    /**
+     * @brief Set a text property using the active language resources.
+     * @param name Text property accepted by the component, such as text, placeholder or title.
+     * @param id Resource identifier without the @string/ prefix.
+     * @param arguments Optional named template values.
+     * @return True when the translated value was applied.
+     */
+    [[nodiscard]] bool SetLocalizedAttribute(
+        std::string_view                      name,
+        std::string_view                      id,
+        const LocalizationManager::Arguments& arguments = {});
+
+    /**
+     * @brief Edit Yoga styles that do not have a typed or declarative view setter.
+     * @param edit Applies only YGNodeStyle setters to the borrowed node during the call.
+     */
+    void EditLayout(const std::function<void(YGNodeRef)>& edit);
+
+    /**
+     * @brief Determine whether the root requires layout before it paints.
+     * @param available Available logical viewport size.
+     * @param direction Root writing direction.
+     * @return True when constraints or the Yoga tree have changed.
+     */
+    [[nodiscard]] bool NeedsLayout(SkSize available, YGDirection direction = YGDirectionLTR)
+        const noexcept;
+
+    /**
+     * @brief Compute Yoga layout for a detached root or the root owned by a ElementHost.
+     * @param available Available logical dimensions, both nonnegative.
+     * @param direction Root writing direction passed to Yoga.
+     */
+    void Layout(SkSize available, YGDirection direction = YGDirectionLTR);
+
+    /**
+     * @brief Query the latest rectangle relative to this view's parent's content origin.
+     * @return Logical layout rectangle, or an empty rectangle before layout.
+     */
+    [[nodiscard]] SkRect GetBounds() const noexcept;
+
+    /**
+     * @brief Query the declarative identifier of this view.
+     * @return Borrowed identifier, valid until its next assignment.
+     */
+    [[nodiscard]] std::string_view GetId() const noexcept;
+
+    /**
+     * @brief Set an opaque or translucent background color.
+     * @param color Skia premultiplication-independent sRGB color.
+     */
+    void SetBackground(SkColor color) noexcept;
+
+    /**
+     * @brief Set a two-stop gradient that scales to the view's current bounds.
+     * @param degrees Finite angle where zero points right and 90 points down.
+     * @param start Color at the first end of the gradient.
+     * @param end Color at the last end of the gradient.
+     * @return True when the gradient was installed.
+     */
+    bool SetBackgroundGradient(float degrees, SkColor start, SkColor end);
+
+    /**
+     * @brief Remove the gradient so the configured solid background becomes visible.
+     */
+    void ClearBackgroundGradient() noexcept;
+
+    /**
+     * @brief Set the inside border without changing Yoga layout or content padding.
+     * @param width Nonnegative logical thickness.
+     * @param color sRGB border color.
+     * @return True when the thickness is valid.
+     */
+    bool SetBorder(float width, SkColor color);
+
+    /**
+     * @brief Round the background and border at every corner.
+     * @param radius Nonnegative logical radius, scaled down for smaller bounds.
+     * @return True when the radius is valid.
+     */
+    bool SetCornerRadius(float radius) noexcept;
+
+    /**
+     * @brief Apply the rounded outline to content, descendants and pointer hit tests.
+     * @param clip True to clip to the outline. False keeps rectangular content bounds.
+     */
+    void SetClipToOutline(bool clip) noexcept;
+
+    /**
+     * @brief Set the composited opacity of this view and its descendants.
+     * @param opacity Finite value between zero and one.
+     * @return True when applied.
+     */
+    bool SetOpacity(float opacity) noexcept;
+
+    /**
+     * @brief Read the effective opacity for the current interaction state.
+     * @return Fraction from zero to one.
+     */
+    [[nodiscard]] float GetOpacity() const noexcept;
+
+    /**
+     * @brief Set whether this element and its subtree can receive user input.
+     * @param enabled True to allow interaction when ancestors are also enabled.
+     */
+    virtual void SetEnabled(bool enabled);
+
+    /**
+     * @brief Read this element's effective enabled state, including its ancestors.
+     * @return True when this branch accepts input.
+     */
+    [[nodiscard]] bool IsEnabled() const noexcept;
+
+    /**
+     * @brief Allow plain elements to participate in keyboard focus navigation.
+     * @param focusable True to allow keyboard and programmatic focus.
+     */
+    void SetFocusable(bool focusable) noexcept;
+
+    /**
+     * @brief Determine which interaction style applies to the element.
+     * @return Disabled, focus, hover or normal in that order of precedence.
+     */
+    [[nodiscard]] ElementState GetState() const noexcept;
+
+    /**
+     * @brief Replace the paint overrides for one interaction state.
+     * @param state State to configure.
+     * @param style Optional overrides that fall back to normal styling when absent.
+     * @return True if the state and values are valid.
+     */
+    bool SetStateStyle(ElementState state, const ElementStateStyle& style);
+
+    /**
+     * @brief Change this element's paint and pointer order among its direct siblings.
+     * @param index Signed order. Higher values paint and receive pointer hits above lower values.
+     */
+    void SetZIndex(std::int32_t index) noexcept;
+
+    /**
+     * @brief Read the configured local stacking order.
+     * @return Signed index, zero by default.
+     */
+    [[nodiscard]] std::int32_t GetZIndex() const noexcept;
+
+    /**
+     * @brief Set the affine transform of this element and its descendants after Yoga layout.
+     * @param matrix Finite two-dimensional transform in element-local coordinates.
+     * @return True when the matrix is valid. The identity removes visual transformation.
+     */
+    bool SetTransform(const SkMatrix& matrix);
+
+    /**
+     * @brief Read the configured element-local matrix before applying its origin.
+     * @return Identity when no transform is configured.
+     */
+    [[nodiscard]] SkMatrix GetTransform() const noexcept;
+
+    /**
+     * @brief Change the pivot used for rotation, scaling and other linear operations.
+     * @param x Horizontal pivot in logical pixels or percent of the laid-out width.
+     * @param y Vertical pivot in logical pixels or percent of the laid-out height.
+     * @return True when both coordinates are supported finite lengths.
+     */
+    bool SetTransformOrigin(YGValue x, YGValue y);
+
+    /**
+     * @brief Animate view properties with a reusable timing curve.
+     * @param duration Positive duration, up to 24 hours.
+     * @param easing Timing curve used for interpolation.
+     * @param step Callback receiving eased progress on the UI thread.
+     * @param complete Optional callback after the final step.
+     * @return Animation ID or zero on invalid input.
+     */
+    AnimationId Animate(
+        std::chrono::milliseconds     duration,
+        Easing                        easing,
+        AnimationStep                 step,
+        std::function<void(Element&)> complete = {});
+
+    /**
+     * @brief Fade this subtree from its current opacity to a target opacity.
+     * @param opacity Target opacity from zero to one.
+     * @param duration Positive transition duration.
+     * @param easing Timing curve for the fade.
+     * @return Animation ID or zero on invalid input.
+     */
+    AnimationId AnimateOpacity(
+        float                     opacity,
+        std::chrono::milliseconds duration,
+        Easing                    easing = Easing::Ease());
+
+    /**
+     * @brief Cancel a running animation without delivering its completion callback.
+     * @param id Identity returned by this view.
+     * @return True when a track was removed.
+     */
+    bool CancelAnimation(AnimationId id) noexcept;
+
+    /**
+     * @brief Set the pointer style for this view, or restore inherited behavior.
+     * @param cursor Explicit style, or no value to inherit.
+     */
+    void SetCursor(std::optional<Cursor> cursor);
+
+    /**
+     * @brief Apply a CSS-style cursor attribute with optional local image candidates.
+     * @param style CSS cursor value.
+     * @param directory Directory for relative image URLs.
+     * @return True when accepted.
+     */
+    bool SetCursorStyle(std::string_view style, const std::filesystem::path& directory = {});
+
+    /**
+     * @brief Cache a relatively stable subtree in bounded physical raster tiles.
+     * @param enabled True to enable caching inside the view's content bounds.
+     */
+    void SetTileCaching(bool enabled);
+
+    /**
+     * @brief Paint an outside shadow within the parent's content clip.
+     * @param offset Finite horizontal and vertical displacement in logical pixels.
+     * @param sigma Blur standard deviation in logical pixels from zero to 128.
+     * @param color Shadow color. Transparent disables the shadow.
+     * @return True when the requested shadow is valid.
+     */
+    bool SetShadow(SkPoint offset, float sigma, SkColor color);
+
+    /**
+     * @brief Change whether this view participates in layout, painting and hit testing.
+     * @param visible True when visible.
+     */
+    void SetVisible(bool visible) noexcept;
+
+    /**
+     * @brief Read effective visibility at this node, including its parent's presentation policy.
+     * @return True when this node is visible. Ancestor visibility is evaluated separately.
+     */
+    [[nodiscard]] bool IsVisible() const noexcept;
+
+    /**
+     * @brief Choose whether unhandled presses inside this view move its host window.
+     * @param draggable True for a custom title-bar drag region.
+     */
+    void SetWindowDrag(bool draggable) noexcept;
+
+    /**
+     * @brief Register a receiver for pointer events in this view's coordinates.
+     * @param handler Callback returning true to handle the event, or empty to clear.
+     */
+    void SetPointerHandler(PointerHandler handler);
+
+    /**
+     * @brief Observe an event during one phase of propagation.
+     * @param type Case-sensitive event type, such as pointer-down or click.
+     * @param phase Phase used for traversal. At-target delivery includes capture and bubble
+     * listeners.
+     * @param handler Callback borrowed through dispatch.
+     * @return Nonzero identity or zero for an invalid listener.
+     */
+    ListenerId AddEventListener(std::string type, EventPhase phase, EventHandler handler);
+
+    /**
+     * @brief Remove an event listener, including during dispatch.
+     * @param id Identity returned by AddEventListener.
+     */
+    void RemoveEventListener(ListenerId id) noexcept;
+
+    /**
+     * @brief Dispatch an application or control event through the current tree.
+     * @param type Case-sensitive event name.
+     * @param value Owned optional payload.
+     * @return True if no receiver prevented the default action.
+     */
+    bool EmitEvent(std::string_view type, ViewEvent::Value value = {});
+
+    /**
+     * @brief Request native keyboard focus through the hosted root.
+     * @return True if this visible view can receive focus.
+     */
+    bool RequestFocus();
+
+    /**
+     * @brief Render this view and its descendants into a borrowed Skia canvas.
+     * @param canvas Canvas in the parent's layout coordinate space.
+     */
+    void Paint(SkCanvas& canvas);
+
+protected:
+
+    /**
+     * @brief Read an override for controls that paint their own fill.
+     * @return The current state background, or no value to use the control's default.
+     */
+    [[nodiscard]] std::optional<SkColor> GetStateBackground() const noexcept;
+
+    /**
+     * @brief Create a Yoga-backed view as a leaf or container.
+     * @param measure True to register intrinsic measurement. Containers pass false.
+     */
+    explicit Element(bool measure);
+
+    /**
+     * @brief Create an element with a known need for automatic frame callbacks.
+     * @param measure True when Yoga should ask the element for intrinsic sizes.
+     * @param automaticFrame True when the component's OnFrame hook needs native frames.
+     */
+    Element(bool measure, bool automaticFrame);
+
+    /**
+     * @brief Borrow the immediate parent for container-owned semantics.
+     * @return Parent or null for detached and root views.
+     */
+    [[nodiscard]] Element* GetParent() const noexcept;
+
+    /**
+     * @brief Request another paint through the owning host.
+     */
+    void Invalidate() noexcept;
+
+    /**
+     * @brief Request a paint for a known change within the element's clipped content.
+     * @param damage Conservative changed rectangle in element-local logical pixels.
+     */
+    void InvalidatePaint(const SkRect& damage) noexcept;
+
+    /**
+     * @brief Invalidate this view and enclosing raster caches during an existing frame.
+     */
+    void MarkPaintDirty() noexcept;
+
+    /**
+     * @brief Mark a local paint change while a frame is already in progress.
+     * @param damage Conservative changed rectangle in element-local logical pixels.
+     */
+    void MarkPaintDirty(const SkRect& damage) noexcept;
+
+    /**
+     * @brief Request a future paint while advancing a time-dependent view.
+     * @param due Earliest monotonic time for the update. Reissue on each frame as needed.
+     */
+    void InvalidateAt(Window::Clock::time_point due) noexcept;
+
+    /**
+     * @brief Check whether this view is the keyboard recipient of the active native window.
+     * @return True while this hosted view can receive keyboard input.
+     */
+    [[nodiscard]] bool HasActiveKeyboardFocus() const noexcept;
+
+    /**
+     * @brief Check whether the hosting window can advance motion on native display ticks.
+     * @return True when a display clock is available for this view.
+     */
+    [[nodiscard]] bool HasDisplayClock() const noexcept;
+
+    /**
+     * @brief Resolve writing direction from this view and its enclosing layout.
+     * @return Yoga's left-to-right or right-to-left direction.
+     */
+    [[nodiscard]] YGDirection GetWritingDirection() const noexcept;
+
+    /**
+     * @brief Invalidate the Yoga measurement cache and request a repaint.
+     */
+    void InvalidateMeasurement() noexcept;
+
+    /**
+     * @brief Check whether reusing a subtree would move in-flight input to different content.
+     * @param subtree Root of the reusable content.
+     * @return True while the subtree contains focus, pointer capture or an active pointer target.
+     */
+    [[nodiscard]] bool ContainsInputTarget(const Element& subtree) const noexcept;
+
+    /**
+     * @brief Read the configured radius for a component drawing its own surface.
+     * @return Logical corner radius before scaling to fit the drawable.
+     */
+    [[nodiscard]] float GetCornerRadius() const noexcept;
+
+    /**
+     * @brief Query a view-local pointer position against its current clip.
+     * @param point Logical position relative to this view's origin.
+     * @return True when the pointer lies within the view's content clip.
+     */
+    [[nodiscard]] bool ContainsLocalPoint(SkPoint point) const noexcept;
+
+    /**
+     * @brief Check whether a configured gradient paints the base surface.
+     * @return True if the gradient is enabled.
+     */
+    [[nodiscard]] bool HasBackgroundGradient() const noexcept;
+
+    /**
+     * @brief Resolve one border for the current appearance and interaction state.
+     * @return Configured border or the control's own state-dependent style.
+     */
+    [[nodiscard]] virtual Detail::PaintBorderStyle GetPaintBorder() const noexcept;
+
+    /**
+     * @brief Return the natural dimensions of a measured component.
+     * @return Intrinsic content dimensions in logical pixels.
+     */
+    [[nodiscard]] virtual SkSize MeasureContent() const;
+
+    /**
+     * @brief Measure intrinsic content using Yoga's available width when one is supplied.
+     * @param width Optional logical width excluding the view's padding and border.
+     * @return Intrinsic dimensions for this constraint.
+     */
+    [[nodiscard]] virtual SkSize MeasureContentForWidth(std::optional<float> width) const;
+
+    /**
+     * @brief Paint component content in logical pixels.
+     * @param canvas Borrowed canvas with a local origin and bounds clip.
+     * @param bounds Element-local rectangle with a top-left origin of zero.
+     */
+    virtual void OnDraw(SkCanvas& canvas, const SkRect& bounds);
+
+    /**
+     * @brief React after descendants have run their layout callbacks.
+     */
+    virtual void OnLayout();
+
+    /**
+     * @brief Handle component-specific input.
+     * @param event Input in this view's coordinates.
+     * @return True if handled.
+     */
+    virtual bool OnPointer(const PointerEvent& event);
+
+    /**
+     * @brief Indicate whether the component participates in keyboard focus navigation.
+     * @return True for a focusable component.
+     */
+    [[nodiscard]] virtual bool AcceptsFocus() const noexcept;
+
+    /**
+     * @brief Resolve focus requests made by code or restored after a popup.
+     * @return This view when focusable, or a borrowed internal focus target.
+     */
+    [[nodiscard]] virtual Element* GetProgrammaticFocusTarget() noexcept;
+
+    /**
+     * @brief Choose the focus target for a press on this view or its passive content.
+     * @return This view, a borrowed descendant, or null to let an ancestor choose.
+     */
+    [[nodiscard]] virtual Element* GetPointerFocusTarget() noexcept;
+
+    /**
+     * @brief Query a control's default mouse cursor in the absence of an explicit style.
+     * @return Preferred cursor, or AUTO to continue inheriting.
+     */
+    [[nodiscard]] virtual CursorKind GetDefaultCursorKind() const noexcept;
+
+    /**
+     * @brief Notice a hosted keyboard focus transition.
+     * @param focused True when focused.
+     */
+    virtual void OnFocusChanged(bool focused);
+
+    /**
+     * @brief Handle a native or programmatic edit command.
+     * @param event Portable editing input.
+     * @return True when the control consumed it.
+     */
+    virtual bool OnTextInput(const TextInputEvent& event);
+
+    /**
+     * @brief Discard temporary native composition while retaining committed text and selection.
+     */
+    virtual void CancelTextComposition() noexcept;
+
+    /**
+     * @brief Identify the element's native accessibility role without copying its content.
+     * @return NONE for a layout-only or decorative element.
+     */
+    [[nodiscard]] virtual AccessibilityRole GetAccessibilityRole() const noexcept;
+
+    /**
+     * @brief Supply default accessible name and value when the native adapter queries them.
+     * @param node Live node whose geometry and interaction state are already resolved.
+     */
+    virtual void DescribeAccessibility(AccessibilityNode& node) const;
+
+    /**
+     * @brief Read one logical row from a semantic container without realizing a view.
+     * @param row Identity supplied by the list descriptor.
+     * @return Semantic row in container-local coordinates, or empty for an expired handle.
+     */
+    [[nodiscard]] virtual std::optional<AccessibilityNode> DescribeAccessibilityRow(
+        AccessibilityRowId row) const {
+        static_cast<void>(row);
+        return {};
+    }
+
+    /**
+     * @brief Identify a logical row at a point without describing its contents.
+     * @param point Position in the semantic container's coordinate space.
+     * @return Logical row handle, or no value outside the row area.
+     */
+    [[nodiscard]] virtual std::optional<AccessibilityRowId> HitTestAccessibilityRow(
+        SkPoint point) const noexcept {
+        static_cast<void>(point);
+        return {};
+    }
+
+    /**
+     * @brief Perform a semantic action on a logical row.
+     * @param row Identity supplied by the list descriptor.
+     * @param action Requested action.
+     * @return True when the live model accepts the action.
+     */
+    virtual bool PerformAccessibilityRowAction(
+        AccessibilityRowId row, AccessibilityAction action) {
+        static_cast<void>(row);
+        static_cast<void>(action);
+        return false;
+    }
+
+    /**
+     * @brief Whether descendants have stable semantic identities suitable for native exposure.
+     * @return False for containers that require a separate model-backed accessibility provider.
+     */
+    [[nodiscard]] virtual bool ExposesAccessibleDescendants() const noexcept;
+
+    /**
+     * @brief Return editor context in view-local coordinates.
+     * @return Disabled context for non-editor views.
+     */
+    [[nodiscard]] virtual TextInputState GetTextInputState() const;
+
+    /**
+     * @brief Advance time-dependent content before a frame.
+     * @param timestamp Monotonic time on the UI thread.
+     * @return True to request a further native VSync tick.
+     */
+    virtual bool OnFrame(Window::Clock::time_point timestamp);
+
+    /**
+     * @brief Apply a content translation shared by paint and hit testing.
+     * @param child Direct child whose content transform is requested.
+     * @return Additional logical translation for the child.
+     */
+    [[nodiscard]] virtual SkPoint GetChildOffset(const Element& child) const noexcept;
+
+private:
+
+    friend class ElementGroup;
+    friend class ElementHost;
+    friend class WebView;
+    friend class Popup;
+
+    /**
+     * @brief Resolve optional state properties, falling back to the normal state.
+     * @tparam Value Type of the paint property.
+     * @param field Optional property to resolve.
+     * @return Current state value, then normal value, or no override.
+     */
+    template <typename Value>
+    [[nodiscard]] std::optional<Value> GetStateValue(
+        std::optional<Value> ElementStateStyle::* field) const noexcept {
+        if (state_styles_) {
+            const auto& current = (*state_styles_)[static_cast<std::size_t>(GetState())].*field;
+            return current ? current : state_styles_->front().*field;
+        }
+        return {};
+    }
+
+    /**
+     * @brief Refresh inherited interaction state and invalidate changed descendant paints.
+     * @param parentEnabled Effective input state of the parent.
+     */
+    void RefreshEnabled(bool parentEnabled) noexcept;
+
+    /**
+     * @brief Combine focusability with the view's effective input state.
+     * @return True when this element may become the keyboard target.
+     */
+    [[nodiscard]] bool CanReceiveFocus() const noexcept;
+
+    /**
+     * @brief Parse a state-qualified XML property.
+     * @param name Complete attribute name.
+     * @param value Declarative value.
+     * @return Whether it was applied, or no value for an unrelated attribute.
+     */
+    std::optional<bool> SetStateAttribute(std::string_view name, std::string_view value);
+
+    /**
+     * @brief Owned sequence of children used by Yoga or a stacking snapshot.
+     */
+    using Children = std::vector<std::shared_ptr<Element>>;
+
+    /**
+     * @brief Subscription owned by a view.
+     */
+    struct Listener {
+        /**
+         * @brief Case-sensitive event type.
+         */
+        std::string type_;
+
+        /**
+         * @brief Phase for this subscription.
+         */
+        EventPhase phase_;
+
+        /**
+         * @brief Callback retained across mutation during dispatch.
+         */
+        std::shared_ptr<EventHandler> handler_;
+    };
+
+    /**
+     * @brief Invoke listeners on this view in registration order.
+     * @param event Borrowed event being dispatched.
+     * @param phase Matching listener registration phase.
+     */
+    void Notify(ViewEvent& event, EventPhase phase);
+
+    /**
+     * @brief Constrain the natural leaf size to Yoga's measurement contract.
+     * @param node Measured Yoga leaf.
+     * @param width Available logical width.
+     * @param widthMode Width constraint mode.
+     * @param height Available logical height.
+     * @param heightMode Height constraint mode.
+     * @return Constrained logical content size.
+     */
+    static YGSize Measure(
+        YGNodeConstRef node,
+        float          width,
+        YGMeasureMode  widthMode,
+        float          height,
+        YGMeasureMode  heightMode);
+
+    /**
+     * @brief Borrow the child sequence until the next structural edit.
+     * @return Current child sequence, empty for a leaf.
+     */
+    [[nodiscard]] std::span<const std::shared_ptr<Element>> ReadChildren() const noexcept;
+
+    /**
+     * @brief Capture bottom-to-top sibling order, preserving insertion order for ties.
+     * @return Shared snapshot retained for a paint or hit-test traversal.
+     */
+    [[nodiscard]] std::shared_ptr<const Children> ReadStackedChildren() const;
+
+    /**
+     * @brief Drop the derived sibling order and any spatial index built from it.
+     */
+    void InvalidateChildStacking() noexcept;
+
+    /**
+     * @brief Get writable children, preserving any sequence held by an active traversal.
+     * @return Exclusive current child sequence.
+     */
+    Children& EditChildren();
+
+    /**
+     * @brief Combine application visibility with the container's active-child state.
+     * @return True when the view participates in layout, drawing and input.
+     */
+    [[nodiscard]] bool IsPresented() const noexcept;
+
+    /**
+     * @brief Change container-controlled presentation without changing the visible attribute.
+     * @param presented True when the parent presents this child.
+     */
+    void SetPresented(bool presented) noexcept;
+
+    /**
+     * @brief Synchronize Yoga and invalidate the drawable after a visibility change.
+     */
+    void UpdateVisibility() noexcept;
+
+    /**
+     * @brief Clip and draw a subtree at its bounds plus the parent's content translation.
+     * @param canvas Borrowed canvas in parent coordinates.
+     * @param offset Additional child translation, in logical pixels.
+     */
+    void PaintAt(SkCanvas& canvas, SkPoint offset);
+
+    /**
+     * @brief Determine whether to apply a nonidentity transform beyond the Yoga position.
+     * @return True when the element has an active matrix.
+     */
+    [[nodiscard]] bool HasTransform() const noexcept;
+
+    /**
+     * @brief Compute the matrix mapping element-local coordinates to parent coordinates.
+     * @param offset Extra translation supplied by the parent, such as scrolling.
+     * @return Layout translation followed by the element's pivoted transform.
+     */
+    [[nodiscard]] SkMatrix GetParentTransform(SkPoint offset = {}) const noexcept;
+
+    /**
+     * @brief Compute the visible local box's conservative extent in parent coordinates.
+     * @param offset Extra translation supplied by the parent.
+     * @return Axis-aligned enclosure of the transformed Yoga box.
+     */
+    [[nodiscard]] SkRect GetTransformedBounds(SkPoint offset = {}) const noexcept;
+
+    /**
+     * @brief Damage both the old and new transformed area in the parent's tiles.
+     * @param oldBounds Previous transformed bounds before the parent's scroll translation.
+     */
+    void InvalidateTransform(const SkRect& oldBounds) noexcept;
+
+    /**
+     * @brief Check whether this element paints a single rectangular fill without custom content.
+     * @return True when the leaf can draw its fill and opacity without a separate layer.
+     */
+    [[nodiscard]] bool IsPlainFill() const noexcept;
+
+    /**
+     * @brief Draw the visible portions of this view's enabled tile cache.
+     * @param canvas Borrowed destination in local coordinates.
+     * @param bounds Logical drawing bounds.
+     * @return True if the tile cache painted the subtree.
+     */
+    [[nodiscard]] bool PaintTiles(SkCanvas& canvas, const SkRect& bounds);
+
+    /**
+     * @brief Paint this view's clipped content in its local coordinate space.
+     * @param canvas Borrowed view-local destination.
+     * @param local Content bounds in logical pixels.
+     * @param tiles Physical tile areas expressed in logical pixels for a localized recording.
+     */
+    void PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles = {});
+
+    /**
+     * @brief Draw a snapshot of children in stacking order, batching eligible GPU fills.
+     * @param canvas Borrowed parent-local destination.
+     * @param children Tree order captured before custom drawing.
+     */
+    void PaintChildren(SkCanvas& canvas, const Children& children);
+
+    /**
+     * @brief Draw only the children that may contribute to a clipped tile recording.
+     * @param canvas Parent-local recording canvas.
+     * @param children Snapshot in stacking order.
+     * @param tiles Visible missing tile bounds in logical pixels.
+     * @return True when the spatial index painted the clipped region.
+     */
+    [[nodiscard]] bool PaintClippedChildren(
+        SkCanvas& canvas, const Children& children, std::span<const SkRect> tiles);
+
+    /**
+     * @brief Discard the parent's cached paint bounds after this child's footprint changes.
+     */
+    void InvalidateParentPaintIndex() noexcept;
+
+    /**
+     * @brief Record a changed region in each enclosing cache.
+     * @param damage Region in this element's logical coordinates.
+     * @return Borrowed root that can schedule a frame.
+     */
+    Element* MarkClippedPaintDirty(const SkRect& damage) noexcept;
+
+    /**
+     * @brief Parse a common paint attribute before considering layout or component properties.
+     * @param name Attribute identifier.
+     * @param value Declarative value to parse.
+     * @return True or false for an applicable attribute, or no value when unknown.
+     */
+    [[nodiscard]] std::optional<bool> SetDecorationAttribute(
+        std::string_view name,
+        std::string_view value);
+
+    /**
+     * @brief Create optional style storage for views that use borders or gradients.
+     * @return Owned paint data.
+     */
+    Detail::ViewDecoration& EnsureDecoration();
+
+    /**
+     * @brief Paint the base fill before the view's content and children.
+     * @param canvas Borrowed canvas with the view-local clip already applied.
+     * @param bounds Local view rectangle.
+     */
+    void PaintBackground(SkCanvas& canvas, const SkRect& bounds);
+
+    /**
+     * @brief Paint an opaque field surface and its border using one outer coverage mask.
+     * @param canvas Borrowed view-local canvas.
+     * @param bounds Local view rectangle.
+     * @param border Single resolved border.
+     * @return True when the background and outline were both drawn.
+     */
+    bool PaintFramedBackground(
+        SkCanvas& canvas, const SkRect& bounds, const Detail::PaintBorderStyle& border) const;
+
+    /**
+     * @brief Paint an inset outline above view content.
+     * @param canvas Borrowed view-local canvas.
+     * @param bounds Local view rectangle.
+     * @param border Single resolved border.
+     */
+    void PaintBorder(
+        SkCanvas& canvas, const SkRect& bounds, const Detail::PaintBorderStyle& border) const;
+
+    /**
+     * @brief Check whether an offset shadow may be visible even when the view itself is culled.
+     * @param canvas Borrowed canvas with the parent clip.
+     * @param bounds Element bounds in parent coordinates, including any scroll offset.
+     * @return True when the shadow may intersect the current clip.
+     */
+    [[nodiscard]] bool CanPaintShadow(SkCanvas& canvas, const SkRect& bounds) const;
+
+    /**
+     * @brief Draw a configured shadow behind the view and outside its rounded outline.
+     * @param canvas Element-local canvas before applying the view's own clip.
+     * @param bounds Local view rectangle.
+     */
+    void PaintShadow(SkCanvas& canvas, const SkRect& bounds) const;
+
+    /**
+     * @brief Collect Yoga bounds and notify the tree from children to parent.
+     */
+    bool UpdateBounds();
+
+    /**
+     * @brief Dispatch the registered listener and then the component's default action.
+     * @param event Event in this view's coordinates.
+     * @return True if handled by either receiver.
+     */
+    bool DispatchPointer(const PointerEvent& event);
+
+    /**
+     * @brief Advance animations across visible descendants.
+     * @param timestamp Current UI frame time.
+     * @return True when any visible component requests another native frame.
+     */
+    bool AdvanceFrame(Window::Clock::time_point timestamp, bool paced);
+
+    /**
+     * @brief Update cached frame sources for this view and its ancestors.
+     * @param count Number of affected hooks or active animation groups.
+     * @param added True to add sources and false to remove them.
+     */
+    void ChangeFrameSources(std::size_t count, bool added) noexcept;
+
+    /**
+     * @brief Advance the current property animation tracks.
+     * @param timestamp Monotonic frame time.
+     * @param paced True when native display callbacks can continue the animation.
+     * @return True when at least one track still needs a native frame.
+     */
+    bool AdvanceAnimations(Window::Clock::time_point timestamp, bool paced);
+
+    /**
+     * @brief Owned Yoga node, linked to its parent when attached.
+     */
+    YGNodeRef node_ = nullptr;
+
+    /**
+     * @brief Borrowed parent, nulled during removal or parent destruction.
+     */
+    Element* parent_ = nullptr;
+
+    /**
+     * @brief Current child sequence. Active traversals retain its old contents across edits.
+     */
+    std::shared_ptr<Children> children_;
+
+    /**
+     * @brief Cached sibling order allocated only for containers with a nonzero child z-index.
+     */
+    mutable std::shared_ptr<const Children> stacked_children_;
+
+    /**
+     * @brief Number of direct children with nonzero indices, used by the insertion-order fast path.
+     */
+    std::size_t indexed_children_ = 0;
+
+    /**
+     * @brief Optional spatial index for drawing clipped portions of a large cached group.
+     */
+    sk_sp<SkBBoxHierarchy> child_paint_index_;
+
+    /**
+     * @brief Borrowed host for an attached root.
+     */
+    ElementHost* host_ = nullptr;
+
+    /**
+     * @brief Last computed bounds in parent-local logical pixels.
+     */
+    SkRect bounds_ = SkRect::MakeEmpty();
+
+    /**
+     * @brief Optional cache of physical raster tiles for this subtree.
+     */
+    std::shared_ptr<Detail::TileCache> tile_cache_;
+
+    /**
+     * @brief Explicit cursor override, or empty to inherit the hovered ancestor's cursor.
+     */
+    std::optional<Cursor> cursor_;
+
+    /**
+     * @brief Native frame operation dispatched after an unprevented click.
+     */
+    std::optional<WindowFrameAction> frame_action_;
+
+    /**
+     * @brief Version of the pixels drawn within the view's bounds.
+     */
+    std::uint64_t paint_revision_ = 0;
+
+    /**
+     * @brief Whether the previous frame advanced an animation in this view.
+     */
+    bool frame_animated_ = false;
+
+    /**
+     * @brief Whether to call the component's frame hook even without a property animation.
+     */
+    bool automatic_frame_ = true;
+
+    /**
+     * @brief Number of frame hooks and nonempty animation groups within this subtree.
+     */
+    std::size_t frame_sources_ = 1;
+
+    /**
+     * @brief Active property animations owned by this view.
+     */
+    std::vector<std::shared_ptr<Detail::AnimationTrack>> animations_;
+
+    /**
+     * @brief Last identity assigned to an animation track.
+     */
+    AnimationId next_animation_ = 0;
+
+    /**
+     * @brief Opacity applied to this subtree during compositing.
+     */
+    float opacity_ = 1;
+
+    /**
+     * @brief State-specific paint overrides, allocated only when configured.
+     */
+    std::unique_ptr<std::array<ElementStateStyle, 4>> state_styles_;
+
+    /**
+     * @brief Whether input is allowed by this element's own configuration.
+     */
+    bool enabled_ = true;
+
+    /**
+     * @brief Effective input state cached from this element and its ancestors.
+     */
+    bool effective_enabled_ = true;
+
+    /**
+     * @brief Explicit focus eligibility for an otherwise static element.
+     */
+    std::optional<bool> focusable_;
+
+    /**
+     * @brief Whether the pointer is over this element or a descendant.
+     */
+    bool hovered_ = false;
+
+    /**
+     * @brief Whether the host has granted interaction focus to this element.
+     */
+    bool interaction_focused_ = false;
+
+    /**
+     * @brief Stacking order local to the immediate parent and independent of Yoga.
+     */
+    std::int32_t z_index_ = 0;
+
+    /**
+     * @brief Affine transform and origin, allocated only when an element configures either.
+     */
+    std::unique_ptr<Detail::ElementTransform> transform_;
+
+    /**
+     * @brief Last viewport constraints for this view when used as a layout root.
+     */
+    std::optional<SkSize> available_;
+
+    /**
+     * @brief Last requested Yoga root writing direction.
+     */
+    YGDirection direction_ = YGDirectionInherit;
+
+    /**
+     * @brief Declarative identifier used by the application.
+     */
+    std::string id_;
+
+    /**
+     * @brief Optional explicit accessible name from XML or SetAttribute.
+     */
+    std::unique_ptr<std::string> accessibility_label_;
+
+    /**
+     * @brief Listener for externally observable pointer input.
+     */
+    std::shared_ptr<PointerHandler> pointer_handler_;
+
+    /**
+     * @brief Registered event listeners in subscription order.
+     */
+    std::map<ListenerId, Listener> listeners_;
+
+    /**
+     * @brief Next event subscription identity.
+     */
+    ListenerId next_listener_ = 1;
+
+    /**
+     * @brief Background color drawn behind the view's content.
+     */
+    SkColor background_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Optional border and gradient data, initialized on demand.
+     */
+    std::unique_ptr<Detail::ViewDecoration> decoration_;
+
+    /**
+     * @brief Shared logical corner radius for the surface, border and optional content clip.
+     */
+    float corner_radius_ = 0;
+
+    /**
+     * @brief True to use the rounded surface shape for descendant clipping and hit testing.
+     */
+    bool clip_to_outline_ = false;
+
+    /**
+     * @brief True when an unhandled primary press initiates native window dragging.
+     */
+    bool window_drag_ = false;
+
+    /**
+     * @brief True while the component participates in layout and draws.
+     */
+    bool visible_ = true;
+
+    /**
+     * @brief Whether the owning container currently presents the view.
+     */
+    bool presented_ = true;
+};
+
+/**
+ * @brief Compatibility name for applications using the original component base.
+ */
+using View = Element;
+
+}
+
+#endif

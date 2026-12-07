@@ -1,0 +1,262 @@
+/**
+ * @file appkit-accessibility.mm
+ * @brief Exercises semantic controls through the native AppKit accessibility interface.
+ */
+
+#include "ui/platform/application.h"
+#include "ui/platform/window-options.h"
+#include "ui/view/base/element-group.h"
+#include "ui/view/base/element-host.h"
+#include "ui/view/container/list-view.h"
+#include "ui/view/controller/button.h"
+#include "ui/view/controller/check-box.h"
+#include "ui/view/controller/label.h"
+#include "ui/view/controller/text-field.h"
+
+#include <chrono>
+#include <iostream>
+
+#import <AppKit/AppKit.h>
+
+namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Locate one exposed component by accessible name instead of the paint tree's order.
+ * @param view AppKit content view.
+ * @param label Name furnished by the system-facing control.
+ * @return Native accessibility object or nil if not exposed.
+ */
+id<NSAccessibility> FindControl(NSView* view, NSString* label) {
+    for (id<NSAccessibility> child in view.accessibilityChildren) {
+        if ([child.accessibilityLabel isEqualToString:label]) {
+            return child;
+        }
+    }
+    return nil;
+}
+
+/**
+ * @brief Exercise AppKit list counts, lazy rows, scrolling and stale identities.
+ * @param view AppKit content view exposing this fixture's controls.
+ * @param list Logical list whose data outlives recycled visual rows.
+ * @param activated Last logical index received by the fixture's activation callback.
+ * @param bound Number of calls to the visual row binder.
+ * @param described Number of calls to the accessibility description callback.
+ * @return True when the native tree can inspect and act on the logical model.
+ */
+bool CheckVirtualRows(
+    NSView*      view,
+    ListView&    list,
+    std::size_t& activated,
+    std::size_t& bound,
+    std::size_t& described) {
+    auto       nativeList          = FindControl(view, @"Virtual rows");
+    const auto initialBindings     = bound;
+    const auto initialDescriptions = described;
+    const auto rows                = nativeList.accessibilityRows;
+    if (![nativeList.accessibilityRole isEqual:NSAccessibilityListRole] ||
+        nativeList.accessibilityRowCount != 200000 || rows.count != 200000 ||
+        described != initialDescriptions) {
+        return false;
+    }
+    id<NSAccessibility> first = rows[0];
+    id<NSAccessibility> far   = rows[150000];
+    if (first != nativeList.accessibilityRows[0] || far.accessibilityIndex != 150000 ||
+        far.accessibilityParent != nativeList ||
+        ![far.accessibilityRole isEqual:NSAccessibilityRowRole] ||
+        ![far.accessibilityLabel isEqual:@"Row 150000"] || !NSIsEmptyRect(far.accessibilityFrame) ||
+        bound != initialBindings) {
+        return false;
+    }
+    auto* action = far.accessibilityCustomActions.firstObject;
+    if (!action.handler || !action.handler() || bound == initialBindings ||
+        list.GetRealizedCount() > 12 || !NSIsEmptyRect(first.accessibilityFrame) ||
+        ![first.accessibilityLabel isEqual:@"Row 0"]) {
+        return false;
+    }
+    const auto frame = far.accessibilityFrame;
+    if (NSIsEmptyRect(frame) || ![nativeList.accessibilityVisibleRows containsObject:far]) {
+        return false;
+    }
+    const auto descriptionsBeforeHit = described;
+    const auto listFrame             = nativeList.accessibilityFrame;
+    if ([view accessibilityHitTest:NSMakePoint(NSMidX(frame), NSMidY(frame))] != far ||
+        [view accessibilityHitTest:NSMakePoint(NSMaxX(listFrame) - 1, NSMidY(frame))] !=
+            nativeList ||
+        described != descriptionsBeforeHit || ![far accessibilityPerformPress] ||
+        activated != 150000) {
+        return false;
+    }
+    list.SetEnabled(false);
+    const bool disabled =
+        !far.isAccessibilityEnabled && ![far accessibilityPerformPress] && !action.handler();
+    list.SetEnabled(true);
+    return disabled &&
+           list.SetItems(
+               1, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {}) &&
+           !first.isAccessibilityElement && !far.isAccessibilityElement &&
+           ![far accessibilityPerformPress] && !action.handler() &&
+           nativeList.accessibilityRowCount == 1 && nativeList.accessibilityRows[0] != first &&
+           activated == 150000;
+}
+}
+
+/**
+ * @brief Verify native accessibility semantics, focus, actions, clipping and stale handles.
+ * @param app Application creating the AppKit window.
+ * @return True if the AppKit view reflects the live Skia scene and routes valid actions.
+ */
+bool CheckAppKitAccessibility(Application& app) {
+    using namespace std::chrono_literals;
+    @autoreleasepool {
+        auto window = app.OpenWindow(
+            {.title_       = "NXR accessibility check",
+             .width_       = 420,
+             .height_      = 280,
+             .render_mode_ = RenderMode::CPU});
+        auto               root          = std::make_shared<ElementGroup>();
+        auto               label         = std::make_shared<Label>("Preferences");
+        auto               button        = std::make_shared<Button>("Apply");
+        auto               check         = std::make_shared<CheckBox>("Remember");
+        auto               field         = std::make_shared<TextField>();
+        auto               password      = std::make_shared<TextField>();
+        auto               below         = std::make_shared<Button>("Outside viewport");
+        auto               underneath    = std::make_shared<Button>("Underneath");
+        auto               list          = std::make_shared<ListView>();
+        std::size_t        rowActivated  = 0;
+        std::size_t        bound         = 0;
+        std::size_t        describedRows = 0;
+        std::vector<float> heights(200000, 24.f);
+        for (std::size_t row = 1; row < heights.size(); row += 2) {
+            heights[row] = 35.f;
+        }
+        button->SetZIndex(2);
+        list->SetAccessibleRows(
+            [&](std::size_t row) {
+                ++describedRows;
+                return "Row " + std::to_string(row);
+            },
+            [&](std::size_t row) { rowActivated = row; });
+        if (!window || !label->SetSize(SkSize::Make(200, 32)) ||
+            !button->SetSize(SkSize::Make(160, 32)) || !check->SetSize(SkSize::Make(160, 32)) ||
+            !field->SetSize(SkSize::Make(180, 32)) || !password->SetSize(SkSize::Make(180, 32)) ||
+            !field->SetText("Visible content") ||
+            !password->SetInputType(TextField::InputType::PASSWORD) ||
+            !password->SetText("hidden content") ||
+            !field->SetAttribute("accessibility-label", "Notes") ||
+            !password->SetAttribute("accessibility-label", "Secret") ||
+            !below->SetAttribute("position", "absolute") || !below->SetAttribute("top", "580") ||
+            !underneath->SetAttribute("position", "absolute") ||
+            !underneath->SetAttribute("top", "32") || !underneath->SetSize(SkSize::Make(160, 32)) ||
+            !below->SetSize(SkSize::Make(150, 32)) || !root->AddChild(label) ||
+            !root->AddChild(button) || !root->AddChild(check) || !root->AddChild(field) ||
+            !root->AddChild(password) || !root->AddChild(below) ||
+            !list->SetSize(SkSize::Make(240, 90)) || !list->SetRowHeight(24) ||
+            !list->SetAttribute("accessibility-label", "Virtual rows") ||
+            !list->SetSizedItems(
+                heights,
+                [] { return std::make_shared<Label>(); },
+                [&](Element&, std::size_t) { ++bound; }) ||
+            !root->AddChild(list) || !root->AddChild(underneath)) {
+            return false;
+        }
+        auto      host   = ElementHost::Attach(window, root);
+        NSWindow* native = nil;
+        for (NSWindow* candidate in NSApp.windows) {
+            if ([candidate.title isEqualToString:@"NXR accessibility check"]) {
+                native = candidate;
+                break;
+            }
+        }
+        auto* view = native.contentView;
+        if (!host || !view) {
+            return false;
+        }
+        [native makeKeyAndOrderFront:nil];
+        const auto deadline = Window::Clock::now() + 2s;
+        while ((!native.keyWindow || button->GetBounds().isEmpty()) &&
+               Window::Clock::now() < deadline && app.Pump(15ms)) {
+        }
+        if (!native.keyWindow || button->GetBounds().isEmpty()) {
+            return false;
+        }
+
+        auto apply      = FindControl(view, @"Apply");
+        auto remember   = FindControl(view, @"Remember");
+        auto notes      = FindControl(view, @"Notes");
+        auto secret     = FindControl(view, @"Secret");
+        bool foundLabel = false;
+        for (id<NSAccessibility> child in view.accessibilityChildren) {
+            if ([child.accessibilityRole isEqualToString:NSAccessibilityStaticTextRole] &&
+                [child.accessibilityValue isEqual:@"Preferences"]) {
+                foundLabel = true;
+            }
+        }
+        const bool described =
+            foundLabel && [apply.accessibilityRole isEqualToString:NSAccessibilityButtonRole] &&
+            [remember.accessibilityRole isEqualToString:NSAccessibilityCheckBoxRole] &&
+            [remember.accessibilityValue isEqual:@NO] &&
+            [notes.accessibilityValue isEqual:@"Visible content"] &&
+            [secret.accessibilitySubrole isEqualToString:NSAccessibilitySecureTextFieldSubrole] &&
+            !secret.accessibilityValue && !FindControl(view, @"Outside viewport");
+
+        const auto bounds      = button->GetBounds();
+        const auto expected    = [native convertRectToScreen:[view convertRect:NSMakeRect(
+                                                                                bounds.x(),
+                                                                                bounds.y(),
+                                                                                bounds.width(),
+                                                                                bounds.height())
+                                                                     toView:nil]];
+        const auto frame       = apply.accessibilityFrame;
+        const auto screenPoint = NSMakePoint(NSMidX(expected), NSMidY(expected));
+        const id   hit         = [view accessibilityHitTest:screenPoint];
+        const bool positioned  = NSEqualRects(frame, expected) && hit == apply &&
+                                apply == FindControl(view, @"Apply") &&
+                                apply.accessibilityParent == view;
+        auto* nativeButton = [NSButton buttonWithTitle:@"Native fixture" target:nil action:nil];
+        nativeButton.frame = NSMakeRect(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        [view addSubview:nativeButton];
+        id<NSAccessibility> nativeHit = [view accessibilityHitTest:screenPoint];
+        const bool nativePriority     = [nativeHit.accessibilityLabel isEqual:@"Native fixture"];
+        [nativeButton removeFromSuperview];
+        [notes setAccessibilityFocused:YES];
+        const bool focused =
+            notes.isAccessibilityFocused && view.accessibilityFocusedUIElement == notes;
+        [notes setAccessibilityValue:@"Updated 😎"];
+        [secret setAccessibilityValue:@"private edit"];
+        const bool edited = [notes.accessibilityValue isEqual:@"Updated 😎"] &&
+                            secret.accessibilityValue == nil &&
+                            password->GetText() == "hidden content" &&
+                            host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                            field->GetText() == "Visible content";
+
+        unsigned clicks = 0;
+        button->SetOnClick([&] { ++clicks; });
+        const bool activated = [apply accessibilityPerformPress] && clicks == 1 &&
+                               [remember accessibilityPerformPress] && check->IsChecked() &&
+                               [remember.accessibilityValue isEqual:@YES];
+        button->SetEnabled(false);
+        const bool disabled =
+            !apply.isAccessibilityEnabled && ![apply accessibilityPerformPress] && clicks == 1;
+        static_cast<void>(root->RemoveChild(*button));
+        const bool invalidated =
+            !apply.isAccessibilityElement && ![apply accessibilityPerformPress] &&
+            !FindControl(view, @"Apply") && clicks == 1 &&
+            [view accessibilityHitTest:screenPoint] == FindControl(view, @"Underneath");
+        const bool logicalRows = CheckVirtualRows(view, *list, rowActivated, bound, describedRows);
+        window->Close();
+        if (!described || !positioned || !nativePriority || !focused || !edited || !activated ||
+            !disabled || !invalidated || !logicalRows) {
+            std::cerr << "AppKit accessibility: described=" << described
+                      << " positioned=" << positioned << " native priority=" << nativePriority
+                      << " focused=" << focused << " edited=" << edited
+                      << " activated=" << activated << " disabled=" << disabled
+                      << " invalidated=" << invalidated << " logical rows=" << logicalRows << '\n';
+        }
+        return described && positioned && nativePriority && focused && edited && activated && disabled && invalidated &&
+               logicalRows;
+    }
+}
+
+}

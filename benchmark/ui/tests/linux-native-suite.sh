@@ -1,0 +1,72 @@
+#!/bin/sh
+# Run native Linux regressions and the 50,000-row benchmark on private desktop sessions.
+set -eu
+
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] ||
+   { [ "$#" -eq 3 ] && [ "$3" != --verify-performance ]; }; then
+    echo 'Usage: linux-native-suite.sh UI_TESTS UI_CHAT_DEMO [--verify-performance]' >&2
+    exit 2
+fi
+
+tests=$(realpath -- "$1")
+chat=$(realpath -- "$2")
+shift 2
+test -x "$tests" && test -x "$chat" || {
+    echo 'Build ui_tests and ui_chat_demo before running the Linux native suite.' >&2
+    exit 2
+}
+sources=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
+xdg_shell="$protocols/stable/xdg-shell/xdg-shell.xml"
+text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
+display_options='-noreset -screen 0 1900x1200x24 -nolisten tcp'
+result=0
+
+run() {
+    name=$1
+    shift
+    printf '\n%s\n' "$name"
+    if "$@"; then
+        printf 'PASS %s\n' "$name"
+    else
+        status=$?
+        printf 'FAIL %s (exit %s)\n' "$name" "$status" >&2
+        result=1
+    fi
+}
+
+run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c '
+    openbox --sm-disable >/dev/null 2>&1 &
+    manager=$!
+    stop_manager() {
+        kill "$manager" 2>/dev/null || true
+        wait "$manager" 2>/dev/null || true
+    }
+    trap stop_manager EXIT
+    trap "exit 143" TERM
+    for attempt in $(seq 1 100); do
+        kill -0 "$manager"
+        if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
+            "$1" --native-x11
+            "$1" --native-x11-window
+            for phase in swap-initial swap-mapped bind-mapped; do
+                "$1" --native-egl-recovery x11 "$phase"
+            done
+            exit
+        fi
+        sleep 0.05
+    done
+    echo "Openbox did not become ready" >&2
+    exit 1
+' linux-native-suite "$tests"
+
+run "X11 resize bursts" xvfb-run -a -s "$display_options" timeout 20s \
+    "$tests" --native-x11-resize-burst
+run "X11 and Wayland native keyboard input" sh "$sources/linux-native-input.sh" "$tests"
+run "Wayland text-input-v3" sh "$sources/wayland-ime.sh" "$tests" "$xdg_shell" "$text_input"
+run "Wayland configure CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu
+run "Wayland GPU request with CPU fallback" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" gpu
+run "Wayland 2x native EGL and GPU tiles" sh "$sources/wayland-native-tiles.sh" "$tests"
+run "X11 chat performance" python3 "$sources/chat-native-keys.py" "$chat" x11 "$@"
+run "Wayland chat performance" python3 "$sources/chat-native-keys.py" "$chat" wayland "$@"
+exit "$result"

@@ -1,0 +1,193 @@
+/**
+ * @file catalog.cc
+ * @brief Supplies editable examples for the public desktop UI controls.
+ */
+
+#include "catalog.h"
+
+namespace XOS::UI::Sample {
+namespace {
+
+/**
+ * @brief XML samples in developer navigation order.
+ */
+constexpr GallerySpecimen kCatalog[]{
+    {           "Button",                                   "Inputs ImageButton", R"xml(
+      <Flex gap="14">
+        <Button id="sample" style="Action" text="Run action" width="156" height="38" on-click="log"/>
+        <ImageButton style="Action" button-color="#315DA9" text="Search" width="156" height="38"
+                     svg-icon-src="../assets/search.svg" on-click="log"/>
+        <Button style="Secondary" text="Disabled" width="156" height="38" enabled="false" />
+      </Flex>)xml"},
+    {        "TextField", "Inputs EditText single multiline number password IME", R"xml(
+      <Flex gap="12" width="100%" max-width="380">
+        <TextField id="sample" style="Input" height="36" placeholder="Text · try IME or emoji"
+                   max-length="160" on-submit="log" on-text-changed="log" />
+        <TextField style="Input" height="36" input-type="number" placeholder="Number"
+                   max-length="48" on-text-changed="log" />
+        <TextField style="Input" height="36" input-type="password" placeholder="Password"
+                   max-length="48" on-text-changed="redact" />
+        <TextField style="Input" height="100" multiline="true" placeholder="Multiline text"
+                   max-length="160" on-text-changed="log" />
+      </Flex>)xml"},
+    {         "ComboBox",                               "Inputs select dropdown", R"xml(
+      <ComboBox id="sample" width="206" height="36" style="Action" selected-index="1"
+                items="Automatic|CPU|GPU" popup-row-height="34" popup-max-height="176"
+                popup-background="@color/panel" popup-text-color="@color/ink"
+                popup-highlight="@color/highlight" on-selection-changed="log" />)xml"},
+    {         "CheckBox",                                               "Inputs", R"xml(
+      <Flex gap="12">
+        <CheckBox id="sample" text="Include workspace settings" text-color="@color/ink"
+                  checked="true" on-checked-changed="log" />
+        <CheckBox text="Disabled" text-color="@color/muted" enabled="false" />
+      </Flex>)xml"},
+    {      "RadioButton",                                    "Inputs RadioGroup", R"xml(
+      <RadioGroup id="sample" gap="12">
+        <RadioButton group="render-mode" text-color="@color/ink" text="Automatic" checked="true"
+                     on-checked-changed="log" />
+        <RadioButton group="render-mode" text-color="@color/ink" text="Manual"
+                     on-checked-changed="log" />
+      </RadioGroup>)xml"},
+    {           "Switch",                                        "Inputs toggle", R"xml(
+      <Switch id="sample" text-color="@color/ink" text="Enable live preview"
+              checked="true" on-checked-changed="log" />)xml"},
+    {           "Slider",                                       "Inputs SeekBar", R"xml(
+      <Slider id="sample" width="280" height="26" value="0.45"
+              progress-color="@color/accent" track-color="@color/line" on-value-changed="log" />)xml"},
+    {          "SpinBox",                                       "Inputs integer", R"xml(
+      <SpinBox id="sample" width="166" height="36" range="-20 120" value="24" step="2"
+               text-color="@color/ink" background="@color/panel" on-value-changed="log" />)xml"},
+    {    "DoubleSpinBox",                                       "Inputs decimal", R"xml(
+      <DoubleSpinBox id="sample" width="166" height="36" range="-2 12" value="1.25" step="0.25"
+                     text-color="@color/ink" background="@color/panel"
+                     on-value-changed="log" />)xml"},
+    {       "DatePicker",                                          "Dates input", R"xml(
+      <DatePicker id="sample" width="224" height="36" style="DateInput" date="2028-02-29"
+                  minimum-date="2028-02-01" maximum-date="2028-12-31"
+                  on-date-changed="log" on-date-input-invalid="log" on-clear="log" />)xml"},
+    {  "DateRangePicker",                                    "Dates range input", R"xml(
+      <DateRangePicker id="sample" width="274" height="36" style="DateInput"
+                       date-range="2028-02-26|2028-03-05" minimum-date="2028-02-01"
+                       maximum-date="2028-12-31" disabled-dates="2028-03-01"
+                       on-date-range-changed="log" on-date-range-input-invalid="log"
+                       on-clear="log" />)xml"},
+    {     "CalendarView",                                          "Dates month", R"xml(
+      <CalendarView id="sample" style="Calendar" date="2028-02-29" minimum-date="2028-02-01"
+                    maximum-date="2028-12-31" on-date-changed="log" on-date-selected="log" />)xml"},
+    {         "ListView",                    "Layout RecyclerView virtual 50000", R"xml(
+      <ListView id="sample" style="Inset" height="315"
+                scrollbar-thumb-color="@color/muted" />)xml"},
+    {       "ScrollView",                              "Layout nested scrollbar", R"xml(
+      <ScrollView id="sample" style="Inset" height="229" scrollbar-thumb-color="@color/muted">
+        <Flex padding="16" gap="18">
+          <Label style="Heading" text="Scrollable content" />
+          <Label style="Body" text="Wheel, trackpad or drag the scrollbar." />
+          <View height="180" background="@color/highlight" corner-radius="6" />
+          <Label style="Body" text="The last item" />
+        </Flex>
+      </ScrollView>)xml"},
+    {        "ScrollBar",                                        "Layout scroll", R"xml(
+      <ScrollBar id="sample" width="16" height="250" content-size="800" viewport-size="250"
+                 offset="125" thumb-color="@color/accent" track-color="@color/line"
+                 on-scroll-changed="log" />)xml"},
+    {          "TabView",                                       "Layout TabPage", R"xml(
+      <TabView id="sample" style="Inset" height="164" selected-index="0" on-selection-changed="log">
+        <TabPage title="Overview" padding="14">
+          <Label style="Body" text="Overview page" />
+        </TabPage>
+        <TabPage title="Details" padding="14">
+          <TextField style="Input" height="36" placeholder="Page state is retained"
+                     max-length="80" on-text-changed="log" />
+        </TabPage>
+      </TabView>)xml"},
+    {      "StackedView",                                         "Layout pages", R"xml(
+      <Flex gap="12">
+        <Button style="Secondary" text="Switch page" width="135" on-click="switch-page" />
+        <StackedView id="sample" style="Inset" height="136" current-index="0" on-current-changed="log">
+          <Flex padding="14"><Label style="Body" text="First page" /></Flex>
+          <Flex padding="14"><Label style="Body" text="Second page" /></Flex>
+        </StackedView>
+      </Flex>)xml"},
+    {        "SplitView",                                     "Layout SplitPane", R"xml(
+      <SplitView id="sample" style="Inset" height="196" divider-size="6"
+                 divider-color="@color/line" active-divider-color="@color/accent"
+                 on-divider-moved="log">
+        <SplitPane weight="1" minimum-size="96" padding="14">
+          <Label style="Body" text="Left pane" />
+        </SplitPane>
+        <SplitPane weight="2" minimum-size="96" padding="14" background="@color/highlight">
+          <Label style="Body" text="Right pane" />
+        </SplitPane>
+      </SplitView>)xml"},
+    {     "ElementGroup",              "Layout Flex LinearLayout ViewGroup Yoga", R"xml(
+      <ElementGroup id="sample" style="Inset" width="100%" height="136" padding="14"
+                    gap="10" flex-direction="row">
+        <View width="58" height="52" background="@color/accent" corner-radius="5" />
+        <View flex-grow="1" height="52" background="@color/highlight" corner-radius="5" />
+      </ElementGroup>)xml"},
+    {          "Element",                                     "Layout View base", R"xml(
+      <Element id="sample" width="186" height="94" background="@color/highlight"
+               border-width="1" border-color="@color/accent" corner-radius="10"
+               on-pointer-down="log" />)xml"},
+    {            "Popup",                                             "Overlays", R"xml(
+      <Button id="sample" style="Action" text="Open anchored popup" width="200"
+              height="38" on-click="popup" />)xml"},
+    {           "Dialog",                                      "Overlays window", R"xml(
+      <Button id="sample" style="Action" text="Open native dialog" width="188"
+              height="38" on-click="dialog" />)xml"},
+    {       "MessageBox",                                       "Overlays alert", R"xml(
+      <Button id="sample" style="Action" text="Open confirmation" width="186"
+              height="38" on-click="message" />)xml"},
+    {            "Label",                                     "Display TextView", R"xml(
+      <Flex gap="12">
+        <Label style="Heading" text="Skia text rendering" />
+        <TextView id="sample" style="Body" width="280" wrap="true"
+                  text="Text wraps to the component width. Adjust the width in the inspector to verify line breaking." />
+      </Flex>)xml"},
+    {          "Divider",                                    "Display separator", R"xml(
+      <Flex gap="14">
+        <Label style="Body" text="First section" />
+        <Divider id="sample" width="100%" height="1" background="@color/line" />
+        <Label style="Body" text="Second section" />
+      </Flex>)xml"},
+    {      "ProgressBar",                                     "Display progress", R"xml(
+      <Flex gap="12">
+        <ProgressBar id="sample" width="260" height="12" value="0.62"
+                     progress-color="@color/accent" track-color="@color/line" />
+        <Slider width="260" height="28" value="0.62" progress-color="@color/accent"
+                track-color="@color/line" on-value-changed="progress" />
+      </Flex>)xml"},
+    {"ActivityIndicator",                            "Display spinner animation", R"xml(
+      <Flex gap="16" flex-direction="row" align-items="center">
+        <ActivityIndicator id="sample" width="30" height="30" color="@color/accent" />
+        <Button style="Secondary" text="Toggle running" width="150" on-click="toggle-indicator" />
+      </Flex>)xml"},
+    {        "ImageView",                                 "Display bitmap image", R"xml(
+      <ImageView id="sample" width="100%" height="264" corner-radius="10" clip-to-outline="true"
+                 src="../chat/assets/coast.jpg" />)xml"},
+    {          "SvgView",                                  "Display vector icon", R"xml(
+      <SvgView id="sample" width="128" height="128" src="../assets/mark.svg" />)xml"},
+    {       "LottieView",                            "Display Skottie animation", R"xml(
+      <LottieView id="sample" width="220" height="156" src="../assets/pulse.json"
+                  autoplay="true" loop="true" />)xml"},
+    {       "CanvasView",                                  "Display custom Skia", R"xml(
+      <CanvasView id="sample" width="304" height="184" on-pointer-down="log" />)xml"},
+    {          "WebView",                                "Display browser native", R"xml(
+      <Flex width="100%" gap="10">
+        <Button text="Skia button" style="Action" height="36" on-click="log" />
+        <WebView id="sample" width="100%" height="210"
+                 html="&lt;style&gt;body{font:15px system-ui;margin:16px}&lt;/style&gt;&lt;h2&gt;Native WebView&lt;/h2&gt;&lt;input placeholder='Type in this page'&gt;" />
+      </Flex>)xml"},
+};
+
+}
+
+/**
+ * @brief Expose the static XML fixture declarations to the workbench.
+ * @return Catalog in navigation order.
+ */
+std::span<const GallerySpecimen> GetGalleryCatalog() noexcept {
+    return kCatalog;
+}
+
+}
