@@ -31,10 +31,10 @@ namespace XOS::Nerion::Detail {
 
 /**
  * @brief Transform the mesh position and surface frame into clip and world coordinates.
- * @param instanced Whether the view consumes the instance uniforms.
+ * @param instanceCapacity Native instance block capacity, or zero for individual draws.
  */
-inline std::string GlesLitVertex(bool instanced = false) {
-    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanced) +
+inline std::string GlesLitVertex(unsigned instanceCapacity = 0) {
+    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanceCapacity) +
         glslTextureUv + R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
@@ -58,7 +58,9 @@ out vec4 worldTangent;
 out vec3 worldBitangent;
 out vec4 interpolatedColor;
 out vec2 clipDepth;
+out vec3 hashPosition;
 void main() {
+    hashPosition = position;
     vec3 displaced = position;
     vec3 localNormal = normal;
     vec3 localTangent = tangent.xyz;
@@ -67,16 +69,19 @@ void main() {
     mat4 transform = instance.transform;
     mat4 model = instance.model;
     mat4 normalMatrix = instance.normal;
-    interpolatedColor = vertexColor * instance.tint;
+    interpolatedColor = vertexColor;
+    uvec2 morph = floatBitsToUint(instance.normal[3].xy);
+    NxrApplyMorphRange(morph.x, morph.y, displaced, localNormal, localTangent, interpolatedColor);
+    interpolatedColor *= instance.tint;
 #else
-    NxrApplyMorph(displaced, localNormal, localTangent);
+    interpolatedColor = vertexColor;
+    NxrApplyMorph(displaced, localNormal, localTangent, interpolatedColor);
     if (skinned) {
         mat4 skin = NxrSkinMatrix();
         displaced = (skin * vec4(displaced, 1.0)).xyz;
         localNormal = mat3(skin) * localNormal;
         localTangent = mat3(skin) * localTangent;
     }
-    interpolatedColor = vertexColor;
 #endif
     bool secondary = material[12].w > 0.0;
     uv01 = vec4(uv, secondary ? uv1 : vec2(0.0));
@@ -177,6 +182,8 @@ precision highp sampler2DShadow;
     source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
     source.append("#define NXR_FOG_BOTTOM_UP\n")
         .append(fogShading)
+        .append(sceneRasterShading)
+        .append("layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n")
         .append(litLightingType)
         .append(shadowLightingType)
         .append(R"glsl(
@@ -221,6 +228,7 @@ in vec4 worldTangent;
 in vec3 worldBitangent;
 in vec4 interpolatedColor;
 in vec2 clipDepth;
+in vec3 hashPosition;
 layout(location=0) out vec4 outputColor;
 #ifdef NXR_AMBIENT_GUIDES
 layout(location=1) out vec4 guideNormal;
@@ -246,6 +254,12 @@ layout(location=2) out uvec4 guideResponse;
 void main() {
     vec2 uv = texcoord;
     float face = gl_FrontFacing ? 1.0 : -1.0;
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        gl_FragCoord, lighting.raster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard;
+    }
 )glsl");
     return source.append(litShadingBody).append("}\n");
 }
@@ -255,6 +269,18 @@ void main() {
  */
 inline constexpr auto glesShadowDepth = R"glsl(#version 300 es
 void main() {
+}
+)glsl";
+
+/**
+ * @brief Depth-only fragment entry for an opaque caster with material clipping.
+ */
+inline constexpr auto glesShadowClip = R"glsl(#version 300 es
+precision highp float;
+void main() {
+    if (NxrSceneClipped(gl_FragCoord, rasterMaterial.clipping)) {
+        discard;
+    }
 }
 )glsl";
 
@@ -275,6 +301,9 @@ in vec4 uv01;
 in vec4 uv23;
 in vec4 interpolatedColor;
 void main() {
+    if (NxrSceneClipped(gl_FragCoord, rasterMaterial.clipping)) {
+        discard;
+    }
     float alpha = texture(baseMap, texcoord).a * interpolatedColor.a * coverage.x;
     if (coverage.z > 0.0) {
         alpha *= texture(alphaMap, NxrTextureUv(uv01, uv23, alphaUv[0], alphaUv[1])).g;

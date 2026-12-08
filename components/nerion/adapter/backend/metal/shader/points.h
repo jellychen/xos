@@ -30,17 +30,20 @@ struct NxrPointVarying {
     float2 uv;
     float4 color;
     float size [[point_size]];
+    float4 center [[flat]];
 };
 
 NxrPointVarying RasterPoint(
     uint cornerId, uint index, bool unit, float3 position, float4 tint,
     constant NxrPointControls& controls, device const packed_float2* pointUvs) {
     float4 center = controls.transform * float4(position, 1.0);
+    // Clip the entire sprite using its original point before applying the screen extent.
+    const float4 pointCenter = center;
     float2 uv = float2(0.5);
     if (!unit) {
         // Reject the near and far planes before using clip W to scale the quad.
         if (!(center.w > 0.0) || center.z < 0.0 || center.z > center.w) {
-            return {float4(2.0, 2.0, 2.0, 1.0), float2(0.0), float4(0.0), 1.0};
+            return {float4(2.0, 2.0, 2.0, 1.0), float2(0.0), float4(0.0), 1.0, pointCenter};
         }
         const float2 corner = float2(cornerId & 1, cornerId >> 1);
         float size = controls.raster.w;
@@ -55,7 +58,7 @@ NxrPointVarying RasterPoint(
     if ((flags & 8) != 0) {
         uv = float2(pointUvs[index]);
     }
-    return {center, uv, color, 1.0};
+    return {center, uv, color, unit ? controls.raster.w : 1.0, pointCenter};
 }
 
 void NxrMorphPoint(
@@ -119,30 +122,49 @@ vertex NxrPointVarying MorphUnitPointVertex(
 }
 
 float4 SamplePoint(
-    NxrPointVarying in, constant NxrPointControls& controls, NxrFogData sceneFog,
-    texture2d<float> colorMap, texture2d<float> alphaMap, sampler colorSampler, sampler alphaSampler) {
+    NxrPointVarying in, constant NxrPointControls& controls, constant NxrSceneRaster& sceneRaster,
+    constant NxrRasterMaterial& rasterMaterial, texture2d<float> colorMap, texture2d<float> alphaMap, sampler colorSampler, sampler alphaSampler) {
+    if (NxrCameraClipPosition(in.center, sceneRaster.clipping, rasterMaterial.clipping)) {
+        discard_fragment();
+    }
     const int flags = int(controls.uvY.w);
     float4 color = in.color;
     if ((flags & 4) != 0) {
-        const float3 point = float3(in.uv, 1.0);
+        float2 localUv = in.uv;
+        if ((flags & 32) != 0) {
+            // Use the original projected point center so both fragment topologies can
+            // share this entry point. Metal framebuffer coordinates run downward in Y.
+            float2 center = (0.5 + float2(0.5, -0.5) * in.center.xy / in.center.w) / controls.raster.xy;
+            localUv = 0.5 + (in.position.xy - center) / controls.raster.w;
+        }
+        const float3 point = float3(localUv, 1.0);
         const float2 uv = float2(dot(point, controls.uvX.xyz), dot(point, controls.uvY.xyz));
         color *= colorMap.sample(colorSampler, uv);
         color.a *= alphaMap.sample(alphaSampler, uv).g;
+    }
+    if (rasterMaterial.coverage.x > 0.0) {
+        color.a = NxrAlphaCoverage(color.a, controls.uvX.w);
+        if (color.a == 0.0) {
+            discard_fragment();
+        }
+        float visibility = NxrFogVisibility(in.position, sceneRaster.fog, (flags & 16) != 0);
+        return NxrCoverageColor(color, sceneRaster.fog, visibility, rasterMaterial.coverage.y > 0.0);
     }
     if (color.a < controls.uvX.w) {
         discard_fragment();
     }
     float alpha = (flags & 2) != 0 ? clamp(color.a, 0.0, 1.0) : 1.0;
-    const float visibility = NxrFogVisibility(in.position, sceneFog, (flags & 16) != 0);
-    return NxrFogged(float4(color.rgb * alpha, alpha), sceneFog, visibility);
+    const float visibility = NxrFogVisibility(in.position, sceneRaster.fog, (flags & 16) != 0);
+    return NxrFogged(float4(color.rgb * alpha, alpha), sceneRaster.fog, visibility);
 }
 
 fragment float4 PointFragment(
     NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
     texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
     sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler);
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return SamplePoint(in, controls, sceneRaster, rasterMaterial, colorMap, alphaMap, colorSampler, alphaSampler);
 }
 
 // Point sprites have depth but no surface response for screen-space lighting.
@@ -150,8 +172,9 @@ fragment ScreenSurfaceOutput1 ScreenPointFragment1(
     NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
     texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
     sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return {SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler),
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return {SamplePoint(in, controls, sceneRaster, rasterMaterial, colorMap, alphaMap, colorSampler, alphaSampler),
             float4(0, 0, 0, 1), float4(0)};
 }
 
@@ -159,8 +182,9 @@ fragment ScreenSurfaceOutput2 ScreenPointFragment2(
     NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
     texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
     sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return {SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler),
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return {SamplePoint(in, controls, sceneRaster, rasterMaterial, colorMap, alphaMap, colorSampler, alphaSampler),
             float4(0, 0, 0, 1), float4(0), float4(0)};
 }
 
@@ -168,8 +192,9 @@ fragment ScreenSurfaceOutput3 ScreenPointFragment3(
     NxrPointVarying in [[stage_in]], constant NxrPointControls& controls [[buffer(0)]],
     texture2d<float> colorMap [[texture(0)]], texture2d<float> alphaMap [[texture(1)]],
     sampler colorSampler [[sampler(0)]], sampler alphaSampler [[sampler(1)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return {SamplePoint(in, controls, sceneFog, colorMap, alphaMap, colorSampler, alphaSampler),
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return {SamplePoint(in, controls, sceneRaster, rasterMaterial, colorMap, alphaMap, colorSampler, alphaSampler),
             float4(0, 0, 0, 1), float4(0), float4(0), float4(0)};
 }
 )msl";

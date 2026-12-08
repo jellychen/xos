@@ -53,7 +53,7 @@ public:
     struct Events {
         bool readable_;  ///< Data can be read, or a read may report end of stream.
         bool writable_;  ///< Writing may make progress.
-        bool hangup_;    ///< The peer closed its side of the connection.
+        bool hangup_;    ///< The OS reported peer disconnect or write shutdown.
         bool error_;     ///< The kernel reported an error condition.
     };
 

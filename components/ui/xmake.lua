@@ -65,7 +65,7 @@ target("ui")
         add_mxflags("-fobjc-arc", {force = true})
         add_defines("SK_METAL", "XOS_UI_APPKIT")
         add_frameworks("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "CoreVideo",
-            "Foundation", "ImageIO", "Metal", "QuartzCore", "WebKit", {public = true})
+            "Foundation", "ImageIO", "IOSurface", "Metal", "QuartzCore", "WebKit", {public = true})
     elseif is_plat("windows") then
         add_files("platform/backend/windows/*.cc")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")

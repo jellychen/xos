@@ -24,8 +24,12 @@ uniform vec4 pointTint;
 uniform vec4 pointRaster;
 uniform vec4 pointUvX;
 uniform vec4 pointUvY;
+#if defined(NXR_POINT_MORPH) && !defined(NXR_UNIT_POINTS)
+uniform int pointFirst;
+#endif
 out vec2 spriteUv;
 out vec4 color;
+flat out vec4 pointCenter;
 
 void main() {
     vec3 local = position;
@@ -35,7 +39,7 @@ void main() {
     #ifdef NXR_UNIT_POINTS
     uint pointIndex = uint(gl_VertexID);
     #else
-    uint pointIndex = uint(gl_InstanceID);
+    uint pointIndex = uint(pointFirst) + uint(gl_InstanceID);
     #endif
     uint width = uint(textureSize(morphDeltas, 0).x);
     bool colorMorphed = false;
@@ -53,8 +57,10 @@ void main() {
     }
     #endif
     vec4 center = pointTransform * vec4(local, 1.0);
+    // Every pixel of the sprite belongs to the original point, before screen expansion.
+    pointCenter = center;
     #ifdef NXR_UNIT_POINTS
-    gl_PointSize = 1.0;
+    gl_PointSize = pointRaster.w;
     spriteUv = vec2(0.5);
     #ifdef NXR_POINT_UV
     spriteUv = vertexUv;
@@ -105,24 +111,40 @@ uniform sampler2D colorMap;
 uniform sampler2D alphaMap;
 in vec2 spriteUv;
 in vec4 color;
+flat in vec4 pointCenter;
 layout(location=0) out vec4 outputColor;
 
 void main() {
+    if (NxrCameraClipPosition(pointCenter, sceneRaster.clipping, rasterMaterial.clipping)) {
+        discard;
+    }
     vec4 result = color;
     #ifdef NXR_POINT_MAPS
     if ((int(pointUvY.w) & 4) != 0) {
-        vec3 point = vec3(spriteUv, 1.0);
+        // PointCoord is top-down, matching the UVs from the quad expansion.
+        vec2 localUv = (int(pointUvY.w) & 32) != 0 ? gl_PointCoord : spriteUv;
+        vec3 point = vec3(localUv, 1.0);
         vec2 uv = vec2(dot(point, pointUvX.xyz), dot(point, pointUvY.xyz));
         result *= texture(colorMap, uv);
         result.a *= texture(alphaMap, uv).g;
     }
     #endif
+    if (rasterMaterial.coverage.x > 0.0) {
+        float alpha = NxrAlphaCoverage(result.a, pointUvX.w);
+        if (alpha == 0.0) {
+            discard;
+        }
+        float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, (int(pointUvY.w) & 16) != 0);
+        outputColor = NxrCoverageColor(vec4(result.rgb, alpha), sceneRaster.fog,
+                                       visibility, rasterMaterial.coverage.y > 0.0);
+        return;
+    }
     if (result.a < pointUvX.w) {
         discard;
     }
     float alpha = (int(pointUvY.w) & 2) != 0 ? clamp(result.a, 0.0, 1.0) : 1.0;
-    float visibility = NxrFogVisibility(gl_FragCoord, sceneFog, (int(pointUvY.w) & 16) != 0);
-    outputColor = NxrFogged(vec4(result.rgb * alpha, alpha), sceneFog, visibility);
+    float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, (int(pointUvY.w) & 16) != 0);
+    outputColor = NxrFogged(vec4(result.rgb * alpha, alpha), sceneRaster.fog, visibility);
 }
 )glsl";
 

@@ -186,7 +186,7 @@ void AppendPlanarReflections(
         std::unique_ptr<ShadowPlan> shadows;
         LodHistory                  lods;
         lods.Begin(scene, reflected);
-        const auto transmissionStart = AppendSceneDraws(
+        const auto range = AppendSceneDraws(
             scene,
             reflected,
             aspect,
@@ -195,12 +195,14 @@ void AppendPlanarReflections(
             extent,
             false,
             pixelRatio,
+            draw.logical_height_,
             frame.draws_,
+            frame.raster_materials_,
             lights,
             shadows,
             LodHistory{},
             lods);
-        if (transmissionStart) {
+        if (range.transmission_start_) {
             lights.backdrop_uv_ = {1, 1, 0, 0};
         }
         const auto* shadowPlan = shadows.get();
@@ -212,10 +214,10 @@ void AppendPlanarReflections(
             .target_             = capture,
             .clip_               = {0, 0, extent.width_, extent.height_},
             .first_              = first,
-            .count_              = frame.draws_.size() - first,
+            .count_              = range.count_,
             .lighting_           = lighting,
             .environment_        = draw.environment_,
-            .transmission_start_ = transmissionStart,
+            .transmission_start_ = range.transmission_start_,
             .screen_lighting_    = std::nullopt,
             .shadows_            = shadowPlan,
             .pixel_ratio_        = pixelRatio,

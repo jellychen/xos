@@ -564,10 +564,11 @@ void Run(int argc, char** argv) {
     // Shared textured mesh animated by the sample.
     std::shared_ptr<XOS::Nerion::Mesh> mesh;
     std::shared_ptr<XOS::Nerion::Points> points;
+    std::shared_ptr<XOS::Nerion::Line2> profileLines;
     if (profileWideLines) {
-        const auto lines = XOS::Nerion::sample::AddWideLineWorkload(
+        profileLines = XOS::Nerion::sample::AddWideLineWorkload(
             scene, XOS::Nerion::sample::kWideLineWorkloadCount, false);
-        lines->material_.dashed_ = profileWideLineDashes;
+        profileLines->material_.dashed_ = profileWideLineDashes;
         glfwSetWindowTitle(window.get(), "Nerion · 1,000,000 wide lines");
     } else if (fatlineShowcase) {
         fatline.emplace(scene);
@@ -959,7 +960,12 @@ void Run(int argc, char** argv) {
                 throw std::runtime_error("Wide line profiling requires a 768x512 framebuffer. Got " +
                     std::to_string(size.width_) + 'x' + std::to_string(size.height_));
             }
-            renderer.Resize(size, profileWideLines ? 1.0f : scaleX);
+            if (profileLines) {
+                // The native layer needs the display scale. Express the fixed physical stroke
+                // width in the renderer's logical units without changing the drawable extent.
+                profileLines->material_.width_ = XOS::Nerion::sample::kWideLineWorkloadWidth / scaleX;
+            }
+            renderer.Resize(size, scaleX);
             if (orbitProfileScale) {
                 input.orbit_->BeginDrag({0, 0});
                 static_cast<void>(input.orbit_->Drag({4, 0}));

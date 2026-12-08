@@ -8,6 +8,7 @@
 
 #include "accessibility-hit.h"
 #include "accessibility-node.h"
+#include "accessibility-text-line.h"
 #include "clipboard.h"
 #include "cursor.h"
 #include "frame-submission.h"
@@ -122,8 +123,39 @@ public:
      * @param count UTF-16 length of the requested span.
      * @return Owned text or no value for an invalid range, private or unavailable control.
      */
-    [[nodiscard]] std::optional<std::u16string> GetAccessibilityTextRange(
-        const Element& element, std::size_t first, std::size_t count) const;
+    [[nodiscard]] std::optional<std::u16string>
+    GetAccessibilityTextRange(const Element& element, std::size_t first, std::size_t count) const;
+
+    /**
+     * @brief Query visible geometry for a public editor's committed text.
+     * @param element Borrowed candidate editor.
+     * @param first First UTF-16 code unit in the range.
+     * @param count UTF-16 length, or zero for an insertion point.
+     * @return Clipped window-local logical bounds when available.
+     */
+    [[nodiscard]] std::optional<SkRect>
+    GetAccessibilityTextBounds(const Element& element, std::size_t first, std::size_t count) const;
+
+    /**
+     * @brief Resolve a public text line for a native accessibility client.
+     * @param element Borrowed candidate editor.
+     * @param query Whether to resolve a line number or a UTF-16 offset.
+     * @param position Zero-based value for the requested query.
+     * @return Visual line with its committed text range when available.
+     */
+    [[nodiscard]] std::optional<AccessibilityTextLine> GetAccessibilityTextLine(
+        const Element&             element,
+        AccessibilityTextLineQuery query,
+        std::size_t                position) const;
+
+    /**
+     * @brief Forward a selection operation to the live window client.
+     * @param element Borrowed candidate editor.
+     * @param first First UTF-16 code unit in the selection.
+     * @param count UTF-16 selection length.
+     * @return True when the client accepted the operation.
+     */
+    bool SetAccessibilityTextSelection(Element& element, std::size_t first, std::size_t count);
 
     /**
      * @brief Query a logical row without requesting its visual realization.
@@ -293,6 +325,7 @@ public:
      * @brief Queue an independent, one-shot native display callback.
      * @param callback Receiver for a monotonic UI-thread timestamp immediately before drawing.
      * @return True if accepted. Delivery can pause while the window is not drawable.
+     * @details An unusable native clock can cancel an accepted callback.
      */
     [[nodiscard]] bool RequestVSync(VSyncCallback callback);
 
@@ -300,6 +333,7 @@ public:
      * @brief Queue a one-shot native display callback without forcing a redraw.
      * @param callback Receiver for the monotonic UI-thread timestamp.
      * @return True if accepted. Changes made by the callback can still draw on this tick.
+     * @details An unusable native clock can cancel an accepted callback.
      */
     [[nodiscard]] bool RequestDisplayTick(VSyncCallback callback);
 
@@ -459,6 +493,12 @@ protected:
     void SignalVSync(
         std::optional<std::uint64_t> sequence = {},
         std::optional<std::uint64_t> nativeTimeUs = {}) noexcept;
+
+    /**
+     * @brief Discard an unusable native clock's pending callbacks and release pending damage.
+     * @pre The backend reports the clock as unavailable until it can be armed again.
+     */
+    void DiscardNativeVSync() noexcept;
 
     /**
      * @brief Schedule layout and paint for a changed native client size or scale.

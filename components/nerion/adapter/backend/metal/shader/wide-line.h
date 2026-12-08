@@ -22,6 +22,11 @@ struct WideLineInstance {
     packed_float4 next;
 };
 
+struct WideLineEndpoints {
+    packed_float3 start;
+    packed_float3 end;
+};
+
 struct WideLineControls {
     float4x4 transform;
     float4 tint;
@@ -263,7 +268,7 @@ vertex WideLineVarying WideLineVertex(
 
 vertex WideLineQuadVarying WideLineQuadVertex(
     uint id [[vertex_id]], uint instance [[instance_id]],
-    device const WideLineInstance* lines [[buffer(0)]],
+    device const WideLineEndpoints* lines [[buffer(0)]],
     constant WideLineControls& controls [[buffer(1)]]) {
     device const auto& segment = lines[instance];
     float4 a = controls.transform * float4(float3(segment.start), 1.0);
@@ -412,7 +417,14 @@ float WideLineAnalyticCoverage(WideLineVarying in, constant WideLineControls& co
            WideLineDashCoverage(phase, footprint, controls.dash, normalizedSpan);
 }
 
-float4 SampleWideLine(WideLineVarying in, constant WideLineControls& controls, NxrFogData sceneFog) {
+float4 SampleWideLine(WideLineVarying in, constant WideLineControls& controls,
+                      constant NxrSceneRaster& sceneRaster, constant NxrRasterMaterial& rasterMaterial) {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        in.position, sceneRaster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard_fragment();
+    }
     int flags = int(controls.raster.w);
     float coverage = 1.0;
     if ((flags & 32) != 0) {
@@ -437,20 +449,30 @@ float4 SampleWideLine(WideLineVarying in, constant WideLineControls& controls, N
             discard_fragment();
         }
     }
-    float alpha = coverage * ((flags & 8) != 0 ? clamp(in.color.a, 0.0, 1.0) : 1.0);
-    const float visibility = NxrFogVisibility(in.position, sceneFog, (flags & 64) != 0);
-    return NxrFogged(float4(in.color.rgb * alpha, alpha), sceneFog, visibility);
+    float alpha = coverage * clipCoverage * (((flags & 8) != 0 || alphaToCoverage) ? clamp(in.color.a, 0.0, 1.0) : 1.0);
+    const float visibility = NxrFogVisibility(in.position, sceneRaster.fog, (flags & 64) != 0);
+    return alphaToCoverage
+        ? NxrCoverageColor(float4(in.color.rgb, alpha), sceneRaster.fog, visibility, rasterMaterial.coverage.y > 0.0)
+        : NxrFogged(float4(in.color.rgb * alpha, alpha), sceneRaster.fog, visibility);
 }
 
 fragment float4 WideLineFragment(
     WideLineVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return SampleWideLine(in, controls, sceneFog);
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return SampleWideLine(in, controls, sceneRaster, rasterMaterial);
 }
 
 fragment float4 WideLineQuadFragment(
     WideLineQuadVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        in.position, sceneRaster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard_fragment();
+    }
     // This path has neither per-end vertex colors nor dash, world-width, or join varyings.
     float2 pixel = float2(in.position.x, 1.0 / controls.raster.y - in.position.y);
     if (in.strokeAxis.z < 0.0) {
@@ -463,28 +485,33 @@ fragment float4 WideLineQuadFragment(
         discard_fragment();
     }
     int flags = int(controls.raster.w);
-    float alpha = coverage * ((flags & 8) != 0 ? clamp(controls.tint.a, 0.0, 1.0) : 1.0);
-    float visibility = NxrFogVisibility(in.position, sceneFog, (flags & 64) != 0);
-    return NxrFogged(float4(controls.tint.rgb * alpha, alpha), sceneFog, visibility);
+    float alpha = coverage * clipCoverage * (((flags & 8) != 0 || alphaToCoverage) ? clamp(controls.tint.a, 0.0, 1.0) : 1.0);
+    float visibility = NxrFogVisibility(in.position, sceneRaster.fog, (flags & 64) != 0);
+    return alphaToCoverage
+        ? NxrCoverageColor(float4(controls.tint.rgb, alpha), sceneRaster.fog, visibility, rasterMaterial.coverage.y > 0.0)
+        : NxrFogged(float4(controls.tint.rgb * alpha, alpha), sceneRaster.fog, visibility);
 }
 
 // A wide line writes color and depth, without a shaded surface for screen-space lighting.
 fragment ScreenSurfaceOutput1 ScreenWideLineFragment1(
     WideLineVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return {SampleWideLine(in, controls, sceneFog), float4(0, 0, 0, 1), float4(0)};
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return {SampleWideLine(in, controls, sceneRaster, rasterMaterial), float4(0, 0, 0, 1), float4(0)};
 }
 
 fragment ScreenSurfaceOutput2 ScreenWideLineFragment2(
     WideLineVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return {SampleWideLine(in, controls, sceneFog), float4(0, 0, 0, 1), float4(0), float4(0)};
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return {SampleWideLine(in, controls, sceneRaster, rasterMaterial), float4(0, 0, 0, 1), float4(0), float4(0)};
 }
 
 fragment ScreenSurfaceOutput3 ScreenWideLineFragment3(
     WideLineVarying in [[stage_in]], constant WideLineControls& controls [[buffer(0)]],
-    constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return {SampleWideLine(in, controls, sceneFog), float4(0, 0, 0, 1), float4(0), float4(0), float4(0)};
+    constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return {SampleWideLine(in, controls, sceneRaster, rasterMaterial), float4(0, 0, 0, 1), float4(0), float4(0), float4(0)};
 }
 )msl";
 

@@ -2520,6 +2520,763 @@ function CaptureSceneMsaa() {
     }
 }
 
+/** @brief Time a million-point stream with the same dense or sparse layout as Nerion. */
+export function BenchmarkDrawRange({ sparse = false, capture = false } = {}) {
+    const width = 768, height = 512, count = 1_000_000, selected = 1024, samples = 16;
+    const first = sparse ? 488 * selected : count - selected;
+    const positions = new Float32Array(3 * count);
+    const colors = new Float32Array(3 * count);
+    for (let i = 0; i < count; ++i) {
+        const chosen = i >= first && i < first + selected;
+        const offset = sparse ? 8.25 : 8.5;
+        positions[3 * i] = i % 752 + offset + (sparse && !chosen ? 1536 : 0);
+        positions[3 * i + 1] = (53 * i) % 496 + offset;
+        colors[3 * i + Number(chosen)] = 1;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const material = new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, vertexColors: true });
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Points(geometry, material));
+    const camera = new THREE.OrthographicCamera(0, width, height, 0, 0.1, 15);
+    camera.position.z = 4;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const pixels = new Uint8Array(width * height * 4);
+    const draw = (start, size) => {
+        geometry.setDrawRange(start, size);
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+        if (renderer.info.render.points !== size) throw new Error("WebGL range submitted the wrong number of points");
+    };
+    try {
+        draw(0, count);
+        const full = sparse ? pixels.slice() : null;
+        draw(first, selected);
+        if (full && !full.every((byte, index) => byte === pixels[index])) {
+            throw new Error("The sparse Three.js reference changed when submitting just the visible page");
+        }
+        const elapsed = [[], []];
+        for (let i = 0; i < samples; ++i) {
+            let start = performance.now();
+            draw(0, count);
+            elapsed[0].push(performance.now() - start);
+            start = performance.now();
+            draw(first, selected);
+            elapsed[1].push(performance.now() - start);
+        }
+        const p50 = elapsed.map(times => times.sort((a, b) => a - b)[Math.floor(times.length / 2)]);
+        let frame;
+        if (capture) {
+            const rgb = new Uint8Array(width * height * 3);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const offset = ((height - y - 1) * width + x) * 4;
+                    rgb.set(pixels.subarray(offset, offset + 3), (y * width + x) * 3);
+                }
+            }
+            frame = { width, height, revision: THREE.REVISION, pixels: Array.from(rgb) };
+        }
+        return { width, height, revision: THREE.REVISION, count, selected, p50, frame };
+    } finally {
+        geometry.dispose();
+        material.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Time the same sparse animated triangle scene as the native morph benchmark. */
+export function BenchmarkMorphCulling() {
+    const width = 384, height = 256, count = 12000, first = 6500, visible = 24, samples = 16;
+    const geometry = new THREE.PlaneGeometry(0.75, 0.75, 16, 16);
+    const deltas = new Float32Array(3 * geometry.attributes.position.count);
+    for (let index = 0; index < deltas.length; index += 3) deltas[index] = 0.25;
+    geometry.morphAttributes.position = [new THREE.BufferAttribute(deltas, 3)];
+    geometry.morphTargetsRelative = true;
+    const material = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.75, 1) });
+    const pose = new THREE.Mesh(geometry, material);
+    pose.morphTargetInfluences[0] = 1;
+    const full = new THREE.InstancedMesh(geometry, material, count);
+    const sparse = new THREE.InstancedMesh(geometry, material, visible);
+    const matrix = new THREE.Matrix4();
+    for (let slot = 0; slot < count; ++slot) {
+        const chosen = slot >= first && slot < first + visible;
+        const cell = chosen ? slot - first : slot;
+        matrix.makeTranslation(1.5 * (cell % 6) - 4 + (chosen ? 0 : 16),
+            1.5 * (Math.floor(cell / 6) % 4) - 2.25, 0);
+        full.setMatrixAt(slot, matrix);
+        full.setMorphAt(slot, pose);
+        // The smaller mesh measures the cost when the application preselects the same slots.
+        if (chosen) {
+            sparse.setMatrixAt(cell, matrix);
+            sparse.setMorphAt(cell, pose);
+        }
+    }
+    full.morphTexture.needsUpdate = sparse.morphTexture.needsUpdate = true;
+    const scene = new THREE.Scene();
+    scene.add(full, sparse);
+    const camera = new THREE.OrthographicCamera(-6, 6, 4, -4, 0.1, 20);
+    camera.position.z = 4;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setClearColor(new THREE.Color(0.0625, 0.125, 0.25));
+    const target = new THREE.WebGLRenderTarget(width, height);
+    renderer.setRenderTarget(target);
+    const pixels = new Uint8Array(width * height * 4);
+    const draw = selectedOnly => {
+        full.visible = !selectedOnly;
+        sparse.visible = selectedOnly;
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+        if (renderer.info.render.triangles !== (selectedOnly ? visible : count) * 512) {
+            throw new Error("Three.js submitted an unexpected number of animated triangles");
+        }
+    };
+    try {
+        draw(false);
+        const baseline = pixels.slice();
+        // Confirm that both configurations submitted nondegenerate morphed panels.
+        const bluePixels = baseline.filter((byte, index) => index % 4 === 2 && byte === 255).length;
+        if (bluePixels !== visible * 24 * 24) {
+            throw new Error("Three.js failed to cover the expected animated panel area");
+        }
+        draw(true);
+        if (!baseline.every((byte, index) => byte === pixels[index])) {
+            throw new Error("Preselecting the visible Three.js instances changed the capture");
+        }
+        const elapsed = [[], []];
+        for (let sample = 0; sample < samples; ++sample) {
+            for (let order = 0; order < elapsed.length; ++order) {
+                const mode = (sample + order) % elapsed.length;
+                const start = performance.now();
+                draw(mode === 1);
+                elapsed[mode].push(performance.now() - start);
+            }
+        }
+        const rgb = new Uint8Array(width * height * 3);
+        for (let y = 0; y < height; ++y) {
+            for (let x = 0; x < width; ++x) {
+                const offset = ((height - y - 1) * width + x) * 4;
+                rgb.set(pixels.subarray(offset, offset + 3), (y * width + x) * 3);
+            }
+        }
+        const p50 = elapsed.map(times => times.sort((a, b) => a - b)[Math.floor(samples / 2)]);
+        return { width, height, count, visible, p50, revision: THREE.REVISION, pixels: Array.from(rgb) };
+    } finally {
+        full.dispose();
+        sparse.dispose();
+        geometry.dispose();
+        material.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Time the native reference grid with every animated placement visible. */
+export function BenchmarkDenseMorphs() {
+    const width = 384, height = 256, count = 12000, columns = 120, warm = 4, samples = 16;
+    const geometry = new THREE.PlaneGeometry(0.75, 0.75, 16, 16);
+    const deltas = new Float32Array(3 * geometry.attributes.position.count);
+    for (let index = 0; index < deltas.length; index += 3) deltas[index] = 0.25;
+    geometry.morphAttributes.position = [new THREE.BufferAttribute(deltas, 3)];
+    geometry.morphTargetsRelative = true;
+    const material = new THREE.MeshNormalMaterial();
+    const pose = new THREE.Mesh(geometry, material);
+    pose.morphTargetInfluences[0] = 1;
+    const mesh = new THREE.InstancedMesh(geometry, material, count);
+    const matrix = new THREE.Matrix4().makeScale(0.0625, 0.0625, 1);
+    for (let slot = 0; slot < count; ++slot) {
+        matrix.setPosition((10 + 3 * (slot % columns)) / 32 - 6,
+            (28.5 + 2 * Math.floor(slot / columns)) / 32 - 4, 0);
+        mesh.setMatrixAt(slot, matrix);
+        mesh.setMorphAt(slot, pose);
+    }
+    mesh.morphTexture.needsUpdate = true;
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const camera = new THREE.OrthographicCamera(-6, 6, 4, -4, 0.1, 20);
+    camera.position.z = 4;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setClearColor(new THREE.Color(0.0625, 0.125, 0.25));
+    const target = new THREE.WebGLRenderTarget(width, height);
+    renderer.setRenderTarget(target);
+    const pixels = new Uint8Array(width * height * 4);
+    const draw = () => {
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+        if (renderer.info.render.triangles !== count * 512) {
+            throw new Error("Three.js did not submit the full dense Morph grid");
+        }
+    };
+    try {
+        for (let index = 0; index < warm; ++index) draw();
+        const elapsed = [];
+        for (let index = 0; index < samples; ++index) {
+            const start = performance.now();
+            draw();
+            elapsed.push(performance.now() - start);
+        }
+        const rgb = new Uint8Array(width * height * 3);
+        let panels = 0;
+        for (let y = 0; y < height; ++y) {
+            for (let x = 0; x < width; ++x) {
+                const offset = ((height - y - 1) * width + x) * 4;
+                rgb.set(pixels.subarray(offset, offset + 3), (y * width + x) * 3);
+                if (pixels[offset + 2] === 255) ++panels;
+            }
+        }
+        if (panels !== count) throw new Error("Three.js missed dense Morph grid coverage");
+        const p50 = elapsed.sort((a, b) => a - b)[Math.floor(samples / 2)];
+        return { width, height, count, p50, calls: renderer.info.render.calls,
+            revision: THREE.REVISION, pixels: Array.from(rgb) };
+    } finally {
+        mesh.dispose();
+        geometry.dispose();
+        material.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Capture the same indexed and sequential draw ranges as Nerion. */
+function CaptureDrawRange() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(-3, 3, 2, -2, 0.1, 15);
+    camera.position.z = 4;
+    const plane = new THREE.PlaneGeometry(1, 1);
+    const source = plane.getAttribute("position");
+    const vertices = [];
+    const indices = [];
+    for (const x of [-2, 0, 2]) {
+        const base = vertices.length / 3;
+        for (let i = 0; i < source.count; ++i) {
+            vertices.push(source.getX(i) + x, source.getY(i), source.getZ(i));
+        }
+        for (const index of plane.index.array) indices.push(base + index);
+    }
+    const indexed = new THREE.BufferGeometry();
+    indexed.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    indexed.setIndex(indices);
+    const sequential = indexed.toNonIndexed();
+    const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+    const mesh = new THREE.Mesh(indexed, material);
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * 4);
+    const cases = [[indexed, 6, 6], [sequential, 12, Infinity],
+        [sequential, 0xffffffff, Infinity], [indexed, 0, Infinity]];
+    try {
+        for (const [row, [geometry, first, count]] of cases.entries()) {
+            mesh.geometry = geometry;
+            geometry.setDrawRange(first, count);
+            renderer.setRenderTarget(target);
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const src = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(src, src + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * cases.length, revision: THREE.REVISION, pixels: Array.from(pixels) };
+    } finally {
+        plane.dispose();
+        indexed.dispose();
+        sequential.dispose();
+        material.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Capture the same single-sample hashed depth and coverage cases as Nerion. */
+function CaptureAlphaHash() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(-1.5, 1.5, 1, -1, 0.1, 12);
+    // Use the same subcell offset as the native fixture.
+    camera.position.set(0.00035, 0.00061, 4);
+    const geometry = new THREE.PlaneGeometry(4, 3);
+    const scene = new THREE.Scene();
+    const map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 128]), 1, 1);
+    map.needsUpdate = true;
+    const materials = [
+        new THREE.MeshBasicMaterial({ color: 0xff0000, alphaHash: true, opacity: 0.35 }),
+        new THREE.MeshStandardMaterial({ color: 0, emissive: 0xff0000, alphaHash: true, opacity: 0.65 }),
+        new THREE.MeshBasicMaterial({ color: 0xff0000, alphaHash: true, map }),
+        new THREE.MeshBasicMaterial({ color: 0xff0000, alphaHash: true }),
+        new THREE.MeshBasicMaterial({ color: 0xff0000, alphaHash: true, opacity: 0 }),
+        new THREE.MeshBasicMaterial({ color: 0xff0000, alphaHash: true, opacity: 0.35, alphaTest: 0.4 }),
+    ];
+    const foreground = new THREE.Mesh(geometry, materials[0]);
+    foreground.position.z = 0.4;
+    const background = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x0000ff }));
+    background.position.z = -0.4;
+    background.renderOrder = 1;
+    scene.add(foreground, background);
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * materials.length);
+    try {
+        for (const [row, material] of materials.entries()) {
+            renderer.setRenderTarget(target);
+            foreground.material = material;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(from, from + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * materials.length, pixels: Array.from(pixels), revision: THREE.REVISION };
+    } finally {
+        for (const material of materials) material.dispose();
+        background.material.dispose();
+        geometry.dispose();
+        map.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Capture stock MeshBasicMaterial with independent color, alpha, baked light and AO maps. */
+function CaptureBasicMaps() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(-1.5, 1.5, 1, -1, 0.1, 12);
+    camera.position.z = 4;
+    const geometry = new THREE.PlaneGeometry(4, 3);
+    const baseUv = geometry.getAttribute("uv");
+    const first = [], second = [];
+    for (let index = 0; index < baseUv.count; ++index) {
+        const u = baseUv.getX(index), v = 1 - baseUv.getY(index);
+        first.push(1 - u, v);
+        second.push(v, u);
+    }
+    geometry.setAttribute("uv1", new THREE.Float32BufferAttribute(first, 2));
+    geometry.setAttribute("uv2", new THREE.Float32BufferAttribute(second, 2));
+    const texture = (bytes, colorSpace, channel = 0, offset = 0) => {
+        const value = new THREE.DataTexture(new Uint8Array(bytes), 2, 1);
+        value.colorSpace = colorSpace;
+        value.channel = channel;
+        value.offset.x = offset;
+        value.needsUpdate = true;
+        return value;
+    };
+    const map = texture([255, 255, 255, 204, 255, 255, 255, 255], THREE.NoColorSpace);
+    const lightMap = texture([64, 141, 230, 255, 210, 60, 95, 255], THREE.SRGBColorSpace, 1, 0.07);
+    const aoMap = texture([42, 252, 19, 255, 200, 30, 245, 255], THREE.NoColorSpace, 2, 0.08);
+    const alphaMap = texture([255, 40, 207, 0, 10, 210, 243, 0], THREE.NoColorSpace, 0, 0.04);
+    const baked = { map, lightMap, lightMapIntensity: 2.2 };
+    const modulated = { ...baked, aoMap, aoMapIntensity: 0.75 };
+    const materials = [
+        { map }, baked, modulated, { map, aoMap, aoMapIntensity: 0.75 },
+        { ...modulated, lightMapIntensity: 0 }, { ...modulated, alphaMap, alphaTest: 0.5 },
+        { ...modulated, alphaMap, transparent: true, opacity: 0.65 },
+    ].map(options => new THREE.MeshBasicMaterial(options));
+    const scene = new THREE.Scene();
+    const backdrop = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x0000ff }));
+    const foreground = new THREE.Mesh(geometry, materials[0]);
+    foreground.position.z = 0.5;
+    const light = new THREE.DirectionalLight(new THREE.Color().setRGB(1, 0.23, 0.6), 20);
+    light.position.z = 3;
+    scene.add(backdrop, foreground, light);
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * materials.length);
+    try {
+        renderer.setRenderTarget(target);
+        for (const [row, material] of materials.entries()) {
+            foreground.material = material;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(from, from + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * materials.length, pixels: Array.from(pixels), revision: THREE.REVISION };
+    } finally {
+        for (const material of materials) material.dispose();
+        for (const source of [map, lightMap, aoMap, alphaMap]) source.dispose();
+        backdrop.material.dispose();
+        geometry.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Capture Three.js scene material overrides and their original queue order. */
+function CaptureSceneMaterialOverride() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(0, 96, 64, 0, 0.1, 12);
+    camera.position.z = 4;
+    const scene = new THREE.Scene();
+    const add = (material, x, z, w, order, y = 32, h = 32) => {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+        mesh.position.set(x, y, z);
+        mesh.renderOrder = order;
+        scene.add(mesh);
+        return mesh;
+    };
+    const basic = options => new THREE.MeshBasicMaterial(options);
+    const opaqueBlue = basic({ color: 0x0000ff });
+    opaqueBlue.allowOverride = false;
+    add(opaqueBlue, 48, -1, 100, -8, 32, 68);
+    add(basic({ color: 0xffff00 }), 30, 0.4, 40, -3);
+    const opaqueGreen = basic({ color: 0x00ff00 });
+    opaqueGreen.allowOverride = false;
+    add(opaqueGreen, 45, 0, 46, 2);
+    add(basic({ color: 0x00ffff, transparent: true, opacity: 0.5, depthWrite: false }),
+        62, 0.6, 34, -4);
+    const glass = add(new THREE.MeshPhysicalMaterial({ transmission: 1 }), 48, 0.4, 10, -3, 55, 8);
+    add(basic({ color: 0xffffff }), 8, 0.6, 8, 0, 55, 8).layers.set(3);
+    const instances = new THREE.InstancedMesh(new THREE.PlaneGeometry(8, 8),
+        basic({ color: 0x00ffff }), 2);
+    instances.setMatrixAt(0, new THREE.Matrix4().makeTranslation(16, 56, 0));
+    instances.setMatrixAt(1, new THREE.Matrix4().makeTranslation(80, 56, 0));
+    instances.setColorAt(0, new THREE.Color().setRGB(0.5, 1, 1));
+    instances.setColorAt(1, new THREE.Color(0xffffff));
+    scene.add(instances);
+    const replacements = [
+        basic({ color: 0xff0000, transparent: true, opacity: 0.5, depthWrite: false }),
+        new THREE.MeshNormalMaterial(),
+        null,
+    ];
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * replacements.length);
+    try {
+        renderer.setRenderTarget(target);
+        for (const [row, material] of replacements.entries()) {
+            scene.overrideMaterial = material;
+            glass.visible = material !== null;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(from, from + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * replacements.length, pixels: Array.from(pixels), revision: THREE.REVISION };
+    } finally {
+        for (const material of replacements) material?.dispose();
+        scene.traverse(object => {
+            object.geometry?.dispose();
+            object.material?.dispose();
+        });
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Render an indexed Three.js material array through groups, drawRange and a morph. */
+function CaptureMaterialGroups() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(0, 96, 64, 0, 0.1, 12);
+    camera.position.z = 4;
+    const geometry = new THREE.BufferGeometry();
+    const positions = [], indices = [], deltas = [];
+    const addQuad = (left, right, low, high, z) => {
+        const first = positions.length / 3;
+        positions.push(left, low, z, right, low, z, right, high, z, left, high, z);
+        for (const local of [0, 1, 2, 0, 2, 3]) indices.push(first + local);
+        for (let vertex = 0; vertex < 4; ++vertex) deltas.push(0, 4, 0);
+    };
+    addQuad(6, 26, 22, 42, 0.5);
+    addQuad(26, 46, 22, 42, 0.6);
+    addQuad(38, 62, 22, 42, 0.3);
+    addQuad(62, 76, 22, 42, 0.5);
+    addQuad(76, 90, 22, 42, 0.5);
+    addQuad(6, 90, 4, 15, 0.5);
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    geometry.morphTargetsRelative = true;
+    geometry.morphAttributes.position = [new THREE.Float32BufferAttribute(deltas, 3)];
+    for (const [start, count, material] of [
+        [6, 6, 1], [0, 6, 0], [12, 6, 2], [18, 6, 3], [24, 6, 7], [0xfffffffe, Infinity, 0],
+    ]) {
+        geometry.addGroup(start, count, material);
+    }
+    const basic = options => new THREE.MeshBasicMaterial(options);
+    const materials = [
+        basic({ color: 0xff0000 }),
+        basic({ color: 0x00ff00, transparent: true, opacity: 0.5, depthWrite: false }),
+        basic({ color: 0xffff00 }),
+        basic({ visible: false }),
+    ];
+    materials[2].allowOverride = false;
+    const mesh = new THREE.Mesh(geometry, materials);
+    const background = new THREE.Mesh(new THREE.PlaneGeometry(100, 68), basic({ color: 0x0000ff }));
+    background.material.allowOverride = false;
+    background.position.set(48, 32, -1);
+    const scene = new THREE.Scene();
+    scene.add(background, mesh);
+    const override = basic({ color: 0xff00ff });
+    const scalar = basic();
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * 4);
+    try {
+        renderer.setRenderTarget(target);
+        for (let row = 0; row < 4; ++row) {
+            geometry.setDrawRange(row === 1 ? 3 : 0, row === 1 ? 12 : Infinity);
+            scene.overrideMaterial = row === 2 ? override : null;
+            mesh.morphTargetInfluences[0] = row === 2 ? 1 : 0;
+            mesh.material = row === 3 ? scalar : materials;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(from, from + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * 4, pixels: Array.from(pixels), revision: THREE.REVISION };
+    } finally {
+        for (const material of [...materials, override, scalar, background.material]) material.dispose();
+        background.geometry.dispose();
+        geometry.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Capture absolute position, normal and RGBA morphs through stock Three.js. */
+function CaptureMorphColors() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(0, 96, 64, 0, 0.1, 12);
+    camera.position.z = 4;
+    renderer.setClearColor(new THREE.Color().setRGB(0.04, 0.05, 0.12), 1);
+    const geometry = new THREE.BufferGeometry();
+    const positions = [8, 20, 0, 40, 20, 0, 40, 44, 0, 8, 44, 0,
+        53, 20, 0, 85, 20, 0, 85, 44, 0, 53, 44, 0];
+    const repeat = (value, stride) =>
+        new THREE.Float32BufferAttribute(Array.from({ length: 8 }, () => value).flat(), stride);
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("normal", repeat([0, 0, 1], 3));
+    geometry.setAttribute("color", repeat([0.25, 0.40, 0.65, 0.75], 4));
+    geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    geometry.addGroup(0, 6, 0);
+    geometry.addGroup(6, 6, 1);
+    geometry.morphAttributes.position = [[4, 0, 0], [-2, 4, 0]].map(shift =>
+        new THREE.Float32BufferAttribute(positions.map((value, i) => value + shift[i % 3]), 3));
+    geometry.morphAttributes.normal = [repeat([0, 0.6, 0.8], 3), repeat([0.6, 0, 0.8], 3)];
+    geometry.morphAttributes.color = [
+        repeat([0.72, 0.18, 0.5, 0.3], 4), repeat([0.30, 0.68, 0.2, 0.6], 4),
+    ];
+    const materials = [
+        new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }),
+        new THREE.MeshNormalMaterial(),
+    ];
+    const mesh = new THREE.Mesh(geometry, materials);
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const weights = [[0, 0], [0.5, 0.25], [1, -0.25]];
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * weights.length);
+    try {
+        renderer.setRenderTarget(target);
+        for (const [row, pose] of weights.entries()) {
+            mesh.morphTargetInfluences[0] = pose[0];
+            mesh.morphTargetInfluences[1] = pose[1];
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(from, from + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * weights.length, pixels: Array.from(pixels), revision: THREE.REVISION };
+    } finally {
+        for (const material of materials) material.dispose();
+        geometry.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Capture mixed pose rows for one target encoding on stock Three.js. */
+function CaptureInstanceMorphEncoding(absolute) {
+    const width = 128, height = 96, count = 12;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const camera = new THREE.OrthographicCamera(0, 128, 96, 0, 0.1, 12);
+    camera.position.z = 4;
+    renderer.setClearColor(new THREE.Color().setRGB(0.04, 0.05, 0.12), 1);
+    const geometry = new THREE.BufferGeometry();
+    const repeat = (value, stride) =>
+        new THREE.Float32BufferAttribute(Array.from({ length: 8 }, () => value).flat(), stride);
+    const positions = [
+        -8, -5, 0, -1, -5, 0, -1, 5, 0, -8, 5, 0,
+        1, -5, 0, 8, -5, 0, 8, 5, 0, 1, 5, 0,
+    ];
+    const base = [0.7, 0.24, 0.25, 1];
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("normal", repeat([0, 0, 1], 3));
+    geometry.setAttribute("color", repeat(base, 4));
+    geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    geometry.addGroup(0, 6, 0);
+    geometry.addGroup(6, 6, 1);
+    geometry.morphTargetsRelative = !absolute;
+    geometry.morphAttributes.position = [[4, 4, 0], [-4, -3, 0]].map(delta => absolute
+        ? new THREE.Float32BufferAttribute(positions.map((value, i) => value + delta[i % 3]), 3)
+        : repeat(delta, 3));
+    geometry.morphAttributes.normal = [repeat([0, 0.6, absolute ? 0.8 : -0.2], 3),
+        repeat([0.6, 0, absolute ? 0.8 : -0.2], 3)];
+    geometry.morphAttributes.color = [[-0.25, 0.36, 0.1, -0.65], [-0.10, 0.1, 0.28, -0.2]]
+        .map(delta => repeat(absolute ? delta.map((value, i) => value + base[i]) : delta, 4));
+    const materials = [
+        new THREE.MeshBasicMaterial({ vertexColors: true, alphaTest: 0.5 }),
+        new THREE.MeshNormalMaterial(),
+    ];
+    const mesh = new THREE.InstancedMesh(geometry, materials, count);
+    const source = new THREE.Mesh(geometry, materials);
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const defaultPoses = [[0, 0], [1, 0], [0, 1], [0.5, 0.25]];
+    for (let slot = 0; slot < count; ++slot) {
+        const x = 16 + 32 * (slot % 4), y = 16 + 32 * Math.floor(slot / 4);
+        mesh.setMatrixAt(slot, new THREE.Matrix4().makeTranslation(x, y, 0));
+        mesh.setColorAt(slot, new THREE.Color().setRGB(
+            0.75, slot % 2 ? 0.75 : 0.5, slot === 2 ? 0 : 0.875));
+        source.morphTargetInfluences = defaultPoses[slot % 4].slice();
+        mesh.setMorphAt(slot, source);
+    }
+    mesh.instanceColor.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * 2);
+    try {
+        renderer.setRenderTarget(target);
+        for (let row = 0; row < 2; ++row) {
+            if (row === 1) {
+                for (const [slot, pose] of [[0, [0.35, 0]], [3, [0.35, 0]], [1, [-0.25, 0.75]]]) {
+                    source.morphTargetInfluences = pose;
+                    mesh.setMorphAt(slot, source);
+                }
+                mesh.count = count - 1;
+            }
+            mesh.morphTexture.needsUpdate = true;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    pixels.set(rgba.subarray(from, from + 3), ((row * height + y) * width + x) * 3);
+                }
+            }
+        }
+        return { width, height: height * 2, pixels: Array.from(pixels), revision: THREE.REVISION };
+    } finally {
+        mesh.dispose();
+        for (const material of materials) material.dispose();
+        geometry.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/** @brief Stack the relative and absolute target captures for byte comparison. */
+function CaptureInstanceMorphs() {
+    const relative = CaptureInstanceMorphEncoding(false);
+    const absolute = CaptureInstanceMorphEncoding(true);
+    return {
+        ...relative,
+        height: relative.height + absolute.height,
+        pixels: relative.pixels.concat(absolute.pixels),
+    };
+}
+
+/** @brief Capture the material coverage produced by the stock four-sample WebGL target. */
+function CaptureAlphaToCoverage() {
+    const width = 96, height = 64;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+    renderer.localClippingEnabled = true;
+    const target = new THREE.WebGLRenderTarget(width, height, { samples: 4 });
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1.5, 1.5, 1, -1, 0.1, 12);
+    camera.position.z = 4;
+    const geometry = new THREE.PlaneGeometry(4, 3);
+    const ramp = new Uint8Array(16 * 4).fill(255);
+    for (let x = 0; x < 16; ++x) ramp[x * 4 + 3] = 17 * x;
+    const map = new THREE.DataTexture(ramp, 16, 1);
+    map.minFilter = map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    const clippingPlanes = [new THREE.Plane(new THREE.Vector3(1, 0.27, 0), -0.021).normalize()];
+    const materials = [
+        new THREE.MeshBasicMaterial({ color: 0xff0000, clippingPlanes }),
+        new THREE.MeshBasicMaterial({ color: 0xff0000, clippingPlanes, alphaToCoverage: true }),
+        new THREE.MeshBasicMaterial({ color: 0xff0000, map, alphaTest: 0.474, alphaToCoverage: true }),
+        new THREE.MeshStandardMaterial({ color: 0, emissive: 0xff0000, map,
+            alphaTest: 0.474, alphaToCoverage: true }),
+    ];
+    const foreground = new THREE.Mesh(geometry, materials[0]);
+    foreground.position.z = 0.4;
+    const background = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x0000ff }));
+    background.position.z = -0.4;
+    background.renderOrder = 1;
+    scene.add(foreground, background);
+    const gl = renderer.getContext();
+    let state;
+    foreground.onAfterRender = () => {
+        state = { samples: gl.getParameter(gl.SAMPLES), coverage: gl.isEnabled(gl.SAMPLE_ALPHA_TO_COVERAGE) };
+    };
+    const rgba = new Uint8Array(width * height * 4);
+    const pixels = new Uint8Array(width * height * 3 * materials.length);
+    try {
+        for (const [row, material] of materials.entries()) {
+            // WebGL readback binds the resolve framebuffer. Rebind the multisample draw
+            // attachment before drawing each new state into the same target.
+            renderer.setRenderTarget(target);
+            foreground.material = material;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+            let partial = 0;
+            for (let y = 0; y < height; ++y) {
+                for (let x = 0; x < width; ++x) {
+                    const from = ((height - y - 1) * width + x) * 4;
+                    const to = ((row * height + y) * width + x) * 3;
+                    pixels.set(rgba.subarray(from, from + 3), to);
+                    if (rgba[from] > 1 && rgba[from + 2] > 1) ++partial;
+                }
+            }
+            if (state.samples !== 4 || state.coverage !== (row !== 0) ||
+                (row === 0 ? partial !== 0 : partial < 12)) {
+                throw new Error(`Coverage row ${row} resolved ${partial} mixed pixels with state ${JSON.stringify(state)}`);
+            }
+        }
+        return { width, height: height * materials.length, revision: THREE.REVISION, pixels: Array.from(pixels) };
+    } finally {
+        for (const material of materials) material.dispose();
+        background.material.dispose();
+        geometry.dispose();
+        map.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
 /** @brief Capture all SSAA levels with the stock pass and half-float color attachments. */
 function CaptureSceneSsaa() {
     const width = msaaWidth;
@@ -3940,6 +4697,104 @@ function CaptureCameraViewOffset() {
 }
 
 /**
+ * @brief Capture stock world-space clipping with two camera projections and large points.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} The vertically stacked RGB frames.
+ */
+function CaptureClippingPlanes() {
+    const scene = new THREE.Scene();
+    const geometry = new THREE.PlaneGeometry(2.8, 1.9);
+    const front = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0xff0000 }));
+    front.position.z = 0.62;
+    const back = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0, emissive: 0x00ff00 }));
+    back.position.z = -0.55;
+    const points = new THREE.BufferGeometry();
+    points.setAttribute("position", new THREE.Float32BufferAttribute([0.43, 0.61, 0.63, 0.30, 0.68, 0.63], 3));
+    scene.add(front, back, new THREE.Points(points, new THREE.PointsMaterial({
+        color: 0xff00ff, size: 16, sizeAttenuation: false,
+    })));
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.clippingPlanes = [
+        new THREE.Plane(new THREE.Vector3(1, 0.19, -0.8), -0.014).normalize(),
+        new THREE.Plane(new THREE.Vector3(-0.07, 1, 0.11), 0.351).normalize(),
+    ];
+    return CaptureClippingCameras(scene, renderer, [null], () => {});
+}
+
+/**
+ * @brief Capture stock clipping with local planes disabled and both rules enabled.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} The vertically stacked RGB frames.
+ */
+function CaptureMaterialClipping() {
+    const scene = new THREE.Scene();
+    const material = new THREE.MeshStandardMaterial({
+        color: 0,
+        emissive: 0xff0000,
+        clippingPlanes: [
+            new THREE.Plane(new THREE.Vector3(1, 0.12, -0.1), -0.0537).normalize(),
+            new THREE.Plane(new THREE.Vector3(0.09, 1, 0.1), -0.065).normalize(),
+        ],
+    });
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(2.83, 1.91), material);
+    front.position.z = 0.61;
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.7, 2.75),
+        new THREE.MeshBasicMaterial({ color: 0x0000ff }));
+    back.position.z = -0.43;
+    scene.add(front, back);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(1, 0, 0), 0.97)];
+    return CaptureClippingCameras(scene, renderer, [0, 1, 2], mode => {
+        renderer.localClippingEnabled = mode !== 0;
+        material.clipIntersection = mode === 2;
+    });
+}
+
+/**
+ * @brief Read each configuration in both projections while retaining one renderer.
+ * @param {THREE.Scene} scene Fixture meshes and points.
+ * @param {THREE.WebGLRenderer} renderer Reference renderer with its global planes.
+ * @param {Array} modes Per-camera settings packed into consecutive rows.
+ * @param {Function} configure Apply one reference mode before drawing.
+ * @return {{width: number, height: number, revision: string, pixels: number[]}} Linear RGB atlas.
+ */
+function CaptureClippingCameras(scene, renderer, modes, configure) {
+    const width = 128, height = 96;
+    const cameras = [
+        new THREE.PerspectiveCamera(34, width / height, 0.1, 12),
+        new THREE.OrthographicCamera(-1.6, 1.6, 1.2, -1.2, 0.1, 12),
+    ];
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const rgba = new Uint8Array(width * height * 4);
+    const rows = cameras.length * modes.length;
+    const pixels = new Uint8Array(width * height * rows * 3);
+    try {
+        renderer.setRenderTarget(target);
+        let row = 0;
+        for (const camera of cameras) {
+            camera.position.z = 4;
+            for (const mode of modes) {
+                configure(mode);
+                renderer.render(scene, camera);
+                renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+                for (let y = 0; y < height; ++y) {
+                    for (let x = 0; x < width; ++x) {
+                        const source = ((height - y - 1) * width + x) * 4;
+                        const dest = ((row * height + y) * width + x) * 3;
+                        pixels.set(rgba.subarray(source, source + 3), dest);
+                    }
+                }
+                ++row;
+            }
+        }
+        return { width, height: height * rows, revision: THREE.REVISION, pixels: Array.from(pixels) };
+    } finally {
+        for (const object of scene.children) object.material.dispose();
+        for (const geometry of new Set(scene.children.map(object => object.geometry))) geometry.dispose();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/**
  * @brief Render a controlled fixture on the pinned reference backend.
  * @param {string} fixture Select the fixture to capture.
  * @param {object} sharedPostInput Optional input image for pixel-exact fullscreen comparisons.
@@ -4018,6 +4873,12 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
     if (fixture === "camera-view-offset") {
         return CaptureCameraViewOffset();
     }
+    if (fixture === "clipping-planes") {
+        return CaptureClippingPlanes();
+    }
+    if (fixture === "material-clipping") {
+        return CaptureMaterialClipping();
+    }
     if (fixture === "points") {
         return CapturePoints();
     }
@@ -4071,6 +4932,30 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
     }
     if (fixture === "msaa") {
         return CaptureSceneMsaa();
+    }
+    if (fixture === "draw-range") {
+        return CaptureDrawRange();
+    }
+    if (fixture === "alpha-hash") {
+        return CaptureAlphaHash();
+    }
+    if (fixture === "basic-maps") {
+        return CaptureBasicMaps();
+    }
+    if (fixture === "scene-override") {
+        return CaptureSceneMaterialOverride();
+    }
+    if (fixture === "material-groups") {
+        return CaptureMaterialGroups();
+    }
+    if (fixture === "morph-colors") {
+        return CaptureMorphColors();
+    }
+    if (fixture === "instance-morphs") {
+        return CaptureInstanceMorphs();
+    }
+    if (fixture === "alpha-to-coverage") {
+        return CaptureAlphaToCoverage();
     }
     if (fixture === "ssaa") {
         return CaptureSceneSsaa();

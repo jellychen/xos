@@ -82,14 +82,12 @@ public:
      * @brief Prepare the pipelines for this target format and borrow their render pass.
      */
     [[nodiscard]] VkRenderPass PrepareRaster(
-        bool                          hdr,
-        bool                          sampleDepth,
+        const Frame&                  frame,
+        const DrawPass&               drawPass,
         bool                          split,
         std::span<const Detail::Draw> draws,
-        bool                          shadows,
         VkSampleCountFlagBits         samples,
-        unsigned                      guideMode = 0,
-        bool                          backFacesOnly = false);
+        unsigned                      guideMode = 0);
 
     /**
      * @brief Prepare the depth pipelines used by this view's casters and return their pass.
@@ -164,27 +162,28 @@ private:
      * @param custom Borrowed blend factors and equations for CUSTOM mode.
      */
     void CreateRaster(
-        VkRenderPass          renderPass,
-        VkSampleCountFlagBits samples,
-        bool                  deformed,
-        bool                  textured,
-        bool                  lit,
-        MaterialBlendMode      blendMode,
-        bool                  glass,
-        bool                  shadowed,
-        unsigned              facing,
-        bool                  vertexColors,
-        PrimitiveTopology     topology,
-        bool                  depthTest,
-        bool                  depthWrite,
-        VkPipeline&           pipeline,
-        unsigned              guideMode,
-        bool                  instanced  = false,
-        bool                  backFaces  = false,
-        DepthFunction         compare    = DepthFunction::LESS_EQUAL,
-        bool                  colorWrite = true,
-        bool                  biased     = false,
-        const MaterialCustomBlend* custom = nullptr);
+        VkRenderPass               renderPass,
+        VkSampleCountFlagBits      samples,
+        bool                       deformed,
+        bool                       textured,
+        bool                       lit,
+        MaterialBlendMode          blendMode,
+        bool                       glass,
+        bool                       shadowed,
+        unsigned                   facing,
+        bool                       vertexColors,
+        PrimitiveTopology          topology,
+        bool                       depthTest,
+        bool                       depthWrite,
+        VkPipeline&                pipeline,
+        unsigned                   guideMode,
+        bool                       instanced     = false,
+        bool                       backFaces     = false,
+        DepthFunction              compare       = DepthFunction::LESS_EQUAL,
+        bool                       colorWrite    = true,
+        bool                       biased        = false,
+        const MaterialCustomBlend* custom        = nullptr,
+        bool                       alphaCoverage = false);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -205,16 +204,21 @@ private:
      * @param standard Stable cache slot with the usual comparison and enabled color writes.
      * @param draw Packet supplying the camera comparison and the color write policy.
      * @param biased Whether this pipeline enables dynamic polygon offset.
+     * @param alphaCoverage Whether fragment alpha controls the multisample mask.
      * @return Slot with the same shaders and requested depth and color state.
      */
     [[nodiscard]] VkPipeline& AttachmentPipeline(
-        VkPipeline& standard, const struct Draw& draw, bool biased = false);
+        VkPipeline&        standard,
+        const struct Draw& draw,
+        bool               biased        = false,
+        bool               alphaCoverage = false);
 
     /**
      * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
      */
     [[nodiscard]] const std::shared_ptr<VulkanBuffer>& GeometryBuffer(
-        const std::shared_ptr<const Geometry>& geometry);
+        const std::shared_ptr<const Geometry>& geometry,
+        bool                                   endpointsOnly = false);
 
     /**
      * @brief Borrow a cached element-only wireframe allocation for a triangle geometry.
@@ -275,7 +279,7 @@ private:
     /**
      * @brief Lazily store compare, mask and offset variants beside their stable standard slots.
      */
-    std::unordered_map<const VkPipeline*, std::array<VkPipeline, 4 * kDepthFunctions>>
+    std::unordered_map<const VkPipeline*, std::array<VkPipeline, 8 * kDepthFunctions>>
         attachment_pipelines_;
 
     /**
@@ -313,7 +317,7 @@ private:
      * @brief Depth-only variants selected by topology, material, deformation and culling.
      */
     VkRenderPass                shadow_pass_{VK_NULL_HANDLE};
-    std::array<VkPipeline, 300> shadow_pipelines_{};
+    std::array<VkPipeline, 600> shadow_pipelines_{};
 
     /**
      * @brief Descriptor layout for immutable geometry and mapped frame pose storage.
@@ -374,6 +378,12 @@ private:
      */
     std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
         geometry_;
+
+    /**
+     * @brief Reusable position pairs for the analytic quad input layout.
+     */
+    std::map<std::weak_ptr<const Geometry>, std::shared_ptr<VulkanBuffer>, std::owner_less<void>>
+        line_endpoints_;
 
     /**
      * @brief Keep wireframe indices independent of vertex streams and triangle connectivity.

@@ -110,15 +110,12 @@ bool Element::PaintClippedChildren(
         return false;
     }
     std::vector<int> candidates;
-    if (tiles.size() == 1) {
+    if (tiles.size() == 1 || area >= clip.width() * clip.height() * 0.9f) {
         index->Search(clip, candidates);
     } else {
-        std::vector<int> matches;
         for (auto tile : tiles) {
             if (tile.intersect(clip)) {
-                matches.clear();
-                index->Search(tile, matches);
-                candidates.insert(candidates.end(), matches.begin(), matches.end());
+                index->Search(tile, candidates);
             }
         }
     }

@@ -145,12 +145,12 @@ NativePath ArchiveTool() {
  */
 std::span<const BuiltinArchive> BuiltinArchives() noexcept {
     static constexpr BuiltinArchive kFormats[]{
-        {  "bztar", ".tar.bz2",           "-j"},
-        {  "gztar",  ".tar.gz",           "-z"},
-        {    "tar",     ".tar",             ""},
-        {  "xztar",  ".tar.xz",           "-J"},
-        {    "zip",     ".zip", "--format=zip"},
-        {"zstdtar", ".tar.zst",       "--zstd"}
+        {  "bztar", ".tar.bz2",           "-j", ".tbz2"},
+        {  "gztar",  ".tar.gz",           "-z",  ".tgz"},
+        {    "tar",     ".tar",             "",      ""},
+        {  "xztar",  ".tar.xz",           "-J",  ".txz"},
+        {    "zip",     ".zip", "--format=zip",      ""},
+        {"zstdtar", ".tar.zst",       "--zstd", ".tzst"}
     };
     return kFormats;
 }

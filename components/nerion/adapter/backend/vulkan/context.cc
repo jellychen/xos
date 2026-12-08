@@ -220,6 +220,20 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
         throw std::runtime_error("No Vulkan 1.1 graphics device supports the requested surface");
     }
 
+    // Wider native points are optional. Keep the original unit and quad shaders available
+    // for devices that cannot write a point size greater than one.
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(physical_, &supported);
+    VkPhysicalDeviceFeatures enabled{};
+    enabled.largePoints = supported.largePoints;
+    if (enabled.largePoints) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical_, &properties);
+        point_limits_ = {
+            properties.limits.pointSizeRange[0],
+            properties.limits.pointSizeRange[1],
+            properties.limits.pointSizeGranularity};
+    }
     constexpr float               priority = 1;
     const VkDeviceQueueCreateInfo queue{
         .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -233,6 +247,7 @@ void VulkanContext::OpenDevice(VkSurfaceKHR surface) {
         .pQueueCreateInfos       = &queue,
         .enabledExtensionCount   = static_cast<uint32_t>(enabledExtensions.size()),
         .ppEnabledExtensionNames = enabledExtensions.data(),
+        .pEnabledFeatures        = &enabled,
     };
     CheckVulkan(
         vkCreateDevice(physical_, &create, nullptr, &device_), "Creating Vulkan logical device");

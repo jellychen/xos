@@ -155,6 +155,7 @@ void Compositor::Begin(PixelSize size, float ratio, bool hdr, bool preview) {
     frame_.occupied_scratch_.clear();
     frame_.film_phase_.reset();
     frame_.draws_.clear();
+    frame_.raster_materials_.clear();
     frame_.mesh_instance_stats_ = {};
     frame_.lighting_.clear();
     frame_.shadow_plans_.clear();
@@ -285,6 +286,7 @@ const Frame& Compositor::Build(
             std::nullopt, {}, nullptr, encoded));
     }
     mask.Reset(frame_);
+    shared_morph_.Prepare(frame_.draws_);
     return frame_;
 }
 
@@ -377,6 +379,7 @@ const Frame& Compositor::BuildUpdate(
     const auto      screen = LogicalScreen(size, pixelRatio);
     const PixelRect region{0, 0, size.width_, size.height_};
     Visit(root, screen, region, std::nullopt, true);
+    shared_morph_.Prepare(frame_.draws_);
     return frame_;
 }
 
@@ -748,7 +751,8 @@ void Compositor::Visit(
                             .near_         = camera.NearPlane(),
                             .far_          = camera.FarPlane(),
                             .layers_       = camera.layers_.mask_,
-                            .orthographic_ = camera.IsOrthographic()
+                            .orthographic_ = camera.IsOrthographic(),
+                            .override_material_ = scene->GetScene().override_material_
             };
         }
         const bool masksReady =
@@ -888,26 +892,33 @@ void Compositor::AppendContent(
         auto&                       lighting      = frame_.lighting_.emplace_back();
         std::unique_ptr<ShadowPlan> shadows;
         next.lod_history_.Begin(scene->GetScene(), scene->Camera());
+        const bool inspectDepth = scene->VisualizesDepth();
+        const auto pixelated = inspectDepth ? std::nullopt : scene->RenderPixelated();
+        // A minimum-one-pixel point expands further in clip space in the reduced raster.
+        const auto cullingRaster = pixelated ? PixelatedRasterSize(clip.Size(), *pixelated)
+                                             : clip.Size();
         const auto& indirectOptions = scene->ScreenSpaceIndirectLight();
         // World-space emitter integration also tests off-camera triangles as occluders.
         const bool preserveOffscreen = indirectOptions && indirectOptions->strength_ > 0 &&
                                        indirectOptions->mesh_emitters_ && !scene->VisualizesDepth();
-        const auto                  transmissionStart = AppendSceneDraws(
+        const auto range = AppendSceneDraws(
             scene->GetScene(),
             scene->Camera(),
             bounds.width_ / bounds.height_,
             AsClip(bounds, target.region_, rasterRatio),
-            clip.Size(),
+            cullingRaster,
             frame_.targets_[target.index_].size_,
             preserveOffscreen,
             rasterRatio,
+            bounds.height_,
             frame_.draws_,
+            frame_.raster_materials_,
             lighting,
             shadows,
             previous.lod_history_,
             next.lod_history_);
-        const auto count        = frame_.draws_.size() - first;
-        const bool inspectDepth = scene->VisualizesDepth();
+        const auto count        = range.count_;
+        const auto transmissionStart = range.transmission_start_;
         const bool ambientGuide = !inspectDepth && NeedsAmbientGuide(effects);
         const bool ssrGuide = !inspectDepth && NeedsSsrGuide(effects);
         const bool needsOcclusionGuide = ambientGuide || ssrGuide;
@@ -949,7 +960,7 @@ void Compositor::AppendContent(
         // later, and depth inspection bypasses all lighting.
         const bool centerDepth = frame_.targets_[target.index_].sample_depth_;
         if ((reflections || indirect || occlusion) && !inspectDepth) {
-            const auto draws     = std::span{frame_.draws_}.subspan(first);
+            const auto draws     = std::span{frame_.draws_}.subspan(first, count);
             const auto opaqueEnd = transmissionStart.value_or(
                 first +
                 static_cast<std::size_t>(
@@ -1002,7 +1013,6 @@ void Compositor::AppendContent(
         const auto& taa = scene->Taa();
         const auto  ssaa =
             taa ? SsaaOptions{taa->samples_per_frame_, taa->unbiased_} : scene->Ssaa();
-        const auto pixelated = inspectDepth ? std::nullopt : scene->RenderPixelated();
         const bool supersampled = !inspectDepth && !pixelated && (taa || ssaa.samples_ > 1);
         // The portable depth consumers sample a single-sample depth texture. Preserve their
         // geometry and transparency ordering by using that path for the entire View.

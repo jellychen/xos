@@ -8,6 +8,8 @@
 
 #include "path.h"
 
+#include <optional>
+
 namespace XOS::Common::Path::Detail {
 
 #ifdef _WIN32
@@ -106,6 +108,13 @@ struct Root {
  * @return POSIX bytes or UTF-8 on Windows.
  */
 [[nodiscard]] std::string EncodeNative(const std::filesystem::path& path);
+
+/**
+ * @brief Read an environment value in the platform's path encoding.
+ * @param name Borrowed variable name.
+ * @return Owned literal value, including an empty one, or no value when unset or invalid.
+ */
+[[nodiscard]] std::optional<std::string> ReadEnvironment(std::string_view name);
 
 /**
  * @brief Test whether text contains an embedded native terminator.

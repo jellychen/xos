@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace XOS::Nerion::Detail {
 
@@ -31,6 +32,11 @@ struct VulkanDeformedDraw {
      * @brief Geometry skin, pose palette and morph offsets, followed by active morph count.
      */
     std::array<std::uint32_t, 4> offsets_{};
+
+    /**
+     * @brief Earlier packet that prepares this exact geometry and pose, when shared.
+     */
+    std::optional<std::size_t> pose_source_;
 };
 
 }  // namespace XOS::Nerion::Detail

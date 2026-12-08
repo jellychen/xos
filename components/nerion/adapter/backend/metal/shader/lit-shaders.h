@@ -129,6 +129,7 @@ struct LitFragmentVarying {
     interpolant<float4, interpolation::perspective> volumeUv;
     float4 vertexColor;
     float2 clipDepth;
+    float3 hashPosition;
 };
 #else
 using LitFragmentVarying = LitVarying;
@@ -136,7 +137,7 @@ using LitFragmentVarying = LitVarying;
 
 // Emit the same world frame for either rigid instances or deformed standalone meshes.
 inline LitVarying NxrLitVertexOutput(
-    float3 displaced, float3 normal, float3 tangent, float tangentSign,
+    float3 sourcePosition, float3 displaced, float3 normal, float3 tangent, float tangentSign,
     float4 vertexColor, float4 uv01, float4 uv23, constant float4x4& transform,
     constant float4x4& model, constant float4x4& normalMatrix, constant float4& heightControls,
     constant float4* uvRows, texture2d<float> displacementMap, sampler displacementSampler) {
@@ -162,7 +163,7 @@ inline LitVarying NxrLitVertexOutput(
     }
     return {clipPosition, NxrTextureUv(uv01, uv23, uvRows[0], uvRows[1]), (model * position).xyz,
             float4(transformedNormal, clipPosition.w), transformedTangent, bitangent,
-            uv01, uv23, volumeUv, vertexColor, clipPosition.zw};
+            uv01, uv23, volumeUv, vertexColor, clipPosition.zw, sourcePosition};
 }
 
 vertex LitVarying LitVertex(uint index [[vertex_id]], device const Vertex* vertices [[buffer(0)]],
@@ -187,21 +188,24 @@ vertex LitVarying LitVertex(uint index [[vertex_id]], device const Vertex* verti
     float3 tangent = float3(v.tangent.xyz);
     float4 uv01, uv23;
     NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
-    NxrApplyMorph(index, morphCount, morphEntries, morphDeltas, displaced, normal, tangent);
+    float4 color = NxrVertexColor(index, colors, uvRows[1].w);
+    NxrApplyMorph(index, morphCount, morphEntries, morphDeltas, displaced, normal, tangent, color);
     if (skinned != 0) {
         const float4x4 skin = NxrSkinMatrix(influences[index], jointMatrices);
         displaced = (skin * float4(displaced, 1.0)).xyz;
         normal = (skin * float4(normal, 0.0)).xyz;
         tangent = (skin * float4(tangent, 0.0)).xyz;
     }
-    return NxrLitVertexOutput(displaced, normal, tangent, v.tangent.w,
-        NxrVertexColor(index, colors, uvRows[1].w), uv01, uv23, transform, model, normalMatrix,
+    return NxrLitVertexOutput(float3(v.position), displaced, normal, tangent, v.tangent.w,
+        color, uv01, uv23, transform, model, normalMatrix,
         heightControls, uvRows, displacementMap, displacementSampler);
 }
 
 vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[instance_id]],
                             device const Vertex* vertices [[buffer(0)]],
                             constant float4& heightControls [[buffer(4)]],
+                            constant uint4* entries [[buffer(9)]],
+                            device const float4* deltas [[buffer(10)]],
                             device const packed_float2* secondary [[buffer(11)]],
                             device const packed_float4* colors [[buffer(12)]],
                             constant float4* uvRows [[buffer(13)]],
@@ -210,21 +214,40 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
                             sampler displacementSampler [[sampler(0)]]) {
     const Vertex v = vertices[index];
     constant NxrRasterInstance& placement = instances[instance];
+    float3 position = float3(v.position);
+    float3 normal = float3(v.normal);
+    float3 tangent = float3(v.tangent.xyz);
+    float4 color = NxrVertexColor(index, colors, uvRows[1].w);
+    uint2 morph = as_type<uint2>(placement.normal[3].xy);
+    if (morph.y != 0) {
+        NxrApplyMorph(index, morph.y, entries + morph.x, deltas, position, normal, tangent, color);
+    }
     float4 uv01, uv23;
     NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
-    return NxrLitVertexOutput(float3(v.position), float3(v.normal), float3(v.tangent.xyz), v.tangent.w,
-        NxrVertexColor(index, colors, uvRows[1].w) * placement.tint, uv01, uv23,
+    return NxrLitVertexOutput(float3(v.position), position, normal, tangent, v.tangent.w,
+        color * placement.tint, uv01, uv23,
         placement.transform, placement.model, placement.normal, heightControls,
         uvRows, displacementMap, displacementSampler);
 }
 
+fragment void ShadowClip(LitVarying input [[stage_in]],
+                         constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    if (NxrSceneClipped(input.position, rasterMaterial.clipping)) {
+        discard_fragment();
+    }
+}
+
 fragment void ShadowMask(LitVarying input [[stage_in]],
+                         constant NxrRasterMaterial& rasterMaterial [[buffer(5)]],
                          constant float4& coverage [[buffer(0)]],
                          constant float4* alphaUv [[buffer(1)]],
                          texture2d<float> baseMap [[texture(0)]],
                          sampler baseMapSampler [[sampler(0)]],
                          texture2d<float> alphaMap [[texture(1)]],
                          sampler alphaMapSampler [[sampler(1)]]) {
+    if (NxrSceneClipped(input.position, rasterMaterial.clipping)) {
+        discard_fragment();
+    }
     float alpha = baseMap.sample(baseMapSampler, input.uv).a * input.vertexColor.a * coverage.x;
     if (coverage.z > 0.0) {
         float2 uv = NxrTextureUv(input.uv01, input.uv23, alphaUv[0], alphaUv[1]);
@@ -241,6 +264,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
 (LitFragmentVarying input [[stage_in]], bool front [[front_facing]],
                             constant float4* material [[buffer(0)]],
                             constant Lighting& lighting [[buffer(1)]],
+                            constant NxrRasterMaterial& rasterMaterial [[buffer(5)]],
                             constant float4x4& normalMatrix [[buffer(2)]],
                             constant ShadowData& shadowData [[buffer(3), function_constant(nxrReceiveShadows)]],
                             texture2d<float> baseMap [[texture(0)]],
@@ -274,6 +298,12 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
                             sampler clearcoatMapSampler [[sampler(13), function_constant(nxrHasClearcoat)]],
                             sampler clearcoatRoughnessMapSampler [[sampler(14), function_constant(nxrHasClearcoat)]],
                             sampler clearcoatNormalMapSampler [[sampler(15), function_constant(nxrHasClearcoat)]]) {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        input.position, lighting.raster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard_fragment();
+    }
     // The BRDF lookup, view radiance atlas and transmission backdrop use fixed linear clamp.
     // Sharing the sampler leaves room for all three coating maps when shadows are enabled.
     constexpr sampler radianceSampler(address::clamp_to_edge, filter::linear, mip_filter::linear);

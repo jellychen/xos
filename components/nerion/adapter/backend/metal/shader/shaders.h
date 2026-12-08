@@ -13,6 +13,7 @@
 #include "canvas-varying-msl.h"
 #include "lit-shaders.h"
 #include "../../../fog-shading.h"
+#include "../../../scene-raster-uniforms.h"
 #include "deformation-shader.h"
 #include "postprocess/fxaa.h"
 #include "postprocess/color-effects.h"
@@ -52,7 +53,7 @@ inline Varying NxrRigidMesh(uint index, device const Vertex* vertices,
     NxrVertexUvs(index, float2(v.uv), secondary, baseUv[1].w, uv01, uv23);
     return {transform * float4(float3(v.position), 1.0),
             NxrTextureUv(uv01, uv23, baseUv[0], baseUv[1]),
-            NxrVertexColor(index, colors, baseUv[1].w) * tint};
+            NxrVertexColor(index, colors, baseUv[1].w) * tint, float3(v.position)};
 }
 
 vertex Varying MeshVertex(uint index [[vertex_id]], device const Vertex* vertices [[buffer(0)]],
@@ -65,12 +66,26 @@ vertex Varying MeshVertex(uint index [[vertex_id]], device const Vertex* vertice
 
 vertex Varying InstancedMeshVertex(uint index [[vertex_id]], uint instance [[instance_id]],
                          device const Vertex* vertices [[buffer(0)]],
+                         constant uint4* entries [[buffer(9)]],
+                         device const float4* deltas [[buffer(10)]],
                          device const packed_float2* secondary [[buffer(11)]],
                          device const packed_float4* colors [[buffer(12)]],
                          constant float4* baseUv [[buffer(13)]],
                          constant NxrRasterInstance* instances [[buffer(14)]]) {
-    return NxrRigidMesh(index, vertices, instances[instance].transform,
-                        secondary, colors, baseUv, instances[instance].tint);
+    const Vertex v = vertices[index];
+    constant NxrRasterInstance& placement = instances[instance];
+    float3 position = float3(v.position);
+    float3 normal(0.0), tangent(0.0);
+    float4 color = NxrVertexColor(index, colors, baseUv[1].w);
+    uint2 morph = as_type<uint2>(placement.normal[3].xy);
+    if (morph.y != 0) {
+        NxrApplyMorph(index, morph.y, entries + morph.x, deltas, position, normal, tangent, color);
+    }
+    float4 uv01, uv23;
+    NxrVertexUvs(index, float2(v.uv), secondary, baseUv[1].w, uv01, uv23);
+    return {placement.transform * float4(position, 1.0),
+            NxrTextureUv(uv01, uv23, baseUv[0], baseUv[1]),
+            color * placement.tint, float3(v.position)};
 }
 
 vertex Varying DeformedMeshVertex(uint index [[vertex_id]], device const Vertex* vertices [[buffer(0)]],
@@ -87,13 +102,14 @@ vertex Varying DeformedMeshVertex(uint index [[vertex_id]], device const Vertex*
     const Vertex v = vertices[index];
     float3 position = float3(v.position);
     float3 normal(0.0), tangent(0.0);
-    NxrApplyMorph(index, morphCount, entries, deltas, position, normal, tangent);
+    float4 color = NxrVertexColor(index, colors, baseUv[1].w);
+    NxrApplyMorph(index, morphCount, entries, deltas, position, normal, tangent, color);
     const float4 local(position, 1.0);
     float4 uv01, uv23;
     NxrVertexUvs(index, float2(v.uv), secondary, baseUv[1].w, uv01, uv23);
     return {transform * (skinned != 0 ? NxrSkinMatrix(influences[index], palette) * local : local),
             NxrTextureUv(uv01, uv23, baseUv[0], baseUv[1]),
-            NxrVertexColor(index, colors, baseUv[1].w)};
+            color, float3(v.position)};
 }
 
 float4 NxrUnlitColor(float4 texel, float4 tint, float alphaThreshold) {
@@ -105,8 +121,15 @@ float4 NxrUnlitColor(float4 texel, float4 tint, float alphaThreshold) {
     return float4(texel.rgb * tint.rgb * alpha, alpha);
 }
 
-float4 NxrMeshColor(Varying in, constant float4* material, NxrFogData sceneFog,
-                    texture2d<float> image, sampler imageSampler) {
+float4 NxrMeshColor(Varying in, constant float4* material, constant NxrSceneRaster& sceneRaster,
+                    constant NxrRasterMaterial& rasterMaterial, texture2d<float> image,
+                    sampler imageSampler) {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(in.position, sceneRaster.clipping,
+                                           rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard_fragment();
+    }
     float4 projective = material[2];
     if (projective.x > 0.0) {
         // Capture images and raster coordinates have the same top-down vertical convention.
@@ -118,22 +141,48 @@ float4 NxrMeshColor(Varying in, constant float4* material, NxrFogData sceneFog,
             step(float3(0.5), base));
         return float4(reflected * tint.a, tint.a);
     }
-    const float visibility = NxrFogVisibility(in.position, sceneFog, material[1].y > 0.0);
-    return NxrFogged(
-        NxrUnlitColor(image.sample(imageSampler, in.uv) * in.vertexColor, material[0], material[1].x),
-        sceneFog, visibility);
+    float4 texel = image.sample(imageSampler, in.uv) * in.vertexColor;
+    const float visibility = NxrFogVisibility(in.position, sceneRaster.fog, material[1].y > 0.0);
+    if (rasterMaterial.coverage.z > 0.0) {
+        float threshold = material[1].x;
+        float alpha = material[0].a * texel.a * clipCoverage;
+        if (alphaToCoverage) {
+            alpha = NxrAlphaCoverage(alpha, threshold);
+        }
+        float hash = NxrAlphaHashThreshold(in.hashPosition);
+        if (alpha < hash || (!alphaToCoverage && alpha < threshold)) {
+            discard_fragment();
+        }
+        bool blend = rasterMaterial.coverage.y > 0.0;
+        return NxrCoverageColor(float4(texel.rgb * material[0].rgb, blend ? alpha : 1.0),
+                                sceneRaster.fog, visibility, blend);
+    }
+    if (alphaToCoverage) {
+        float threshold = material[1].x;
+        float coverage = material[0].a * clipCoverage * (threshold == -1.0 ? 1.0 : texel.a);
+        float alpha = NxrAlphaCoverage(coverage, threshold);
+        if (alpha == 0.0) {
+            discard_fragment();
+        }
+        return NxrCoverageColor(float4(texel.rgb * material[0].rgb, alpha), sceneRaster.fog,
+                                visibility, rasterMaterial.coverage.y > 0.0);
+    }
+    return NxrFogged(NxrUnlitColor(texel, material[0], material[1].x), sceneRaster.fog, visibility);
 }
 
 fragment float4 MeshFragment(Varying in [[stage_in]], constant float4* material [[buffer(0)]],
                              texture2d<float> image [[texture(0)]],
                              sampler imageSampler [[sampler(0)]],
-                             constant NxrFogData& sceneFog [[buffer(4)]]) {
-    return NxrMeshColor(in, material, sceneFog, image, imageSampler);
+                             constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    return NxrMeshColor(in, material, sceneRaster, rasterMaterial, image, imageSampler);
 }
 
 // Depth uses nearest sampling, while color uses the same linear filtering as a regular mirror.
 fragment float4 DepthMirrorFragment(Varying in [[stage_in]],
                              constant float4* material [[buffer(0)]],
+                             constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]],
                              texture2d<float> image [[texture(0)]],
                              depth2d<float> reflectedDepth [[texture(1)]]) {
     float4 projective = material[2];
@@ -154,15 +203,16 @@ fragment float4 DepthMirrorFragment(Varying in [[stage_in]],
     if (height > range) discard_fragment();
     float fade = material[5].x > 0.0 ? 1.0 - height / range : 1.0;
     constexpr sampler linear(address::clamp_to_edge, filter::linear);
-    return NxrMeshColor(in, material, NxrFogData{}, image, linear) * (material[5].y * fade * fade);
+    return NxrMeshColor(in, material, sceneRaster, rasterMaterial, image, linear) * (material[5].y * fade * fade);
 }
 
 fragment ScreenSurfaceOutput1 ScreenMeshFragment1(Varying in [[stage_in]],
                              constant float4* material [[buffer(0)]],
                              texture2d<float> image [[texture(0)]],
                              sampler imageSampler [[sampler(0)]],
-                             constant NxrFogData& sceneFog [[buffer(4)]]) {
-    const float4 color = NxrMeshColor(in, material, sceneFog, image, imageSampler);
+                             constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    const float4 color = NxrMeshColor(in, material, sceneRaster, rasterMaterial, image, imageSampler);
     return {color, float4(0.0, 0.0, 0.0, 1.0), float4(0.0)};
 }
 
@@ -170,8 +220,9 @@ fragment ScreenSurfaceOutput2 ScreenMeshFragment2(Varying in [[stage_in]],
                              constant float4* material [[buffer(0)]],
                              texture2d<float> image [[texture(0)]],
                              sampler imageSampler [[sampler(0)]],
-                             constant NxrFogData& sceneFog [[buffer(4)]]) {
-    const float4 color = NxrMeshColor(in, material, sceneFog, image, imageSampler);
+                             constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    const float4 color = NxrMeshColor(in, material, sceneRaster, rasterMaterial, image, imageSampler);
     return {color, float4(0.0, 0.0, 0.0, 1.0),
             float4(0.0), float4(0.0)};
 }
@@ -180,8 +231,9 @@ fragment ScreenSurfaceOutput3 ScreenMeshFragment3(Varying in [[stage_in]],
                              constant float4* material [[buffer(0)]],
                              texture2d<float> image [[texture(0)]],
                              sampler imageSampler [[sampler(0)]],
-                             constant NxrFogData& sceneFog [[buffer(4)]]) {
-    const float4 color = NxrMeshColor(in, material, sceneFog, image, imageSampler);
+                             constant NxrSceneRaster& sceneRaster [[buffer(4)]],
+    constant NxrRasterMaterial& rasterMaterial [[buffer(5)]]) {
+    const float4 color = NxrMeshColor(in, material, sceneRaster, rasterMaterial, image, imageSampler);
     return {color, float4(0.0, 0.0, 0.0, 1.0),
             float4(0.0), float4(0.0), float4(0.0)};
 }
@@ -227,6 +279,7 @@ inline std::string MetalShaderSource() {
         .append(metalDeformation)
         .append(metalScreenLightingOutputs)
         .append(fogShading)
+        .append(sceneRasterShading)
         .append(metalShaderFunctions)
         .append(metalPoints)
         .append(metalGaussian)

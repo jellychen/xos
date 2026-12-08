@@ -11,6 +11,8 @@
 #include "../../../../common/files/util.h"
 
 #include <chrono>
+#include <exception>
+#include <new>
 #include <span>
 #include <sstream>
 #include <streambuf>
@@ -26,11 +28,32 @@ public:
 
     /**
      * @brief Install the caller's bounded destination.
-     * @param output Nonempty writable buffer that outlives this stream buffer.
+     * @param output Writable buffer that outlives this stream buffer.
+     * @param failure Exception to raise at the byte limit, or empty for a short write.
      */
-    explicit LimitedReportBuffer(std::span<char> output) {
-        setp(output.data(), output.data() + output.size());
+    explicit LimitedReportBuffer(std::span<char> output, std::exception_ptr failure = {})
+        : failure_(std::move(failure)) {
+        if (!output.empty()) {
+            setp(output.data(), output.data() + output.size());
+        }
     }
+
+protected:
+
+    /**
+     * @brief Reject further output at the byte limit.
+     * @return End-of-file status if the stream device does not throw.
+     */
+    int_type overflow(int_type) override {
+        if (failure_) {
+            std::rethrow_exception(failure_);
+        }
+        return traits_type::eof();
+    }
+
+private:
+
+    const std::exception_ptr failure_;  ///< Optional simulated device exception.
 };
 
 /**
@@ -41,13 +64,29 @@ void CheckClosureWriteFailure(const FileCmp::DirCmp& directory) {
     std::ostringstream root;
     CHECK(!directory.Report(root));
     std::vector<char> storage(root.str().size());
-    for (const auto report :
-         {&FileCmp::DirCmp::ReportPartialClosure, &FileCmp::DirCmp::ReportFullClosure}) {
-        LimitedReportBuffer buffer(storage);
-        std::ostream        stream(&buffer);
-        stream.exceptions(std::ios::badbit | std::ios::failbit);
-        CHECK((directory.*report)(stream) == std::errc::io_error);
+    for (const auto& failure : {std::exception_ptr{}, std::make_exception_ptr(42)}) {
+        LimitedReportBuffer empty({}, failure);
+        std::ostream        rootStream(&empty);
+        rootStream.exceptions(std::ios::badbit | std::ios::failbit);
+        CHECK(directory.Report(rootStream) == std::errc::io_error);
+        for (const auto report :
+             {&FileCmp::DirCmp::ReportPartialClosure, &FileCmp::DirCmp::ReportFullClosure}) {
+            LimitedReportBuffer buffer(storage, failure);
+            std::ostream        stream(&buffer);
+            stream.exceptions(std::ios::badbit | std::ios::failbit);
+            CHECK((directory.*report)(stream) == std::errc::io_error);
+        }
     }
+    LimitedReportBuffer exhausted({}, std::make_exception_ptr(std::bad_alloc{}));
+    std::ostream        stream(&exhausted);
+    stream.exceptions(std::ios::badbit | std::ios::failbit);
+    bool allocationThrew = false;
+    try {
+        static_cast<void>(directory.Report(stream));
+    } catch (const std::bad_alloc&) {
+        allocationThrew = true;
+    }
+    CHECK(allocationThrew);
 }
 
 #ifdef _WIN32

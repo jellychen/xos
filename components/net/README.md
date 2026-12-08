@@ -157,9 +157,11 @@ URLSession 默认使用 Apple 系统证书，可用 `ca_file_` 指定应用的 P
 
 `PingAll({ip, url})` 同时提交多个目标，完成后按输入顺序返回结果。`PingAllAsync({ip, url})` 可继续使用 future 读取结果。`PingAsync(target, callback)` 和 `PingAllAsync({ip, url}, callback)` 则在每项完成时直接交付结果。批量回调收到输入序号及结果，调用顺序由完成时机决定。回调版本返回的 future 可用于等待派发结束或接收异常，也可以直接忽略。ICMP 复用现有 Link Probe 调度，没有空闲诊断工作线程时返回 `PingStatus::BUSY`。
 
-裸 IPv4 或 IPv6 使用 ICMP Echo，带 `http://` 或 `https://` 的目标使用 HEAD。收到 HTTP 响应即代表目标可达，具体状态码在 `http_status_`。需要判断服务健康时，可继续检查状态码。HTTPS 验证证书链和主机名，使用私有 CA 时可在构造客户端时传入 PEM 文件路径。
+裸 IPv4 或 IPv6 使用 ICMP Echo，带 `http://` 或 `https://` 的目标使用 HEAD。收到 HTTP 响应即代表目标可达，具体状态码在 `http_status_`。需要判断服务健康时，可继续检查状态码。HTTPS 验证证书链和主机名，使用私有 CA 时可在构造客户端时传入 PEM 文件路径。HTTP 会话在首次 URL 探测时初始化，裸 IP 探测可独立运行。
 
 `Close()` 或析构会取消未完成的探测。关闭后的新请求返回 `CANCELLED`。IP 探测的 `UNAVAILABLE` 表示本机缺少能力或权限。watchOS 的裸 IP 探测直接返回 `UNAVAILABLE`，判断跨平台业务连通性时可用业务的 HTTPS 地址。超时和不可达只描述本次探测的目标。[Apple watchOS 网络限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)
+
+回调版 Ping 在进程内最多保留 8,192 个尚未完成派发的结果（含进行中的探测）。剩余容量不足以接收整批目标时，提交直接抛出 `ErrorKind::BACKPRESSURE`，该批次不会启动。
 
 ## HTTP 与 Cookie
 
@@ -388,7 +390,7 @@ auto completed = std::move(capture).CaptureAsync(
 completed.get();
 ```
 
-`Interfaces()` 返回可传给 `Open()` 的接口名。`OpenFile()` 同步载入有内存上限的快照，随后关闭文件。`Next()` 和 `NextAsync()` 都读取一条记录，实时来源可以设置单次等待超时。`Capture()` 在调用线程逐条交付，`CaptureAsync()` 接管抓包对象，在 Net 共用的回调线程按每批最多 32 条调度，同一来源仍按顺序逐条调用处理函数。回调批次完成后会直接唤醒 I/O 线程。达到期限或收到停止请求后，当前处理函数执行结束时完成。同一抓包来源已经在读取时，并发读取或回调内再次读取会报告 `BACKPRESSURE`。回调参数在回调期间有效。
+`Interfaces()` 返回可传给 `Open()` 的接口名。`OpenFile()` 同步载入有内存上限的快照，随后关闭文件。`Next()` 和 `NextAsync()` 都读取一条记录，实时来源可以设置单次等待超时。`Capture()` 在调用线程逐条交付，`CaptureAsync()` 接管抓包对象，在 Net 共用的回调线程按每批最多 32 条调度，同一来源仍按顺序逐条调用处理函数。回调批次完成后会直接唤醒 I/O 线程。达到期限或收到停止请求时，尚未开始的回调会被跳过，已开始的处理函数返回后再结束抓包。异步处理函数持有的对象在共用回调线程释放，释放可以晚于抓包 future 完成。同一抓包来源已经在读取时，并发读取或回调内再次读取会报告 `BACKPRESSURE`。回调参数在回调期间有效。
 
 `PacketDecoder::DecodeEthernet()` 和 `DecodeIp()` 直接处理应用提供的帧或 IP 包，使用 `std::span` 借用输入，返回拥有字段的结果。两者随 Net 默认构建，无需 libpcap。
 

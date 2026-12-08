@@ -1,0 +1,91 @@
+/**
+ * @file animation-tween.cc
+ * @brief Builds and applies samples for typed animation values.
+ */
+
+#include "animation-tween.h"
+
+#include "animation-keyframe-tween.h"
+#include "../view/base/element.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace XOS::UI::Detail {
+
+/**
+ * @brief Cache the transform decomposition over the lifetime of the tween.
+ * @param current Current values before this tween starts.
+ * @param values Explicit endpoints of each animated property.
+ * @param easing Default curve for a keyframe segment.
+ */
+AnimationTween::AnimationTween(
+    const AnimationPose&   current,
+    const AnimationValues& values,
+    const Easing&          easing) {
+    if (!values.keyframes_.GetFrames().empty()) {
+        keyframes_ = std::make_shared<const AnimationKeyframeTween>(current, values, easing);
+        return;
+    }
+    if (values.HasOpacity()) {
+        opacity_.emplace(
+            values.from_opacity_.value_or(*current.opacity_),
+            values.opacity_.value_or(*current.opacity_));
+    }
+    if (values.HasTransform()) {
+        transform_.emplace(
+            values.from_transform_.value_or(*current.transform_),
+            values.transform_.value_or(*current.transform_));
+    }
+}
+
+/**
+ * @brief Keep keyframe offsets in linear clock time so each segment can ease independently.
+ * @param values Input property animation.
+ * @param options Original playback options.
+ * @return Timing to pass to the playback clock.
+ */
+AnimationOptions AnimationTween::GetTiming(
+    const AnimationValues&  values,
+    const AnimationOptions& options) noexcept {
+    auto timing = options;
+    if (!values.keyframes_.GetFrames().empty()) {
+        timing.easing_ = Easing{};
+    }
+    return timing;
+}
+
+/**
+ * @brief Sample only fields that have not already been supplied by a later timeline clip.
+ * @param sample Values to fill.
+ * @param progress Eased progress for endpoints or linear progress for keyframes.
+ */
+void AnimationTween::Sample(AnimationPose& sample, double progress) const noexcept {
+    if (keyframes_) {
+        keyframes_->Sample(sample, progress);
+        return;
+    }
+    if (!sample.opacity_ && opacity_) {
+        const auto [from, to] = *opacity_;
+        sample.opacity_ = static_cast<float>(std::lerp(from, to, std::clamp(progress, 0.0, 1.0)));
+    }
+    if (!sample.transform_ && transform_) {
+        sample.transform_ = transform_->Sample(progress);
+    }
+}
+
+/**
+ * @brief Apply typed property samples through the element's usual invalidation paths.
+ * @param target Element whose base properties are animated.
+ * @param values Resolved values indexed by property.
+ */
+void AnimationTween::Apply(Element& target, const AnimationPose& values) {
+    if (values.opacity_) {
+        static_cast<void>(target.SetOpacity(*values.opacity_));
+    }
+    if (values.transform_) {
+        static_cast<void>(target.SetTransform(*values.transform_));
+    }
+}
+
+}

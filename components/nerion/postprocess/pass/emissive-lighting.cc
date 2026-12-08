@@ -78,7 +78,7 @@ bool RigidOpaque(const Draw& draw, const MeshLitParameters* surface) noexcept {
     const auto& unlit = draw.material_.unlit_;
     // A wireframe has no triangle area for world-space radiance or occlusion.
     return draw.Topology() == PrimitiveTopology::TRIANGLES && draw.geometry_->LocalBounds() &&
-           draw.palette_.empty() && draw.morph_.empty() &&
+           draw.Palette().empty() && draw.Morph().empty() &&
            (surface ? !surface->displacement_map_ && surface->alpha_test_ <= 0
                     : unlit.alpha_mode_ != MeshBasicOptions::AlphaMode::MASK ||
                           unlit.alpha_cutoff_ <= 0);
@@ -90,8 +90,7 @@ bool RigidOpaque(const Draw& draw, const MeshLitParameters* surface) noexcept {
  * @return Number of triangles represented by the supplied geometry.
  */
 std::size_t TriangleCount(const Draw& draw) noexcept {
-    const auto indices = draw.geometry_->Indices();
-    return (indices.empty() ? draw.geometry_->Vertices().size() : indices.size()) / 3;
+    return draw.NativeRange().count_ / 3;
 }
 
 /**
@@ -103,9 +102,10 @@ std::size_t TriangleCount(const Draw& draw) noexcept {
 std::array<glm::vec3, 3> WorldTriangle(const Draw& draw, std::size_t index) {
     const auto               vertices = draw.geometry_->Vertices();
     const auto               indices  = draw.geometry_->Indices();
+    const auto               first    = draw.NativeRange().first_;
     std::array<glm::vec3, 3> points;
     for (std::size_t corner = 0; corner < points.size(); ++corner) {
-        const auto  offset = index * 3 + corner;
+        const auto  offset = first + index * 3 + corner;
         const auto& p      = vertices[indices.empty() ? offset : indices[offset]].position_;
         points[corner]     = glm::vec3(draw.model_ * glm::vec4{p.x_, p.y_, p.z_, 1});
     }

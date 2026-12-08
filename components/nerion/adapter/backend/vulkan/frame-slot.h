@@ -120,6 +120,16 @@ struct VulkanFrameSlot {
     std::unique_ptr<VulkanBuffer> canvas_;
 
     /**
+     * @brief Generated pairs for partial closed paths, recycled after the frame fence.
+     */
+    std::unique_ptr<VulkanBuffer> loop_closures_;
+
+    /**
+     * @brief One-based closure index per draw. The empty vector denotes no partial loops.
+     */
+    std::vector<std::size_t> loop_offsets_;
+
+    /**
      * @brief Descriptor pool reset only after the frame-slot fence signals.
      */
     VkDescriptorPool composite_pool_{VK_NULL_HANDLE};
@@ -263,6 +273,11 @@ struct VulkanFrameSlot {
      * @brief GPU buffers referenced by this slot's recorded scene draws.
      */
     std::vector<std::shared_ptr<VulkanBuffer>> geometry_;
+
+    /**
+     * @brief Optional compact vertex streams for draws also used by a guide pass.
+     */
+    std::vector<std::shared_ptr<VulkanBuffer>> line_endpoints_;
 
     /**
      * @brief Alternate element buffers indexed by draw, retained through this slot's fence.

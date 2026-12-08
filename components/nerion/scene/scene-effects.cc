@@ -12,6 +12,20 @@
 namespace XOS::Nerion {
 
 /**
+ * @brief Validate and copy clipping equations without changing the current state on failure.
+ * @param planes Inward world-space half-spaces to apply to each camera draw.
+ * @throws std::invalid_argument For invalid coefficients or more planes than the shader supports.
+ */
+void Scene::SetClippingPlanes(std::span<const ClippingPlane> planes) {
+    if (planes.empty()) {
+        clipping_planes_.clear();
+        return;
+    }
+    Detail::ValidateClippingPlanes(planes);
+    clipping_planes_ = std::vector<ClippingPlane>(planes.begin(), planes.end());
+}
+
+/**
  * @brief Set the multisampling request inherited by this Scene's Views.
  * @param samples Requested samples from the set 1, 2, 4 and 8.
  * @throws std::invalid_argument If samples is outside the allowed values.

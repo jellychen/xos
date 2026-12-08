@@ -7,8 +7,121 @@
 
 #include "element-host.h"
 #include "../../attr/attributes.h"
+#include "../../attr/transform-attributes.h"
+
+#include <cmath>
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Spacing permitted between declarative transition tokens.
+ */
+constexpr std::string_view kTransitionWhitespace = " \t\r\n\f";
+
+/**
+ * @brief Trim a timing token without allocating storage.
+ * @param value Original token.
+ * @return Borrowed text with leading and trailing spacing removed.
+ */
+std::string_view TrimTiming(std::string_view value) noexcept {
+    const auto first = value.find_first_not_of(kTransitionWhitespace);
+    return first == std::string_view::npos
+               ? std::string_view{}
+               : value.substr(first, value.find_last_not_of(kTransitionWhitespace) - first + 1);
+}
+
+/**
+ * @brief Parse comma-separated easing parameters without allocating storage.
+ * @tparam Count Number of required parameters.
+ * @param value Expression after the function's opening parenthesis.
+ * @return Parameters or an empty result for incomplete or invalid syntax.
+ */
+template <std::size_t Count>
+std::optional<std::array<float, Count>> ParseCurveParameters(std::string_view value) noexcept {
+    if (!value.ends_with(')')) {
+        return {};
+    }
+    value.remove_suffix(1);
+    std::array<float, Count> parameters;
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+        const auto comma = value.find(',');
+        if ((comma == std::string_view::npos) != (index + 1 == parameters.size())) {
+            return {};
+        }
+        const auto parameter = Detail::ParseNumber(TrimTiming(value.substr(0, comma)));
+        if (!parameter) {
+            return {};
+        }
+        parameters[index] = *parameter;
+        if (comma != std::string_view::npos) {
+            value.remove_prefix(comma + 1);
+        }
+    }
+    return parameters;
+}
+
+/**
+ * @brief Read a named easing, a spring response or four Bézier control coordinates.
+ * @param value Trimmed XML easing expression, with an empty expression selecting ease.
+ * @return Timing curve or no value when invalid.
+ */
+std::optional<Easing> ParseTransitionEasing(std::string_view value) noexcept {
+    if (value.empty() || value == "ease") {
+        return Easing::Ease();
+    }
+    if (value == "linear") {
+        return Easing{};
+    }
+    if (value == "ease-in") {
+        return Easing::EaseIn();
+    }
+    if (value == "ease-out") {
+        return Easing::EaseOut();
+    }
+    if (value == "ease-in-out") {
+        return Easing::EaseInOut();
+    }
+
+    constexpr std::string_view kBezier = "cubic-bezier(";
+    if (value.starts_with(kBezier)) {
+        if (const auto points = ParseCurveParameters<4>(value.substr(kBezier.size()))) {
+            const auto& [x1, y1, x2, y2] = *points;
+            return Easing::CubicBezier(x1, y1, x2, y2);
+        }
+    }
+    constexpr std::string_view kSpring = "spring(";
+    if (value.starts_with(kSpring)) {
+        if (const auto parameters = ParseCurveParameters<2>(value.substr(kSpring.size()))) {
+            const auto& [dampingRatio, naturalCycles] = *parameters;
+            return Easing::Spring(dampingRatio, naturalCycles);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Convert explicit milliseconds or seconds to a bounded animation duration.
+ * @param value Timing token including an ms or s suffix.
+ * @return Duration rounded to whole milliseconds, or no value when invalid.
+ */
+std::optional<std::chrono::milliseconds> ParseTransitionDuration(std::string_view value) noexcept {
+    const bool milliseconds = value.ends_with("ms");
+    if (!value.ends_with('s')) {
+        return {};
+    }
+    const auto count = Detail::ParseNumber(value.substr(0, value.size() - (milliseconds ? 2 : 1)));
+    if (!count || *count < 0) {
+        return {};
+    }
+    const auto duration = std::round(static_cast<double>(*count) * (milliseconds ? 1 : 1000));
+    if (duration > std::chrono::milliseconds(std::chrono::hours(24)).count()) {
+        return {};
+    }
+    return std::chrono::milliseconds(static_cast<std::chrono::milliseconds::rep>(duration));
+}
+
+}
 
 /**
  * @brief Change local input eligibility and retire input to newly disabled descendants.
@@ -45,8 +158,10 @@ bool Element::IsEnabled() const noexcept {
 void Element::RefreshEnabled(bool parentEnabled) noexcept {
     const bool enabled = enabled_ && parentEnabled;
     if (effective_enabled_ != enabled) {
+        const auto previous = GetState();
         effective_enabled_ = enabled;
         ++paint_revision_;
+        UpdateStateTransition(previous);
         for (const auto& child : ReadChildren()) {
             child->RefreshEnabled(enabled);
         }
@@ -87,11 +202,35 @@ ElementState Element::GetState() const noexcept {
 }
 
 /**
+ * @brief Retarget the interaction style when pointer hover changes.
+ * @param hovered Whether the pointer is over this element or one of its descendants.
+ */
+void Element::SetHovered(bool hovered) noexcept {
+    if (hovered_ != hovered) {
+        const auto previous = GetState();
+        hovered_            = hovered;
+        UpdateStateTransition(previous);
+    }
+}
+
+/**
+ * @brief Retarget the interaction style before dispatching focus or blur.
+ * @param focused Whether the element owns the logical focus.
+ */
+void Element::SetInteractionFocused(bool focused) noexcept {
+    if (interaction_focused_ != focused) {
+        const auto previous  = GetState();
+        interaction_focused_ = focused;
+        UpdateStateTransition(previous);
+    }
+}
+
+/**
  * @brief Read the current fill override.
  * @return State fill, normal fill override, or no override.
  */
 std::optional<SkColor> Element::GetStateBackground() const noexcept {
-    return GetStateValue(&ElementStateStyle::background_);
+    return GetPaintStateValue(&ElementStateStyle::background_);
 }
 
 /**
@@ -99,7 +238,7 @@ std::optional<SkColor> Element::GetStateBackground() const noexcept {
  * @return Fraction from zero to one.
  */
 float Element::GetOpacity() const noexcept {
-    return GetStateValue(&ElementStateStyle::opacity_).value_or(opacity_);
+    return GetPaintStateValue(&ElementStateStyle::opacity_).value_or(opacity_);
 }
 
 /**
@@ -111,24 +250,49 @@ float Element::GetOpacity() const noexcept {
 bool Element::SetStateStyle(ElementState state, const ElementStateStyle& style) {
     const auto index = static_cast<std::size_t>(state);
     if (index > static_cast<std::size_t>(ElementState::DISABLED) ||
-        (style.opacity_ && !(*style.opacity_ >= 0 && *style.opacity_ <= 1))) {
+        (style.opacity_ && !(*style.opacity_ >= 0 && *style.opacity_ <= 1)) ||
+        (style.transform_ &&
+         (!style.transform_->isFinite() || style.transform_->hasPerspective()))) {
         return false;
     }
+    const auto previous = GetTransform();
     if (!state_styles_) {
         state_styles_ = std::make_unique<std::array<ElementStateStyle, 4>>();
     }
+    StopStateTransition();
     (*state_styles_)[index] = style;
-    Invalidate();
+    InvalidateStateStyle(previous);
     return true;
 }
 
 /**
- * @brief Parse a state-qualified background, border color or opacity.
+ * @brief Repaint state-specific drawing and retire prior transformed coverage if needed.
+ * @param previous Visual matrix before the state changed.
+ */
+void Element::InvalidateStateStyle(const SkMatrix& previous) noexcept {
+    InvalidateTransformChange(previous);
+    Invalidate();
+}
+
+/**
+ * @brief Parse transition timing or a state-specific appearance override.
  * @param name Complete XML attribute name.
  * @param value Declarative paint value.
  * @return Application result, or no value when the attribute belongs to another property.
  */
 std::optional<bool> Element::SetStateAttribute(std::string_view name, std::string_view value) {
+    if (name == "transition") {
+        value = TrimTiming(value);
+        if (value == "none") {
+            return SetStateTransition({});
+        }
+        const auto separator = value.find_first_of(kTransitionWhitespace);
+        const auto duration  = ParseTransitionDuration(value.substr(0, separator));
+        const auto easing    = ParseTransitionEasing(
+            separator == std::string_view::npos ? std::string_view{}
+                                                : TrimTiming(value.substr(separator)));
+        return duration && easing && SetStateTransition(*duration, *easing);
+    }
     const auto dash = name.find('-');
     if (dash == std::string_view::npos) {
         return {};
@@ -143,6 +307,11 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
         if (property == "opacity") {
             style.opacity_ = Detail::ParseNumber(value);
             if (!style.opacity_) {
+                return false;
+            }
+        } else if (property == "transform") {
+            style.transform_ = Detail::ParseTransform(value);
+            if (!style.transform_) {
                 return false;
             }
         } else if (property == "background" || property == "border-color") {

@@ -99,6 +99,7 @@ void AppendJitteredSamples(
         draw.clip_shift_         = shift;
         auto& projected          = frame.lighting_.emplace_back(lighting);
         projected.world_to_clip_ = ShiftClip(lighting.world_to_clip_, shift);
+        projected.raster_.clipping_.SetRaster(frame.targets_[source].size_, shift);
         // Wide lines undo these two perspective offsets when recovering eye-space positions.
         if (projected.eye_direction_.w == 0) {
             projected.line_projection_.z += shift.x;

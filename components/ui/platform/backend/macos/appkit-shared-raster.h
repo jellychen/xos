@@ -1,0 +1,101 @@
+/**
+ * @file appkit-shared-raster.h
+ * @brief Provides large CPU drawables that Core Animation can consume as shared images.
+ */
+
+#ifndef NXR_UI_PLATFORM_MACOS_APPKIT_SHARED_RASTER_H
+#define NXR_UI_PLATFORM_MACOS_APPKIT_SHARED_RASTER_H
+
+#include "../../window-metrics.h"
+
+#include "include/core/SkSurface.h"
+
+#import <IOSurface/IOSurfaceRef.h>
+
+#include <array>
+#include <memory>
+#include <type_traits>
+
+namespace XOS::UI::Detail {
+
+/**
+ * @brief Renders a CPU frame into shared storage and publishes it to Core Animation.
+ * @details Use on the AppKit thread. The caller pairs each acquisition with Finish, even when
+ *          the frame is discarded. Pixels must not be written after Publish.
+ */
+class AppKitSharedRaster final {
+public:
+
+    AppKitSharedRaster()                                     = default;
+    AppKitSharedRaster(const AppKitSharedRaster&)            = delete;
+    AppKitSharedRaster& operator=(const AppKitSharedRaster&) = delete;
+
+    /**
+     * @brief Release an outstanding write scope and the drawable.
+     */
+    ~AppKitSharedRaster();
+
+    /**
+     * @brief Wrap a shareable BGRA drawable when the bitmap handoff would be expensive.
+     * @param metrics Current physical drawable dimensions.
+     * @return CPU surface, or empty when the caller should use the bitmap path.
+     */
+    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics);
+
+    /**
+     * @brief Query whether the current paint acquired shared storage.
+     * @return True if the current frame belongs to this renderer.
+     */
+    [[nodiscard]] bool HasFrame() const noexcept;
+
+    /**
+     * @brief End CPU access and make the immutable frame eligible for native presentation.
+     * @param pixels Borrowed view of the current CPU drawable.
+     * @return IOSurface borrowed until Finish, or null to request a bitmap retry.
+     */
+    [[nodiscard]] IOSurfaceRef Publish(const SkPixmap& pixels) noexcept;
+
+    /**
+     * @brief Record that Core Animation received the published surface.
+     * @pre Called once after setting the native layer contents, before Finish.
+     */
+    void ObservePresentation() noexcept;
+
+    /**
+     * @brief Retire the frame after publication or an aborted paint.
+     */
+    void Finish() noexcept;
+
+private:
+
+    using Backing = std::shared_ptr<std::remove_pointer_t<IOSurfaceRef>>;
+
+    /**
+     * @brief Same-size surfaces whose previous handoff was acknowledged by native use counting.
+     */
+    std::array<Backing, 3> pool_;
+
+    /**
+     * @brief Current IOSurface, shared with Skia for the lifetime of its wrapped pixels.
+     */
+    Backing frame_;
+
+    /**
+     * @brief Surface still installed on the native layer, even during a gap in native use.
+     */
+    IOSurfaceID displayed_ = 0;
+
+    /**
+     * @brief True while Skia is allowed to write to the current drawable.
+     */
+    bool writing_ = false;
+
+    /**
+     * @brief True when a published frame could not complete its native write scope.
+     */
+    bool presentation_failed_ = false;
+};
+
+}
+
+#endif

@@ -61,9 +61,10 @@ void AdoptTcp(TcpStream& child) noexcept;
  * @brief Starts or resumes an active open.
  * @param stream Stream owned by the caller.
  * @param remote Remote IPv4 address and port.
- * @return Zero when connected, EAGAIN while pending, or another negated ABI error.
+ * @param nonblocking True when the caller must observe connection completion asynchronously.
+ * @return Zero when connected, EINPROGRESS or EALREADY during a handshake, or another error.
  */
-[[nodiscard]] int ConnectTcp(TcpStream& stream, Endpoint remote) noexcept;
+[[nodiscard]] int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept;
 
 /**
  * @brief Obtains the remote endpoint named by a connection.
@@ -71,6 +72,40 @@ void AdoptTcp(TcpStream& child) noexcept;
  * @return Host-order peer endpoint.
  */
 [[nodiscard]] Endpoint GetTcpPeer(const TcpStream& stream) noexcept;
+
+/**
+ * @brief Returns the local endpoint, including an automatically assigned port.
+ * @param stream Valid TCP stream.
+ * @return Local IPv4 address and port.
+ */
+[[nodiscard]] Endpoint GetTcpLocal(const TcpStream& stream) noexcept;
+
+/**
+ * @brief Reports whether a connection has a peer address to expose via getpeername.
+ * @param stream Valid TCP stream.
+ * @return True after the handshake and before the terminal state.
+ */
+[[nodiscard]] bool HasTcpPeer(const TcpStream& stream) noexcept;
+
+/**
+ * @brief Reports the pending transport error without consuming it.
+ * @param stream Valid TCP stream.
+ * @return Positive errno value, or zero.
+ */
+[[nodiscard]] int PendingTcpError(const TcpStream& stream) noexcept;
+
+/**
+ * @brief Consumes a pending error after successfully returning it to the caller.
+ * @param stream Valid TCP stream.
+ */
+void ClearTcpError(TcpStream& stream) noexcept;
+
+/**
+ * @brief Reads the current SO_REUSEADDR setting.
+ * @param stream Valid TCP stream.
+ * @return True if reuse has been requested.
+ */
+[[nodiscard]] bool TcpReuseAddress(const TcpStream& stream) noexcept;
 
 /**
  * @brief Checks how many bytes can be staged for sending.
@@ -132,6 +167,14 @@ void ReceiveTcp(uint32_t source, uint32_t destination, const uint8_t* packet, si
  * @return True when data, connection or send readiness changed.
  */
 [[nodiscard]] bool PollTcp() noexcept;
+
+/**
+ * @brief Inspects a connected or listening stream without consuming bytes or a child.
+ * @param stream Stream to inspect.
+ * @param requested Requested readiness bits.
+ * @return Available I/O, peer shutdown and error events.
+ */
+[[nodiscard]] uint16_t TcpEvents(TcpStream& stream, uint16_t requested) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

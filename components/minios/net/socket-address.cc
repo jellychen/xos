@@ -73,4 +73,43 @@ bool WriteEndpoint(
     return space.Write(name, bytes, copied) && space.Write(size, &actual, sizeof(actual));
 }
 
+/**
+ * @brief Returns the requested socket address and its actual sockaddr size.
+ * @param space Calling address space.
+ * @param endpoint Socket address in host order.
+ * @param name Destination sockaddr pointer.
+ * @param size Input and output length pointer.
+ * @return Zero or EFAULT.
+ */
+int ReadSocketName(
+    AddressSpace& space,
+    Endpoint      endpoint,
+    uintptr_t     name,
+    uintptr_t     size) noexcept {
+    return name != 0 && WriteEndpoint(space, endpoint, name, size) ? 0 : -kFault;
+}
+
+/**
+ * @brief Validates both output buffers before writing a socket option and its length.
+ * @param space Calling address space.
+ * @param value Integer option value.
+ * @param output Option data pointer.
+ * @param length Input and output size pointer.
+ * @return Zero or EFAULT.
+ */
+int WriteSocketOption(AddressSpace& space, int value, uintptr_t output, uintptr_t length) noexcept {
+    uint32_t capacity;
+    if (!space.Read(&capacity, length, sizeof(capacity))) {
+        return -kFault;
+    }
+    const uint32_t copied = capacity < sizeof(value) ? capacity : sizeof(value);
+    if (!space.Allows(output, copied, MemoryAccess::READ_WRITE) ||
+        !space.Allows(length, sizeof(copied), MemoryAccess::READ_WRITE)) {
+        return -kFault;
+    }
+    static_cast<void>(space.Write(output, &value, copied));
+    static_cast<void>(space.Write(length, &copied, sizeof(copied)));
+    return 0;
+}
+
 }  // namespace XOS::MiniOS::Detail

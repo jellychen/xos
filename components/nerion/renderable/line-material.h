@@ -7,6 +7,7 @@
 #define NXR_RENDERABLE_LINE_MATERIAL_H
 
 #include "../core/color.h"
+#include "../scene/material/clipping.h"
 #include "../scene/material/blend-mode.h"
 #include "../scene/material/custom-blend.h"
 #include "../scene/material/depth-function.h"
@@ -129,6 +130,16 @@ struct LineMaterial {
      * @brief Blend state used when blending_ is MaterialBlendMode::CUSTOM.
      */
     MaterialCustomBlend custom_blend_{};
+    /**
+     * @brief Optional world-space clipping for this material.
+     */
+    MaterialClipping clipping_{};
+
+    /**
+     * @brief Smooth alpha tests and clipping through the View's multisample coverage.
+     * @details Enable MSAA on the Scene or SceneView for fractional sample coverage.
+     */
+    bool alpha_to_coverage_{};
 };
 
 }  // namespace XOS::Nerion

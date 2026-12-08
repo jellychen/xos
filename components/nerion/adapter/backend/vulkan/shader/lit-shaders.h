@@ -44,6 +44,7 @@ layout(location=2) out vec3 worldNormal;
 layout(location=3) out vec4 worldTangent;
 layout(location=7) out vec3 worldBitangent;
 layout(location=8) out vec2 clipDepth;
+layout(location=9) out vec3 hashPosition;
 layout(push_constant) uniform DrawParameters {
     mat4 transform;
     vec4 tint;
@@ -61,12 +62,27 @@ mat4 NxrJoint(uint joint, uint base) {
                 uintBitsToFloat(data[i+2u]), uintBitsToFloat(data[i+3u]));
 }
 
-void NxrDeform(inout vec3 position, inout vec3 normal, inout vec3 tangent) {
+void NxrDeform(inout vec3 position, inout vec3 normal, inout vec3 tangent, inout vec4 color) {
     const uint index = uint(gl_VertexIndex);
     const uvec4 offsets = drawParameters.offsets;
-    for (uint k = 0; k < offsets.w; ++k) {
-        uvec4 entry = data[offsets.z + k];
+    uint first = offsets.z;
+    uint count = offsets.w;
+    if (count != 0u && data[first].z == 0xfffffffdu) {
+        // Apply the base RGB multiplier before visiting the colored target records.
+        color.rgb *= uintBitsToFloat(data[first].xyw);
+        ++first;
+        --count;
+    }
+    for (uint k = 0; k < count; ++k) {
+        uvec4 entry = data[first + k];
         const float weight = uintBitsToFloat(entry.w);
+        // Color records carry RGBA deltas beside the position, normal and tangent records.
+        if (entry.z == 0xfffffffeu) {
+#ifdef NXR_VERTEX_COLORS
+            color += uintBitsToFloat(streams[entry.y + index]) * weight;
+#endif
+            continue;
+        }
         if (entry.x != 0xffffffffu) {
             position += uintBitsToFloat(streams[entry.x + index]).xyz * weight;
         }
@@ -93,11 +109,21 @@ void NxrDeform(inout vec3 position, inout vec3 normal, inout vec3 tangent) {
 #endif
 
 void main() {
+    hashPosition = position;
     vec3 p = position;
     vec3 n = normal;
     vec3 t = tangent.xyz;
+#ifdef NXR_VERTEX_COLORS
+    vec4 color = vertexColor;
+#else
+    vec4 color = vec4(1.0);
+#endif
 #ifdef NXR_DEFORMED
-    NxrDeform(p, n, t);
+    NxrDeform(p, n, t, color);
+#endif
+#ifdef NXR_MESH_INSTANCES
+    const uint start = drawParameters.offsets.x + uint(gl_InstanceIndex) * 13u;
+    NxrInstanceMorph(start, uint(gl_VertexIndex), p, n, t, color);
 #endif
     bool secondary = material[12].w > 0.0;
     uv01 = vec4(uv, secondary ? uv1 : vec2(0.0));
@@ -109,7 +135,6 @@ void main() {
     }
     const vec4 local = vec4(p, 1.0);
 #ifdef NXR_MESH_INSTANCES
-    const uint start = drawParameters.offsets.x + uint(gl_InstanceIndex) * 13u;
     const mat4 transform = NxrInstanceClip(start, uintBitsToFloat(drawParameters.offsets.yz));
     const mat4 model = NxrInstanceMatrix(start + 4u);
     const mat4 normalMatrix = NxrInstanceMatrix(start + 8u);
@@ -132,12 +157,9 @@ void main() {
         worldBitangent = bAxis * (worldTangent.w * inversesqrt(max(dot(bAxis, bAxis), 1e-20)));
     }
 #ifdef NXR_MESH_INSTANCES
-    interpolatedColor = instanceWords[start + 12u];
-#ifdef NXR_VERTEX_COLORS
-    interpolatedColor *= vertexColor;
-#endif
+    interpolatedColor = color * instanceWords[start + 12u];
 #elif defined(NXR_VERTEX_COLORS)
-    interpolatedColor = vertexColor;
+    interpolatedColor = color;
 #endif
 }
 )glsl";
@@ -219,6 +241,7 @@ layout(location=2) in vec3 worldNormal;
 layout(location=3) in vec4 worldTangent;
 layout(location=7) in vec3 worldBitangent;
 layout(location=8) in vec2 clipDepth;
+layout(location=9) in vec3 hashPosition;
 layout(location=0) out vec4 outputColor;
 )glsl";
 
@@ -227,6 +250,12 @@ layout(location=0) out vec4 outputColor;
  */
 inline constexpr auto vulkanLitFragmentEntry = R"glsl(
 void main() {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        gl_FragCoord, lighting.raster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard;
+    }
     const vec2 uv = texcoord;
     // The pipeline already reverses winding for mirrored transforms and culls single-sided backs.
     const float face = gl_FrontFacing ? 1.0 : -1.0;

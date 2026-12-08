@@ -109,7 +109,7 @@ public:
      * @param callback Handler invoked with a packet borrowed until the handler returns.
      * @param duration Positive read window in milliseconds.
      * @param stop Optional token to stop reading early.
-     * @return Future for capture completion or failure.
+     * @return Future for capture completion or failure. Final handler release may follow it.
      * @throws Error If another reader is using the capture or admission fails.
      */
     [[nodiscard]] std::future<void> CaptureAsync(

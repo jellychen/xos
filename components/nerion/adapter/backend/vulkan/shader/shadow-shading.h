@@ -176,9 +176,25 @@ float NxrShadowVisibility(NXR_SHADOW_PARAMETERS int index, float3 position, floa
 )shader";
 
 /**
+ * @brief Clip opaque shadow casters without sampling their color or alpha.
+ */
+inline constexpr auto shadowClipFragment = R"shader(
+void main() {
+    if (NxrSceneClipped(gl_FragCoord, rasterMaterial.clipping)) {
+        discard;
+    }
+}
+)shader";
+
+/**
  * @brief Discard alpha-cutout texels before the depth-only raster writes a caster.
  */
 inline constexpr auto shadowMaskFragment = R"shader(
+layout(push_constant) uniform DrawParameters {
+    mat4 transform;
+    vec4 tint;
+    uvec4 offsets;
+} drawParameters;
 layout(set=1,binding=0) uniform sampler2D baseMap;
 layout(set=1,binding=4) uniform sampler2D alphaMap;
 layout(location=0) in vec2 texcoord;
@@ -188,6 +204,9 @@ layout(location=5) in vec4 uv23;
 layout(location=6) in vec4 interpolatedColor;
 #endif
 void main() {
+    if (NxrSceneClipped(gl_FragCoord, rasterMaterial.clipping)) {
+        discard;
+    }
     float alpha = texture(baseMap, texcoord).a;
 #ifdef NXR_VERTEX_COLORS
     alpha *= interpolatedColor.a;
@@ -196,7 +215,7 @@ void main() {
     if (material[2].w >= 0.0 && (int(material[5].w) & 8) != 0) {
         alpha *= texture(alphaMap, NxrTextureUv(uv01, uv23, material[19], material[20])).g;
     }
-    if (alpha * material[0].a < material[3].z) {
+    if (alpha * material[0].a < drawParameters.tint.a) {
         discard;
     }
 }

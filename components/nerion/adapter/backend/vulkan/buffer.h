@@ -54,6 +54,14 @@ public:
     }
 
     /**
+     * @brief Check whether the selected coherent mapping supports fast CPU reads.
+     * @return True when Vulkan marks this memory type as host cached.
+     */
+    [[nodiscard]] bool HostCached() const noexcept {
+        return host_cached_;
+    }
+
+    /**
      * @brief Native buffer consumed by the transfer or graphics encoder.
      */
     VkBuffer buffer_{VK_NULL_HANDLE};
@@ -84,6 +92,11 @@ private:
      * @brief Usable capacity in bytes.
      */
     VkDeviceSize size_;
+
+    /**
+     * @brief Host cache availability for the selected native memory type.
+     */
+    bool host_cached_{};
 };
 
 }  // namespace XOS::Nerion::Detail

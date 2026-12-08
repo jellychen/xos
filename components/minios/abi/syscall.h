@@ -198,48 +198,184 @@ enum class Syscall : uint64_t {
      * @brief Atomically changes a file or directory name.
      */
     RENAMEAT,
+    /**
+     * @brief Waits on a bounded array of file descriptors.
+     */
+    POLL,
+    /**
+     * @brief Reads a supported clock.
+     */
+    CLOCK_GETTIME,
+    /**
+     * @brief Reports the granularity of a supported clock.
+     */
+    CLOCK_GETRES,
+    /**
+     * @brief Sleeps until a relative or monotonic absolute deadline.
+     */
+    CLOCK_NANOSLEEP,
+    /**
+     * @brief Reads a supported socket option.
+     */
+    GETSOCKOPT,
+    /**
+     * @brief Reads the local socket address.
+     */
+    GETSOCKNAME,
+    /**
+     * @brief Reads the connected peer address.
+     */
+    GETPEERNAME,
+    /**
+     * @brief Copies the calling process and its open descriptions.
+     */
+    FORK,
+    /**
+     * @brief Reads the calling thread ID.
+     */
+    GETTID,
+    /**
+     * @brief Sends a process-directed signal.
+     */
+    KILL,
+    /**
+     * @brief Sends a thread-directed signal.
+     */
+    TGKILL,
+    /**
+     * @brief Queries or installs a signal disposition.
+     */
+    SIGACTION,
+    /**
+     * @brief Queries or updates the calling thread's signal mask.
+     */
+    SIGMASK,
+    /**
+     * @brief Queries blocked pending signals.
+     */
+    SIGPENDING,
+    /**
+     * @brief Configures an alternate signal stack.
+     */
+    SIGALTSTACK,
+    /**
+     * @brief Restores a validated handler context.
+     */
+    SIGRETURN,
+    /**
+     * @brief Atomically changes the signal mask and waits.
+     */
+    SIGSUSPEND,
+    /**
+     * @brief Returns the parent process ID.
+     */
+    GETPPID,
+    /**
+     * @brief Returns a process group ID.
+     */
+    GETPGID,
+    /**
+     * @brief Changes the process group of self or an eligible child.
+     */
+    SETPGID,
+    /**
+     * @brief Returns a process's session ID.
+     */
+    GETSID,
+    /**
+     * @brief Starts a session without a controlling terminal.
+     */
+    SETSID,
+    /**
+     * @brief Reads a regular file at an explicit offset.
+     */
+    PREAD,
+    /**
+     * @brief Writes a regular file at an explicit offset.
+     */
+    PWRITE,
+    /**
+     * @brief Changes the length of a regular file by path.
+     */
+    TRUNCATE,
+    /**
+     * @brief Changes the length of a writable open file.
+     */
+    FTRUNCATE,
+    /**
+     * @brief Obtains a short buffer of host-backed entropy.
+     */
+    GETENTROPY,
+    /**
+     * @brief Waits on descriptor sets with a timespec and an optional temporary mask.
+     */
+    PSELECT,
+    /**
+     * @brief Waits on pollfd entries with a timespec and an optional temporary mask.
+     */
+    PPOLL,
+    /**
+     * @brief Queues a signal and a user value for a process.
+     */
+    SIGQUEUE,
+    /**
+     * @brief Accepts a signal synchronously with an optional deadline.
+     */
+    SIGTIMEDWAIT,
+    /**
+     * @brief Controls a serial terminal using the fixed AArch64 ioctl records.
+     */
+    TERMINAL,
 };
 
 // Positive error values returned negated by syscalls.
-constexpr int kNoEntry            = 2;
-constexpr int kExecFormat         = 8;
-constexpr int kArgsTooBig         = 7;
-constexpr int kReadOnlyFs         = 30;
-constexpr int kAccess             = 13;
-constexpr int kIo                 = 5;
-constexpr int kNoThread           = 3;
-constexpr int kBadDescriptor      = 9;
-constexpr int kNoChild            = 10;
-constexpr int kAgain              = 11;
-constexpr int kNoMemory           = 12;
-constexpr int kFault              = 14;
-constexpr int kBusy               = 16;
-constexpr int kExists             = 17;
-constexpr int kCrossDevice        = 18;
-constexpr int kNotDirectory       = 20;
-constexpr int kIsDirectory        = 21;
-constexpr int kInvalid            = 22;
-constexpr int kFileLimit          = 24;
-constexpr int kFileTooLarge       = 27;
-constexpr int kNoSpace            = 28;
-constexpr int kBrokenPipe         = 32;
-constexpr int kRange              = 34;
-constexpr int kDeadlock           = 35;
-constexpr int kNameTooLong        = 36;
-constexpr int kNotImplemented     = 38;
-constexpr int kNotEmpty           = 39;
-constexpr int kMessageSize        = 90;
-constexpr int kNoProtocolOption   = 92;
-constexpr int kUnsupported        = 95;
-constexpr int kAddressInUse       = 98;
-constexpr int kAddressUnavailable = 99;
-constexpr int kNetworkUnreachable = 101;
-constexpr int kConnectionReset    = 104;
-constexpr int kIsConnected        = 106;
-constexpr int kNotConnected       = 107;
-constexpr int kTimedOut           = 110;
-constexpr int kConnectionRefused  = 111;
-constexpr int kAlready            = 114;
+constexpr int kPermission          = 1;
+constexpr int kNoEntry             = 2;
+constexpr int kExecFormat          = 8;
+constexpr int kArgsTooBig          = 7;
+constexpr int kIllegalSeek         = 29;
+constexpr int kReadOnlyFs          = 30;
+constexpr int kAccess              = 13;
+constexpr int kInterrupted         = 4;
+constexpr int kIo                  = 5;
+constexpr int kNoThread            = 3;
+constexpr int kBadDescriptor       = 9;
+constexpr int kNoChild             = 10;
+constexpr int kAgain               = 11;
+constexpr int kNoMemory            = 12;
+constexpr int kFault               = 14;
+constexpr int kBusy                = 16;
+constexpr int kExists              = 17;
+constexpr int kCrossDevice         = 18;
+constexpr int kNoDevice            = 19;
+constexpr int kNotDirectory        = 20;
+constexpr int kIsDirectory         = 21;
+constexpr int kInvalid             = 22;
+constexpr int kFileLimit           = 24;
+constexpr int kNotTty              = 25;
+constexpr int kFileTooLarge        = 27;
+constexpr int kNoSpace             = 28;
+constexpr int kBrokenPipe          = 32;
+constexpr int kRange               = 34;
+constexpr int kDeadlock            = 35;
+constexpr int kNameTooLong         = 36;
+constexpr int kNotImplemented      = 38;
+constexpr int kNotEmpty            = 39;
+constexpr int kOverflow            = 75;
+constexpr int kDestinationRequired = 89;
+constexpr int kMessageSize         = 90;
+constexpr int kNoProtocolOption    = 92;
+constexpr int kUnsupported         = 95;
+constexpr int kAddressInUse        = 98;
+constexpr int kAddressUnavailable  = 99;
+constexpr int kNetworkUnreachable  = 101;
+constexpr int kConnectionReset     = 104;
+constexpr int kIsConnected         = 106;
+constexpr int kNotConnected        = 107;
+constexpr int kTimedOut            = 110;
+constexpr int kConnectionRefused   = 111;
+constexpr int kAlready             = 114;
+constexpr int kInProgress          = 115;
 
 // POSIX argument values supported by the MiniOS runtime on its AArch64 ABI.
 constexpr int kWaitNoHang   = 1;
@@ -252,6 +388,8 @@ constexpr int kStream       = 1;
 constexpr int kTcp          = 6;
 constexpr int kSocketLevel  = 1;
 constexpr int kReuseAddress = 2;
+constexpr int kSocketType   = 3;
+constexpr int kSocketError  = 4;
 constexpr int kDatagram     = 2;
 constexpr int kUdp          = 17;
 constexpr int kDontWait     = 0x40;

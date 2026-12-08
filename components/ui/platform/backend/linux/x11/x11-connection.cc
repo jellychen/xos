@@ -208,14 +208,15 @@ const Screen* X11Connection::FindOutput(float x, float y) const noexcept {
  * @param window Native X11 drawable.
  * @param width Client width in pixels.
  * @param height Client height in pixels.
- * @return Refresh rate in hertz, or zero if unavailable.
+ * @return Borrowed monitor description, or null if unavailable.
  */
-float X11Connection::GetRefreshRate(xcb_window_t window, int width, int height) const noexcept {
+const Screen* X11Connection::GetWindowOutput(
+    xcb_window_t window, int width, int height) const noexcept {
     if (screens_.empty()) {
-        return 0;
+        return nullptr;
     }
     if (screens_.size() == 1) {
-        return screens_.front().refresh_hz_;
+        return &screens_.front();
     }
     const auto request =
         xcb_translate_coordinates(connection_, window, screen_->root, width / 2, height / 2);
@@ -223,10 +224,10 @@ float X11Connection::GetRefreshRate(xcb_window_t window, int width, int height) 
         xcb_translate_coordinates_reply(connection_, request, nullptr), std::free);
     if (reply) {
         if (const auto* screen = FindOutput(reply->dst_x, reply->dst_y)) {
-            return screen->refresh_hz_;
+            return screen;
         }
     }
-    return screens_.front().refresh_hz_;
+    return &screens_.front();
 }
 
 /**
@@ -416,7 +417,7 @@ void X11Connection::RefreshScreens() {
     }
     for (const auto& [xid, entry] : windows_) {
         if (const auto window = entry.lock()) {
-            window->UpdateRefresh();
+            window->UpdateRefresh(true);
             window->RequestFrame();
         }
     }

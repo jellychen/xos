@@ -6,6 +6,7 @@
 #include "console-view.h"
 
 #include "../../attr/attributes.h"
+#include "../../platform/pointer-event.h"
 #include "../container/list-view.h"
 #include "console-input.h"
 #include "label.h"
@@ -33,12 +34,17 @@ constexpr auto kMonospace = "DejaVu Sans Mono";
 /**
  * @brief Background behind scrollback and the transparent prompt row.
  */
-constexpr auto kBackground = SkColorSetRGB(16, 19, 17);
+constexpr auto kBackground = SkColorSetRGB(17, 19, 24);
 
 /**
  * @brief Logical padding to the left of both output and prompt.
  */
-constexpr float kLeftInset = 10;
+constexpr float kLeftInset = 12;
+
+/**
+ * @brief Logical padding above the transcript and below its final prompt.
+ */
+constexpr float kVerticalInset = 10;
 
 /**
  * @brief Maximum UTF-8 bytes shaped for a clipped, unwrapped output row.
@@ -84,11 +90,12 @@ void SetOutputRowText(Label& row, std::string_view text) {
 }
 
 /**
- * @brief Set up the scrolling transcript and the fixed command bar.
+ * @brief Set up a transcript with a prompt that shares its scroll position.
  */
 ConsoleView::ConsoleView()
     : ElementGroup(true),
       output_(std::make_shared<ListView>()),
+      command_row_(std::make_shared<ElementGroup>()),
       prompt_(std::make_shared<Label>(">")),
       input_(std::make_shared<Detail::ConsoleInput>()),
       font_family_(kMonospace) {
@@ -97,35 +104,46 @@ ConsoleView::ConsoleView()
 
     output_->SetClipToOutline(true);
     output_->SetRowHeight(row_height_);
+    output_->SetEndInset(row_height_ + kVerticalInset);
     output_->EditLayout([](YGNodeRef node) {
+        YGNodeStyleSetDirection(node, YGDirectionLTR);
         YGNodeStyleSetFlexGrow(node, 1);
         YGNodeStyleSetFlexShrink(node, 1);
         YGNodeStyleSetMinHeight(node, 0);
         YGNodeStyleSetMargin(node, YGEdgeLeft, kLeftInset);
+        YGNodeStyleSetMargin(node, YGEdgeTop, kVerticalInset);
     });
-    output_->SetAttribute("scrollbar-thumb-color", "#64756b");
-    output_->SetAttribute("scrollbar-track-color", "#171c19");
+    output_->SetAttribute("scrollbar-thumb-color", "#646f7c");
+    output_->SetAttribute("scrollbar-track-color", "#111318");
     output_->SetAttribute("accessible-name", "Console output");
     output_->SetAccessibleRows(
         [this](std::size_t index) { return std::string(ReadPublishedLine(index)); });
     AddChild(output_);
 
-    const auto bar = std::make_shared<ElementGroup>();
-    bar->SetBorder(1, SkColorSetRGB(37, 46, 41));
-    bar->EditLayout([](YGNodeRef node) {
+    // Keeping the editor outside the recycled row model preserves focus and native composition.
+    command_row_->SetClipToOutline(true);
+    command_row_->EditLayout([](YGNodeRef node) {
+        YGNodeStyleSetDirection(node, YGDirectionLTR);
+        YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+        YGNodeStyleSetPosition(node, YGEdgeLeft, kLeftInset);
+        YGNodeStyleSetPosition(node, YGEdgeRight, kLeftInset);
+        YGNodeStyleSetPosition(node, YGEdgeTop, kVerticalInset);
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
         YGNodeStyleSetAlignItems(node, YGAlignCenter);
-        YGNodeStyleSetPadding(node, YGEdgeLeft, kLeftInset);
     });
     prompt_->SetAttribute("wrap", "false");
-    prompt_->SetTextColor(SkColorSetRGB(117, 216, 159));
-    bar->AddChild(prompt_);
+    prompt_->SetAttribute("text-align", "left");
+    prompt_->SetClipToOutline(true);
+    prompt_->EditLayout([](YGNodeRef node) { YGNodeStyleSetMaxWidthPercent(node, 75); });
+    prompt_->SetTextColor(SkColorSetRGB(134, 227, 164));
+    command_row_->AddChild(prompt_);
 
     input_->SetBackground(SK_ColorTRANSPARENT);
     input_->SetAttribute("outline-width", "0");
-    input_->SetAttribute("text-color", "#e8f0ea");
-    input_->SetAttribute("accent-color", "#8ad8ac");
-    input_->SetAttribute("placeholder-color", "#889b8e");
+    input_->SetAttribute("text-color", "#e9edf2");
+    input_->SetAttribute("accent-color", "#86e3a4");
+    input_->SetAttribute("placeholder-color", "#8d99a9");
+    input_->SetAttribute("caret-style", "block");
     input_->SetAttribute("accessible-name", "Console command");
     input_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexGrow(node, 1);
@@ -133,8 +151,14 @@ ConsoleView::ConsoleView()
         YGNodeStyleSetMinWidth(node, 0);
     });
     input_->SetShortcutHandler([this](TextCommand command) { return HandleShortcut(command); });
-    bar->AddChild(input_);
-    AddChild(bar);
+    input_->SetBeforeEdit([this] {
+        if (output_->GetScrollOffset() < output_->GetScrollLimit() ||
+            output_->IsScrollAnimating()) {
+            output_->ScrollToIndex(published_count_);
+        }
+    });
+    command_row_->AddChild(input_);
+    AddChild(command_row_);
     SetConsoleFont("font-family", font_family_);
     SetConsoleFont("font-size", font_size_);
 }
@@ -144,6 +168,7 @@ ConsoleView::ConsoleView()
  */
 ConsoleView::~ConsoleView() {
     input_->SetShortcutHandler({});
+    input_->SetBeforeEdit({});
     output_->SetAccessibleRows({});
     output_->SetItems(0, {}, {});
 }
@@ -200,6 +225,9 @@ bool ConsoleView::SetAttribute(std::string_view name, std::string_view value) {
         return input_->SetAttribute("text-color", value);
     }
     if (name == "placeholder" || name == "placeholder-color" || name == "accent-color") {
+        return input_->SetAttribute(name, value);
+    }
+    if (name == "caret-style") {
         return input_->SetAttribute(name, value);
     }
     if (name == "smooth-scrolling" || name == "scrollbar" || name.starts_with("scrollbar-")) {
@@ -411,6 +439,7 @@ bool ConsoleView::SubmitCommand() {
     }
     const auto prompt = prompt_->GetText();
     AppendLine(prompt.empty() ? command : std::string(prompt) + " " + command);
+    ScrollToBottom();
     if (EmitEvent("command", command) && handler) {
         (*handler)(command);
     }
@@ -436,6 +465,32 @@ bool ConsoleView::OnFrame(Window::Clock::time_point timestamp) {
         PublishOutput();
     }
     return false;
+}
+
+/**
+ * @brief Keep paint, hit testing and IME geometry on the same scrolled prompt position.
+ * @param child Direct child in the terminal surface.
+ * @return Logical translation relative to Yoga's viewport-local origin.
+ */
+SkPoint ConsoleView::GetChildOffset(const Element& child) const noexcept {
+    if (&child != command_row_.get()) {
+        return SkPoint::Make(0, 0);
+    }
+    const auto top = static_cast<double>(published_count_) * published_row_height_;
+    return SkPoint::Make(0, static_cast<float>(top - output_->GetScrollOffset()));
+}
+
+/**
+ * @brief Scroll the same viewport when the pointer is on the editable line.
+ * @param event Pointer event in console-local coordinates.
+ * @return True when the transcript moved or began scrolling.
+ */
+bool ConsoleView::OnPointer(const PointerEvent& event) {
+    return event.type_ == PointerEvent::Type::SCROLL &&
+           command_row_->GetBounds()
+               .makeOffset(GetChildOffset(*command_row_))
+               .contains(event.x_, event.y_) &&
+           output_->OnPointer(event);
 }
 
 /**
@@ -480,7 +535,7 @@ bool ConsoleView::SetConsoleFont(std::string_view name, std::string_view value) 
     } else {
         font_size_.assign(value);
         row_height_ = std::max(1.f, std::ceil(*Detail::ParseNumber(value) * 1.5f));
-        input_->EditLayout([&](YGNodeRef node) { YGNodeStyleSetHeight(node, row_height_ + 8); });
+        input_->EditLayout([&](YGNodeRef node) { YGNodeStyleSetHeight(node, row_height_); });
     }
     reset_rows_ = true;
     RequestOutputUpdate();
@@ -524,8 +579,7 @@ std::string_view ConsoleView::ReadPublishedLine(std::size_t index) const noexcep
  */
 void ConsoleView::PublishOutput() {
     const auto offset = output_->GetScrollOffset();
-    const auto bottom = static_cast<double>(published_count_) * published_row_height_ -
-                        output_->GetBounds().height();
+    const auto bottom = output_->GetScrollLimit();
     const bool seek = std::exchange(seek_tail_, false) ||
                       (follow_tail_ && offset + 1 >= bottom && !output_->IsScrollAnimating());
     const auto removed = std::exchange(evicted_rows_, 0);
@@ -536,6 +590,7 @@ void ConsoleView::PublishOutput() {
 
     if (published_row_height_ != row_height_) {
         output_->SetRowHeight(row_height_);
+        output_->SetEndInset(row_height_ + kVerticalInset);
     }
     const bool modelChanged = count != published_count_ || removed != 0;
     if (rebuild || (modelChanged && !output_->SetUniformItemCount(count, removed))) {

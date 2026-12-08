@@ -6,6 +6,7 @@
 #ifndef NXR_SCENE_TRANSFORMS_H
 #define NXR_SCENE_TRANSFORMS_H
 
+#include "../adapter/raster-material.h"
 #include "../adapter/frame.h"
 #include "clip-scale.h"
 #include "camera/projection.h"
@@ -18,6 +19,21 @@ namespace XOS::Nerion::Detail {
 class LodHistory;
 
 /**
+ * @brief Identify the camera part of an appended scene draw range.
+ */
+struct SceneDrawRange {
+    /**
+     * @brief Number of camera draws before any shadow-only packets.
+     */
+    std::size_t count_{};
+
+    /**
+     * @brief Absolute position of the first transmission backdrop consumer, if present.
+     */
+    std::optional<std::size_t> transmission_start_;
+};
+
+/**
  * @brief Append camera-sorted draw queues and capture the view's world-space lights.
  * @param scene Scene graph to traverse.
  * @param camera Camera controlling projection, layers and LOD.
@@ -27,24 +43,29 @@ class LodHistory;
  * @param targetSize Full raster target used by fragment coordinates and off-center projection.
  * @param preserveOffscreen Whether world-space indirect lighting reads off-screen geometry.
  * @param pixelRatio Physical pixels per logical View unit.
+ * @param logicalHeight Logical View height used for perspective point attenuation.
  * @param draws Output buffer of material and deformation packets.
+ * @param clipping Frame storage for projected material clipping blocks.
  * @param lighting Output buffer of lights visible to this camera.
  * @param shadows Optional generated shadow plan.
  * @param previousLods This View's last accepted automatic selections.
  * @param nextLods This paint's staged selections.
  * @param coverageOnly Collect raster coverage without evaluating lights or sorting for blending.
- * @return Absolute index where opaque rendering ends, if this view contains transmission.
+ * @return Camera draw count and optional transmission start. The output can also contain
+ * standalone shadow caster packets beyond the camera range.
  */
-[[nodiscard]] std::optional<std::size_t> AppendSceneDraws(
+[[nodiscard]] SceneDrawRange AppendSceneDraws(
     const Scene&                 scene,
-    const XOS::Nerion::Camera&           camera,
+    const XOS::Nerion::Camera&   camera,
     float                        aspect,
     ClipScale                    viewport,
     PixelSize                    raster,
     PixelSize                    targetSize,
     bool                         preserveOffscreen,
     float                        pixelRatio,
+    float                        logicalHeight,
     std::vector<Draw>&           draws,
+    std::vector<RasterMaterial>& clipping,
     SceneLighting&               lighting,
     std::unique_ptr<ShadowPlan>& shadows,
     const LodHistory&            previousLods,

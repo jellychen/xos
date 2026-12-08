@@ -56,6 +56,12 @@ Result<bool, std::error_code> IoPoller::Register(std::uint64_t id, int fd, short
         return RegisterResult::Failure(std::make_error_code(std::errc::no_buffer_space));
     }
 
+    // Request the read-half EOF indication when poll exposes it.
+#ifdef POLLRDHUP
+    if ((mask & POLLIN) != 0) {
+        mask |= POLLRDHUP;
+    }
+#endif
     // Keep the arrays aligned if the second append fails.
     poll_entries_.push_back({fd, mask, 0});
     try {
@@ -148,7 +154,12 @@ std::size_t IoPoller::WaitWithPoll(int timeoutMs) {
     for (std::size_t scanned = 0; scanned < total && count < limit; ++scanned) {
         const auto index = poll_cursor_;
         poll_cursor_     = (poll_cursor_ + 1) % total;
-        const short mask = poll_entries_[index + 1].revents;
+        short mask       = poll_entries_[index + 1].revents;
+#ifdef POLLRDHUP
+        if ((mask & POLLRDHUP) != 0) {
+            mask = static_cast<short>((mask & ~POLLRDHUP) | POLLIN | POLLHUP);
+        }
+#endif
         if (mask != 0) {
             ready_[count++] = {poll_ids_[index], mask};
         }

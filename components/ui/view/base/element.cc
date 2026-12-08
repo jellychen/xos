@@ -5,6 +5,8 @@
 
 #include "element.h"
 
+#include "../../animation/animation-tracks.h"
+#include "../../animation/state-transition.h"
 #include "element-spatial-index.h"
 #include "element-transform.h"
 
@@ -768,14 +770,19 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
     if (frame_sources_ == 0 || !IsPresented() || bounds_.isEmpty()) {
         return false;
     }
-    const bool properties = !animations_.empty() && AdvanceAnimations(timestamp, paced);
+    const bool properties =
+        animations_ && animations_->active_ != 0 && AdvanceAnimations(timestamp, paced);
+    const bool transition = state_transition_ && state_transition_->running_ &&
+                            AdvanceStateTransition(timestamp, paced);
     const bool content    = automatic_frame_ && OnFrame(timestamp);
     if (content || frame_animated_) {
         MarkPaintDirty();
     }
     frame_animated_ = content;
-    bool more       = properties || content;
-    const auto ownSources = static_cast<std::size_t>(automatic_frame_) + !animations_.empty();
+    bool       more       = properties || transition || content;
+    const auto ownSources = static_cast<std::size_t>(automatic_frame_) +
+                            (animations_ && animations_->active_ != 0) +
+                            (state_transition_ && state_transition_->running_);
     if (frame_sources_ == ownSources) {
         return more;
     }

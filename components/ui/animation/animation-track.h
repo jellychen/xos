@@ -6,14 +6,40 @@
 #ifndef NXR_UI_VIEW_ANIMATION_TRACK_H
 #define NXR_UI_VIEW_ANIMATION_TRACK_H
 
-#include "easing.h"
-#include "../platform/window.h"
+#include "animation-timeline.h"
+
+#include <functional>
 
 namespace XOS::UI {
 
 class Element;
 
 namespace Detail {
+
+/**
+ * @brief Identifies the set of base properties controlled by a managed track.
+ */
+enum class AnimationProperty {
+    /**
+     * @brief Unnamed caller-supplied callback, independently cancellable by ID.
+     */
+    CUSTOM = 0,
+
+    /**
+     * @brief Base opacity interpolation.
+     */
+    OPACITY = 1,
+
+    /**
+     * @brief Base affine matrix interpolation.
+     */
+    TRANSFORM = 2,
+
+    /**
+     * @brief Opacity and transform sharing one playback track.
+     */
+    OPACITY_AND_TRANSFORM = 3,
+};
 
 /**
  * @brief Keeps callbacks and timing alive while a property animation is being dispatched.
@@ -25,19 +51,9 @@ struct AnimationTrack {
     std::uint64_t id_;
 
     /**
-     * @brief Monotonic start time for interpolation.
+     * @brief Playback time and timing curve for this track.
      */
-    Window::Clock::time_point start_;
-
-    /**
-     * @brief Positive running time of the track.
-     */
-    Window::Clock::duration duration_;
-
-    /**
-     * @brief Timing function that maps elapsed fraction to progress.
-     */
-    Easing easing_;
+    AnimationTimeline timeline_;
 
     /**
      * @brief Receives the latest progress on the UI thread.
@@ -48,8 +64,25 @@ struct AnimationTrack {
      * @brief Invoked once after the final update when the track completes normally.
      */
     std::function<void(Element&)> complete_;
-};
 
+    /**
+     * @brief Initial span without clips, skipped during automatic playback.
+     */
+    std::chrono::milliseconds first_sample_{};
+
+    /**
+     * @brief ID of the property controlled by a built-in track.
+     */
+    AnimationProperty property_ = AnimationProperty::CUSTOM;
+
+    /**
+     * @brief Find when the track can first affect a property during automatic playback.
+     * @return Monotonic time of the first drawable sample.
+     */
+    [[nodiscard]] std::chrono::steady_clock::time_point GetFirstSample() const noexcept {
+        return timeline_.GetStart() + first_sample_;
+    }
+};
 }
 }
 

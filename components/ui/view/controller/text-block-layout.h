@@ -131,12 +131,14 @@ public:
     void ClearPreedit() noexcept;
 
     /**
-     * @brief Update an indexed block when an edit leaves its line breaks intact.
+     * @brief Update an indexed block when the replacement preserves its outer boundaries.
      * @param offset Inclusive UTF-16 start in the previous display text.
      * @param erased Number of removed UTF-16 code units.
      * @param inserted Replacement text.
+     * @return True when the index and cached document were updated in place.
      */
-    void UpdateSpan(std::size_t offset, std::size_t erased, std::u16string_view inserted) noexcept;
+    [[nodiscard]] bool
+    UpdateSpan(std::size_t offset, std::size_t erased, std::u16string_view inserted) noexcept;
 
     /**
      * @brief Read the total logical height including estimates for unmeasured blocks.
@@ -189,7 +191,36 @@ public:
      */
     void Visit(float y, float height, const std::function<void(Block)>& visit);
 
+    /**
+     * @brief Resolve a wrapped visual line using the current display index.
+     * @param query Whether to resolve a line number or a display UTF-16 offset.
+     * @param position Zero-based value in the display document.
+     * @return Visual line with its half-open range in the display document.
+     */
+    [[nodiscard]] std::optional<AccessibilityTextLine> GetVisualLine(
+        AccessibilityTextLineQuery query,
+        std::size_t                position);
+
 private:
+
+    /**
+     * @brief Translate a block's first offset through the active display overlay.
+     * @param index Valid paragraph block index.
+     * @return Start of the block in the displayed text.
+     */
+    [[nodiscard]] std::size_t GetDisplayBlockStart(std::size_t index) const noexcept;
+
+    /**
+     * @brief Discard cached visual counts at and after the changed block.
+     * @param index First block that can rewrap or inherit changed formatting.
+     */
+    void InvalidateVisualLinesFrom(std::size_t index) noexcept;
+
+    /**
+     * @brief Extend the exact visual line prefix by one block on explicit request.
+     * @return True when another block was indexed.
+     */
+    bool AppendVisualLineCount();
 
     /**
      * @brief Find a UTF-16 position in the indexed text before applying any local preedit.
@@ -208,9 +239,10 @@ private:
     /**
      * @brief Resolve the exact height and shape of an indexed block on demand.
      * @param index Current block index.
+     * @param measureHeight True to publish its exact height to the scrolling layout.
      * @return Borrowed shaped block.
      */
-    [[nodiscard]] Block Shape(std::size_t index);
+    [[nodiscard]] Block Shape(std::size_t index, bool measureHeight = true);
 
     /**
      * @brief Indexed base text, or the materialized display text on the full layout path.
@@ -231,6 +263,11 @@ private:
      * @brief Hard line count of each indexed block, in the same order as its UTF-16 range.
      */
     std::vector<std::uint8_t> line_counts_;
+
+    /**
+     * @brief Exact cumulative wrapped line counts, extended by explicit line queries.
+     */
+    std::vector<std::size_t> visual_line_prefix_;
 
     /**
      * @brief Cumulative heights initialized from per-block estimates and updated on measurement.

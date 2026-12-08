@@ -101,6 +101,14 @@ void ArmConsoleInterrupt() noexcept {
 }
 
 #if !defined(MINIOS_ARM_VERSATILE)
+
+/**
+ * @brief Completes bounded serial transmissions for tcdrain and TCSADRAIN.
+ */
+void DrainVirtConsole() noexcept {
+    DrainPl011(kUartBase);
+}
+
 /**
  * @brief Routes an Arm virt IRQ to the boot CPU and enables its GIC entry.
  * @param interrupt GIC interrupt ID.

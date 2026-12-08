@@ -6,9 +6,9 @@
 #ifndef NXR_SCENE_WIDE_LINE_CULLING_H
 #define NXR_SCENE_WIDE_LINE_CULLING_H
 
-#include "../adapter/wide-line-range.h"
 #include "../core/matrix.h"
 #include "../core/pixel-size.h"
+#include "draw-range.h"
 
 #include <optional>
 #include <vector>
@@ -37,10 +37,11 @@ public:
      * @param geometry Wide-line geometry with shared endpoint bounds.
      * @param clipFromLocal Centered local-to-clip transform used by the color pass.
      * @param width The screen-space stroke width in logical View units.
-     * @return Nullopt for one full draw, an empty vector when culled, or ordered buffer ranges.
+     * @param selected Nonempty authored interval in the shared stroke stream.
+     * @return Nullopt for the whole interval, an empty vector when culled, or ordered ranges.
      */
-    [[nodiscard]] std::optional<std::vector<WideLineRange>>
-    Select(const Geometry& geometry, const Matrix& clipFromLocal, float width) const;
+    [[nodiscard]] std::optional<std::vector<DrawRange>>
+    Select(const Geometry& geometry, const Matrix& clipFromLocal, float width, DrawRange selected) const;
 
 private:
 

@@ -7,6 +7,7 @@
 #define NXR_NET_PROTOCOL_HTTP_HTTP_COMPLETION_H
 
 #include "request-callbacks.h"
+#include "../../core/payload-reservation.h"
 
 #include <cstddef>
 #include <exception>
@@ -27,11 +28,6 @@ public:
      * @throws Error If the HTTP callback queue has reached capacity.
      */
     explicit HttpCompletion(RequestCallbacks callbacks);
-
-    /**
-     * @brief Return this request's reserved slot to the shared admission budget.
-     */
-    ~HttpCompletion();
 
     /**
      * @brief Retrieve the dispatch completion future once.
@@ -66,7 +62,7 @@ private:
     [[nodiscard]] bool ReserveResponse(const Response& response);
 
     /**
-     * @brief Release reserved payload space and settle the completion future.
+     * @brief Return the callback slot and payload space before settling the completion future.
      * @param failure Callback or request exception, or null on success.
      */
     void Finish(std::exception_ptr failure);
@@ -75,6 +71,11 @@ private:
      * @brief The request's optional handlers and the future's completion state.
      */
     RequestCallbacks callbacks_;
+
+    /**
+     * @brief Admission held while the callback or deferred handler release is outstanding.
+     */
+    PayloadReservation slot_;
 
     /**
      * @brief Promise settled after callback delivery.

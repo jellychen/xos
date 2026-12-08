@@ -7,6 +7,7 @@
 #define NXR_NET_PROTOCOL_PING_PENDING_PING_H
 
 #include "ping-client.h"
+#include "../../core/payload-reservation.h"
 #include "../../core/stop-token.h"
 
 #include <atomic>
@@ -26,17 +27,39 @@ public:
      */
     struct Delivery {
         /**
+         * @brief Reserve capacity for a full callback submission before starting any probes.
+         * @param count Number of callbacks in the submission.
+         * @return Reservation to partition across the individual deliveries.
+         * @throws Error If the callbacks would exceed the process-wide admission limit.
+         */
+        [[nodiscard]] static PayloadReservation Reserve(std::size_t count);
+
+        /**
          * @brief Take ownership of the application handler.
          * @param callback Function to dispatch for the completed probe.
+         * @param slot Reserved admission slot transferred to this delivery.
          * @throws std::bad_alloc If the completion state cannot be allocated.
          */
-        explicit Delivery(PingCallback callback);
+        Delivery(PingCallback callback, PayloadReservation&& slot);
+
+        /**
+         * @brief Return the admission slot before publishing completion of this delivery.
+         * @param failure Exception to deliver, or empty after a successful callback.
+         */
+        void Finish(std::exception_ptr failure = {});
 
         /**
          * @brief Owned handler and promise that records dispatch success or failure.
          */
         PingCallback       callback_;
         std::promise<void> promise_;
+
+    private:
+
+        /**
+         * @brief Admission held until dispatch ends, including exceptional exits.
+         */
+        PayloadReservation slot_;
     };
 
     /**

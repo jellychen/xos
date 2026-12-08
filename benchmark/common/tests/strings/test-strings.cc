@@ -115,6 +115,10 @@ void TestTransforms() {
     CHECK(XOS::Common::ZeroFill("+", 3) == "+00");
     CHECK(XOS::Common::ExpandTabs("ab\tc\r\tz\nx\t", 4) == "ab  c\r    z\nx   ");
     CHECK(XOS::Common::ExpandTabs("a\tb\n\t", 0) == "ab\n");
+    CHECK(XOS::Common::ExpandTabs("12345678\t\t\n\t!", 4) == "12345678        \n    !");
+    CHECK(XOS::Common::ExpandTabs("x\0y\tz"sv, 4) == "x\0y z"sv);
+    CHECK(XOS::Common::ExpandTabs("XX\r12345\tz", 4) == "XX\r12345   z");
+    CHECK(XOS::Common::ExpandTabs("\tx", 0) == "x");
 
     const auto table = XOS::Common::MakeTranslationTable("abc", "ABC");
     CHECK(XOS::Common::Translate("a(b)c", table, "()b") == "AC");

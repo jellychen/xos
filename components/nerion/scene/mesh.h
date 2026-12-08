@@ -14,6 +14,7 @@
 
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace XOS::Nerion {
 
@@ -69,6 +70,13 @@ public:
      * @brief Assign a material or edit its color, texture and shading parameters between frames.
      */
     MeshMaterial material_;
+
+    /**
+     * @brief Assign materials by Geometry::AddGroup slot when this array is populated.
+     * @details Missing or hidden slots draw nothing. Clear the vector to use material_ over the
+     * ordinary draw range again. All groups use this mesh's pose and its existing vertex data.
+     */
+    std::vector<MeshMaterial> materials_;
 
     /**
      * @brief Joint binding for a geometry containing skin vertices.

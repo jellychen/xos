@@ -5,6 +5,8 @@
 
 #include "ui/view/container/list-row-heights.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
@@ -84,6 +86,68 @@ bool CheckEstimatedHeightBatches() {
            index.GetTop(kRows) == end && index.GetTop(kRows + 1) == end + 80.5;
 }
 
+/**
+ * @brief Compare rolling indices against a direct model, including compaction and repopulation.
+ * @param estimated True to mix measured rows and estimated gaps.
+ * @return True when height changes and exact boundaries survive prefix removal.
+ */
+bool CheckRollingHeightIndex(bool estimated) {
+    constexpr std::size_t  kCount    = 1025;
+    constexpr double       kInfinity = std::numeric_limits<double>::infinity();
+    Detail::ListRowHeights index;
+    std::vector<float>     sampled(kCount, estimated ? 0.f : 28.f);
+    if (!(estimated ? index.AssignEstimated(kCount, 28) : index.Assign(sampled))) {
+        return false;
+    }
+    for (std::size_t pass = 0; pass < 26; ++pass) {
+        const auto         dropped  = pass + 1 == 26 ? sampled.size() : 3 + (pass * 91) % 700;
+        const auto         appended = pass + 1 == 26 ? 0 : (dropped + 17);
+        const bool         known    = !estimated || pass % 2 != 0;
+        std::vector<float> batch(appended, known ? 31.25f : 0.f);
+        if (!(known ? index.Append(batch) : index.AppendEstimated(appended))) {
+            return false;
+        }
+        index.DropPrefix(dropped);
+        sampled.erase(sampled.begin(), sampled.begin() + dropped);
+        sampled.insert(sampled.end(), batch.begin(), batch.end());
+        if (sampled.empty()) {
+            break;
+        }
+        const std::array change{16.25f, 33.75f, 42.5f};
+        const auto       first = (pass * 67) % (sampled.size() - change.size() + 1);
+        if (!index.SetRange(first, change)) {
+            return false;
+        }
+        std::ranges::copy(change, sampled.begin() + first);
+        index.UpdateEstimate();
+
+        double      knownExtent = 0;
+        std::size_t measured    = 0;
+        for (const auto height : sampled) {
+            knownExtent += height;
+            measured += height != 0;
+        }
+        const auto estimatedHeight = knownExtent / measured;
+        double     top             = 0;
+        for (std::size_t row = 0; row < sampled.size(); ++row) {
+            const auto boundary = index.GetTop(row);
+            if (std::abs(top - boundary) > 1e-7 || index.GetKnownHeight(row) != sampled[row] ||
+                index.Find(boundary, false) != row || index.Find(boundary, true) != row ||
+                (row != 0 && (index.Find(std::nextafter(boundary, 0.0), false) != row - 1 ||
+                              index.Find(std::nextafter(boundary, kInfinity), true) != row + 1))) {
+                return false;
+            }
+            top += sampled[row] != 0 ? sampled[row] : estimatedHeight;
+        }
+        if (std::abs(top - index.GetTop(sampled.size())) > 1e-7) {
+            return false;
+        }
+    }
+    const std::array invalid{42.f, 0.f};
+    const std::array restart{15.5f, 23.25f};
+    return sampled.empty() && !index.IsEmpty() && index.GetTop(0) == 0 && !index.Append(invalid) &&
+           index.Append(restart) && index.GetTop(2) == 38.75 && index.IsEstimated() == estimated;
+}
 }
 
 /**
@@ -151,7 +215,8 @@ bool CheckListHeightIndex() {
     return index.GetHeight(10) == 16 && index.GetHeight(20) == 32 && index.GetTop(11) == 336 &&
            index.Find(340, false) == 11 && index.Find(384, true) == 12 &&
            index.GetTop(kEstimatedRows) == 1600000 && index.Append(60) &&
-           index.GetTop(kEstimatedRows + 1) == 1600060 && CheckEstimatedHeightBatches();
+           index.GetTop(kEstimatedRows + 1) == 1600060 && CheckEstimatedHeightBatches() &&
+           CheckRollingHeightIndex(false) && CheckRollingHeightIndex(true);
 }
 
 /**
@@ -193,6 +258,34 @@ bool CheckListHeightPerformance(std::ostream& output) {
                    << (estimated ? " estimated" : " indexed") << " heights (us/update) "
                    << std::fixed << std::setprecision(3) << elapsed / runs << '\n';
         }
+    }
+    constexpr std::size_t    kRollingRows = 200000;
+    constexpr std::size_t    kBatch       = 512;
+    constexpr std::size_t    kBatches     = 2000;
+    const std::vector<float> steady(kRollingRows, 28.5f);
+    const std::vector<float> suffix(kBatch, 28.5f);
+    for (const bool estimated : {false, true}) {
+        Detail::ListRowHeights index;
+        std::vector<double>    times(kBatches);
+        if (!(estimated ? index.AssignEstimated(kRollingRows, 28.5f) : index.Assign(steady))) {
+            return false;
+        }
+        for (auto& elapsed : times) {
+            const auto start = Clock::now();
+            if (!(estimated ? index.AppendEstimated(kBatch) : index.Append(suffix))) {
+                return false;
+            }
+            index.DropPrefix(kBatch);
+            elapsed = Microseconds(Clock::now() - start).count();
+            if (index.GetTop(kRollingRows) != kRollingRows * 28.5 ||
+                index.Find(100000 * 28.5 + .5, false) != 100000) {
+                return false;
+            }
+        }
+        std::ranges::sort(times);
+        output << kRollingRows << (estimated ? " estimated" : " indexed")
+               << " rows, append and expire " << kBatch << " (us/batch) p50 " << times[kBatches / 2]
+               << " p95 " << times[kBatches * 95 / 100 - 1] << " max " << times.back() << '\n';
     }
     return true;
 }

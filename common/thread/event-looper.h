@@ -27,6 +27,8 @@ class HarmonyHostEventLooper;
  * @details Create, drive and destroy on the same thread. Producers may use the task runner
  *          from other threads and may call Quit() while the EventLooper is alive.
  *          Only one EventLooper may be registered per thread.
+ *          A due timer yields a bounded number of turns to earlier tasks, including tasks
+ *          submitted with deadlines already in the past.
  */
 class EventLooper final {
 public:
@@ -46,7 +48,7 @@ public:
     struct DescriptorEvents {
         bool readable_;  ///< Data or end of stream can be read.
         bool writable_;  ///< A write can make progress.
-        bool hangup_;    ///< The peer has closed its side.
+        bool hangup_;    ///< The OS reported peer disconnect or write shutdown.
         bool error_;     ///< The OS reported a descriptor error.
     };
 

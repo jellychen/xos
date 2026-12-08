@@ -7,6 +7,8 @@
 
 #include "net/socket.h"
 
+#include "abi/poll.h"
+
 #include "net/datagram.h"
 #include "net/socket-address.h"
 #include "net/tcp-socket.h"
@@ -85,14 +87,17 @@ uint16_t AllocatePort() noexcept {
  * @return Caller-local descriptor or negated error.
  */
 int Open(Process& process, const uint64_t* args) noexcept {
-    if (args[0] != kInet || args[1] != kDatagram || (args[2] != 0 && args[2] != Abi::kUdp)) {
+    if (args[0] != kInet || (args[1] & ~kSocketCreationFlags) != kDatagram ||
+        (args[2] != 0 && args[2] != Abi::kUdp)) {
         return -kUnsupported;
     }
 
     for (Socket& socket : g_sockets) {
         if (socket.references_ == 0) {
-            static_cast<OpenDescription&>(socket) = {DescriptorKind::SOCKET, 0, nullptr};
-            const int fd                          = ClaimDescriptor(process, socket);
+            const unsigned status                 = kReadWrite | (args[1] & kOpenNonblock);
+            static_cast<OpenDescription&>(socket) = {DescriptorKind::SOCKET, 0, nullptr, status};
+            const int fd                          = ClaimDescriptor(
+                process, socket, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
             if (fd < 0) {
                 return -kFileLimit;
             }
@@ -173,21 +178,25 @@ int Send(Socket& socket, const Process& process, const uint64_t* args) noexcept 
  * @brief Receives one packet, waiting on an empty queue unless MSG_DONTWAIT was requested.
  * @param socket Socket receiving the packet.
  * @param process Caller owning the destination memory.
- * @param args Saved recvfrom arguments.
+ * @param call Read, recv or recvfrom.
+ * @param args Saved arguments for the requested operation.
  * @return Received byte count, a semantic error or kWaitForIo.
  */
-int Receive(Socket& socket, Process& process, const uint64_t* args) noexcept {
-    if ((args[3] & ~static_cast<uint64_t>(kDontWait)) != 0) {
+int Receive(Socket& socket, Process& process, Syscall call, const uint64_t* args) noexcept {
+    const uint64_t flags = call == Syscall::READ ? 0 : args[3];
+    if ((flags & ~static_cast<uint64_t>(kDontWait)) != 0) {
         return -kUnsupported;
     }
     if (socket.count_ == 0) {
-        return (args[3] & kDontWait) != 0 ? -kAgain : kWaitForIo;
+        return (flags & kDontWait) != 0 || (socket.status_ & kOpenNonblock) != 0 ? -kAgain
+                                                                                 : kWaitForIo;
     }
 
     const Datagram& packet = socket.packets_[socket.head_];
     const size_t    copied = packet.length_ < args[2] ? packet.length_ : args[2];
     if (!process.space_.Allows(args[1], copied, MemoryAccess::READ_WRITE) ||
-        !WriteEndpoint(process.space_, packet.source_, args[4], args[5]) ||
+        (call == Syscall::RECVFROM &&
+         !WriteEndpoint(process.space_, packet.source_, args[4], args[5])) ||
         !process.space_.Write(args[1], packet.bytes_, copied)) {
         return -kFault;
     }
@@ -240,7 +249,7 @@ bool DeliverDatagram(
  * @return Signed ABI result.
  */
 int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noexcept {
-    if ((call == Syscall::SOCKET && args[1] == kStream) ||
+    if ((call == Syscall::SOCKET && (args[1] & ~kSocketCreationFlags) == kStream) ||
         (call != Syscall::SOCKET && GetDescriptor(process, args[0]) == DescriptorKind::STREAM)) {
         return DispatchTcpSocket(process, call, args);
     }
@@ -254,9 +263,36 @@ int64_t DispatchSocket(Process& process, Syscall call, const uint64_t* args) noe
     switch (call) {
     case Syscall::BIND:     return Bind(*socket, process, args);
     case Syscall::SENDTO:   return Send(*socket, process, args);
-    case Syscall::RECVFROM: return Receive(*socket, process, args);
-    default:                return -kUnsupported;
+    case Syscall::READ:
+    case Syscall::RECV:
+    case Syscall::RECVFROM: return Receive(*socket, process, call, args);
+    case Syscall::WRITE:
+    case Syscall::SEND:     return -kDestinationRequired;
+    case Syscall::GETSOCKNAME:
+        return ReadSocketName(process.space_, socket->local_, args[1], args[2]);
+    case Syscall::GETPEERNAME: return -kNotConnected;
+    case Syscall::GETSOCKOPT:
+        if (args[1] == kSocketLevel && (args[2] == kSocketType || args[2] == kSocketError)) {
+            return WriteSocketOption(
+                process.space_, args[2] == kSocketType ? kDatagram : 0, args[3], args[4]);
+        }
+        return -kNoProtocolOption;
+    default: return -kUnsupported;
     }
+}
+
+/**
+ * @brief Reports socket readiness without dequeuing pending input.
+ * @param description Valid shared socket description.
+ * @param requested Requested readiness bits.
+ * @return Readiness of the datagram queue or TCP control block.
+ */
+uint16_t SocketEvents(OpenDescription& description, uint16_t requested) noexcept {
+    if (description.kind_ == DescriptorKind::STREAM) {
+        return TcpSocketEvents(description, requested);
+    }
+    const auto& socket = static_cast<const Socket&>(description);
+    return kPollWriteMask | (socket.count_ != 0 ? kPollReadMask : 0);
 }
 
 }  // namespace XOS::MiniOS::Detail

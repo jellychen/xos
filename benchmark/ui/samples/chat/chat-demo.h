@@ -59,8 +59,11 @@ public:
     /**
      * @brief Populate both virtual lists with a reproducible large local data set.
      * @param count Logical number of conversations and active history entries.
+     * @param historyHead Optional first logical record in a ring-backed benchmark history.
      */
-    void PopulateStressData(std::size_t count);
+    void PopulateStressData(
+        std::size_t                               count,
+        const std::shared_ptr<const std::size_t>& historyHead = {});
 
     /**
      * @brief Measure scrolling, resizing and input with the large model already installed.
@@ -70,13 +73,15 @@ public:
     [[nodiscard]] bool CheckPerformance(std::ostream& output);
 
     /**
-     * @brief Exercise the 50,000-item scenario through the normal native event loop.
+     * @brief Exercise the large-list scenario through the normal native event loop.
      * @param app Application owning the native desktop loop.
      * @param window Native window receiving the frames.
      * @param host Attached host for the chat views and input events.
      * @param output Stream for timings, resource use and failed checks.
+     * @param itemCount Number of logical entries in each list, at least 50,000.
      * @param nativeKeyboard Measure desktop keyboard dispatch at idle and during batch scrolling.
      * @param verifiedRenderer Required renderer when enforcing timing limits, or empty to report.
+     * @param rolling True to append and expire records during the batch phases.
      * @return True after all scenarios submit frames and meet the enabled checks.
      */
     [[nodiscard]] bool CheckNativePerformance(
@@ -84,8 +89,10 @@ public:
         Window&                   window,
         ElementHost&              host,
         std::ostream&             output,
+        std::size_t               itemCount,
         bool                      nativeKeyboard,
-        std::optional<RenderMode> verifiedRenderer);
+        std::optional<RenderMode> verifiedRenderer,
+        bool                      rolling);
 
 private:
 
@@ -130,8 +137,9 @@ private:
 
     /**
      * @brief Install the selected conversation as a variable-height virtual list.
+     * @param historyHead Optional first logical record if the backing vector is a ring.
      */
-    void UpdateHistory();
+    void UpdateHistory(const std::shared_ptr<const std::size_t>& historyHead = {});
 
     /**
      * @brief Load each image file at most once for reuse across virtual rows.

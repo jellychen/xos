@@ -18,11 +18,22 @@ void ConsoleInput::SetShortcutHandler(std::function<bool(TextCommand)> handler) 
 }
 
 /**
+ * @brief Connect the viewport callback used before processing terminal input.
+ * @param handler Borrowed viewport operation owned until disconnected.
+ */
+void ConsoleInput::SetBeforeEdit(std::function<void()> handler) {
+    before_edit_ = std::move(handler);
+}
+
+/**
  * @brief Submit or recall commands when native composition has finished.
  * @param event Portable text input or command.
  * @return True if the event was handled.
  */
 bool ConsoleInput::OnTextInput(const TextInputEvent& event) {
+    if (before_edit_ && event.type_ != TextInputEvent::Type::UNMARK) {
+        before_edit_();
+    }
     if (event.type_ == TextInputEvent::Type::COMMAND) {
         const auto command = event.command_;
         if (HasMarkedText()) {

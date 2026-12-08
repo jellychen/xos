@@ -478,6 +478,12 @@ float LineAnalyticCoverage(int flags) {
 #endif
 
 void main() {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        gl_FragCoord, sceneRaster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard;
+    }
     int flags = LineFlags();
     #ifdef NXR_WIDE_LINE_QUAD
     vec2 pixel = gl_FragCoord.xy;
@@ -522,9 +528,11 @@ void main() {
     #else
     vec4 tint = vertexColor;
     #endif
-    float alpha = coverage * ((flags & 8) != 0 ? clamp(tint.a, 0.0, 1.0) : 1.0);
-    float visibility = NxrFogVisibility(gl_FragCoord, sceneFog, (flags & 64) != 0);
-    outputColor = NxrFogged(vec4(tint.rgb * alpha, alpha), sceneFog, visibility);
+    float alpha = coverage * clipCoverage * (((flags & 8) != 0 || alphaToCoverage) ? clamp(tint.a, 0.0, 1.0) : 1.0);
+    float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, (flags & 64) != 0);
+    outputColor = alphaToCoverage
+        ? NxrCoverageColor(vec4(tint.rgb, alpha), sceneRaster.fog, visibility, rasterMaterial.coverage.y > 0.0)
+        : NxrFogged(vec4(tint.rgb * alpha, alpha), sceneRaster.fog, visibility);
 }
 )glsl";
 

@@ -23,11 +23,12 @@ inline constexpr auto kSpriteShading = R"shader(
  * @param opacity Combined material and inherited opacity.
  * @param cutoff Minimum authored alpha, or zero to disable masking.
  * @param transparent Whether to preserve texture coverage for blending.
+ * @param rasterCoverage Smoothing state, premultiplication and plane opacity in XYZ.
  * @return Premultiplied linear color for the current view.
  */
 float4 NxrSpriteColor(NXR_BASE_ALPHA_PARAMETERS float4 tint, float2 uv, float2 alphaUv,
                       float4 raster, NxrFogData fog, int maps, float opacity, float cutoff,
-                      bool transparent) {
+                      bool transparent, float4 rasterCoverage) {
     if ((maps & 1) != 0) {
         tint *= NXR_SAMPLE(baseMap, uv);
     }
@@ -36,6 +37,14 @@ float4 NxrSpriteColor(NXR_BASE_ALPHA_PARAMETERS float4 tint, float2 uv, float2 a
     }
     // Sampling comes first so surviving fragments use stable texture derivatives.
     float coverage = clamp(tint.a * opacity, 0.0, 1.0);
+    if (rasterCoverage.x > 0.0) {
+        float alpha = NxrAlphaCoverage((coverage) * rasterCoverage.z, cutoff);
+        if (alpha == 0.0) {
+            NXR_DISCARD();
+        }
+        float visibility = NxrFogVisibility(raster, fog, (maps & 524288) != 0);
+        return NxrCoverageColor(float4(tint.rgb, alpha), fog, visibility, rasterCoverage.y > 0.0);
+    }
     if (NXR_ALPHA_TEST && coverage < cutoff) {
         NXR_DISCARD();
     }

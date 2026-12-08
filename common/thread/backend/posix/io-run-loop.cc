@@ -112,21 +112,28 @@ struct PosixIoRunLoop::Impl {
     }
 
     /**
-     * @brief Dispatch at most one batch of ready tasks before giving descriptors a turn.
+     * @brief Dispatch ready work within a callback and elapsed-time budget.
+     * @return True if a task or timer ran before yielding to I/O or the host.
      * @throws Any exception raised by a task.
      */
     bool DispatchTasks() {
-        constexpr std::size_t kBatchSize = 32;
-        std::size_t           count      = 0;
-        for (; count < kBatchSize && !quit_.load(); ++count) {
-            if (queue_.TryDispatchNativeTimer()) {
-                continue;
+        constexpr std::size_t kBatchSize   = 32;
+        constexpr auto        kBatchBudget = std::chrono::milliseconds(4);
+        const auto            budget       = Deadline::After(kBatchBudget);
+        std::size_t           count        = 0;
+        while (count < kBatchSize && !quit_.load()) {
+            if (!queue_.TryDispatchNativeTimer()) {
+                auto task = queue_.TryTake();
+                if (!task) {
+                    break;
+                }
+                std::move(task).Run();
             }
-            auto task = queue_.TryTake();
-            if (!task) {
+            ++count;
+            // A slow callback may already have spent the budget by itself.
+            if (budget.IsExpired()) {
                 break;
             }
-            std::move(task).Run();
         }
         return count != 0;
     }

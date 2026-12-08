@@ -5,6 +5,7 @@
 
 #include "chat-demo.h"
 #include "chat-keyboard-probe.h"
+#include "message-row.h"
 
 #include "ui/platform/application.h"
 #include "ui/platform/pointer-event.h"
@@ -19,6 +20,7 @@
 #include <numeric>
 #include <ostream>
 #include <span>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -31,7 +33,9 @@
 #elif defined(__APPLE__)
 #include <mach/mach.h>
 #else
+#include <cstdio>
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 #if defined(__linux__)
 #include "ui/platform/backend/linux/x11/x11-window.h"
@@ -108,6 +112,14 @@ enum class Phase {
      */
     RESTORE,
     /**
+     * @brief Confirm that the newest appended message can be realized after the timed workload.
+     */
+    ROLLING_TAIL,
+    /**
+     * @brief Wait for native commits to settle before reading retained memory.
+     */
+    SETTLE,
+    /**
      * @brief All interactions have been validated.
      */
     COMPLETE,
@@ -127,6 +139,8 @@ std::string_view GetPhaseName(Phase phase) noexcept {
     case Phase::RESIZE:          return "continuous resize";
     case Phase::MAXIMIZE:        return "maximize";
     case Phase::RESTORE:         return "restore";
+    case Phase::ROLLING_TAIL:    return "rolling history tail";
+    case Phase::SETTLE:         return "post-restore display ticks";
     case Phase::COMPLETE:        return "complete";
     }
     return "unknown";
@@ -214,33 +228,92 @@ std::string_view GetBackendName(BackendKind backend) noexcept {
 }
 
 /**
- * @brief Read the process's highest resident memory usage.
- * @return Peak resident or working set size in bytes, if available.
+ * @brief Process memory readings at one benchmark milestone.
  */
-std::optional<std::uint64_t> ReadPeakResidentBytes() noexcept {
+struct ResidentMemory {
+    /**
+     * @brief Current resident bytes, or working set on Win32.
+     */
+    std::optional<std::uint64_t> current_{};
+
+    /**
+     * @brief Highest resident byte count since launch, or peak working set on Win32.
+     */
+    std::optional<std::uint64_t> peak_{};
+
+    /**
+     * @brief Byte count charged to the process by the macOS memory ledger, if available.
+     */
+    std::optional<std::uint64_t> footprint_{};
+};
+
+/**
+ * @brief Read native process counters outside timed scrolling and input samples.
+ * @return Available current and peak counters in bytes.
+ */
+ResidentMemory ReadResidentMemory() noexcept {
+    ResidentMemory result;
 #if defined(_WIN32)
     PROCESS_MEMORY_COUNTERS memory{};
     memory.cb = sizeof(memory);
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) {
-        return memory.PeakWorkingSetSize;
+        result.current_ = memory.WorkingSetSize;
+        result.peak_    = memory.PeakWorkingSetSize;
     }
 #elif defined(__APPLE__)
-    mach_task_basic_info_data_t memory{};
-    mach_msg_type_number_t      count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(
-            mach_task_self(),
-            MACH_TASK_BASIC_INFO,
-            reinterpret_cast<task_info_t>(&memory),
-            &count) == KERN_SUCCESS) {
-        return memory.resident_size_max;
+    task_vm_info_data_t    memory{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&memory), &count) ==
+            KERN_SUCCESS &&
+        count >= TASK_VM_INFO_REV0_COUNT) {
+        result.current_ = memory.resident_size;
+        result.peak_    = memory.resident_size_peak;
+        if (count >= TASK_VM_INFO_REV1_COUNT) {
+            result.footprint_ = memory.phys_footprint;
+        }
     }
 #else
     rusage memory{};
     if (getrusage(RUSAGE_SELF, &memory) == 0 && memory.ru_maxrss >= 0) {
-        return static_cast<std::uint64_t>(memory.ru_maxrss) * 1024;
+        result.peak_ = static_cast<std::uint64_t>(memory.ru_maxrss) * 1024;
+    }
+#if defined(__linux__)
+    if (auto* statm = std::fopen("/proc/self/statm", "r")) {
+        const auto         pageSize = sysconf(_SC_PAGESIZE);
+        unsigned long long pages{};
+        if (pageSize > 0 && std::fscanf(statm, "%*s %llu", &pages) == 1) {
+            result.current_ = static_cast<std::uint64_t>(pages) * pageSize;
+        }
+        std::fclose(statm);
     }
 #endif
-    return std::nullopt;
+#endif
+    return result;
+}
+
+/**
+ * @brief Print available readings of one counter across the benchmark milestones.
+ * @param output Destination for the diagnostics.
+ * @param label Display name of the counter.
+ * @param milestones Named samples in chronological order.
+ * @param counter Which counter to report from every sample.
+ */
+void ReportResidentMemory(
+    std::ostream&                                                output,
+    std::string_view                                             label,
+    std::span<const std::pair<std::string_view, ResidentMemory>> milestones,
+    std::optional<std::uint64_t> ResidentMemory::* counter) {
+    constexpr double kMiB   = 1024.0 * 1024.0;
+    auto             prefix = label;
+    for (const auto& [stage, memory] : milestones) {
+        if (const auto value = memory.*counter) {
+            output << prefix << stage << ' ' << *value / kMiB;
+            prefix = ", ";
+        }
+    }
+    if (prefix != label) {
+        output << '\n';
+    }
 }
 
 /**
@@ -365,7 +438,7 @@ double ReportKeyboardSamples(
  * @param label Measured scrolling workload.
  * @param intervals Nonempty millisecond intervals, sorted in place for percentile reporting.
  * @param period Nominal duration of one output refresh in milliseconds.
- * @param verifyPerformance True to check the rate and bounds on slow frames.
+ * @param verifyPerformance True to check the rate against the display and bound slow frames.
  * @return True when reporting only or all cadence limits are met.
  */
 bool ReportCadence(
@@ -378,14 +451,21 @@ bool ReportCadence(
     const auto rate    = elapsed > 0 ? intervals.size() * 1000.0 / elapsed : 0;
     output << label << " rate: " << rate << " submits/s\n";
     const auto p95 = ReportSamples(output, label, intervals, period * 1.5);
-    // Use the reported output cadence so the time bounds also apply to high-refresh displays.
-    if (verifyPerformance &&
-        (rate < .95 * 1000 / period || p95 > 1.5 * period || intervals.back() > 3 * period)) {
-        output << "Performance budget exceeded for " << label
-               << " (rate below 95% of refresh, p95 above 1.5 periods or max above 3 periods).\n";
-        return false;
+    if (!verifyPerformance) {
+        return true;
     }
-    return true;
+    const auto refreshRate = 1000.0 / period;
+    const bool rateMatches = rate >= .95 * refreshRate && rate <= 1.05 * refreshRate;
+    if (!rateMatches) {
+        output << "Performance budget exceeded for " << label << " (rate " << rate
+               << " submits/s outside 95%-105% of " << refreshRate << " Hz).\n";
+    }
+    const bool gapsFit = p95 <= 1.5 * period && intervals.back() <= 3 * period;
+    if (!gapsFit) {
+        output << "Performance budget exceeded for " << label
+               << " (p95 above 1.5 periods or max above 3 periods).\n";
+    }
+    return rateMatches && gapsFit;
 }
 
 }
@@ -396,8 +476,10 @@ bool ReportCadence(
  * @param window Live chat window.
  * @param host Attached host for the XML view tree.
  * @param output Diagnostic stream for measurements and functional failures.
+ * @param itemCount Number of logical entries in each list, at least 50,000.
  * @param nativeKeyboard True to measure desktop keyboard input at idle and under concurrent load.
  * @param verifiedRenderer Required renderer when enforcing timing limits, or empty to report.
+ * @param rolling True to update the history with a bounded stream of new messages.
  * @return True when the requested workload meets the functional and enabled performance checks.
  */
 bool ChatDemo::CheckNativePerformance(
@@ -405,19 +487,25 @@ bool ChatDemo::CheckNativePerformance(
     Window&                   window,
     ElementHost&              host,
     std::ostream&             output,
+    std::size_t               itemCount,
     bool                      nativeKeyboard,
-    std::optional<RenderMode> verifiedRenderer) {
+    std::optional<RenderMode> verifiedRenderer,
+    bool                      rolling) {
     using Clock = Window::Clock;
     using namespace std::chrono_literals;
-    constexpr std::size_t kItemCount        = 50000;
+    constexpr std::size_t kRollingTailRoom  = 6000;
     constexpr std::size_t kWarmupFrames     = 12;
     constexpr std::size_t kScrollSamples    = 180;
     constexpr std::size_t kPlainSamples     = kScrollSamples / 2;
     constexpr std::size_t kUpdatedRows      = 512;
+    constexpr std::size_t kRollingRows      = 192;
+    constexpr std::size_t kLargeRollingRows = 640;
     constexpr std::size_t kEditSamples      = 32;
     constexpr std::size_t kMixedKeySpacing  = 3;
     constexpr float       kRowHeight        = 65;
     constexpr std::size_t kVisibleAllowance = 6;
+    // The extended scenario retires more than half the model, including an index rebase.
+    const auto rollingRows = itemCount >= 200000 ? kLargeRollingRows : kRollingRows;
 
     const auto title = GetTitle();
 #if defined(__APPLE__)
@@ -434,14 +522,16 @@ bool ChatDemo::CheckNativePerformance(
     });
 #endif
     const bool verifyPerformance = verifiedRenderer.has_value();
-    const auto memoryBefore      = ReadPeakResidentBytes();
+    const auto memoryBefore      = ReadResidentMemory();
     const auto loadStart         = Clock::now();
-    PopulateStressData(kItemCount);
+    const auto historyHead       = rolling ? std::make_shared<std::size_t>(0) : nullptr;
+    PopulateStressData(itemCount, historyHead);
     const auto dataReady       = Clock::now();
-    const auto memoryWithModel = ReadPeakResidentBytes();
-    history_->ScrollTo(0);
-    if (conversations_.size() != kItemCount || filtered_.size() != kItemCount ||
-        conversations_[selected_].messages_.size() != kItemCount || !composer_->SetText("")) {
+    const auto memoryWithModel = ReadResidentMemory();
+    // Start after the records the batch phases will retire, leaving room to scroll forward.
+    history_->ScrollToIndex(rolling ? itemCount - kRollingTailRoom : 0);
+    if (conversations_.size() != itemCount || filtered_.size() != itemCount ||
+        conversations_[selected_].messages_.size() != itemCount || !composer_->SetText("")) {
         output << "Native benchmark could not initialize the requested model.\n";
         return false;
     }
@@ -449,7 +539,7 @@ bool ChatDemo::CheckNativePerformance(
     // Retain attachment space while alternating between two synthetic row geometries.
     std::array<float, kUpdatedRows> compactHeights{};
     std::array<float, kUpdatedRows> expandedHeights{};
-    const auto&                     messages = conversations_[selected_].messages_;
+    auto&                           messages = conversations_[selected_].messages_;
     for (std::size_t index = 0; index < kUpdatedRows; ++index) {
         compactHeights[index]  = messages[index].photo_.empty() ? 65.f : 195.f;
         expandedHeights[index] = compactHeights[index] + 12;
@@ -503,13 +593,15 @@ bool ChatDemo::CheckNativePerformance(
     SkPoint                        historyPoint{};
     Clock::time_point              previousSubmission;
     Clock::time_point              requestStarted;
-    Clock::time_point            scrollWorkFinished;
-    double                       firstFrame = 0;
-    double                       maximizeMs = 0;
-    double                       restoreMs  = 0;
-    std::optional<std::uint64_t> memoryBeforeResize;
-    std::optional<std::uint64_t> memoryAfterContinuousResize;
-    std::optional<std::uint64_t> memoryAfterMaximize;
+    Clock::time_point              scrollWorkFinished;
+    double                         firstFrame = 0;
+    double                         maximizeMs = 0;
+    double                         restoreMs  = 0;
+    ResidentMemory                 memoryBeforeResize;
+    ResidentMemory                 memoryAfterContinuousResize;
+    ResidentMemory                 memoryAfterMaximize;
+    ResidentMemory                 memoryAfterRestore;
+    ResidentMemory                 memorySettled;
     // The native window can move between these sizes without crossing its minimum bounds.
     constexpr std::size_t              kResizeStepsPerDirection = 40;
     constexpr auto                     kResizeSamples           = 2 * kResizeStepsPerDirection;
@@ -571,10 +663,29 @@ bool ChatDemo::CheckNativePerformance(
         failed = true;
         app.Quit();
     };
+    const auto getAnchor = [&]() -> std::shared_ptr<MessageRow> {
+        const auto hit      = host.PickElement(historyPoint);
+        const auto contains = [&](const auto& visit, const Element& candidate) -> bool {
+            if (&candidate == hit.get()) {
+                return true;
+            }
+            const auto* group = dynamic_cast<const ElementGroup*>(&candidate);
+            return group && std::ranges::any_of(group->GetChildren(), [&](const auto& child) {
+                       return visit(visit, *child);
+                   });
+        };
+        const auto children = history_->GetChildren();
+        const auto found    = std::ranges::find_if(
+            children, [&](const auto& child) { return contains(contains, *child); });
+        return found == children.end() ? nullptr : std::dynamic_pointer_cast<MessageRow>(*found);
+    };
     const auto scroll = [&] {
         const auto previousList    = list_->GetScrollOffset();
         const auto previousHistory = history_->GetScrollOffset();
         requestStarted             = Clock::now();
+        const bool batching        = scrollStep >= kWarmupFrames + kPlainSamples;
+        const auto anchor          = rolling && batching ? getAnchor() : nullptr;
+        const auto anchorText      = anchor ? std::string(anchor->GetMessageText()) : std::string{};
         host.OnPointer({PointerEvent::Type::SCROLL, listPoint.x(), listPoint.y(), 0, 26});
         host.OnPointer({PointerEvent::Type::SCROLL, historyPoint.x(), historyPoint.y(), 0, 31});
         if (list_->GetScrollOffset() <= previousList ||
@@ -582,7 +693,42 @@ bool ChatDemo::CheckNativePerformance(
             fail("wheel events did not move both lists");
             return;
         }
-        if (scrollStep >= kWarmupFrames + kPlainSamples) {
+        if (batching && rolling) {
+            const auto                           modelStarted = Clock::now();
+            std::array<float, kLargeRollingRows> heights;
+            const auto                           appended = std::span(heights).first(rollingRows);
+            double                               retiredHeight = 0;
+            for (std::size_t index = 0; index < appended.size(); ++index) {
+                const auto retired = *historyHead + index;
+                auto&      message = messages[retired % itemCount];
+                retiredHeight += message.GetHeight();
+                const auto newest = retired + itemCount + 1;
+                message.text_     = "追加记录 " + std::to_string(newest);
+                message.photo_    = newest % 17 == 0 ? "coast.jpg" : "";
+                message.height_   = 0;
+                appended[index]   = message.GetHeight();
+            }
+            *historyHead += appended.size();
+            const auto listStarted    = Clock::now();
+            const auto expectedOffset = history_->GetScrollOffset() - retiredHeight;
+            if (!history_->UpdateSizedItems(
+                    appended, appended.size(), ListView::RetainedRowBinding::KEEP) ||
+                expectedOffset <= 0 ||
+                std::abs(history_->GetScrollOffset() - expectedOffset) > .01 || !anchor ||
+                !std::ranges::any_of(
+                    history_->GetChildren(),
+                    [&](const auto& row) { return row.get() == anchor.get(); }) ||
+                anchor->GetMessageText() != anchorText) {
+                fail("rolling history did not preserve the surviving row and visual offset");
+                return;
+            }
+            scrollWorkFinished = Clock::now();
+            if (phase == Phase::SCROLL) {
+                const auto sample    = scrollStep - kWarmupFrames - kPlainSamples;
+                batchHeights[sample] = Millis(listStarted - modelStarted);
+                batchRefresh[sample] = Millis(scrollWorkFinished - listStarted);
+            }
+        } else if (batching) {
             const auto& heights        = scrollStep % 2 == 0 ? expandedHeights : compactHeights;
             const auto  heightsStarted = Clock::now();
             if (!history_->SetItemHeights(0, heights)) {
@@ -654,12 +800,27 @@ bool ChatDemo::CheckNativePerformance(
         }
     };
     const auto finishEditing = [&] {
-        memoryBeforeResize = ReadPeakResidentBytes();
+        memoryBeforeResize = ReadResidentMemory();
         if (resizeClient) {
             phase = Phase::RESIZE;
             resize();
         } else {
             maximize();
+        }
+    };
+    const auto settle = [&] {
+        phase = Phase::SETTLE;
+        // Sample after the submission observer and the native transaction that delivered it.
+        if (!window.RequestDisplayTick([&](Clock::time_point) {
+                if (!window.RequestDisplayTick([&](Clock::time_point) {
+                        memorySettled = ReadResidentMemory();
+                        phase         = Phase::COMPLETE;
+                        app.Quit();
+                    })) {
+                    fail("native display clock could not schedule the settled memory sample");
+                }
+            })) {
+            fail("native display clock could not schedule a post-restore tick");
         }
     };
 
@@ -709,6 +870,10 @@ bool ChatDemo::CheckNativePerformance(
         peakHistory         = std::max(peakHistory, historyCount);
         const auto& metrics = frame.metrics_;
         const auto  layout  = root_->GetBounds();
+        if (phase != Phase::FIRST_FRAME && !window.HasVSync()) {
+            fail("native display clock became unavailable");
+            return;
+        }
         if (phase != Phase::FIRST_FRAME && frame.render_mode_ != renderMode) {
             fail("renderer changed during the measured workload");
             return;
@@ -877,7 +1042,7 @@ bool ChatDemo::CheckNativePerformance(
                 }
                 pacedResize += frame.display_paced_;
                 if (++resizeStep == kResizeSamples) {
-                    memoryAfterContinuousResize = ReadPeakResidentBytes();
+                    memoryAfterContinuousResize = ReadResidentMemory();
                     maximize();
                 } else {
                     resize();
@@ -888,11 +1053,11 @@ bool ChatDemo::CheckNativePerformance(
             break;
         case Phase::MAXIMIZE:
             if (!SameGeometry(metrics, initialMetrics)) {
-                memoryAfterMaximize = ReadPeakResidentBytes();
-                maximizedMetrics = metrics;
-                maximizeMs       = Millis(frame.submitted_ - requestStarted);
-                phase            = Phase::RESTORE;
-                requestStarted   = Clock::now();
+                memoryAfterMaximize = ReadResidentMemory();
+                maximizedMetrics    = metrics;
+                maximizeMs          = Millis(frame.submitted_ - requestStarted);
+                phase               = Phase::RESTORE;
+                requestStarted      = Clock::now();
                 if (!window.PerformFrameAction(WindowFrameAction::RESTORE)) {
                     fail("native restore request was rejected");
                 }
@@ -900,11 +1065,29 @@ bool ChatDemo::CheckNativePerformance(
             break;
         case Phase::RESTORE:
             if (SameGeometry(metrics, initialMetrics)) {
-                restoreMs = Millis(frame.submitted_ - requestStarted);
-                phase     = Phase::COMPLETE;
-                app.Quit();
+                restoreMs          = Millis(frame.submitted_ - requestStarted);
+                memoryAfterRestore = ReadResidentMemory();
+                if (rolling) {
+                    phase = Phase::ROLLING_TAIL;
+                    history_->ScrollToIndex(itemCount - 1);
+                    break;
+                }
+                settle();
             }
             break;
+        case Phase::ROLLING_TAIL: {
+            const auto newest = "追加记录 " + std::to_string(*historyHead + itemCount);
+            if (std::ranges::none_of(history_->GetChildren(), [&](const auto& child) {
+                    const auto* row = dynamic_cast<const MessageRow*>(child.get());
+                    return row && row->GetMessageText() == newest;
+                })) {
+                fail("the final viewport did not show the newest appended message");
+                return;
+            }
+            settle();
+            break;
+        }
+        case Phase::SETTLE:   break;
         case Phase::COMPLETE: break;
         }
     });
@@ -916,9 +1099,9 @@ bool ChatDemo::CheckNativePerformance(
         return false;
     }
 
-    const auto memoryAfter = ReadPeakResidentBytes();
-    if (!memoryBefore || !memoryWithModel || !memoryBeforeResize || !memoryAfterMaximize ||
-        (resizeStep != 0 && !memoryAfterContinuousResize) || !memoryAfter) {
+    if (!memoryBefore.peak_ || !memoryWithModel.peak_ || !memoryBeforeResize.peak_ ||
+        !memoryAfterMaximize.peak_ || !memoryAfterRestore.peak_ || !memorySettled.peak_ ||
+        (resizeStep != 0 && !memoryAfterContinuousResize.peak_)) {
         output << "Native benchmark could not read the process peak resident size.\n";
         return false;
     }
@@ -940,9 +1123,8 @@ bool ChatDemo::CheckNativePerformance(
             performancePassed = false;
         }
     };
-    constexpr double kMiB = 1024.0 * 1024.0;
     output << std::fixed << std::setprecision(2) << GetBackendName(app.GetBackend())
-           << " submissions, " << kItemCount << " rows per list, " << initialMetrics.pixel_width_
+           << " submissions, " << itemCount << " rows per list, " << initialMetrics.pixel_width_
            << 'x' << initialMetrics.pixel_height_ << " pixels at " << initialMetrics.scale_
            << "x, output " << initialMetrics.refresh_hz_ << " Hz\n"
            << "Skia renderer: " << (renderMode == RenderMode::GPU ? "GPU" : "CPU") << '\n'
@@ -1005,8 +1187,20 @@ bool ChatDemo::CheckNativePerformance(
         std::span(scrollIntervals).subspan(kPlainSamples),
         period,
         verifyPerformance);
-    ReportSamples(output, "Batch height update", batchHeights, period);
-    ReportSamples(output, "Batch content refresh", batchRefresh, period);
+    if (rolling) {
+        output << "Rolling history: " << *historyHead << " records appended and retired in "
+               << *historyHead / rollingRows << " validated batches of " << rollingRows << '\n';
+    }
+    ReportSamples(
+        output,
+        rolling ? "Rolling batch model update" : "Batch height update",
+        batchHeights,
+        period);
+    ReportSamples(
+        output,
+        rolling ? "Rolling batch list update and anchor check" : "Batch content refresh",
+        batchRefresh,
+        period);
     ReportSamples(
         output,
         "Batch drawable acquisition",
@@ -1086,16 +1280,29 @@ bool ChatDemo::CheckNativePerformance(
     }
     output << "Maximize to " << maximizedMetrics.pixel_width_ << 'x'
            << maximizedMetrics.pixel_height_ << " submit: " << maximizeMs
-           << " ms, restore submit: " << restoreMs << " ms\n"
-           << "Peak process resident memory (MiB), before model " << *memoryBefore / kMiB
-           << ", after model " << *memoryWithModel / kMiB << ", after scroll and edit "
-           << *memoryBeforeResize / kMiB;
-    if (memoryAfterContinuousResize) {
-        output << ", after continuous resize " << *memoryAfterContinuousResize / kMiB;
-    }
-    output << ", after maximize " << *memoryAfterMaximize / kMiB << ", after restore "
-           << *memoryAfter / kMiB << '\n'
-           << "Peak realized rows: " << peakList << " conversations + " << peakHistory
+           << " ms, restore submit: " << restoreMs << " ms\n";
+    const std::pair<std::string_view, ResidentMemory> memoryMilestones[]{
+        {           "before model",                memoryBefore},
+        {            "after model",             memoryWithModel},
+        {  "after scroll and edit",          memoryBeforeResize},
+        {"after continuous resize", memoryAfterContinuousResize},
+        {         "after maximize",         memoryAfterMaximize},
+        {          "after restore",          memoryAfterRestore},
+        {"after two display ticks",               memorySettled}
+    };
+    ReportResidentMemory(
+        output, "Peak process resident memory (MiB), ", memoryMilestones, &ResidentMemory::peak_);
+    ReportResidentMemory(
+        output,
+        "Current process resident memory (MiB), ",
+        memoryMilestones,
+        &ResidentMemory::current_);
+    ReportResidentMemory(
+        output,
+        "AppKit process memory footprint (MiB), ",
+        memoryMilestones,
+        &ResidentMemory::footprint_);
+    output << "Peak realized rows: " << peakList << " conversations + " << peakHistory
            << " messages\n";
     if (verifyPerformance && performancePassed) {
         output << "Native performance budgets passed.\n";

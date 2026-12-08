@@ -74,8 +74,8 @@ SsrSelection AppendSsrSelection(
              .material_  = MeshBasicMaterial{{value, value, value, 1}},
              .transform_ = item.transform_,
              .model_     = item.model_,
-             .palette_   = item.palette_,
-             .morph_     = item.morph_});
+             .pose_      = item.pose_,
+             .range_     = item.range_});
     }
     draw.count_       = frame.draws_.size() - draw.first_;
     draw.clear_color_ = {0, 0, 0, 0};

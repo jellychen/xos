@@ -25,7 +25,7 @@ class ConsoleInput;
 }
 
 /**
- * @brief A dark, virtualized scrollback above a native text entry field.
+ * @brief A virtualized terminal transcript ending in a persistent native editor.
  * @details Create on the UI thread and post worker output to that thread before appending.
  *          Commands are sent to the application's event listeners and command handler.
  */
@@ -161,6 +161,20 @@ protected:
      */
     bool OnFrame(Window::Clock::time_point timestamp) override;
 
+    /**
+     * @brief Position the editor at the trailing edge of the scrolled transcript.
+     * @param child Direct child being drawn or hit tested.
+     * @return Scroll-relative translation for the prompt row.
+     */
+    [[nodiscard]] SkPoint GetChildOffset(const Element& child) const noexcept override;
+
+    /**
+     * @brief Forward wheel input over the prompt to the transcript.
+     * @param event Console-local pointer action.
+     * @return True when the transcript consumed the action.
+     */
+    bool OnPointer(const PointerEvent& event) override;
+
 private:
 
     /**
@@ -204,6 +218,11 @@ private:
      * @brief Internal recycled output rows and scrollbar.
      */
     std::shared_ptr<ListView> output_;
+
+    /**
+     * @brief Single persistent row containing the aligned prompt and command editor.
+     */
+    std::shared_ptr<ElementGroup> command_row_;
 
     /**
      * @brief Prompt label to the left of the command editor.
@@ -263,7 +282,7 @@ private:
     /**
      * @brief Foreground color of diagnostic output.
      */
-    SkColor output_color_ = SkColorSetRGB(216, 225, 218);
+    SkColor output_color_ = SkColorSetRGB(217, 223, 230);
 
     /**
      * @brief Maximum number of output lines retained.

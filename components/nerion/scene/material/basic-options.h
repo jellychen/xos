@@ -6,6 +6,8 @@
 #ifndef NXR_SCENE_MATERIAL_BASIC_OPTIONS_H
 #define NXR_SCENE_MATERIAL_BASIC_OPTIONS_H
 
+#include "../texture.h"
+
 // Keep the legacy enumerator valid under any include order without changing Win32's macro.
 #pragma push_macro("OPAQUE")
 #undef OPAQUE
@@ -52,6 +54,34 @@ struct MeshBasicOptions {
      * @brief Render both faces by default. glTF imports use the asset's doubleSided value.
      */
     bool double_sided_{true};
+
+    /**
+     * @brief Multiply coverage by the green channel of this optional data texture.
+     * @details Use TEXTURE_ALPHA with transparency enabled, or MASK for camera and shadow cutouts.
+     */
+    std::shared_ptr<const Texture> alpha_map_;
+
+    /**
+     * @brief Replace the default white irradiance with this optional baked light texture.
+     * @details Use a linear color texture. Select a second UV set through its sampling options.
+     */
+    std::shared_ptr<const Texture> light_map_;
+
+    /**
+     * @brief Scale baked irradiance. A bound light map with zero intensity produces black.
+     */
+    float light_map_intensity_{1.0f};
+
+    /**
+     * @brief Modulate baked irradiance by the red channel of this optional data texture.
+     * @details Use a linear data texture with its own UV channel and transform.
+     */
+    std::shared_ptr<const Texture> ao_map_;
+
+    /**
+     * @brief Interpolate between full irradiance at zero and the authored AO at one.
+     */
+    float ao_map_intensity_{1.0f};
 };
 
 }  // namespace XOS::Nerion

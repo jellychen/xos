@@ -11,15 +11,38 @@
 namespace XOS::MiniOS::Detail {
 
 /**
+ * @brief ELF addresses and metadata available to the process startup convention.
+ */
+struct ElfImage {
+    /**
+     * @brief Validated executable entry.
+     */
+    uintptr_t entry_;
+    /**
+     * @brief Mapped program header table, or zero when not mapped by PT_LOAD.
+     */
+    uintptr_t phdr_;
+    /**
+     * @brief Number of 56-byte ELF64 program headers.
+     */
+    size_t phnum_;
+};
+
+/**
  * @brief Loads a static AArch64 ELF executable with separate RW and RX pages.
- * @param space Empty user address space. The caller releases any pages on failure.
+ * @param space Inactive empty address space. A failed load leaves it empty.
  * @param image Borrowed ELF image bytes.
  * @param size Total image bytes.
- * @param entry Receives the validated program entry address.
+ * @param linuxAbi True for a Linux executable with a supported low or legacy load base.
+ * @param info Receives entry and program-header information.
  * @return Zero or a negative ABI error.
  */
-[[nodiscard]] int
-LoadElf(AddressSpace& space, const unsigned char* image, size_t size, uintptr_t& entry) noexcept;
+[[nodiscard]] int LoadElf(
+    AddressSpace&        space,
+    const unsigned char* image,
+    size_t               size,
+    bool                 linuxAbi,
+    ElfImage&            info) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

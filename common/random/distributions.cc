@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <random>
 
@@ -15,6 +16,13 @@ namespace {
 
 using Scalar         = SampleResult<double>;
 constexpr auto kTurn = 2 * std::numbers::pi;
+
+/**
+ * @brief Leave headroom for the intermediate values in the standard gamma sampler.
+ * @details libc++ divides 3 * shape by u * (1 - u). Its rejection loop cannot accept
+ *          any candidate once that quotient overflows even near u = 0.5.
+ */
+constexpr double kMaxGammaShape = std::numeric_limits<double>::max() / 16;
 
 /**
  * @brief Wrap a finite angle onto the positive unit circle.
@@ -174,6 +182,9 @@ Scalar Generator::GammaVariate(double shape, double scale) noexcept {
     if (!Positive(shape) || !Positive(scale)) {
         return Scalar::Failure(std::errc::invalid_argument);
     }
+    if (shape > kMaxGammaShape) {
+        return Scalar::Failure(std::errc::result_out_of_range);
+    }
     std::gamma_distribution<double> distribution(shape, 1);
     return Finite(distribution(*this) * scale);
 }
@@ -187,6 +198,10 @@ Scalar Generator::GammaVariate(double shape, double scale) noexcept {
 Scalar Generator::BetaVariate(double alpha, double beta) noexcept {
     if (!Positive(alpha) || !Positive(beta)) {
         return Scalar::Failure(std::errc::invalid_argument);
+    }
+    // Validate both shapes before drawing. A zero first draw can otherwise bypass the second.
+    if (alpha > kMaxGammaShape || beta > kMaxGammaShape) {
+        return Scalar::Failure(std::errc::result_out_of_range);
     }
     const auto first = GammaVariate(alpha, 1);
     if (!first || first.GetValue() == 0) {

@@ -23,6 +23,7 @@ constexpr uintptr_t kInterruptClear    = 0x44;
 
 // Flag bits and the interrupt mask for data arrival, including short FIFO bursts.
 constexpr uint32_t kReceiveEmpty      = 1u << 4;
+constexpr uint32_t kTransmitBusy      = 1u << 3;
 constexpr uint32_t kTransmitFull      = 1u << 5;
 constexpr uint32_t kReceiveInterrupts = (1u << 4) | (1u << 6);
 
@@ -60,7 +61,7 @@ void SetPl011ReceiveInterrupt(uintptr_t base, bool enabled) noexcept {
  * @return The unsigned byte value, or -1 when there is no data.
  */
 int TryReadPl011(uintptr_t base) noexcept {
-    if ((Mmio32(base + kFlags) & kReceiveEmpty) != 0) {
+    if (!Pl011Readable(base)) {
         return -1;
     }
     return static_cast<uint8_t>(Mmio32(base + kData));
@@ -76,6 +77,24 @@ void WritePl011(uintptr_t base, uint8_t byte) noexcept {
     while ((Mmio32(base + kFlags) & kTransmitFull) != 0) {
     }
     Mmio32(base + kData) = byte;
+}
+
+/**
+ * @brief Checks the UART receive-empty flag without touching the data register.
+ * @param base PL011 register base.
+ * @return True when the FIFO contains at least one byte.
+ */
+bool Pl011Readable(uintptr_t base) noexcept {
+    return (Mmio32(base + kFlags) & kReceiveEmpty) == 0;
+}
+
+/**
+ * @brief Waits for the last serial bit to leave the hardware before changing settings.
+ * @param base UART register base.
+ */
+void DrainPl011(uintptr_t base) noexcept {
+    while ((Mmio32(base + kFlags) & kTransmitBusy) != 0) {
+    }
 }
 
 }  // namespace XOS::MiniOS::Detail

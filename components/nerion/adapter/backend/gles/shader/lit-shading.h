@@ -96,13 +96,57 @@ float2 NxrDfgLookup(float2 uv, bool mappedAnisotropy) {
 inline constexpr auto litShadingBody = R"shader(
     // These flags are uniform per draw. Missing maps evaluate to their exact white fallback.
     int materialMaps = int(material[5].w);
+    float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
     if (material[5].y < 0.0) {
         int outputMode = int(-material[5].y);
         float4 color;
         if (outputMode == 5) {
             color = NxrSpriteColor(NXR_BASE_ALPHA_ARGUMENTS material[0], uv, NXR_MAP_UV(4),
-                gl_FragCoord, lighting.fog, materialMaps, material[7].w, material[3].z,
-                material[5].x > 0.0);
+                gl_FragCoord, lighting.raster.fog, materialMaps, material[7].w, material[3].z,
+                material[5].x > 0.0, rasterCoverage);
+        } else if (outputMode == 6) {
+            // Baked unlit shading reuses forward samplers and returns before the light loops.
+            float4 base = material[0] * interpolatedColor;
+            if ((materialMaps & 1) != 0) {
+                base *= NXR_SAMPLE(baseMap, uv);
+            }
+            float threshold = material[3].z;
+            float opacity = material[7].w;
+            float coverage = material[5].x > 0.0 ? base.a : 1.0;
+            if ((materialMaps & 8) != 0) {
+                coverage *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
+            }
+            bool blend = material[3].x > 0.0;
+            bool hashed = rasterMaterial.coverage.z > 0.0;
+            // Preserve a glTF-style MASK as the unfaded silhouette. Hashing includes the fade.
+            float alpha = coverage * (hashed || threshold == 0.0 ? opacity : 1.0);
+            if (alphaToCoverage) {
+                alpha = NxrAlphaCoverage(alpha * clipCoverage, threshold);
+            }
+            // The hash needs object-position derivatives before any per-pixel discard.
+            float hashThreshold = hashed ? NxrAlphaHashThreshold(hashPosition) : 0.0;
+            if (alpha < hashThreshold || (alphaToCoverage ? alpha == 0.0 : alpha < threshold)) {
+                NXR_DISCARD();
+            }
+            if (!alphaToCoverage) {
+                alpha = blend ? (threshold > 0.0 && !hashed ? opacity : alpha) : 1.0;
+            } else if (threshold > 0.0 && !hashed) {
+                alpha *= opacity;
+            }
+
+            float3 irradiance = float3(1.0);
+            if ((materialMaps & 64) != 0) {
+                irradiance = NXR_SAMPLE(specularIntensityMap, NXR_MAP_UV(8)).rgb *
+                             (material[9].x * nxrInvPi);
+            }
+            if ((materialMaps & 2) != 0) {
+                float ao = NXR_SAMPLE(propertyMap, NXR_MAP_UV(1)).r;
+                irradiance *= 1.0 + (ao - 1.0) * material[3].w;
+            }
+            float visibility = NxrFogVisibility(gl_FragCoord, lighting.raster.fog,
+                                                (materialMaps & 524288) != 0);
+            color = NxrCoverageColor(float4(base.rgb * irradiance, alpha), lighting.raster.fog,
+                                     visibility, blend || !alphaToCoverage);
         } else {
             float opacity = outputMode == 1 ? material[7].w : 1.0;
             if (!NxrDepthMaterialCovers(NXR_BASE_ALPHA_ARGUMENTS uv, NXR_MAP_UV(4),
@@ -134,6 +178,9 @@ inline constexpr auto litShadingBody = R"shader(
 #endif
         float4 color = NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_ARGUMENTS gl_FragCoord,
             worldPosition, normal, material[0].rgb, material[7].w, (materialMaps & 524288) != 0);
+        if (alphaToCoverage) {
+            color *= clipCoverage;
+        }
         NXR_OUTPUT(color);
         return;
     }
@@ -142,6 +189,26 @@ inline constexpr auto litShadingBody = R"shader(
         base *= NXR_SAMPLE(baseMap, uv);
     }
     base *= interpolatedColor;
+    bool alphaHash = rasterMaterial.coverage.z > 0.0;
+    if (alphaHash) {
+        float threshold = NxrAlphaHashThreshold(hashPosition);
+        if ((materialMaps & 1048576) != 0) {
+            // Matcap reads its alpha map in its own shading function.
+            rasterCoverage.w = threshold;
+        } else {
+            if (material[2].w >= 0.0 && (materialMaps & 8) != 0) {
+                base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
+            }
+            float alpha = base.a * material[7].w * clipCoverage;
+            if (alphaToCoverage) {
+                alpha = NxrAlphaCoverage(alpha, material[3].z);
+            }
+            // Reject the rest of the lighting work for samples outside the stochastic cutout.
+            if (alpha < threshold || (!alphaToCoverage && alpha < material[3].z)) {
+                NXR_DISCARD();
+            }
+        }
+    }
     float4 channels = float4(1.0);
     if ((materialMaps & 2) != 0) {
         channels = NXR_SAMPLE(propertyMap, NXR_MAP_UV(1));
@@ -177,7 +244,9 @@ inline constexpr auto litShadingBody = R"shader(
         float roughness = 1.0;
         float coatTransmittance = 1.0;
 #endif
-        NXR_OUTPUT(float4(encoded * opacity, opacity));
+        float alpha = alphaToCoverage ? opacity * clipCoverage : opacity;
+        float rgbScale = alphaToCoverage && rasterCoverage.y <= 0.0 ? 1.0 : alpha;
+        NXR_OUTPUT(float4(encoded * rgbScale, alpha));
         return;
     }
     if ((materialMaps & 1048576) != 0) {
@@ -190,8 +259,8 @@ inline constexpr auto litShadingBody = R"shader(
         float coatTransmittance = 1.0;
 #endif
         float4 color = NxrMatcapColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
-            NXR_MAP_UV(4), gl_FragCoord, lighting.worldToView, lighting.fog, materialMaps,
-            material[7].w, material[3].z, material[5].x > 0.0);
+            NXR_MAP_UV(4), gl_FragCoord, lighting.worldToView, lighting.raster.fog, materialMaps,
+            material[7].w, material[3].z, material[5].x > 0.0, rasterCoverage);
         NXR_OUTPUT(color);
         return;
     }
@@ -265,7 +334,7 @@ inline constexpr auto litShadingBody = R"shader(
     float nv = NxrSaturate(dot(normal, view));
     bool lambert = material[2].w == 0.0;
     bool toon = (materialMaps & 4194304) != 0;
-    if (!standard && (materialMaps & 8) != 0) {
+    if (!alphaHash && !standard && (materialMaps & 8) != 0) {
         base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
     }
     float3 diffuse = base.rgb * nxrInvPi;
@@ -592,7 +661,12 @@ inline constexpr auto litShadingBody = R"shader(
 
     // Toon still needs light derivatives at the edge of an alpha cutout.
     float cutoffAlpha = toon ? base.a * material[7].w : base.a;
-    bool masked = NXR_ALPHA_TEST && cutoffAlpha < material[3].z;
+    float coverageAlpha = 1.0;
+    if (alphaToCoverage) {
+        coverageAlpha = NxrAlphaCoverage(base.a * material[7].w * clipCoverage, material[3].z);
+    }
+    bool masked = !alphaHash && (alphaToCoverage ? coverageAlpha == 0.0
+                                                 : NXR_ALPHA_TEST && cutoffAlpha < material[3].z);
     if (!toon && masked) {
         NXR_DISCARD();
     }
@@ -723,7 +797,7 @@ inline constexpr auto litShadingBody = R"shader(
     // Attenuate all light exiting the substrate, then add the top layer's reflection.
     outgoing = outgoing * coatTransmittance + coatCoverage * coatRadiance;
 #endif
-    float fogVisibility = NxrFogVisibility(gl_FragCoord, lighting.fog,
+    float fogVisibility = NxrFogVisibility(gl_FragCoord, lighting.raster.fog,
                                           (materialMaps & 524288) != 0);
 #ifdef NXR_AMBIENT_GUIDES
     // Any screen-lighting additions also travel through the fog in front of the surface.
@@ -731,8 +805,18 @@ inline constexpr auto litShadingBody = R"shader(
     diffuseResponse *= fogVisibility;
     specularResponse *= fogVisibility;
 #endif
-    NXR_OUTPUT(NxrFogged(float4(outgoing * opacity, opacity * opticalAlpha),
-                        lighting.fog, fogVisibility));
+    if (alphaHash) {
+        bool blend = rasterCoverage.y > 0.0;
+        float alpha = blend ? (alphaToCoverage ? coverageAlpha : base.a * material[7].w) : 1.0;
+        NXR_OUTPUT(NxrFogged(float4(outgoing * alpha, alpha * opticalAlpha),
+                            lighting.raster.fog, fogVisibility));
+    } else if (alphaToCoverage) {
+        NXR_OUTPUT(NxrCoverageColor(float4(outgoing, coverageAlpha * opticalAlpha),
+                                    lighting.raster.fog, fogVisibility, rasterCoverage.y > 0.0));
+    } else {
+        NXR_OUTPUT(NxrFogged(float4(outgoing * opacity, opacity * opticalAlpha),
+                            lighting.raster.fog, fogVisibility));
+    }
 )shader";
 
 }  // namespace XOS::Nerion::Detail

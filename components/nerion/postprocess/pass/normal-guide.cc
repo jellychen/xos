@@ -39,8 +39,8 @@ void AppendNormalGuide(
                  .material_  = MeshNormalMaterial{},
                  .transform_ = item.transform_,
                  .model_     = item.model_,
-                 .palette_   = item.palette_,
-                 .morph_     = item.morph_});
+                 .pose_      = item.pose_,
+                 .range_     = item.range_});
         }
     }
     guide.count_   = frame.draws_.size() - guide.first_;

@@ -14,6 +14,8 @@
 #include <windows.h>
 #include <imm.h>
 
+#include <array>
+
 namespace XOS::UI {
 
 /**
@@ -75,7 +77,43 @@ bool CheckWin32Input(Application& app) {
         return false;
     }
     SendMessageW(native, WM_KEYDOWN, VK_BACK, 0);
-    if (!second->GetText().empty() || !second->SetText("keep")) {
+    if (!second->GetText().empty() || !second->SetText("alpha beta")) {
+        return false;
+    }
+    second->SetSelection(0, 0);
+    {
+        std::array<BYTE, 256> original{};
+        if (!GetKeyboardState(original.data())) {
+            return false;
+        }
+        const XOS::Common::ScopeExit restore([&]() noexcept { SetKeyboardState(original.data()); });
+        auto                         modifiers = original;
+        modifiers[VK_CONTROL]                  = 0x80;
+        modifiers[VK_SHIFT]                    = 0;
+        modifiers[VK_MENU]                     = 0;
+        if (!SetKeyboardState(modifiers.data())) {
+            return false;
+        }
+        SendMessageW(native, WM_KEYDOWN, VK_RIGHT, 0);
+        if (host->GetTextInputState().caret_ != 6) {
+            return false;
+        }
+        SendMessageW(native, WM_KEYDOWN, VK_BACK, 0);
+        if (second->GetText() != "beta") {
+            return false;
+        }
+        SendMessageW(native, WM_KEYDOWN, 'Z', 0);
+        modifiers[VK_MENU] = 0x80;
+        if (second->GetText() != "alpha beta" || !SetKeyboardState(modifiers.data())) {
+            return false;
+        }
+        SendMessageW(native, WM_KEYDOWN, 'A', 0);
+        const auto state = host->GetTextInputState();
+        if (state.anchor_ != 6 || state.caret_ != 6) {
+            return false;
+        }
+    }
+    if (!second->SetText("keep")) {
         return false;
     }
 

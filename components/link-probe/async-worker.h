@@ -11,6 +11,7 @@
 #include <common/thread/stop-token.h>
 
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <future>
 #include <optional>
@@ -21,6 +22,12 @@ namespace XOS::LinkProbe::Detail {
  * @brief A diagnostic that observes the worker's shutdown token.
  */
 using DiagnosticJob = std::function<Result(XOS::Common::StopToken)>;
+
+/**
+ * @brief Internal completion handler invoked after the worker slot is returned.
+ * @details The handler receives a borrowed result and must not throw.
+ */
+using DiagnosticCompletion = std::function<void(const Result&, std::exception_ptr)>;
 
 /**
  * @brief Upper bound on active workers for the process.
@@ -47,16 +54,20 @@ inline constexpr std::size_t kDiagnosticQueueLimit = 256;
 /**
  * @brief Reserve an available worker without queueing behind another diagnostic.
  * @param job Owned diagnostic invocation.
+ * @param completion Owned handler called only for an admitted job.
  * @return Empty on admission, or the status that prevented admission.
  */
-[[nodiscard]] std::optional<Status> TryStartDiagnostic(DiagnosticJob job);
+[[nodiscard]] std::optional<Status> TryStartDiagnostic(
+    DiagnosticJob        job,
+    DiagnosticCompletion completion = {});
 
 /**
  * @brief Admit an immediate diagnostic after its platform backend has initialized.
  * @param job Owned diagnostic invocation.
+ * @param completion Owned completion handler for an admitted job.
  * @return True when the pool can run the job without waiting for another diagnostic.
  */
-[[nodiscard]] bool TryQueueDiagnostic(DiagnosticJob job);
+[[nodiscard]] bool TryQueueDiagnostic(DiagnosticJob job, DiagnosticCompletion completion);
 
 }  // namespace XOS::LinkProbe::Detail
 

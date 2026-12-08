@@ -106,7 +106,7 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
         return;
     }
     auto border   = GetPaintBorder();
-    border.color_ = GetStateValue(&ElementStateStyle::border_color_).value_or(border.color_);
+    border.color_ = GetPaintStateValue(&ElementStateStyle::border_color_).value_or(border.color_);
     const bool framed =
         border.paint_with_background_ && PaintFramedBackground(canvas, local, border);
     if (!framed && (SkColorGetA(background_) != 0 || decoration_ || state_styles_)) {

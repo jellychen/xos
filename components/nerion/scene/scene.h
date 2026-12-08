@@ -17,6 +17,7 @@
 #include "../postprocess/screen-space-reflection-options.h"
 #include "fog/exp2.h"
 #include "fog/linear.h"
+#include "clipping-plane.h"
 #include "object-3d.h"
 #include "ibl/environment.h"
 
@@ -30,12 +31,46 @@
 namespace XOS::Nerion {
 
 class PhysicsWorld;
+class MeshMaterial;
 
 /**
  * @brief Root of a 3D scene. Add shared Object3D children and render it with a camera.
  */
 class Scene final : public Object3D {
 public:
+
+    /**
+     * @brief Number of simultaneous scene-wide clipping half-spaces supported by a View.
+     */
+    static constexpr std::size_t clipping_plane_limit_ = kSceneClippingPlaneLimit;
+
+    /**
+     * @brief Clip camera draws against every supplied plane in world space.
+     * @param planes Active half-spaces, copied into the Scene. Pass an empty span to clear them.
+     * @throws std::invalid_argument For invalid equations or more than clipping_plane_limit_
+     * planes.
+     */
+    void SetClippingPlanes(std::span<const ClippingPlane> planes);
+
+    /**
+     * @brief Borrow the scene-wide half-spaces until the next SetClippingPlanes call.
+     */
+    [[nodiscard]] std::span<const ClippingPlane> ClippingPlanes() const noexcept {
+        return clipping_planes_;
+    }
+
+    /**
+     * @brief Enable material clipping planes in camera draws and opted-in shadow casters.
+     */
+    bool local_clipping_enabled_{};
+
+    /**
+     * @brief Render meshes, native lines and sprites with a shared camera material.
+     * @details Set with std::make_shared<MeshMaterial>(MeshNormalMaterial{}), for example.
+     * Materials with allow_override_ disabled keep their authored surface. Reset the pointer
+     * to restore authored camera shading. Shadow maps continue to use the caster's own material.
+     */
+    std::shared_ptr<const MeshMaterial> override_material_;
 
     /**
      * @brief Start a fresh, scene-owned physics world and register the authored descendants.
@@ -216,6 +251,11 @@ public:
     unsigned shadow_map_size_{512};
 
 private:
+
+    /**
+     * @brief World-space half-spaces used by every camera recording of this Scene.
+     */
+    std::vector<ClippingPlane> clipping_planes_;
 
     /**
      * @brief Default sample count for scene geometry. One uses the single-sample path.

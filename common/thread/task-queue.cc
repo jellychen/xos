@@ -18,6 +18,11 @@ namespace XOS::Common {
 namespace {
 
 /**
+ * @brief Limit how many ready task turns can defer a due native timer.
+ */
+constexpr unsigned kMaxNativeTimerDeferrals = 32;
+
+/**
  * @brief Validate a queue's limit and allocate its shared state.
  * @param capacity Maximum pending task count.
  * @param initialTime Optional initial value for a virtual clock.
@@ -317,18 +322,27 @@ bool TaskQueue::TryDispatchNativeTimer() {
 }
 
 /**
- * @brief Claim a ready timer while preserving dispatch order for any earlier task.
- * @return Borrowed dispatch or empty work if the timer is not next.
+ * @brief Claim a due timer after honoring a bounded number of earlier task turns.
+ * @return Borrowed dispatch or empty work when a timer is not due or has deferred.
  */
 Detail::TaskDispatch TaskQueue::TakeNativeTimerLocked() noexcept {
     const auto& due = state_->native_timer_due_;
-    if (!due || *due > state_->NowLocked()) {
+    if (!due) {
         return {};
     }
-    const auto next = state_->NextDispatchable();
-    if (next && next->first <= *due) {
+    if (*due > state_->NowLocked()) {
+        state_->native_timer_deferrals_ = 0;
         return {};
     }
+    if (state_->native_timer_deferrals_ < kMaxNativeTimerDeferrals) {
+        const auto next = state_->NextDispatchable();
+        if (next && next->first <= *due) {
+            // Producers can keep submitting tasks with past deadlines while the timer is due.
+            ++state_->native_timer_deferrals_;
+            return {};
+        }
+    }
+    state_->native_timer_deferrals_ = 0;
     state_->native_timer_due_.reset();
     return {
         .timer_context_  = state_->native_timer_context_,
@@ -561,6 +575,7 @@ void TaskQueue::CloseImpl(bool discardReady) {
         }
         state->discard_ready_ = discardReady;
         state->native_timer_due_.reset();
+        state->native_timer_deferrals_ = 0;
         state->WakeNativeLocked();
     }
     state->ready_.notify_all();

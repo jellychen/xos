@@ -3,6 +3,8 @@
  * @brief Resolves real filesystem paths with explicit missing-component policies.
  */
 
+#include "../files/large-file-offsets.h"
+
 #include "path.h"
 #include "detail.h"
 #include "../functional/scope-exit.h"
@@ -10,6 +12,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <map>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -24,7 +27,7 @@ using namespace Detail;
 using Resolution = PathResult<std::string>;
 
 /**
- * @brief Cap successful expansions, including repeat visits outside the active link chain.
+ * @brief Cap uncached link expansions for one path lookup.
  */
 constexpr std::size_t kMaxLinkExpansions = 256;
 
@@ -161,6 +164,11 @@ struct Frame {
      * @brief Offset of the next component, with npos indicating completion.
      */
     std::size_t offset_ = 0;
+
+    /**
+     * @brief Whether the target was resolved without suppressing a filesystem error.
+     */
+    bool complete_ = true;
 };
 
 /**
@@ -174,13 +182,23 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
     if (!initial) {
         return initial;
     }
-    auto               output = std::move(initial).GetValue();
-    std::vector<Frame> frames(1);
-    std::size_t        expansions = 0;
+    auto                               output = std::move(initial).GetValue();
+    std::vector<Frame>                 frames(1);
+    std::map<std::string, std::string> resolvedDirectories;
+    std::size_t                        expansions      = 0;
+    bool                               outputDirectory = true;
     while (!frames.empty()) {
         auto& frame = frames.back();
         if (frame.offset_ == text.npos) {
+            const bool complete = frame.complete_;
+            // Only directories can be reused as path prefixes without repeating the type check.
+            if (complete && outputDirectory && !frame.source_.empty()) {
+                resolvedDirectories.try_emplace(std::move(frame.source_), output);
+            }
             frames.pop_back();
+            if (!complete && !frames.empty()) {
+                frames.back().complete_ = false;
+            }
             continue;
         }
         const auto input = frames.size() == 1 ? text : std::string_view(frame.target_);
@@ -193,6 +211,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
         }
         if (name == "..") {
             output.resize(std::max<std::size_t>(1, output.rfind('/')));
+            outputDirectory = true;
             continue;
         }
         const auto parentLength = output.size();
@@ -208,15 +227,23 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
             if (!IgnoreError(mode, error)) {
                 return Resolution::Failure(error);
             }
+            frame.complete_ = false;
             continue;
         }
         if (!S_ISLNK(info.st_mode)) {
-            if (mode != RealPathMode::BEST_EFFORT && !S_ISDIR(info.st_mode) &&
+            outputDirectory = S_ISDIR(info.st_mode);
+            if (mode != RealPathMode::BEST_EFFORT && !outputDirectory &&
                 std::any_of(frames.begin(), frames.end(), [](const Frame& pending) {
                     return pending.offset_ != std::string_view::npos;
                 })) {
                 return Resolution::Failure(std::make_error_code(std::errc::not_a_directory));
             }
+            continue;
+        }
+        if (const auto resolved = resolvedDirectories.find(output);
+            resolved != resolvedDirectories.end()) {
+            output          = resolved->second;
+            outputDirectory = true;
             continue;
         }
         const auto cycle =
@@ -228,6 +255,7 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
                 return Resolution::Failure(
                     std::make_error_code(std::errc::too_many_symbolic_link_levels));
             }
+            frame.complete_ = false;
             continue;
         }
         std::error_code error;
@@ -236,11 +264,13 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
             if (!IgnoreError(mode, error)) {
                 return Resolution::Failure(error);
             }
+            frame.complete_ = false;
             continue;
         }
         frames.push_back({std::move(target).native(), output});
         ++expansions;
         output.resize(frames.back().target_.starts_with('/') ? 1 : parentLength);
+        outputDirectory = true;
     }
     return Resolution::Success(std::move(output));
 }

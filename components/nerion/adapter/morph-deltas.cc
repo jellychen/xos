@@ -5,9 +5,12 @@
 
 #include "morph-deltas.h"
 
+#include <glm/vec3.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -20,6 +23,16 @@ namespace {
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 
 /**
+ * @brief Tag a mesh RGBA record while preserving all three vector offsets of ordinary targets.
+ */
+constexpr auto colorRecord = absent - 1;
+
+/**
+ * @brief Tag the leading record that scales base RGB before adding any morph deltas.
+ */
+constexpr auto tintRecord = absent - 2;
+
+/**
  * @brief Visit existing attribute arrays in their exact packed order.
  * @param target Render target receiving the pass output.
  * @return Views of the source morph streams in shader attribute order.
@@ -29,7 +42,96 @@ auto Attributes(const MorphTarget& target) {
         std::span{target.positions_}, std::span{target.normals_}, std::span{target.tangents_}};
 }
 
+/**
+ * @brief Check whether flushing the input or result in a native shader could change the pose.
+ * @param value Component in the float32 vertex layout.
+ * @return True for zero and finite normal values.
+ */
+bool ShaderFloat(float value) noexcept {
+    return value == 0 || (std::isfinite(value) &&
+                          std::abs(value) >= std::numeric_limits<float>::min());
+}
+
+/**
+ * @brief Apply one channel only when fused and separate shader operations agree.
+ * @param value Base component updated on success.
+ * @param delta Displacement component read from a target.
+ * @param weight Resolved target coefficient.
+ * @return False when this pose must use the device's original arithmetic.
+ */
+bool AccumulateMorph(float& value, float delta, float weight) noexcept {
+    if (!ShaderFloat(value) || !ShaderFloat(delta)) {
+        return false;
+    }
+    // The double product is exact for two float32 operands, forcing an explicit split rounding.
+    constexpr double kMax = std::numeric_limits<float>::max();
+    const double product = double(delta) * weight;
+    if (std::abs(product) > kMax) {
+        return false;
+    }
+    const float  rounded = static_cast<float>(product);
+    const double sum     = double(value) + rounded;
+    if (!ShaderFloat(rounded) || std::abs(sum) > kMax) {
+        return false;
+    }
+    const auto separate = static_cast<float>(sum);
+    if (!ShaderFloat(separate) ||
+        std::bit_cast<std::uint32_t>(separate) !=
+            std::bit_cast<std::uint32_t>(std::fma(delta, weight, value))) {
+        return false;
+    }
+    value = separate;
+    return true;
+}
+
+/**
+ * @brief Apply a single multiplication as used by the base RGB prefix record.
+ * @param value Color channel updated on success.
+ * @param factor Float32 tint factor decoded from the packed record.
+ * @return True when the multiplication is well defined with or without subnormal flushing.
+ */
+bool MultiplyMorphColor(float& value, float factor) noexcept {
+    const double product = double(value) * factor;
+    if (!ShaderFloat(value) || !ShaderFloat(factor) ||
+        std::abs(product) > std::numeric_limits<float>::max()) {
+        return false;
+    }
+    value = static_cast<float>(product);
+    return ShaderFloat(value);
+}
+
 }  // namespace
+
+/**
+ * @brief Find a color record in the current mesh pose.
+ * @param records Active influence records.
+ * @return True when the instance tint must be applied before processing the pose.
+ */
+bool HasMorphColor(std::span<const glm::uvec4> records) noexcept {
+    return std::ranges::any_of(records, [](const glm::uvec4& record) {
+        return record.z == colorRecord;
+    });
+}
+
+/**
+ * @brief Encode the additional RGB multiplier on the base vertex in the leading record.
+ * @param records Active influence records to prefix.
+ * @param geometry Geometry describing which authored colors use absolute weighting.
+ * @param weights Resolved coefficients in that geometry's target order.
+ * @param tint Instance RGB used by the base vertex before morphing.
+ */
+void PrependMorphColorTint(
+    std::vector<glm::uvec4>& records, const Geometry& geometry, std::span<const float> weights,
+    Vec3 tint) {
+    // Deltas already subtract the untinted base for absolute targets. Correct its share so
+    // B * (tint * (1 - sum) + sum) + sum((T - B) * w) matches the tinted absolute blend.
+    const double sum = geometry.SumAbsoluteMorphColorWeights(weights);
+    const auto bits = [sum](float channel) {
+        return std::bit_cast<std::uint32_t>(static_cast<float>(channel * (1 - sum) + sum));
+    };
+    records.insert(
+        records.begin(), glm::uvec4{bits(tint.x_), bits(tint.y_), tintRecord, bits(tint.z_)});
+}
 
 /**
  * @brief Return the number of RGBA32F elements needed by the supplied attribute streams.
@@ -44,7 +146,7 @@ std::size_t MorphTexelCount(const Geometry& geometry) {
               target.normals_.size(),
               target.tangents_.size(),
               target.colors_.size()}) {
-            if (size >= absent - count) {
+            if (size >= tintRecord - count) {
                 throw std::length_error("Morph displacement offsets exceed the GPU layout range");
             }
             count += size;
@@ -54,7 +156,7 @@ std::size_t MorphTexelCount(const Geometry& geometry) {
 }
 
 /**
- * @brief Pack existing attribute streams once in position, normal, tangent order per target.
+ * @brief Pack existing position, normal, tangent and RGBA streams once per target.
  * @param geometry Geometry containing the vertices and attribute streams needed by the operation.
  * @param destination Caller-provided storage receiving the result.
  */
@@ -73,38 +175,140 @@ void PackMorphDeltas(const Geometry& geometry, std::span<glm::vec4> destination)
 }
 
 /**
+ * @brief Compute only active channels while preserving the submitted vertex and index order.
+ * @param geometry Base mesh whose targets back the original raster packet.
+ * @param records Active vectors and tagged color records in shader order.
+ * @return Immutable raster substitute, or null for incompatible arithmetic or input.
+ */
+std::shared_ptr<const Geometry> BakeMeshMorph(
+    const Geometry& geometry, std::span<const glm::uvec4> records) {
+    if (records.empty() || geometry.Topology() != PrimitiveTopology::TRIANGLES ||
+        !geometry.SkinVertices().empty()) {
+        return {};
+    }
+    const auto base = geometry.Vertices();
+    const auto rgba = geometry.Colors();
+    std::vector<Vertex> vertices{base.begin(), base.end()};
+    std::vector<Color>  colors{rgba.begin(), rgba.end()};
+    if (records.front().z == tintRecord) {
+        // The original mesh already has a white base stream when a color target needs one.
+        const auto tint = records.front();
+        for (auto& color : colors) {
+            if (!MultiplyMorphColor(color.r_, std::bit_cast<float>(tint.x)) ||
+                !MultiplyMorphColor(color.g_, std::bit_cast<float>(tint.y)) ||
+                !MultiplyMorphColor(color.b_, std::bit_cast<float>(tint.w))) {
+                return {};
+            }
+        }
+        records = records.subspan(1);
+    }
+
+    // Walk the immutable streams once. No dense copy of inactive target data is needed.
+    constexpr std::array kMember{&Vertex::position_, &Vertex::normal_, &Vertex::tangent_};
+    std::size_t offset = 0;
+    for (const auto& target : geometry.MorphTargets()) {
+        const auto streams = Attributes(target);
+        glm::uvec3 axes{absent};
+        for (unsigned lane = 0; lane < streams.size(); ++lane) {
+            if (!streams[lane].empty()) {
+                axes[lane] = static_cast<std::uint32_t>(offset);
+                offset += streams[lane].size();
+            }
+        }
+        if (!records.empty() && axes != glm::uvec3{absent} &&
+            glm::uvec3{records.front()} == axes) {
+            const auto weight = std::bit_cast<float>(records.front().w);
+            if (!ShaderFloat(weight)) {
+                return {};
+            }
+            for (unsigned lane = 0; lane < streams.size(); ++lane) {
+                for (std::size_t vertex = 0; vertex < streams[lane].size(); ++vertex) {
+                    const auto& delta = streams[lane][vertex];
+                    auto&       value = vertices[vertex].*kMember[lane];
+                    if (!AccumulateMorph(value.x_, delta.x_, weight) ||
+                        !AccumulateMorph(value.y_, delta.y_, weight) ||
+                        !AccumulateMorph(value.z_, delta.z_, weight)) {
+                        return {};
+                    }
+                }
+            }
+            records = records.subspan(1);
+        }
+        if (!records.empty() && !target.colors_.empty() && records.front().z == colorRecord &&
+            records.front().y == offset) {
+            const auto weight = std::bit_cast<float>(records.front().w);
+            if (colors.size() != vertices.size() || !ShaderFloat(weight)) {
+                return {};
+            }
+            for (std::size_t vertex = 0; vertex < colors.size(); ++vertex) {
+                const auto& delta = target.colors_[vertex];
+                auto&       value = colors[vertex];
+                if (!AccumulateMorph(value.r_, delta.r_, weight) ||
+                    !AccumulateMorph(value.g_, delta.g_, weight) ||
+                    !AccumulateMorph(value.b_, delta.b_, weight) ||
+                    !AccumulateMorph(value.a_, delta.a_, weight)) {
+                    return {};
+                }
+            }
+            records = records.subspan(1);
+        }
+        offset += target.colors_.size();
+    }
+    if (!records.empty()) {
+        return {};
+    }
+    const auto indices = geometry.Indices();
+    const auto uvs     = geometry.SecondaryUvs();
+    return std::make_shared<const Geometry>(
+        std::move(vertices), std::vector<std::uint32_t>{indices.begin(), indices.end()},
+        std::vector<SkinVertex>{}, std::vector<MorphTarget>{},
+        std::vector<Geometry::SecondaryUv>{uvs.begin(), uvs.end()}, std::move(colors));
+}
+
+/**
  * @brief Snapshot active targets as three attribute offsets and the bit pattern of their weight.
- * @details Point shaders use the mesh normal lane for their RGBA delta stream.
+ * @details Point shaders use the mesh normal lane for RGBA. A mesh can animate both attributes,
+ * so its color uses an additional tagged record only when needed.
  * @param geometry Geometry containing the vertices and attribute streams needed by the operation.
- * @param weights Morph target influences used by the operation.
+ * @param values Resolved morph coefficients in geometry target order.
  * @return Packed offsets and bit-encoded weights for the active morph targets.
  */
-std::vector<glm::uvec4> ActiveMorphs(const Geometry& geometry, const MorphWeights& weights) {
-    const auto              values  = weights.ResolvedValues();
+std::vector<glm::uvec4> ActiveMorphs(const Geometry& geometry, std::span<const float> values) {
     const auto              targets = geometry.MorphTargets();
+    const bool              points  = geometry.Topology() == PrimitiveTopology::POINTS;
     std::vector<glm::uvec4> active;
     std::uint32_t           offset = 0;
     for (std::size_t i = 0; i < targets.size(); ++i) {
         glm::uvec4  entry{absent, absent, absent, std::bit_cast<std::uint32_t>(values[i])};
         const auto& target = targets[i];
-        // Geometry validates that mesh normals and point colors are mutually exclusive.
-        const auto addStream = [&](unsigned attribute, std::size_t size) {
+        const auto addStream = [&](std::size_t size) {
+            auto first = absent;
             if (size) {
-                if (size >= absent - offset) {
+                if (size >= tintRecord - offset) {
                     throw std::length_error(
                         "Morph displacement offsets exceed the GPU layout range");
                 }
-                entry[attribute] = offset;
+                first = offset;
                 offset += static_cast<std::uint32_t>(size);
             }
+            return first;
         };
         const auto streams = Attributes(target);
         for (unsigned attribute = 0; attribute < streams.size(); ++attribute) {
-            addStream(attribute, streams[attribute].size());
+            entry[attribute] = addStream(streams[attribute].size());
         }
-        addStream(1, target.colors_.size());
-        if (values[i] != 0 && (entry.x != absent || entry.y != absent || entry.z != absent)) {
+        const auto color = addStream(target.colors_.size());
+        if (values[i] == 0) {
+            continue;
+        }
+        if (points) {
+            entry.y = color;
+        }
+        if (entry.x != absent || entry.y != absent || entry.z != absent) {
             active.push_back(entry);
+        }
+        if (!points && color != absent) {
+            active.emplace_back(absent, color, colorRecord, entry.w);
         }
     }
     return active;

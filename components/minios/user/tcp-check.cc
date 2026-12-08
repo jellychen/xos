@@ -7,8 +7,11 @@
 
 #include "kernel/text.h"
 #include "user/include/errno.h"
+#include "user/include/fcntl.h"
+#include "user/include/poll.h"
 #include "user/include/netinet/in.h"
 #include "user/include/pthread.h"
+#include "user/include/poll.h"
 #include "user/include/unistd.h"
 
 namespace XOS::MiniOS::User {
@@ -70,6 +73,10 @@ int OpenListener(const sockaddr_in& target) noexcept {
  * @return True when the accepted peer, byte stream and local shutdown were valid.
  */
 bool EchoConnection(int listener) noexcept {
+    pollfd pending{listener, POLLIN, 0};
+    if (poll(&pending, 1, -1) != 1 || (pending.revents & POLLIN) == 0) {
+        return false;
+    }
     sockaddr_in peer{};
     socklen_t   length = sizeof(peer);
     const int   child  = accept(listener, reinterpret_cast<sockaddr*>(&peer), &length);
@@ -190,9 +197,18 @@ int RunTcpConnect(const char* port) noexcept {
 
     // This address is QEMU's host alias on the static user network.
     const sockaddr_in endpoint = Address(0x0a000202, static_cast<uint16_t>(number));
-    const int         stream   = socket(AF_INET, SOCK_STREAM, 0);
+    const int         stream   = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (stream < 0 ||
-        connect(stream, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0) {
+        connect(stream, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != -1 ||
+        errno != EINPROGRESS) {
+        return 18;
+    }
+    pollfd    ready{stream, POLLOUT, 0};
+    int       error  = 0;
+    socklen_t length = sizeof(error);
+    if (poll(&ready, 1, 4000) != 1 || (ready.revents & POLLOUT) == 0 ||
+        getsockopt(stream, SOL_SOCKET, SO_ERROR, &error, &length) != 0 || length != sizeof(error) ||
+        error != 0 || fcntl(stream, F_SETFL, 0) != 0) {
         return 18;
     }
     constexpr char request[] = "MiniOS active open";

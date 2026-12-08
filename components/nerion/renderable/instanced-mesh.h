@@ -9,6 +9,8 @@
 #include "../scene/mesh.h"
 #include "instance-data.h"
 
+#include <map>
+
 namespace XOS::Nerion {
 
 /**
@@ -110,7 +112,40 @@ public:
      */
     [[nodiscard]] Vec3 GetColorAt(std::size_t index) const;
 
+    /**
+     * @brief Set one placement's full set of morph weights in geometry target order.
+     * @param index Capacity index, including inactive slots.
+     * @param weights Finite weights, one per target. Negative values extrapolate.
+     * @throws std::out_of_range If index exceeds the allocated slots.
+     * @throws std::invalid_argument If the weights are nonfinite or the target count differs.
+     */
+    void SetMorphAt(std::size_t index, std::span<const float> weights);
+
+    /**
+     * @brief Copy the current resolved morph weights of a source mesh to one placement.
+     * @param index Capacity index to edit.
+     * @param source Mesh using the same geometry and target order.
+     */
+    void SetMorphAt(std::size_t index, const Mesh& source);
+
+    /**
+     * @brief Borrow effective weights until the next edit to the placement or mesh weights.
+     * @param index Capacity index, including inactive slots.
+     * @return Explicit slot weights or the mesh's resolved weights when the slot inherits them.
+     * @throws std::out_of_range If index exceeds the allocated slots.
+     */
+    [[nodiscard]] std::span<const float> GetMorphAt(std::size_t index) const;
+
+    /**
+     * @brief Restore this placement's inherited mesh-level morph weights.
+     * @param index Capacity index to reset.
+     * @throws std::out_of_range If index exceeds the allocated slots.
+     */
+    void ClearMorphAt(std::size_t index);
+
 private:
+
+    friend class Detail::InstanceCulling;
 
     /**
      * @brief Detach storage if shared, then replace one validated slot.
@@ -128,6 +163,11 @@ private:
      * @brief Number of active leading entries in the allocated array.
      */
     std::size_t count_;
+
+    /**
+     * @brief Explicit coefficients in slot order, allowing a single merge with visible ranges.
+     */
+    std::map<std::size_t, MorphWeights> morph_overrides_;
 };
 
 }  // namespace XOS::Nerion

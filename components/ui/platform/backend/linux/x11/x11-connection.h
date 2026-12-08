@@ -63,9 +63,10 @@ public:
      * @param window Native X11 window ID.
      * @param width Window width in pixels.
      * @param height Window height in pixels.
-     * @return Current monitor frequency, or zero when unavailable.
+     * @return Borrowed output valid until display reconfiguration, or null when unknown.
      */
-    [[nodiscard]] float GetRefreshRate(xcb_window_t window, int width, int height) const noexcept;
+    [[nodiscard]] const Screen* GetWindowOutput(
+        xcb_window_t window, int width, int height) const noexcept;
 
     /**
      * @brief Intern an X11 property or protocol atom.

@@ -7,6 +7,7 @@
 
 #include "scroll-bar.h"
 #include "text-block-layout.h"
+#include "text-word-navigation.h"
 #include "../../attr/attributes.h"
 #include "../../renderer/text/text-layout.h"
 #include "../../renderer/paint-border-style.h"
@@ -189,6 +190,16 @@ bool TextField::SetAttribute(std::string_view name, std::string_view value) {
     }
     if (name == "text") {
         return SetText(value);
+    }
+    if (name == "caret-style") {
+        if (value != "bar" && value != "block") {
+            return false;
+        }
+        if (const bool block = value == "block"; block_caret_ != block) {
+            block_caret_ = block;
+            InvalidateSelection();
+        }
+        return true;
     }
     if (name == "placeholder") {
         placeholder_ = Detail::ToUtf16(value);
@@ -889,6 +900,11 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             canvas, track, thumb, scrollbar_track_color_, scrollbar_thumb_color_);
     }
     canvas.clipRect(geometry.viewport_);
+    if (caret_visible_ && block_caret_) {
+        // Paint behind the shaped text so an insertion point over a character leaves it legible.
+        paint.setColor(SkColorSetA(accent_, 140));
+        canvas.drawRect(caret_rect_, paint);
+    }
     const auto start      = GetDisplayOffset(std::min(edit_.anchor_, edit_.caret_));
     const auto end        = GetDisplayOffset(std::max(edit_.anchor_, edit_.caret_));
     const auto paintBlock = [&](Detail::TextBlockLayout::Block block) {
@@ -934,7 +950,7 @@ void TextField::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     } else {
         paintBlock({&paragraph_, 0, display_length_, 0});
     }
-    if (caret_visible_) {
+    if (caret_visible_ && !block_caret_) {
         paint.setColor(text_color_);
         canvas.drawRect(caret_rect_, paint);
     }
@@ -1064,8 +1080,9 @@ bool TextField::Replace(
     auto       previous = std::u16string_view(edit_.text_).substr(first, last - first);
     const auto prefix   = std::ranges::mismatch(previous, text).in1 - previous.begin();
     previous.remove_prefix(prefix);
-    auto       insertion = text.substr(prefix);
-    const bool changed   = !previous.empty() || !insertion.empty();
+    auto       insertion      = text.substr(prefix);
+    const bool changed        = !previous.empty() || !insertion.empty();
+    bool       retainedLayout = false;
     if (changed) {
         // Native replacements can include unchanged surrounding text on both sides.
         const auto suffix =
@@ -1074,8 +1091,8 @@ bool TextField::Replace(
             previous.rbegin();
         previous.remove_suffix(suffix);
         insertion.remove_suffix(suffix);
-        auto* history = input_type_ == InputType::PASSWORD ? nullptr : &undo_;
-        ReplaceCommittedSpan(first + prefix, previous.size(), insertion, history);
+        auto* history  = input_type_ == InputType::PASSWORD ? nullptr : &undo_;
+        retainedLayout = ReplaceCommittedSpan(first + prefix, previous.size(), insertion, history);
         if (history) {
             if (undo_.size() > kUndoLimit) {
                 undo_.pop_front();
@@ -1085,8 +1102,6 @@ bool TextField::Replace(
     }
 
     const auto caret = first + text.size();
-    // Confirmation can borrow the marked string, so clear it after copying the replacement.
-    CancelTextComposition();
     if (selectionAfter) {
         edit_.anchor_ = AlignOffset(selectionAfter->first);
         edit_.caret_  = AlignOffset(selectionAfter->second);
@@ -1095,9 +1110,11 @@ bool TextField::Replace(
         edit_.anchor_ = edit_.caret_ = AlignOffset(caret, true);
     }
     if (changed) {
-        InvalidateText();
+        // Confirmation can borrow the marked string, so clear it after copying the replacement.
+        RefreshCommittedLayout(retainedLayout);
         NotifyChanged();
     } else {
+        CancelTextComposition();
         InvalidateSelection();
     }
     return true;
@@ -1109,8 +1126,9 @@ bool TextField::Replace(
  * @param eraseCount Number of code units to replace.
  * @param text Code units inserted at the offset.
  * @param history Stack receiving the operation that restores the displaced text and selection.
+ * @return True when the block index was updated for the committed edit.
  */
-void TextField::ReplaceCommittedSpan(
+bool TextField::ReplaceCommittedSpan(
     std::size_t            offset,
     std::size_t            eraseCount,
     std::u16string_view    text,
@@ -1132,12 +1150,26 @@ void TextField::ReplaceCommittedSpan(
         }
         throw;
     }
-    if (use_block_layout_ && (marked_.empty() || block_layout_->HasPreedit()) &&
-        (focused_ || inactive_caption_.empty())) {
-        block_layout_->UpdateSpan(offset, eraseCount, text);
-    }
     ++document_revision_;
     grapheme_breaks_.clear();
+    return use_block_layout_ && edit_.text_.size() >= Detail::kLargeEditorTextLength &&
+           (marked_.empty() || block_layout_->HasPreedit()) &&
+           (focused_ || inactive_caption_.empty()) &&
+           block_layout_->UpdateSpan(offset, eraseCount, text);
+}
+
+/**
+ * @brief Publish a ready block layout or discard the layout built from the previous display text.
+ * @param retained True when the indexed blocks reflect the new committed text.
+ */
+void TextField::RefreshCommittedLayout(bool retained) noexcept {
+    static_cast<void>(ClearMarkedText());
+    if (retained) {
+        display_length_ = edit_.text_.size();
+        InvalidateSelection();
+    } else {
+        InvalidateText();
+    }
 }
 
 /**
@@ -1158,12 +1190,12 @@ bool TextField::Execute(TextCommand command, bool extend) {
         auto& to   = command == TextCommand::UNDO ? redo_ : undo_;
         if (!from.empty()) {
             const auto& delta = from.back();
-            ReplaceCommittedSpan(delta.offset_, delta.erase_count_, delta.text_, &to);
+            const bool  retainedLayout =
+                ReplaceCommittedSpan(delta.offset_, delta.erase_count_, delta.text_, &to);
             edit_.anchor_ = delta.anchor_;
             edit_.caret_  = delta.caret_;
             from.pop_back();
-            CancelTextComposition();
-            InvalidateText();
+            RefreshCommittedLayout(retainedLayout);
             NotifyChanged();
         }
         return true;
@@ -1183,9 +1215,22 @@ bool TextField::Execute(TextCommand command, bool extend) {
     case TextCommand::LEFT:
     case TextCommand::RIGHT:
     case TextCommand::BACKSPACE:
-    case TextCommand::DELETE_FORWARD: {
-        const bool deleting = command == TextCommand::BACKSPACE || command == TextCommand::DELETE_FORWARD;
-        const bool backward = command == TextCommand::LEFT || command == TextCommand::BACKSPACE;
+    case TextCommand::DELETE_FORWARD:
+    case TextCommand::PREVIOUS_WORD_START:
+    case TextCommand::NEXT_WORD_START:
+    case TextCommand::NEXT_WORD_END:
+    case TextCommand::DELETE_WORD_BACKWARD:
+    case TextCommand::DELETE_WORD_FORWARD:  {
+        const bool wordDeletion = command == TextCommand::DELETE_WORD_BACKWARD ||
+                                  command == TextCommand::DELETE_WORD_FORWARD;
+        const bool deleting = command == TextCommand::BACKSPACE ||
+                              command == TextCommand::DELETE_FORWARD || wordDeletion;
+        const bool backward = command == TextCommand::LEFT || command == TextCommand::BACKSPACE ||
+                              command == TextCommand::PREVIOUS_WORD_START ||
+                              command == TextCommand::DELETE_WORD_BACKWARD;
+        const bool word = wordDeletion || command == TextCommand::PREVIOUS_WORD_START ||
+                          command == TextCommand::NEXT_WORD_START ||
+                          command == TextCommand::NEXT_WORD_END;
         if (deleting && first != last) {
             return Replace(first, last, {});
         }
@@ -1193,8 +1238,24 @@ bool TextField::Execute(TextCommand command, bool extend) {
             caret = backward ? first : last;
             break;
         }
-        const auto adjacent = AlignOffset(
-            backward ? caret - (caret > 0) : caret + (caret < edit_.text_.size()), !backward);
+        auto adjacent = caret;
+        if (!word) {
+            adjacent = AlignOffset(
+                backward ? caret - (caret > 0) : caret + (caret < edit_.text_.size()), !backward);
+        } else if (input_type_ == InputType::PASSWORD) {
+            // Treat a masked value as one word so motion cannot expose its word boundaries.
+            adjacent = backward ? 0 : edit_.text_.size();
+        } else {
+            using Motion = Detail::TextWordNavigation::Motion;
+            if (!word_navigation_) {
+                word_navigation_ = std::make_unique<Detail::TextWordNavigation>();
+            }
+            const auto motion = backward                                  ? Motion::PREVIOUS_START
+                                : command == TextCommand::NEXT_WORD_START ? Motion::NEXT_START
+                                                                          : Motion::NEXT_END;
+            adjacent          = AlignOffset(
+                word_navigation_->Move(edit_.text_, document_revision_, caret, motion), !backward);
+        }
         if (deleting) {
             return backward ? Replace(adjacent, caret, {}) : Replace(caret, adjacent, {});
         }
@@ -1371,21 +1432,33 @@ void TextField::ResetCaretBlink() noexcept {
 }
 
 /**
+ * @brief Reset the candidate's state without invalidating the layout.
+ * @return True when a candidate was cleared.
+ */
+bool TextField::ClearMarkedText() noexcept {
+    if (marked_.empty()) {
+        return false;
+    }
+    marked_.clear();
+    marked_anchor_       = 0;
+    marked_caret_        = 0;
+    marked_caret_hidden_ = false;
+    return true;
+}
+
+/**
  * @brief Drop preedit state and repaint the committed value.
  */
 void TextField::CancelTextComposition() noexcept {
-    if (!marked_.empty()) {
-        marked_.clear();
-        marked_anchor_       = 0;
-        marked_caret_        = 0;
-        marked_caret_hidden_ = false;
-        if (use_block_layout_ && block_layout_->HasPreedit()) {
-            block_layout_->ClearPreedit();
-            display_length_ = edit_.text_.size();
-            InvalidateSelection();
-        } else {
-            InvalidateText();
-        }
+    if (!ClearMarkedText()) {
+        return;
+    }
+    if (use_block_layout_ && block_layout_->HasPreedit()) {
+        block_layout_->ClearPreedit();
+        display_length_ = edit_.text_.size();
+        InvalidateSelection();
+    } else {
+        InvalidateText();
     }
 }
 
@@ -1694,15 +1767,16 @@ float TextField::GetTextOriginY(float scrollY) const noexcept {
  */
 SkRect TextField::GetCaret(std::size_t index) const {
     const auto height    = font_size_ * kCaretHeightScale;
+    const auto width     = block_caret_ ? std::max(1.f, font_size_ * .6f) : 1.f;
     const auto block     = use_block_layout_
                                ? block_layout_->GetBlockAt(index)
                                : Detail::TextBlockLayout::Block{&paragraph_, 0, display_length_, 0};
     auto*      paragraph = block.paragraph_ ? block.paragraph_->Get() : nullptr;
     if (!paragraph || block.first_ == block.last_) {
         const auto x = paragraph_direction_ == YGDirectionRTL
-                           ? std::max(0.f, text_width_ - alignment_x_ - 1)
+                           ? std::max(0.f, text_width_ - alignment_x_ - width)
                            : 0.f;
-        return SkRect::MakeXYWH(x, block.top_, 1, height);
+        return SkRect::MakeXYWH(x, block.top_, width, height);
     }
     index            = std::clamp(index, block.first_, block.last_) - block.first_;
     const bool after = index == block.last_ - block.first_;
@@ -1710,15 +1784,18 @@ SkRect TextField::GetCaret(std::size_t index) const {
     Paragraph::GlyphInfo glyph;
     if (paragraph->getGlyphInfoAtUTF16Offset(after ? index - 1 : index, &glyph)) {
         const auto& bounds = glyph.fGraphemeLayoutBounds;
-        const bool  right  = after == (glyph.fDirection == TextDirection::kLtr);
+        const bool  forward    = glyph.fDirection == TextDirection::kLtr;
+        const auto  caretWidth = block_caret_ && !after ? std::max(1.f, bounds.width()) : width;
+        // A block occupies the cell at the insertion point, or the empty cell after the text.
+        auto x = after == forward ? bounds.right() : bounds.left();
+        if (block_caret_ && !forward) {
+            x -= caretWidth;
+        }
         return SkRect::MakeXYWH(
-            right ? bounds.right() : bounds.left(),
-            bounds.top() + block.top_,
-            1,
-            std::max(height, bounds.height()));
+            x, bounds.top() + block.top_, caretWidth, std::max(height, bounds.height()));
     }
     return SkRect::MakeXYWH(
-        0, block.top_ + std::max(0.f, paragraph->getHeight() - height), 1, height);
+        0, block.top_ + std::max(0.f, paragraph->getHeight() - height), width, height);
 }
 
 /**
@@ -1786,4 +1863,148 @@ std::optional<std::u16string> TextField::ReadAccessibilityText(std::size_t first
     return edit_.text_.substr(first, count);
 }
 
+/**
+ * @brief Move a committed endpoint through the temporary input method replacement.
+ * @param offset Committed UTF-16 position.
+ * @param trailing True for the exclusive end of a range.
+ * @return The displayed endpoint.
+ */
+std::size_t TextField::GetAccessibilityDisplayOffset(std::size_t offset, bool trailing)
+    const noexcept {
+    if (marked_.empty() || offset < marked_range_.first ||
+        (trailing && offset == marked_range_.first)) {
+        return offset;
+    }
+    const auto displayEnd = marked_range_.first + marked_.size();
+    if (offset >= marked_range_.second) {
+        return displayEnd + (offset - marked_range_.second);
+    }
+    return trailing ? displayEnd : marked_range_.first;
+}
+
+/**
+ * @brief Map the visible part of a committed range to the current editor viewport.
+ * @param first First UTF-16 code unit in the range.
+ * @param count UTF-16 length, or zero for an insertion point.
+ * @return Visible editor-local geometry when the range is valid and public.
+ */
+std::optional<SkRect> TextField::ReadAccessibilityTextBounds(std::size_t first, std::size_t count)
+    const {
+    if (input_type_ == InputType::PASSWORD || first > edit_.text_.size() ||
+        count > edit_.text_.size() - first || (!focused_ && !inactive_caption_.empty())) {
+        return {};
+    }
+    const auto bounds = GetBounds();
+    const auto geometry =
+        ResolveTextGeometry(SkRect::MakeWH(bounds.width(), bounds.height()), false);
+    if (geometry.viewport_.isEmpty()) {
+        return {};
+    }
+
+    const auto start  = GetAccessibilityDisplayOffset(first, false);
+    const auto top    = geometry.viewport_.top() - geometry.origin_.y();
+    const auto bottom = geometry.viewport_.bottom() - geometry.origin_.y();
+    if (count == 0) {
+        if (use_block_layout_ && !block_layout_->IsBlockVisible(start, top, bottom)) {
+            return {};
+        }
+        auto caret = GetCaret(start).makeOffset(geometry.origin_.x(), geometry.origin_.y());
+        if (IsCenteredSingleLine()) {
+            const auto height =
+                std::min(font_size_ * kCaretHeightScale, geometry.viewport_.height());
+            caret = SkRect::MakeXYWH(
+                caret.left(), geometry.viewport_.centerY() - height / 2, caret.width(), height);
+        }
+        return caret.intersect(geometry.viewport_) ? std::optional{caret} : std::nullopt;
+    }
+
+    const auto end     = GetAccessibilityDisplayOffset(first + count, true);
+    auto       result  = SkRect::MakeEmpty();
+    const auto collect = [&](Detail::TextBlockLayout::Block block) {
+        auto* paragraph = block.paragraph_ ? block.paragraph_->Get() : nullptr;
+        if (!paragraph || start >= block.last_ || end <= block.first_) {
+            return;
+        }
+        const auto [begin, limit] = Detail::GetVisibleSelectionRange(
+            *paragraph,
+            std::max(start, block.first_) - block.first_,
+            std::min(end, block.last_) - block.first_,
+            top - block.top_,
+            bottom - block.top_);
+        for (const auto& box : paragraph->getRectsForRange(
+                 begin, limit, RectHeightStyle::kMax, RectWidthStyle::kTight)) {
+            auto visible =
+                box.rect.makeOffset(geometry.origin_.x(), geometry.origin_.y() + block.top_);
+            if (visible.intersect(geometry.viewport_)) {
+                result.join(visible);
+            }
+        }
+    };
+    if (use_block_layout_) {
+        block_layout_->Visit(top, geometry.viewport_.height(), collect);
+    } else {
+        collect({&paragraph_, 0, display_length_, 0});
+    }
+    return result.isEmpty() ? std::nullopt : std::optional{result};
+}
+
+/**
+ * @brief Use current wrapped lines while reporting offsets into the committed value.
+ * @param query Whether to resolve a line number or a UTF-16 offset.
+ * @param position Zero-based value for the requested query.
+ * @return Visual line with its committed UTF-16 range.
+ */
+std::optional<AccessibilityTextLine> TextField::ReadAccessibilityTextLine(
+    AccessibilityTextLineQuery query,
+    std::size_t                position) const {
+    if (input_type_ == InputType::PASSWORD || (!focused_ && !inactive_caption_.empty()) ||
+        position > edit_.text_.size() +
+                       (query == AccessibilityTextLineQuery::NUMBER ? marked_.size() : 0)) {
+        return {};
+    }
+    if (edit_.text_.empty() && marked_.empty()) {
+        return position == 0 ? std::optional{AccessibilityTextLine{0, 0, 0}} : std::nullopt;
+    }
+    const auto viewport = GetLocalTextViewport();
+    if (viewport.isEmpty()) {
+        return {};
+    }
+    LayoutText(viewport.width());
+    const auto display = query == AccessibilityTextLineQuery::OFFSET
+                             ? GetAccessibilityDisplayOffset(position, false)
+                             : position;
+    auto line = use_block_layout_ ? block_layout_->GetVisualLine(query, display)
+                                  : paragraph_.GetVisualLine(query, display, display_length_);
+    if (line && !marked_.empty()) {
+        // Consecutive visual lines through one candidate can share a committed boundary.
+        const auto displayEnd = marked_range_.first + marked_.size();
+        const auto committed  = [&](std::size_t offset) {
+            if (offset <= marked_range_.first) {
+                return offset;
+            }
+            return offset < displayEnd ? marked_range_.first
+                                       : marked_range_.second + (offset - displayEnd);
+        };
+        line->first_ = committed(line->first_);
+        line->last_  = committed(line->last_);
+    }
+    return line;
+}
+
+/**
+ * @brief Align an assistive selection to complete graphemes and use normal navigation state.
+ * @param first First UTF-16 code unit in the requested selection.
+ * @param count UTF-16 selection length, or zero to move the insertion point.
+ * @return True when the public editor accepted the range.
+ */
+bool TextField::SetAccessibilityTextSelection(std::size_t first, std::size_t count) {
+    if (input_type_ == InputType::PASSWORD || first > edit_.text_.size() ||
+        count > edit_.text_.size() - first) {
+        return false;
+    }
+    const auto anchor = AlignOffset(first);
+    const auto caret  = count == 0 ? anchor : AlignOffset(first + count, true);
+    SetSelection(anchor, caret);
+    return true;
+}
 }

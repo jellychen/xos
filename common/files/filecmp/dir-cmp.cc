@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <new>
 #include <set>
 
 namespace XOS::Common::FileCmp {
@@ -170,7 +171,9 @@ std::error_code WriteClosure(
         }
         try {
             output.put('\n');
-        } catch (const std::ios_base::failure&) {
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (...) {
             return std::make_error_code(std::errc::io_error);
         }
         if (!output) {
@@ -364,7 +367,9 @@ std::error_code DirCmp::Report(std::ostream& output) const {
         WriteGroup(output, "Common subdirectories:", lists_.common_dirs_);
         WriteGroup(output, "Common funny cases:", lists_.common_funny_);
         return output ? std::error_code{} : std::make_error_code(std::errc::io_error);
-    } catch (const std::ios_base::failure&) {
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (...) {
         return std::make_error_code(std::errc::io_error);
     }
 }

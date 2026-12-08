@@ -182,6 +182,25 @@ void CheckConcentratedAngles() {
 }
 
 /**
+ * @brief Reject shapes that overflow gamma rejection arithmetic without consuming a draw.
+ */
+void CheckGammaNumericRange() {
+    using XOS::Common::Random::Generator;
+    constexpr auto kShape = std::numeric_limits<double>::max();
+    Generator      generator(234);
+    const auto     gamma = generator.GammaVariate(kShape, 1);
+    const auto     left  = generator.BetaVariate(kShape, 2);
+    const auto     right = generator.BetaVariate(2, kShape);
+    CHECK(!gamma && gamma.GetError() == std::errc::result_out_of_range);
+    CHECK(!left && left.GetError() == std::errc::result_out_of_range);
+    CHECK(!right && right.GetError() == std::errc::result_out_of_range);
+    CHECK(generator.Random() == Generator(234).Random());
+
+    const auto scaled = generator.GammaVariate(1e100, 1e-100);
+    CHECK(scaled && std::abs(scaled.GetValue() - 1.0) < 1e-12);
+}
+
+/**
  * @brief Exercise each distribution and system random error propagation.
  */
 void CheckDistributions() {
@@ -229,6 +248,7 @@ void TestRandom() {
     CheckSampling();
     CheckLargeBinomial();
     CheckConcentratedAngles();
+    CheckGammaNumericRange();
     CheckDistributions();
 }
 

@@ -10,6 +10,7 @@
 #include "../../core/io-payload.h"
 #include "../../core/io-task.h"
 #include "../../core/io-wait.h"
+#include "../../core/payload-reservation.h"
 #include <common/functional/scope-exit.h>
 #include <common/memory/endian.h>
 
@@ -20,6 +21,7 @@
 #include <deque>
 #include <span>
 #include <thread>
+#include <utility>
 
 namespace Net {
 namespace {
@@ -119,6 +121,140 @@ std::chrono::microseconds Timestamp(const timeval& time) {
     }
     return microseconds{static_cast<std::int64_t>(time.tv_sec) * factor + fraction};
 }
+
+/**
+ * @brief Retain an asynchronous capture handler and retire its captures on the Net dispatcher.
+ * @param callback Owned handler transferred from the async capture call.
+ * @return Shared handler with the dispatcher retaining the final release until it can run.
+ * @throws Error If the number of retained capture handlers reaches the admission limit.
+ * @throws std::bad_alloc If the handler storage cannot be allocated.
+ */
+std::shared_ptr<const PacketSniffer::Callback> RetainCaptureHandler(
+    PacketSniffer::Callback&& callback) {
+    // Keep one reservation through final cleanup so cancellations cannot pile up handlers.
+    static constinit Detail::PayloadBudget slots{4096};
+    Detail::PayloadReservation             slot(slots);
+    if (!slot.TryAdd(1)) {
+        throw Error(ErrorKind::BACKPRESSURE, "Capture handler admission limit reached");
+    }
+
+    using Handler = std::pair<Detail::PayloadReservation, PacketSniffer::Callback>;
+    auto*                    handler = new Handler(std::move(slot), std::move(callback));
+    std::shared_ptr<Handler> owner(handler, [](Handler* state) noexcept {
+        try {
+            Detail::CallbackPool::Capture().Post([state] { delete state; });
+        } catch (...) {
+            // If dispatch cannot accept cleanup, release ownership on the current thread.
+            delete state;
+        }
+    });
+    return std::shared_ptr<const PacketSniffer::Callback>(std::move(owner), &handler->second);
+}
+
+/**
+ * @brief Arbitrates dispatch and cancellation of one queued capture batch.
+ */
+class CaptureBatch final {
+public:
+
+    /**
+     * @brief Retain decoded packets until the batch is delivered or abandoned.
+     * @param packets Packet storage moved from the I/O reactor.
+     * @param handler Shared application callback for this capture.
+     * @throws Error If the shared capture dispatcher has reached its pending batch limit.
+     */
+    CaptureBatch(
+        std::vector<CapturedPacket>&&                         packets,
+        const std::shared_ptr<const PacketSniffer::Callback>& handler)
+        : packets_(std::move(packets)), handler_(handler), dispatch_slot_(ReserveDispatchSlot()) {
+    }
+
+    /**
+     * @brief Complete without delivery if the dispatcher has not claimed the batch.
+     */
+    void CancelQueued() noexcept {
+        if (!claimed_.test_and_set(std::memory_order_relaxed)) {
+            std::vector<CapturedPacket>{}.swap(packets_);
+            handler_.reset();
+            done_.request_stop();
+        }
+    }
+
+    /**
+     * @brief Deliver a claimed batch and notify the reactor after the handler returns.
+     * @param deadline Last time a packet may be delivered.
+     * @param stop Cancellation token checked before every packet.
+     */
+    void Deliver(Clock::time_point deadline, const StopToken& stop) noexcept {
+        if (claimed_.test_and_set(std::memory_order_relaxed)) {
+            return;
+        }
+        try {
+            for (const auto& packet : packets_) {
+                if (stop.stop_requested() || Clock::now() >= deadline) {
+                    break;
+                }
+                (*handler_)(packet);
+            }
+        } catch (...) {
+            failure_ = std::current_exception();
+        }
+        done_.request_stop();
+    }
+
+    /**
+     * @brief Access the completion signal to register a wakeup or observe publication.
+     * @return Token signaled after delivery or abandonment.
+     */
+    [[nodiscard]] StopToken GetCompletion() const noexcept {
+        return done_.get_token();
+    }
+
+    /**
+     * @brief Forward any handler failure once completion has been observed.
+     * @pre The completion token has been signaled.
+     * @throws Any exception raised by the packet handler.
+     */
+    void CheckResult() const {
+        if (failure_) {
+            std::rethrow_exception(failure_);
+        }
+    }
+
+private:
+
+    /**
+     * @brief Bound deferred queue entries even when expired operations have left the reactor.
+     * @return Reservation retained through dispatch or abandonment of the queue entry.
+     * @throws Error If all pending batch slots are occupied.
+     */
+    [[nodiscard]] static Detail::PayloadReservation ReserveDispatchSlot() {
+        static constinit Detail::PayloadBudget slots{4096};
+        Detail::PayloadReservation             reservation(slots);
+        if (!reservation.TryAdd(1)) {
+            throw Error(ErrorKind::BACKPRESSURE, "Capture callback admission limit reached");
+        }
+        return reservation;
+    }
+
+    /**
+     * @brief Packet storage and handler released by the winner of the dispatch claim.
+     */
+    std::vector<CapturedPacket>                    packets_;
+    std::shared_ptr<const PacketSniffer::Callback> handler_;
+
+    /**
+     * @brief Counts this batch until its queued invocation has released it.
+     */
+    Detail::PayloadReservation dispatch_slot_;
+
+    /**
+     * @brief Exclusive claim, outcome, and signal that publishes the outcome across threads.
+     */
+    std::atomic_flag   claimed_{};
+    std::exception_ptr failure_;
+    StopSource         done_;
+};
 
 }  // namespace
 
@@ -246,19 +382,18 @@ struct PacketSniffer::Impl {
     /**
      * @brief Poll capture nonblockingly and dispatch bounded batches in packet order.
      * @param capture Owned capture transferred into the asynchronous operation.
-     * @param callback Packet handler invoked off the I/O reactor.
+     * @param handler Shared packet handler invoked and released off the I/O reactor.
      * @param deadline Absolute capture deadline.
      * @param stop Optional cancellation token.
      * @return Suspended capture operation.
      */
     static Detail::IoTask<void> Run(
-        std::shared_ptr<Impl> capture,
-        Callback              callback,
-        Clock::time_point     deadline,
-        Net::StopToken       stop) {
+        std::shared_ptr<Impl>           capture,
+        std::shared_ptr<const Callback> handler,
+        Clock::time_point               deadline,
+        Net::StopToken                  stop) {
         using namespace std::chrono_literals;
         constexpr std::size_t kBatchSize = 32;
-        const auto handler = std::make_shared<const Callback>(std::move(callback));
         while (!stop.stop_requested() && Clock::now() < deadline) {
             auto packet = capture->ReadReady();
             if (!packet) {
@@ -278,26 +413,26 @@ struct PacketSniffer::Impl {
                 }
                 batch.push_back(std::move(*next));
             }
-            auto completion = std::make_shared<std::promise<void>>();
-            auto finished   = completion->get_future();
-            Net::StopSource done;
-            Detail::CallbackPool::Capture().Post(
-                [handler, completion, batch = std::move(batch), stop, deadline, done]() mutable {
-                    try {
-                        for (const auto& packet : batch) {
-                            if (stop.stop_requested() || Clock::now() >= deadline) {
-                                break;
-                            }
-                            (*handler)(packet);
-                        }
-                        completion->set_value();
-                    } catch (...) {
-                        completion->set_exception(std::current_exception());
-                    }
-                    done.request_stop();
-                });
-            co_await Detail::AwaitCallback(done.get_token());
-            finished.get();
+            const auto delivery = std::make_shared<CaptureBatch>(std::move(batch), handler);
+            const auto done     = delivery->GetCompletion();
+            const auto cancel   = [&delivery]() noexcept { delivery->CancelQueued(); };
+            std::optional<StopCallback<decltype(cancel)>> registration;
+            if (stop.stop_possible()) {
+                registration.emplace(stop, cancel);
+            }
+            if (!done.stop_requested()) {
+                Detail::CallbackPool::Capture().Post(
+                    [delivery, stop, deadline] { delivery->Deliver(deadline, stop); });
+                co_await Detail::AwaitCallback(done, deadline);
+            }
+            if (!done.stop_requested()) {
+                delivery->CancelQueued();
+                if (!done.stop_requested()) {
+                    // A running callback still owns its arguments until it returns.
+                    co_await Detail::AwaitCallback(done);
+                }
+            }
+            delivery->CheckResult();
         }
         co_return std::monostate{};
     }
@@ -474,7 +609,7 @@ void PacketSniffer::Capture(
 
 /**
  * @brief Transfer capture ownership and deliver observations asynchronously.
- * @param callback Handler invoked on the capture callback pool.
+ * @param callback Handler invoked and retired on the shared Net callback thread.
  * @param duration Total read window in milliseconds.
  * @param stop Optional cancellation token.
  * @return Future settled at the end of capture or when the callback or backend throws.
@@ -482,20 +617,21 @@ void PacketSniffer::Capture(
 std::future<void> PacketSniffer::CaptureAsync(
     Callback                  callback,
     std::chrono::milliseconds duration,
-    Net::StopToken           stop) && {
+    Net::StopToken            stop) && {
     auto capture = std::atomic_load(&impl_);
     if (!capture || !callback) {
         throw std::invalid_argument("Capture requires an active source and callback");
     }
     auto       reader   = Impl::ClaimReader(capture);
     const auto deadline = Detail::Deadline(duration);
-    auto expected = capture;
+    auto       handler  = RetainCaptureHandler(std::move(callback));
+    auto       expected = capture;
     if (!std::atomic_compare_exchange_strong(&impl_, &expected, {})) {
         throw std::logic_error("Capture has been moved");
     }
     // The detached state belongs to the background reader for the rest of its lifetime.
     reader.Release();
-    return Impl::Run(std::move(capture), std::move(callback), deadline, stop).Start();
+    return Impl::Run(std::move(capture), std::move(handler), deadline, stop).Start();
 }
 
 /**

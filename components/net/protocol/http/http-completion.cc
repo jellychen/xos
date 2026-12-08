@@ -6,21 +6,15 @@
 #include "http-completion.h"
 #include "../../core/callback-pool.h"
 
-#include <atomic>
 #include <utility>
 
 namespace Net::Detail {
 namespace {
 
 /**
- * @brief Process-wide limit on submitted HTTP callbacks that have yet to complete.
+ * @brief Process-wide admission for pending dispatch or deferred handler release.
  */
-constexpr std::size_t kPendingLimit = 8192;
-
-/**
- * @brief Counts reserved dispatch slots, including requests still in flight.
- */
-std::atomic<std::size_t> callbackCount = 0;
+constinit PayloadBudget callbackSlots{8192};
 
 /**
  * @brief Obtain the failure used when a response cannot fit in the dispatch budget.
@@ -38,18 +32,11 @@ std::exception_ptr PayloadBackpressure() {
  * @param callbacks Handlers for this request's result.
  * @throws Error If the HTTP callback queue has reached capacity.
  */
-HttpCompletion::HttpCompletion(RequestCallbacks callbacks) : callbacks_(std::move(callbacks)) {
-    if (callbackCount.fetch_add(1, std::memory_order_relaxed) >= kPendingLimit) {
-        callbackCount.fetch_sub(1, std::memory_order_relaxed);
+HttpCompletion::HttpCompletion(RequestCallbacks callbacks)
+    : callbacks_(std::move(callbacks)), slot_(callbackSlots) {
+    if (!slot_.TryAdd(1)) {
         throw Error(ErrorKind::BACKPRESSURE, "HTTP callback queue reached its configured limit");
     }
-}
-
-/**
- * @brief Return this request's reserved slot to the shared admission budget.
- */
-HttpCompletion::~HttpCompletion() {
-    callbackCount.fetch_sub(1, std::memory_order_relaxed);
 }
 
 /**
@@ -66,9 +53,11 @@ std::future<void> HttpCompletion::GetFuture() {
  */
 void HttpCompletion::Complete(Response response) {
     if (!callbacks_.on_response_) {
-        result_.set_value();
         if (callbacks_.on_error_) {
+            result_.set_value();
             ReleaseUnusedCallbacks();
+        } else {
+            Finish({});
         }
         return;
     }
@@ -101,9 +90,11 @@ void HttpCompletion::Complete(Response response) {
  */
 void HttpCompletion::Fail(std::exception_ptr failure) {
     if (!callbacks_.on_error_) {
-        result_.set_exception(std::move(failure));
         if (callbacks_.on_response_) {
+            result_.set_exception(std::move(failure));
             ReleaseUnusedCallbacks();
+        } else {
+            Finish(std::move(failure));
         }
         return;
     }
@@ -151,7 +142,11 @@ void HttpCompletion::Fail(std::exception_ptr failure) {
 void HttpCompletion::ReleaseUnusedCallbacks() noexcept {
     // A handler can own a client whose destructor waits for further I/O.
     try {
-        CallbackPool::Http().Post([self = shared_from_this()] { self->callbacks_ = {}; });
+        CallbackPool::Http().Post([self = shared_from_this()] {
+            // Count unused handlers while they still occupy the dispatch queue.
+            self->callbacks_ = {};
+            self->slot_.Reset();
+        });
     } catch (...) {
         // The request result is already published even if cleanup could not be queued.
     }
@@ -175,11 +170,14 @@ bool HttpCompletion::ReserveResponse(const Response& response) {
 }
 
 /**
- * @brief Release reserved payload space and settle the completion future.
+ * @brief Release completed work's admission and payload before waking the waiter.
  * @param failure Callback or request exception, or null on success.
  */
 void HttpCompletion::Finish(std::exception_ptr failure) {
-    CallbackPool::Http().ReleasePayload(std::exchange(reserved_bytes_, 0));
+    if (reserved_bytes_ != 0) {
+        CallbackPool::Http().ReleasePayload(std::exchange(reserved_bytes_, 0));
+    }
+    slot_.Reset();
     if (failure) {
         result_.set_exception(std::move(failure));
     } else {

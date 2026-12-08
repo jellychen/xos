@@ -27,6 +27,7 @@
 #include "pass/draw-pass.h"
 #include "draw.h"
 #include "pass/output-pass.h"
+#include "raster-material.h"
 #include "scene-lighting.h"
 #include "pass/skia-pass.h"
 #include "frame-target.h"
@@ -107,6 +108,21 @@ struct Frame {
      * @brief World-space lighting for each scene draw pass.
      */
     std::vector<SceneLighting> lighting_;
+
+    /**
+     * @brief Projected material state for cameras and shadow faces, with zero reserved for
+     * defaults.
+     */
+    std::vector<RasterMaterial> raster_materials_;
+
+    /**
+     * @brief Borrow the fragment state for a draw or shadow face.
+     * @param index Frame-local block index, with zero selecting default state.
+     */
+    [[nodiscard]] const RasterMaterial& RasterState(unsigned index) const noexcept {
+        static constexpr RasterMaterial kDefault{};
+        return index ? raster_materials_[index] : kDefault;
+    }
 
     /**
      * @brief Stable owner of light-space shadow plans shared by scene samples.

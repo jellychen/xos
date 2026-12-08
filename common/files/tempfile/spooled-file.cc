@@ -12,8 +12,9 @@
 namespace XOS::Common::TempFile {
 namespace {
 
-using Bytes  = Result<std::size_t, std::error_code>;
-using Offset = Result<std::int64_t, std::error_code>;
+using Bytes      = Result<std::size_t, std::error_code>;
+using Offset     = Result<std::int64_t, std::error_code>;
+using StagedFile = Result<NamedFile, std::error_code>;
 
 /**
  * @brief Return the error used for reads or writes attempted after close.
@@ -21,6 +22,18 @@ using Offset = Result<std::int64_t, std::error_code>;
  */
 std::error_code Closed() noexcept {
     return std::make_error_code(std::errc::bad_file_descriptor);
+}
+
+/**
+ * @brief Report accepted bytes, including the prefix of a partially failed disk write.
+ * @param file Open destination.
+ * @param input Borrowed data to write at the current cursor.
+ * @return Accepted byte count or the error if the cursor did not advance.
+ */
+Bytes WriteAcceptedPrefix(File& file, std::span<const std::uint8_t> input) noexcept {
+    const auto transfer = file.WriteBestEffort(input);
+    return transfer.error_ && transfer.bytes_ == 0 ? Bytes::Failure(transfer.error_)
+                                                   : Bytes::Success(transfer.bytes_);
 }
 
 }  // namespace
@@ -80,7 +93,7 @@ Bytes SpooledFile::Read(std::span<std::uint8_t> output) {
 }
 
 /**
- * @brief Write into the current backing, rolling over before a write that exceeds the threshold.
+ * @brief Write into memory or stage a disk rollover and commit only after accepting data.
  * @param input Bytes borrowed for the write.
  * @return Number accepted or an error.
  */
@@ -91,34 +104,36 @@ Bytes SpooledFile::Write(std::span<const std::uint8_t> input) {
     if (input.empty()) {
         return Bytes::Success(0);
     }
-    if (!disk_) {
-        const auto count = CheckedCast<std::int64_t>(input.size());
-        const auto end   = count ? CheckedAdd(position_, *count) : std::nullopt;
-        if (!end) {
-            return Bytes::Failure(std::make_error_code(std::errc::value_too_large));
-        }
-        if (max_size_ && std::cmp_greater(*end, max_size_)) {
-            if (const auto error = Rollover()) {
-                return Bytes::Failure(error);
-            }
-        } else {
-            if (std::cmp_greater(*end, data_.max_size())) {
-                return Bytes::Failure(std::make_error_code(std::errc::value_too_large));
-            }
-            try {
-                data_.resize(std::max(data_.size(), static_cast<std::size_t>(*end)));
-            } catch (const std::bad_alloc&) {
-                return Bytes::Failure(std::make_error_code(std::errc::not_enough_memory));
-            }
-            std::copy(input.begin(), input.end(), data_.data() + position_);
-            position_ = *end;
-            return Bytes::Success(input.size());
-        }
+    if (disk_) {
+        return WriteAcceptedPrefix(disk_->GetFile(), input);
     }
-    const auto transfer = disk_->GetFile().WriteBestEffort(input);
-    // The native cursor has already advanced. Report the accepted prefix so a retry can resume.
-    return transfer.error_ && transfer.bytes_ == 0 ? Bytes::Failure(transfer.error_)
-                                                   : Bytes::Success(transfer.bytes_);
+    const auto count = CheckedCast<std::int64_t>(input.size());
+    const auto end   = count ? CheckedAdd(position_, *count) : std::nullopt;
+    if (!end) {
+        return Bytes::Failure(std::make_error_code(std::errc::value_too_large));
+    }
+    if (max_size_ && std::cmp_greater(*end, max_size_)) {
+        auto staged = StageDisk();
+        if (!staged) {
+            return Bytes::Failure(staged.GetError());
+        }
+        const auto written = WriteAcceptedPrefix(staged.GetValue().GetFile(), input);
+        if (written) {
+            CommitDisk(std::move(staged).GetValue());
+        }
+        return written;
+    }
+    if (std::cmp_greater(*end, data_.max_size())) {
+        return Bytes::Failure(std::make_error_code(std::errc::value_too_large));
+    }
+    try {
+        data_.resize(std::max(data_.size(), static_cast<std::size_t>(*end)));
+    } catch (const std::bad_alloc&) {
+        return Bytes::Failure(std::make_error_code(std::errc::not_enough_memory));
+    }
+    std::copy(input.begin(), input.end(), data_.data() + position_);
+    position_ = *end;
+    return Bytes::Success(input.size());
 }
 
 /**
@@ -173,13 +188,19 @@ std::error_code SpooledFile::Truncate(std::int64_t length) {
     if (length < 0) {
         return std::make_error_code(std::errc::invalid_argument);
     }
-    if (!disk_ && max_size_ && std::cmp_greater(length, max_size_)) {
-        if (const auto error = Rollover()) {
-            return error;
-        }
-    }
     if (disk_) {
         return disk_->GetFile().SetLength(length);
+    }
+    if (max_size_ && std::cmp_greater(length, max_size_)) {
+        auto staged = StageDisk();
+        if (!staged) {
+            return staged.GetError();
+        }
+        const auto error = staged.GetValue().GetFile().SetLength(length);
+        if (!error) {
+            CommitDisk(std::move(staged).GetValue());
+        }
+        return error;
     }
     if (std::cmp_greater(length, data_.max_size())) {
         return std::make_error_code(std::errc::value_too_large);
@@ -203,22 +224,42 @@ std::error_code SpooledFile::Rollover() {
     if (disk_) {
         return {};
     }
-    auto staged = TemporaryFile({dir_, prefix_, suffix_});
+    auto staged = StageDisk();
     if (!staged) {
         return staged.GetError();
+    }
+    CommitDisk(std::move(staged).GetValue());
+    return {};
+}
+
+/**
+ * @brief Copy memory storage into a temporary file without publishing it yet.
+ * @return File positioned at the current cursor, or the error that prevents rollover.
+ */
+StagedFile SpooledFile::StageDisk() {
+    auto staged = TemporaryFile({dir_, prefix_, suffix_});
+    if (!staged) {
+        return staged;
     }
     auto&      file    = staged.GetValue().GetFile();
     const auto written = file.WriteBestEffort(data_);
     if (written.error_) {
-        return written.error_;
+        return StagedFile::Failure(written.error_);
     }
     const auto seek = file.Seek(File::Origin::BEGIN, position_);
     if (!seek) {
-        return seek.GetError();
+        return StagedFile::Failure(seek.GetError());
     }
-    disk_.emplace(std::move(staged).GetValue());
+    return staged;
+}
+
+/**
+ * @brief Publish the staged disk file before releasing the memory buffer.
+ * @param file Staged file containing the data and the current native cursor.
+ */
+void SpooledFile::CommitDisk(NamedFile&& file) noexcept {
+    disk_.emplace(std::move(file));
     std::vector<std::uint8_t>().swap(data_);
-    return {};
 }
 
 /**

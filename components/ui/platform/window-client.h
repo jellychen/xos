@@ -8,6 +8,7 @@
 
 #include "accessibility-hit.h"
 #include "accessibility-node.h"
+#include "accessibility-text-line.h"
 #include "text-input-state.h"
 
 #include "include/core/SkPoint.h"
@@ -160,12 +161,59 @@ public:
      * @param count UTF-16 length of the requested span.
      * @return Owned text, or no value if the range or control is unavailable.
      */
-    [[nodiscard]] virtual std::optional<std::u16string> GetAccessibilityTextRange(
-        const Element& element, std::size_t first, std::size_t count) const {
+    [[nodiscard]] virtual std::optional<std::u16string>
+    GetAccessibilityTextRange(const Element& element, std::size_t first, std::size_t count) const {
         static_cast<void>(element);
         static_cast<void>(first);
         static_cast<void>(count);
         return {};
+    }
+
+    /**
+     * @brief Locate a range of public committed text in the visible client area.
+     * @param element Borrowed candidate editor.
+     * @param first First UTF-16 code unit in the range.
+     * @param count UTF-16 length, or zero for an insertion point.
+     * @return Window-local logical bounds, or no value for an unavailable range.
+     */
+    [[nodiscard]] virtual std::optional<SkRect>
+    GetAccessibilityTextBounds(const Element& element, std::size_t first, std::size_t count) const {
+        static_cast<void>(element);
+        static_cast<void>(first);
+        static_cast<void>(count);
+        return {};
+    }
+
+    /**
+     * @brief Locate a visual line using the editor's current wrapping.
+     * @param element Borrowed candidate editor.
+     * @param query Whether to resolve a line number or a UTF-16 offset.
+     * @param position Zero-based value for the requested query.
+     * @return Visual line with its committed text range when available.
+     */
+    [[nodiscard]] virtual std::optional<AccessibilityTextLine> GetAccessibilityTextLine(
+        const Element&             element,
+        AccessibilityTextLineQuery query,
+        std::size_t                position) const {
+        static_cast<void>(element);
+        static_cast<void>(query);
+        static_cast<void>(position);
+        return {};
+    }
+
+    /**
+     * @brief Set a live public editor's selection.
+     * @param element Borrowed candidate editor.
+     * @param first First UTF-16 code unit in the requested selection.
+     * @param count UTF-16 selection length.
+     * @return True when the selection was accepted.
+     */
+    virtual bool
+    SetAccessibilityTextSelection(Element& element, std::size_t first, std::size_t count) {
+        static_cast<void>(element);
+        static_cast<void>(first);
+        static_cast<void>(count);
+        return false;
     }
 
     /**

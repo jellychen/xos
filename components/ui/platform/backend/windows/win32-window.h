@@ -136,8 +136,9 @@ private:
 
     /**
      * @brief Update the current physical extent, DPI and display frequency.
+     * @param displayChanged True when Win32 reports a display reconfiguration.
      */
-    void UpdateMetrics() noexcept;
+    void UpdateMetrics(bool displayChanged = false) noexcept;
 
     /**
      * @brief Refresh the DXGI output associated with the window's monitor.

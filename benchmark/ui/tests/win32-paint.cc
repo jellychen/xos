@@ -14,6 +14,8 @@
 #include <windows.h>
 
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace XOS::UI {
 
@@ -127,11 +129,13 @@ bool CheckWindowPaint(Application& app, bool layered) {
     const auto host = ElementHost::Attach(window, root);
     window->SetVSyncEnabled(false);
     std::size_t submissions = 0;
+    std::size_t pacedFrames = 0;
     bool        paintValid  = true;
     RenderMode  lastMode    = RenderMode::CPU;
     bool        lastPaced   = false;
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         ++submissions;
+        pacedFrames += frame.display_paced_;
         lastMode          = frame.render_mode_;
         lastPaced         = frame.display_paced_;
         const auto bounds = child->GetBounds();
@@ -218,13 +222,31 @@ bool CheckWindowPaint(Application& app, bool layered) {
         }
     }
     if (!layered && window->HasVSync()) {
-        const auto before           = submissions;
+        auto                     lease = std::make_shared<int>(1);
+        const std::weak_ptr<int> pending(lease);
+        int                      ticks = 0;
         observer.fail_display_tick_ = true;
+        if (!window->RequestDisplayTick([lease = std::move(lease), &ticks](Window::Clock::time_point) {
+                ticks += *lease;
+            }) || !window->RequestVSync([&](Window::Clock::time_point) { ++ticks; })) {
+            return false;
+        }
+        const auto before = submissions;
         window->SetVSyncEnabled(true);
         window->RequestFrame();
         if (!pumpNativeUntil(
                 [&] { return !observer.fail_display_tick_ && submissions > before; }) ||
-            window->HasVSync() || lastPaced || !paintValid) {
+            window->HasVSync() || lastPaced || !paintValid || ticks != 0 || !pending.expired() ||
+            window->RequestDisplayTick([](Window::Clock::time_point) {})) {
+            return false;
+        }
+
+        const auto pacedBefore = pacedFrames;
+        SendMessageW(native, WM_DISPLAYCHANGE, 0, 0);
+        if (!window->HasVSync() ||
+            !window->RequestVSync([&](Window::Clock::time_point) { ++ticks; }) ||
+            !pumpNativeUntil([&] { return pacedFrames > pacedBefore; }) || ticks != 1 ||
+            !paintValid) {
             return false;
         }
     }

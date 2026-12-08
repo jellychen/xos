@@ -1,0 +1,147 @@
+/**
+ * @file affine-interpolation.cc
+ * @brief Interpolates affine transforms while preserving rigid rotation.
+ */
+
+#include "affine-interpolation.h"
+
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Order of factors in a decomposed transform.
+ */
+enum Component : std::size_t {
+    /**
+     * @brief Horizontal displacement in logical pixels.
+     */
+    TRANSLATION_X,
+
+    /**
+     * @brief Vertical displacement in logical pixels.
+     */
+    TRANSLATION_Y,
+
+    /**
+     * @brief Orientation in radians.
+     */
+    ROTATION,
+
+    /**
+     * @brief Scale of the first basis vector.
+     */
+    SCALE_X,
+
+    /**
+     * @brief Scale perpendicular to the first basis vector, including reflection.
+     */
+    SCALE_Y,
+
+    /**
+     * @brief Projection of the second basis vector onto the first.
+     */
+    SHEAR,
+};
+
+}
+
+/**
+ * @brief Store the endpoints and prepare aligned decompositions when both are invertible.
+ * @param from Finite starting affine matrix.
+ * @param to Finite target affine matrix.
+ */
+AffineInterpolation::AffineInterpolation(const SkMatrix& from, const SkMatrix& to) noexcept
+    : from_(from), to_(to), decomposed_(Decompose(from_, start_) && Decompose(to_, end_)) {
+    if (decomposed_) {
+        const auto delta = std::remainder(end_[ROTATION] - start_[ROTATION], 2 * std::numbers::pi);
+        end_[ROTATION]   = start_[ROTATION] + delta;
+        // At a constant angle, linear interpolation of the matrix has the same result.
+        decomposed_ = delta != 0;
+    }
+}
+
+/**
+ * @brief Project both basis vectors onto a rotated orthonormal basis.
+ * @param matrix Source affine matrix.
+ * @param components Receives translation and factors in decomposition order.
+ * @return False if either basis dimension collapses.
+ */
+bool AffineInterpolation::Decompose(const SkMatrix& matrix, Components& components) noexcept {
+    const double a           = matrix.getScaleX();
+    const double b           = matrix.getSkewY();
+    const double c           = matrix.getSkewX();
+    const double d           = matrix.getScaleY();
+    const double determinant = a * d - b * c;
+    if (determinant == 0) {
+        return false;
+    }
+    const double scaleX = std::hypot(a, b);
+    components          = {
+        matrix.getTranslateX(),
+        matrix.getTranslateY(),
+        std::atan2(b, a),
+        scaleX,
+        determinant / scaleX,
+        (a * c + b * d) / scaleX};
+    return true;
+}
+
+/**
+ * @brief Rebuild the transform or interpolate its coefficients at a singular endpoint.
+ * @param progress Eased fraction between the endpoints, allowing overshoot.
+ * @return Finite affine result, falling back to an endpoint for unrepresentable coefficients.
+ */
+SkMatrix AffineInterpolation::Sample(double progress) const noexcept {
+    if (progress == 0 || !std::isfinite(progress)) {
+        return from_;
+    }
+    if (progress == 1) {
+        return to_;
+    }
+
+    // Keep the six computations in double until the result is validated for Skia's scalar type.
+    std::array<double, 6> matrix;
+    if (decomposed_) {
+        const auto lerp = [&](Component component) {
+            return std::lerp(start_[component], end_[component], progress);
+        };
+        const auto angle  = lerp(ROTATION);
+        const auto cosine = std::cos(angle);
+        const auto sine   = std::sin(angle);
+        const auto scaleX = lerp(SCALE_X);
+        const auto scaleY = lerp(SCALE_Y);
+        const auto shear  = lerp(SHEAR);
+        matrix            = {
+            cosine * scaleX,
+            cosine * shear - sine * scaleY,
+            lerp(TRANSLATION_X),
+            sine * scaleX,
+            sine * shear + cosine * scaleY,
+            lerp(TRANSLATION_Y)};
+    } else {
+        for (std::size_t index = 0; index < matrix.size(); ++index) {
+            matrix[index] = std::lerp(double{from_[index]}, double{to_[index]}, progress);
+        }
+    }
+    for (const auto value : matrix) {
+        if (!(std::abs(value) <= std::numeric_limits<float>::max())) {
+            return progress < .5 ? from_ : to_;
+        }
+    }
+    return SkMatrix::MakeAll(
+        static_cast<float>(matrix[0]),
+        static_cast<float>(matrix[1]),
+        static_cast<float>(matrix[2]),
+        static_cast<float>(matrix[3]),
+        static_cast<float>(matrix[4]),
+        static_cast<float>(matrix[5]),
+        0,
+        0,
+        1);
+}
+
+}

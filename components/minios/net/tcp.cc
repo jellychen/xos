@@ -5,8 +5,9 @@
 
 #include "net/tcp.h"
 
+#include "abi/poll.h"
 #include "abi/syscall.h"
-#include "arch/arm64/network-clock.h"
+#include "arch/arm64/clock.h"
 #include "net/tcp-segment.h"
 
 namespace XOS::MiniOS::Detail {
@@ -321,7 +322,7 @@ int StartFlight(TcpStream& stream, uint8_t flags, size_t length) noexcept {
     stream.tx_count_ = static_cast<uint16_t>(length);
     stream.retries_  = 0;
     stream.next_ += length + ((flags & (kSyn | kFin)) != 0 ? 1 : 0);
-    stream.deadline_ = NetworkNow() + NetworkInterval(1);
+    stream.deadline_ = CounterNow() + CounterInterval(1);
     const int status = Emit(stream, stream.oldest_, flags, stream.tx_, length);
     if (status < 0 && status != -kAgain) {
         Finish(stream, status);
@@ -336,7 +337,7 @@ int StartFlight(TcpStream& stream, uint8_t flags, size_t length) noexcept {
  */
 void InitializeSequence(TcpStream& stream) noexcept {
     g_sequence += 65537;
-    stream.oldest_ = static_cast<uint32_t>(NetworkNow()) + g_sequence;
+    stream.oldest_ = static_cast<uint32_t>(CounterNow()) + g_sequence;
     stream.next_   = stream.oldest_;
 }
 
@@ -349,7 +350,7 @@ void MaybeSendFin(TcpStream& stream) noexcept {
         stream.flight_ == 0) {
         if (stream.peer_window_ == 0) {
             if (stream.deadline_ == 0) {
-                stream.deadline_ = NetworkNow() + NetworkInterval(2);
+                stream.deadline_ = CounterNow() + CounterInterval(2);
             }
             return;
         }
@@ -365,7 +366,7 @@ void MaybeSendFin(TcpStream& stream) noexcept {
 void MaybeRetire(TcpStream& stream) noexcept {
     if (stream.state_ == TcpState::ESTABLISHED && stream.fin_acked_ && stream.peer_fin_) {
         stream.state_           = TcpState::TIME_WAIT;
-        stream.deadline_        = NetworkNow() + NetworkInterval(kTimeWaitSeconds);
+        stream.deadline_        = CounterNow() + CounterInterval(kTimeWaitSeconds);
         stream.orphan_deadline_ = 0;
         g_ready                 = true;
     }
@@ -425,7 +426,7 @@ void UpdateAck(TcpStream& stream, const TcpSegment& segment) noexcept {
         }
         stream.tx_count_ -= consumed;
         stream.retries_  = 0;
-        stream.deadline_ = NetworkNow() + NetworkInterval(1);
+        stream.deadline_ = CounterNow() + CounterInterval(1);
     }
     stream.oldest_ = ack;
 }
@@ -627,7 +628,7 @@ void Tick(TcpStream& stream, uint64_t now) noexcept {
     if (stream.flight_ == 0) {
         // An ACK just outside the peer's window prompts another window advertisement.
         static_cast<void>(Emit(stream, stream.oldest_ - 1, kAck));
-        stream.deadline_ = now + NetworkInterval(2);
+        stream.deadline_ = now + CounterInterval(2);
         return;
     }
     const unsigned limit = (stream.flight_ & kSyn) != 0 ? kSynRetries : kDataRetries;
@@ -637,7 +638,7 @@ void Tick(TcpStream& stream, uint64_t now) noexcept {
     }
     static_cast<void>(Emit(stream, stream.oldest_, stream.flight_, stream.tx_, stream.tx_count_));
     ++stream.retries_;
-    stream.deadline_ = now + NetworkInterval(1u << stream.retries_);
+    stream.deadline_ = now + CounterInterval(1u << stream.retries_);
 }
 
 /**
@@ -763,20 +764,26 @@ void AdoptTcp(TcpStream& child) noexcept {
  * @brief Starts an active open or completes the blocked connect after a response.
  * @param stream Caller-owned descriptor state.
  * @param remote Remote tuple.
- * @return Zero or a negative status. EAGAIN indicates a pending handshake.
+ * @param nonblocking True when the caller will wait for completion separately.
+ * @return Zero or a negative status. EINPROGRESS and EALREADY indicate a pending handshake.
  */
-int ConnectTcp(TcpStream& stream, Endpoint remote) noexcept {
+int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept {
     switch (stream.state_) {
-    case TcpState::SYN_SENT: return SameEndpoint(stream.remote_, remote) ? -kAgain : -kAlready;
+    case TcpState::SYN_SENT:
+        return nonblocking || !SameEndpoint(stream.remote_, remote) ? -kAlready : -kInProgress;
     case TcpState::ESTABLISHED:
         if (!stream.active_reported_ && SameEndpoint(stream.remote_, remote)) {
             stream.active_reported_ = true;
             return 0;
         }
         return -kIsConnected;
-    case TcpState::ENDED: return stream.error_ != 0 ? stream.error_ : -kIsConnected;
-    case TcpState::OPEN:  break;
-    default:              return -kInvalid;
+    case TcpState::ENDED: {
+        const int result = stream.error_ != 0 ? stream.error_ : -kNotConnected;
+        stream.error_    = 0;
+        return result;
+    }
+    case TcpState::OPEN: break;
+    default:             return -kInvalid;
     }
     if (remote.port_ == 0 || remote.address_ == 0 || (remote.address_ >> 28) >= 0xe) {
         return -kInvalid;
@@ -791,12 +798,13 @@ int ConnectTcp(TcpStream& stream, Endpoint remote) noexcept {
             return status;
         }
     }
-    stream.local_.address_ = source;
-    stream.remote_         = remote;
-    stream.state_          = TcpState::SYN_SENT;
+    stream.local_.address_  = source;
+    stream.remote_          = remote;
+    stream.state_           = TcpState::SYN_SENT;
+    stream.active_reported_ = nonblocking;
     InitializeSequence(stream);
     const int status = StartFlight(stream, kSyn, 0);
-    return status == 0 ? -kAgain : status;
+    return status == 0 ? -kInProgress : status;
 }
 
 /**
@@ -806,6 +814,50 @@ int ConnectTcp(TcpStream& stream, Endpoint remote) noexcept {
  */
 Endpoint GetTcpPeer(const TcpStream& stream) noexcept {
     return stream.remote_;
+}
+
+/**
+ * @brief Reads the local transport address.
+ * @param stream TCP description.
+ * @return Local endpoint.
+ */
+Endpoint GetTcpLocal(const TcpStream& stream) noexcept {
+    return stream.local_;
+}
+
+/**
+ * @brief Checks that getpeername can report a connected address.
+ * @param stream TCP description.
+ * @return True if the handshake established a live or closing connection.
+ */
+bool HasTcpPeer(const TcpStream& stream) noexcept {
+    return stream.state_ == TcpState::ESTABLISHED || stream.state_ == TcpState::TIME_WAIT;
+}
+
+/**
+ * @brief Reads the positive errno pending on the socket.
+ * @param stream TCP description.
+ * @return Pending error, or zero.
+ */
+int PendingTcpError(const TcpStream& stream) noexcept {
+    return -stream.error_;
+}
+
+/**
+ * @brief Clears the socket error after a successful SO_ERROR read.
+ * @param stream TCP description.
+ */
+void ClearTcpError(TcpStream& stream) noexcept {
+    stream.error_ = 0;
+}
+
+/**
+ * @brief Reports the socket address reuse option.
+ * @param stream TCP description.
+ * @return Whether the application enabled SO_REUSEADDR.
+ */
+bool TcpReuseAddress(const TcpStream& stream) noexcept {
+    return stream.reuse_;
 }
 
 /**
@@ -832,7 +884,7 @@ int TcpSendSpace(TcpStream& stream, size_t requested) noexcept {
     }
     if (stream.peer_window_ == 0) {
         if (stream.deadline_ == 0) {
-            stream.deadline_ = NetworkNow() + NetworkInterval(2);
+            stream.deadline_ = CounterNow() + CounterInterval(2);
         }
         return -kAgain;
     }
@@ -938,7 +990,7 @@ void CloseTcp(TcpStream& stream) noexcept {
     if (stream.state_ == TcpState::ESTABLISHED || stream.state_ == TcpState::TIME_WAIT) {
         stream.detached_ = true;
         if (stream.state_ == TcpState::ESTABLISHED) {
-            stream.orphan_deadline_ = NetworkNow() + NetworkInterval(kTimeWaitSeconds);
+            stream.orphan_deadline_ = CounterNow() + CounterInterval(kTimeWaitSeconds);
         }
         static_cast<void>(ShutdownTcp(stream, 2));
     } else {
@@ -971,7 +1023,7 @@ void ReceiveTcp(
             if ((segment.flags_ & kFin) != 0 &&
                 segment.sequence_ + segment.length_ + 1 == stream->receive_next_) {
                 Acknowledge(*stream);
-                stream->deadline_ = NetworkNow() + NetworkInterval(kTimeWaitSeconds);
+                stream->deadline_ = CounterNow() + CounterInterval(kTimeWaitSeconds);
             }
             break;
         default: break;
@@ -995,7 +1047,7 @@ void ReceiveTcp(
  * @return True when a previously blocked socket may now make progress.
  */
 bool PollTcp() noexcept {
-    const uint64_t now  = NetworkNow();
+    const uint64_t now  = CounterNow();
     uint64_t       next = 0;
     for (TcpStream& stream : g_tcp) {
         if (stream.state_ == TcpState::FREE || stream.state_ == TcpState::ENDED) {
@@ -1013,6 +1065,39 @@ bool PollTcp() noexcept {
     const bool ready = g_ready;
     g_ready          = false;
     return ready;
+}
+
+/**
+ * @brief Inspects backlog, stream windows, EOF and transport errors.
+ * @param stream Valid TCP stream.
+ * @param requested Read/write bits the caller is interested in.
+ * @return Readiness bits without consuming accepted connections or data.
+ */
+uint16_t TcpEvents(TcpStream& stream, uint16_t requested) noexcept {
+    if (stream.state_ == TcpState::LISTEN) {
+        TcpStream* child;
+        return PeekTcpAccept(stream, child) == 0 ? kPollReadMask : 0;
+    }
+
+    uint16_t events = stream.error_ != 0 ? kPollError : 0;
+    if (stream.rx_count_ != 0 || stream.peer_fin_ || stream.rx_shutdown_) {
+        events |= kPollReadMask;
+    }
+    if (stream.peer_fin_ || stream.rx_shutdown_) {
+        events |= kPollPeerClosed;
+    }
+    switch (stream.state_) {
+    case TcpState::ESTABLISHED:
+        if ((requested & kPollWriteMask) != 0 &&
+            (stream.tx_shutdown_ || TcpSendSpace(stream, 1) > 0)) {
+            events |= kPollWriteMask;
+        }
+        break;
+    case TcpState::ENDED:
+    case TcpState::TIME_WAIT: events |= kPollReadMask | kPollWriteMask | kPollHangup; break;
+    default:                  break;
+    }
+    return events;
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -351,14 +351,71 @@ void CheckWorkerRecovery() {
 
     const auto published  = std::make_shared<std::promise<void>>();
     auto       completion = published->get_future();
-    const auto immediate  = Detail::TryStartDiagnostic([published](XOS::Common::StopToken) {
-        published->set_value();
-        return Result{.status_ = Status::REACHED};
-    });
+    const auto immediate = Detail::TryStartDiagnostic(
+        [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; },
+        [published](const Result&, std::exception_ptr failure) noexcept {
+            if (failure) {
+                published->set_exception(std::move(failure));
+            } else {
+                published->set_value();
+            }
+        });
     Require(!immediate, "Immediate submission did not recover an idle worker");
     Require(
         completion.wait_for(2s) == std::future_status::ready,
         "Immediate submission did not run on the reserved worker");
+    completion.get();
+}
+
+/**
+ * @brief Verify that an immediate completion can reserve the worker that produced it.
+ */
+void CheckImmediateCompletionReleasesWorker() {
+    const auto workers = std::clamp(std::thread::hardware_concurrency(), 1u, Detail::kDiagnosticWorkers);
+    std::promise<void>               release;
+    const auto                       gate = release.get_future().share();
+    std::vector<std::future<Result>> active;
+    for (unsigned index = 1; index < workers; ++index) {
+        const auto entered = std::make_shared<std::promise<void>>();
+        auto       started = entered->get_future();
+        active.push_back(Detail::QueueDiagnostic([gate, entered](XOS::Common::StopToken) {
+            entered->set_value();
+            gate.wait();
+            return Result{.status_ = Status::REACHED};
+        }));
+        if (started.wait_for(2s) != std::future_status::ready) {
+            release.set_value();
+            Require(false, "Could not occupy the other diagnostic workers");
+        }
+    }
+
+    const auto published = std::make_shared<std::promise<bool>>();
+    auto       completed = published->get_future();
+    const auto success = [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; };
+    const auto rejected = Detail::TryStartDiagnostic(success,
+        [published, success](const Result& result, std::exception_ptr failure) noexcept {
+            try {
+                if (failure || !result.IsSuccessful()) {
+                    published->set_value(false);
+                    return;
+                }
+                const auto next = Detail::TryStartDiagnostic(success,
+                    [published](const Result& retried, std::exception_ptr retryFailure) noexcept {
+                        published->set_value(!retryFailure && retried.IsSuccessful());
+                    });
+                if (next) {
+                    published->set_value(false);
+                }
+            } catch (...) {
+                published->set_exception(std::current_exception());
+            }
+        });
+    const bool ready = !rejected && completed.wait_for(2s) == std::future_status::ready;
+    release.set_value();
+    for (auto& job : active) {
+        Require(job.get().IsSuccessful(), "A gated worker lost its result");
+    }
+    Require(ready && completed.get(), "Completion was published before its slot was returned");
 }
 
 /**
@@ -493,6 +550,7 @@ int main() {
     CheckQueuePressure();
     CheckCancellationRace();
     CheckWorkerRecovery();
+    CheckImmediateCompletionReleasesWorker();
     CheckSocketWait();
     CheckNamedProbes();
 #if !defined(_WIN32)

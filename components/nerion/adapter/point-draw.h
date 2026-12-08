@@ -36,9 +36,9 @@ struct PointDraw {
     bool depth_write_{true};
 
     /**
-     * @brief Use native rasterization when the point fits one pixel and needs no sprite-local UV.
+     * @brief Keep the quad topology regardless of the target's native point support.
      */
-    bool native_unit_{};
+    bool force_quads_{};
 
     /**
      * @brief Extra map whose green channel multiplies coverage.

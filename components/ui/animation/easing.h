@@ -1,12 +1,14 @@
 /**
  * @file easing.h
- * @brief Exposes reusable CSS-style timing curves for view animation.
+ * @brief Exposes reusable cubic Bézier and damped spring timing curves.
  */
 
 #ifndef NXR_UI_VIEW_EASING_H
 #define NXR_UI_VIEW_EASING_H
 
+#include <array>
 #include <optional>
+#include <variant>
 
 namespace XOS::UI {
 
@@ -57,6 +59,16 @@ public:
     CubicBezier(double x1, double y1, double x2, double y2) noexcept;
 
     /**
+     * @brief Build a damped spring that starts and settles with zero velocity.
+     * @param dampingRatio Damping from 0.1 to 1, with 1 selecting critical damping.
+     * @param naturalCycles Undamped periods across the selected duration, from 1 to 8.
+     * @return Spring curve, or no value when either parameter is outside its range.
+     */
+    [[nodiscard]] static std::optional<Easing> Spring(
+        double dampingRatio,
+        double naturalCycles) noexcept;
+
+    /**
      * @brief Evaluate the curve at normalized time.
      * @param time Normalized input, clamped to the duration.
      * @return Eased progress, which may overshoot for custom curves.
@@ -75,24 +87,34 @@ private:
     Easing(double x1, double y1, double x2, double y2) noexcept;
 
     /**
-     * @brief First Bézier control point on the time axis.
+     * @brief Coefficients of a unit-step response and its finite-duration correction.
      */
-    double x1_ = 0;
+    struct DampedSpring {
+        /**
+         * @brief Exponential decay per unit of normalized time.
+         */
+        double decay_;
+
+        /**
+         * @brief Damped angular frequency, zero for critical damping.
+         */
+        double frequency_;
+
+        /**
+         * @brief Distance remaining at the end of the uncorrected response.
+         */
+        double endpoint_offset_;
+
+        /**
+         * @brief Velocity at the end of the uncorrected response.
+         */
+        double endpoint_velocity_;
+    };
 
     /**
-     * @brief First Bézier control point on the progress axis.
+     * @brief Bézier control points in x1, y1, x2, y2 order, or prepared spring coefficients.
      */
-    double y1_ = 0;
-
-    /**
-     * @brief Second Bézier control point on the time axis.
-     */
-    double x2_ = 1;
-
-    /**
-     * @brief Second Bézier control point on the progress axis.
-     */
-    double y2_ = 1;
+    std::variant<std::array<double, 4>, DampedSpring> curve_ = std::array{0.0, 0.0, 1.0, 1.0};
 };
 
 }

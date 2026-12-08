@@ -79,14 +79,8 @@ ArchiveFormat Describe(const BuiltinArchive& format) {
         std::string(format.name_),
         {std::string(format.extension_)},
         format.name_ == "zip" ? "ZIP archive" : "TAR archive"};
-    if (format.name_ == "gztar") {
-        description.extensions_.emplace_back(".tgz");
-    } else if (format.name_ == "bztar") {
-        description.extensions_.emplace_back(".tbz2");
-    } else if (format.name_ == "xztar") {
-        description.extensions_.emplace_back(".txz");
-    } else if (format.name_ == "zstdtar") {
-        description.extensions_.emplace_back(".tzst");
+    if (!format.alias_.empty()) {
+        description.extensions_.emplace_back(format.alias_);
     }
     return description;
 }
@@ -125,17 +119,31 @@ std::vector<ArchiveFormat> List(
 /**
  * @brief Find the name whose registered extension is the longest filename suffix.
  * @param filename Archive name in filesystem spelling.
- * @param formats Available metadata snapshot.
- * @return Format name or an empty string.
+ * @param registry Available formats protected by the caller's registry lock.
+ * @return Format name borrowed until the registry lock is released, or an empty view.
  */
-std::string Detect(std::string_view filename, std::span<const ArchiveFormat> formats) {
-    std::string name;
-    std::size_t length = 0;
-    for (const auto& format : formats) {
-        for (const auto& suffix : format.extensions_) {
-            if (suffix.size() > length && filename.ends_with(suffix)) {
-                name   = format.name_;
-                length = suffix.size();
+std::string_view Detect(std::string_view filename, const Registry& registry) {
+    std::string_view name;
+    std::size_t      length   = 0;
+    const auto       consider = [&](std::string_view format, std::string_view suffix) {
+        if ((suffix.size() > length || (suffix.size() == length && format < name)) &&
+            filename.ends_with(suffix)) {
+            name   = format;
+            length = suffix.size();
+        }
+    };
+    for (const auto& [format, reader] : registry.readers_) {
+        for (const auto& suffix : reader->first.extensions_) {
+            consider(format, suffix);
+        }
+    }
+    // Recognize built-ins even on hosts without an archiver so the caller gets unsupported.
+    for (const auto& format : BuiltinArchives()) {
+        if (!registry.removed_readers_.contains(format.name_) &&
+            !registry.readers_.contains(format.name_)) {
+            consider(format.name_, format.extension_);
+            if (!format.alias_.empty()) {
+                consider(format.name_, format.alias_);
             }
         }
     }
@@ -218,29 +226,24 @@ UnpackArchive(Path::PathView filename, Path::PathView extractDir, std::string_vi
         if (!IsValidFilePath(name) || !IsValidFilePath(root)) {
             return Error(std::errc::invalid_argument);
         }
-        std::string                                 inferred;
+        const auto spelling = format.empty() ? Path::Detail::EncodeNative(name) : std::string{};
         std::shared_ptr<const Entry<ArchiveReader>> callback;
+        bool                                        builtin = false;
         {
-            const std::lock_guard lock(Formats().mutex_);
-            if (format.empty()) {
-                // Include known built-ins so unsupported hosts can report the unavailable backend.
-                inferred = Detect(
-                    Path::Detail::EncodeNative(name),
-                    List(Formats().readers_, Formats().removed_readers_, true));
-                format = inferred;
-            }
-            const auto entry = Formats().readers_.find(format);
-            if (entry != Formats().readers_.end()) {
+            auto&                 registry = Formats();
+            const std::lock_guard lock(registry.mutex_);
+            const auto            selected = format.empty() ? Detect(spelling, registry) : format;
+            const auto            entry    = registry.readers_.find(selected);
+            if (entry != registry.readers_.end()) {
                 callback = entry->second;
-            } else if (Formats().removed_readers_.contains(format)) {
-                return Error(std::errc::invalid_argument);
+            } else {
+                builtin = Builtin(selected) && !registry.removed_readers_.contains(selected);
             }
         }
         if (callback) {
             return callback->second(name, root);
         }
-        return Builtin(format) ? ReadBuiltinArchive(name, root)
-                               : Error(std::errc::invalid_argument);
+        return builtin ? ReadBuiltinArchive(name, root) : Error(std::errc::invalid_argument);
     } catch (const std::filesystem::filesystem_error& error) {
         return error.code();
     }

@@ -142,7 +142,43 @@ public:
      * @return Owned text, or no value for an invalid range or target.
      */
     [[nodiscard]] std::optional<std::u16string> GetAccessibilityTextRange(
-        const Element& element, std::size_t first, std::size_t count) const override;
+        const Element& element,
+        std::size_t    first,
+        std::size_t    count) const override;
+
+    /**
+     * @brief Return current window geometry for a visible committed range.
+     * @param element Candidate previously exposed to native accessibility.
+     * @param first First UTF-16 code unit in the range.
+     * @param count UTF-16 length, or zero for an insertion point.
+     * @return Bounds clipped to the editor and its ancestors.
+     */
+    [[nodiscard]] std::optional<SkRect> GetAccessibilityTextBounds(
+        const Element& element,
+        std::size_t    first,
+        std::size_t    count) const override;
+
+    /**
+     * @brief Query the actual wrapped lines of a live public editor.
+     * @param element Candidate previously exposed to native accessibility.
+     * @param query Whether to resolve a line number or a UTF-16 offset.
+     * @param position Zero-based value for the requested query.
+     * @return Current line with its committed text range when available.
+     */
+    [[nodiscard]] std::optional<AccessibilityTextLine> GetAccessibilityTextLine(
+        const Element&             element,
+        AccessibilityTextLineQuery query,
+        std::size_t                position) const override;
+
+    /**
+     * @brief Set a validated selection in an enabled editor.
+     * @param element Candidate previously exposed to native accessibility.
+     * @param first First UTF-16 code unit in the selection.
+     * @param count UTF-16 selection length.
+     * @return True when the live editor accepted the request.
+     */
+    bool SetAccessibilityTextSelection(Element& element, std::size_t first, std::size_t count)
+        override;
 
     /**
      * @brief Read a logical row's current attributes and clipped window geometry.

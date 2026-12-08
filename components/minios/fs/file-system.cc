@@ -6,11 +6,14 @@
 #include "fs/file-system.h"
 
 #include "abi/directory.h"
+#include "abi/linux-dirent.h"
 #include "abi/file.h"
+#include "arch/arm64/boot-system.h"
 #include "drivers/virtio-block.h"
 #include "fs/disk.h"
 #include "fs/node.h"
 #include "fs/rom.h"
+#include "kernel/console.h"
 #include "kernel/text.h"
 #include "process/process.h"
 
@@ -33,10 +36,6 @@ struct FileHandle : OpenDescription {
      * @brief Node index retained even after unlink.
      */
     unsigned inode_;
-    /**
-     * @brief Access mode and append flag.
-     */
-    unsigned flags_;
     /**
      * @brief File byte position or next directory slot cursor.
      */
@@ -265,6 +264,38 @@ void ReleaseFile(OpenDescription& description) noexcept {
 }
 
 /**
+ * @brief Resizes a regular inode, discarding truncated bytes and zero-filling new space.
+ * @param inode Existing inode.
+ * @param length Requested file size.
+ * @return Zero or a negated ABI error.
+ */
+int SetFileLength(unsigned inode, int64_t length) noexcept {
+    if (length < 0) {
+        return -kInvalid;
+    }
+    if (NodeKind(inode) != kRegular) {
+        return -kIsDirectory;
+    }
+    if (inode >= kInodeCount) {
+        return -kReadOnlyFs;
+    }
+    if (length > kFileBytes) {
+        return -kFileTooLarge;
+    }
+
+    Inode&         node  = g_nodes[inode];
+    const uint32_t size  = static_cast<uint32_t>(length);
+    const uint32_t begin = size < node.size_ ? size : node.size_;
+    const uint32_t end   = size > node.size_ ? size : node.size_;
+    for (uint32_t index = begin; index < end; ++index) {
+        node.content_[index] = 0;
+    }
+    g_dirty |= size != node.size_;
+    node.size_ = size;
+    return 0;
+}
+
+/**
  * @brief Opens an existing or newly created regular file or directory.
  * @param process Descriptor owner.
  * @param origin Starting directory for relative paths.
@@ -280,7 +311,7 @@ int Open(
     unsigned    flags,
     unsigned    mode) noexcept {
     constexpr unsigned allowed = kAccessMask | kCreate | kExclusive | kTruncate | kAppend |
-                                 kOpenDirectory | kOpenCloseOnExec;
+                                 kOpenDirectory | kOpenCloseOnExec | kOpenNonblock;
     const unsigned access = flags & kAccessMask;
     if ((flags & ~allowed) || access == kAccessMask ||
         (access == kReadOnly && (flags & kTruncate)) ||
@@ -327,15 +358,11 @@ int Open(
         }
 
         if (flags & kTruncate) {
-            Inode& node = g_nodes[inode];
-            for (unsigned index = 0; index < node.size_; ++index) {
-                node.content_[index] = 0;
-            }
-            node.size_ = 0;
-            g_dirty    = true;
+            // The lookup above has already verified a writable regular inode.
+            static_cast<void>(SetFileLength(inode, 0));
         }
         handle.inode_  = static_cast<unsigned>(inode);
-        handle.flags_  = flags;
+        handle.status_ = flags & (kAccessMask | kMutableStatus | kOpenDirectory);
         handle.offset_ = 0;
         return fd;
     }
@@ -479,20 +506,21 @@ int Rename(
 }
 
 /**
- * @brief Writes a fixed-width metadata record into the caller's address space.
- * @param space Caller address space.
+ * @brief Looks up a node's metadata independently of the caller's user ABI.
  * @param inode Node to inspect.
- * @param output Writable user destination.
- * @return Zero or EFAULT.
+ * @return Filesystem metadata in internal form.
  */
-int Stat(AddressSpace& space, unsigned inode, uintptr_t output) noexcept {
+FileInfo InspectInode(unsigned inode) noexcept {
     if (inode >= kInodeCount) {
         const bool     directory = inode == kRomDirectory;
-        const size_t   size      = directory ? 0 : GetRomFile(inode - kRomFileBase)->Size();
-        const FileInfo info{
+        const RomFile* file      = directory ? nullptr : GetRomFile(inode - kRomFileBase);
+        const size_t   size      = file == nullptr ? 0 : file->Size();
+        const unsigned mode =
+            directory ? kModeDirectory | 0555u : kModeRegular | (file->executable_ ? 0555u : 0444u);
+        return {
             inode + 1,
             size,
-            (directory ? kModeDirectory : kModeRegular) | 0555u,
+            mode,
             directory ? 2u : 1u,
             2,
             0,
@@ -501,7 +529,6 @@ int Stat(AddressSpace& space, unsigned inode, uintptr_t output) noexcept {
             kFileBytes,
             static_cast<int64_t>((size + 511) / 512),
             {}};
-        return space.Write(output, &info, sizeof(info)) ? 0 : -kFault;
     }
     const Inode&   node  = g_nodes[inode];
     const unsigned type  = node.kind_ == kDirectory ? kModeDirectory : kModeRegular;
@@ -516,7 +543,7 @@ int Stat(AddressSpace& space, unsigned inode, uintptr_t output) noexcept {
             }
         }
     }
-    const FileInfo info{
+    return {
         inode + 1,
         node.size_,
         node.mode_ | type,
@@ -528,6 +555,17 @@ int Stat(AddressSpace& space, unsigned inode, uintptr_t output) noexcept {
         kFileBytes,
         (node.size_ + 511) / 512,
         {}};
+}
+
+/**
+ * @brief Writes metadata in the native MiniOS user ABI.
+ * @param space Caller address space.
+ * @param inode Node to inspect.
+ * @param output Writable user destination.
+ * @return Zero or EFAULT.
+ */
+int Stat(AddressSpace& space, unsigned inode, uintptr_t output) noexcept {
+    const FileInfo info = InspectInode(inode);
     return space.Write(output, &info, sizeof(info)) ? 0 : -kFault;
 }
 
@@ -587,7 +625,7 @@ int SetWorkingDirectory(Process& process, int inode) noexcept {
  * @param process Caller whose directory and memory are used.
  * @param output User address of the result buffer.
  * @param capacity Available bytes including the final NUL.
- * @return Zero or a negative error. An undersized buffer is left unchanged.
+ * @return Bytes including the terminator, or a negative error. A short buffer is unchanged.
  */
 int GetWorkingDirectory(Process& process, uintptr_t output, size_t capacity) noexcept {
     char        path[kInodeCount * kNameBytes + 1];
@@ -617,7 +655,7 @@ int GetWorkingDirectory(Process& process, uintptr_t output, size_t capacity) noe
     if (capacity < bytes) {
         return -kRange;
     }
-    return process.space_.Write(output, next, bytes) ? 0 : -kFault;
+    return process.space_.Write(output, next, bytes) ? static_cast<int>(bytes) : -kFault;
 }
 
 /**
@@ -688,71 +726,132 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
         const int inode = Resolve(origin, path);
         return inode < 0 ? inode : Stat(process.space_, inode, args[1]);
     }
-    case Syscall::CHDIR: return SetWorkingDirectory(process, Resolve(origin, path));
-    default:             return -kNotImplemented;
+    case Syscall::CHDIR:    return SetWorkingDirectory(process, Resolve(origin, path));
+    case Syscall::TRUNCATE: {
+        const int inode = Resolve(origin, path);
+        return inode < 0 ? inode : SetFileLength(inode, args[1]);
+    }
+    default: return -kNotImplemented;
     }
 }
 
 /**
- * @brief Copies regular-file bytes from the current offset.
+ * @brief Copies regular-file bytes without changing the open description's offset.
  * @param process Caller owning the destination.
  * @param handle Open file description.
  * @param output Writable user buffer.
  * @param length Byte count requested.
- * @return Copied bytes, zero at EOF, or negative error.
+ * @param offset First file byte.
+ * @return Copied bytes, zero at EOF, or a negated error.
  */
-int64_t Read(Process& process, FileHandle& handle, uintptr_t output, size_t length) noexcept {
-    if ((handle.flags_ & kAccessMask) == kWriteOnly) {
+int64_t ReadAt(
+    Process&          process,
+    const FileHandle& handle,
+    uintptr_t         output,
+    size_t            length,
+    int64_t           offset) noexcept {
+    if ((handle.status_ & kAccessMask) == kWriteOnly) {
         return -kBadDescriptor;
+    }
+    if (offset < 0) {
+        return -kInvalid;
     }
     if (NodeKind(handle.inode_) == kDirectory) {
         return -kIsDirectory;
     }
+
     size_t         size;
     const uint8_t* data = FileData(handle.inode_, size);
-    if (static_cast<uint64_t>(handle.offset_) >= size || length == 0) {
+    if (static_cast<uint64_t>(offset) >= size || length == 0) {
         return 0;
     }
-    const size_t available = size - handle.offset_;
+    const size_t available = size - offset;
     const size_t count     = available < length ? available : length;
-    if (!process.space_.Write(output, data + handle.offset_, count)) {
-        return -kFault;
-    }
-    handle.offset_ += count;
-    return count;
+    return process.space_.Write(output, data + offset, count) ? static_cast<int64_t>(count)
+                                                              : -kFault;
 }
 
 /**
- * @brief Writes regular-file bytes, respecting O_APPEND and maximum file size.
+ * @brief Writes regular-file bytes while leaving the open description's offset unchanged.
  * @param process Caller owning the source bytes.
- * @param handle Writable description.
+ * @param handle Writable open description.
  * @param input Readable user buffer.
  * @param length Byte count requested.
+ * @param offset Explicit byte offset.
  * @return Actual bytes written or a negated error.
  */
-int64_t Write(Process& process, FileHandle& handle, uintptr_t input, size_t length) noexcept {
-    if ((handle.flags_ & kAccessMask) == kReadOnly) {
+int64_t WriteAt(
+    Process&          process,
+    const FileHandle& handle,
+    uintptr_t         input,
+    size_t            length,
+    int64_t           offset) noexcept {
+    if ((handle.status_ & kAccessMask) == kReadOnly) {
         return -kBadDescriptor;
+    }
+    if (offset < 0) {
+        return -kInvalid;
+    }
+    if (handle.inode_ >= kInodeCount) {
+        return -kReadOnlyFs;
     }
     if (length == 0) {
         return 0;
     }
-    Inode&        node   = g_nodes[handle.inode_];
-    const int64_t offset = (handle.flags_ & kAppend) ? node.size_ : handle.offset_;
+
     if (offset >= kFileBytes) {
         return -kFileTooLarge;
     }
+    Inode&       node     = g_nodes[handle.inode_];
     const size_t capacity = kFileBytes - offset;
     const size_t count    = capacity < length ? capacity : length;
     if (!process.space_.Read(node.content_ + offset, input, count)) {
         return -kFault;
     }
-    handle.offset_ = offset + count;
-    if (handle.offset_ > node.size_) {
-        node.size_ = static_cast<uint32_t>(handle.offset_);
+    for (size_t index = node.size_; index < static_cast<size_t>(offset); ++index) {
+        node.content_[index] = 0;
+    }
+    if (offset + count > node.size_) {
+        node.size_ = static_cast<uint32_t>(offset + count);
     }
     g_dirty = true;
     return count;
+}
+
+/**
+ * @brief Reads from the shared open offset and advances it after a successful copy.
+ * @param process Caller owning the destination.
+ * @param handle Open file description.
+ * @param output Writable user buffer.
+ * @param length Requested count in bytes.
+ * @return Bytes read, zero at EOF, or a negated error.
+ */
+int64_t Read(Process& process, FileHandle& handle, uintptr_t output, size_t length) noexcept {
+    const int64_t result = ReadAt(process, handle, output, length, handle.offset_);
+    if (result > 0) {
+        handle.offset_ += result;
+    }
+    return result;
+}
+
+/**
+ * @brief Writes at the shared offset or EOF and advances that offset after success.
+ * @param process Caller owning the source bytes.
+ * @param handle Open file description.
+ * @param input Readable user buffer.
+ * @param length Requested count in bytes.
+ * @return Bytes written or a negated error.
+ */
+int64_t Write(Process& process, FileHandle& handle, uintptr_t input, size_t length) noexcept {
+    int64_t offset = handle.offset_;
+    if ((handle.status_ & kAppend) != 0 && handle.inode_ < kInodeCount) {
+        offset = g_nodes[handle.inode_].size_;
+    }
+    const int64_t result = WriteAt(process, handle, input, length, offset);
+    if (result > 0) {
+        handle.offset_ = offset + result;
+    }
+    return result;
 }
 
 /**
@@ -779,13 +878,13 @@ int64_t Seek(FileHandle& handle, int64_t delta, unsigned origin) noexcept {
 }
 
 /**
- * @brief Enumerates a directory and includes its dot entries.
- * @param space Caller address space.
+ * @brief Finds a directory entry without committing the cursor.
  * @param handle Directory description.
- * @param output Writable directory record.
+ * @param info Kernel output record.
+ * @param after Cursor to commit when the record is copied.
  * @return One entry, zero at end, or negative error.
  */
-int ReadDirectory(AddressSpace& space, FileHandle& handle, uintptr_t output) noexcept {
+int NextDirectory(const FileHandle& handle, DirectoryInfo& info, int64_t& after) noexcept {
     const unsigned directory = handle.inode_;
     if (NodeKind(directory) != kDirectory) {
         return -kNotDirectory;
@@ -819,16 +918,33 @@ int ReadDirectory(AddressSpace& space, FileHandle& handle, uintptr_t output) noe
             }
             name = candidate.name_;
         }
-        DirectoryInfo info{};
         info.inode_ = index + 1;
         info.type_  = NodeKind(index) == kDirectory ? 4 : 8;
         CopyText(info.name_, name);
-        if (!space.Write(output, &info, sizeof(info))) {
-            return -kFault;
-        }
-        handle.offset_ = next + 1;
+        after = next + 1;
         return 1;
     }
+}
+
+/**
+ * @brief Copies the next record for a caller using the native MiniOS directory ABI.
+ * @param space Directory reader's userspace.
+ * @param handle Open directory description.
+ * @param output User output record.
+ * @return One, EOF, or a negative error.
+ */
+int ReadDirectory(AddressSpace& space, FileHandle& handle, uintptr_t output) noexcept {
+    DirectoryInfo info{};
+    int64_t       after;
+    const int     status = NextDirectory(handle, info, after);
+    if (status <= 0) {
+        return status;
+    }
+    if (!space.Write(output, &info, sizeof(info))) {
+        return -kFault;
+    }
+    handle.offset_ = after;
+    return 1;
 }
 
 }  // namespace
@@ -837,11 +953,142 @@ int ReadDirectory(AddressSpace& space, FileHandle& handle, uintptr_t output) noe
  * @brief Establishes an empty root and mounts a durable snapshot when present.
  */
 void InitializeFileSystem() noexcept {
-    g_nodes[0].kind_   = kDirectory;
-    g_nodes[0].linked_ = 1;
-    g_nodes[0].mode_   = 0755;
+    g_nodes[0].kind_       = kDirectory;
+    g_nodes[0].linked_     = 1;
+    g_nodes[0].mode_       = 0755;
+    const auto* bootSystem = reinterpret_cast<const unsigned char*>(kBootSystemBase);
+    if (!MountRomFiles(bootSystem, kBootSystemCapacity)) {
+        WriteText("MiniOS: invalid /bin system image\n");
+    }
     InitializeBlockDevice();
     MountSnapshot(g_nodes);
+}
+
+/**
+ * @brief Resolves a user pathname and returns status in a kernel record.
+ * @param process Caller and working-directory owner.
+ * @param directory Open directory descriptor or AT_FDCWD.
+ * @param address User pathname pointer.
+ * @param flags Supported AT_* flags.
+ * @param output Metadata on success.
+ * @return Zero or a negative ABI error.
+ */
+int InspectPath(
+    Process&       process,
+    uint64_t       directory,
+    uintptr_t      address,
+    unsigned       flags,
+    Abi::FileInfo& output) noexcept {
+    constexpr unsigned emptyPath = 0x1000;
+    if ((flags & ~(kAtNoFollow | emptyPath)) != 0) {
+        return -kInvalid;
+    }
+    char path[kPathBytes];
+    if (address == 0 && (flags & emptyPath) != 0) {
+        path[0] = '\0';
+    } else if (const int status = ReadPath(process.space_, address, path); status != 0) {
+        return status;
+    }
+    if (path[0] == '\0' && (flags & emptyPath) != 0) {
+        if (directory == static_cast<uint64_t>(kAtCurrentDirectory)) {
+            output = InspectInode(process.working_directory_);
+            return 0;
+        }
+        return InspectDescriptor(process, directory, output);
+    }
+    const int origin = PathOrigin(process, directory, path);
+    if (origin < 0) {
+        return origin;
+    }
+    const int inode = Resolve(origin, path);
+    if (inode < 0) {
+        return inode;
+    }
+    output = InspectInode(inode);
+    return 0;
+}
+
+/**
+ * @brief Produces descriptor metadata for regular files, directories and special open handles.
+ * @param process Descriptor owner.
+ * @param fd Open descriptor number.
+ * @param output Metadata on success.
+ * @return Zero or a negative ABI error.
+ */
+int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noexcept {
+    const Descriptor* descriptor = ResolveDescriptor(process, fd);
+    if (descriptor == nullptr) {
+        return -kBadDescriptor;
+    }
+    const OpenDescription& description = *descriptor->Get();
+    unsigned               mode;
+    switch (description.kind_) {
+    case DescriptorKind::FILE:
+        output = InspectInode(static_cast<const FileHandle&>(description).inode_);
+        return 0;
+    case DescriptorKind::CONSOLE_IN:
+    case DescriptorKind::CONSOLE_OUT: mode = 0020000; break;
+    case DescriptorKind::PIPE_READ:
+    case DescriptorKind::PIPE_WRITE:  mode = 0010000; break;
+    case DescriptorKind::SOCKET:
+    case DescriptorKind::STREAM:      mode = 0140000; break;
+    default:                          return -kBadDescriptor;
+    }
+    output             = {};
+    output.mode_       = mode | 0666u;
+    output.links_      = 1;
+    output.block_size_ = kFileBytes;
+    return 0;
+}
+
+/**
+ * @brief Writes aligned Linux getdents64 records into a bounded user buffer.
+ * @param process Current descriptor and output owner.
+ * @param fd Open directory descriptor.
+ * @param address User output buffer.
+ * @param capacity Number of writable bytes supplied by the caller.
+ * @return Bytes copied, zero at EOF, or a negative ABI error.
+ */
+int64_t
+ReadLinuxDirectory(Process& process, uint64_t fd, uintptr_t address, size_t capacity) noexcept {
+    Descriptor* slot = ResolveDescriptor(process, fd);
+    if (slot == nullptr) {
+        return -kBadDescriptor;
+    }
+    if (slot->Get()->kind_ != DescriptorKind::FILE) {
+        return -kNotDirectory;
+    }
+    auto&  handle  = static_cast<FileHandle&>(*slot->Get());
+    size_t written = 0;
+    for (;;) {
+        DirectoryInfo info{};
+        int64_t       after;
+        const int     status = NextDirectory(handle, info, after);
+        if (status <= 0) {
+            return written != 0 ? static_cast<int64_t>(written) : status;
+        }
+
+        LinuxDirent record{};
+        record.inode_     = info.inode_;
+        record.next_      = after;
+        record.type_      = info.type_;
+        size_t nameLength = 0;
+        while (info.name_[nameLength] != '\0') {
+            record.name_[nameLength] = info.name_[nameLength];
+            ++nameLength;
+        }
+        const size_t bytes = (offsetof(LinuxDirent, name_) + nameLength + 1 + 7) & ~size_t{7};
+        if (bytes > capacity - written) {
+            return written != 0 ? static_cast<int64_t>(written) : -kInvalid;
+        }
+        record.size_ = static_cast<uint16_t>(bytes);
+        if (address > UINTPTR_MAX - written ||
+            !process.space_.Write(address + written, &record, bytes)) {
+            return written != 0 ? static_cast<int64_t>(written) : -kFault;
+        }
+        handle.offset_ = after;
+        written += bytes;
+    }
 }
 
 /**
@@ -860,14 +1107,50 @@ int FindExecutable(unsigned origin, const char* path, RomFile& executable) noexc
         return -kAccess;
     }
     if (static_cast<unsigned>(inode) >= kRomFileBase) {
-        executable = *GetRomFile(inode - kRomFileBase);
+        const RomFile& file = *GetRomFile(inode - kRomFileBase);
+        if (!file.executable_) {
+            return -kAccess;
+        }
+        executable = file;
         return 0;
     }
     const Inode& node = g_nodes[inode];
     if ((node.mode_ & 0111) == 0) {
         return -kAccess;
     }
-    executable = {node.name_, node.content_, node.content_ + node.size_, Program::EXTERNAL};
+    executable = {
+        node.name_, node.content_, node.content_ + node.size_, Program::EXTERNAL, true, false};
+    return 0;
+}
+
+/**
+ * @brief Borrows readable file bytes independently of the open description's current position.
+ * @param process Descriptor owner.
+ * @param fd Descriptor number.
+ * @param bytes Beginning of the regular file on success.
+ * @param size Current file length on success.
+ * @return Zero or a negated ABI error.
+ */
+int GetFileMapping(
+    const Process&  process,
+    uint64_t        fd,
+    const uint8_t*& bytes,
+    size_t&         size) noexcept {
+    const DescriptorKind kind = GetDescriptor(process, fd);
+    if (kind == DescriptorKind::FREE) {
+        return -kBadDescriptor;
+    }
+    if (kind != DescriptorKind::FILE) {
+        return -kNoDevice;
+    }
+    const auto& handle = *static_cast<const FileHandle*>(process.descriptors_[fd].Get());
+    if (NodeKind(handle.inode_) != kRegular) {
+        return -kNoDevice;
+    }
+    if ((handle.status_ & kAccessMask) == kWriteOnly) {
+        return -kAccess;
+    }
+    bytes = FileData(handle.inode_, size);
     return 0;
 }
 
@@ -901,19 +1184,36 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::MKDIRAT:
     case Syscall::UNLINKAT:
     case Syscall::FSTATAT:
+    case Syscall::TRUNCATE:
     case Syscall::CHDIR:    return DispatchPath(process, call, args);
     case Syscall::FCHDIR:
         return SetWorkingDirectory(process, DirectoryFromDescriptor(process, args[0]));
-    case Syscall::GETCWD:   return GetWorkingDirectory(process, args[0], args[1]);
+    case Syscall::GETCWD: {
+        const int result = GetWorkingDirectory(process, args[0], args[1]);
+        return result < 0 || process.compat_abi_ ? result : 0;
+    }
     case Syscall::RENAMEAT: return DispatchRename(process, args);
     default:                break;
     }
 
-    if (GetDescriptor(process, args[0]) != DescriptorKind::FILE) {
+    const DescriptorKind kind = GetDescriptor(process, args[0]);
+    if (kind != DescriptorKind::FILE) {
+        if (kind != DescriptorKind::FREE &&
+            (call == Syscall::LSEEK || call == Syscall::PREAD || call == Syscall::PWRITE)) {
+            return -kIllegalSeek;
+        }
+        if (kind != DescriptorKind::FREE && call == Syscall::FTRUNCATE) {
+            return -kInvalid;
+        }
         return -kBadDescriptor;
     }
     auto* file = static_cast<FileHandle*>(process.descriptors_[args[0]].Get());
     switch (call) {
+    case Syscall::PREAD:  return ReadAt(process, *file, args[1], args[2], args[3]);
+    case Syscall::PWRITE: return WriteAt(process, *file, args[1], args[2], args[3]);
+    case Syscall::FTRUNCATE:
+        return (file->status_ & kAccessMask) == kReadOnly ? -kInvalid
+                                                          : SetFileLength(file->inode_, args[1]);
     case Syscall::READ:    return Read(process, *file, args[1], args[2]);
     case Syscall::WRITE:   return Write(process, *file, args[1], args[2]);
     case Syscall::LSEEK:   return Seek(*file, args[1], args[2]);

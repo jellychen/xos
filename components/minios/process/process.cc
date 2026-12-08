@@ -9,18 +9,28 @@
 #include "abi/spawn-actions.h"
 #include "abi/syscall.h"
 #include "arch/arm-common/virt-interrupt.h"
-#include "arch/arm64/network-clock.h"
+#include "arch/arm64/clock.h"
+#include "arch/arm64/signal-frame.h"
 #include "arch/arm64/user-context.h"
 #include "process/elf.h"
+#include "compat/aarch64/call.h"
+#include "compat/aarch64/startup-stack.h"
+#include "compat/aarch64/syscall.h"
+#include "compat/aarch64/thread.h"
+#include "process/event-wait.h"
+#include "process/entropy.h"
 #include "process/pipe.h"
+#include "process/signal.h"
 #include "process/startup.h"
 #include "process/task.h"
+#include "process/terminal.h"
 #include "process/thread.h"
 #include "kernel/console.h"
 #include "kernel/text.h"
 #include "arch/entry.h"
 #include "arch/platform.h"
 #include "drivers/virtio-net.h"
+#include "drivers/virtio-rng.h"
 #include "drivers/virtio-block.h"
 #include "fs/file-system.h"
 #include "net/socket.h"
@@ -31,10 +41,11 @@ namespace {
 
 using namespace Abi;
 
-// Fixed process/thread tables and guarded stack geometry. One slot spends two frames on stack.
+// Fixed process/thread tables and guarded stack geometry. Native stacks leave room for nested
+// signal frames.
 constexpr unsigned kProcessCount = 6;
 constexpr unsigned kThreadCount  = 16;
-constexpr unsigned kStackPages   = 2;
+constexpr unsigned kStackPages   = 4;
 constexpr unsigned kTimer        = 27;
 constexpr int64_t  kBlocked      = -4096;
 
@@ -42,8 +53,7 @@ constexpr int64_t  kBlocked      = -4096;
 constinit Process      g_tasks[kProcessCount]{};
 constinit Thread       g_threads[kThreadCount]{};
 constinit AddressSpace g_exec_stage{};
-constinit unsigned     g_nextPid       = 1;
-constinit unsigned     g_nextTid       = 1;
+constinit unsigned     g_nextTaskId    = 1;
 constinit unsigned     g_current       = 0;
 constinit unsigned     g_initialPid    = 0;
 constinit unsigned     g_initialStatus = 0;
@@ -59,6 +69,22 @@ void StopTimer() noexcept {
 }
 
 /**
+ * @brief Tests whether a scheduler slot can run or accept a pending signal.
+ * @param thread Candidate scheduler slot.
+ * @return True when return-to-user work is available.
+ */
+bool Runnable(const Thread& thread) noexcept {
+    if (thread.state_ == ThreadState::FREE || thread.state_ == ThreadState::ZOMBIE ||
+        thread.state_ == ThreadState::VFORK) {
+        return false;
+    }
+    const bool accepting = thread.state_ == ThreadState::SIGNAL_WAIT &&
+                           (PendingSignals(thread) & thread.wait_signals_) != 0;
+    return (!thread.process_->stopped_ && (thread.state_ == ThreadState::RUNNABLE || accepting)) ||
+           DeliverableSignals(thread) != 0;
+}
+
+/**
  * @brief Starts a one-shot ten-millisecond slice if there is another runnable thread.
  */
 void ArmTimer() noexcept {
@@ -66,7 +92,7 @@ void ArmTimer() noexcept {
         return;
     }
     for (unsigned index = 0; index < kThreadCount; ++index) {
-        if (index == g_current || g_threads[index].state_ != ThreadState::RUNNABLE) {
+        if (index == g_current || !Runnable(g_threads[index])) {
             continue;
         }
         uint64_t frequency;
@@ -87,7 +113,7 @@ void ArmTimer() noexcept {
 unsigned FindRunnable() noexcept {
     for (unsigned offset = 1; offset <= kThreadCount; ++offset) {
         const unsigned index = (g_current + offset) % kThreadCount;
-        if (g_threads[index].state_ == ThreadState::RUNNABLE) {
+        if (Runnable(g_threads[index])) {
             return index;
         }
     }
@@ -107,12 +133,39 @@ void Wake(ThreadState state) noexcept {
 }
 
 /**
+ * @brief Makes expired waiters runnable and installs the next application timeout.
+ */
+void RefreshDeadlines() noexcept {
+    const uint64_t now      = CounterNow();
+    uint64_t       earliest = 0;
+    for (Thread& thread : g_threads) {
+        if ((thread.state_ != ThreadState::IO && thread.state_ != ThreadState::SLEEP &&
+             thread.state_ != ThreadState::FUTEX && thread.state_ != ThreadState::SIGNAL_WAIT) ||
+            thread.deadline_ == 0) {
+            continue;
+        }
+        if (thread.deadline_ <= now) {
+            if (thread.state_ == ThreadState::FUTEX) {
+                thread.frame_.registers_[0] = -kTimedOut;
+                thread.deadline_            = 0;
+                thread.parked_call_         = ThreadState::FREE;
+            }
+            thread.state_ = ThreadState::RUNNABLE;
+        } else if (earliest == 0 || thread.deadline_ < earliest) {
+            earliest = thread.deadline_;
+        }
+    }
+    SetThreadDeadline(earliest);
+}
+
+/**
  * @brief Returns the first mapped address of the stack dedicated to a thread slot.
+ * @param space Owner of the selected virtual address aperture.
  * @param index Thread-table index.
  * @return User stack base, with one unmapped guard page below it.
  */
-uintptr_t StackBase(unsigned index) noexcept {
-    return kUserEnd - kUserPage * ((kStackPages + 1) * index + kStackPages);
+uintptr_t StackBase(const AddressSpace& space, unsigned index) noexcept {
+    return space.UserEnd() - kUserPage * ((kStackPages + 1) * index + kStackPages);
 }
 
 /**
@@ -132,17 +185,18 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
         if (thread.state_ != ThreadState::FREE) {
             continue;
         }
-        const uintptr_t stack = StackBase(index);
+        const uintptr_t stack = StackBase(process.space_, index);
         if (!process.space_.Map(stack, kStackPages, MemoryAccess::READ_WRITE)) {
-            return nullptr;
+            continue;
         }
         thread                      = {};
         thread.process_             = &process;
-        thread.id_                  = g_nextTid++;
+        thread.id_                  = g_nextTaskId++;
         thread.state_               = ThreadState::RUNNABLE;
         thread.frame_.pc_           = entry;
         thread.frame_.stack_        = stack + kStackPages * kUserPage;
         thread.frame_.tls_          = stack;
+        thread.managed_stack_       = stack;
         thread.frame_.registers_[0] = arg0;
         thread.frame_.registers_[1] = arg1;
         return &thread;
@@ -156,9 +210,68 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
  * @param state FREE to recycle the slot or ZOMBIE to retain its result.
  */
 void ReleaseStack(Thread& thread, ThreadState state) noexcept {
-    const auto index = static_cast<unsigned>(&thread - g_threads);
-    thread.process_->space_.Unmap(StackBase(index), kStackPages);
+    DiscardFpsimd(thread.fpsimd_);
+    if (thread.managed_stack_ != 0) {
+        thread.process_->space_.Unmap(thread.managed_stack_, kStackPages);
+    }
     thread.state_ = state;
+}
+
+/**
+ * @brief Returns the shared address space to the suspended parent of a vfork child.
+ * @param child Process about to exit or commit a new executable.
+ */
+void ResumeVforkParent(Process& child) noexcept {
+    Process* parent     = child.vfork_parent_;
+    child.vfork_parent_ = nullptr;
+    if (parent == nullptr || parent->id_ == 0 || parent->exited_) {
+        return;
+    }
+    ActivateKernelMemory();
+    parent->space_.ReplaceWith(child.space_);
+    parent->heap_break_ = child.heap_break_;
+    for (Thread& thread : g_threads) {
+        if (thread.process_ == parent && thread.state_ == ThreadState::VFORK) {
+            thread.state_ = ThreadState::RUNNABLE;
+            break;
+        }
+    }
+}
+
+/**
+ * @brief Finds a published process, including a zombie awaiting waitpid.
+ * @param id Requested process ID.
+ * @return Matching slot or null.
+ */
+Process* FindProcess(unsigned id) noexcept {
+    for (Process& process : g_tasks) {
+        if (id != 0 && process.id_ == id) {
+            return &process;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Publishes a child state notification to interested signal handlers and waiters.
+ * @param child Child whose observable state changed.
+ * @param code CLD_* reason.
+ * @param detail Exit code or terminating/stopping signal.
+ * @return True if the parent opted out of exit zombies.
+ */
+bool NotifyChild(Process& child, int code, unsigned detail) noexcept {
+    Process* parent = FindProcess(child.parent_);
+    if (parent == nullptr || parent->exited_) {
+        return false;
+    }
+    const SignalAction& action     = parent->signals_[kSigChild - 1];
+    const bool          transition = code == 5 || code == 6;
+    if ((!transition || (action.flags_ & kSaNoChildStop) == 0) &&
+        !IgnoresSignal(*parent, kSigChild)) {
+        QueueSignal(parent->pending_signals_, {kSigChild, code, child.id_, detail, 0});
+    }
+    Wake(ThreadState::CHILD);
+    return !transition && (action.handler_ == kSigIgnore || (action.flags_ & kSaNoChildWait) != 0);
 }
 
 /**
@@ -167,6 +280,7 @@ void ReleaseStack(Thread& thread, ThreadState state) noexcept {
  * @param status Encoded waitpid status.
  */
 void ExitProcess(Process& process, unsigned status) noexcept {
+    ResumeVforkParent(process);
     process.status_ = status;
     process.exited_ = true;
     CloseDescriptors(process);
@@ -176,6 +290,7 @@ void ExitProcess(Process& process, unsigned status) noexcept {
 
     for (Thread& thread : g_threads) {
         if (thread.state_ != ThreadState::FREE && thread.process_ == &process) {
+            DiscardFpsimd(thread.fpsimd_);
             thread.state_ = ThreadState::FREE;
         }
     }
@@ -188,13 +303,15 @@ void ExitProcess(Process& process, unsigned status) noexcept {
             }
         }
     }
-    if (process.parent_ == 0) {
-        if (process.id_ == g_initialPid) {
-            g_initialStatus = status;
-        }
+    const unsigned terminating = status & 0x7f;
+    const bool     autoReap    = NotifyChild(
+        process, terminating == 0 ? 1 : 2, terminating == 0 ? status >> 8 : terminating);
+    if (process.id_ == g_initialPid) {
+        g_initialStatus = status;
+    }
+    if (process.parent_ == 0 || autoReap) {
         process.id_ = 0;
     }
-    Wake(ThreadState::CHILD);
 }
 
 /**
@@ -302,19 +419,29 @@ int PrepareProgram(
     unsigned       slot,
     const RomFile& executable,
     const Startup& startup) noexcept {
-    space.Initialize();
-    uintptr_t entry  = 0;
-    const int loaded = LoadElf(space, executable.bytes_, executable.Size(), entry);
+    ElfImage  image{};
+    const int loaded =
+        LoadElf(space, executable.bytes_, executable.Size(), executable.compat_abi_, image);
     if (loaded != 0) {
-        space.Reset();
         return loaded;
     }
-    const uintptr_t base = StackBase(slot);
+    if (!InstallSignalTrampoline(space, executable.compat_abi_)) {
+        space.Reset();
+        return -kNoMemory;
+    }
+    const uintptr_t base = StackBase(space, slot);
     if (!space.Map(base, kStackPages, MemoryAccess::READ_WRITE)) {
         space.Reset();
         return -kNoMemory;
     }
     uintptr_t sp = base + kStackPages * kUserPage;
+    if (executable.compat_abi_) {
+        const int ready = BuildCompatStack(space, frame, sp, image, startup);
+        if (ready != 0) {
+            space.Reset();
+        }
+        return ready;
+    }
     if (!StoreVector(space, sp, startup.environment_, startup.environment_count_)) {
         space.Reset();
         return -kNoMemory;
@@ -326,7 +453,7 @@ int PrepareProgram(
     }
 
     frame               = {};
-    frame.pc_           = entry;
+    frame.pc_           = image.entry_;
     frame.stack_        = sp;
     frame.tls_          = base;
     frame.registers_[0] = startup.arguments_count_;
@@ -375,6 +502,22 @@ int ApplyAction(Process& process, const MiniOSSpawnAction& action) noexcept {
 }
 
 /**
+ * @brief Initializes a fresh process's dispositions from its parent.
+ * @param child New slot without published user execution.
+ * @param parent Optional signal inheritance source.
+ * @param exec True to keep inherited ignores and reset caught handlers.
+ */
+void InitializeSignals(Process& child, const Process* parent, bool exec) noexcept {
+    DiscardSignals(child.pending_signals_, UINT64_MAX);
+    child.stopped_    = false;
+    child.wait_event_ = 0;
+    for (unsigned index = 0; index < kSignalCount; ++index) {
+        SignalAction action   = parent == nullptr ? SignalAction{} : parent->signals_[index];
+        child.signals_[index] = exec && action.handler_ != kSigIgnore ? SignalAction{} : action;
+    }
+}
+
+/**
  * @brief Creates an independent process with inherited descriptions and a new ELF image.
  * @param parent Parent process, or null for a kernel launch.
  * @param executable Resolved file to load.
@@ -386,7 +529,8 @@ int64_t Spawn(
     const Process*            parent,
     const RomFile&            executable,
     const Startup&            startup,
-    const MiniOSSpawnActions* actions = nullptr) noexcept {
+    const MiniOSSpawnActions* actions    = nullptr,
+    uint64_t                  signalMask = 0) noexcept {
     unsigned slot = 0;
     while (slot < kThreadCount && g_threads[slot].state_ != ThreadState::FREE) {
         ++slot;
@@ -398,7 +542,8 @@ int64_t Spawn(
         if (child.id_ != 0) {
             continue;
         }
-        Thread&   thread   = g_threads[slot];
+        Thread& thread     = g_threads[slot];
+        thread             = {};
         const int prepared = PrepareProgram(child.space_, thread.frame_, slot, executable, startup);
         if (prepared != 0) {
             return prepared;
@@ -417,14 +562,23 @@ int64_t Spawn(
             }
         }
         CloseDescriptors(child, true);
-        child.id_       = g_nextPid++;
-        child.parent_   = parent == nullptr ? 0 : parent->id_;
-        child.exited_   = false;
-        child.status_   = 0;
-        thread.process_ = &child;
-        thread.id_      = g_nextTid++;
-        thread.result_  = 0;
-        thread.state_   = ThreadState::RUNNABLE;
+        InitializeSignals(child, parent, true);
+        child.id_             = g_nextTaskId++;
+        child.group_          = parent == nullptr ? child.id_ : parent->group_;
+        child.session_        = parent == nullptr ? child.id_ : parent->session_;
+        child.executed_       = true;
+        child.parent_         = parent == nullptr ? 0 : parent->id_;
+        child.exited_         = false;
+        child.status_         = 0;
+        child.compat_abi_     = executable.compat_abi_;
+        child.heap_break_     = 0;
+        child.vfork_parent_   = nullptr;
+        thread.process_       = &child;
+        thread.signal_mask_   = signalMask;
+        thread.managed_stack_ = StackBase(child.space_, slot);
+        thread.id_            = child.id_;
+        thread.result_        = 0;
+        thread.state_         = ThreadState::RUNNABLE;
         return child.id_;
     }
     return -kAgain;
@@ -467,8 +621,9 @@ int ReadLaunch(
  * @param args Saved POSIX spawn argument registers.
  * @return Zero or a negative ABI error.
  */
-int64_t SpawnFromUser(Process& process, const uint64_t* args) noexcept {
-    const uintptr_t output = args[0];
+int64_t SpawnFromUser(Thread& thread, const uint64_t* args) noexcept {
+    Process&        process = *thread.process_;
+    const uintptr_t output  = args[0];
     if (!process.space_.Allows(output, sizeof(int), MemoryAccess::READ_WRITE)) {
         return -kFault;
     }
@@ -489,7 +644,8 @@ int64_t SpawnFromUser(Process& process, const uint64_t* args) noexcept {
         }
         actions = &data;
     }
-    const int pid = static_cast<int>(Spawn(&process, executable, startup, actions));
+    const int pid =
+        static_cast<int>(Spawn(&process, executable, startup, actions, thread.signal_mask_));
     if (pid < 0) {
         return pid;
     }
@@ -525,28 +681,126 @@ int ReplaceProgram(Thread& thread, const uint64_t* args) noexcept {
         }
     }
     CloseDescriptors(process, true);
+    ResumeVforkParent(process);
     ActivateKernelMemory();
     process.space_.ReplaceWith(g_exec_stage);
-    thread.frame_ = frame;
+    DiscardFpsimd(thread.fpsimd_);
+    thread.fpsimd_        = {};
+    thread.frame_         = frame;
+    process.compat_abi_   = executable.compat_abi_;
+    process.executed_     = true;
+    process.heap_break_   = 0;
+    thread.id_            = process.id_;
+    thread.clear_tid_     = 0;
+    thread.managed_stack_ = StackBase(process.space_, slot);
+    ResetSignalHandlersOnExec(thread);
     return 0;
+}
+
+/**
+ * @brief Matches a POSIX process selection against a candidate.
+ * @param candidate Process in the calling namespace.
+ * @param selector Positive ID, zero for caller's group, -1 for all, or negative group ID.
+ * @param group Caller's group.
+ * @return True when the process is selected.
+ */
+bool MatchesProcess(const Process& candidate, int selector, unsigned group) noexcept {
+    if (selector > 0) {
+        return candidate.id_ == static_cast<unsigned>(selector);
+    }
+    if (selector == -1) {
+        return true;
+    }
+    return candidate.group_ ==
+           (selector == 0 ? group : static_cast<unsigned>(-static_cast<int64_t>(selector)));
+}
+
+/**
+ * @brief Moves the caller or a direct child within the caller's session.
+ * @param caller Requesting process.
+ * @param pid Target PID, or zero for the caller.
+ * @param group New group, or zero for the target PID.
+ * @return Zero or a negative ABI error.
+ */
+int ChangeProcessGroup(Process& caller, int pid, int group) noexcept {
+    if (pid < 0 || group < 0) {
+        return -kInvalid;
+    }
+    Process* target = pid == 0 ? &caller : FindProcess(static_cast<unsigned>(pid));
+    if (target == nullptr || target->exited_ ||
+        (target != &caller && target->parent_ != caller.id_)) {
+        return -kNoThread;
+    }
+    if (target != &caller && target->executed_) {
+        return -kAccess;
+    }
+    if (target->session_ != caller.session_ || target->id_ == target->session_) {
+        return -kPermission;
+    }
+    const unsigned desired = group == 0 ? target->id_ : static_cast<unsigned>(group);
+    if (desired != target->id_) {
+        bool found = false;
+        for (const Process& member : g_tasks) {
+            found |=
+                member.id_ != 0 && member.group_ == desired && member.session_ == caller.session_;
+        }
+        if (!found) {
+            return -kPermission;
+        }
+    }
+    target->group_ = desired;
+    return 0;
+}
+
+/**
+ * @brief Queries the group or session of a process.
+ * @param caller Requesting process.
+ * @param pid Target PID, or zero for caller.
+ * @param session True for a session ID and false for a process group.
+ * @return ID or a negative ABI error.
+ */
+int64_t ReadProcessGroup(const Process& caller, int pid, bool session) noexcept {
+    const Process* target = pid == 0 ? &caller : FindProcess(static_cast<unsigned>(pid));
+    if (pid < 0 || target == nullptr) {
+        return -kNoThread;
+    }
+    return session ? target->session_ : target->group_;
+}
+
+/**
+ * @brief Creates a new session and process group for a process that is not a group leader.
+ * @param caller Requesting process.
+ * @return New session ID or EPERM if a matching group exists.
+ */
+int64_t CreateSession(Process& caller) noexcept {
+    for (const Process& member : g_tasks) {
+        if (member.id_ != 0 && member.group_ == caller.id_) {
+            return -kPermission;
+        }
+    }
+    caller.session_ = caller.id_;
+    caller.group_   = caller.id_;
+    return caller.session_;
 }
 
 /**
  * @brief Checks child exit state and reaps exactly one matching child when available.
  * @param process Calling parent.
- * @param pid Positive child PID or -1 for any direct child.
+ * @param pid Child or group selector.
  * @param status Optional writable address for the wait status.
- * @param options Zero or WNOHANG.
+ * @param options WNOHANG, WUNTRACED and WCONTINUED bits.
  * @return PID, zero for WNOHANG, a negated error or kBlocked.
  */
 int64_t WaitChild(Process& process, int pid, uintptr_t status, unsigned options) noexcept {
-    if ((pid <= 0 && pid != -1) || (options & ~kWaitNoHang) != 0) {
+    constexpr unsigned waitStopped   = 2;
+    constexpr unsigned waitContinued = 8;
+    if ((options & ~(kWaitNoHang | waitStopped | waitContinued)) != 0) {
         return -kInvalid;
     }
     bool found = false;
     for (Process& child : g_tasks) {
         if (child.id_ == 0 || child.parent_ != process.id_ ||
-            (pid != -1 && child.id_ != static_cast<unsigned>(pid))) {
+            !MatchesProcess(child, pid, process.group_)) {
             continue;
         }
         found = true;
@@ -558,6 +812,15 @@ int64_t WaitChild(Process& process, int pid, uintptr_t status, unsigned options)
             const unsigned result = child.id_;
             child.id_             = 0;
             return result;
+        }
+        const bool continued = child.wait_event_ == 0xffff;
+        if (child.wait_event_ != 0 && (options & (continued ? waitContinued : waitStopped)) != 0) {
+            if (status != 0 &&
+                !process.space_.Write(status, &child.wait_event_, sizeof(child.wait_event_))) {
+                return -kFault;
+            }
+            child.wait_event_ = 0;
+            return child.id_;
         }
     }
     return !found ? -kNoChild : ((options & kWaitNoHang) != 0 ? 0 : kBlocked);
@@ -589,7 +852,9 @@ int64_t CreateThread(
     if (thread == nullptr) {
         return -kAgain;
     }
-    const uint64_t id = thread->id_;
+    InheritFloatingEnvironment(thread->fpsimd_);
+    thread->signal_mask_ = g_threads[g_current].signal_mask_;
+    const uint64_t id    = thread->id_;
     static_cast<void>(process.space_.Write(output, &id, sizeof(id)));
     return 0;
 }
@@ -642,37 +907,66 @@ void ExitThread(Thread& thread, uintptr_t value) noexcept {
 }
 
 /**
- * @brief Validates and maps a POSIX anonymous private allocation.
- * @param space Process address space.
- * @param args Saved syscall argument registers.
+ * @brief Maps anonymous pages or a private copy of a readable regular file.
+ * @param process Descriptor owner and recipient of the mapping.
+ * @param args Address, length, protection, flags, descriptor and byte offset.
  * @return Allocated address or a negated ABI error.
  */
-int64_t MapAnonymous(AddressSpace& space, const uint64_t* args) noexcept {
+int64_t MapMemory(Process& process, const uint64_t* args) noexcept {
+    const bool anonymous = args[3] == (kMapPrivate | kMapAnonymous);
     if (args[1] == 0 || args[1] > kMapEnd - kMapStart || args[0] != 0 ||
         (args[2] != kProtRead && args[2] != (kProtRead | kProtWrite)) ||
-        args[3] != (kMapPrivate | kMapAnonymous) || args[4] != UINT64_MAX || args[5] != 0) {
+        (!anonymous && args[3] != kMapPrivate) ||
+        (anonymous && (args[4] != UINT64_MAX || args[5] != 0)) ||
+        (!anonymous && (args[5] > INT64_MAX || args[5] % kUserPage != 0))) {
         return -kInvalid;
     }
-    const size_t       pages = (args[1] + kUserPage - 1) / kUserPage;
+
+    const uint8_t* source      = nullptr;
+    const size_t   pages       = (args[1] + kUserPage - 1) / kUserPage;
+    size_t         initialized = 0;
+    size_t         pastEnd     = 0;
+    if (!anonymous) {
+        size_t    fileSize = 0;
+        const int status   = GetFileMapping(process, args[4], source, fileSize);
+        if (status != 0) {
+            return status;
+        }
+        const size_t offset    = args[5];
+        const size_t available = offset < fileSize ? fileSize - offset : 0;
+        const size_t capacity  = pages * kUserPage;
+        initialized            = available < capacity ? available : capacity;
+        if (initialized != 0) {
+            source += offset;
+        }
+        // The final partial file page is zero-filled. Whole pages beyond it fault with SIGBUS.
+        pastEnd = pages - (initialized + kUserPage - 1) / kUserPage;
+    }
+
+    AddressSpace&      space = process.space_;
     const uintptr_t    start = space.FindFree(pages);
     const MemoryAccess access =
         (args[2] & kProtWrite) ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY;
-    if (start == 0 || !space.Map(start, pages, access)) {
+    if (start == 0 || !space.Map(start, pages, access, pastEnd)) {
         return -kNoMemory;
+    }
+    if (initialized != 0 && !space.Write(start, source, initialized, true)) {
+        space.Unmap(start, pages);
+        return -kFault;
     }
     return start;
 }
 
 /**
- * @brief Removes pages from the anonymous allocation region.
+ * @brief Removes pages from the private allocation region.
  * @param space Caller address space.
  * @param address Page-aligned user virtual start.
  * @param length Number of bytes in the interval.
  * @return Zero on success or a negated ABI error.
  */
-int64_t UnmapAnonymous(AddressSpace& space, uintptr_t address, size_t length) noexcept {
-    if (address < kMapStart || address >= kMapEnd || address % kUserPage != 0 || length == 0 ||
-        length > kMapEnd - address) {
+int64_t UnmapMemory(AddressSpace& space, uintptr_t address, size_t length) noexcept {
+    if (address < space.MapStart() || address >= space.MapEnd() || address % kUserPage != 0 ||
+        length == 0 || length > space.MapEnd() - address) {
         return -kInvalid;
     }
     space.Unmap(address, (length + kUserPage - 1) / kUserPage);
@@ -680,73 +974,28 @@ int64_t UnmapAnonymous(AddressSpace& space, uintptr_t address, size_t length) no
 }
 
 /**
- * @brief Copies a validated user stream into the UART output.
- * @param space Caller address space.
- * @param data User output bytes.
- * @param length Requested byte count.
- * @return Bytes written, possibly shortened, or a negated ABI error.
- */
-int64_t WriteUser(AddressSpace& space, uintptr_t data, size_t length) noexcept {
-    char         buffer[256];
-    const size_t available = length > sizeof(buffer) ? sizeof(buffer) : length;
-    if (!space.Read(buffer, data, available)) {
-        return -kFault;
-    }
-    for (size_t index = 0; index < available; ++index) {
-        WriteCharacter(buffer[index]);
-    }
-    return available;
-}
-
-/**
- * @brief Transfers already available serial bytes or arms the IRQ and parks the caller.
- * @param space Caller address space.
- * @param output Writable buffer address.
- * @param length Byte count requested.
- * @return Bytes received, an error, or kWaitForIo.
- */
-int64_t ReadUserConsole(AddressSpace& space, uintptr_t output, size_t length) noexcept {
-    char         buffer[256];
-    const size_t limit = length < sizeof(buffer) ? length : sizeof(buffer);
-    if (limit == 0) {
-        return 0;
-    }
-    if (!space.Allows(output, limit, MemoryAccess::READ_WRITE)) {
-        return -kFault;
-    }
-
-    size_t received = 0;
-    while (received < limit) {
-        const int value = TryReadConsoleByte();
-        if (value < 0) {
-            break;
-        }
-        buffer[received++] = static_cast<char>(value);
-    }
-    if (received == 0) {
-        ArmConsoleInterrupt();
-        return kWaitForIo;
-    }
-    static_cast<void>(space.Write(output, buffer, received));
-    return received;
-}
-
-/**
- * @brief Runs read or write on the open description selected by the descriptor table.
- * @param process Caller and buffer owner.
+ * @brief Runs read or write against the caller's open description.
+ * @param thread Caller and owner of terminal timeout state.
  * @param call Read or write operation.
  * @param args System call registers.
- * @return Bytes transferred, an error, or kWaitForIo.
+ * @return Bytes transferred, an error, or the I/O wait marker.
  */
-int64_t DispatchIo(Process& process, Syscall call, const uint64_t* args) noexcept {
+int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept {
+    Process&   process = *thread.process_;
     const bool reading = call == Syscall::READ;
     switch (GetDescriptor(process, args[0])) {
     case DescriptorKind::CONSOLE_IN:
-        return reading ? ReadUserConsole(process.space_, args[1], args[2]) : -kBadDescriptor;
+        return reading ? ReadTerminal(
+                             thread,
+                             args[1],
+                             args[2],
+                             (process.descriptors_[args[0]].Get()->status_ & kOpenNonblock) != 0)
+                       : -kBadDescriptor;
     case DescriptorKind::CONSOLE_OUT:
-        return reading ? -kBadDescriptor : WriteUser(process.space_, args[1], args[2]);
+        return reading ? -kBadDescriptor : WriteTerminal(thread, args[1], args[2]);
     case DescriptorKind::PIPE_READ:  return reading ? ReadPipe(process, args) : -kBadDescriptor;
     case DescriptorKind::PIPE_WRITE: return reading ? -kBadDescriptor : WritePipe(process, args);
+    case DescriptorKind::SOCKET:
     case DescriptorKind::STREAM:     return DispatchSocket(process, call, args);
     case DescriptorKind::FILE:       return DispatchFile(process, call, args);
     default:                         return -kBadDescriptor;
@@ -754,7 +1003,7 @@ int64_t DispatchIo(Process& process, Syscall call, const uint64_t* args) noexcep
 }
 
 /**
- * @brief Handles descriptor flags and the fcntl duplication commands.
+ * @brief Handles per-slot flags, shared status flags and descriptor duplication.
  * @param process Descriptor owner.
  * @param args Descriptor, command and optional argument.
  * @return Command result or a negative error.
@@ -772,6 +1021,14 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
         }
         slot->SetFlags(args[2]);
         return 0;
+    case kFcntlGetFl: return slot->Get()->status_;
+    case kFcntlSetFl: {
+        OpenDescription& description = *slot->Get();
+        description.status_          = (description.status_ & ~kMutableStatus) |
+                              (static_cast<unsigned>(args[2]) & kMutableStatus);
+        WakeIo();
+        return 0;
+    }
     case kFcntlDuplicate:
     case kFcntlDuplicateCloexec:
         return args[2] >= kDescriptorCount
@@ -786,96 +1043,584 @@ int ControlDescriptor(Process& process, const uint64_t* args) noexcept {
 }
 
 /**
+ * @brief Forks a process, optionally lending its memory to a vfork child until exec or exit.
+ * @param parent Calling thread and process resources.
+ * @param slot Available scheduler slot for the child.
+ * @param stack Nonzero child stack for a single-threaded, parent-suspending vfork.
+ * @return Child PID or a negative ABI error without a published child.
+ */
+int ForkProcess(Thread& parent, Thread& slot, uintptr_t stack = 0) noexcept {
+    Process& source = *parent.process_;
+    if (source.vfork_parent_ != nullptr) {
+        return -kNotImplemented;
+    }
+    if (stack != 0) {
+        if (stack % 16 != 0 || stack < 16 ||
+            !source.space_.Allows(stack - 16, 16, MemoryAccess::READ_WRITE)) {
+            return -kFault;
+        }
+        for (const Thread& peer : g_threads) {
+            if (&peer != &parent && peer.process_ == &source && peer.state_ != ThreadState::FREE) {
+                return -kNotImplemented;
+            }
+        }
+    }
+    for (Process& child : g_tasks) {
+        if (child.id_ != 0) {
+            continue;
+        }
+        if (stack == 0) {
+            if (!child.space_.CopyFrom(source.space_)) {
+                return -kNoMemory;
+            }
+        } else {
+            // The only parent thread will be parked. Moving the same pages retains memory sharing.
+            ActivateKernelMemory();
+            child.space_.Initialize(source.space_.UserBase());
+            child.space_.ReplaceWith(source.space_);
+        }
+
+        InitializeDescriptors(child, &source);
+        InitializeSignals(child, &source, false);
+        child.id_                = g_nextTaskId++;
+        child.group_             = source.group_;
+        child.session_           = source.session_;
+        child.executed_          = false;
+        child.working_directory_ = source.working_directory_;
+        child.parent_            = source.id_;
+        child.status_            = 0;
+        child.exited_            = false;
+        child.compat_abi_        = source.compat_abi_;
+        child.heap_break_        = source.heap_break_;
+        child.vfork_parent_      = stack != 0 ? &source : nullptr;
+
+        slot                      = {};
+        slot.process_             = &child;
+        slot.id_                  = child.id_;
+        slot.frame_               = parent.frame_;
+        slot.frame_.registers_[0] = 0;
+        slot.signal_mask_         = parent.signal_mask_;
+        slot.signal_stack_        = parent.signal_stack_;
+        slot.signal_depth_        = parent.signal_depth_;
+        slot.managed_stack_       = parent.managed_stack_;
+        for (unsigned index = 0; index < slot.signal_depth_; ++index) {
+            slot.signal_frames_[index] = parent.signal_frames_[index];
+        }
+        if (stack != 0) {
+            slot.frame_.stack_          = stack;
+            parent.frame_.registers_[0] = child.id_;
+            parent.state_               = ThreadState::VFORK;
+        }
+        CaptureFpsimd(slot.fpsimd_);
+        slot.state_ = ThreadState::RUNNABLE;
+        return static_cast<int>(child.id_);
+    }
+    return -kAgain;
+}
+
+/**
+ * @brief Decodes Linux pselect6's sixth argument containing a signal pointer and mask width.
+ * @param thread Calling Linux ABI thread.
+ * @param args Six saved syscall arguments.
+ * @return Multiplexer result or a negative ABI error.
+ */
+int64_t SelectCompatDescriptors(Thread& thread, const uint64_t* args) noexcept {
+    uint64_t maskArguments[2]{};
+    if (args[5] != 0 &&
+        !thread.process_->space_.Read(maskArguments, args[5], sizeof(maskArguments))) {
+        return -kFault;
+    }
+    return SelectDescriptors(thread, args, maskArguments[0], maskArguments[1]);
+}
+
+/**
+ * @brief Delivers one validated process or thread signal request.
+ * @param caller Sending thread or null for a kernel-generated signal.
+ * @param process Destination process.
+ * @param recipient Optional destination thread.
+ * @param number Signal number or zero for an existence check.
+ * @param queued True when supplied by sigqueue.
+ * @param value Sender's opaque sigval.
+ * @return Zero, or EAGAIN when a real-time occurrence cannot be queued.
+ */
+int SendToProcess(
+    const Thread* caller,
+    Process&      process,
+    Thread*       recipient,
+    unsigned      number,
+    bool          queued = false,
+    uint64_t      value  = 0) noexcept {
+    if (number == 0 || process.exited_) {
+        return 0;
+    }
+
+    if (number == kSigContinue || IsStopSignal(number)) {
+        const uint64_t stopMask  = SignalBit(19) | SignalBit(20) | SignalBit(21) | SignalBit(22);
+        const uint64_t cancelled = number == kSigContinue ? stopMask : SignalBit(kSigContinue);
+        DiscardSignals(process.pending_signals_, cancelled);
+        for (Thread& thread : g_threads) {
+            if (thread.process_ == &process) {
+                DiscardSignals(thread.pending_signals_, cancelled);
+            }
+        }
+        if (number == kSigContinue && process.stopped_) {
+            process.stopped_    = false;
+            process.wait_event_ = 0xffff;
+            static_cast<void>(NotifyChild(process, 6, kSigContinue));
+        }
+    }
+    if (!IgnoresSignal(process, number)) {
+        SignalQueue& pending =
+            recipient == nullptr ? process.pending_signals_ : recipient->pending_signals_;
+        const int code =
+            caller == nullptr ? 128 : (queued ? kSiQueue : (recipient == nullptr ? 0 : -6));
+        const unsigned sender = caller == nullptr ? 0 : caller->process_->id_;
+        if (!QueueSignal(pending, {number, code, sender, 0, 0, value})) {
+            return -kAgain;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Sends a signal to a PID, a process group or a thread of a specified process.
+ * @param caller Sending thread.
+ * @param pid Process or group selector.
+ * @param tid Positive destination TID, or zero for process-directed delivery.
+ * @param number Signal number or zero for an existence check.
+ * @return Zero or a negative ABI error.
+ */
+int SendSignal(Thread& caller, int pid, int tid, uint64_t number) noexcept {
+    if (number > kSignalCount || tid < 0 || (tid != 0 && pid <= 0)) {
+        return -kInvalid;
+    }
+    if (tid != 0) {
+        for (Thread& recipient : g_threads) {
+            if (recipient.state_ != ThreadState::FREE && recipient.state_ != ThreadState::ZOMBIE &&
+                recipient.id_ == static_cast<unsigned>(tid) &&
+                recipient.process_->id_ == static_cast<unsigned>(pid)) {
+                return SendToProcess(&caller, *recipient.process_, &recipient, number);
+            }
+        }
+        return -kNoThread;
+    }
+
+    bool matched   = false;
+    bool delivered = false;
+    for (Process& process : g_tasks) {
+        if (process.id_ == 0 || !MatchesProcess(process, pid, caller.process_->group_) ||
+            (pid == -1 && caller.process_->compat_abi_ && &process == caller.process_)) {
+            continue;
+        }
+        matched = true;
+        delivered |= SendToProcess(&caller, process, nullptr, number) == 0;
+    }
+    return !matched ? -kNoThread : (delivered ? 0 : -kAgain);
+}
+
+/**
+ * @brief Sends sigqueue metadata to a positive PID using the caller's actual identity.
+ * @param thread Calling thread.
+ * @param args PID, signal number and native value or Linux siginfo_t pointer.
+ * @param compat True for Linux rt_sigqueueinfo.
+ * @return Zero or a negative ABI error.
+ */
+int SendQueuedSignal(Thread& thread, const uint64_t* args, bool compat) noexcept {
+    const int pid = static_cast<int>(args[0]);
+    if (pid <= 0 || args[1] > kSignalCount) {
+        return -kInvalid;
+    }
+    uint64_t value = args[2];
+    if (compat && args[1] != 0) {
+        const AddressSpace& space = thread.process_->space_;
+        int32_t             code;
+        if (!space.Allows(args[2], kSignalInfoSize, MemoryAccess::READ_ONLY) ||
+            !space.Read(&code, args[2] + 8, sizeof(code)) ||
+            !space.Read(&value, args[2] + kQueuedValueOffset, sizeof(value))) {
+            return -kFault;
+        }
+        if (code != kSiQueue) {
+            return -kPermission;
+        }
+    }
+    for (Process& target : g_tasks) {
+        if (target.id_ == static_cast<unsigned>(pid)) {
+            return SendToProcess(
+                &thread, target, nullptr, static_cast<unsigned>(args[1]), true, value);
+        }
+    }
+    return -kNoThread;
+}
+
+/**
+ * @brief Installs a disposition and clears signals made ignorable by the new action.
+ * @param thread Calling thread.
+ * @param args Four common sigaction registers.
+ * @return Zero or a negative ABI error.
+ */
+int InstallSignalAction(Thread& thread, const uint64_t* args) noexcept {
+    Process&  process = *thread.process_;
+    const int result  = ChangeSignalAction(process, args);
+    if (result == 0 && args[1] != 0 && IgnoresSignal(process, args[0])) {
+        const uint64_t bit = SignalBit(args[0]);
+        DiscardSignals(process.pending_signals_, bit);
+        for (Thread& peer : g_threads) {
+            if (peer.process_ == &process) {
+                DiscardSignals(peer.pending_signals_, bit);
+            }
+        }
+    }
+    return result;
+}
+
+/**
+ * @brief Applies one pending signal just before returning to EL0.
+ * @param thread Selected scheduling slot with its floating-point state installed.
+ * @return True if the scheduler must select another context.
+ */
+bool DeliverSignals(Thread& thread) noexcept {
+    Process& process = *thread.process_;
+    for (;;) {
+        const SignalInfo info = TakeSignal(thread);
+        if (info.number_ == 0) {
+            return false;
+        }
+        if (IgnoresSignal(process, info.number_)) {
+            continue;
+        }
+        const SignalAction action = process.signals_[info.number_ - 1];
+        if (action.handler_ == 0) {
+            if (IsStopSignal(info.number_)) {
+                if (info.number_ != kSigStop && IsOrphanedGroup(process)) {
+                    continue;
+                }
+                process.stopped_    = true;
+                process.wait_event_ = (info.number_ << 8) | 0x7f;
+                static_cast<void>(NotifyChild(process, 5, info.number_));
+            } else {
+                ExitProcess(process, info.number_);
+            }
+            return true;
+        }
+        const uint64_t resumeMask = InterruptForSignal(thread, action);
+        if (!EnterSignalHandler(thread, action, info, resumeMask)) {
+            ExitProcess(process, kSigSegv);
+            return true;
+        }
+        if ((action.flags_ & kSaResetHand) != 0) {
+            process.signals_[info.number_ - 1] = {};
+        }
+        thread.signal_mask_ |= action.mask_;
+        if ((action.flags_ & kSaNodefer) == 0) {
+            thread.signal_mask_ |= SignalBit(info.number_);
+        }
+        return false;
+    }
+}
+
+/**
+ * @brief Restores a handler's interrupted context or exits the process on a bad frame.
+ * @param thread Calling thread.
+ */
+void FinishSignalHandler(Thread& thread) noexcept {
+    if (!ReturnFromSignal(thread)) {
+        ExitProcess(*thread.process_, kSigSegv);
+    }
+}
+
+/**
+ * @brief Dispatches ABI operations requiring scheduler access instead of process-only metadata.
+ * @param thread Current thread.
+ * @param number Original AArch64 syscall number.
+ * @param args Compatibility ABI arguments.
+ * @param result Output for calls which return in the same thread.
+ * @return True when the caller must switch without returning through the generic path.
+ */
+bool DispatchCompatThread(
+    Thread&         thread,
+    uint64_t        number,
+    const uint64_t* args,
+    int64_t&        result) noexcept {
+    switch (static_cast<CompatCall>(number)) {
+    case CompatCall::PSELECT6: result = SelectCompatDescriptors(thread, args); return false;
+    case CompatCall::PPOLL:    result = PollSignalDescriptors(thread, args); return false;
+    case CompatCall::EXIT:     {
+        ClearChildThreadId(thread, g_threads, kThreadCount);
+        DiscardFpsimd(thread.fpsimd_);
+        thread.state_ = ThreadState::FREE;
+        bool last     = true;
+        for (const Thread& peer : g_threads) {
+            if (peer.process_ == thread.process_ && peer.state_ != ThreadState::FREE) {
+                last = false;
+                break;
+            }
+        }
+        if (last) {
+            ExitProcess(*thread.process_, (args[0] & 0xff) << 8);
+        }
+        return true;
+    }
+    case CompatCall::SET_TID_ADDRESS:
+        thread.clear_tid_ = args[0];
+        result            = thread.id_;
+        return false;
+    case CompatCall::FUTEX:
+        result = WaitOnFutex(thread, g_threads, kThreadCount, args);
+        if (result == kParkOnFutex) {
+            thread.parked_call_ = ThreadState::FUTEX;
+            return true;
+        }
+        return false;
+    case CompatCall::KILL:
+        result = SendSignal(thread, static_cast<int>(args[0]), 0, args[1]);
+        return false;
+    case CompatCall::TKILL:
+        result = -kNoThread;
+        for (Thread& recipient : g_threads) {
+            if (recipient.state_ != ThreadState::FREE && recipient.state_ != ThreadState::ZOMBIE &&
+                recipient.id_ == args[0]) {
+                result = SendSignal(thread, recipient.process_->id_, recipient.id_, args[1]);
+                break;
+            }
+        }
+        return false;
+    case CompatCall::TGKILL:
+        result = SendSignal(thread, static_cast<int>(args[0]), static_cast<int>(args[1]), args[2]);
+        return false;
+    case CompatCall::SIGALTSTACK:
+        result = ChangeSignalStack(thread, args[0], args[1]);
+        return false;
+    case CompatCall::SIGSUSPEND:
+        result = SuspendForSignal(thread, args[0], args[1]);
+        return result == 0;
+    case CompatCall::SIGACTION: result = InstallSignalAction(thread, args); return false;
+    case CompatCall::SIGMASK:   result = ChangeSignalMask(thread, args); return false;
+    case CompatCall::SIGPENDING:
+        result = ReadPendingSignals(thread, args[0], args[1]);
+        return false;
+    case CompatCall::SIGTIMEDWAIT: result = WaitForQueuedSignal(thread, args); return false;
+    case CompatCall::SIGQUEUEINFO: result = SendQueuedSignal(thread, args, true); return false;
+    case CompatCall::SIGRETURN:    FinishSignalHandler(thread); return true;
+    case CompatCall::SETPGID:
+        result = ChangeProcessGroup(*thread.process_, args[0], args[1]);
+        return false;
+    case CompatCall::GETPGID:
+        result = ReadProcessGroup(*thread.process_, args[0], false);
+        return false;
+    case CompatCall::GETSID:
+        result = ReadProcessGroup(*thread.process_, args[0], true);
+        return false;
+    case CompatCall::SETSID:  result = CreateSession(*thread.process_); return false;
+    case CompatCall::GETPPID: result = thread.process_->parent_; return false;
+    case CompatCall::GETTID:  result = thread.id_; return false;
+    case CompatCall::CLONE:
+        for (Thread& child : g_threads) {
+            if (child.state_ == ThreadState::FREE) {
+                if (args[0] == kCloneProcess && args[1] == 0) {
+                    result = ForkProcess(thread, child);
+                    return false;
+                }
+                if (args[0] == kCloneBorrowAddressSpace && args[1] != 0) {
+                    result = ForkProcess(thread, child, args[1]);
+                    return result > 0;
+                }
+                result = CloneCompatThread(thread, child, g_nextTaskId, args);
+                if (result > 0) {
+                    ++g_nextTaskId;
+                }
+                return false;
+            }
+        }
+        result = -kAgain;
+        return false;
+    default:
+        result = IsCompatVectorIo(number) ? CompatVectorIo(thread, number, args, DispatchIo)
+                                          : DispatchCompatSyscall(*thread.process_, number, args);
+        return false;
+    }
+}
+
+/**
  * @brief Performs the current system call and updates the scheduler state when needed.
  * @param thread User caller with saved registers.
  * @return True if the caller requested a switch or can no longer run.
  */
 bool Dispatch(Thread& thread) noexcept {
-    uint64_t*   args    = thread.frame_.registers_;
-    Process&    process = *thread.process_;
-    int64_t     result  = 0;
-    ThreadState blocked = ThreadState::FREE;
-    switch (static_cast<Syscall>(args[8])) {
-    case Syscall::WRITE:
-    case Syscall::READ:         result = DispatchIo(process, static_cast<Syscall>(args[8]), args); break;
-    case Syscall::OPEN:
-    case Syscall::LSEEK:
-    case Syscall::MKDIR:
-    case Syscall::UNLINK:
-    case Syscall::RMDIR:
-    case Syscall::STAT:
-    case Syscall::FSTAT:
-    case Syscall::READDIR:
-    case Syscall::CHDIR:
-    case Syscall::FCHDIR:
-    case Syscall::GETCWD:
-    case Syscall::OPENAT:
-    case Syscall::MKDIRAT:
-    case Syscall::FSTATAT:
-    case Syscall::UNLINKAT:
-    case Syscall::RENAMEAT:
-    case Syscall::FSYNC:        result = DispatchFile(process, static_cast<Syscall>(args[8]), args); break;
-    case Syscall::GETPID:       result = process.id_; break;
-    case Syscall::YIELD:        args[0] = 0; return true;
-    case Syscall::EXIT_PROCESS: ExitProcess(process, (args[0] & 0xff) << 8); return true;
-    case Syscall::SPAWN:        result = SpawnFromUser(process, args); break;
-    case Syscall::EXECVE:
-        result = ReplaceProgram(thread, args);
-        if (result == 0) {
+    thread.parked_call_          = ThreadState::FREE;
+    uint64_t*      registers     = thread.frame_.registers_;
+    const uint64_t number        = registers[8];
+    Process&       process       = *thread.process_;
+    int64_t        result        = 0;
+    ThreadState    blocked       = ThreadState::FREE;
+    Syscall        call          = static_cast<Syscall>(number);
+    uint64_t       normalized[6] = {
+        registers[0], registers[1], registers[2], registers[3], registers[4], registers[5]};
+    const uint64_t* args = process.compat_abi_ ? normalized : registers;
+    if (process.compat_abi_ && !TranslateCompatSyscall(process, number, normalized, call)) {
+        if (DispatchCompatThread(thread, number, args, result)) {
             return true;
         }
-        break;
-    case Syscall::WAITPID:
-        result  = WaitChild(process, args[0], args[1], args[2]);
-        blocked = ThreadState::CHILD;
-        break;
-    case Syscall::CREATE_THREAD:
-        result = CreateThread(process, args[0], args[1], args[2], args[3]);
-        break;
-    case Syscall::JOIN_THREAD:
-        result  = JoinThread(thread, args[0], args[1]);
-        blocked = ThreadState::JOIN;
-        break;
-    case Syscall::EXIT_THREAD: ExitThread(thread, args[0]); return true;
-    case Syscall::MMAP:        result = MapAnonymous(process.space_, args); break;
-    case Syscall::MUNMAP:      result = UnmapAnonymous(process.space_, args[0], args[1]); break;
-    case Syscall::SOCKET:
-    case Syscall::BIND:
-    case Syscall::SENDTO:
-    case Syscall::RECVFROM:
-    case Syscall::CONNECT:
-    case Syscall::LISTEN:
-    case Syscall::ACCEPT:
-    case Syscall::SEND:
-    case Syscall::RECV:
-    case Syscall::SETSOCKOPT:
-    case Syscall::SHUTDOWN:
-        result = DispatchSocket(process, static_cast<Syscall>(args[8]), args);
-        break;
-    case Syscall::PIPE2: result = OpenPipe(process, args[0], args[1]); break;
-    case Syscall::DUP:
-        if (Descriptor* slot = ResolveDescriptor(process, args[0]); slot != nullptr) {
-            result = ClaimDescriptor(process, *slot->Get());
-        } else {
-            result = -kBadDescriptor;
+    } else {
+        switch (call) {
+        case Syscall::WRITE:
+        case Syscall::READ:      result = DispatchIo(thread, call, args); break;
+        case Syscall::TERMINAL:  result = ControlTerminal(thread, args); break;
+        case Syscall::OPEN:
+        case Syscall::LSEEK:
+        case Syscall::MKDIR:
+        case Syscall::UNLINK:
+        case Syscall::RMDIR:
+        case Syscall::STAT:
+        case Syscall::FSTAT:
+        case Syscall::READDIR:
+        case Syscall::CHDIR:
+        case Syscall::FCHDIR:
+        case Syscall::GETCWD:
+        case Syscall::OPENAT:
+        case Syscall::MKDIRAT:
+        case Syscall::FSTATAT:
+        case Syscall::UNLINKAT:
+        case Syscall::RENAMEAT:
+        case Syscall::TRUNCATE:
+        case Syscall::FTRUNCATE:
+        case Syscall::PREAD:
+        case Syscall::PWRITE:
+        case Syscall::FSYNC:     result = DispatchFile(process, call, args); break;
+        case Syscall::GETENTROPY:
+            result = CopyEntropyToUser(process.space_, args[0], args[1], true, true);
+            if (result >= 0) {
+                result = 0;
+            }
+            break;
+        case Syscall::GETPID:       result = process.id_; break;
+        case Syscall::YIELD:        registers[0] = 0; return true;
+        case Syscall::EXIT_PROCESS: ExitProcess(process, (args[0] & 0xff) << 8); return true;
+        case Syscall::SPAWN:        result = SpawnFromUser(thread, args); break;
+        case Syscall::FORK:
+            result = -kAgain;
+            for (Thread& child : g_threads) {
+                if (child.state_ == ThreadState::FREE) {
+                    result = ForkProcess(thread, child);
+                    break;
+                }
+            }
+            break;
+        case Syscall::GETTID:  result = thread.id_; break;
+        case Syscall::GETPPID: result = process.parent_; break;
+        case Syscall::GETPGID: result = ReadProcessGroup(process, args[0], false); break;
+        case Syscall::SETPGID: result = ChangeProcessGroup(process, args[0], args[1]); break;
+        case Syscall::GETSID:  result = ReadProcessGroup(process, args[0], true); break;
+        case Syscall::SETSID:  result = CreateSession(process); break;
+        case Syscall::KILL:
+            result = SendSignal(thread, static_cast<int>(args[0]), 0, args[1]);
+            break;
+        case Syscall::TGKILL:
+            result =
+                SendSignal(thread, static_cast<int>(args[0]), static_cast<int>(args[1]), args[2]);
+            break;
+        case Syscall::SIGACTION:    result = InstallSignalAction(thread, args); break;
+        case Syscall::SIGMASK:      result = ChangeSignalMask(thread, args); break;
+        case Syscall::SIGPENDING:   result = ReadPendingSignals(thread, args[0], args[1]); break;
+        case Syscall::SIGQUEUE:     result = SendQueuedSignal(thread, args, false); break;
+        case Syscall::SIGTIMEDWAIT: result = WaitForQueuedSignal(thread, args); break;
+        case Syscall::SIGALTSTACK:  result = ChangeSignalStack(thread, args[0], args[1]); break;
+        case Syscall::SIGRETURN:    FinishSignalHandler(thread); return true;
+        case Syscall::SIGSUSPEND:
+            result = SuspendForSignal(thread, args[0], args[1]);
+            if (result == 0) {
+                return true;
+            }
+            break;
+        case Syscall::EXECVE:
+            result = ReplaceProgram(thread, args);
+            if (result == 0) {
+                return true;
+            }
+            break;
+        case Syscall::WAITPID:
+            result  = WaitChild(process, args[0], args[1], args[2]);
+            blocked = ThreadState::CHILD;
+            break;
+        case Syscall::CREATE_THREAD:
+            result = CreateThread(process, args[0], args[1], args[2], args[3]);
+            break;
+        case Syscall::JOIN_THREAD:
+            result  = JoinThread(thread, args[0], args[1]);
+            blocked = ThreadState::JOIN;
+            break;
+        case Syscall::EXIT_THREAD: ExitThread(thread, args[0]); return true;
+        case Syscall::MMAP:        result = MapMemory(process, args); break;
+        case Syscall::MUNMAP:      result = UnmapMemory(process.space_, args[0], args[1]); break;
+        case Syscall::SOCKET:
+        case Syscall::BIND:
+        case Syscall::SENDTO:
+        case Syscall::RECVFROM:
+        case Syscall::CONNECT:
+        case Syscall::LISTEN:
+        case Syscall::ACCEPT:
+        case Syscall::SEND:
+        case Syscall::RECV:
+        case Syscall::SETSOCKOPT:
+        case Syscall::GETSOCKOPT:
+        case Syscall::GETSOCKNAME:
+        case Syscall::GETPEERNAME:
+        case Syscall::SHUTDOWN:    result = DispatchSocket(process, call, args); break;
+        case Syscall::POLL:
+            result = PollDescriptors(thread, args[0], args[1], static_cast<int>(args[2]));
+            break;
+        case Syscall::PPOLL: result = PollSignalDescriptors(thread, args); break;
+        case Syscall::PSELECT:
+            result = SelectDescriptors(thread, args, args[5], sizeof(uint64_t));
+            break;
+        case Syscall::CLOCK_GETTIME:
+            result = GetUserClock(thread, static_cast<int>(args[0]), args[1], false);
+            break;
+        case Syscall::CLOCK_GETRES:
+            result = GetUserClock(thread, static_cast<int>(args[0]), args[1], true);
+            break;
+        case Syscall::CLOCK_NANOSLEEP:
+            result = SleepUntil(thread, args);
+            if (result == kWaitForIo) {
+                result  = kBlocked;
+                blocked = ThreadState::SLEEP;
+            }
+            break;
+        case Syscall::PIPE2: result = OpenPipe(process, args[0], args[1]); break;
+        case Syscall::DUP:
+            if (Descriptor* slot = ResolveDescriptor(process, args[0]); slot != nullptr) {
+                result = ClaimDescriptor(process, *slot->Get());
+            } else {
+                result = -kBadDescriptor;
+            }
+            break;
+        case Syscall::DUP2:  result = CopyDescriptor(process, args[0], args[1]); break;
+        case Syscall::FCNTL: result = ControlDescriptor(process, args); break;
+        case Syscall::CLOSE: result = CloseDescriptor(process, args[0]); break;
+        default:             result = -kNotImplemented; break;
         }
-        break;
-    case Syscall::DUP2:  result = CopyDescriptor(process, args[0], args[1]); break;
-    case Syscall::FCNTL: result = ControlDescriptor(process, args); break;
-    case Syscall::CLOSE: result = CloseDescriptor(process, args[0]); break;
-    default:             result = -kNotImplemented; break;
     }
-    if (result == kWaitForIo) {
+    if (result == -kBrokenPipe &&
+        ((call != Syscall::SEND && call != Syscall::SENDTO) || (registers[3] & 0x4000) == 0)) {
+        static_cast<void>(SendSignal(thread, process.id_, thread.id_, kSigPipe));
+    }
+    if (result == kWaitForSignal) {
+        result  = kBlocked;
+        blocked = ThreadState::SIGNAL_WAIT;
+    } else if (result == kWaitForIo) {
         result  = kBlocked;
         blocked = ThreadState::IO;
     }
     if (result == kBlocked) {
         // Restart the SVC with the original arguments once its resource state changes.
         thread.frame_.pc_ -= 4;
-        thread.state_ = blocked;
+        thread.state_       = blocked;
+        thread.parked_call_ = blocked;
         return true;
     }
-    args[0] = result;
+    RestoreTemporarySignalMask(thread);
+    thread.wait_signals_ = 0;
+    thread.deadline_     = 0;
+    registers[0]         = result;
     return false;
 }
 
@@ -889,20 +1634,34 @@ const UserContext* Schedule() noexcept {
         if (PollNetwork()) {
             Wake(ThreadState::IO);
         }
+        RefreshDeadlines();
         const unsigned next = FindRunnable();
         if (next != kThreadCount) {
             g_current      = next;
             Thread& thread = g_threads[next];
             thread.process_->space_.Activate();
+            SwitchFpsimd(thread.fpsimd_);
+            const ThreadState previous = thread.state_;
+            thread.state_              = ThreadState::RUNNABLE;
+            if (DeliverSignals(thread)) {
+                if (thread.process_->stopped_ && thread.state_ == ThreadState::RUNNABLE) {
+                    thread.state_ = previous;
+                }
+                continue;
+            }
             ArmTimer();
             return &thread.frame_;
         }
         ActivateKernelMemory();
 
-        // Network arrivals and one-shot protocol timers wake the CPU for blocked sockets.
+        // Device interrupts and timer deadlines wake idle waiters.
         bool waiting = false;
         for (const Thread& thread : g_threads) {
-            waiting |= thread.state_ == ThreadState::IO;
+            waiting |= thread.state_ == ThreadState::IO || thread.state_ == ThreadState::SLEEP ||
+                       thread.state_ == ThreadState::FUTEX ||
+                       thread.state_ == ThreadState::SIGNAL ||
+                       thread.state_ == ThreadState::SIGNAL_WAIT ||
+                       (thread.state_ != ThreadState::FREE && thread.process_->stopped_);
         }
         if (!waiting) {
             return nullptr;
@@ -920,7 +1679,8 @@ void InitializeProcesses() noexcept {
     InitializeMemory();
     StopTimer();
     EnableVirtInterrupt(kTimer);
-    InitializeNetworkClock();
+    InitializeClock();
+    InitializeEntropy();
     InitializeEthernet();
     InitializeFileSystem();
 }
@@ -947,6 +1707,57 @@ void WakeIo() noexcept {
 }
 
 /**
+ * @brief Checks that the requested group belongs to the controlling terminal session.
+ * @param session Active session.
+ * @param group Group being made foreground.
+ * @return True when a live process in the session belongs to the group.
+ */
+bool TerminalGroupExists(unsigned session, unsigned group) noexcept {
+    for (const Process& process : g_tasks) {
+        if (process.id_ != 0 && !process.exited_ && process.session_ == session &&
+            process.group_ == group) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Checks for a member's live same-session parent outside the process group.
+ * @param process Member of the group being tested.
+ * @return True if no such parent exists.
+ */
+bool IsOrphanedGroup(const Process& process) noexcept {
+    for (const Process& member : g_tasks) {
+        if (member.id_ == 0 || member.exited_ || member.group_ != process.group_ ||
+            member.session_ != process.session_) {
+            continue;
+        }
+        const Process* parent = FindProcess(member.parent_);
+        if (parent != nullptr && !parent->exited_ && parent->session_ == process.session_ &&
+            parent->group_ != process.group_) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Sends a line discipline signal to all live members of the selected group.
+ * @param session Terminal session.
+ * @param group Destination group.
+ * @param number Signal number.
+ */
+void SignalTerminalGroup(unsigned session, unsigned group, unsigned number) noexcept {
+    for (Process& process : g_tasks) {
+        if (process.id_ != 0 && !process.exited_ && process.session_ == session &&
+            process.group_ == group) {
+            static_cast<void>(SendToProcess(nullptr, process, nullptr, number));
+        }
+    }
+}
+
+/**
  * @brief Clears the virtual timer interrupt source and records preemption.
  * @param interrupt IRQ ID returned by the interrupt controller.
  */
@@ -955,12 +1766,13 @@ void HandleProcessInterrupt(unsigned interrupt) noexcept {
         StopTimer();
         ++g_timerIrqs;
     } else if (interrupt == kVirtConsoleInterrupt) {
-        WakeIo();
-    } else if (interrupt == kNetworkTimerIrq) {
-        SetNetworkDeadline(0);
+        ReceiveTerminalInterrupt();
+    } else if (interrupt == kDeadlineTimerIrq) {
+        AcknowledgeDeadline();
     } else {
         AcknowledgeEthernet(interrupt);
         AcknowledgeBlockDevice(interrupt);
+        AcknowledgeEntropy(interrupt);
     }
 }
 
@@ -1001,11 +1813,13 @@ void RunPosixProgram(const char* path, const char* argument) noexcept {
         return;
     }
     g_initialPid = pid;
+    BeginTerminalSession(g_initialPid);
 
     const UserContext* context = Schedule();
     if (context != nullptr) {
         MiniOSEnterUser(context);
     }
+    EndTerminalSession();
     // A blocked join cycle has no way forward in a single foreground session.
     for (Process& process : g_tasks) {
         if (process.id_ != 0 && !process.exited_) {
@@ -1040,7 +1854,8 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
             Wake(ThreadState::IO);
             return Schedule();
         }
-        if (interrupt == kTimer) {
+        if (interrupt == kTimer || interrupt == kDeadlineTimerIrq ||
+            interrupt == kVirtConsoleInterrupt) {
             return Schedule();
         }
     } else {
@@ -1051,15 +1866,44 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
                 return Schedule();
             }
         } else {
-            WriteText("posix: user fault pid ");
-            WriteNumber(thread.process_->id_);
-            WriteCharacter('\n');
-            ExitProcess(*thread.process_, 11);
+            const uint64_t exceptionClass = syndrome >> 26;
+            uintptr_t      address        = thread.frame_.pc_;
+            unsigned       signal         = kSigSegv;
+            int            cause          = 1;
+            if ((exceptionClass == 0x20 || exceptionClass == 0x24) &&
+                (syndrome & (1u << 10)) == 0) {
+                asm volatile("mrs %0, far_el1" : "=r"(address));
+                if (thread.process_->space_.IsPastFileEnd(address)) {
+                    signal = 7;
+                    cause  = 2;
+                } else if ((syndrome & 0x3c) == 0x0c) {
+                    cause = 2;
+                }
+            } else if (exceptionClass == 0 || exceptionClass == 0x0e) {
+                signal = 4;
+            } else if (exceptionClass == 0x2c) {
+                signal = 8;
+            } else if (exceptionClass == 0x3c) {
+                signal = 5;
+            }
+            const uint64_t handler = thread.process_->signals_[signal - 1].handler_;
+            if (handler <= kSigIgnore || (thread.signal_mask_ & SignalBit(signal)) != 0) {
+                WriteText("posix: user fault pid ");
+                WriteNumber(thread.process_->id_);
+                WriteCharacter('\n');
+                ExitProcess(*thread.process_, signal);
+            } else {
+                QueueSignal(thread.pending_signals_, {signal, cause, 0, 0, address});
+            }
             return Schedule();
         }
     }
     if (PollNetwork()) {
         Wake(ThreadState::IO);
+    }
+    RefreshDeadlines();
+    if (DeliverableSignals(thread) != 0) {
+        return Schedule();
     }
     ArmTimer();
     return &thread.frame_;

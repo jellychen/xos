@@ -3,6 +3,8 @@
  * @brief Copies permissions and native timestamps without copying file data.
  */
 
+#include "../large-file-offsets.h"
+
 #include "shutil.h"
 #include "detail.h"
 #include "../util.h"

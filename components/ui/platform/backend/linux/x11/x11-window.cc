@@ -272,11 +272,9 @@ void X11Window::Dispatch(XEvent& event) {
         mapped_          = false;
         refresh_pending_ = false;
         expose_pending_  = false;
-        present_msc_     = 0;
-        present_period_  = {};
+        ResetPresentClock();
         SetNativeKeyboardFocus(false);
         UpdateTextInput();
-        ResetVSync();
         DispatchPointer({PointerEvent::Type::CANCEL});
         break;
     case Expose: expose_pending_ |= event.xexpose.count == 0; break;
@@ -438,6 +436,7 @@ void X11Window::HandleKey(XKeyEvent& event) {
     unsigned int modifiers = 0;
     XkbLookupKeySym(backend_.display_, event.keycode, event.state, &modifiers, &symbol);
     std::optional<TextCommand> command;
+    const bool                 word = editor_enabled_ && (event.state & ControlMask);
     if (event.state & ControlMask) {
         if (symbol == XK_c || symbol == XK_C || symbol == XK_Insert) {
             command = TextCommand::COPY;
@@ -456,20 +455,24 @@ void X11Window::HandleKey(XKeyEvent& event) {
     if (!command && (event.state & ShiftMask)) {
         if (symbol == XK_Insert) {
             command = TextCommand::PASTE;
-        } else if (symbol == XK_Delete) {
+        } else if (symbol == XK_Delete && !word) {
             command = TextCommand::CUT;
         }
     }
     if (!command) {
         switch (symbol) {
-        case XK_Left:         command = TextCommand::LEFT; break;
-        case XK_Right:        command = TextCommand::RIGHT; break;
+        case XK_Left:         command = word ? TextCommand::PREVIOUS_WORD_START : TextCommand::LEFT; break;
+        case XK_Right:        command = word ? TextCommand::NEXT_WORD_START : TextCommand::RIGHT; break;
         case XK_Up:           command = TextCommand::UP; break;
         case XK_Down:         command = TextCommand::DOWN; break;
         case XK_Home:         command = TextCommand::HOME; break;
         case XK_End:          command = TextCommand::END; break;
-        case XK_BackSpace:    command = TextCommand::BACKSPACE; break;
-        case XK_Delete:       command = TextCommand::DELETE_FORWARD; break;
+        case XK_BackSpace:
+            command = word ? TextCommand::DELETE_WORD_BACKWARD : TextCommand::BACKSPACE;
+            break;
+        case XK_Delete:
+            command = word ? TextCommand::DELETE_WORD_FORWARD : TextCommand::DELETE_FORWARD;
+            break;
         case XK_Return:
         case XK_KP_Enter:     command = TextCommand::ENTER; break;
         case XK_Tab:
@@ -670,14 +673,22 @@ bool X11Window::DispatchPresent() noexcept {
         return false;
     }
     const auto& completion = *reinterpret_cast<xcb_present_complete_notify_event_t*>(event);
-    if (completion.event_type == XCB_PRESENT_COMPLETE_NOTIFY &&
+    if (HasNativeVSync() && completion.event_type == XCB_PRESENT_COMPLETE_NOTIFY &&
         completion.kind == XCB_PRESENT_COMPLETE_KIND_NOTIFY_MSC &&
         completion.serial == present_serial_) {
         const auto sequence   = static_cast<std::uint64_t>(completion.msc);
         const auto nativeTime = static_cast<std::uint64_t>(completion.ust);
+        if (!nativeTime ||
+            (present_ust_ && (sequence <= present_msc_ || nativeTime <= present_ust_))) {
+            // A successful NotifyMSC request can still complete without a usable refresh.
+            present_clock_invalid_ = true;
+            DiscardNativeVSync();
+            std::free(event);
+            return true;
+        }
         // A skipped refresh still provides a usable period when divided by the counter delta.
         present_period_ = {};
-        if (present_msc_ && sequence > present_msc_ && nativeTime > present_ust_) {
+        if (present_ust_) {
             const auto interval = (nativeTime - present_ust_) / (sequence - present_msc_);
             if (interval <= std::chrono::microseconds(std::chrono::seconds(1)).count()) {
                 present_period_ = std::chrono::microseconds(interval);
@@ -694,15 +705,32 @@ bool X11Window::DispatchPresent() noexcept {
 }
 
 /**
- * @brief Update the drawable frequency after a move or an output change.
+ * @brief Invalidate any completion still in flight from the previous clock source.
  */
-void X11Window::UpdateRefresh() noexcept {
-    // Output geometry may move the drawable to a different counter source.
-    refresh_pending_ = false;
-    present_msc_     = 0;
-    present_period_  = {};
-    metrics_.refresh_hz_ =
-        backend_.GetRefreshRate(xid_, metrics_.pixel_width_, metrics_.pixel_height_);
+void X11Window::ResetPresentClock() noexcept {
+    ++present_serial_;
+    present_msc_            = 0;
+    present_ust_            = 0;
+    present_period_         = {};
+    present_clock_invalid_ = false;
+    ResetVSync();
+}
+
+/**
+ * @brief Update the drawable frequency after a move or an output change.
+ * @param topologyChanged True for a RandR display reconfiguration.
+ */
+void X11Window::UpdateRefresh(bool topologyChanged) noexcept {
+    refresh_pending_   = false;
+    const auto* output =
+        backend_.GetWindowOutput(xid_, metrics_.pixel_width_, metrics_.pixel_height_);
+    const auto id      = output ? output->id_ : 0;
+    const auto refresh = output ? output->refresh_hz_ : 0;
+    if (topologyChanged || output_id_ != id || metrics_.refresh_hz_ != refresh) {
+        ResetPresentClock();
+        output_id_           = id;
+        metrics_.refresh_hz_ = refresh;
+    }
 }
 
 /**
@@ -746,7 +774,7 @@ WindowMetrics X11Window::GetNativeMetrics() const noexcept {
  * @return True on an X server with a registered Present extension.
  */
 bool X11Window::ArmVSync() {
-    if (!present_events_) {
+    if (!HasNativeVSync()) {
         return false;
     }
     // Continue an active redraw at the adjacent native MSC. A fresh or explicit callback
@@ -769,7 +797,7 @@ bool X11Window::ArmVSync() {
  * @return True while a native subscription is supported.
  */
 bool X11Window::HasNativeVSync() const noexcept {
-    return present_events_ != nullptr;
+    return present_events_ && !present_clock_invalid_;
 }
 
 /**

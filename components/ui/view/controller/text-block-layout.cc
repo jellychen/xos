@@ -27,6 +27,11 @@ namespace {
 constexpr std::size_t kBlockLines = 16;
 
 /**
+ * @brief Allow local hard-line edits to grow a block before repartitioning the document.
+ */
+constexpr std::size_t kEditedBlockLines = 2 * kBlockLines;
+
+/**
  * @brief Start another block at the next hard break after this many code units.
  */
 constexpr std::size_t kBlockTarget = 768;
@@ -66,6 +71,23 @@ float EstimateBlockHeight(
     double      unitsPerLine) noexcept {
     const auto wrapped = std::ceil(static_cast<double>(length) / unitsPerLine);
     return static_cast<float>(std::max(wrapped, static_cast<double>(hardLines)) * lineHeight);
+}
+
+/**
+ * @brief Count independently shaped paragraphs in an edited block.
+ * @param text Block text, excluding its separator from the next block.
+ * @return Paragraph count with CRLF interpreted as a single separator.
+ */
+std::size_t CountParagraphs(std::u16string_view text) noexcept {
+    std::size_t count    = 1;
+    char16_t    previous = 0;
+    for (const auto unit : text) {
+        if (unit == u'\r' || unit == u'\u2029' || (unit == u'\n' && previous != u'\r')) {
+            ++count;
+        }
+        previous = unit;
+    }
+    return count;
 }
 
 }
@@ -175,6 +197,7 @@ bool TextBlockLayout::Prepare(
         return false;
     }
     text_.assign(text);
+    visual_line_prefix_.clear();
     ranges_      = std::move(ranges);
     line_counts_ = std::move(lineCounts);
     heights_     = std::move(next);
@@ -215,6 +238,7 @@ bool TextBlockLayout::Reflow(float width) {
     if (preedit_) {
         preedit_->committed_height_ = committedHeight;
     }
+    visual_line_prefix_.clear();
     width_ = width;
     return true;
 }
@@ -252,6 +276,7 @@ bool TextBlockLayout::SetPreedit(
     }
     const auto base = preedit_ ? preedit_->committed_height_ : heights_.GetHeight(index);
     preedit_        = TextBlockPreedit{index, std::move(replacement), base};
+    InvalidateVisualLinesFrom(index);
     return true;
 }
 
@@ -268,6 +293,7 @@ bool TextBlockLayout::HasPreedit() const noexcept {
  */
 void TextBlockLayout::ClearPreedit() noexcept {
     if (preedit_) {
+        InvalidateVisualLinesFrom(preedit_->index_);
         static_cast<void>(
             heights_.SetRange(preedit_->index_, std::span(&preedit_->committed_height_, 1)));
         preedit_.reset();
@@ -275,66 +301,185 @@ void TextBlockLayout::ClearPreedit() noexcept {
 }
 
 /**
- * @brief Preserve block boundaries and measured extent for a replacement within one hard line.
+ * @brief Preserve unchanged blocks and their measured extents after a local replacement.
  * @param offset Inclusive UTF-16 start in the previous display text.
  * @param erased Number of removed UTF-16 code units.
  * @param inserted Replacement text.
+ * @return True when the editor can retain the existing partition.
  */
-void TextBlockLayout::UpdateSpan(
+bool TextBlockLayout::UpdateSpan(
     std::size_t         offset,
     std::size_t         erased,
     std::u16string_view inserted) noexcept {
     ClearPreedit();
     if (ranges_.empty() || offset > text_.size() || erased > text_.size() - offset ||
-        inserted.size() > kIsolatedParagraphLength ||
-        inserted.find_first_of(kTextHardBreaks) != std::u16string_view::npos) {
-        return;
+        inserted.size() > kIsolatedParagraphLength) {
+        return false;
     }
     const auto next = std::ranges::upper_bound(
         ranges_, offset, {}, [](const auto& range) { return range.first; });
     const auto     current     = std::prev(next);
     const auto     length      = current->second - current->first;
     constexpr auto kBlockLimit = kBlockTarget + kIsolatedParagraphLength;
-    if (offset + erased > current->second ||
-        (length <= kBlockLimit && length - erased + inserted.size() > kBlockLimit) ||
-        std::u16string_view(text_).substr(offset, erased).find_first_of(kTextHardBreaks) !=
-            std::u16string_view::npos) {
-        return;
+    const auto     endOfEdit   = offset + erased;
+    if (endOfEdit > current->second ||
+        (length <= kBlockLimit && length - erased + inserted.size() > kBlockLimit)) {
+        return false;
     }
+
+    const auto index             = static_cast<std::size_t>(current - ranges_.begin());
+    auto       lines             = static_cast<std::size_t>(line_counts_[index]);
+    const bool joinsOrSplitsCrLf = offset > 0 && endOfEdit < text_.size() &&
+                                   text_[offset - 1] == u'\r' && text_[endOfEdit] == u'\n';
+    const bool changesBreaks =
+        joinsOrSplitsCrLf ||
+        inserted.find_first_of(kParagraphBreaks) != std::u16string_view::npos ||
+        std::u16string_view(text_).substr(offset, erased).find_first_of(kParagraphBreaks) !=
+            std::u16string_view::npos;
 
     // Keep the old index intact on allocation failure. Prepare can rebuild from the editor value.
     try {
+        if (changesBreaks) {
+            // Edits touching a partition boundary can join its CRLF separator across blocks.
+            if (offset == current->first || endOfEdit == current->second ||
+                length - erased + inserted.size() > kBlockLimit) {
+                return false;
+            }
+            auto block = text_.substr(current->first, length);
+            block.replace(offset - current->first, erased, inserted);
+            lines = CountParagraphs(block);
+            if (lines > kEditedBlockLines) {
+                return false;
+            }
+        }
         text_.replace(offset, erased, inserted);
     } catch (const std::bad_alloc&) {
-        return;
+        return false;
     }
-    current->second = current->second - erased + inserted.size();
+    InvalidateVisualLinesFrom(index);
+    line_counts_[index] = static_cast<std::uint8_t>(lines);
+    current->second     = current->second - erased + inserted.size();
     if (erased != inserted.size()) {
         for (auto range = next; range != ranges_.end(); ++range) {
             range->first  = range->first - erased + inserted.size();
             range->second = range->second - erased + inserted.size();
         }
     }
+    return true;
 }
 
 /**
- * @brief Reuse recently shaped text or shape one block and index its measured height.
+ * @brief Translate a block's start to its offset after the local input method overlay.
+ * @param index Valid paragraph block index.
+ * @return UTF-16 offset in the displayed document.
+ */
+std::size_t TextBlockLayout::GetDisplayBlockStart(std::size_t index) const noexcept {
+    const auto first = ranges_[index].first;
+    if (preedit_ && index > preedit_->index_) {
+        const auto [baseFirst, baseLast] = ranges_[preedit_->index_];
+        return first - (baseLast - baseFirst) + preedit_->text_.size();
+    }
+    return first;
+}
+
+/**
+ * @brief Invalidate visual line counts for an edited block and any inherited style changes.
+ * @param index Earliest changed block.
+ */
+void TextBlockLayout::InvalidateVisualLinesFrom(std::size_t index) noexcept {
+    if (visual_line_prefix_.size() > index + 1) {
+        visual_line_prefix_.resize(index + 1);
+    }
+}
+
+/**
+ * @brief Add the exact line count of the next pending block to the visual index.
+ * @return True when the next block was shaped or reused successfully.
+ */
+bool TextBlockLayout::AppendVisualLineCount() {
+    const auto index = visual_line_prefix_.size() - 1;
+    if (index == ranges_.size()) {
+        return false;
+    }
+    if (const auto block = Shape(index, false); block.paragraph_) {
+        visual_line_prefix_.push_back(
+            visual_line_prefix_.back() + block.paragraph_->GetVisualLineCount());
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Locate a global visual line and include the separator before the next block.
+ * @param query Whether to resolve a line number or a display UTF-16 offset.
+ * @param position Zero-based value in the display document.
+ * @return Exact display coordinates when the line is available.
+ */
+std::optional<AccessibilityTextLine> TextBlockLayout::GetVisualLine(
+    AccessibilityTextLineQuery query,
+    std::size_t                position) {
+    if (ranges_.empty()) {
+        return {};
+    }
+    if (visual_line_prefix_.empty()) {
+        visual_line_prefix_.push_back(0);
+    }
+
+    std::size_t index;
+    if (query == AccessibilityTextLineQuery::OFFSET) {
+        index = FindBlock(position);
+        while (visual_line_prefix_.size() <= index) {
+            if (!AppendVisualLineCount()) {
+                return {};
+            }
+        }
+    } else {
+        while (visual_line_prefix_.back() <= position) {
+            if (!AppendVisualLineCount()) {
+                return {};
+            }
+        }
+        index = std::ranges::upper_bound(visual_line_prefix_, position) -
+                visual_line_prefix_.begin() - 1;
+    }
+
+    const auto block = Shape(index, false);
+    if (!block.paragraph_) {
+        return {};
+    }
+    const auto local = query == AccessibilityTextLineQuery::OFFSET
+                           ? std::min(position, block.last_) - block.first_
+                           : position - visual_line_prefix_[index];
+    auto       line  = block.paragraph_->GetVisualLine(query, local, block.last_ - block.first_);
+    if (line) {
+        line->first_ += block.first_;
+        line->last_ += block.first_;
+        if (line->number_ + 1 == block.paragraph_->GetVisualLineCount() &&
+            index + 1 < ranges_.size()) {
+            line->last_ = GetDisplayBlockStart(index + 1);
+        }
+        line->number_ += visual_line_prefix_[index];
+    }
+    return line;
+}
+
+/**
+ * @brief Reuse recently shaped text or shape one block and optionally index its height.
  * @param index Block to access in document order.
+ * @param measureHeight True to update the scrolling layout's measured height.
  * @return Borrowed shape with current bounds.
  */
-TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
-    auto [first, end] = ranges_[index];
-    const auto context      = context_ ? context_(first) : std::u16string_view{};
-    auto text         = std::u16string_view(text_).substr(first, end - first);
+TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index, bool measureHeight) {
+    auto [first, end]  = ranges_[index];
+    const auto context = context_ ? context_(first) : std::u16string_view{};
+    auto       text    = std::u16string_view(text_).substr(first, end - first);
     if (preedit_) {
         if (index == preedit_->index_) {
             text = preedit_->text_;
-        } else if (index > preedit_->index_) {
-            const auto [baseFirst, baseLast] = ranges_[preedit_->index_];
-            first = first - (baseLast - baseFirst) + preedit_->text_.size();
         }
+        first = GetDisplayBlockStart(index);
     }
-    const auto last = first + text.size();
+    const auto last        = first + text.size();
     const auto hit         = std::ranges::find_if(shapes_, [&](const auto& shape) {
         return shape.first.first == text && shape.first.second == context;
     });
@@ -376,11 +521,13 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index) {
             shapes_.pop_back();
         }
     }
-    auto&      paragraph = shapes_.front().second;
-    const auto height =
-        std::max({1.f, paragraph.Get()->getHeight(), style_.getTextStyle().getFontSize() * 1.25f});
-    if (heights_.GetHeight(index) != height) {
-        static_cast<void>(heights_.SetRange(index, std::span(&height, 1)));
+    auto& paragraph = shapes_.front().second;
+    if (measureHeight) {
+        const auto height = std::max(
+            {1.f, paragraph.Get()->getHeight(), style_.getTextStyle().getFontSize() * 1.25f});
+        if (heights_.GetHeight(index) != height) {
+            static_cast<void>(heights_.SetRange(index, std::span(&height, 1)));
+        }
     }
     return {&paragraph, first, last, static_cast<float>(heights_.GetTop(index))};
 }

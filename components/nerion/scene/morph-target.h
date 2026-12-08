@@ -1,6 +1,6 @@
 /**
  * @file morph-target.h
- * @brief Relative vertex displacements for a geometry's named morph target.
+ * @brief Named relative or absolute vertex attributes before skinning.
  */
 
 #ifndef NXR_SCENE_MORPH_TARGET_H
@@ -15,8 +15,9 @@
 namespace XOS::Nerion {
 
 /**
- * @brief Add any supplied attribute delta to the base vertex before skinning.
- * Each nonempty array uses the same vertex order as its Geometry.
+ * @brief Blend supplied attributes in the original vertex order before skinning.
+ * @details Set relative_ to false when each entry is the target attribute itself. Geometry
+ * canonicalizes it to a delta at construction. Empty attributes retain the base value.
  */
 struct MorphTarget {
     /**
@@ -25,24 +26,29 @@ struct MorphTarget {
     std::string name_;
 
     /**
-     * @brief Position displacements in local units.
+     * @brief Position deltas or absolute positions in geometry-local units.
      */
     std::vector<Vec3> positions_;
 
     /**
-     * @brief Normal deltas.
+     * @brief Normal deltas or absolute normals.
      */
     std::vector<Vec3> normals_;
 
     /**
-     * @brief Tangent XYZ deltas. The base tangent's handedness is retained.
+     * @brief Tangent XYZ deltas or absolute directions. The base handedness is retained.
      */
     std::vector<Vec3> tangents_;
 
     /**
-     * @brief Linear RGBA deltas for point geometry, with zero alpha for RGB targets.
+     * @brief Linear RGBA target values. Use zero alpha delta for relative RGB targets.
      */
     std::vector<Color> colors_;
+
+    /**
+     * @brief Select deltas when true or complete target attribute values when false.
+     */
+    bool relative_{true};
 };
 
 }  // namespace XOS::Nerion

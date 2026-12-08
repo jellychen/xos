@@ -33,6 +33,11 @@ struct GlesPointProgram {
      * @brief Active target count uniform for programs that read the morph texture.
      */
     GLint morph_count_{-1};
+
+    /**
+     * @brief First authored element for a morphed quad draw, indexed by the local instance ID.
+     */
+    GLint first_{-1};
 };
 
 }  // namespace XOS::Nerion::Detail

@@ -6,6 +6,9 @@
 #ifndef MINIOS_PROCESS_THREAD_H
 #define MINIOS_PROCESS_THREAD_H
 
+#include "abi/signal-stack.h"
+#include "arch/arm64/fpsimd.h"
+#include "process/signal-queue.h"
 #include "arch/arm64/user-context.h"
 
 namespace XOS::MiniOS::Detail {
@@ -37,6 +40,26 @@ enum class ThreadState {
      */
     IO,
     /**
+     * @brief Thread is sleeping without a descriptor dependency.
+     */
+    SLEEP,
+    /**
+     * @brief Thread blocked in sigsuspend with a temporary signal mask.
+     */
+    SIGNAL,
+    /**
+     * @brief Waiting to synchronously consume one of a requested set of signals.
+     */
+    SIGNAL_WAIT,
+    /**
+     * @brief Thread is waiting for a futex wake or timeout.
+     */
+    FUTEX,
+    /**
+     * @brief Parent of a vfork child waiting for that child to exec or exit.
+     */
+    VFORK,
+    /**
      * @brief Thread has exited and its result can be collected.
      */
     ZOMBIE,
@@ -51,6 +74,10 @@ struct Thread {
      */
     UserContext frame_;
     /**
+     * @brief Floating-point and vector state saved when another thread owns the registers.
+     */
+    FpsimdContext fpsimd_;
+    /**
      * @brief Owning process until the slot is released.
      */
     Process* process_;
@@ -58,6 +85,62 @@ struct Thread {
      * @brief Return value for pthread_join.
      */
     uintptr_t result_;
+    /**
+     * @brief Absolute counter deadline retained while retrying a timed syscall, or zero.
+     */
+    uint64_t deadline_;
+    /**
+     * @brief User address cleared and woken when the thread exits.
+     */
+    uintptr_t clear_tid_;
+    /**
+     * @brief Thread's blocked signal set.
+     */
+    uint64_t signal_mask_;
+    /**
+     * @brief Thread-directed pending signals.
+     */
+    SignalQueue pending_signals_;
+    /**
+     * @brief Optional alternate signal stack.
+     */
+    Abi::SignalStack signal_stack_;
+    /**
+     * @brief Active frame stack addresses, outermost first.
+     */
+    uintptr_t signal_frames_[8];
+    /**
+     * @brief Count of pending user signal returns.
+     */
+    unsigned signal_depth_;
+    /**
+     * @brief Restart point for the last blocking SVC.
+     */
+    ThreadState parked_call_;
+    /**
+     * @brief Original signal mask during sigsuspend.
+     */
+    uint64_t suspend_mask_;
+    /**
+     * @brief True while sigsuspend owns the temporary mask.
+     */
+    bool suspended_for_signal_;
+    /**
+     * @brief Signals retained for a parked synchronous wait rather than for a handler.
+     */
+    uint64_t wait_signals_;
+    /**
+     * @brief Native stack to unmap when the thread is collected.
+     */
+    uintptr_t managed_stack_;
+    /**
+     * @brief Private futex address while the wait is parked.
+     */
+    uintptr_t futex_;
+    /**
+     * @brief Wake bitset for that futex wait.
+     */
+    uint32_t futex_mask_;
     /**
      * @brief User-visible thread ID.
      */

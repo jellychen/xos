@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_VULKAN_CONTEXT_H
 
 #include "../../../platform/surface.h"
+#include "../../point-raster-limits.h"
 
 #include <string>
 #include <string_view>
@@ -60,10 +61,26 @@ public:
     [[nodiscard]] uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags properties) const;
 
     /**
+     * @brief Read the properties of a memory type selected by MemoryType().
+     * @param index Allocation's compatible memory type index.
+     * @return Property flags from the physical device's cached memory topology.
+     */
+    [[nodiscard]] VkMemoryPropertyFlags MemoryFlags(uint32_t index) const noexcept {
+        return memory_.memoryTypes[index].propertyFlags;
+    }
+
+    /**
      * @brief Borrow the name of the selected physical device after OpenDevice().
      */
     [[nodiscard]] std::string_view DriverName() const noexcept {
         return driver_name_;
+    }
+
+    /**
+     * @brief Return enabled native point sizes, with a unit range when largePoints is unavailable.
+     */
+    [[nodiscard]] PointRasterLimits PointLimits() const noexcept {
+        return point_limits_;
     }
 
     /**
@@ -102,6 +119,11 @@ private:
      * @brief Copy of the selected device's memory-type table.
      */
     VkPhysicalDeviceMemoryProperties memory_{};
+
+    /**
+     * @brief Diameter and size step supported by the enabled Vulkan point feature.
+     */
+    PointRasterLimits point_limits_;
 
     /**
      * @brief Whether this instance enabled the native platform's WSI extensions.

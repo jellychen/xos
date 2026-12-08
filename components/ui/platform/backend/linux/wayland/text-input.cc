@@ -89,6 +89,7 @@ const char* GetLocale() {
  * @return Portable command or no value for an ordinary printable key.
  */
 std::optional<TextCommand> GetCommand(xkb_keysym_t key, bool control, bool shift, bool editor) {
+    const bool word = control && editor;
     if (control) {
         if (key == XKB_KEY_c || key == XKB_KEY_C || key == XKB_KEY_Insert) {
             return TextCommand::COPY;
@@ -112,18 +113,20 @@ std::optional<TextCommand> GetCommand(xkb_keysym_t key, bool control, bool shift
     if (shift && key == XKB_KEY_Insert) {
         return TextCommand::PASTE;
     }
-    if (shift && key == XKB_KEY_Delete) {
+    if (shift && key == XKB_KEY_Delete && !word) {
         return TextCommand::CUT;
     }
     switch (key) {
-    case XKB_KEY_Left:         return TextCommand::LEFT;
-    case XKB_KEY_Right:        return TextCommand::RIGHT;
+    case XKB_KEY_Left:         return word ? TextCommand::PREVIOUS_WORD_START : TextCommand::LEFT;
+    case XKB_KEY_Right:        return word ? TextCommand::NEXT_WORD_START : TextCommand::RIGHT;
     case XKB_KEY_Up:           return TextCommand::UP;
     case XKB_KEY_Down:         return TextCommand::DOWN;
     case XKB_KEY_Home:         return TextCommand::HOME;
     case XKB_KEY_End:          return TextCommand::END;
-    case XKB_KEY_BackSpace:    return TextCommand::BACKSPACE;
-    case XKB_KEY_Delete:       return TextCommand::DELETE_FORWARD;
+    case XKB_KEY_BackSpace:
+        return word ? TextCommand::DELETE_WORD_BACKWARD : TextCommand::BACKSPACE;
+    case XKB_KEY_Delete:
+        return word ? TextCommand::DELETE_WORD_FORWARD : TextCommand::DELETE_FORWARD;
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter:     return TextCommand::ENTER;
     case XKB_KEY_Tab:

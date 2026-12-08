@@ -114,6 +114,28 @@ void VisitExpanded(std::string_view text, std::size_t tabSize, Emit emit) {
     }
 }
 
+/**
+ * @brief Expand an isolated tab by copying the unchanged prefix and suffix in bulk.
+ * @param prefix Input preceding the only tab.
+ * @param suffix Input following the tab.
+ * @param tabSize Tab interval in bytes, zero when removing the tab.
+ * @return Expanded string.
+ */
+std::string ExpandSingleTab(std::string_view prefix, std::string_view suffix, std::size_t tabSize) {
+    std::size_t spaces = 0;
+    if (tabSize != 0) {
+        const auto lineBreak = prefix.find_last_of("\r\n");
+        const auto column    = prefix.size() - (lineBreak == prefix.npos ? 0 : lineBreak + 1);
+        spaces               = tabSize - column % tabSize;
+    }
+    std::string output;
+    output.reserve(AddLength(prefix.size() + suffix.size(), spaces));
+    output.append(prefix);
+    output.append(spaces, ' ');
+    output.append(suffix);
+    return output;
+}
+
 }  // namespace
 
 /**
@@ -252,8 +274,12 @@ std::string ZeroFill(std::string_view text, std::size_t width) {
  * @throws std::bad_alloc If result storage cannot be allocated.
  */
 std::string ExpandTabs(std::string_view text, std::size_t tabSize) {
-    if (text.find('\t') == std::string_view::npos) {
+    const auto firstTab = text.find('\t');
+    if (firstTab == text.npos) {
         return std::string(text);
+    }
+    if (firstTab == text.rfind('\t')) {
+        return ExpandSingleTab(text.substr(0, firstTab), text.substr(firstTab + 1), tabSize);
     }
     std::size_t length = 0;
     VisitExpanded(

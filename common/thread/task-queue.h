@@ -206,8 +206,8 @@ private:
     [[nodiscard]] bool TryDispatchNativeTimer();
 
     /**
-     * @brief Claim the owner-thread timer source when its deadline is ready.
-     * @return Borrowed timer dispatcher or empty work if a task should run first.
+     * @brief Claim the owner-thread timer source when due and its task deferral budget permits.
+     * @return Borrowed timer dispatcher or empty work when idle or yielding to earlier tasks.
      * @pre The caller holds the queue mutex.
      */
     [[nodiscard]] Detail::TaskDispatch TakeNativeTimerLocked() noexcept;

@@ -64,7 +64,7 @@ void AppendSilhouettes(
     pass.clear_color_ = {1, 1, 1, 1};
 
     // A single material override reproduces Three.js depth/mask draws regardless of beauty
-    // opacity, texture cutouts or face policy. Share the geometry and copy only active deformation.
+    // opacity, texture cutouts or face policy. Share the geometry and its active deformation.
     MeshBasicMaterial silhouette{
         {0, 0, 0, 1}
     };
@@ -77,8 +77,8 @@ void AppendSilhouettes(
                  .material_  = silhouette,
                  .transform_ = item.transform_,
                  .model_     = item.model_,
-                 .palette_   = item.palette_,
-                 .morph_     = item.morph_});
+                 .pose_      = item.pose_,
+                 .range_     = item.range_});
         }
     }
     pass.count_ = frame.draws_.size() - pass.first_;

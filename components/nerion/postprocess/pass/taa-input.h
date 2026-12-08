@@ -8,8 +8,10 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
 namespace XOS::Nerion {
+class MeshMaterial;
 class Scene;
 }
 
@@ -48,6 +50,11 @@ struct TaaInput {
     float         far_{};
     std::uint32_t layers_{};
     bool          orthographic_{};
+
+    /**
+     * @brief Keep the sampled override's identity alive until this history is replaced.
+     */
+    std::shared_ptr<const MeshMaterial> override_material_;
 
     /**
      * @brief Compare every input that must remain stable across scene samples.

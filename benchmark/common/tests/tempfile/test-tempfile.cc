@@ -58,6 +58,20 @@ void CheckTemporaryRootFallback(const std::filesystem::path& root) {
     if (nativeError) {
         CHECK(directory.GetValue().Path().parent_path() == root);
     }
+
+    // A configured directory can literally have the spelling of an expansion expression.
+    const auto cwd = std::filesystem::current_path();
+    const ScopeExit restoreDirectory([&]() noexcept {
+        std::error_code error;
+        std::filesystem::current_path(cwd, error);
+        CHECK(!error);
+    });
+    const std::filesystem::path literal("${TMPDIR}");
+    CHECK(std::filesystem::create_directory(root / literal));
+    std::filesystem::current_path(root);
+    CHECK(setenv("TMPDIR", literal.c_str(), 1) == 0);
+    const auto selected = TempFile::GetTempDir();
+    CHECK(selected && selected.GetValue() == std::filesystem::current_path() / literal);
 }
 #endif
 
@@ -166,6 +180,11 @@ void CheckShortSpoolWrite(const std::filesystem::path& root) {
     auto spool = TempFile::SpooledTemporaryFile(0, {root});
     CHECK(!spool.Rollover());
     constexpr std::array<std::uint8_t, 4> data{7, 9, 3, 2};
+    auto                                  retry = TempFile::SpooledTemporaryFile(1, {root});
+    CHECK(retry.Write(std::span(data).first(1)).GetValue() == 1);
+    CHECK(retry.Seek(File::Origin::BEGIN, 2).GetValue() == 2);
+    auto partial = TempFile::SpooledTemporaryFile(1, {root});
+    CHECK(partial.Write(std::span(data).first(1)).GetValue() == 1);
 
     {
         struct rlimit original{};
@@ -188,12 +207,35 @@ void CheckShortSpoolWrite(const std::filesystem::path& root) {
         const auto failed = spool.Write(std::span(data).subspan(written.GetValue()));
         CHECK(!failed && failed.GetError() == std::errc::file_too_large);
         CHECK(spool.Seek(File::Origin::CURRENT, 0).GetValue() == 2);
+
+        // Staging the initial byte works. Extending the staged file past the limit fails.
+        CHECK(retry.Truncate(3) == std::errc::file_too_large);
+        CHECK(!retry.IsRolledOver() && retry.GetLength().GetValue() == 1);
+        const auto rejected = retry.Write(std::span(data).last(1));
+        CHECK(!rejected && rejected.GetError() == std::errc::file_too_large);
+        CHECK(!retry.IsRolledOver() && retry.GetLength().GetValue() == 1);
+        CHECK(retry.Seek(File::Origin::CURRENT, 0).GetValue() == 2);
+
+        // A rollover that did accept bytes must publish the new backing and cursor.
+        const auto prefix = partial.Write(std::span(data).subspan(1));
+        CHECK(prefix && prefix.GetValue() == 1 && partial.IsRolledOver());
+        CHECK(partial.Seek(File::Origin::CURRENT, 0).GetValue() == 2);
     }
 
     CHECK(spool.Write(std::span(data).last(2)).GetValue() == 2);
     CHECK(spool.Seek(File::Origin::BEGIN, 0).GetValue() == 0);
     std::array<std::uint8_t, 4> read{};
     CHECK(spool.Read(read).GetValue() == read.size() && read == data);
+
+    CHECK(retry.Write(std::span(data).last(1)).GetValue() == 1 && retry.IsRolledOver());
+    CHECK(retry.Seek(File::Origin::BEGIN, 0).GetValue() == 0);
+    std::array<std::uint8_t, 3> retried{};
+    CHECK(retry.Read(retried).GetValue() == retried.size());
+    CHECK(retried == (std::array<std::uint8_t, 3>{7, 0, 2}));
+
+    CHECK(partial.Write(std::span(data).last(2)).GetValue() == 2);
+    CHECK(partial.Seek(File::Origin::BEGIN, 0).GetValue() == 0);
+    CHECK(partial.Read(read).GetValue() == read.size() && read == data);
 }
 #endif
 

@@ -76,7 +76,7 @@ ElementHost::ElementHost(std::shared_ptr<Window> window, std::shared_ptr<Element
 ElementHost::~ElementHost() {
     UpdateHoverState(nullptr);
     if (const auto focused = focused_.lock()) {
-        focused->interaction_focused_ = false;
+        focused->SetInteractionFocused(false);
         focused->MarkPaintDirty();
     }
     OnWindowClosing();
@@ -475,19 +475,14 @@ void ElementHost::UpdateHoverState(Element* target) {
                 ancestor = ancestor->parent_;
             }
             if (!ancestor) {
-                element->hovered_ = false;
-                if (element->state_styles_) {
-                    element->Invalidate();
-                }
+                element->SetHovered(false);
             }
         }
     }
     hovered_path_.clear();
     for (auto* element = target; element; element = element->parent_) {
         hovered_path_.push_back(element->weak_from_this());
-        if (!std::exchange(element->hovered_, true) && element->state_styles_) {
-            element->Invalidate();
-        }
+        element->SetHovered(true);
     }
 }
 
@@ -764,19 +759,13 @@ bool ElementHost::SetFocus(std::shared_ptr<Element> view) {
     const auto session = ++focus_session_;
     ++paste_request_;
     if (previous) {
-        previous->interaction_focused_ = false;
-        if (previous->state_styles_) {
-            previous->Invalidate();
-        }
+        previous->SetInteractionFocused(false);
         previous->OnFocusChanged(false);
         static_cast<void>(previous->EmitEvent("blur"));
     }
     // A blur callback can supersede this transition, including by choosing the same view.
     if (view && focus_session_ == session && view->IsEnabled() && GetTransformToWindow(*view)) {
-        view->interaction_focused_ = true;
-        if (view->state_styles_) {
-            view->Invalidate();
-        }
+        view->SetInteractionFocused(true);
         view->OnFocusChanged(true);
         if (focus_session_ == session && GetTransformToWindow(*view)) {
             static_cast<void>(view->EmitEvent("focus"));

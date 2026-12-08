@@ -15,8 +15,12 @@
 #include "morph-target.h"
 #include "primitive-topology.h"
 #include "geometry-bounds.h"
+#include "geometry-group.h"
+#include "morph-weights.h"
+#include "draw-range.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -37,6 +41,52 @@ public:
     using SecondaryUv = std::array<Vec2, 3>;
 
     /**
+     * @brief Select the source interval drawn by every mesh or primitive sharing this geometry.
+     * @param first First index, vertex, point, or wide-line instance.
+     * @param count Number of elements. Use zero to hide the geometry or DrawRange::all_ for the rest.
+     * @details The next scene recording takes a snapshot. Buffer ownership, morph indices and
+     *          uploaded attributes are all independent of this setting.
+     */
+    void SetDrawRange(std::uint32_t first, std::uint32_t count = DrawRange::all_) const noexcept;
+
+    /**
+     * @brief Read the current selection clamped to the authored element count.
+     * @return A single interval suitable for recording into a View.
+     */
+    [[nodiscard]] DrawRange GetDrawRange() const noexcept;
+
+    /**
+     * @brief Assign a material slot to a range of triangle indices or vertices.
+     * @param first First element in the geometry's authored order.
+     * @param count Number of elements, or DrawRange::all_ to include the remaining elements.
+     * @param materialIndex Index in Mesh::materials_ for this range.
+     * @details Edit groups on the submission thread between frames. Existing GPU buffers remain
+     * valid. Meshes with a single material render the ordinary draw range.
+     */
+    void AddGroup(
+        std::uint32_t first, std::uint32_t count, std::uint32_t materialIndex = 0) const;
+
+    /**
+     * @brief Remove all material intervals for meshes sharing this geometry.
+     */
+    void ClearGroups() const noexcept {
+        groups_.clear();
+    }
+
+    /**
+     * @brief Borrow the authored material intervals in addition order until the next edit.
+     */
+    [[nodiscard]] std::span<const GeometryGroup> Groups() const noexcept {
+        return groups_;
+    }
+
+    /**
+     * @brief Count vertices, indices or instances in the source order exposed to applications.
+     * @return The number of elements, excluding the generated closure of a line loop.
+     */
+    [[nodiscard]] std::uint32_t DrawElementCount() const noexcept;
+
+    /**
      * @brief Get the source connectivity used to construct this geometry.
      * @return Immutable topology shared by all instances.
      */
@@ -45,12 +95,20 @@ public:
     }
 
     /**
-     * @brief Borrow the finite bounds of immutable triangle positions or wide-line endpoints.
+     * @brief Borrow the finite bounds of immutable vertices or stroke endpoints.
      * @return Local bounds when available for this geometry.
      */
     [[nodiscard]] const std::optional<GeometryBounds>& LocalBounds() const noexcept {
         return bounds_;
     }
+
+    /**
+     * @brief Enclose deformed triangles using the extrema cached at geometry creation.
+     * @param weights Resolved coefficients in target order, or empty for the neutral shape.
+     * @return Conservative local extent, or empty if the triangle positions are unbounded.
+     */
+    [[nodiscard]] std::optional<GeometryBounds> TriangleBoundsForMorph(
+        std::span<const float> weights) const noexcept;
 
     /**
      * @brief Check for open or closed connected paths.
@@ -141,10 +199,10 @@ public:
     Geometry(std::vector<PointVertex>&& points, std::vector<Vec2>&& pointUvs);
 
     /**
-     * @brief Take ownership of base point data and its relative morph deltas.
+     * @brief Take ownership of base point data and its morph targets.
      * @param points Interleaved positions and colors shared across instances.
      * @param pointUvs Optional top-down texture coordinates in point order.
-     * @param morphTargets Named position and color deltas in weight order.
+     * @param morphTargets Named positions and colors in weight order, as deltas or target values.
      */
     Geometry(
         std::vector<PointVertex>&& points,
@@ -157,6 +215,19 @@ public:
      */
     [[nodiscard]] std::span<const PointVertex> PointVertices() const noexcept {
         return points_;
+    }
+
+    /**
+     * @brief Number of authored points covered by each leaf in the point bounds tree.
+     */
+    static constexpr std::uint32_t kPointBoundsPageSize = 1024;
+
+    /**
+     * @brief Borrow the breadth-first bounds tree for consecutive runs of point vertices.
+     * @return Empty for a one-page cloud or for other primitive types.
+     */
+    [[nodiscard]] std::span<const GeometryBounds> PointBoundsTree() const noexcept {
+        return point_bounds_tree_;
     }
 
     /**
@@ -231,7 +302,7 @@ public:
      * @param vertices Geometry attributes in draw order.
      * @param indices Triangle indices, or empty for consecutive vertices.
      * @param skin Joint influences in the same order as vertices.
-     * @param morphTargets Relative deformations in the model's target order.
+     * @param morphTargets Relative or absolute attributes in the model's target order.
      * @param secondaryUvs Alternate coordinates in vertex order, or empty for primary UV only.
      * @param colors Linear RGBA multipliers in vertex order, or empty for white.
      */
@@ -249,7 +320,7 @@ public:
      * @param vertices Local positions and primary UVs in accessor order.
      * @param indices Optional index order. An empty span addresses vertices sequentially.
      * @param skin Optional triangle skin stream.
-     * @param morphTargets Relative targets sharing the vertex order.
+     * @param morphTargets Relative or absolute targets sharing the vertex order.
      * @param secondaryUvs Optional UV1 through UV3 data.
      * @param colors Optional linear color and alpha multipliers.
      * @throws std::invalid_argument If the element count or attribute order is invalid.
@@ -293,6 +364,14 @@ public:
     [[nodiscard]] std::span<const MorphTarget> MorphTargets() const noexcept {
         return morph_targets_;
     }
+
+    /**
+     * @brief Read the sum of weights whose RGB targets were authored as absolute values.
+     * @param weights Resolved coefficients in geometry target order.
+     * @return The absolute color weight subtracted from the tinted base contribution.
+     */
+    [[nodiscard]] double SumAbsoluteMorphColorWeights(
+        std::span<const float> weights) const noexcept;
 
     /**
      * @brief Borrow the vertex array for the lifetime of this geometry.
@@ -341,6 +420,23 @@ public:
 private:
 
     /**
+     * @brief Convert a validated target's absolute streams to the common relative GPU format.
+     * @param target Target belonging to this geometry, with counts already validated.
+     * @throws std::invalid_argument If conversion yields a nonfinite displacement.
+     */
+    void NormalizeAbsoluteMorph(MorphTarget& target);
+
+    /**
+     * @brief Mutable submission metadata shared by owners of the immutable vertex streams.
+     */
+    mutable Detail::DrawRangeState draw_range_;
+
+    /**
+     * @brief Material-only ranges, independent of immutable uploaded attributes and indices.
+     */
+    mutable std::vector<GeometryGroup> groups_;
+
+    /**
      * @brief Immutable connectivity shared by the renderer and scene graph.
      */
     PrimitiveTopology topology_{PrimitiveTopology::TRIANGLES};
@@ -366,6 +462,16 @@ private:
     std::vector<MorphTarget> morph_targets_;
 
     /**
+     * @brief Position delta extrema in target order, allocated only for positional triangle morphs.
+     */
+    std::vector<std::optional<GeometryBounds>> morph_position_bounds_;
+
+    /**
+     * @brief Preserve authored absolute color semantics after canonicalizing the target deltas.
+     */
+    std::bitset<MorphWeights::capacity_> absolute_morph_colors_;
+
+    /**
      * @brief Optional auxiliary UVs that leave the primary vertex stride unchanged.
      */
     std::vector<SecondaryUv> secondary_uvs_;
@@ -379,6 +485,11 @@ private:
      * @brief Stable instance data for point geometry, empty for triangles.
      */
     std::vector<PointVertex> points_;
+
+    /**
+     * @brief Immutable point bounds with children in authored order at indices 2i+1 and 2i+2.
+     */
+    std::vector<GeometryBounds> point_bounds_tree_;
 
     /**
      * @brief Optional UV stream appended to the immutable point buffer at upload.

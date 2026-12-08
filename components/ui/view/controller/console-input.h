@@ -22,6 +22,12 @@ public:
      */
     void SetShortcutHandler(std::function<bool(TextCommand)> handler);
 
+    /**
+     * @brief Reveal the prompt before dispatching native editing input.
+     * @param handler Callback to run before editing, or empty to disconnect it.
+     */
+    void SetBeforeEdit(std::function<void()> handler);
+
 protected:
 
     /**
@@ -37,6 +43,11 @@ private:
      * @brief Shortcut handler, disconnected when the enclosing console is destroyed.
      */
     std::function<bool(TextCommand)> on_shortcut_;
+
+    /**
+     * @brief Callback aligning the containing viewport before native edits.
+     */
+    std::function<void()> before_edit_;
 };
 
 }

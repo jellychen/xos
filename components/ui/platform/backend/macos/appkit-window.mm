@@ -107,27 +107,33 @@ std::optional<std::pair<std::size_t, std::size_t>> GetReplacement(
 std::optional<std::pair<TextCommand, bool>> GetCommand(SEL selector) {
     const std::string_view                             command(sel_getName(selector));
     constexpr std::pair<std::string_view, TextCommand> kCommands[]{
-        {             "moveLeft",           TextCommand::LEFT},
-        {         "moveBackward",           TextCommand::LEFT},
-        {            "moveRight",          TextCommand::RIGHT},
-        {          "moveForward",          TextCommand::RIGHT},
-        {               "moveUp",             TextCommand::UP},
-        {             "moveDown",           TextCommand::DOWN},
-        {"moveToBeginningOfLine",           TextCommand::HOME},
-        {      "moveToEndOfLine",            TextCommand::END},
-        {       "deleteBackward",      TextCommand::BACKSPACE},
-        {        "deleteForward", TextCommand::DELETE_FORWARD},
-        {        "insertNewline",          TextCommand::ENTER},
-        {      "insertLineBreak",          TextCommand::ENTER},
-        {      "cancelOperation",         TextCommand::ESCAPE},
-        {            "insertTab",            TextCommand::TAB},
-        {        "insertBacktab",            TextCommand::TAB},
-        {            "selectAll",     TextCommand::SELECT_ALL},
-        {                 "copy",           TextCommand::COPY},
-        {                  "cut",            TextCommand::CUT},
-        {                "paste",          TextCommand::PASTE},
-        {                 "undo",           TextCommand::UNDO},
-        {                 "redo",           TextCommand::REDO},
+        {             "moveLeft",                 TextCommand::LEFT},
+        {         "moveBackward",                 TextCommand::LEFT},
+        {            "moveRight",                TextCommand::RIGHT},
+        {          "moveForward",                TextCommand::RIGHT},
+        {         "moveWordLeft",  TextCommand::PREVIOUS_WORD_START},
+        {     "moveWordBackward",  TextCommand::PREVIOUS_WORD_START},
+        {        "moveWordRight",        TextCommand::NEXT_WORD_END},
+        {      "moveWordForward",        TextCommand::NEXT_WORD_END},
+        {               "moveUp",                   TextCommand::UP},
+        {             "moveDown",                 TextCommand::DOWN},
+        {"moveToBeginningOfLine",                 TextCommand::HOME},
+        {      "moveToEndOfLine",                  TextCommand::END},
+        {       "deleteBackward",            TextCommand::BACKSPACE},
+        {        "deleteForward",       TextCommand::DELETE_FORWARD},
+        {   "deleteWordBackward", TextCommand::DELETE_WORD_BACKWARD},
+        {    "deleteWordForward",  TextCommand::DELETE_WORD_FORWARD},
+        {        "insertNewline",                TextCommand::ENTER},
+        {      "insertLineBreak",                TextCommand::ENTER},
+        {      "cancelOperation",               TextCommand::ESCAPE},
+        {            "insertTab",                  TextCommand::TAB},
+        {        "insertBacktab",                  TextCommand::TAB},
+        {            "selectAll",           TextCommand::SELECT_ALL},
+        {                 "copy",                 TextCommand::COPY},
+        {                  "cut",                  TextCommand::CUT},
+        {                "paste",                TextCommand::PASTE},
+        {                 "undo",                 TextCommand::UNDO},
+        {                 "redo",                 TextCommand::REDO},
     };
     const auto                 base    = command.substr(0, command.find(':'));
     constexpr std::string_view kModify = "AndModifySelection";
@@ -1032,11 +1038,12 @@ void AppKitWindow::ApplyCurrentCursor() {
 /**
  * @brief Forward native editing to the active window client.
  * @param event Translated native text event.
- * @return True if handled by the client.
+ * @return True when handled by the client or consumed as stale native input.
  */
 bool AppKitWindow::ForwardTextInput(const TextInputEvent& event) {
     auto* view = static_cast<NXRDesktopView*>(window_.contentView);
-    if (discarding_composition_ ||
+    // Responder commands can arrive after blur even when no IME callback batch is active.
+    if (!window_.keyWindow || discarding_composition_ ||
         (view && view->interpreting_session_ && view->interpreting_session_ != editor_session_)) {
         return true;
     }
@@ -1402,6 +1409,9 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
         raster_ = std::make_unique<AppKitRasterRenderer>();
         metal_.reset();
     }
+    if (auto shared = shared_raster_.Acquire(metrics)) {
+        return shared;
+    }
     return raster_->Acquire(metrics);
 }
 
@@ -1429,6 +1439,7 @@ void AppKitWindow::FinishFrameSurface() noexcept {
     if (metal_) {
         metal_->Finish();
     } else {
+        shared_raster_.Finish();
         raster_->Finish();
     }
 }
@@ -1454,16 +1465,23 @@ bool AppKitWindow::Present(const SkPixmap& pixels) {
         if (!layer || !raster_) {
             return false;
         }
-        const auto image = raster_->MakeImage(pixels);
-        if (!image) {
+        const bool shared   = shared_raster_.HasFrame();
+        const id   contents = shared ? (__bridge id)shared_raster_.Publish(pixels)
+                                     : CFBridgingRelease(raster_->MakeImage(pixels));
+        if (!contents) {
+            if (shared) {
+                RetryGeometryFrame();
+            }
             return false;
         }
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         layer.contentsScale = window_.backingScaleFactor;
-        layer.contents      = (__bridge id)image;
+        layer.contents      = contents;
         [CATransaction commit];
-        CGImageRelease(image);
+        if (shared) {
+            shared_raster_.ObservePresentation();
+        }
         return true;
     }
 }

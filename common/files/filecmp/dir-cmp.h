@@ -73,6 +73,7 @@ public:
      * @brief Write a report for the current directory level.
      * @param output Destination stream.
      * @return Empty status or an I/O error.
+     * @throws std::bad_alloc If report storage or the output stream cannot allocate.
      */
     [[nodiscard]] std::error_code Report(std::ostream& output = std::cout) const;
 
@@ -80,6 +81,7 @@ public:
      * @brief Write reports for this directory and its immediate common children.
      * @param output Destination stream.
      * @return Empty status or an enumeration or output error.
+     * @throws std::bad_alloc If report storage or the output stream cannot allocate.
      */
     [[nodiscard]] std::error_code ReportPartialClosure(std::ostream& output = std::cout) const;
 
@@ -87,6 +89,7 @@ public:
      * @brief Recursively report this directory and all common subdirectory pairs.
      * @param output Destination stream.
      * @return Empty status or a traversal, cycle, or output error.
+     * @throws std::bad_alloc If report storage or the output stream cannot allocate.
      */
     [[nodiscard]] std::error_code ReportFullClosure(std::ostream& output = std::cout) const;
 

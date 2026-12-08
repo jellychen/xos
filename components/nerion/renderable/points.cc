@@ -6,6 +6,7 @@
 #include "points.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -13,6 +14,93 @@
 #include <utility>
 
 namespace XOS::Nerion {
+namespace {
+
+/**
+ * @brief Join two finite extents and cache their midpoint for sorting.
+ * @param minimum Lower corner of the union.
+ * @param maximum Upper corner of the union.
+ * @return Finite geometry bounds.
+ */
+GeometryBounds PointBounds(Vec3 minimum, Vec3 maximum) noexcept {
+    return {
+        minimum,
+        maximum,
+        {std::midpoint(minimum.x_, maximum.x_),
+         std::midpoint(minimum.y_, maximum.y_),
+         std::midpoint(minimum.z_, maximum.z_)}};
+}
+
+/**
+ * @brief Compute componentwise minima for two point-bound corners.
+ * @param a First corner.
+ * @param b Second corner.
+ * @return Lower corner of their bounding box.
+ */
+Vec3 Minimum(Vec3 a, Vec3 b) noexcept {
+    return {std::min(a.x_, b.x_), std::min(a.y_, b.y_), std::min(a.z_, b.z_)};
+}
+
+/**
+ * @brief Compute componentwise maxima for two point-bound corners.
+ * @param a First corner.
+ * @param b Second corner.
+ * @return Upper corner of their bounding box.
+ */
+Vec3 Maximum(Vec3 a, Vec3 b) noexcept {
+    return {std::max(a.x_, b.x_), std::max(a.y_, b.y_), std::max(a.z_, b.z_)};
+}
+
+/**
+ * @brief Validate points and bound the source pages without modifying their authored order.
+ * @param points Nonempty point data in draw order.
+ * @param tree Output hierarchy, empty for a single leaf.
+ * @return Whole cloud bounds used by the rasterizer and the transparent sort.
+ */
+GeometryBounds BuildPointBounds(
+    std::span<const PointVertex> points, std::vector<GeometryBounds>& tree) {
+    constexpr auto kPageSize = Geometry::kPointBoundsPageSize;
+    const auto pages = (points.size() - 1) / kPageSize + 1;
+    const auto firstLeaf = std::bit_ceil(pages) - 1;
+    if (firstLeaf) {
+        tree.resize(2 * firstLeaf + 1);
+    }
+    auto minimum = points.front().position_;
+    auto maximum = minimum;
+    for (std::size_t page = 0; page < pages; ++page) {
+        const auto first = page * kPageSize;
+        const auto count = std::min<std::size_t>(kPageSize, points.size() - first);
+        minimum = maximum = points[first].position_;
+        for (const auto& point : points.subspan(first, count)) {
+            const auto p = point.position_;
+            if (!std::isfinite(p.x_) || !std::isfinite(p.y_) || !std::isfinite(p.z_)) {
+                throw std::invalid_argument("Point positions must be finite");
+            }
+            minimum = Minimum(minimum, p);
+            maximum = Maximum(maximum, p);
+        }
+        if (firstLeaf) {
+            tree[firstLeaf + page] = PointBounds(minimum, maximum);
+        }
+    }
+    if (tree.empty()) {
+        return PointBounds(minimum, maximum);
+    }
+
+    // A complete tree avoids storing child indices. Padding leaves repeat the last bound
+    // and never produce a draw because traversal intersects the authored interval.
+    std::fill(tree.begin() + firstLeaf + pages, tree.end(), tree[firstLeaf + pages - 1]);
+    for (auto child = firstLeaf; child > 0; --child) {
+        const auto parent = child - 1;
+        const auto& left = tree[2 * parent + 1];
+        const auto& right = tree[2 * parent + 2];
+        tree[parent] = PointBounds(Minimum(left.minimum_, right.minimum_),
+                                   Maximum(left.maximum_, right.maximum_));
+    }
+    return tree.front();
+}
+
+}  // namespace
 
 /**
  * @brief Store point positions and colors with no authored texture coordinates.
@@ -36,7 +124,7 @@ Geometry::Geometry(std::vector<PointVertex>&& points, std::vector<Vec2>&& pointU
  * @brief Validate and cache immutable base point streams and optional morph deltas.
  * @param points Interleaved point positions and linear colors.
  * @param pointUvs Optional top-down texture coordinates, one per point.
- * @param morphTargets Relative position and linear RGBA deltas, indexed like the base cloud.
+ * @param morphTargets Relative or absolute positions and linear RGBA in the base vertex order.
  * @throws std::invalid_argument If the point streams disagree or contain nonfinite data.
  * @throws std::length_error If the point or target count exceeds the backend limit.
  */
@@ -65,13 +153,14 @@ Geometry::Geometry(
         throw std::length_error("Point geometry has too many morph targets");
     }
     // Every nonempty target stream addresses the same vertex order as the base draw.
-    for (const auto& target : morph_targets_) {
+    for (auto& target : morph_targets_) {
         if ((!target.positions_.empty() && target.positions_.size() != points_.size()) ||
             (!target.colors_.empty() && target.colors_.size() != points_.size()) ||
             !target.normals_.empty() || !target.tangents_.empty()) {
             throw std::invalid_argument(
                 "Point morph positions and colors must match the point count");
         }
+        NormalizeAbsoluteMorph(target);
         if (std::ranges::any_of(
                 target.positions_,
                 [](Vec3 delta) {
@@ -85,24 +174,8 @@ Geometry::Geometry(
             throw std::invalid_argument("Point morph deltas must be finite");
         }
     }
-    // Cache the bounding-box midpoint used to sort blended clouds. Per-frame work never scans
-    // the instance buffer.
-    auto minimum = points_.front().position_;
-    auto maximum = minimum;
-    for (const auto& point : points_) {
-        const auto& p = point.position_;
-        if (!std::isfinite(p.x_) || !std::isfinite(p.y_) || !std::isfinite(p.z_)) {
-            throw std::invalid_argument("Point positions must be finite");
-        }
-        minimum = {
-            std::min(minimum.x_, p.x_), std::min(minimum.y_, p.y_), std::min(minimum.z_, p.z_)};
-        maximum = {
-            std::max(maximum.x_, p.x_), std::max(maximum.y_, p.y_), std::max(maximum.z_, p.z_)};
-    }
-    primitive_center_ = {
-        std::midpoint(minimum.x_, maximum.x_),
-        std::midpoint(minimum.y_, maximum.y_),
-        std::midpoint(minimum.z_, maximum.z_)};
+    bounds_ = BuildPointBounds(points_, point_bounds_tree_);
+    primitive_center_ = bounds_->center_;
 }
 
 /**

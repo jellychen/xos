@@ -32,6 +32,12 @@ public:
      */
     void Bind(const ChatMessage& message, sk_sp<SkImage> portrait, sk_sp<SkImage> attachment);
 
+    /**
+     * @brief Read the text currently shown by this recycled message row.
+     * @return Borrowed body text until the row is rebound.
+     */
+    [[nodiscard]] std::string_view GetMessageText() const noexcept;
+
 private:
 
     /**

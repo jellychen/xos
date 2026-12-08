@@ -6,6 +6,7 @@
 #include "process/pipe.h"
 
 #include "abi/file.h"
+#include "abi/poll.h"
 #include "abi/syscall.h"
 #include "process/process.h"
 #include "process/task.h"
@@ -46,10 +47,6 @@ public:
      */
     PipeEnd writer_;
     /**
-     * @brief Creation-time nonblocking mode, shared by aliases.
-     */
-    bool nonblocking_;
-    /**
      * @brief First unread position.
      */
     size_t head_;
@@ -68,16 +65,15 @@ public:
      */
     void Initialize(unsigned flags) noexcept {
         reader_ = {
-            {DescriptorKind::PIPE_READ, 0, nullptr},
+            {DescriptorKind::PIPE_READ, 0, nullptr, kReadOnly | (flags & kOpenNonblock)},
             this
         };
         writer_ = {
-            {DescriptorKind::PIPE_WRITE, 0, nullptr},
+            {DescriptorKind::PIPE_WRITE, 0, nullptr, kWriteOnly | (flags & kOpenNonblock)},
             this
         };
-        nonblocking_ = (flags & kOpenNonblock) != 0;
-        head_        = 0;
-        count_       = 0;
+        head_  = 0;
+        count_ = 0;
     }
 };
 
@@ -136,7 +132,7 @@ int ReadPipe(Process& process, const uint64_t* args) noexcept {
         if (pipe.writer_.references_ == 0) {
             return 0;
         }
-        return pipe.nonblocking_ ? -kAgain : kWaitForIo;
+        return (pipe.reader_.status_ & kOpenNonblock) != 0 ? -kAgain : kWaitForIo;
     }
     const size_t count = args[2] < pipe.count_ ? args[2] : pipe.count_;
     if (!process.space_.Allows(args[1], count, MemoryAccess::READ_WRITE)) {
@@ -167,7 +163,7 @@ int WritePipe(Process& process, const uint64_t* args) noexcept {
     }
     const size_t free = kCapacity - pipe.count_;
     if (free == 0 || (args[2] <= kAtomicWrite && args[2] > free)) {
-        return pipe.nonblocking_ ? -kAgain : kWaitForIo;
+        return (pipe.writer_.status_ & kOpenNonblock) != 0 ? -kAgain : kWaitForIo;
     }
     const size_t count = args[2] < free ? args[2] : free;
     if (!process.space_.Allows(args[1], count, MemoryAccess::READ_ONLY)) {
@@ -180,6 +176,23 @@ int WritePipe(Process& process, const uint64_t* args) noexcept {
     pipe.count_ += count;
     WakeIo();
     return static_cast<int>(count);
+}
+
+/**
+ * @brief Observes a pipe queue and its opposite endpoint lifetime.
+ * @param description Valid read or write pipe description.
+ * @return Readiness bits, including hangup even when unread bytes remain.
+ */
+uint16_t PipeEvents(const OpenDescription& description) noexcept {
+    const Pipe& pipe = *static_cast<const PipeEnd&>(description).pipe_;
+    if (description.kind_ == DescriptorKind::PIPE_READ) {
+        return (pipe.count_ != 0 ? kPollReadMask : 0) |
+               (pipe.writer_.references_ == 0 ? kPollHangup : 0);
+    }
+    if (pipe.reader_.references_ == 0) {
+        return kPollError;
+    }
+    return kCapacity - pipe.count_ >= kAtomicWrite ? kPollWriteMask : 0;
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -46,13 +46,15 @@ inline constexpr unsigned vulkanDisplacementMap = 9;
     const auto*       toon     = draw.material_.Toon();
     const auto*       normal   = draw.material_.Normal();
     const auto*       matcap   = draw.material_.Matcap();
-    const auto&       surface  = *draw.material_.Surface();
+    const auto*       basic    = draw.material_.MappedUnlit() ? &draw.material_.unlit_ : nullptr;
+    const auto&       surface  = draw.material_.ForwardSurface();
     // Raw cubes and prefiltered scene irradiance share one cached descriptor.
     const auto&       cube = standard ? environment : draw.material_.EnvironmentAtlas();
     std::array<const std::shared_ptr<const Texture>*, vulkanLitMapCount> maps{
         normal ? &white : &draw.material_.map_,
         standard ? &standard->metallic_roughness_map_ : phong ? &phong->specular_map_
-                 : lambert ? &lambert->ao_map_ : matcap ? &matcap->matcap_ : &white,
+                 : lambert ? &lambert->ao_map_ : matcap ? &matcap->matcap_
+                 : basic && basic->ao_map_intensity_ != 0.0f ? &basic->ao_map_ : &white,
         surface.normal_map_ ? &surface.normal_map_ : &surface.bump_map_,
         &surface.emissive_map_,
         standard ? &standard->ao_map_ : &draw.material_.AlphaMap(),
@@ -61,6 +63,7 @@ inline constexpr unsigned vulkanDisplacementMap = 9;
         standard ? &standard->specular_intensity_map_
                  : phong && phong->light_map_intensity_ != 0.0f ? &phong->light_map_
                  : lambert && lambert->light_map_intensity_ != 0.0f ? &lambert->light_map_
+                 : basic ? &basic->light_map_
                  : &white,
         standard ? &standard->specular_color_map_
                  : phong && phong->ao_map_intensity_ != 0.0f ? &phong->ao_map_

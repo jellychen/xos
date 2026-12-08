@@ -13,6 +13,8 @@ namespace XOS::MiniOS::Abi {
 constexpr unsigned kCloseOnExec           = 1;
 constexpr unsigned kFcntlDuplicate        = 0;
 constexpr unsigned kFcntlGetFd            = 1;
+constexpr unsigned kFcntlGetFl            = 3;
+constexpr unsigned kFcntlSetFl            = 4;
 constexpr unsigned kFcntlSetFd            = 2;
 constexpr unsigned kFcntlDuplicateCloexec = 1030;
 constexpr unsigned kOpenCloseOnExec       = 0x80000;
@@ -27,6 +29,7 @@ constexpr unsigned kCreate        = 0x40;
 constexpr unsigned kExclusive     = 0x80;
 constexpr unsigned kTruncate      = 0x200;
 constexpr unsigned kAppend        = 0x400;
+constexpr unsigned kMutableStatus = kAppend | kOpenNonblock;
 constexpr unsigned kOpenDirectory = 0x10000;
 constexpr unsigned kModeDirectory = 0040000;
 constexpr unsigned kModeRegular   = 0100000;

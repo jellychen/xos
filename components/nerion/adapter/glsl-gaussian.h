@@ -53,6 +53,9 @@ flat in vec4 tint;
 #endif
 layout(location=0) out vec4 outputColor;
 void main() {
+    if (NxrSceneClipped(gl_FragCoord, sceneRaster.clipping)) {
+        discard;
+    }
     float distanceSquared = dot(kernel, kernel);
     float alpha = min(0.99, tint.a * exp(-4.5 * distanceSquared));
     if (distanceSquared > 1.0 || alpha < 1.0 / 255.0) {

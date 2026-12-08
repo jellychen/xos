@@ -23,6 +23,7 @@ namespace XOS::UI {
 
 namespace Detail {
 class TextBlockLayout;
+class TextWordNavigation;
 struct TextAppearance;
 struct TextFieldGeometry;
 }
@@ -140,7 +141,36 @@ protected:
      * @return Owned UTF-16 characters, or no value for private or invalid ranges.
      */
     [[nodiscard]] std::optional<std::u16string> ReadAccessibilityText(
-        std::size_t first, std::size_t count) const override;
+        std::size_t first,
+        std::size_t count) const override;
+
+    /**
+     * @brief Locate the visible bounds of a public committed text span.
+     * @param first First UTF-16 code unit in the range.
+     * @param count UTF-16 length, or zero to locate an insertion point.
+     * @return Editor-local bounds, or no value for a private, invalid or offscreen range.
+     */
+    [[nodiscard]] std::optional<SkRect> ReadAccessibilityTextBounds(
+        std::size_t first,
+        std::size_t count) const override;
+
+    /**
+     * @brief Locate a wrapped line using the current editor width and display text.
+     * @param query Whether to resolve a line number or a UTF-16 offset.
+     * @param position Zero-based value for the requested query.
+     * @return Visual line with its committed UTF-16 range, when public and available.
+     */
+    [[nodiscard]] std::optional<AccessibilityTextLine> ReadAccessibilityTextLine(
+        AccessibilityTextLineQuery query,
+        std::size_t                position) const override;
+
+    /**
+     * @brief Change selection through the same path as ordinary editor navigation.
+     * @param first First UTF-16 code unit in the requested selection.
+     * @param count UTF-16 selection length.
+     * @return True for a valid public selection.
+     */
+    bool SetAccessibilityTextSelection(std::size_t first, std::size_t count) override;
 
     /**
      * @brief Show the system text insertion pointer over this editor.
@@ -385,12 +415,25 @@ private:
      * @param eraseCount Number of code units to remove.
      * @param text Replacement code units. Only the resulting document must be scalar-aligned.
      * @param history Destination for the inverse edit, or null for a private field.
+     * @return True when the current block layout was updated to the new committed document.
      */
-    void ReplaceCommittedSpan(
+    [[nodiscard]] bool ReplaceCommittedSpan(
         std::size_t            offset,
         std::size_t            eraseCount,
         std::u16string_view    text,
         std::deque<EditDelta>* history);
+
+    /**
+     * @brief Clear the preedit and publish the new display length or invalidate the old layout.
+     * @param retained True when the existing index already reflects the committed value.
+     */
+    void RefreshCommittedLayout(bool retained) noexcept;
+
+    /**
+     * @brief Clear the candidate string and its selection.
+     * @return True if there was a candidate.
+     */
+    bool ClearMarkedText() noexcept;
 
     /**
      * @brief Navigate or manipulate the current committed value.
@@ -491,6 +534,15 @@ private:
      * @return Current text clip in element-local coordinates.
      */
     [[nodiscard]] SkRect GetLocalTextViewport() const noexcept;
+
+    /**
+     * @brief Translate a public committed range endpoint through a temporary preedit.
+     * @param offset Committed UTF-16 position.
+     * @param trailing True for the exclusive end of a selection or query.
+     * @return UTF-16 position in the displayed text.
+     */
+    [[nodiscard]] std::size_t GetAccessibilityDisplayOffset(std::size_t offset, bool trailing)
+        const noexcept;
 
     /**
      * @brief Scroll without moving the insertion point or selection.
@@ -631,6 +683,11 @@ private:
     bool caret_visible_ = false;
 
     /**
+     * @brief True to draw a terminal-style block in place of the insertion bar.
+     */
+    bool block_caret_ = false;
+
+    /**
      * @brief Monotonic start of the current caret blink cycle.
      */
     Window::Clock::time_point caret_epoch_{};
@@ -664,6 +721,11 @@ private:
      * @brief Reusable shaped blocks for large multiline text.
      */
     mutable std::unique_ptr<Detail::TextBlockLayout> block_layout_;
+
+    /**
+     * @brief Word boundary cache allocated when the first word shortcut is used.
+     */
+    std::unique_ptr<Detail::TextWordNavigation> word_navigation_;
 
     /**
      * @brief True while the current display text is served by the block layout.

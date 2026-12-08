@@ -3,6 +3,8 @@
  * @brief Provides native metadata, identity and path predicates.
  */
 
+#include "../files/large-file-offsets.h"
+
 #include "path.h"
 #include "detail.h"
 #include "../files/util.h"

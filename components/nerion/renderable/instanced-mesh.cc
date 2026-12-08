@@ -4,6 +4,7 @@
  */
 
 #include "instanced-mesh.h"
+#include "instance-bounds-index.h"
 
 #include <stdexcept>
 
@@ -62,6 +63,10 @@ void InstancedMesh::SetInstance(std::size_t index, const MeshInstance& instance)
     if (data_.use_count() != 1) {
         data_ = std::make_shared<InstanceData>(*data_);
     }
+    // Tint edits leave geometric intervals intact. Matrix edits invalidate only their own leaf.
+    if (data_->bounds_ && data_->instances_[index].matrix_ != instance.matrix_) {
+        data_->bounds_->Invalidate(index);
+    }
     data_->instances_[index] = instance;
 }
 
@@ -103,6 +108,62 @@ void InstancedMesh::SetColorAt(std::size_t index, Vec3 color) {
  */
 Vec3 InstancedMesh::GetColorAt(std::size_t index) const {
     return data_->instances_.at(index).color_;
+}
+
+/**
+ * @brief Validate and replace one placement's independent morph weights.
+ * @param index Capacity index to update.
+ * @param weights One finite coefficient per geometry target.
+ */
+void InstancedMesh::SetMorphAt(std::size_t index, std::span<const float> weights) {
+    if (index >= Capacity()) {
+        throw std::out_of_range("Morph instance index exceeds the allocated slots");
+    }
+    if (const auto existing = morph_overrides_.find(index); existing != morph_overrides_.end()) {
+        existing->second.Set(weights);
+    } else {
+        // Validate before publishing the override so failed edits keep inherited weights.
+        MorphWeights replacement(GetGeometry()->MorphTargets().size());
+        replacement.Set(weights);
+        morph_overrides_.emplace(index, std::move(replacement));
+    }
+}
+
+/**
+ * @brief Copy a mesh's resolved pose without retaining a link to its animator.
+ * @param index Capacity index to update.
+ * @param source Mesh whose target order agrees with this geometry.
+ */
+void InstancedMesh::SetMorphAt(std::size_t index, const Mesh& source) {
+    const auto& weights = source.GetMorphWeights();
+    SetMorphAt(index, weights ? weights->ResolvedValues() : std::span<const float>{});
+}
+
+/**
+ * @brief Read a placement's explicit coefficients or fall back to the node's animation.
+ * @param index Capacity index to inspect.
+ * @return Borrowed coefficients in geometry target order.
+ */
+std::span<const float> InstancedMesh::GetMorphAt(std::size_t index) const {
+    if (index >= Capacity()) {
+        throw std::out_of_range("Morph instance index exceeds the allocated slots");
+    }
+    if (const auto existing = morph_overrides_.find(index); existing != morph_overrides_.end()) {
+        return existing->second.ResolvedValues();
+    }
+    const auto& inherited = GetMorphWeights();
+    return inherited ? inherited->ResolvedValues() : std::span<const float>{};
+}
+
+/**
+ * @brief Remove the explicit slot pose and resume the owning mesh's animation.
+ * @param index Capacity index to reset.
+ */
+void InstancedMesh::ClearMorphAt(std::size_t index) {
+    if (index >= Capacity()) {
+        throw std::out_of_range("Morph instance index exceeds the allocated slots");
+    }
+    morph_overrides_.erase(index);
 }
 
 }  // namespace XOS::Nerion

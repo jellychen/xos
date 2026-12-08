@@ -6,7 +6,7 @@
 #ifndef NXR_UI_VIEW_BASE_ELEMENT_H
 #define NXR_UI_VIEW_BASE_ELEMENT_H
 
-#include "../../animation/easing.h"
+#include "../../animation/animation-options.h"
 #include "../../attr/element-state-style.h"
 #include "element-state.h"
 #include "event.h"
@@ -40,13 +40,19 @@ namespace XOS::UI {
 class ElementGroup;
 class ElementHost;
 class Popup;
+class Timeline;
+class AnimationHandle;
+struct AnimationValues;
 
 namespace Detail {
 class TileCache;
+enum class AnimationProperty;
 struct AnimationTrack;
+struct AnimationTracks;
 struct ChildSpatialIndex;
 struct ElementTransform;
 struct PaintBorderStyle;
+struct StateTransition;
 struct ViewDecoration;
 }
 
@@ -262,6 +268,16 @@ public:
     bool SetStateStyle(ElementState state, const ElementStateStyle& style);
 
     /**
+     * @brief Ease interaction style changes on the window's native frame clock.
+     * @param duration Positive running time up to 24 hours, or zero to use immediate changes.
+     * @param easing Timing curve for changes in either direction.
+     * @return True if the duration is valid.
+     * @details Color transitions require a solid state override at both ends, including normal
+     *          style fallback. Opacity and transform can interpolate to and from base values.
+     */
+    bool SetStateTransition(std::chrono::milliseconds duration, Easing easing = Easing::Ease());
+
+    /**
      * @brief Change this element's paint and pointer order among its direct siblings.
      * @param index Signed order. Higher values paint and receive pointer hits above lower values.
      */
@@ -281,7 +297,7 @@ public:
     bool SetTransform(const SkMatrix& matrix);
 
     /**
-     * @brief Read the configured element-local matrix before applying its origin.
+     * @brief Read the currently displayed element-local matrix before applying its origin.
      * @return Identity when no transform is configured.
      */
     [[nodiscard]] SkMatrix GetTransform() const noexcept;
@@ -309,7 +325,19 @@ public:
         std::function<void(Element&)> complete = {});
 
     /**
-     * @brief Fade this subtree from its current opacity to a target opacity.
+     * @brief Animate a property callback with detailed playback controls.
+     * @param options Duration, delay, easing and repeat direction.
+     * @param step Callback receiving the eased position on the UI thread.
+     * @param complete Optional callback when the timeline settles or is explicitly finished.
+     * @return Animation ID or zero for invalid input.
+     */
+    AnimationId Animate(
+        const AnimationOptions&       options,
+        AnimationStep                 step,
+        std::function<void(Element&)> complete = {});
+
+    /**
+     * @brief Fade the base opacity from its current value, replacing a previous built-in fade.
      * @param opacity Target opacity from zero to one.
      * @param duration Positive transition duration.
      * @param easing Timing curve for the fade.
@@ -319,6 +347,71 @@ public:
         float                     opacity,
         std::chrono::milliseconds duration,
         Easing                    easing = Easing::Ease());
+
+    /**
+     * @brief Fade the base opacity with delay, repeats and optional completion.
+     * @param opacity Target opacity, between zero and one.
+     * @param options Playback timing and direction.
+     * @param complete Callback invoked when this track settles, if supplied.
+     * @return Animation ID or zero on invalid input.
+     */
+    AnimationId AnimateOpacity(
+        float                         opacity,
+        const AnimationOptions&       options,
+        std::function<void(Element&)> complete = {});
+
+    /**
+     * @brief Animate the base matrix, replacing a previous built-in transform animation.
+     * @param matrix Target finite affine matrix in element-local coordinates.
+     * @param duration Positive transition duration, up to 24 hours.
+     * @param easing Timing curve for the transform.
+     * @return Animation ID or zero if the target or duration is invalid.
+     */
+    AnimationId AnimateTransform(
+        const SkMatrix&           matrix,
+        std::chrono::milliseconds duration,
+        Easing                    easing = Easing::Ease());
+
+    /**
+     * @brief Interpolate the base matrix with delay, repeats and optional completion.
+     * @param matrix Target finite affine matrix.
+     * @param options Playback timing and direction.
+     * @param complete Callback invoked when this track settles, if supplied.
+     * @return Animation ID or zero on invalid input.
+     */
+    AnimationId AnimateTransform(
+        const SkMatrix&               matrix,
+        const AnimationOptions&       options,
+        std::function<void(Element&)> complete = {});
+
+    /**
+     * @brief Suspend an animation and keep the last displayed property values.
+     * @param id Identity returned by this element when scheduling a track.
+     * @return True when a pending or running animation became paused.
+     */
+    bool PauseAnimation(AnimationId id) noexcept;
+
+    /**
+     * @brief Resume a paused animation with its prior elapsed time or remaining delay.
+     * @param id Identity returned by this element.
+     * @return True when playback resumed.
+     */
+    bool ResumeAnimation(AnimationId id) noexcept;
+
+    /**
+     * @brief Apply the endpoint immediately and deliver completion once.
+     * @param id Identity returned by this element.
+     * @return True if a track was removed and its endpoint applied.
+     * @details Indefinite playback finishes at the end of its current traversal.
+     */
+    bool FinishAnimation(AnimationId id);
+
+    /**
+     * @brief Query whether the specified animation is still scheduled or paused.
+     * @param id Identity returned by this element.
+     * @return True when the registry still owns the track.
+     */
+    [[nodiscard]] bool HasAnimation(AnimationId id) const noexcept;
 
     /**
      * @brief Cancel a running animation without delivering its completion callback.
@@ -644,10 +737,51 @@ protected:
      * @return Owned text, or no value for non-editors or invalid ranges.
      */
     [[nodiscard]] virtual std::optional<std::u16string> ReadAccessibilityText(
-        std::size_t first, std::size_t count) const {
+        std::size_t first,
+        std::size_t count) const {
         static_cast<void>(first);
         static_cast<void>(count);
         return {};
+    }
+
+    /**
+     * @brief Locate the visible part of a committed UTF-16 range.
+     * @param first First UTF-16 code unit in the range.
+     * @param count Length in UTF-16 code units, or zero for an insertion point.
+     * @return Element-local bounds, or no value when the range cannot be located.
+     */
+    [[nodiscard]] virtual std::optional<SkRect> ReadAccessibilityTextBounds(
+        std::size_t first,
+        std::size_t count) const {
+        static_cast<void>(first);
+        static_cast<void>(count);
+        return {};
+    }
+
+    /**
+     * @brief Resolve a public editor's wrapped line and committed text range.
+     * @param query Whether to resolve a line number or a UTF-16 offset.
+     * @param position Zero-based value for the requested query.
+     * @return Line information, or no value for unsupported or invalid queries.
+     */
+    [[nodiscard]] virtual std::optional<AccessibilityTextLine> ReadAccessibilityTextLine(
+        AccessibilityTextLineQuery query,
+        std::size_t                position) const {
+        static_cast<void>(query);
+        static_cast<void>(position);
+        return {};
+    }
+
+    /**
+     * @brief Move the selection of a public editor without changing its text.
+     * @param first Selection start in UTF-16 code units.
+     * @param count Selection length in UTF-16 code units.
+     * @return True when the control accepted the action.
+     */
+    virtual bool SetAccessibilityTextSelection(std::size_t first, std::size_t count) {
+        static_cast<void>(first);
+        static_cast<void>(count);
+        return false;
     }
 
     /**
@@ -729,22 +863,137 @@ private:
     friend class ElementHost;
     friend class WebView;
     friend class Popup;
+    friend class Timeline;
+    friend class AnimationHandle;
+    friend AnimationHandle Animate(
+        Element&,
+        const AnimationValues&,
+        const AnimationOptions&,
+        std::function<void(Element&)>);
+
+    /**
+     * @brief Register a track with an optional empty span at the start of its logical time.
+     * @param options Playback settings.
+     * @param step Native frame callback applying progress.
+     * @param complete Optional terminal callback.
+     * @param firstSample Earliest logical position to sample automatically, within one traversal.
+     * @return Registry identity or zero for an invalid track.
+     */
+    AnimationId RegisterAnimation(
+        const AnimationOptions&       options,
+        AnimationStep                 step,
+        std::function<void(Element&)> complete,
+        std::chrono::milliseconds     firstSample);
+
+    /**
+     * @brief Sample a registered track at an explicit position and preserve pause state.
+     * @param id Track identity returned by registration.
+     * @param position Logical position in milliseconds.
+     * @return True when the track accepted and applied the requested position.
+     */
+    bool SeekAnimation(AnimationId id, std::chrono::milliseconds position);
+
+    /**
+     * @brief Reset a registered track to its starting pose and reactivate its frame source.
+     * @param id Track identity returned by registration.
+     * @return True when the live track was restarted.
+     */
+    bool RestartAnimation(AnimationId id);
 
     /**
      * @brief Resolve optional state properties, falling back to the normal state.
      * @tparam Value Type of the paint property.
      * @param field Optional property to resolve.
+     * @param state Interaction state to read.
      * @return Current state value, then normal value, or no override.
      */
     template <typename Value>
-    [[nodiscard]] std::optional<Value> GetStateValue(
-        std::optional<Value> ElementStateStyle::* field) const noexcept {
+    [[nodiscard]] const std::optional<Value>& GetStateValue(
+        std::optional<Value> ElementStateStyle::* field,
+        ElementState                              state) const noexcept {
         if (state_styles_) {
-            const auto& current = (*state_styles_)[static_cast<std::size_t>(GetState())].*field;
+            const auto& current = (*state_styles_)[static_cast<std::size_t>(state)].*field;
             return current ? current : state_styles_->front().*field;
         }
-        return {};
+        static constexpr std::optional<Value> absent;
+        return absent;
     }
+
+    /**
+     * @brief Resolve a state override and use the most recent animated sample when present.
+     * @tparam Value Type of the paint property.
+     * @param field Field in the state style.
+     * @return Sampled or resolved override, if one applies to that property.
+     */
+    template <typename Value>
+    [[nodiscard]] std::optional<Value> GetPaintStateValue(
+        std::optional<Value> ElementStateStyle::* field) const noexcept {
+        if (const auto* sample = GetStateTransitionSample(); sample && sample->*field) {
+            return sample->*field;
+        }
+        return GetStateValue(field, GetState());
+    }
+
+    /**
+     * @brief Read the active transition sample without exposing its timing state.
+     * @return Borrowed sample, or null when the state is settled.
+     */
+    [[nodiscard]] const ElementStateStyle* GetStateTransitionSample() const noexcept;
+
+    /**
+     * @brief Reconcile style changes when an input state flag changes.
+     * @param previous Interaction state before updating the flag.
+     */
+    void UpdateStateTransition(ElementState previous) noexcept;
+
+    /**
+     * @brief Stop interpolating and release the associated frame source.
+     */
+    void StopStateTransition() noexcept;
+
+    /**
+     * @brief Redraw the enclosing composite while retaining tiles in this element.
+     */
+    void InvalidateCompositeOpacity() noexcept;
+
+    /**
+     * @brief Sample this transition for the current frame.
+     * @param timestamp Monotonic frame time.
+     * @param paced True while a native display clock continues driving frames.
+     * @return True if the transition needs another frame.
+     */
+    bool AdvanceStateTransition(Window::Clock::time_point timestamp, bool paced) noexcept;
+
+    /**
+     * @brief Update pointer hover and reconcile the element's interaction style.
+     * @param hovered True when this element lies on the pointer path.
+     */
+    void SetHovered(bool hovered) noexcept;
+
+    /**
+     * @brief Update logical focus styling before running focus callbacks.
+     * @param focused True for the active focus target.
+     */
+    void SetInteractionFocused(bool focused) noexcept;
+
+    /**
+     * @brief Read the raw matrix used when no interaction style overrides it.
+     * @return Borrowed base transform, or Skia's shared identity matrix.
+     */
+    [[nodiscard]] const SkMatrix& GetBaseTransform() const noexcept;
+
+    /**
+     * @brief Resolve the sampled or steady-state matrix for rendering and hit testing.
+     * @param state Interaction state whose steady value is used outside an animation.
+     * @return Borrowed effective matrix before the configured origin is applied.
+     */
+    [[nodiscard]] const SkMatrix& GetVisualTransform(ElementState state) const noexcept;
+
+    /**
+     * @brief Redraw state changes and invalidate spatial hit testing if the transform changed.
+     * @param previous Effective matrix before the update.
+     */
+    void InvalidateStateStyle(const SkMatrix& previous) noexcept;
 
     /**
      * @brief Refresh inherited interaction state and invalidate changed descendant paints.
@@ -880,6 +1129,15 @@ private:
     [[nodiscard]] SkMatrix GetParentTransform(SkPoint offset = {}) const noexcept;
 
     /**
+     * @brief Compose an explicit matrix using this element's resolved origin and layout box.
+     * @param matrix Local transform before its origin is applied.
+     * @param offset Extra translation supplied by the parent.
+     * @return Matrix mapping local pixels into the parent coordinate space.
+     */
+    [[nodiscard]] SkMatrix GetParentTransform(const SkMatrix& matrix, SkPoint offset)
+        const noexcept;
+
+    /**
      * @brief Compute the visible local box's conservative extent in parent coordinates.
      * @param offset Extra translation supplied by the parent.
      * @return Axis-aligned enclosure of the transformed Yoga box.
@@ -891,6 +1149,12 @@ private:
      * @param oldBounds Previous transformed bounds before the parent's scroll translation.
      */
     void InvalidateTransform(const SkRect& oldBounds) noexcept;
+
+    /**
+     * @brief Retire the previous transform's geometry when the effective matrix has changed.
+     * @param previous Effective matrix before the change.
+     */
+    void InvalidateTransformChange(const SkMatrix& previous) noexcept;
 
     /**
      * @brief Check whether this element paints a single rectangular fill without custom content.
@@ -1062,6 +1326,26 @@ private:
     bool AdvanceAnimations(Window::Clock::time_point timestamp, bool paced);
 
     /**
+     * @brief Schedule a built-in property track and retire its predecessor on success.
+     * @param property Property channel to replace.
+     * @param duration Positive running time.
+     * @param easing Timing function applied to elapsed progress.
+     * @param step Applies samples to the element on the UI thread.
+     * @return Track ID or zero on invalid input without disturbing the previous animation.
+     */
+    AnimationId AnimateProperty(
+        Detail::AnimationProperty     property,
+        const AnimationOptions&       options,
+        AnimationStep                 step,
+        std::function<void(Element&)> complete);
+
+    /**
+     * @brief Queue the first useful paint for a started or resumed track.
+     * @param track Currently registered animation.
+     */
+    void ScheduleAnimation(const Detail::AnimationTrack& track) noexcept;
+
+    /**
      * @brief Owned Yoga node, linked to its parent when attached.
      */
     YGNodeRef node_ = nullptr;
@@ -1137,14 +1421,9 @@ private:
     std::size_t frame_sources_ = 1;
 
     /**
-     * @brief Active property animations owned by this view.
+     * @brief Property animation registry, allocated only after an animation is scheduled.
      */
-    std::vector<std::shared_ptr<Detail::AnimationTrack>> animations_;
-
-    /**
-     * @brief Last identity assigned to an animation track.
-     */
-    AnimationId next_animation_ = 0;
+    std::unique_ptr<Detail::AnimationTracks> animations_;
 
     /**
      * @brief Opacity applied to this subtree during compositing.
@@ -1155,6 +1434,11 @@ private:
      * @brief State-specific paint overrides, allocated only when configured.
      */
     std::unique_ptr<std::array<ElementStateStyle, 4>> state_styles_;
+
+    /**
+     * @brief Optional timing and paint samples for animated state changes.
+     */
+    std::unique_ptr<Detail::StateTransition> state_transition_;
 
     /**
      * @brief Whether input is allowed by this element's own configuration.

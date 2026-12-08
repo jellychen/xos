@@ -99,6 +99,11 @@ struct LitDraw {
     static_assert(static_cast<float>(DepthPacking::RGBA) < -sprite_output_);
 
     /**
+     * @brief Select baked unlit color without evaluating any dynamic lights or material BRDF.
+     */
+    static constexpr float basic_output_ = -6.0f;
+
+    /**
      * @brief Material uniforms in shader order, including height controls and blend coverage.
      */
     std::array<glm::vec4, material_data_offset_ + MaterialDataLayout::row_count_> parameters_{};
@@ -139,7 +144,7 @@ struct LitDraw {
      */
     explicit LitDraw(const Draw& draw)
         : material_data_(draw.material_.Standard()),
-          displacement_map_(draw.material_.Surface()->displacement_map_) {
+          displacement_map_(draw.material_.ForwardSurface().displacement_map_) {
         // MeshMaterial represents exactly one model, selected before this packet is constructed.
         const auto* standard = draw.material_.Standard();
         const auto* phong    = draw.material_.Phong();
@@ -150,7 +155,7 @@ struct LitDraw {
         const auto* shadow   = draw.material_.Shadow();
         const auto* depth    = draw.material_.Depth();
         const auto* sprite   = draw.material_.SpriteSettings();
-        const auto& surface  = *draw.material_.Surface();
+        const auto& surface  = draw.material_.ForwardSurface();
         // Nonuniform scaling requires the inverse-transpose for vertex normals.
         const glm::mat3 basis{draw.model_};
         normal_matrix_ = RasterNormalMatrix(draw.model_);
@@ -333,10 +338,26 @@ struct LitDraw {
         } else if (shadow) {
             // Coverage comes from the shadow atlas rather than a surface texture.
             parameters_[5].w = static_cast<float>(shadow_material_bit_);
-        } else {
+        } else if (normal) {
             // The normal shader only uses surface maps and the opacity set above.
             parameters_[5].w = static_cast<float>(
                 normal_bit_ | (normal->flat_shaded_ ? flat_normal_bit_ : 0u));
+        } else {
+            // Basic uses the existing AO, green alpha and baked-light bindings. Keep the
+            // authored tint alpha available for the shadow fragment and camera mask.
+            const auto& basic = draw.material_.unlit_;
+            // The optional raster coverage block can be empty on a regular blended draw.
+            parameters_[3].x = draw.material_.RasterBlendMode() != MaterialBlendMode::NONE ? 1.0f : 0.0f;
+            parameters_[3].z = basic.alpha_mode_ == MeshBasicOptions::AlphaMode::MASK &&
+                                       basic.alpha_cutoff_ > 0.0f ? basic.alpha_cutoff_ : 0.0f;
+            parameters_[3].w = basic.ao_map_intensity_;
+            parameters_[5]   = {
+                basic.alpha_mode_ == MeshBasicOptions::AlphaMode::OPAQUE_ALPHA ? 0.0f : 1.0f,
+                basic_output_, 0, basic.light_map_ ? 64.0f : 0.0f};
+            parameters_[9].x = basic.light_map_intensity_;
+            maps_[1] = basic.ao_map_intensity_ != 0.0f ? &basic.ao_map_ : nullptr;
+            maps_[4] = &draw.material_.AlphaMap();
+            specular_or_light_map_ = &basic.light_map_;
         }
         if (const auto* environment = draw.material_.EnvironmentParameters();
             environment && environment->env_map_) {

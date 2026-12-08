@@ -16,6 +16,7 @@ struct Varying {
     float4 position [[position]];
     float2 uv;
     float4 vertexColor;
+    float3 hashPosition;
 };
 
 )msl";

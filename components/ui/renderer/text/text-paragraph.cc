@@ -11,6 +11,7 @@
 #include "include/core/SkPictureRecorder.h"
 #include "modules/skparagraph/include/Paragraph.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace XOS::UI::Detail {
@@ -74,6 +75,65 @@ void TextParagraph::Layout(float width) {
     rewrapped_ = paragraph_->lineNumber() >= kIndexedLineCount;
     drawing_.reset();
     paragraph_->layout(width);
+}
+
+/**
+ * @brief Read the number of lines in the current laid-out paragraph.
+ * @return One insertion line for empty text, or zero when there is no layout.
+ */
+std::size_t TextParagraph::GetVisualLineCount() const noexcept {
+    return paragraph_ ? std::max<std::size_t>(1, paragraph_->lineNumber()) : 0;
+}
+
+/**
+ * @brief Use wrapped line starts to resolve offsets including whitespace and document end.
+ * @param query Whether to resolve a line number or a UTF-16 offset.
+ * @param position Zero-based value within the paragraph.
+ * @param length Paragraph length in UTF-16 code units.
+ * @return A valid visual line and its paragraph-local UTF-16 span.
+ */
+std::optional<AccessibilityTextLine> TextParagraph::GetVisualLine(
+    AccessibilityTextLineQuery query,
+    std::size_t                position,
+    std::size_t                length) const noexcept {
+    const auto count = GetVisualLineCount();
+    if (count == 0 ||
+        (query == AccessibilityTextLineQuery::NUMBER ? position >= count : position > length)) {
+        return {};
+    }
+    const auto startOf = [&](std::size_t line) {
+        skia::textlayout::LineMetrics metrics;
+        if (line == 0) {
+            return std::size_t{0};
+        }
+        if (!paragraph_->getLineMetricsAt(static_cast<int>(line), &metrics)) {
+            return length;
+        }
+        if (line + 1 == count && metrics.fStartIndex < length) {
+            // Skia can report the last separator unit as the start of its empty terminal line.
+            const auto previous = paragraph_->getLineNumberAtUTF16Offset(length - 1);
+            if (previous >= 0 && static_cast<std::size_t>(previous) < line) {
+                return length;
+            }
+        }
+        return std::min(metrics.fStartIndex, length);
+    };
+    auto number = position;
+    if (query == AccessibilityTextLineQuery::OFFSET) {
+        // Search leading offsets so line separators and empty terminal lines stay addressable.
+        std::size_t first = 0;
+        auto        last  = count;
+        while (first + 1 < last) {
+            const auto middle = first + (last - first) / 2;
+            if (startOf(middle) <= position) {
+                first = middle;
+            } else {
+                last = middle;
+            }
+        }
+        number = first;
+    }
+    return AccessibilityTextLine{number, startOf(number), startOf(number + 1)};
 }
 
 /**

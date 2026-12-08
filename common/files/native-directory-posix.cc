@@ -3,6 +3,8 @@
  * @brief Enumerates POSIX directories and opens children relative to their parent descriptors.
  */
 
+#include "large-file-offsets.h"
+
 #include "native-directory.h"
 
 #if !defined(_WIN32) && (defined(__APPLE__) || defined(__unix__))

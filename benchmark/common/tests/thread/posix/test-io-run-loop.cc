@@ -21,6 +21,7 @@
 #include <utility>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -137,6 +138,69 @@ void TestFairDispatch() {
     loop.Run();
     CHECK(borrowed >= 0 && fcntl(borrowed, F_GETFD) == -1 && errno == EBADF);
     CHECK(!loop.TryPost(PosixIoRunLoop::Task([] {})));
+}
+
+/**
+ * @brief Report a peer write shutdown as EOF while keeping the opposite direction usable.
+ */
+void TestSocketHalfClose() {
+    std::array<int, 2> sockets{};
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets.data()) == 0);
+    const ScopeExit closeSockets([&]() noexcept {
+        close(sockets[0]);
+        close(sockets[1]);
+    });
+    for (const int fd : sockets) {
+        const int flags = fcntl(fd, F_GETFL);
+        CHECK(flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+    }
+    PosixIoRunLoop loop(1, 1);
+    CHECK(loop.Watch(
+        sockets[0],
+        PosixIoRunLoop::Interest::READ,
+        PosixIoRunLoop::WatchMode::ONCE,
+        [&](int fd, PosixIoRunLoop::Events ready) {
+            CHECK(ready.readable_ && !ready.error_);
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__)) || defined(POLLRDHUP)
+            CHECK(ready.hangup_);
+#endif
+            char byte = 0;
+            CHECK(read(fd, &byte, 1) == 0);
+            CHECK(write(fd, "r", 1) == 1);
+            CHECK(read(sockets[1], &byte, 1) == 1 && byte == 'r');
+            loop.Quit();
+        }));
+    CHECK(shutdown(sockets[1], SHUT_WR) == 0);
+    CHECK(loop.TryPostAt(
+        PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::After(3s).GetTimePoint()));
+    loop.Run();
+}
+
+/**
+ * @brief Give already-ready I/O a turn after a callback exhausts the task dispatch time budget.
+ */
+void TestTaskBatchTimeBudget() {
+    PosixIoRunLoop     loop(4, 1);
+    std::array<int, 2> descriptors{};
+    CHECK(pipe(descriptors.data()) == 0);
+    const ScopeExit closePipe([&]() noexcept {
+        close(descriptors[0]);
+        close(descriptors[1]);
+    });
+
+    int completed = 0;
+    for (int index = 0; index < 4; ++index) {
+        CHECK(loop.TryPost(PosixIoRunLoop::Task([&] {
+            std::this_thread::sleep_until(Deadline::After(10ms).GetTimePoint());
+            ++completed;
+        })));
+    }
+    CHECK(loop.Watch(
+        descriptors[1], PosixIoRunLoop::Interest::WRITE, [&](int, PosixIoRunLoop::Events ready) {
+            CHECK(ready.writable_ && completed == 1);
+            loop.Quit();
+        }));
+    loop.Run();
 }
 
 /**
@@ -442,6 +506,8 @@ void TestLinuxPollFallback() {
 void TestPosixIoRunLoop() {
     TestRegistrationLifetime();
     TestFairDispatch();
+    TestSocketHalfClose();
+    TestTaskBatchTimeBudget();
     TestCrossThreadWake();
     TestNativeWaitableEvent();
     CheckNativeTaskRunnerLifetime(std::make_unique<PosixIoRunLoop>(2, 1));

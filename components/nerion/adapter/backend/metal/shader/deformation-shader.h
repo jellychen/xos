@@ -29,10 +29,22 @@ float3 NxrMorphDelta(device const float4* deltas, uint index, uint offset) {
 }
 
 void NxrApplyMorph(uint index, uint count, constant uint4* entries, device const float4* deltas,
-                   thread float3& position, thread float3& normal, thread float3& tangent) {
+                   thread float3& position, thread float3& normal, thread float3& tangent,
+                   thread float4& color) {
+    if (count != 0 && entries[0].z == 0xfffffffdu) {
+        // The precomputed RGB multiplier includes the base weight of absolute targets.
+        color.rgb *= as_type<float3>(entries[0].xyw);
+        ++entries;
+        --count;
+    }
     for (uint k = 0; k < count; ++k) {
         const uint4 entry = entries[k];
         const float weight = as_type<float>(entry.w);
+        // Tagged RGBA entries leave the three vector streams untouched.
+        if (entry.z == 0xfffffffeu) {
+            color += deltas[entry.y + index] * weight;
+            continue;
+        }
         position += NxrMorphDelta(deltas, index, entry.x) * weight;
         normal += NxrMorphDelta(deltas, index, entry.y) * weight;
         tangent += NxrMorphDelta(deltas, index, entry.z) * weight;

@@ -13,6 +13,7 @@
 #endif
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -367,13 +368,51 @@ void VerifyCapture(const char* ethernet, const char* loopback) {
         2s,
         stopBlocked.get_token());
     Expect(started.wait_for(1s) == std::future_status::ready, "capture callback never started");
+    Net::StopSource stopQueued;
+    const auto      unexpected      = std::make_shared<std::atomic<unsigned>>(0);
+    const auto      countUnexpected = [unexpected](const CapturedPacket&) { ++*unexpected; };
+    auto            queued =
+        PacketSniffer::OpenFile(ethernet).CaptureAsync(countUnexpected, 5s, stopQueued.get_token());
+    auto       expiring = PacketSniffer::OpenFile(ethernet).CaptureAsync(countUnexpected, 50ms);
+    const bool queuedWasWaiting = queued.wait_for(25ms) == std::future_status::timeout;
+    stopQueued.request_stop();
+    const bool cancelledWithoutDispatch = queued.wait_for(500ms) == std::future_status::ready;
+    const bool expiredWithoutDispatch   = expiring.wait_for(500ms) == std::future_status::ready;
+
     stopBlocked.request_stop();
-    Expect(
-        blocked.wait_for(50ms) == std::future_status::timeout,
-        "capture finished before its running callback returned");
+    const bool activeStillRunning = blocked.wait_for(50ms) == std::future_status::timeout;
     release.set_value();
+    Expect(queuedWasWaiting && cancelledWithoutDispatch, "queued capture stalled on cancellation");
+    Expect(expiredWithoutDispatch, "queued capture ignored its deadline");
+    Expect(activeStillRunning, "capture finished before its running callback returned");
     Expect(blocked.wait_for(1s) == std::future_status::ready, "callback did not wake capture");
     blocked.get();
+    queued.get();
+    expiring.get();
+    Expect(unexpected->load() == 0, "an abandoned capture invoked its callback");
+
+    // Even a pre-cancelled capture must release application-owned state off the I/O reactor.
+    std::promise<void> releaseOwner;
+    auto               retired       = std::make_shared<std::promise<std::thread::id>>();
+    auto               retiredThread = retired->get_future();
+    auto               owner         = std::shared_ptr<int>(
+        new int{}, [retired, gate = releaseOwner.get_future().share()](int* value) {
+            delete value;
+            retired->set_value(std::this_thread::get_id());
+            gate.wait();
+        });
+    auto abandoned = PacketSniffer::OpenFile(ethernet).CaptureAsync(
+        [owner = std::move(owner)](const CapturedPacket&) { static_cast<void>(owner); },
+        1s,
+        cancelled.get_token());
+    const bool ownerRetired = retiredThread.wait_for(1s) == std::future_status::ready;
+    const bool ioFinished   = abandoned.wait_for(500ms) == std::future_status::ready;
+    releaseOwner.set_value();
+    Expect(
+        ownerRetired && retiredThread.get() == dispatcher,
+        "Capture released user state on the I/O thread");
+    Expect(ioFinished, "Capture completion waited for an application-owned destructor");
+    abandoned.get();
 }
 #endif
 

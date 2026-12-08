@@ -4,6 +4,7 @@
  */
 
 #include "lit-frame.h"
+#include "deformation-frame.h"
 #include "../../lit-draw.h"
 #include "../../../scene/ibl/specular-integration.h"
 
@@ -35,6 +36,12 @@ struct alignas(16) MaterialBlock {
 static_assert(offsetof(MaterialBlock, parameters_) == 128 && sizeof(MaterialBlock) == 1104);
 
 /**
+ * @brief Uniform block usage for ordinary draws and commands with a separate instance stream.
+ */
+constexpr std::uint8_t kOrdinary = 1;
+constexpr std::uint8_t kInstanced = 2;
+
+/**
  * @brief Round a block stride to the required Vulkan alignment, which is a power of two.
  * @param size Requested dimensions or storage size for the resource.
  * @param alignment Required alignment of the buffer offset or data layout.
@@ -55,6 +62,7 @@ VulkanLitFrame::VulkanLitFrame(const VulkanContext& context) : context_(context)
     vkGetPhysicalDeviceProperties(context.physical_, &properties);
     alignment_       = properties.limits.minUniformBufferOffsetAlignment;
     lighting_stride_ = Align(sizeof(SceneLighting), alignment_);
+    clipping_stride_ = Align(sizeof(RasterMaterial), alignment_);
 }
 
 /**
@@ -65,30 +73,53 @@ VulkanLitFrame::~VulkanLitFrame() {
 }
 
 /**
- * @brief Upload one light block per SceneView and one material block per lit draw.
+ * @brief Upload one light block per view and the materials referenced by scheduled commands.
  * @param frame Frame data for the current submission.
  * @param layout Compatible layout that defines how the resources are bound.
+ * @param deformation Actual instance storage selected by this frame slot.
  */
-void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout) {
-    // An instance range can reuse a single neutral RGB block. Standalone and shadow shaders
-    // retain their original material and alpha data even when a beauty pass batches the mesh.
-    const auto draws = std::span{frame.draws_};
-    std::vector<std::pair<std::size_t, std::size_t>> runs;
-    VkDeviceSize litCount = 0;
-    for (std::size_t index = 0; index < draws.size();) {
-        const auto count = RasterInstanceCount(draws.subspan(index), draws.size() - index);
-        if (draws[index].material_.UsesSurfaceShader()) {
-            litCount += count;
-            if (count > 1) {
-                runs.emplace_back(index, count);
-            }
-        }
-        index += count;
-    }
+void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
+                             const VulkanDeformationFrame* deformation) {
     if (frame.lighting_.empty()) {
         return;
     }
-    const auto materialCount = litCount + runs.size();
+    const auto draws = std::span{frame.draws_};
+    material_use_.assign(draws.size(), 0);
+    const auto mark = [&](const DrawPass& pass, std::size_t first, std::size_t end) {
+        for (auto index = first; index < end;) {
+            const auto& draw = draws[index];
+            // Backdrop-only glass capture omits opaque packets in the resumed range.
+            if (pass.CapturesBackfacesAt(index) && !draw.CapturesTransmissionBackface()) {
+                ++index;
+                continue;
+            }
+            const auto count = deformation ? deformation->InstanceCount(index, end) : 1;
+            if (draw.material_.UsesSurfaceShader()) {
+                material_use_[index] |= count > 1 ? kInstanced : kOrdinary;
+            }
+            index += count;
+        }
+    };
+    for (const auto& operation : frame.passes_) {
+        if (const auto* pass = std::get_if<DrawPass>(&operation)) {
+            // A boundary may turn a suffix of a planned instance run into an individual draw.
+            const auto boundary = pass->OpaqueEnd();
+            mark(*pass, pass->first_, boundary);
+            mark(*pass, boundary, pass->first_ + pass->count_);
+        }
+    }
+    for (const auto& plan : frame.shadow_plans_) {
+        for (const auto caster : plan->casters_) {
+            // Shadow vertices still read the individual model and authored coverage uniforms.
+            if (draws[caster].material_.UsesSurfaceShader()) {
+                material_use_[caster] |= kOrdinary;
+            }
+        }
+    }
+    VkDeviceSize materialCount = 0;
+    for (const auto usage : material_use_) {
+        materialCount += std::popcount(usage);
+    }
     const auto stride = Align(sizeof(MaterialBlock), alignment_);
     // Keep one immutable lookup at the start of each frame slot, outside both dynamic blocks.
     const auto& dfg = SpecularIntegrationWords();
@@ -102,7 +133,13 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout) {
     if (materialCount > (limit - lightBytes) / stride) {
         throw std::length_error("Vulkan material offsets exceed the device descriptor range");
     }
-    const auto required = lightBytes + materialCount * stride;
+    clipping_base_ = lightBytes + materialCount * stride;
+    // Index zero always exists so unclipped draws share one descriptor offset.
+    const auto clipCount = std::max<std::size_t>(1, frame.raster_materials_.size());
+    if (clipCount > (limit - clipping_base_) / clipping_stride_) {
+        throw std::length_error("Vulkan clipping offsets exceed the device descriptor range");
+    }
+    const auto required = clipping_base_ + clipCount * clipping_stride_;
     if (!buffer_ || buffer_->Bytes().size() < required) {
         auto buffer = std::make_unique<VulkanBuffer>(
             context_, std::bit_ceil(required), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -110,8 +147,9 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout) {
         if (!descriptor_) {
             if (!pool_) {
                 constexpr std::array sizes{
-                    VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2},
-                    VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
+                    VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 3},
+                    VkDescriptorPoolSize{        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}
+                };
                 const VkDescriptorPoolCreateInfo info{
                     .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                     .maxSets       = 1,
@@ -131,9 +169,10 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout) {
                 "Allocating Vulkan forward uniform bindings");
         }
         const std::array bindings{
-            VkDescriptorBufferInfo{buffer->buffer_, 0, sizeof(MaterialBlock)},
-            VkDescriptorBufferInfo{buffer->buffer_, lookupBytes, sizeof(SceneLighting)},
-            VkDescriptorBufferInfo{buffer->buffer_, 0, sizeof(dfg)}
+            VkDescriptorBufferInfo{buffer->buffer_,           0,  sizeof(MaterialBlock)},
+            VkDescriptorBufferInfo{buffer->buffer_, lookupBytes,  sizeof(SceneLighting)},
+            VkDescriptorBufferInfo{buffer->buffer_,           0,            sizeof(dfg)},
+            VkDescriptorBufferInfo{buffer->buffer_,           0, sizeof(RasterMaterial)}
         };
         std::array<VkWriteDescriptorSet, bindings.size()> writes{};
         for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
@@ -156,31 +195,35 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout) {
             bytes.data() + lookupBytes + i * lighting_stride_, &frame.lighting_[i],
             sizeof(SceneLighting));
     }
+    for (std::size_t i = 0; i < clipCount; ++i) {
+        std::memcpy(
+            bytes.data() + clipping_base_ + i * clipping_stride_,
+            &frame.RasterState(static_cast<unsigned>(i)),
+            sizeof(RasterMaterial));
+    }
     offsets_.resize(frame.draws_.size());
+    instance_offsets_.resize(frame.draws_.size());
     auto position = lightBytes;
-    for (std::size_t i = 0; i < frame.draws_.size(); ++i) {
-        const auto& draw = frame.draws_[i];
-        if (draw.material_.UsesSurfaceShader()) {
-            LitDraw lit{draw};
-            const MaterialBlock block{draw.model_, lit.normal_matrix_, lit.parameters_};
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        const auto usage = material_use_[i];
+        if (!usage) {
+            continue;
+        }
+        const auto& draw = draws[i];
+        const LitDraw lit{draw};
+        MaterialBlock block{draw.model_, lit.normal_matrix_, lit.parameters_};
+        if (usage & kOrdinary) {
             std::memcpy(bytes.data() + position, &block, sizeof(block));
             offsets_[i] = static_cast<std::uint32_t>(position);
             position += stride;
         }
-    }
-    instance_offsets_.clear();
-    if (!runs.empty()) {
-        instance_offsets_.resize(draws.size());
-    }
-    for (const auto& [first, count] : runs) {
-        const auto& draw = draws[first];
-        LitDraw lit{draw};
-        lit.parameters_[0] = {1, 1, 1, lit.parameters_[0].w};
-        const MaterialBlock block{draw.model_, lit.normal_matrix_, lit.parameters_};
-        std::memcpy(bytes.data() + position, &block, sizeof(block));
-        std::ranges::fill(std::span{instance_offsets_}.subspan(first, count),
-                          static_cast<std::uint32_t>(position));
-        position += stride;
+        if (usage & kInstanced) {
+            // Native placements supply their own tinted RGB while retaining shared alpha.
+            block.parameters_[0] = {1, 1, 1, block.parameters_[0].w};
+            std::memcpy(bytes.data() + position, &block, sizeof(block));
+            instance_offsets_[i] = static_cast<std::uint32_t>(position);
+            position += stride;
+        }
     }
 }
 
@@ -191,16 +234,19 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout) {
  * @param draw Draw whose geometry, material or pose is being prepared.
  * @param lighting Scene-view lighting index used to select the uniform block.
  * @param instanced Whether per-instance RGB replaces the uniform material RGB.
+ * @param clipping Index of the material planes or the empty record.
  */
 void VulkanLitFrame::Bind(
     VkCommandBuffer  commands,
     VkPipelineLayout layout,
     std::size_t      draw,
     std::size_t      lighting,
-    bool             instanced) const noexcept {
+    bool             instanced,
+    unsigned         clipping) const noexcept {
     const std::array offsets{
         instanced ? instance_offsets_[draw] : offsets_[draw],
-        static_cast<std::uint32_t>(lighting * lighting_stride_)};
+        static_cast<std::uint32_t>(lighting * lighting_stride_),
+        static_cast<std::uint32_t>(clipping_base_ + clipping * clipping_stride_)};
     vkCmdBindDescriptorSets(
         commands,
         VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -216,11 +262,18 @@ void VulkanLitFrame::Bind(
  * @brief Bind only the View mapping for a fragment that does not read surface uniforms.
  * @param commands Recording command buffer.
  * @param layout Pipeline layout using the shared dynamic binding.
- * @param lighting View index used to select the scene's fog block.
+ * @param lighting View index used to select the scene raster block.
+ * @param clipping Material planes for the current camera or light.
  */
 void VulkanLitFrame::BindView(
-    VkCommandBuffer commands, VkPipelineLayout layout, std::size_t lighting) const noexcept {
-    const std::array offsets{0u, static_cast<std::uint32_t>(lighting * lighting_stride_)};
+    VkCommandBuffer  commands,
+    VkPipelineLayout layout,
+    std::size_t      lighting,
+    unsigned         clipping) const noexcept {
+    const std::array offsets{
+        0u,
+        static_cast<std::uint32_t>(lighting * lighting_stride_),
+        static_cast<std::uint32_t>(clipping_base_ + clipping * clipping_stride_)};
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
                             2, 1, &descriptor_, offsets.size(), offsets.data());
 }

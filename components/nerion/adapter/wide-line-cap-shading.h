@@ -117,26 +117,37 @@ float NxrSolidLineCoverage(float2 a, float2 b, float radius, bool joinedStart, b
 
 // A disk swept along the segment generates both straight sides and both round caps.
 // Work in the ordered dominant axis so the intersection remains stable at steep angles.
+float4 NxrQuadCapsuleEdge(float4 x, float tangent, float span, float slope,
+                         float radiusSquared, float y, float side) {
+    // Each lane samples a different slice. Clamp the tangent center to switch
+    // seamlessly between the straight side of the stroke and either endpoint arc.
+    float4 centers = clamp(x + tangent, 0.0, span);
+    float4 offsets = x - centers;
+    float4 heights = sqrt(max(radiusSquared - offsets * offsets, 0.0));
+    return y + centers * slope + side * heights;
+}
+
 float NxrIntegrateQuadCapsule(float2 a, float2 b, float radius, float2 direction, float inverseX) {
     // Retain the original eight midpoint samples across the shared X range of the pixel and stroke.
     float first = max(-0.5, a.x - radius);
     float last = min(0.5, b.x + radius);
-    float step = max(0.0, last - first) / 8.0;
+    if (last <= first) {
+        return 0.0;
+    }
+    float step = (last - first) / 8.0;
     float span = b.x - a.x;
     float slope = direction.y * inverseX;
     float radiusSquared = radius * radius;
-    float2 sign = float2(-1.0, 1.0);
-    float2 tangentOffset = sign * (radius * direction.y);
+    float tangentOffset = radius * direction.y;
     float area = 0.0;
-    for (int slice = 0; slice < 8; ++slice) {
-        float x = first + (float(slice) + 0.5) * step - a.x;
-        // The tangent sets each extremal disk center. Clamping it selects the endpoint arc
-        // whenever the tangent lies beyond the segment.
-        float2 center = clamp(x + tangentOffset, 0.0, span);
-        float2 offset = x - center;
-        float2 height = sqrt(max(radiusSquared - offset * offset, 0.0));
-        float2 edge = a.y + center * slope + sign * height;
-        area += max(0.0, min(0.5, edge.y) - max(-0.5, edge.x));
+    for (int slice = 0; slice < 8; slice += 4) {
+        // Evaluate four independent chords at a time to reduce loop control and
+        // expose the square roots to the scheduler. Add their areas in sample order.
+        float4 x = first + (float(slice) + float4(0.5, 1.5, 2.5, 3.5)) * step - a.x;
+        float4 low = NxrQuadCapsuleEdge(x, -tangentOffset, span, slope, radiusSquared, a.y, -1.0);
+        float4 high = NxrQuadCapsuleEdge(x, tangentOffset, span, slope, radiusSquared, a.y, 1.0);
+        float4 widths = max(min(high, 0.5) - max(low, -0.5), 0.0);
+        area = ((area + widths.x) + widths.y) + widths.z + widths.w;
     }
     return clamp(area * step, 0.0, 1.0);
 }
@@ -167,14 +178,34 @@ float NxrQuadLineCoverage(float2 a, float2 b, float radius, float2 direction, fl
     float along = dot(-a, direction);
     // Use the exact strip area when the entire pixel projects between the endpoint planes.
     if (along >= extent && along <= segmentLength - extent) {
+        if (abs(side) + extent <= radius) {
+            return 1.0;
+        }
         return clamp(NxrQuadPixelArea(radius - side, extent, minor, inverseExtent) -
                      NxrQuadPixelArea(-radius - side, extent, minor, inverseExtent), 0.0, 1.0);
+    }
+    // If the nearest point on the segment is beyond the pixel's circumscribed disk,
+    // none of the pixel can contribute. Leave the eight-slice integral for the actual edge.
+    float endDistance = max(max(-along, along - segmentLength), 0.0);
+    float reach = radius + 0.707107 + 1e-6;
+    if (side * side + endDistance * endDistance > reach * reach) {
+        return 0.0;
     }
     return NxrIntegrateQuadCapsule(a, b, radius, direction, inverseExtent.x);
 }
 
-// Intersect the flat-ended dash with the pixel square. When the footprint crosses a side
-// and a cap together, multiplying separate coverages gives the wrong corner area.
+// Integrate two linear edges between the pixel's horizontal boundaries. The endpoint heights
+// use [0, 1] coordinates and are ordered by height, even for a falling edge. Remove the width
+// below zero, add the fully covered plateau, and integrate the remaining trapezoid.
+float2 NxrDashEdgeArea(float2 low, float2 high, float2 width, float inverseSlope) {
+    float2 emptyWidth = clamp(-low * inverseSlope, float2(0.0), width);
+    float2 fullWidth = clamp((high - 1.0) * inverseSlope, float2(0.0), width);
+    float2 heights = clamp(low, 0.0, 1.0) + clamp(high, 0.0, 1.0);
+    return fullWidth + 0.5 * heights * max(width - emptyWidth - fullWidth, 0.0);
+}
+
+// Intersect a flat-ended dash with the pixel square. Its area is the integral between
+// the clipped upper and lower edges, each of which consists of two straight sections.
 float NxrFlatLineCoverage(float2 direction, float side, float radius, float2 span) {
     float2 normal = float2(direction.y, -direction.x);
     float extent = 0.5 * (abs(direction.x) + abs(direction.y));
@@ -187,31 +218,52 @@ float NxrFlatLineCoverage(float2 direction, float side, float radius, float2 spa
     if (abs(side) + extent <= radius) {
         return NxrLineBandCoverage(-0.5 * (span.x + span.y), 0.5 * (span.y - span.x), direction);
     }
-    float2 a = direction * span.x - normal * side;
-    float2 b = direction * span.y - normal * side;
+    // The square is invariant under axis swaps and reflections. Canonicalize to
+    // direction.x >= direction.y >= 0. A reflection flips the signed normal coordinate.
     if (abs(direction.y) > abs(direction.x)) {
-        a = a.yx;
-        b = b.yx;
         direction = direction.yx;
+        side = -side;
     }
-    if (direction.x < 0.0) {
-        float2 swap = a;
-        a = b;
-        b = swap;
-        direction = -direction;
+    if ((direction.x < 0.0) != (direction.y < 0.0)) {
+        side = -side;
     }
-    // Clip the X range before integrating so narrow dashes are sampled even at subpixel widths.
-    float spread = radius * abs(direction.y);
-    float first = max(-0.5, a.x - spread);
-    float last = min(0.5, b.x + spread);
-    float step = max(0.0, last - first) / 8.0;
-    float4 parameters = NxrLineSliceParameters(direction, span.y - span.x, radius);
-    float area = 0.0;
-    for (int slice = 0; slice < 8; ++slice) {
-        float2 interval = NxrLineBodySlice(first + (float(slice) + 0.5) * step, a, b, parameters);
-        area += max(0.0, min(0.5, interval.y) - max(-0.5, interval.x));
+    direction = abs(direction);
+    normal = float2(direction.y, -direction.x);
+
+    // No pixel point projects beyond these bounds along either stroke axis. Limiting both
+    // intervals also keeps the corner arithmetic local for long dashes and very wide strokes.
+    span = clamp(span, -extent, extent);
+    float2 band = clamp(float2(-radius - side, radius - side), -extent, extent);
+    float2 left = direction * span.x + normal * band.x;
+    float2 upper = direction * span.y + normal * band.x;
+    float2 lower = direction * span.x + normal * band.y;
+    float2 right = direction * span.y + normal * band.y;
+    float first = max(-0.5, left.x);
+    float last = min(0.5, right.x);
+    if (last <= first) {
+        return 0.0;
     }
-    return clamp(area * step, 0.0, 1.0);
+
+    // Keep upper and lower edges in the two lanes. The rising sections are parallel to
+    // the stroke, and the falling sections follow its perpendicular ends.
+    float2 hinge = float2(upper.x, lower.x);
+    float2 height = float2(upper.y, lower.y) + 0.5;
+    float2 cut = clamp(hinge, first, last);
+    float rise = direction.y / direction.x;
+    float fall = direction.x / max(direction.y, 1e-7);
+    float2 risingStart = float2(first, cut.y);
+    float2 risingEnd = float2(cut.x, last);
+    float2 fallingStart = float2(cut.x, first);
+    float2 fallingEnd = float2(last, cut.y);
+    float2 risingArea = NxrDashEdgeArea(height + (risingStart - hinge) * rise,
+                                       height + (risingEnd - hinge) * rise,
+                                       risingEnd - risingStart, fall);
+    // At an axis-aligned edge the falling sections have zero width.
+    float2 fallingArea = NxrDashEdgeArea(height - (fallingEnd - hinge) * fall,
+                                        height - (fallingStart - hinge) * fall,
+                                        fallingEnd - fallingStart, rise);
+    float2 area = risingArea + fallingArea;
+    return clamp(area.x - area.y, 0.0, 1.0);
 }
 
 // Anchor the local phase at this pixel and clip each visible dash to the geometric segment.

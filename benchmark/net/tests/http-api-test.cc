@@ -1,7 +1,9 @@
 #include <net/net.h>
 
 #include "http-download-test.h"
+#include "../../../components/net/protocol/http/http-completion.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -264,6 +266,68 @@ void TestConnectivity(std::string_view origin) {
            "Destruction did not cancel a pending ping");
 }
 
+/**
+ * @brief Bound Ping submissions while the shared callback dispatcher is occupied.
+ */
+void TestPingCallbackBackpressure() {
+    constexpr std::size_t kAdmissionLimit = 8192;
+    PingClient            ping;
+    std::promise<void>    release;
+    auto                  held = ping.PingAsync(
+        "unsupported://hold", [gate = release.get_future().share()](PingResult) { gate.wait(); });
+
+    // This batch cannot fit alongside the held callback. Reject it before publishing any result.
+    const std::vector<std::string_view> targets(kAdmissionLimit, "unsupported://probe");
+    const auto                          delivered = std::make_shared<std::atomic<std::size_t>>(0);
+    bool                                rejected  = false;
+    try {
+        static_cast<void>(
+            ping.PingAllAsync(targets, [delivered](std::size_t, PingResult) { ++*delivered; }));
+    } catch (const Error& error) {
+        rejected = error.Kind() == ErrorKind::BACKPRESSURE;
+    }
+    release.set_value();
+    Take(held, "Held Ping callback did not finish");
+    Expect(rejected && delivered->load() == 0, "A saturated Ping callback batch was admitted");
+
+    auto recovery =
+        ping.PingAllAsync(targets, [delivered](std::size_t, PingResult) { ++*delivered; });
+    Take(recovery.back(), "Ping callback capacity did not recover");
+    Expect(delivered->load() == targets.size(), "Ping lost callbacks after capacity recovered");
+}
+
+/**
+ * @brief Confirm that finished HTTP dispatch returns its slot before publishing completion.
+ */
+void TestHttpCallbackAdmissionRecovery() {
+    constexpr std::size_t                                     kAdmissionLimit = 8192;
+    std::vector<std::shared_ptr<Net::Detail::HttpCompletion>> admitted;
+    admitted.reserve(kAdmissionLimit);
+    auto completed = std::make_shared<Net::Detail::HttpCompletion>(
+        RequestCallbacks{.on_response_ = [](const Response&) {}});
+    for (std::size_t index = 1; index < kAdmissionLimit; ++index) {
+        admitted.push_back(std::make_shared<Net::Detail::HttpCompletion>(RequestCallbacks{}));
+    }
+    auto ready = completed->GetFuture();
+    completed->Complete(Response{});
+    Take(ready, "HTTP callback did not complete");
+
+    // A reactor can still own the completed operation when its waiter submits another one.
+    auto replacement = std::make_shared<Net::Detail::HttpCompletion>(
+        RequestCallbacks{.on_error_ = [](const Error&) {}});
+    auto finished = replacement->GetFuture();
+    replacement->Fail(std::make_exception_ptr(Error(ErrorKind::CANCELLED, "Test cancellation")));
+    ExpectError(
+        [&] { Take(finished, "Replacement HTTP error callback did not complete"); },
+        ErrorKind::CANCELLED);
+
+    auto withoutHandler = std::make_shared<Net::Detail::HttpCompletion>(RequestCallbacks{});
+    auto noDispatch     = withoutHandler->GetFuture();
+    withoutHandler->Complete(Response{});
+    Take(noDispatch, "HTTP completion without a handler did not settle");
+    static_cast<void>(std::make_shared<Net::Detail::HttpCompletion>(RequestCallbacks{}));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -276,10 +340,26 @@ int main(int argc, char** argv) {
         TestRequests(argv[1]);
         TestUploadLimits(argv[1]);
         TestConnectivity(argv[1]);
+        TestPingCallbackBackpressure();
+        TestHttpCallbackAdmissionRecovery();
         if (argc == 5) {
             const std::string_view endpoint = argv[3];
             const auto origin = endpoint.starts_with("https://") ? std::string(endpoint)
                                                                   : "https://localhost:" + std::string(endpoint);
+            auto deferredTrust = XOS::Common::TemporaryDirectory::Create();
+            Expect(static_cast<bool>(deferredTrust), "Could not create a deferred trust fixture directory");
+            const auto deferredCa = deferredTrust.GetValue().Path() / "ca.pem";
+            Net::PingClient lazy(deferredCa);
+            const auto loopback = lazy.Ping("127.0.0.1");
+            if (std::getenv("NET_REQUIRE_ICMP") || loopback.status_ != Net::PingStatus::UNAVAILABLE) {
+                Expect(loopback.IsReachable(), "An IP ping could not run without its HTTPS CA file");
+            }
+            Expect(!lazy.Ping(origin + "/api/inspect").IsReachable(),
+                   "HTTPS ping succeeded before its configured CA file existed");
+            std::filesystem::copy_file(argv[4], deferredCa);
+            Expect(lazy.Ping(origin + "/api/inspect").IsReachable(),
+                   "HTTPS ping did not recover after its CA file became available");
+
             Net::Client tls({.base_url_ = origin + "/api", .ca_file_ = argv[4]});
             auto response = tls.PostJson("/echo", R"({"authenticated":true})");
             const auto body = response.Json();

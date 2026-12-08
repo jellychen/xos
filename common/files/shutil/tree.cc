@@ -11,6 +11,7 @@
 #include "../../thread/scoped-blocking-call.h"
 
 #include <algorithm>
+#include <span>
 
 namespace XOS::Common::Shutil {
 namespace {
@@ -19,20 +20,26 @@ using namespace Detail;
 namespace Fs = std::filesystem;
 
 /**
- * @brief Check whether an existing destination ancestor aliases the source directory.
- * @param root Native identity of the source directory.
+ * @brief Check whether the resolved destination is inside an active source directory.
+ * @param sources Identities of the source directory and its active ancestors.
  * @param destination Proposed output path.
  * @return Empty code for disjoint paths or an error for nested copies or inaccessible ancestors.
  */
-std::error_code CheckSeparate(const Path::FileStat& root, const NativePath& destination) {
-    std::error_code error;
-    auto            current = Fs::absolute(destination, error);
-    if (error) {
-        return error;
+std::error_code CheckSeparate(
+    std::span<const Path::FileStat> sources,
+    const NativePath&               destination) {
+    // Resolve links even when the last target is missing. Opening it for writing can create
+    // a new file inside the source through an otherwise dangling link.
+    const auto resolved = Path::RealPath(destination, Path::RealPathMode::ALLOW_MISSING);
+    if (!resolved) {
+        return resolved.GetError();
     }
+    auto current = Path::Detail::MakeNative(resolved.GetValue());
     while (!current.empty()) {
         const auto info = Path::Stat(current);
-        if (info && Path::SameStat(root, info.GetValue())) {
+        if (info && std::any_of(sources.begin(), sources.end(), [&](const Path::FileStat& source) {
+                return Path::SameStat(source, info.GetValue());
+            })) {
             return Error(std::errc::invalid_argument);
         }
         if (!info && info.GetError() != std::errc::no_such_file_or_directory &&
@@ -54,13 +61,15 @@ std::error_code CheckSeparate(const Path::FileStat& root, const NativePath& dest
  * @param to Output directory.
  * @param options Borrowed tree settings.
  * @param ancestors Identity stack for link cycle detection.
+ * @param sourceLink Whether this source was reached through a followed link.
  * @return Empty code on success or the first failing operation.
  */
 std::error_code CopyDirectory(
     const NativePath&            from,
     const NativePath&            to,
     const TreeOptions&           options,
-    std::vector<Path::FileStat>& ancestors) {
+    std::vector<Path::FileStat>& ancestors,
+    bool                         sourceLink = false) {
     const auto identity = Path::Stat(from);
     if (!identity) {
         return identity.GetError();
@@ -72,7 +81,17 @@ std::error_code CopyDirectory(
         return Error(std::errc::too_many_symbolic_link_levels);
     }
     ancestors.push_back(identity.GetValue());
-    const ScopeExit        leave([&ancestors]() noexcept { ancestors.pop_back(); });
+    const ScopeExit leave([&ancestors]() noexcept { ancestors.pop_back(); });
+
+    // Ordinary descendants inherit the root check. A followed link or an existing
+    // destination directory link can change the source or destination ancestry.
+    if (ancestors.size() == 1 || sourceLink ||
+        (options.dirs_exist_ok_ && (Path::IsLink(to) || Path::IsJunction(to)))) {
+        if (const auto overlap = CheckSeparate(ancestors, to)) {
+            return overlap;
+        }
+    }
+
     std::error_code        error;
     Fs::directory_iterator entries(from, error);
     if (error) {
@@ -125,16 +144,13 @@ std::error_code CopyDirectory(
             return statusError;
         }
         if (Fs::is_directory(status)) {
-            if (link) {
-                const auto identity = Path::Stat(source);
-                if (!identity) {
-                    return identity.GetError();
-                }
-                if (const auto nested = CheckSeparate(identity.GetValue(), target)) {
-                    return nested;
-                }
+            return CopyDirectory(source, target, options, ancestors, link);
+        }
+        // An existing file link in a merge can also redirect writes into the source.
+        if (options.dirs_exist_ok_ && Path::IsLink(target)) {
+            if (const auto overlap = CheckSeparate(ancestors, target)) {
+                return overlap;
             }
-            return CopyDirectory(source, target, options, ancestors);
         }
         const auto copy =
             options.copy_function_ ? options.copy_function_(source, target) : Copy2(source, target);
@@ -186,13 +202,6 @@ FileResult CopyTree(Path::PathView source, Path::PathView destination, const Tre
         const auto& to   = Path::Detail::BorrowNative(destination, targetStorage);
         if (!IsValidFilePath(from) || !IsValidFilePath(to)) {
             return FileResult::Failure(Error(std::errc::invalid_argument));
-        }
-        const auto root = Path::Stat(from);
-        if (!root) {
-            return FileResult::Failure(root.GetError());
-        }
-        if (const auto unsafe = CheckSeparate(root.GetValue(), to)) {
-            return FileResult::Failure(unsafe);
         }
         std::vector<Path::FileStat> ancestors;
         const auto                  error = CopyDirectory(from, to, options, ancestors);

@@ -48,8 +48,8 @@ float4 NxrShadowMaterialColor(NXR_SHADOW_MATERIAL_PARAMETERS float4 raster,
     }
 #endif
     float coverage = opacity * (1.0 - visibility);
-    float fog = NxrFogVisibility(raster, lighting.fog, fogDisabled);
-    return NxrFogged(float4(tint * coverage, coverage), lighting.fog, fog);
+    float fog = NxrFogVisibility(raster, lighting.raster.fog, fogDisabled);
+    return NxrFogged(float4(tint * coverage, coverage), lighting.raster.fog, fog);
 }
 )shader";
 

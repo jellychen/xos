@@ -10,6 +10,7 @@
 #include "mesh-instances.h"
 #include "../../../fog-shading.h"
 #include "../../../glsl-texture-uv.h"
+#include "../../../scene-raster-uniforms.h"
 
 #include <string>
 #include <string_view>
@@ -19,22 +20,24 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Provide the SceneLighting prefix to an unlit fragment stage.
  * @param source GLSL declaring high precision before its uniforms and entry point.
- * @return Source sharing the fog buffer bound by the scene pass.
+ * @return Source sharing the raster uniform block bound by the scene pass.
  */
-inline std::string GlesFogFragment(std::string source) {
+inline std::string GlesSceneFragment(std::string source) {
     constexpr std::string_view precision = "precision highp float;\n";
     const auto offset = source.find(precision) + precision.size();
     source.insert(offset, std::string{"#define float4 vec4\n#define NXR_FOG_BOTTOM_UP\n"} +
-        fogShading + "layout(std140) uniform FogBlock { NxrFogData sceneFog; };\n");
+        fogShading + sceneRasterShading +
+        "layout(std140) uniform SceneRasterBlock { NxrSceneRaster sceneRaster; };\n"
+        "layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n");
     return source;
 }
 
 /**
  * @brief Assemble the unlit vertex stage with the same deformation as the lit stage.
- * @param instanced Whether the vertex stage reads matrices by native instance ID.
+ * @param instanceCapacity Native instance block capacity, or zero for individual draws.
  */
-inline std::string GlesMeshVertex(bool instanced = false) {
-    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanced) +
+inline std::string GlesMeshVertex(unsigned instanceCapacity = 0) {
+    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanceCapacity) +
         glslTextureUv + R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
@@ -46,23 +49,29 @@ uniform vec4 baseUv[2];
 uniform mat4 transform;
 out vec2 texcoord;
 out vec4 interpolatedColor;
+out vec3 hashPosition;
 void main() {
+    hashPosition = position;
 #ifdef NXR_MESH_INSTANCES
     NxrRasterInstance instance = instances[gl_InstanceID];
-    vec4 local = vec4(position, 1.0);
-    gl_Position = instance.transform * local;
-    interpolatedColor = vertexColor * instance.tint;
+    vec3 displaced = position;
+    vec3 normal = vec3(0.0), tangent = vec3(0.0);
+    interpolatedColor = vertexColor;
+    uvec2 morph = floatBitsToUint(instance.normal[3].xy);
+    NxrApplyMorphRange(morph.x, morph.y, displaced, normal, tangent, interpolatedColor);
+    gl_Position = instance.transform * vec4(displaced, 1.0);
+    interpolatedColor *= instance.tint;
 #else
     vec3 displaced = position;
     vec3 normal = vec3(0.0);
     vec3 tangent = vec3(0.0);
-    NxrApplyMorph(displaced, normal, tangent);
+    interpolatedColor = vertexColor;
+    NxrApplyMorph(displaced, normal, tangent, interpolatedColor);
     vec4 local = vec4(displaced, 1.0);
     if (skinned) {
         local = NxrSkinMatrix() * local;
     }
     gl_Position = transform * local;
-    interpolatedColor = vertexColor;
 #endif
     gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
     bool secondary = baseUv[1].w > 0.0;
@@ -77,6 +86,7 @@ inline constexpr auto glesMeshFragment = R"glsl(#version 300 es
 precision highp float;
 in vec2 texcoord;
 in vec4 interpolatedColor;
+in vec3 hashPosition;
 uniform vec4 tint;
 uniform float alphaThreshold;
 uniform bool noFog;
@@ -88,6 +98,12 @@ uniform vec4 planarDepth[3];
 #endif
 layout(location=0) out vec4 outputColor;
 void main() {
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        gl_FragCoord, sceneRaster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard;
+    }
     if (baseUv[0].w == -2.0) {
         // The reflected camera mirrors X. Remove beauty jitter to sample its centered capture.
         vec2 source = gl_FragCoord.xy * baseUv[0].xy - baseUv[1].xy;
@@ -117,13 +133,39 @@ void main() {
         return;
     }
     vec4 texel = texture(image, texcoord) * interpolatedColor;
+    if (rasterMaterial.coverage.z > 0.0) {
+        float alpha = tint.a * texel.a * clipCoverage;
+        if (alphaToCoverage) {
+            alpha = NxrAlphaCoverage(alpha, alphaThreshold);
+        }
+        float threshold = NxrAlphaHashThreshold(hashPosition);
+        if (alpha < threshold || (!alphaToCoverage && alpha < alphaThreshold)) {
+            discard;
+        }
+        float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, noFog);
+        bool blend = rasterMaterial.coverage.y > 0.0;
+        outputColor = NxrCoverageColor(vec4(texel.rgb * tint.rgb, blend ? alpha : 1.0),
+                                       sceneRaster.fog, visibility, blend);
+        return;
+    }
+    if (alphaToCoverage) {
+        float coverage = tint.a * clipCoverage * (alphaThreshold == -1.0 ? 1.0 : texel.a);
+        float alpha = NxrAlphaCoverage(coverage, alphaThreshold);
+        if (alpha == 0.0) {
+            discard;
+        }
+        float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, noFog);
+        outputColor = NxrCoverageColor(vec4(texel.rgb * tint.rgb, alpha), sceneRaster.fog,
+                                       visibility, rasterMaterial.coverage.y > 0.0);
+        return;
+    }
     // Compare original coverage before applying opacity so fading keeps the cutout shape.
     if (texel.a < alphaThreshold) {
         discard;
     }
     float alpha = tint.a * (alphaThreshold < -1.0 ? texel.a : 1.0);
-    float visibility = NxrFogVisibility(gl_FragCoord, sceneFog, noFog);
-    outputColor = NxrFogged(vec4(texel.rgb * tint.rgb * alpha, alpha), sceneFog, visibility);
+    float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog, noFog);
+    outputColor = NxrFogged(vec4(texel.rgb * tint.rgb * alpha, alpha), sceneRaster.fog, visibility);
 }
 )glsl";
 

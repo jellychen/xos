@@ -23,7 +23,7 @@ class SkCanvas;
 namespace XOS::UI::Detail {
 
 /**
- * @brief Retains an immutable drawing and rasterizes only intersecting physical tiles.
+ * @brief Caches visible physical tiles with optional reuse of a full command recording.
  */
 class TileCache final {
 public:
@@ -40,7 +40,7 @@ public:
      * @param canvas Destination in view-local coordinates.
      * @param bounds Clipped view-local drawing bounds.
      * @param revision Content revision for invalidating obsolete raster data.
-     * @param paint Callback recording the view, with the missing tiles for a localized repaint.
+     * @param paint Callback drawing the view, with optional regions for a localized repaint.
      * @return True when the cached rendering was used.
      */
     bool Draw(
@@ -118,7 +118,7 @@ private:
     std::optional<std::uint64_t> deferred_revision_;
 
     /**
-     * @brief True after the last recording was used by more than one paint.
+     * @brief True after a subsequent paint matches the prepared content revision.
      */
     bool reused_recording_ = false;
 
@@ -133,7 +133,7 @@ private:
     GrDirectContext::DirectContextID device_;
 
     /**
-     * @brief Drawing commands shared by all raster tiles within one revision.
+     * @brief Whole-scene commands retained when the viewport covers much of the grid.
      */
     sk_sp<SkPicture> picture_;
 

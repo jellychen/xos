@@ -15,6 +15,11 @@ typedef struct MiniOSPthreadAttr pthread_attr_t;
 MINIOS_POSIX_BEGIN
 
 /**
+ * @brief Returns the calling thread identity.
+ */
+pthread_t pthread_self(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
  * @brief Creates a joinable thread in the current address space.
  * @param thread Destination for the new thread ID.
  * @param attributes Null to use the default attributes.

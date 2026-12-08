@@ -3,9 +3,7 @@
  * @brief Implements regular-file operations on POSIX descriptors.
  */
 
-#if defined(__linux__) && !defined(_FILE_OFFSET_BITS)
-#define _FILE_OFFSET_BITS 64
-#endif
+#include "large-file-offsets.h"
 
 #include "file-native.h"
 

@@ -343,28 +343,40 @@ VkImageView VulkanTextureCache::Prepare(
             frame.draws_[i] = retain(material.map_) + 1;
         }
     }
-    const auto                                                        basicCount = next.size();
+    const auto basicCount = next.size();
     std::map<std::array<std::size_t, vulkanLitMapCount>, std::size_t> sets;
+    // View and shadow commands can share a descriptor for the same stored draw packet.
+    const auto prepareLit = [&](std::size_t index, const std::shared_ptr<const Texture>& environment) {
+        const auto& draw = plan.draws_[index];
+        const auto& data = material_data_.Get(MaterialDataLayout{draw.material_.Standard()});
+        const auto  maps = VulkanLitMaps(draw, environment, data);
+        std::array<std::size_t, vulkanLitMapCount> key;
+        std::ranges::transform(maps, key.begin(), [&](const auto* map) { return retain(*map); });
+        const auto [entry, added] = sets.try_emplace(key, frame.next_lit_maps_.size());
+        if (added) {
+            frame.next_lit_maps_.push_back(key);
+        }
+        frame.draws_[index] = basicCount + entry->second + 1;
+    };
     for (const auto& operation : plan.passes_) {
         const auto* pass = std::get_if<DrawPass>(&operation);
         if (!pass) {
             continue;
         }
         for (std::size_t i = pass->first_; i < pass->first_ + pass->count_; ++i) {
-            const auto& draw = plan.draws_[i];
-            if (!draw.material_.UsesSurfaceShader()) {
-                continue;
+            // Jittered samples and the rear-glass capture reuse this draw and its environment.
+            if (frame.draws_[i] <= basicCount && plan.draws_[i].material_.UsesSurfaceShader()) {
+                prepareLit(i, pass->environment_);
             }
-            const auto& data = material_data_.Get(MaterialDataLayout{draw.material_.Standard()});
-            const auto maps = VulkanLitMaps(draw, pass->environment_, data);
-            std::array<std::size_t, vulkanLitMapCount> key;
-            std::ranges::transform(
-                maps, key.begin(), [&](const auto* map) { return retain(*map); });
-            const auto [entry, added] = sets.try_emplace(key, frame.next_lit_maps_.size());
-            if (added) {
-                frame.next_lit_maps_.push_back(key);
+        }
+    }
+    for (const auto& shadow : plan.shadow_plans_) {
+        // Standalone casters can sample alpha or displacement. Their depth shaders need no IBL.
+        const auto end = shadow->standalone_first_ + shadow->standalone_count_;
+        for (auto index = shadow->standalone_first_; index < end; ++index) {
+            if (plan.draws_[index].material_.UsesSurfaceShader()) {
+                prepareLit(index, {});
             }
-            frame.draws_[i] = basicCount + entry->second + 1;
         }
     }
     // Keep standalone post inputs beyond the material prefix so changing grades can reuse

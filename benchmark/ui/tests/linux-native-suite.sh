@@ -2,15 +2,31 @@
 # Run native Linux regressions and the 50,000-row benchmark on private desktop sessions.
 set -eu
 
-if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] ||
-   { [ "$#" -eq 3 ] && [ "$3" != --verify-performance ]; }; then
-    echo 'Usage: linux-native-suite.sh UI_TESTS UI_CHAT_DEMO [--verify-performance]' >&2
+usage() {
+    echo 'Usage: linux-native-suite.sh UI_TESTS UI_CHAT_DEMO [--verify-performance] [--x11-display=DISPLAY]' >&2
     exit 2
+}
+
+if [ "$#" -lt 2 ]; then
+    usage
 fi
 
 tests=$(realpath -- "$1")
 chat=$(realpath -- "$2")
 shift 2
+verify=
+x11_display=
+for option do
+    case "$option" in
+        --verify-performance) verify=$option ;;
+        --x11-display=?*) x11_display=${option#--x11-display=} ;;
+        *) usage ;;
+    esac
+done
+set --
+if [ -n "$verify" ]; then
+    set -- "$verify"
+fi
 test -x "$tests" && test -x "$chat" || {
     echo 'Build ui_tests and ui_chat_demo before running the Linux native suite.' >&2
     exit 2
@@ -68,6 +84,15 @@ run "Wayland text-input-v3" sh "$sources/wayland-ime.sh" "$tests" "$xdg_shell" "
 run "Wayland configure CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu
 run "Wayland GPU request with CPU fallback" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" gpu
 run "Wayland 2x native EGL and GPU tiles" sh "$sources/wayland-native-tiles.sh" "$tests"
-run "X11 chat performance" python3 "$sources/chat-native-keys.py" "$chat" x11 "$@"
+if [ -n "$x11_display" ]; then
+    run "X11 chat performance" env DISPLAY="$x11_display" python3 "$sources/chat-native-keys.py" \
+        --private-display "$chat" x11 "$@"
+else
+    run "X11 chat performance (Xvfb)" python3 "$sources/chat-native-keys.py" "$chat" x11
+    if [ -n "$verify" ]; then
+        echo 'Strict X11 performance needs --x11-display pointing to a private X server with a refresh rate.' >&2
+        result=1
+    fi
+fi
 run "Wayland chat performance" python3 "$sources/chat-native-keys.py" "$chat" wayland "$@"
 exit "$result"

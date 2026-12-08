@@ -47,8 +47,10 @@ int ChangeInterest(int queue, int operation, int fd, epoll_event* event) noexcep
  */
 short ReadinessMask(std::uint32_t events) noexcept {
     return static_cast<short>(
-        ((events & EPOLLIN) != 0 ? POLLIN : 0) | ((events & EPOLLOUT) != 0 ? POLLOUT : 0) |
-        ((events & EPOLLHUP) != 0 ? POLLHUP : 0) | ((events & EPOLLERR) != 0 ? POLLERR : 0));
+        ((events & (EPOLLIN | EPOLLRDHUP)) != 0 ? POLLIN : 0) |
+        ((events & EPOLLOUT) != 0 ? POLLOUT : 0) |
+        ((events & (EPOLLHUP | EPOLLRDHUP)) != 0 ? POLLHUP : 0) |
+        ((events & EPOLLERR) != 0 ? POLLERR : 0));
 }
 
 }  // namespace
@@ -92,7 +94,9 @@ void IoPoller::OpenNative() {
  */
 std::error_code IoPoller::RegisterNative(std::uint64_t id, int fd, short mask) noexcept {
     epoll_event event{};
-    event.events = ((mask & POLLIN) != 0 ? EPOLLIN : 0U) | ((mask & POLLOUT) != 0 ? EPOLLOUT : 0U);
+    // A peer that shuts down writing produces read EOF without necessarily producing EPOLLHUP.
+    event.events = ((mask & POLLIN) != 0 ? (EPOLLIN | EPOLLRDHUP) : 0U) |
+                   ((mask & POLLOUT) != 0 ? EPOLLOUT : 0U);
     event.data.u64  = id;
     const int error = ChangeInterest(wait_fd_, EPOLL_CTL_ADD, fd, &event);
     if (error == EPERM) {

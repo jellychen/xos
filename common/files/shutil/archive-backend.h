@@ -15,9 +15,14 @@ namespace XOS::Common::Shutil::Detail {
  */
 struct BuiltinArchive {
     /**
-     * @brief Public format name, suffix including its dot, and archiver format flag.
+     * @brief Public format name, canonical suffix including its dot, and writer flag.
      */
     std::string_view name_, extension_, flag_;
+
+    /**
+     * @brief Additional suffix accepted when selecting a reader, or empty.
+     */
+    std::string_view alias_;
 };
 
 /**

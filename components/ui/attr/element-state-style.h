@@ -7,6 +7,7 @@
 #define NXR_UI_ATTR_ELEMENT_STATE_STYLE_H
 
 #include "include/core/SkColor.h"
+#include "include/core/SkMatrix.h"
 
 #include <optional>
 
@@ -30,6 +31,11 @@ struct ElementStateStyle {
      * @brief Fraction of this subtree's fully composited output to show.
      */
     std::optional<float> opacity_;
+
+    /**
+     * @brief Element-local affine matrix applied after layout.
+     */
+    std::optional<SkMatrix> transform_;
 };
 
 }

@@ -7,7 +7,7 @@
 #define NXR_ADAPTER_SCENE_LIGHTING_H
 
 #include "../core/matrix.h"
-#include "fog-uniforms.h"
+#include "scene-raster-uniforms.h"
 
 #include <glm/vec4.hpp>
 
@@ -25,9 +25,9 @@ struct alignas(16) SceneLighting {
     static constexpr int capacity_ = 64;
 
     /**
-     * @brief Shared fog prefix. Unlit fragments can bind only these first three vectors.
+     * @brief Shared clipping and fog prefix used by unlit and lit fragments.
      */
-    FogUniforms fog_{};
+    SceneRasterUniforms raster_{};
 
     /**
      * @brief Camera's world XYZ and the punctual light count in W.
@@ -103,15 +103,17 @@ struct alignas(16) SceneLighting {
 };
 
 static_assert(SceneLighting::capacity_ % 4 == 0);
-static_assert(sizeof(SceneLighting) ==
-              (25 + 3 * SceneLighting::capacity_ + SceneLighting::capacity_ / 4) * 16);
+static_assert(
+    sizeof(SceneLighting) ==
+    sizeof(SceneRasterUniforms) +
+        (22 + 3 * SceneLighting::capacity_ + SceneLighting::capacity_ / 4) * 16);
 
 /**
  * @brief Native shader layout of the preceding View block.
  */
 inline constexpr auto litLightingType = R"shader(
 struct Lighting {
-    NxrFogData fog;
+    NxrSceneRaster raster;
     float4 camera;
     float4 ambient;
     float4 environment;

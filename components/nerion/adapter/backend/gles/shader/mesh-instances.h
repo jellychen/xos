@@ -13,22 +13,22 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Number of placements fitting inside the GLES 3 minimum uniform block size.
+ * @brief Fallback batch capacity fitting inside the GLES 3 minimum uniform block size.
  */
-inline constexpr unsigned kGlesMeshInstances = 64;
-static_assert(kGlesMeshInstances * sizeof(RasterInstance) <= 16 * 1024);
+inline constexpr unsigned kGlesMinimumMeshInstances = 64;
+static_assert(kGlesMinimumMeshInstances * sizeof(RasterInstance) <= 16 * 1024);
 
 /**
  * @brief Declare the optional native instance stream for either mesh vertex program.
- * @param instanced Whether this program specializes for indexed instance data.
+ * @param capacity Driver-supported record count, or zero for a non-instanced program.
  * @return Source inserted before the vertex entry point.
  */
-[[nodiscard]] inline std::string GlesMeshInstances(bool instanced) {
-    if (!instanced) {
+[[nodiscard]] inline std::string GlesMeshInstances(unsigned capacity) {
+    if (!capacity) {
         return {};
     }
     return "#define NXR_MESH_INSTANCES\n#define NXR_INSTANCE_CAPACITY " +
-           std::to_string(kGlesMeshInstances) + R"glsl(
+           std::to_string(capacity) + R"glsl(
 
 struct NxrRasterInstance { mat4 transform; mat4 model; mat4 normal; vec4 tint; };
 layout(std140) uniform MeshInstances { NxrRasterInstance instances[NXR_INSTANCE_CAPACITY]; };

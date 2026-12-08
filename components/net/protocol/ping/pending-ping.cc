@@ -5,17 +5,48 @@
 
 #include "pending-ping.h"
 #include "../../core/callback-pool.h"
+#include "../../core/error.h"
 
 #include <utility>
 
 namespace Net::Detail {
 
 /**
+ * @brief Reserve pending Ping callback capacity before the dispatcher can be backlogged.
+ * @param count Number of deliveries to reserve, including active probes and queued callbacks.
+ * @return Reservation that owns the full requested capacity or none if it throws.
+ * @throws Error If the Ping callback admission limit is reached.
+ */
+PayloadReservation PendingPing::Delivery::Reserve(std::size_t count) {
+    static constinit PayloadBudget slots{8192};
+    PayloadReservation             reservation(slots);
+    if (!reservation.TryAdd(count)) {
+        throw Error(ErrorKind::BACKPRESSURE, "Ping callback admission limit reached");
+    }
+    return reservation;
+}
+
+/**
  * @brief Retain the application handler until the callback dispatcher invokes it.
  * @param callback Handler transferred from the asynchronous ping submission.
+ * @param slot Reserved admission slot transferred to this delivery.
  * @throws std::bad_alloc If the completion state cannot be allocated.
  */
-PendingPing::Delivery::Delivery(PingCallback callback) : callback_(std::move(callback)) {
+PendingPing::Delivery::Delivery(PingCallback callback, PayloadReservation&& slot)
+    : callback_(std::move(callback)), slot_(std::move(slot)) {
+}
+
+/**
+ * @brief Make room for another submission before waking the caller.
+ * @param failure Exception to propagate, or empty for successful dispatch.
+ */
+void PendingPing::Delivery::Finish(std::exception_ptr failure) {
+    slot_.Reset();
+    if (failure) {
+        promise_.set_exception(std::move(failure));
+    } else {
+        promise_.set_value();
+    }
 }
 
 /**
@@ -66,15 +97,16 @@ void PendingPing::Complete(PingStatus status, long httpStatus) {
     // The delivery can outlive the client and needs only the result and the owned handler.
     try {
         CallbackPool::Http().Post([delivery = delivery_, result] {
+            std::exception_ptr failure;
             try {
                 delivery->callback_(result);
-                delivery->promise_.set_value();
             } catch (...) {
-                delivery->promise_.set_exception(std::current_exception());
+                failure = std::current_exception();
             }
+            delivery->Finish(std::move(failure));
         });
     } catch (...) {
-        delivery_->promise_.set_exception(std::current_exception());
+        delivery_->Finish(std::current_exception());
     }
 }
 
@@ -87,7 +119,7 @@ void PendingPing::Fail(std::exception_ptr failure) {
         return;
     }
     if (delivery_) {
-        delivery_->promise_.set_exception(std::move(failure));
+        delivery_->Finish(std::move(failure));
     } else {
         result_->set_exception(std::move(failure));
     }

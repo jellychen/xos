@@ -1,6 +1,6 @@
 /**
  * @file mesh-instances.h
- * @brief Read Vulkan rigid mesh instances from the prepared frame storage buffer.
+ * @brief Read placement transforms and sparse morphs from Vulkan frame storage.
  */
 
 #ifndef NXR_ADAPTER_BACKEND_VULKAN_SHADER_MESH_INSTANCES_H
@@ -12,6 +12,7 @@ namespace XOS::Nerion::Detail {
  * @brief Decode the std430 vector layout of RasterInstance and apply the current sample offset.
  */
 inline constexpr auto vulkanMeshInstances = R"glsl(
+layout(std430,set=0,binding=0) readonly buffer InstanceGeometry { vec4 instanceDeltas[]; };
 layout(std430,set=0,binding=1) readonly buffer MeshInstances { vec4 instanceWords[]; };
 
 mat4 NxrInstanceMatrix(uint start) {
@@ -25,6 +26,38 @@ mat4 NxrInstanceClip(uint start, vec2 shift) {
         transform[column].xy += shift * transform[column].w;
     }
     return transform;
+}
+
+void NxrInstanceMorph(uint start, uint vertex, inout vec3 position, inout vec3 normal,
+                      inout vec3 tangent, inout vec4 color) {
+    uvec2 morph = floatBitsToUint(instanceWords[start + 11u].xy);
+    if (morph.y != 0u) {
+        // Share the same base RGB prefix as the individually deformed draw path.
+        uvec4 base = floatBitsToUint(instanceWords[morph.x]);
+        if (base.z == 0xfffffffdu) {
+            color.rgb *= uintBitsToFloat(base.xyw);
+            ++morph.x;
+            --morph.y;
+        }
+    }
+    for (uint k = 0u; k < morph.y; ++k) {
+        uvec4 entry = floatBitsToUint(instanceWords[morph.x + k]);
+        float weight = uintBitsToFloat(entry.w);
+        // RGBA records are separate from offsets for position, normal and tangent.
+        if (entry.z == 0xfffffffeu) {
+            color += instanceDeltas[entry.y + vertex] * weight;
+            continue;
+        }
+        if (entry.x != 0xffffffffu) {
+            position += instanceDeltas[entry.x + vertex].xyz * weight;
+        }
+        if (entry.y != 0xffffffffu) {
+            normal += instanceDeltas[entry.y + vertex].xyz * weight;
+        }
+        if (entry.z != 0xffffffffu) {
+            tangent += instanceDeltas[entry.z + vertex].xyz * weight;
+        }
+    }
 }
 )glsl";
 

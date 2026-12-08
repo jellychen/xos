@@ -116,4 +116,12 @@ void MessageRow::Bind(
     text_->SetText(message.text_);
 }
 
+/**
+ * @brief Read the body text from the recycled row's current binding.
+ * @return Borrowed UTF-8 text.
+ */
+std::string_view MessageRow::GetMessageText() const noexcept {
+    return text_->GetText();
+}
+
 }

@@ -40,6 +40,28 @@ struct ShadowPlan {
     std::vector<std::size_t> casters_;
 
     /**
+     * @brief Contiguous authored caster packets retained beyond the camera's draw range.
+     */
+    std::size_t standalone_first_{};
+    std::size_t standalone_count_{};
+
+    /**
+     * @brief First clip block per caster, followed by one block per face in the frame.
+     * @details An empty vector or a zero base means that the caster keeps its full silhouette.
+     */
+    std::vector<unsigned> clipping_;
+
+    /**
+     * @brief Find the material's depth-only clipping record for a light face.
+     * @param caster Position in casters_.
+     * @param face Face of the atlas being rasterized.
+     */
+    [[nodiscard]] unsigned Clipping(std::size_t caster, unsigned face = 0) const noexcept {
+        const auto base = clipping_.empty() ? 0 : clipping_[caster];
+        return base ? base + face : 0;
+    }
+
+    /**
      * @brief Number of sequential atlas faces used by the shadow-casting lights.
      */
     unsigned faces_{};

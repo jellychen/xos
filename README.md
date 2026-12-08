@@ -22,7 +22,7 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 - Common 使用 nlohmann/json 3.12.0 的 `single_include/nlohmann/json.hpp`，放在 `common/json/nlohmann/json.hpp`。[上游版本](https://github.com/nlohmann/json/releases/tag/v3.12.0)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
-- UI 使用 `components/ui/view/layout/yoga/` 下的 Yoga 3.2.1。请使用完整工作副本中的版本，以保留项目对 Yoga 的布局修改。
+- UI 直接编译 `components/ui/view/layout/yoga/` 中的 Yoga 3.2.1。请从完整工作副本复制该目录下的源码，以保留项目的布局修改。
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
@@ -1066,6 +1066,8 @@ node benchmark/tests/three-reference.mjs /path/to/three-r187 --lod-layers /tmp/n
 
 用 `XOS::Nerion::Points` 将点云加入 Scene。点云的几何数据可在多个节点间共享，每个设备只上传一次。点材质支持屏幕尺寸、透视距离衰减、逐点颜色、颜色贴图、绿色通道 Alpha 贴图、透明混合和独立的深度写入。每个点云按其中心参与透明排序，云内保持输入顺序。 [Three.js r187 PointsMaterial](https://github.com/mrdoob/three.js/blob/r187/src/materials/PointsMaterial.js)
 
+在单采样目标上，完全落在视口内、尺寸为设备支持的整数物理像素、且没有位置形变的固定尺寸点，可以使用原生点图元。颜色、点内 UV 和 Alpha 贴图在两种路径上都可用。透视尺寸衰减及视口边缘等情况使用四边形展开。设置 `material.force_quads_ = true` 可固定使用四边形。 [OpenGL ES 3.0 点图元规范](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.withchanges.pdf#page=111) · [Vulkan 点图元规范](https://docs.vulkan.org/spec/latest/chapters/primsrast.html#primsrast-points) · [Metal 设备限制](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
+
 ```cpp
 #include <nerion/renderable/points.h>
 
@@ -1077,7 +1079,15 @@ material.size_attenuation_ = false;
 scene.Add(std::make_shared<XOS::Nerion::Points>(geometry, material));
 ```
 
-大于一个物理像素的点由 GPU 实例化为精灵。固定单像素的点在无需精灵内部 UV 时使用原生点列表。逐点 UV 可选，因此没有 UV 的点仍使用原有的紧凑顶点布局。
+点云默认以连续 1,024 个点为一组建立边界层次。每个 View 只提交可能覆盖像素的区间，包含中心在视口外但精灵边缘仍可见的点。剔除保留原始点序、UV 和颜色 Morph 索引。激活位置 Morph 时保留选定的绘制范围。可用 `points->frustum_culled_ = false` 单独关闭剔除。
+
+Apple M4 的 768×512 稀疏百万点场景中，三个后端均只提交可见组的 1,024 个点，开启和关闭剔除时的画面逐像素一致，并与 Chrome ANGLE Metal 上的 Three.js r187 对照一致。绘制加读回中位数为 Metal 8.80 → 0.84 ms、GLES 6.72 → 1.14 ms、Vulkan 5.57 → 0.59 ms。Three.js 提交全部点时为 1.80 ms，手动指定同一可见组时为 1.20 ms。计时夹具避开恰好落在半像素边界的坐标，原生回归单独检查了边界上的剔除行为。
+
+```sh
+xmake run render_tests --backend=metal --point-culling-bench --output=/tmp/nxr-point-culling.ppm
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
+    --point-culling-bench /tmp/nxr-point-culling.ppm
+```
 
 glTF 和 GLB 加载器将 `POINTS` 图元导入为 `XOS::Nerion::Points`。导入支持非索引、普通索引和稀疏索引、线性 `COLOR_0`、`TEXCOORD_0`、基础色贴图变换及三种 Alpha 模式。同一图元的多个节点共享几何并各自响应节点动画。点云投射阴影仍待接入。 [Three.js r187 GLTFLoader](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/loaders/GLTFLoader.js)
 
@@ -1127,6 +1137,31 @@ renderer.CreateView<XOS::Nerion::SceneView>(scene, camera);
 ```
 
 `Mesh` 可以接收 `MeshBasicMaterial`、`MeshPhongMaterial`、`MeshStandardMaterial` 或 `MeshNormalMaterial`。将材质设给 `mesh->material_`，或用 `mesh->material_.Standard()`、`mesh->material_.Phong()`、`mesh->material_.Normal()` 编辑当前模型的参数。法线材质用线性 RGB 显示相机空间法线，支持法线贴图、凹凸贴图、顶点置换、平面着色和独立不透明度。 [Three.js r187 MeshNormalMaterial](https://github.com/mrdoob/three.js/blob/r187/src/materials/MeshNormalMaterial.js)
+
+设置 `scene.override_material_` 后，网格、原生细线和精灵在相机里统一使用指定材质。原材质的队列顺序、节点的相机层、实例颜色和光源看到的投影轮廓继续生效。可将单个材质的 `allow_override_` 设为 `false` 保留它的外观。材质覆盖期间跳过透射背景采集，替换覆盖材质会重置 TAA 历史。 [Three.js r187 WebGLRenderer](https://github.com/mrdoob/three.js/blob/r187/src/renderers/WebGLRenderer.js#L1905-L2044)
+
+```cpp
+using namespace XOS::Nerion;
+scene.override_material_ = std::make_shared<MeshMaterial>(MeshNormalMaterial{});
+mesh->material_.allow_override_ = false;
+scene.override_material_.reset();  // Restore authored camera shading.
+```
+
+运行 `render_tests --backend=metal --scene-override --output=override.ppm` 后，使用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --scene-override override.ppm` 验证画面。将运行参数改为 `gles` 或 `vulkan` 可采集对应后端。
+
+给同一个网格的不同部分设置材质时，用 `Geometry::AddGroup(first, count, materialIndex)` 指定索引或顶点区间，再填写 `mesh->materials_`。每组独立参与不透明、透射和透明队列，并与几何的 `SetDrawRange` 取交集。材质槽可以用 `visible_` 单独隐藏。各组共享顶点、索引和动画姿态，`Geometry::Box()` 已提供 `+X、-X、+Y、-Y、+Z、-Z` 六个材质槽。 [Three.js r187 BufferGeometry](https://github.com/mrdoob/three.js/blob/r187/src/core/BufferGeometry.js#L304-L339)
+
+```cpp
+using namespace XOS::Nerion;
+const auto geometry = Geometry::Plane(2, 2);
+geometry->AddGroup(0, 3, 0);
+geometry->AddGroup(3, 3, 1);
+auto panels = std::make_shared<Mesh>(geometry);
+panels->materials_ = {MeshBasicMaterial{{1, 0, 0, 1}}, MeshBasicMaterial{{0, 1, 0, 1}}};
+scene.Add(panels);
+```
+
+`render_tests --backend=metal --material-groups --output=groups.ppm` 采集分组、范围交集、Morph 和材质覆盖的画面，并验证共享蒙皮和分组阴影。使用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --material-groups groups.ppm` 进行逐像素对照。
 
 ```cpp
 XOS::Nerion::MeshStandardMaterial material;
@@ -1202,6 +1237,23 @@ foliage.map_ = XOS::Nerion::Texture::Load("foliage.png", XOS::Nerion::TextureCol
 foliage.unlit_.alpha_mode_ = XOS::Nerion::MeshBasicOptions::AlphaMode::MASK;
 foliage.unlit_.alpha_cutoff_ = 0.5f;
 ```
+
+`MeshBasicMaterial::unlit_` 还支持独立的 `alpha_map_`、`light_map_` 和 `ao_map_`。透明度取 Alpha 贴图的绿通道，可配合 `transparent_` 做混合，或配合 `MASK` 同时裁剪颜色和阴影。烘焙光照使用贴图的线性 RGB，AO 取数据贴图的红通道。各贴图可用 `Texture::WithCoordinates` 指定自己的 UV 通道和变换。无有效附加贴图的材质继续使用原有无光照管线。 [Three.js r187 MeshBasicMaterial](https://github.com/mrdoob/three.js/blob/r187/src/materials/MeshBasicMaterial.js)
+
+```cpp
+using namespace XOS::Nerion;
+MeshBasicMaterial material;
+material.unlit_.light_map_ = Texture::WithCoordinates(
+    Texture::Load("baked.png", TextureColorSpace::SRGB), {.channel_ = 1});
+material.unlit_.light_map_intensity_ = 2.0f;
+material.unlit_.ao_map_ = Texture::WithCoordinates(
+    Texture::Load("ao.png", TextureColorSpace::LINEAR), {.channel_ = 1});
+material.unlit_.alpha_map_ = Texture::Load("coverage.png", TextureColorSpace::LINEAR);
+material.unlit_.alpha_mode_ = MeshBasicOptions::AlphaMode::MASK;
+scene.Add(std::make_shared<Mesh>(Geometry::Plane(2, 2), material));
+```
+
+使用 `render_tests --backend=metal --basic-maps --output=basic-maps.ppm` 生成材质对照图，或将后端改为 `gles`、`vulkan`。运行 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --basic-maps basic-maps.ppm` 与 WebGLRenderer 对照。
 
 标准材质支持 glTF 的 `KHR_materials_specular`。通过 `specularIntensity` 和 `specularColor` 调整介质高光。可选的 `specularIntensityMap` 使用 Alpha 通道，`specularColorMap` 使用 sRGB 编码的 RGB 通道。强度和颜色参与直射光、环境反射及透射的 Fresnel 权重。材质导入也支持 `KHR_materials_ior` 的零值兼容模式。 [KHR_materials_specular](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_specular) · [KHR_materials_ior](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior)
 
@@ -1455,6 +1507,48 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
 
 Apple M4 上，三后端的两组雾效画面逐字节一致。相对原版 Three.js r187 的 ANGLE Metal 参考，正交指数雾逐字节一致，透视距离雾的最大通道差为 `1/255`。两组与 SwiftShader 参考的整帧平均 RGB 差分别为 `0.0002/255` 和 `0.0022/255`。
 
+### 场景裁剪平面
+
+`Scene::SetClippingPlanes` 接受最多八个世界空间平面。画面保留满足所有 `dot(normal_, worldPosition) + constant_ >= 0` 的区域。每个 Scene 独立设置，透视、正交及分块相机的 View 都会继承同一组世界空间平面。全局平面只作用于相机可见性，投影阴影仍使用原来的投影几何。 [Three.js r187 全局裁剪与阴影处理](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLClipping.js)
+
+```cpp
+using namespace XOS::Nerion;
+const std::array planes{ClippingPlane{{1, 0, 0}, -0.25f}};
+scene.SetClippingPlanes(planes);  // Keep x >= 0.25.
+scene.SetClippingPlanes({});      // Restore full visibility.
+```
+
+```sh
+xmake run render_tests --backend=metal --clipping-planes --output="$reference_dir/metal-clipping.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --clipping-planes "$reference_dir/metal-clipping.ppm"
+```
+
+Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 的裁剪样例与 Three.js r187 的 RGB 数据逐字节一致。原生回归另检查裁剪后的深度遮挡、SSAA、多 View 隔离、粗线、高斯点云和平面反射。
+
+### 材质裁剪平面
+
+在 Scene 中开启 `local_clipping_enabled_` 后，可给网格、Sprite、线和点材质配置各自的世界空间平面。局部平面默认在任意一个平面拒绝片元时裁掉该片元。开启 `clip_intersection_` 后，局部裁剪只移除被全部局部平面拒绝的区域。场景平面始终独立生效。开启 `clip_shadows_` 后，材质平面也会裁掉投进光源深度图的几何体。 [Three.js r187 材质裁剪规则](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLClipping.js)
+
+```cpp
+using namespace XOS::Nerion;
+scene.local_clipping_enabled_ = true;
+const std::array planes{
+    ClippingPlane{{1, 0, 0}, -0.25f},
+    ClippingPlane{{0, 1, 0}, 0.0f}};
+mesh->material_.clipping_.SetPlanes(planes);
+mesh->material_.clipping_.clip_intersection_ = true;
+mesh->material_.clipping_.clip_shadows_ = true;
+```
+
+```sh
+xmake run render_tests --backend=metal --material-clipping --output="$reference_dir/metal-material-clipping.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --material-clipping "$reference_dir/metal-material-clipping.ppm"
+```
+
+Apple M4 上，三后端的六帧材质裁剪样例与 Three.js r187 的线性 RGB 输出逐字节一致。原生回归分别检查了方向光和点光源的裁剪阴影，并覆盖不透明、纹理遮罩和 PBR 遮罩材质。
+
 ### MSAA 画面对照
 
 对照 Three.js r187 `WebGLRenderTarget` 的单采样和四采样场景。GLES/ANGLE 与 Chrome ANGLE Metal 的采集逐字节一致。Metal 与 Vulkan/MoltenVK 一致，采用与 OpenGL 帧缓冲方向相反的四采样排列。验收用三角形边方程计算每个样本的覆盖和混合颜色，并按整帧采用同一种排列。Chrome 的 ANGLE Metal、SwiftShader 及三个原生后端均通过，单通道最大误差为 1/255。原生回归另验证了预乘 Alpha、保留 View、Bokeh 和玻璃深度。 [Three.js r187 WebGLRenderTarget 的采样处理](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLTextures.js)
@@ -1462,6 +1556,42 @@ Apple M4 上，三后端的两组雾效画面逐字节一致。相对原版 Thre
 ```sh
 xmake run render_tests --backend=metal --msaa --output="$reference_dir/metal-msaa.ppm"
 node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" --msaa "$reference_dir/metal-msaa.ppm"
+```
+
+### 材质 Alpha-to-Coverage
+
+在材质上开启 `alpha_to_coverage_`，并给 Scene 或 SceneView 设置 MSAA 样本数。材质的裁剪平面和 Alpha Test 会把边缘透明度转换成原生样本覆盖，未覆盖的样本仍可显示后方几何体。每个 View 复用已有的 MSAA 颜色和深度附件。单采样阴影图使用 `0.5` 的遮罩阈值。 [Three.js r187 Alpha Test](https://github.com/mrdoob/three.js/blob/r187/src/renderers/shaders/ShaderChunk/alphatest_fragment.glsl.js) [Three.js r187 阴影通道](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLShadowMap.js)
+
+```cpp
+scene.SetMsaaSamples(4);
+mesh->material_.alpha_to_coverage_ = true;
+```
+
+如果材质所在的 View 需要以预乘透明色参与分层合成，同时开启材质的 `transparent_`。不透明材质采用原生覆盖，并保留 Three.js 的样本颜色写入规则。
+
+```sh
+xmake run render_tests --backend=metal --alpha-to-coverage --output="$reference_dir/metal-coverage.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --alpha-to-coverage "$reference_dir/metal-coverage.ppm"
+```
+
+在 Apple M4 上，以 Chrome ANGLE Metal 的 Three.js r187 输出为参考，GLES/ANGLE 的四帧 RGB 逐字节一致。Metal 与 Vulkan/MoltenVK 的硬裁剪、无光照遮罩和 PBR 遮罩帧逐字节一致，斜裁剪边缘的 37 个像素最多相差一个四重采样样本。
+
+### 材质 Alpha Hash
+
+三角网格的基础、PBR、经典光照和 Matcap 材质可开启 `alpha_hash_`。在默认混合设置下，材质留在不透明队列，由 `opacity_`、纹理和顶点 Alpha 决定覆盖率。保留的片元写入完整颜色和深度。哈希取顶点形变前的局部坐标，TAA 可积累亚像素覆盖。 [Three.js r187 Alpha Hash](https://github.com/mrdoob/three.js/blob/r187/src/renderers/shaders/ShaderChunk/alphahash_pars_fragment.glsl.js)
+
+```cpp
+mesh->material_.alpha_hash_ = true;
+mesh->material_.opacity_    = 0.45f;
+```
+
+对照包括基础材质、纹理 Alpha、PBR 材质、全保留、全丢弃和叠加 Alpha Test。后方网格延迟提交，检验每个保留片元确实写入深度。在 Apple M4 上，Vulkan/MoltenVK 与 Chrome ANGLE Metal 的 r187 参考逐字节一致，Metal 和 GLES/ANGLE 在 36,864 个像素中各有 6 个像素不同。
+
+```sh
+xmake run render_tests --backend=metal --alpha-hash --output="$reference_dir/metal-alpha-hash.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --alpha-hash "$reference_dir/metal-alpha-hash.ppm"
 ```
 
 ### SSAA 画面对照
@@ -1547,7 +1677,48 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" --l
 
 `ModelLoader` 读取 glTF 和 GLB 的 `EXT_mesh_gpu_instancing`。三角形、三角条带和三角扇可以共用底层几何。实例的平移、旋转和缩放按 `父级世界矩阵 × 节点矩阵 × 实例矩阵` 生效，普通子节点保持各自的层级。`_COLOR_0` 调节线性 RGB。自定义属性可用 `Attribute("_ID")` 读取。 [EXT_mesh_gpu_instancing 规范](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/EXT_mesh_gpu_instancing) [Three.js r187 GLTFLoader](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/loaders/GLTFLoader.js)
 
-应用也可以显式创建 `InstancedMesh`。索引从零开始，矩阵为列主序，`SetCount` 控制数组中参与绘制的前缀。编辑某个图元的实例时，其余图元保留自己的数据。Metal、GLES 和 Vulkan 对相邻且兼容的不透明及 Alpha 裁剪实例使用原生三角网格实例绘制。实例逐个裁剪，镜像实例按绕序分批。混合透明、透射、蒙皮、Morph、物体空间法线贴图与阴影深度绘制沿用独立路径。用 `Isolated::LastMeshInstanceStats()` 读取提交给设备的颜色绘制次数。
+应用也可以显式创建 `InstancedMesh`。索引从零开始，矩阵为列主序，`SetCount` 控制数组中参与绘制的前缀。编辑某个图元的实例时，其余图元保留自己的数据。Metal、GLES 和 Vulkan 对相邻且兼容的不透明及 Alpha 裁剪实例使用原生三角网格实例绘制，每个实例可以有自己的 Morph 权重。实例逐个裁剪，镜像实例按绕序分批。混合透明、透射、蒙皮、物体空间法线贴图与阴影深度绘制沿用独立路径。用 `Isolated::LastMeshInstanceStats()` 读取提交给设备的颜色绘制次数。
+
+用 `SetMorphAt(index, weights)` 写入某个实例的全部权重，也可传入目标顺序相同的 `Mesh` 复制它当前的姿态。`ClearMorphAt(index)` 恢复继承所属网格的动画。实例 RGB 先应用到基础顶点色，再叠加颜色 Morph。绝对颜色目标会根据权重减少基础颜色的贡献。批量绘制和逐实例绘制使用同一规则。 [Three.js r187 InstancedMesh](https://github.com/mrdoob/three.js/blob/r187/src/objects/InstancedMesh.js) · [Three.js r187 顶点颜色顺序](https://github.com/mrdoob/three.js/blob/r187/src/renderers/shaders/ShaderLib/meshbasic.glsl.js#L13-L18)
+
+用 `render_tests --backend=metal --instance-morphs --output=instances.ppm` 采集实例表情，同时验证原生批次和各实例的投影。运行 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --instance-morphs instances.ppm` 对照。
+
+三角网格按本帧解析后的 Morph 权重计算保守包围盒。相对和绝对目标共用同一套边界，负权重也参与计算。继承同一组权重的实例共用计算结果，独立权重按各自的姿态裁剪。蒙皮、材质置换和潜在的视野外阴影投射仍保留提交。
+
+大实例数组以原始槽位顺序构建变换区间层级，叶节点最多覆盖 128 个实例。相机可以直接排除视野外的整个子树，交界处再逐实例检查。子树里的独立 Morph 姿态仍按实际包围盒测试。多个视图和共用同一实例数据的 glTF 图元可以复用层级，编辑矩阵后只重算对应叶节点及其祖先。
+
+`--morph-culling-bench` 用固定姿态测试 12,000 个实例，其中 24 个在画面内。原生测试分别记录 CPU 构建绘制列表和离屏渲染加读回的耗时。开关裁剪各有独立的绘制列表缓存，切换测量模式后先渲染一帧预热。浏览器对照同时记录 Three.js r187 默认提交全部实例和应用预选 24 个实例的耗时。关闭和打开裁剪必须产生相同像素。
+
+Apple M4 上以 384 × 256 分辨率各采样 16 帧。层级把逐实例检查缩小到 128 个槽位，提交 24 个。Metal、GLES/ANGLE、Vulkan/MoltenVK 的 CPU 计划 p50 分别为 5.3、4.8、7.2 μs，渲染加读回 p50 分别为 0.954、0.689、0.719 ms。Chrome ANGLE Metal 上 Three.js r187 默认提交为 5.00 ms，应用预选后为 0.90 ms。三后端与 Three.js 的 RGB 输出逐字节相同。
+
+```sh
+xmake run render_tests --backend=metal --morph-culling-bench --output="$reference_dir/morph-culling.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --morph-culling-bench "$reference_dir/morph-culling.ppm"
+```
+
+#### 密集 Morph 实例基准
+
+Metal 继续内联小批次，大批次使用按提交槽位复用的共享缓冲区。GLES 按设备的 uniform block 上限选择批次容量。Vulkan 只为实际使用的绘制和阴影命令生成材质块，多个实例继承同一姿态时共用姿态绑定。 [Metal 缓冲区绑定指南](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/BufferBindings.html) [OpenGL ES 3.0 规范](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.withchanges.pdf)
+
+`--dense-morph-bench` 提交 12,000 个全部可见的实例，共 614.4 万个三角形，以视空间法线作为输出。Apple M4 上在 384 × 256 分辨率下交换顺序测量五轮，每轮预热后采样 16 帧。各轮 p50 的中位数从 7.686、7.990、8.722 ms 降至 7.018、7.771、7.976 ms，依次对应 Metal、GLES/ANGLE 和 Vulkan/MoltenVK。原生绘制数分别从 632 降至 24、从 188 降至 154、保持 1。Chrome 上 Three.js r187 为 2.80 ms。以上均包含离屏渲染和同步读回，画面 RGB 逐字节一致。测试还验证两次连续 `UpdateView()` 使用不同姿态时，各自保留正确内容。
+
+大量实例共用同一套 Morph 影响时，合成器会复用预先变形的顶点流，位置、法线、切线和顶点 RGBA 都按原权重计算。乘加融合与分步舍入会产生差异的姿态、独立实例姿态以及依赖绑定姿态坐标的 Alpha Hash 仍由原着色器处理。缓存沿用原索引与绘制范围，并复用跨帧 GPU 缓冲区的几何身份。
+
+共享姿态启用前后交替测量七轮。同场景下 Metal 为 11.644 → 11.202 ms，GLES/ANGLE 为 9.492 → 9.222 ms，Vulkan/MoltenVK 为 8.704 → 8.405 ms。同期三次 Chrome 测量中位数为 3.40 ms。当时 Nerion 构建 12,000 条实例绘制记录约需 1.0–1.2 ms，每次提交还要打包约 2.5 MB 的实例记录。Three.js 在静态实例属性版本未变化时继续使用原 GPU 缓冲区。 [Three.js r187 实例缓冲区](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLObjects.js#L21-L40) [Three.js r187 按版本更新](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLAttributes.js#L178-L217)
+
+现在三后端都保留已上传的实例记录。相机或实例矩阵变化时刷新对应数据，Morph 系数单独更新。Metal 和 Vulkan 在同步保护的提交槽位内复用缓冲区。GLES 复用独立 uniform block，改写时让队列中的命令继续读取原存储。Vulkan 主机映射缺少读取缓存时使用有上限的 CPU 副本。 [Vulkan 内存类型标记](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryPropertyFlagBits.html)
+
+`LastMeshInstanceStats()` 的 `uploaded_bytes_` 和 `reused_bytes_` 分别统计本次提交中刷新和保留的实例记录字节。密集基准三后端首帧各写入 2,496,000 字节。同一相机与姿态的预热帧写入 0 字节。交错测试通过更改法线调试材质忽略的实例 RGB 强制上传，保证两组像素一致。在 Apple M4 上，Vulkan 的离屏渲染加读回 p50 从 8.81 ms 降到 8.14 ms。Metal 与 GLES 的两组差异均小于 0.06 ms。三后端与同期 4.90 ms 的 Three.js r187 输出逐像素一致。
+
+```sh
+python3 benchmark/run-clean.py -m release -- sh -ec '
+    xmake build render_tests
+    xmake run render_tests --backend=metal --dense-morph-bench --output="$1"
+' sh "$reference_dir/dense-morph.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --dense-morph-bench "$reference_dir/dense-morph.ppm"
+```
 
 ```cpp
 auto group = std::make_shared<XOS::Nerion::InstancedMesh>(geometry, material, 2);
@@ -2030,6 +2201,27 @@ scene.Add(receiver);
 
 macOS Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 在该场景与 Three.js r187 的 ANGLE Metal 参考逐像素一致。SwiftShader 的下方硬阴影边界有一行因取样规则产生差异，其余像素的单通道误差至多为 1/255。三个原生后端之间检查整帧。
 
+### 几何绘制范围
+
+用 `geometry->SetDrawRange(first, count)` 选择连续的索引、顶点、点云记录或粗线实例。同一份 Geometry 的所有对象共享该设置，下一次 View 更新会读取新范围。GPU 顶点、索引和 Morph 缓冲继续复用。线框随原三角形范围选择边，闭合折线会连接选中段的首尾，阴影和离屏几何处理也使用同一范围。 [Three.js r187 BufferGeometry](https://github.com/mrdoob/three.js/blob/r187/src/core/BufferGeometry.js#L331-L342)
+
+```cpp
+geometry->SetDrawRange(120, 60);
+geometry->SetDrawRange(0);
+```
+
+如果静态 TAA 已累积旧画面，改变范围后调用 `sceneView.ResetTaa()` 再更新 View。
+
+```sh
+xmake run render_tests --backend=metal --draw-range --output="$reference_dir/metal-draw-range.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --draw-range "$reference_dir/metal-draw-range.ppm"
+xmake run render_tests --backend=metal --draw-range-bench
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" --draw-range-bench
+```
+
+macOS Apple M4 上，三个后端的网格与点云对照与 Chrome ANGLE Metal 的 Three.js r187 输出逐字节一致。768×512 百万点全量绘制的同进程交替测试中，绘制加读回中位数从 9.88 降至 3.79 ms（Metal）、17.56 降至 12.28 ms（GLES）、9.00 降至 3.49 ms（Vulkan）。两个相邻的 Three.js r187 基准分别测得 4.60 和 3.00 ms。原生点与四边形路径的百万点帧逐字节一致。
+
 ### 网格线框
 
 对现有网格设置 `mesh->material_.wireframe_ = true`，即可绘制一物理像素宽的三角形边。把该字段设回 `false` 恢复实体表面。各后端首次绘制时缓存边索引，实心和线框共用原有顶点、UV、骨骼及 Morph 数据。不透明实例仍可批量提交。开启投影的网格会将边写入阴影图。 [Three.js r187 线框索引](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLGeometries.js)
@@ -2058,13 +2250,13 @@ scene.Add(std::make_shared<XOS::Nerion::Line2>(XOS::Nerion::Line2::CreateGeometr
 
 设置 `antialias_` 后，单采样 View 也能绘制平滑边缘。着色器计算线身的像素覆盖，积分圆端帽与平头虚线的边缘，随后使用预乘 Alpha 混合。像素线宽和世界线宽的连续路径在相邻线段间共享接边，避免内部端帽在实线和虚线上留下黑纹。该模式复用同一个 View 渲染目标，遵循 `depth_write_`，并与其他半透明对象一起排序。默认关闭，以保留 Three.js r187 单采样默认材质的像素覆盖。粗线投影和硬件 Alpha-to-Coverage 待验收。
 
-独立的单采样屏幕粗线只扩张到像素方形在粗线轴向和法向上的投影范围，并留出光栅取整余量。圆帽和平头虚线仍使用八片积分，片元内各积分片复用斜率和半宽。连续路径和 MSAA 保留共享边缘的覆盖范围。
+独立的单采样屏幕粗线只扩张到像素方形在粗线轴向和法向上的投影范围，并留出光栅取整余量。圆帽使用八片积分。平头虚线将裁剪后的直边分解成梯形，直接计算线段矩形与像素方形的相交面积。多个短虚线周期落在同一像素时沿用相位积分。连续路径和 MSAA 保留共享边缘的覆盖范围。
 
 `Line2` 会为单色、沿线深度恒定的独立屏幕实线自动复用四顶点着色管线。两端共用一次透视除法，顶点阶段计算投影长度、主轴和覆盖公式用到的倒数，供整条线段的片元复用。片元阶段直接求出每个积分片与圆帽轮廓相交的上下边界，沿用八个采样位置计算覆盖。满足同样条件的抗锯齿虚线也只提交四个顶点，通过通用管线插值虚线相位。
 
 启用桌面 viewer 后运行 `xmake run viewer --fatline --backend=metal`。在透视场景里拖动鼠标环绕观察，按 W 切换像素线宽与世界线宽，按 D 切换实线与虚线。可用 `--fatline-overhead --fatline-world --fatline-dashed` 直接查看俯视虚线，或用 `--fatline-flat` 对照原始覆盖和单采样抗锯齿。 [Three.js Fat Lines 示例](https://threejs.org/examples/webgl_lines_fat.html)
 
-下面的采集命令可以对 `metal`、`gles`、`vulkan` 分别执行。基础夹具覆盖端帽、遮挡、双倍 DPR、虚线相位、透明叠加、透视与正交世界线宽，以及跨近裁剪面的线段。DPR 场景允许两行互换采样规则，同时验证线宽和边缘颜色。单采样抗锯齿夹具将每个像素与原版 Three.js r187 的 16 × 16 子像素积分比较，并独立检查 0.25 像素线宽、遮挡和透明 View 的 alpha。
+下面的采集命令可以对 `metal`、`gles`、`vulkan` 分别执行。基础夹具覆盖端帽、遮挡、双倍 DPR、虚线相位、透明叠加、透视与正交世界线宽，以及跨近裁剪面的线段。DPR 场景允许两行互换采样规则，同时验证线宽和边缘颜色。单采样抗锯齿夹具将每个像素与原版 Three.js r187 的 16 × 16 子像素积分比较，并独立检查 0.25 像素线宽、遮挡和透明 View 的 alpha。平头虚线还用 CPU 多边形裁剪核对不同方向和线宽的覆盖率。
 
 ```sh
 xmake run render_tests --backend=metal --wide-lines --output="$reference_dir/metal-lines.ppm"
@@ -2087,9 +2279,22 @@ xmake run viewer --backend=metal --profile-wide-lines --frames=120 \
     --fps=0 --cpu-budget=0 --gpu-budget=0
 ```
 
+Three.js r187 的无读回对照用 WebGL GPU 时间戳测量同一场景的画布绘制。Nerion 窗口基准的 GPU 时间戳覆盖 View Tree 绘制及合成。浏览器和驱动需要支持 `EXT_disjoint_timer_query_webgl2`。
+
+```sh
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
+    --wide-lines-gpu-bench
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
+    --wide-lines-gpu-bench-dashed
+```
+
 屏幕线宽的 `Line2` 自动跳过确定在 View 外的实例范围。几何构建时每 2,048 条保存一组端点边界，渲染时根据线宽和采样偏移保守地扩展裁剪范围。相邻的可见范围合成一个提交，所有范围按原来的顺序读取同一份 GPU 缓冲，保留透明混合和虚线相位。设置 `line->frustum_culled_ = false` 可关闭实例裁剪。世界线宽仍在 GPU 中做裁剪。
 
+独立屏幕空间实线走解析四边形路径时，三个后端都只上传两个位置，每实例的 GPU 顶点数据为 24 字节。按需使用端点颜色、虚线距离或接边数据的材质仍可从同一份几何生成完整顶点流。
+
 局部可见基准将一百万条线段放进同一个 `Line2` 或 `LineSegments2`，分布在 16 个横向区域。相机只看到其中一段，两边用相同的 768 × 512 画面和同步 RGBA8 读回。原生基准要求裁剪开关前后的图像逐字节一致，然后分别报告耗时。输入按空间相邻顺序组织时，整组边界更容易被裁掉。
+
+一次 Apple M4 对照中，局部可见负载的渲染加读回 p50 为 Metal 2.35 ms、GLES/ANGLE 2.23 ms、Vulkan/MoltenVK 1.70 ms 和 Three.js r187 8.70 ms。全可见负载分别为 15.05 ms、16.66 ms、12.99 ms 和 12.70 ms。每项在预热后采样 13 帧。
 
 ```sh
 xmake run render_tests --backend=metal --wide-lines-cull-bench
@@ -2167,6 +2372,19 @@ python3 benchmark/run-clean.py -m release -- sh -ec '
 原生 NXR 已能在 Metal、ANGLE 和 Vulkan 中播放 Michelle 的桑巴舞。用 `GLTFLoader::Load(path)` 获得 `asset.scene_` 和 `asset.animations_`，将场景加入 `Scene`，通过 `AnimationMixer::ClipAction(clip).Play()` 播放，并在宿主帧循环推进时间。当前加载器支持未压缩三角形、`TEXCOORD_0` 到 `TEXCOORD_3`、金属度／粗糙度材质、IOR、TRS 动画、四权重 GPU 蒙皮和 Morph 权重动画。三个后端支持 glTF 纹理过滤、寻址和 mipmap。
 
 `Mesh::SetMorphWeight` 按索引调整实例权重，`GetMorphTargetIndex` 可查询 glTF 的 `extras.targetNames`。单个实例支持最多 128 个 Morph 目标，GPU 只读取本次绘制实际使用的非零权重。glTF 每个节点采用自己的权重，节点下的各个 primitive 同步更新。三个后端的受光材质在蒙皮前应用位置、法线和切线位移，阴影绘制沿用相同的变形数据。
+
+应用自己提供 Morph 时，`MorphTarget::relative_` 默认接收增量。只有完整目标数据时，把它设为 `false`，构建 Geometry 时会转换为增量。网格可以同帧混合位置、法线、切线和线性 RGBA，点云支持位置和 RGBA。使用透明混合或 Alpha 裁剪的材质会从当前姿态读取 Alpha，裁剪也会反映到阴影里。 [Three.js r187 Morph 权重](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLMorphtargets.js#L129-L146)
+
+```cpp
+XOS::Nerion::MorphTarget smile;
+smile.name_ = "Smile";
+smile.relative_ = false;
+smile.positions_ = std::move(smile_positions);
+smile.colors_ = std::move(smile_colors);
+// Pass the target to Geometry, then set its weight on the Mesh instance.
+```
+
+使用 `render_tests --backend=metal --morph-colors --output=morph-colors.ppm` 采集绝对 Morph 图像并运行颜色、阴影和目标数测试，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --morph-colors morph-colors.ppm` 对照。后端也可指定为 `gles` 或 `vulkan`。
 
 从 `components/nerion/asset/model/loader.h` 加载的 `ModelAsset` 可通过 `MorphMeshes()` 枚举带 Morph 的网格，并用 `asset.SetMorphWeight("Angry", 1.0f)` 更新模型内同名的目标。
 

@@ -5,6 +5,7 @@
 
 #include "ui/platform/application.h"
 #include "ui/platform/backend/macos/appkit-raster-renderer.h"
+#include "ui/platform/backend/macos/appkit-shared-raster.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
@@ -73,13 +74,13 @@ SkColor ReadFirstPixel(CGImageRef image) {
 
 /**
  * @brief Prove that a native reader keeps its pixels and released storage survives a resize.
- * @return True when a nearby size reuses only a buffer whose image was released.
+ * @return True when reuse preserves live images, including one above the pool limit.
  */
 bool CheckRasterReuse() {
     auto renderer = std::make_unique<Detail::AppKitRasterRenderer>();
     using Image   = std::unique_ptr<std::remove_pointer_t<CGImageRef>, decltype(&CGImageRelease)>;
-    const auto paint = [&](int width, SkColor color) -> std::pair<Image, const void*> {
-        const auto surface = renderer->Acquire({width, 600, 1, 60});
+    const auto paint = [&](int width, int height, SkColor color) -> std::pair<Image, const void*> {
+        const auto surface = renderer->Acquire({width, height, 1, 60});
         if (!surface) {
             return {Image(nullptr, CGImageRelease), nullptr};
         }
@@ -94,17 +95,85 @@ bool CheckRasterReuse() {
         return {std::move(image), pixels.addr()};
     };
 
-    auto [first, firstPixels]         = paint(800, SK_ColorRED);
-    const auto [second, secondPixels] = paint(808, SK_ColorBLUE);
+    auto [first, firstPixels]         = paint(800, 600, SK_ColorRED);
+    const auto [second, secondPixels] = paint(808, 600, SK_ColorBLUE);
     if (!first || !second || firstPixels == secondPixels ||
         ReadFirstPixel(first.get()) != SK_ColorRED) {
         return false;
     }
     first.reset();
-    const auto [third, thirdPixels] = paint(816, SK_ColorGREEN);
+    const auto [third, thirdPixels] = paint(816, 600, SK_ColorGREEN);
+    // Keep the first large frame alive while recycling the second.
+    const auto [large, largePixels] = paint(4096, 2064, SK_ColorYELLOW);
+    auto [spare, sparePixels]       = paint(4096, 2064, SK_ColorBLUE);
+    if (!large || !spare || largePixels == sparePixels) {
+        return false;
+    }
+    spare.reset();
+    const auto [reused, reusedPixels]     = paint(4096, 2064, SK_ColorGREEN);
+    const auto [restored, restoredPixels] = paint(800, 600, SK_ColorCYAN);
     renderer.reset();
     return third && thirdPixels == firstPixels && ReadFirstPixel(second.get()) == SK_ColorBLUE &&
-           ReadFirstPixel(third.get()) == SK_ColorGREEN;
+           ReadFirstPixel(third.get()) == SK_ColorGREEN && reused && restored &&
+           reusedPixels == sparePixels && largePixels != restoredPixels &&
+           CGImageGetWidth(large.get()) == 4096 && CGImageGetHeight(large.get()) == 2064 &&
+           ReadFirstPixel(large.get()) == SK_ColorYELLOW &&
+           ReadFirstPixel(restored.get()) == SK_ColorCYAN;
+}
+
+/**
+ * @brief Read one pixel from a shared native layer image under a CPU read lock.
+ * @param contents Layer contents published by the shared renderer.
+ * @return Opaque RGB pixel, or transparent when no shared image is available.
+ */
+SkColor ReadSharedPixel(id contents) {
+    const auto image = (__bridge IOSurfaceRef)contents;
+    if (!image || CFGetTypeID(image) != IOSurfaceGetTypeID() ||
+        IOSurfaceLock(image, kIOSurfaceLockReadOnly, nullptr) != KERN_SUCCESS) {
+        return SK_ColorTRANSPARENT;
+    }
+    const auto* bytes = static_cast<const std::uint8_t*>(IOSurfaceGetBaseAddress(image));
+    const auto  color = bytes ? SkColorSetRGB(bytes[2], bytes[1], bytes[0]) : SK_ColorTRANSPARENT;
+    IOSurfaceUnlock(image, kIOSurfaceLockReadOnly, nullptr);
+    return color;
+}
+
+/**
+ * @brief Check independent storage and exact BGRA pixels after native publication.
+ * @return True when replacing and aborting shared frames leaves published pixels intact.
+ */
+bool CheckSharedRaster() {
+    Detail::AppKitSharedRaster renderer;
+    const WindowMetrics        metrics{3200, 1800, 2, 60};
+    CALayer*                   layer = [CALayer layer];
+    const auto                 paint = [&](SkColor color) {
+        const auto surface = renderer.Acquire(metrics);
+        if (!surface) {
+            return false;
+        }
+        surface->getCanvas()->clear(color);
+        SkPixmap   pixels;
+        const auto image = surface->peekPixels(&pixels) ? renderer.Publish(pixels) : nullptr;
+        layer.contents = (__bridge id)image;
+        renderer.Finish();
+        return image && IOSurfaceGetWidth(image) == metrics.pixel_width_ &&
+               IOSurfaceGetHeight(image) == metrics.pixel_height_;
+    };
+
+    if (renderer.Acquire({800, 600, 1, 60}) || !paint(SK_ColorRED)) {
+        return false;
+    }
+    const id first = layer.contents;
+    {
+        const auto abandoned = renderer.Acquire(metrics);
+        if (!abandoned) {
+            return false;
+        }
+        abandoned->getCanvas()->clear(SK_ColorGREEN);
+    }
+    renderer.Finish();
+    return paint(SK_ColorBLUE) && layer.contents != first &&
+           ReadSharedPixel(first) == SK_ColorRED && ReadSharedPixel(layer.contents) == SK_ColorBLUE;
 }
 
 /**
@@ -216,7 +285,7 @@ bool CheckResizeDuringDraw(Application& app, Window& window, NSWindow* native, C
  */
 bool CheckAppKitLiveResize(Application& app) {
     @autoreleasepool {
-        if (!CheckRasterReuse()) {
+        if (!CheckRasterReuse() || !CheckSharedRaster()) {
             return false;
         }
         auto window = app.OpenWindow({

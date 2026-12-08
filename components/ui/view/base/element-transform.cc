@@ -45,23 +45,48 @@ bool Element::SetTransform(const SkMatrix& matrix) {
     if (!matrix.isFinite() || matrix.hasPerspective()) {
         return false;
     }
-    if (GetTransform() != matrix) {
-        const auto previous = GetTransformedBounds();
+    if (GetBaseTransform() != matrix) {
+        const auto previous = GetTransform();
         if (!transform_) {
             transform_ = std::make_unique<Detail::ElementTransform>();
         }
         transform_->matrix_ = matrix;
-        InvalidateTransform(previous);
+        InvalidateTransformChange(previous);
     }
     return true;
 }
 
 /**
- * @brief Return the configured matrix independently of layout and the pivot.
+ * @brief Return the current visual matrix independently of layout and the pivot.
  * @return Element-local matrix or the identity.
  */
 SkMatrix Element::GetTransform() const noexcept {
+    return GetVisualTransform(GetState());
+}
+
+/**
+ * @brief Read the underlying transform for direct assignments and built-in tracks.
+ * @return Borrowed base matrix or identity when no transform has been assigned.
+ */
+const SkMatrix& Element::GetBaseTransform() const noexcept {
     return transform_ ? transform_->matrix_ : SkMatrix::I();
+}
+
+/**
+ * @brief Choose the last animation sample, an interaction override or the base matrix.
+ * @param state Interaction state to use when no transform is being interpolated.
+ * @return Borrowed matrix in the element's local coordinate system.
+ */
+const SkMatrix& Element::GetVisualTransform(ElementState state) const noexcept {
+    if (state_styles_) {
+        if (const auto* sample = GetStateTransitionSample(); sample && sample->transform_) {
+            return *sample->transform_;
+        }
+        if (const auto& matrix = GetStateValue(&ElementStateStyle::transform_, state)) {
+            return *matrix;
+        }
+    }
+    return GetBaseTransform();
 }
 
 /**
@@ -93,7 +118,7 @@ bool Element::SetTransformOrigin(YGValue x, YGValue y) {
  * @return True when the matrix changes element-local positions.
  */
 bool Element::HasTransform() const noexcept {
-    return transform_ && !transform_->matrix_.isIdentity();
+    return (transform_ || state_styles_) && !GetVisualTransform(GetState()).isIdentity();
 }
 
 /**
@@ -102,14 +127,26 @@ bool Element::HasTransform() const noexcept {
  * @return Matrix from element-local to parent-local coordinates.
  */
 SkMatrix Element::GetParentTransform(SkPoint offset) const noexcept {
+    return GetParentTransform(GetVisualTransform(GetState()), offset);
+}
+
+/**
+ * @brief Apply Yoga translation and the transform origin to an explicit visual matrix.
+ * @param visual Element-local matrix before applying the origin.
+ * @param offset Extra translation supplied by the parent.
+ * @return Matrix from element-local to parent-local coordinates.
+ */
+SkMatrix Element::GetParentTransform(const SkMatrix& visual, SkPoint offset) const noexcept {
     const auto x = bounds_.x() + offset.x();
     const auto y = bounds_.y() + offset.y();
-    if (!HasTransform()) {
+    if (visual.isIdentity()) {
         return SkMatrix::Translate(x, y);
     }
-    const auto originX = ResolveOrigin(transform_->origin_x_, bounds_.width());
-    const auto originY = ResolveOrigin(transform_->origin_y_, bounds_.height());
-    auto       matrix  = transform_->matrix_;
+    const auto originX =
+        transform_ ? ResolveOrigin(transform_->origin_x_, bounds_.width()) : bounds_.width() * .5f;
+    const auto originY = transform_ ? ResolveOrigin(transform_->origin_y_, bounds_.height())
+                                    : bounds_.height() * .5f;
+    auto       matrix  = visual;
     matrix.preTranslate(-originX, -originY);
     matrix.postTranslate(x + originX, y + originY);
     return matrix;
@@ -121,10 +158,27 @@ SkMatrix Element::GetParentTransform(SkPoint offset) const noexcept {
  * @return Conservative axis-aligned parent-local rectangle.
  */
 SkRect Element::GetTransformedBounds(SkPoint offset) const noexcept {
-    if (!HasTransform()) {
+    if (!transform_ && !state_styles_) {
         return bounds_.makeOffset(offset);
     }
-    return GetParentTransform(offset).mapRect(SkRect::MakeWH(bounds_.width(), bounds_.height()));
+    const auto& matrix = GetVisualTransform(GetState());
+    return matrix.isIdentity() ? bounds_.makeOffset(offset)
+                               : GetParentTransform(matrix, offset)
+                                     .mapRect(SkRect::MakeWH(bounds_.width(), bounds_.height()));
+}
+
+/**
+ * @brief Invalidate transformed positions only when the displayed matrix changes.
+ * @param previous Effective affine matrix before the change.
+ */
+void Element::InvalidateTransformChange(const SkMatrix& previous) noexcept {
+    if (previous != GetVisualTransform(GetState())) {
+        const auto previousBounds =
+            previous.isIdentity() ? bounds_
+                                  : GetParentTransform(previous, {})
+                                        .mapRect(SkRect::MakeWH(bounds_.width(), bounds_.height()));
+        InvalidateTransform(previousBounds);
+    }
 }
 
 /**

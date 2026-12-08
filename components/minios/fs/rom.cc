@@ -1,61 +1,87 @@
 /**
  * @file rom.cc
- * @brief Boot image index for independent static ELF programs and diagnostics.
+ * @brief Parser for the independently packed MiniOS system image mounted at /bin.
  */
 
 #include "fs/rom.h"
 
+#include "fs/checksum.h"
+#include "fs/node.h"
 #include "kernel/text.h"
 
 #include <stdint.h>
 
-#define MINIOS_ROM_DECLARE(name)                        \
-    extern "C" const unsigned char MiniOSImage##name[]; \
-    extern "C" const unsigned char MiniOSImage##name##End[];
-
-MINIOS_ROM_DECLARE(Check)
-MINIOS_ROM_DECLARE(Sh)
-MINIOS_ROM_DECLARE(Echo)
-MINIOS_ROM_DECLARE(Cat)
-MINIOS_ROM_DECLARE(Wc)
-MINIOS_ROM_DECLARE(Ls)
-MINIOS_ROM_DECLARE(Env)
-MINIOS_ROM_DECLARE(Pwd)
-MINIOS_ROM_DECLARE(Mkdir)
-MINIOS_ROM_DECLARE(Mv)
-#undef MINIOS_ROM_DECLARE
-
 namespace XOS::MiniOS::Detail {
 namespace {
 
-using Abi::Program;
+// Version-one records contain a basename, file extent, startup selector and execute flag.
+constexpr char     kMagic[]      = "MINIOSR1";
+constexpr size_t   kHeaderBytes  = 24;
+constexpr size_t   kRecordBytes  = kNameBytes + 16;
+constexpr unsigned kMaximumFiles = 128;
+constexpr uint32_t kExecutable   = 1;
+constexpr uint32_t kLinuxAbi     = 2;
 
-// Diagnostic aliases share one executable. Each utility has its own linked ELF.
-constexpr RomFile kFiles[] = {
-    {         "sh",    MiniOSImageSh,    MiniOSImageShEnd,    Program::EXTERNAL},
-    {       "echo",  MiniOSImageEcho,  MiniOSImageEchoEnd,    Program::EXTERNAL},
-    {        "cat",   MiniOSImageCat,   MiniOSImageCatEnd,    Program::EXTERNAL},
-    {         "wc",    MiniOSImageWc,    MiniOSImageWcEnd,    Program::EXTERNAL},
-    {         "ls",    MiniOSImageLs,    MiniOSImageLsEnd,    Program::EXTERNAL},
-    {        "env",   MiniOSImageEnv,   MiniOSImageEnvEnd,    Program::EXTERNAL},
-    {        "pwd",   MiniOSImagePwd,   MiniOSImagePwdEnd,    Program::EXTERNAL},
-    {      "mkdir", MiniOSImageMkdir, MiniOSImageMkdirEnd,    Program::EXTERNAL},
-    {         "mv",    MiniOSImageMv,    MiniOSImageMvEnd,    Program::EXTERNAL},
-    {      "check", MiniOSImageCheck, MiniOSImageCheckEnd,       Program::CHECK},
-    {      "child", MiniOSImageCheck, MiniOSImageCheckEnd,       Program::CHILD},
-    {      "fault", MiniOSImageCheck, MiniOSImageCheckEnd,       Program::FAULT},
-    {   "udp-echo", MiniOSImageCheck, MiniOSImageCheckEnd,    Program::UDP_ECHO},
-    {   "tcp-echo", MiniOSImageCheck, MiniOSImageCheckEnd,    Program::TCP_ECHO},
-    {"tcp-connect", MiniOSImageCheck, MiniOSImageCheckEnd, Program::TCP_CONNECT},
-    {  "disk-save", MiniOSImageCheck, MiniOSImageCheckEnd,   Program::DISK_SAVE},
-    {"disk-update", MiniOSImageCheck, MiniOSImageCheckEnd, Program::DISK_UPDATE},
-    {  "disk-read", MiniOSImageCheck, MiniOSImageCheckEnd,   Program::DISK_READ},
-};
+// Files borrow the immutable reservation and become visible only after all records validate.
+constinit RomFile  g_files[kMaximumFiles]{};
+constinit unsigned g_file_count = 0;
+
+/**
+ * @brief Decodes a 32-bit little-endian field without an alignment requirement.
+ * @param field First readable byte of the field.
+ * @return Host integer value.
+ */
+uint32_t Read32(const unsigned char* field) noexcept {
+    return static_cast<uint32_t>(field[0]) | static_cast<uint32_t>(field[1]) << 8 |
+           static_cast<uint32_t>(field[2]) << 16 | static_cast<uint32_t>(field[3]) << 24;
+}
+
+/**
+ * @brief Validates magic and fixed header fields before reading the image body.
+ * @param image Boot image reservation.
+ * @param capacity Readable length of the reservation.
+ * @return True if the fixed header fits and its magic is recognized.
+ */
+bool HasHeader(const unsigned char* image, size_t capacity) noexcept {
+    if (capacity < kHeaderBytes) {
+        return false;
+    }
+    for (size_t index = 0; index < sizeof(kMagic) - 1; ++index) {
+        if (image[index] != kMagic[index]) {
+            return false;
+        }
+    }
+    return Read32(image + 20) == 0;
+}
+
+/**
+ * @brief Checks that a record contains a valid basename and no duplicate entries.
+ * @param name Fixed-width name field within the checked record.
+ * @param count Number of previously validated records.
+ * @return True when the file name can be exposed in /bin.
+ */
+bool IsValidName(const char* name, unsigned count) noexcept {
+    size_t length = 0;
+    while (length < kNameBytes && name[length] != '\0') {
+        if (name[length++] == '/') {
+            return false;
+        }
+    }
+    if (length == 0 || length == kNameBytes || MatchesText(name, ".") || MatchesText(name, "..")) {
+        return false;
+    }
+    for (unsigned earlier = 0; earlier < count; ++earlier) {
+        if (MatchesText(name, g_files[earlier].name_)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 }  // namespace
 
 /**
- * @brief Computes the byte distance between the image boundaries.
+ * @brief Computes the byte distance between the validated file boundaries.
  * @return Logical file size.
  */
 size_t RomFile::Size() const noexcept {
@@ -63,12 +89,61 @@ size_t RomFile::Size() const noexcept {
 }
 
 /**
- * @brief Resolves an index in the boot image directory.
+ * @brief Checks the initialized image layout and exposes its file table atomically.
+ * @param image Borrowed boot memory that remains valid for the mount's lifetime.
+ * @param capacity Readable length at image.
+ * @return True for a complete, checksummed image with valid records.
+ */
+bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept {
+    g_file_count = 0;
+    if (!HasHeader(image, capacity)) {
+        return false;
+    }
+
+    const size_t   size      = Read32(image + 12);
+    const unsigned count     = Read32(image + 16);
+    const size_t   dataStart = kHeaderBytes + count * kRecordBytes;
+    if (count > kMaximumFiles || size < dataStart || size > capacity ||
+        Checksum(image + 12, size - 12) != Read32(image + 8)) {
+        return false;
+    }
+
+    // Validate all extents before publishing a count. Multiple diagnostic names may share bytes.
+    for (unsigned index = 0; index < count; ++index) {
+        const unsigned char* record = image + kHeaderBytes + index * kRecordBytes;
+        const char*          name   = reinterpret_cast<const char*>(record);
+        const size_t         offset = Read32(record + kNameBytes);
+        const size_t         length = Read32(record + kNameBytes + 4);
+        const uint32_t       launch = Read32(record + kNameBytes + 8);
+        const uint32_t       flags  = Read32(record + kNameBytes + 12);
+        if (!IsValidName(name, index) || offset < dataStart || offset > size ||
+            length > size - offset || launch > static_cast<unsigned>(Abi::Program::EXTERNAL) ||
+            (flags & ~(kExecutable | kLinuxAbi)) != 0 ||
+            ((flags & kLinuxAbi) != 0 &&
+             ((flags & kExecutable) == 0 ||
+              launch != static_cast<unsigned>(Abi::Program::EXTERNAL)))) {
+            return false;
+        }
+        const unsigned char* bytes = image + offset;
+        g_files[index]             = {
+            name,
+            bytes,
+            bytes + length,
+            static_cast<Abi::Program>(launch),
+            (flags & kExecutable) != 0,
+            (flags & kLinuxAbi) != 0};
+    }
+    g_file_count = count;
+    return true;
+}
+
+/**
+ * @brief Resolves an index in the mounted directory.
  * @param index File index.
  * @return Stable mounted file or null at end.
  */
 const RomFile* GetRomFile(unsigned index) noexcept {
-    return index < sizeof(kFiles) / sizeof(kFiles[0]) ? &kFiles[index] : nullptr;
+    return index < g_file_count ? &g_files[index] : nullptr;
 }
 
 /**
@@ -77,8 +152,8 @@ const RomFile* GetRomFile(unsigned index) noexcept {
  * @return Directory index or -1.
  */
 int FindRomFile(const char* name) noexcept {
-    for (unsigned index = 0; const RomFile* file = GetRomFile(index); ++index) {
-        if (MatchesText(file->name_, name)) {
+    for (unsigned index = 0; index < g_file_count; ++index) {
+        if (MatchesText(g_files[index].name_, name)) {
             return static_cast<int>(index);
         }
     }

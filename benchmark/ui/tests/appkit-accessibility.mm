@@ -130,6 +130,7 @@ bool CheckLargeAccessibleText(
     if (!expected || units < 4) {
         return false;
     }
+    [native setAccessibilityFocused:YES];
     const auto range = NSMakeRange(units - 3, 2);
     field.SetSelection(units - 1, units - 3);
 
@@ -149,6 +150,73 @@ bool CheckLargeAccessibleText(
         [secret accessibilityStringForRange:NSMakeRange(0, 1)]) {
         return false;
     }
+
+    [native setAccessibilitySelectedTextRange:NSMakeRange(0, 0)];
+    if (!NSEqualRanges(native.accessibilitySelectedTextRange, NSMakeRange(0, 0))) {
+        return false;
+    }
+    [native setAccessibilitySelectedTextRange:NSMakeRange(range.location + 1, 1)];
+    [native setAccessibilitySelectedTextRange:NSMakeRange(units, 1)];
+    const auto frame = [native accessibilityFrameForRange:range];
+    const auto caret = [native accessibilityFrameForRange:NSMakeRange(units - 1, 0)];
+    if (!NSEqualRanges(native.accessibilitySelectedTextRange, range) || NSIsEmptyRect(frame) ||
+        NSIsEmptyRect(caret) || !NSContainsRect(native.accessibilityFrame, frame) ||
+        !NSContainsRect(native.accessibilityFrame, caret) ||
+        !NSIsEmptyRect([native accessibilityFrameForRange:NSMakeRange(0, 1)]) ||
+        !NSIsEmptyRect([native accessibilityFrameForRange:NSMakeRange(units, 1)]) ||
+        !NSIsEmptyRect([secret accessibilityFrameForRange:NSMakeRange(0, 1)]) ||
+        [secret isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedTextRange:)] ||
+        ![native isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedTextRange:)]) {
+        return false;
+    }
+    field.SetEnabled(false);
+    [native setAccessibilitySelectedTextRange:NSMakeRange(0, 0)];
+    const bool blocked =
+        NSEqualRanges(native.accessibilitySelectedTextRange, range) &&
+        ![native isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedTextRange:)];
+    field.SetEnabled(true);
+    if (!blocked) {
+        return false;
+    }
+
+    const auto firstLine  = [native accessibilityRangeForLine:0];
+    const auto nextLine   = [native accessibilityRangeForLine:1];
+    const auto firstBreak = [expected rangeOfString:@"\n"].location;
+    if (firstLine.location != 0 || firstLine.length == 0 || firstLine.length >= firstBreak ||
+        nextLine.location != NSMaxRange(firstLine) ||
+        [native accessibilityLineForIndex:static_cast<NSInteger>(nextLine.location)] != 1 ||
+        [native accessibilityLineForIndex:static_cast<NSInteger>(units + 1)] != NSNotFound ||
+        [secret accessibilityRangeForLine:0].location != NSNotFound ||
+        [secret isAccessibilitySelectorAllowed:@selector(accessibilityLineForIndex:)]) {
+        return false;
+    }
+    [native setAccessibilitySelectedTextRange:NSMakeRange(nextLine.location, 0)];
+    if (native.accessibilityInsertionPointLineNumber != 1) {
+        return false;
+    }
+
+    const auto start  = Window::Clock::now();
+    const auto number =
+        [native accessibilityLineForIndex:static_cast<NSInteger>(range.location)];
+    const auto initialMs =
+        std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+    const auto lastLine = [native accessibilityRangeForLine:number];
+    if (number == NSNotFound || !NSLocationInRange(range.location, lastLine) ||
+        NSMaxRange(lastLine) != units) {
+        return false;
+    }
+    std::array<double, 64> lineSamples{};
+    for (auto& sample : lineSamples) {
+        const auto begin = Window::Clock::now();
+        const auto line  = [native accessibilityRangeForLine:number];
+        sample = std::chrono::duration<double, std::micro>(Window::Clock::now() - begin).count();
+        if (!NSEqualRanges(line, lastLine)) {
+            return false;
+        }
+    }
+    std::ranges::sort(lineSamples);
+    std::cout << "Accessibility distant visual line, index build " << initialMs
+              << " ms, repeated range p95 " << lineSamples[60] << " us\n";
 
     constexpr std::size_t kSamples = 64;
     for (const auto query : {AccessibilityQuery::FULL, AccessibilityQuery::METADATA}) {
@@ -318,7 +386,8 @@ bool CheckAppKitAccessibility(Application& app) {
         const bool logicalRows = CheckVirtualRows(view, *list, rowActivated, bound, describedRows);
         const bool textRanges  = CheckLargeAccessibleText(*window, *field, notes, secret) &&
                                 root->RemoveChild(*field) && !notes.isAccessibilityElement &&
-                                ![notes accessibilityStringForRange:NSMakeRange(0, 1)];
+                                ![notes accessibilityStringForRange:NSMakeRange(0, 1)] &&
+                                NSIsEmptyRect([notes accessibilityFrameForRange:NSMakeRange(0, 1)]);
         window->Close();
         if (!described || !positioned || !nativePriority || !focused || !edited || !activated ||
             !disabled || !invalidated || !logicalRows || !textRanges) {

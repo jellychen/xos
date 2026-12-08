@@ -10,12 +10,13 @@
 #include "../renderable/line-material.h"
 #include "../scene/geometry.h"
 #include "../scene/material/surface.h"
+#include "draw-pose.h"
 #include "point-draw.h"
 #include "raster-depth-bias.h"
-#include "wide-line-range.h"
 
 #include <glm/vec4.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -52,14 +53,9 @@ struct Draw {
     Matrix model_;
 
     /**
-     * @brief Animated joint matrices expressed in mesh-local space.
+     * @brief Shared immutable skinning and morph state used by camera and auxiliary passes.
      */
-    std::vector<Matrix> palette_;
-
-    /**
-     * @brief Active per-instance influences. The same snapshot drives color and shadow draws.
-     */
-    std::vector<glm::uvec4> morph_;
+    std::shared_ptr<const DrawPose> pose_;
 
     /**
      * @brief Whether this mesh contributes depth to the view's shadow atlas.
@@ -87,9 +83,9 @@ struct Draw {
     LineMaterial wide_line_{};
 
     /**
-     * @brief Ordered surviving instance ranges. Empty selects the complete wide-line buffer.
+     * @brief Ordered visible instance ranges. Empty draws the entire authored interval.
      */
-    std::vector<WideLineRange> wide_line_ranges_;
+    std::vector<DrawRange> visible_instance_ranges_;
 
     /**
      * @brief Mesh identity borrowed during frame planning to match outline selections.
@@ -133,22 +129,109 @@ struct Draw {
     float sort_depth_{};
 
     /**
+     * @brief One-based index of temporary placement data for a camera material override.
+     * @details Zero keeps the authored material. The scene planner clears this before submission.
+     */
+    unsigned override_placement_{};
+
+    /**
      * @brief Stable object creation identifier used at equivalent depths and priorities.
      */
     std::uint64_t sort_id_{};
 
     /**
-     * @brief Encode surviving wide lines without changing the source order or allocation.
+     * @brief Index of the projected material state. Zero selects default fragment behavior.
+     */
+    unsigned raster_material_{};
+
+    /**
+     * @brief Authored interval captured before preparing any camera or light pass.
+     */
+    DrawRange range_{};
+
+    /**
+     * @brief Borrow the current snapshot's skin matrices, or an empty range for a rigid pose.
+     */
+    [[nodiscard]] std::span<const Matrix> Palette() const noexcept {
+        return pose_ ? std::span{pose_->palette_} : std::span<const Matrix>{};
+    }
+
+    /**
+     * @brief Borrow the active morph records in the backend's packed vertex input format.
+     */
+    [[nodiscard]] std::span<const glm::uvec4> Morph() const noexcept {
+        return pose_ ? std::span{pose_->morph_} : std::span<const glm::uvec4>{};
+    }
+
+    /**
+     * @brief Resolve the selected source interval in the native index stream.
+     * @param wireframe Whether triangles read six edge indices for every three source elements.
+     * @return Source offset and count for one native draw.
+     */
+    [[nodiscard]] DrawRange NativeRange(bool wireframe = false) const noexcept {
+        auto range = range_;
+        if (range.count_ == DrawRange::all_) {
+            range.count_ = geometry_->DrawElementCount();
+        }
+        if (wireframe) {
+            return {2 * range.first_, 2 * range.count_};
+        }
+        // A full loop already has its closing index in the immutable GPU buffer.
+        range.count_ += unsigned(geometry_->Topology() == PrimitiveTopology::LINE_LOOP &&
+                                 range.count_ == geometry_->DrawElementCount());
+        return range;
+    }
+
+    /**
+     * @brief Check whether a closed path needs a closing edge other than its uploaded edge.
+     * @return True for a nonempty slice of at least two vertices in a line loop.
+     */
+    [[nodiscard]] bool NeedsLoopClosure() const noexcept {
+        return geometry_->Topology() == PrimitiveTopology::LINE_LOOP && range_.count_ > 1 &&
+               range_.count_ < geometry_->DrawElementCount();
+    }
+
+    /**
+     * @brief Resolve the selected path's last and first original vertex indices.
+     * @return Two indices when this is a partial loop, or no extra edge for another draw.
+     */
+    [[nodiscard]] std::optional<std::array<std::uint32_t, 2>> LoopClosure() const noexcept {
+        if (!NeedsLoopClosure()) {
+            return std::nullopt;
+        }
+        const auto indices = geometry_->Indices();
+        return std::array{indices[range_.first_ + range_.count_ - 1], indices[range_.first_]};
+    }
+
+    /**
+     * @brief Check whether source alpha should modulate camera samples for this draw.
+     * @details Packed depth uses the alpha channel to store depth bits.
+     */
+    [[nodiscard]] bool AlphaToCoverage() const noexcept {
+        return material_.alpha_to_coverage_ && !material_.PacksDepth();
+    }
+
+    /**
+     * @brief Check whether the forward shader needs a per-material fragment coverage block.
+     * @return True for multisample alpha or stochastic mesh cutouts.
+     */
+    [[nodiscard]] bool HasRasterCoverage() const noexcept {
+        return AlphaToCoverage() || material_.alpha_hash_;
+    }
+
+    /**
+     * @brief Encode surviving points or wide lines without changing source order or allocation.
      * @param submit Receives the first instance and the count of each contiguous range.
      */
     template <typename Submit>
-    void ForEachWideLineRange(const Submit& submit) const {
-        if (wide_line_ranges_.empty()) {
-            submit(0u, static_cast<std::uint32_t>(geometry_->WideLineSegments().size()));
+    void ForEachVisibleInstanceRange(const Submit& submit) const {
+        if (visible_instance_ranges_.empty()) {
+            const auto selected = NativeRange();
+            submit(selected.first_, selected.count_);
             return;
         }
-        // The compositor has already removed empty ranges and merged adjacent ones.
-        for (const auto& range : wide_line_ranges_) {
+        // The compositor has clipped these runs to the selected interval.
+        for (const auto& range : visible_instance_ranges_) {
             submit(range.first_, range.count_);
         }
     }

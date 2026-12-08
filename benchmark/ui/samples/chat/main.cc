@@ -11,12 +11,14 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkPixmap.h"
+#include "include/core/SkSize.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkSurface.h"
 #include "include/encode/SkPngEncoder.h"
 
 #include <charconv>
 #include <iostream>
+#include <optional>
 
 namespace XOS::UI::Sample {
 namespace {
@@ -35,6 +37,44 @@ constexpr int kHeight = 800;
  * @brief Logical row count of each virtual list in the large chat sample.
  */
 constexpr std::size_t kStressRows = 200000;
+
+/**
+ * @brief Default logical entries per list in the native benchmark.
+ */
+constexpr std::size_t kNativeRows = 50000;
+
+/**
+ * @brief Minimum chat client size in logical pixels.
+ */
+constexpr auto kMinimumSize = SkISize::Make(900, 610);
+
+/**
+ * @brief Default native benchmark client size in logical pixels.
+ */
+constexpr auto kBenchmarkSize = SkISize::Make(980, 670);
+
+/**
+ * @brief Parse the logical client size before asking the platform to create a window.
+ * @param value Positive decimal dimensions separated by a lowercase x.
+ * @return Valid size with room for the benchmark's shrink sequence, or an empty result.
+ */
+std::optional<SkISize> ParseBenchmarkSize(std::string_view value) {
+    const auto separator = value.find('x');
+    if (separator == value.npos) {
+        return {};
+    }
+    int        width  = 0;
+    int        height = 0;
+    const auto split  = value.data() + separator;
+    const auto end    = value.data() + value.size();
+    const auto first  = std::from_chars(value.data(), split, width);
+    const auto last   = std::from_chars(split + 1, end, height);
+    if (first.ec != std::errc{} || first.ptr != split || last.ec != std::errc{} ||
+        last.ptr != end || width < kBenchmarkSize.width() || height < kBenchmarkSize.height()) {
+        return {};
+    }
+    return SkISize::Make(width, height);
+}
 
 /**
  * @brief Save a rasterized view tree to an explicitly requested local PNG file.
@@ -67,10 +107,13 @@ bool SavePreview(ElementGroup& root, const char* filename, bool compact, bool la
  * @param frameless True to draw the caption as view components.
  * @param layered True to use Win32 per-pixel alpha composition.
  * @param renderMode Requested Skia rendering backend.
- * @param benchmark True to measure the native performance scenario and exit.
+ * @param benchmarkRows Entries per list for the native benchmark, or zero for an interactive
+ * window.
  * @param backend Requested backend, or automatic desktop selection.
  * @param nativeKeyboard True to drive the benchmark with desktop keyboard events.
  * @param verifyPerformance True to exit with a failure when the benchmark exceeds its limits.
+ * @param rolling True to append and retire messages while scrolling.
+ * @param benchmarkSize Requested starting client size in logical pixels.
  * @return Process exit status.
  */
 int RunWindow(
@@ -78,10 +121,12 @@ int RunWindow(
     bool        frameless,
     bool        layered,
     RenderMode  renderMode,
-    bool        benchmark         = false,
+    std::size_t benchmarkRows     = 0,
     BackendKind backend           = BackendKind::AUTOMATIC,
     bool        nativeKeyboard    = false,
-    bool        verifyPerformance = false) {
+    bool        verifyPerformance = false,
+    bool        rolling           = false,
+    SkISize     benchmarkSize     = kBenchmarkSize) {
     auto app = Application::Create(backend);
     if (!app) {
         std::cerr << "Could not open a desktop session.\n";
@@ -93,33 +138,34 @@ int RunWindow(
     }
     auto window = app->OpenWindow(
         {.title_       = demo.GetTitle(),
-         .width_       = benchmark ? 980 : kWidth,
-         .height_      = benchmark ? 670 : kHeight,
+         .width_       = benchmarkRows ? benchmarkSize.width() : kWidth,
+         .height_      = benchmarkRows ? benchmarkSize.height() : kHeight,
          .borderless_  = frameless,
          .layered_     = layered,
-         .min_width_   = 900,
-         .min_height_  = 610,
+         .min_width_   = kMinimumSize.width(),
+         .min_height_  = kMinimumSize.height(),
          .render_mode_ = renderMode});
     auto host = ElementHost::Attach(window, demo.GetRoot());
     if (!host) {
         std::cerr << "Could not attach the chat window.\n";
         return 1;
     }
-    if (benchmark) {
+    if (benchmarkRows) {
         return demo.CheckNativePerformance(
                    *app,
                    *window,
                    *host,
                    std::cout,
+                   benchmarkRows,
                    nativeKeyboard,
-                   verifyPerformance ? std::optional(renderMode) : std::nullopt)
+                   verifyPerformance ? std::optional(renderMode) : std::nullopt,
+                   rolling)
                    ? 0
                    : 1;
     }
     app->Run();
     return 0;
 }
-
 }
 }
 
@@ -177,7 +223,28 @@ int main(int argc, char** argv) {
         const bool             nativeBenchmark   = nativeKeyboard || option == "--benchmark-native";
         const bool             verifyPerformance = nativeBenchmark && argc >= 3 &&
                                        std::string_view(argv[argc - 1]) == "--verify-performance";
-        const int benchmarkArgc = argc - static_cast<int>(verifyPerformance);
+        const auto performanceArgc = argc - static_cast<int>(verifyPerformance);
+        const bool rolling         = nativeBenchmark && performanceArgc >= 3 &&
+                             std::string_view(argv[performanceArgc - 1]) == "--rolling";
+        const auto rollingArgc    = performanceArgc - static_cast<int>(rolling);
+        const bool extended       = nativeBenchmark && rollingArgc >= 3 &&
+                              std::string_view(argv[rollingArgc - 1]) == "--200k";
+        auto benchmarkArgc = rollingArgc - static_cast<int>(extended);
+        auto benchmarkSize = kBenchmarkSize;
+        if (nativeBenchmark && benchmarkArgc >= 3) {
+            constexpr std::string_view kSizePrefix = "--size=";
+            const std::string_view     sizeOption(argv[benchmarkArgc - 1]);
+            if (sizeOption.starts_with(kSizePrefix)) {
+                const auto size = ParseBenchmarkSize(sizeOption.substr(kSizePrefix.size()));
+                if (!size) {
+                    std::cerr << "Expected --size=WIDTHxHEIGHT at or above "
+                              << kBenchmarkSize.width() << 'x' << kBenchmarkSize.height() << ".\n";
+                    return 1;
+                }
+                benchmarkSize = *size;
+                --benchmarkArgc;
+            }
+        }
         if (nativeBenchmark && benchmarkArgc <= 3) {
             using XOS::UI::BackendKind;
             const std::string_view backend = benchmarkArgc == 3 ? argv[2] : "";
@@ -190,10 +257,12 @@ int main(int argc, char** argv) {
                     frameless,
                     layered,
                     renderMode,
-                    true,
+                    extended ? kStressRows : kNativeRows,
                     kind,
                     nativeKeyboard,
-                    verifyPerformance);
+                    verifyPerformance,
+                    rolling,
+                    benchmarkSize);
             }
         }
         if (argc == 2 && option == "--check") {
@@ -238,8 +307,10 @@ int main(int argc, char** argv) {
                "--compact-preview FILE "
                "| --check | "
                "--stress [COUNT] | --stress-preview FILE | --benchmark | "
-               "--benchmark-native [x11|wayland] [--verify-performance] | "
-               "--benchmark-native-input [x11|wayland] [--verify-performance]]\n";
+               "--benchmark-native [x11|wayland] [--size=WIDTHxHEIGHT] [--200k] [--rolling] "
+               "[--verify-performance] | "
+               "--benchmark-native-input [x11|wayland] [--size=WIDTHxHEIGHT] [--200k] [--rolling] "
+               "[--verify-performance]]\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
     }

@@ -8,6 +8,24 @@
 #include "anchored-popup-state.h"
 
 namespace XOS::UI {
+namespace {
+
+/**
+ * @brief Validate a range without adding its offset and length or materializing its contents.
+ * @param node Current semantic node, or empty for an unavailable element.
+ * @param first First UTF-16 code unit in the range.
+ * @param count UTF-16 length of the range.
+ * @return True for a valid span of public editor text.
+ */
+bool HasPublicTextRange(
+    const std::optional<AccessibilityNode>& node,
+    std::size_t                             first,
+    std::size_t                             count) noexcept {
+    return node && node->role_ != AccessibilityRole::PASSWORD_FIELD && node->text_ &&
+           first <= node->text_->length_ && count <= node->text_->length_ - first;
+}
+
+}
 
 /**
  * @brief Pass a semantic invalidation to the native frame owner.
@@ -140,11 +158,73 @@ std::optional<std::u16string> ElementHost::GetAccessibilityTextRange(
     std::size_t    first,
     std::size_t    count) const {
     const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
-    if (!node || node->role_ == AccessibilityRole::PASSWORD_FIELD || !node->text_ ||
-        first > node->text_->length_ || count > node->text_->length_ - first) {
+    if (!HasPublicTextRange(node, first, count)) {
         return {};
     }
     return element.ReadAccessibilityText(first, count);
+}
+
+/**
+ * @brief Clip the range to the editor, its ancestors and the native client area.
+ * @param element Borrowed candidate editor.
+ * @param first First UTF-16 code unit in the range.
+ * @param count UTF-16 length, or zero for an insertion point.
+ * @return Visible bounds in window-local logical coordinates.
+ */
+std::optional<SkRect> ElementHost::GetAccessibilityTextBounds(
+    const Element& element,
+    std::size_t    first,
+    std::size_t    count) const {
+    const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
+    if (!HasPublicTextRange(node, first, count)) {
+        return {};
+    }
+    const auto transform = GetTransformToWindow(element);
+    if (!transform) {
+        return {};
+    }
+    if (const auto local = element.ReadAccessibilityTextBounds(first, count)) {
+        auto bounds = transform->mapRect(*local);
+        if (bounds.isFinite() && bounds.intersect(node->bounds_)) {
+            return bounds;
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Validate the editor and requested offset before querying its visual lines.
+ * @param element Borrowed candidate editor.
+ * @param query Whether to resolve a line number or a UTF-16 offset.
+ * @param position Zero-based value for the requested query.
+ * @return Visual line with its committed text range when available.
+ */
+std::optional<AccessibilityTextLine> ElementHost::GetAccessibilityTextLine(
+    const Element&             element,
+    AccessibilityTextLineQuery query,
+    std::size_t                position) const {
+    const auto node  = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
+    const auto first = query == AccessibilityTextLineQuery::OFFSET ? position : 0;
+    if (!HasPublicTextRange(node, first, 0)) {
+        return {};
+    }
+    return element.ReadAccessibilityTextLine(query, position);
+}
+
+/**
+ * @brief Route a validated selection operation without transferring focus.
+ * @param element Borrowed candidate editor.
+ * @param first First UTF-16 code unit in the selection.
+ * @param count UTF-16 selection length.
+ * @return True for a selection accepted by an enabled public editor.
+ */
+bool ElementHost::SetAccessibilityTextSelection(
+    Element&    element,
+    std::size_t first,
+    std::size_t count) {
+    const auto node = QueryAccessibilityNode(element, AccessibilityQuery::METADATA);
+    return HasPublicTextRange(node, first, count) && node->enabled_ &&
+           element.SetAccessibilityTextSelection(first, count);
 }
 
 /**

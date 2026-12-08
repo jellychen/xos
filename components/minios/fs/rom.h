@@ -21,7 +21,7 @@ struct RomFile {
      */
     const char* name_;
     /**
-     * @brief Embedded ELF bytes.
+     * @brief Immutable bytes from the boot image.
      */
     const unsigned char* bytes_;
     /**
@@ -32,6 +32,14 @@ struct RomFile {
      * @brief Entry selected by diagnostic multicall programs.
      */
     Abi::Program launch_;
+    /**
+     * @brief True when this file entry permits execution.
+     */
+    bool executable_;
+    /**
+     * @brief True when the executable uses the AArch64 Linux user ABI.
+     */
+    bool compat_abi_;
 
     /**
      * @brief Measures the linker-delimited file contents.
@@ -39,6 +47,14 @@ struct RomFile {
      */
     [[nodiscard]] size_t Size() const noexcept;
 };
+
+/**
+ * @brief Validates and publishes the immutable /bin directory at boot.
+ * @param image Borrowed, kernel-only boot image reservation.
+ * @param capacity Maximum readable bytes in the reservation.
+ * @return True for a fully valid image; failure leaves /bin empty.
+ */
+[[nodiscard]] bool MountRomFiles(const unsigned char* image, size_t capacity) noexcept;
 
 /**
  * @brief Gets one immutable file by its directory index.

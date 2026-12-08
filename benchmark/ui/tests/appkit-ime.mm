@@ -378,13 +378,19 @@ bool CheckAppKitCaret(Application& app, TextField& field) {
 
 /**
  * @brief Deliver native marked text and a committed Chinese candidate through AppKit.
+ * @param app Application driving the native keyboard focus transition.
  * @param field Focused input view attached to the active test window.
  * @return True if AppKit preedit, commit and candidate anchor reach the view.
  */
-bool CheckAppKitIme(TextField& field) {
+bool CheckAppKitIme(Application& app, TextField& field) {
     @autoreleasepool {
         auto* view = GetIntegrationView();
         if (!view || ![view conformsToProtocol:@protocol(NSTextInputClient)]) {
+            std::cerr << "AppKit IME fixture has no native text input client\n";
+            return false;
+        }
+        if (!FocusWindow(app, view.window)) {
+            std::cerr << "AppKit IME fixture did not acquire keyboard focus\n";
             return false;
         }
         id<NSTextInputClient> input = static_cast<id<NSTextInputClient>>(view);
@@ -393,12 +399,45 @@ bool CheckAppKitIme(TextField& field) {
             replacementRange:NSMakeRange(NSNotFound, 0)];
         if (![input hasMarkedText] || !field.GetText().empty() ||
             !NSEqualRanges([input selectedRange], NSMakeRange(2, 0))) {
+            const auto selection = [input selectedRange];
+            std::cerr << "AppKit preedit did not expose the marked selection, marked "
+                      << [input hasMarkedText] << ", selection " << selection.location << ':'
+                      << selection.length << ", key window " << view.window.keyWindow << '\n';
             return false;
         }
         const auto candidate = [input firstRectForCharacterRange:[input markedRange]
                                                      actualRange:nullptr];
         [input insertText:@"你" replacementRange:[input markedRange]];
-        return ![input hasMarkedText] && field.GetText() == "你" && candidate.size.height > 0;
+        if ([input hasMarkedText] || field.GetText() != "你" || candidate.size.height <= 0 ||
+            !field.SetText("one two")) {
+            std::cerr << "AppKit candidate did not commit or provide geometry, marked "
+                      << [input hasMarkedText] << ", candidate height " << candidate.size.height
+                      << '\n';
+            return false;
+        }
+        field.SetSelection(0, 0);
+        [input doCommandBySelector:@selector(moveWordForward:)];
+        if (!NSEqualRanges([input selectedRange], NSMakeRange(3, 0))) {
+            std::cerr << "AppKit moveWordForward did not move to the first word's end\n";
+            return false;
+        }
+        [input doCommandBySelector:@selector(moveWordForward:)];
+        [input doCommandBySelector:@selector(moveWordBackwardAndModifySelection:)];
+        if (!NSEqualRanges([input selectedRange], NSMakeRange(4, 3))) {
+            std::cerr << "AppKit moveWordBackwardAndModifySelection did not select the second word\n";
+            return false;
+        }
+        [input doCommandBySelector:@selector(deleteWordBackward:)];
+        if (field.GetText() != "one ") {
+            std::cerr << "AppKit deleteWordBackward did not remove the selected word\n";
+            return false;
+        }
+        [input doCommandBySelector:@selector(undo:)];
+        if (field.GetText() != "one two") {
+            std::cerr << "AppKit undo did not restore the deleted word\n";
+            return false;
+        }
+        return true;
     }
 }
 
@@ -495,6 +534,9 @@ bool CheckAppKitImeSessions(Application& app) {
         }
         const bool lostFocus = peer && FocusWindow(app, nativePeer);
         [view insertText:@"after blur" replacementRange:NSMakeRange(NSNotFound, 0)];
+        // An editing selector can arrive after the window loses focus, just like a commit.
+        [view doCommandBySelector:@selector(selectAll:)];
+        [view doCommandBySelector:@selector(deleteBackward:)];
         const bool cleared = lostFocus && !second->HasMarkedText() &&
                              second->GetText() == "other" && probe.discards_ > beforeBlur &&
                              probe.private_during_discard_;

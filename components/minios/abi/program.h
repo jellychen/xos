@@ -9,49 +9,49 @@
 namespace XOS::MiniOS::Abi {
 
 /**
- * @brief Entry selected by the kernel independently of the user-provided argv.
+ * @brief Stable startup selectors stored by version-one system images.
  */
 enum class Program : unsigned {
     /**
      * @brief Process, thread, memory, file and socket self-test.
      */
-    CHECK,
+    CHECK = 0,
     /**
      * @brief Exit-status and address isolation test program.
      */
-    CHILD,
+    CHILD = 1,
     /**
      * @brief User fault isolation test program.
      */
-    FAULT,
+    FAULT = 2,
     /**
      * @brief Waits for and echoes a datagram.
      */
-    UDP_ECHO,
+    UDP_ECHO = 3,
     /**
      * @brief Creates and commits generation one of the example file.
      */
-    DISK_SAVE,
+    DISK_SAVE = 4,
     /**
      * @brief Creates and commits generation two of the example file.
      */
-    DISK_UPDATE,
+    DISK_UPDATE = 5,
     /**
      * @brief Reports the contents of the mounted example file.
      */
-    DISK_READ,
+    DISK_READ = 6,
     /**
      * @brief Accepts and echoes a forwarded TCP stream.
      */
-    TCP_ECHO,
+    TCP_ECHO = 7,
     /**
      * @brief Makes an active TCP connection to the host service.
      */
-    TCP_CONNECT,
+    TCP_CONNECT = 8,
     /**
      * @brief The ELF program owns its entry point.
      */
-    EXTERNAL,
+    EXTERNAL = 9,
 };
 
 }  // namespace XOS::MiniOS::Abi

@@ -13,6 +13,8 @@ using XOS::UI::AccessibilityNode;
 using XOS::UI::AccessibilityQuery;
 using XOS::UI::AccessibilityRole;
 using XOS::UI::AccessibilityRowId;
+using XOS::UI::AccessibilityTextLine;
+using XOS::UI::AccessibilityTextLineQuery;
 using XOS::UI::Element;
 using XOS::UI::Window;
 
@@ -224,6 +226,25 @@ bool CanSetText(AccessibilityRole role) {
 }
 
 /**
+ * @brief Forward an assistive text selection change to the live editor.
+ * @param range Requested location and length in UTF-16 code units.
+ */
+- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+    const auto before  = [self ReadNode];
+    const auto window  = window_.lock();
+    const auto element = element_.lock();
+    if (!before || !before->text_ || !window || !element || range.location == NSNotFound) {
+        return;
+    }
+    if (window->SetAccessibilityTextSelection(*element, range.location, range.length)) {
+        if (const auto after = [self ReadNode];
+            after && after->text_ && before->text_->selection_ != after->text_->selection_) {
+            NSAccessibilityPostNotification(self, NSAccessibilitySelectedTextChangedNotification);
+        }
+    }
+}
+
+/**
  * @brief Read an editable text span without encoding unrelated characters.
  * @param range Requested location and length in UTF-16 code units.
  * @return Native text, or nil when the span is unavailable.
@@ -235,9 +256,78 @@ bool CanSetText(AccessibilityRole role) {
         return nil;
     }
     const auto text = window->GetAccessibilityTextRange(*element, range.location, range.length);
-    return text ? [[NSString alloc] initWithCharacters:reinterpret_cast<const unichar*>(text->data())
-                                                 length:text->size()]
-                : nil;
+    return text
+               ? [[NSString alloc] initWithCharacters:reinterpret_cast<const unichar*>(text->data())
+                                               length:text->size()]
+               : nil;
+}
+
+/**
+ * @brief Convert a visible committed text range to AppKit screen coordinates.
+ * @param range Requested location and length in UTF-16 code units.
+ * @return Screen rectangle, or zero for an unavailable or offscreen range.
+ */
+- (NSRect)accessibilityFrameForRange:(NSRange)range {
+    const auto window  = window_.lock();
+    const auto element = element_.lock();
+    auto*      parent  = parent_;
+    if (row_ || !window || !element || !parent.window || range.location == NSNotFound) {
+        return NSZeroRect;
+    }
+    if (const auto bounds =
+            window->GetAccessibilityTextBounds(*element, range.location, range.length)) {
+        const auto rect = NSMakeRect(bounds->x(), bounds->y(), bounds->width(), bounds->height());
+        return [parent.window convertRectToScreen:[parent convertRect:rect toView:nil]];
+    }
+    return NSZeroRect;
+}
+
+/**
+ * @brief Query a visual line through the live editor's current text layout.
+ * @param query Whether to resolve a line number or a UTF-16 offset.
+ * @param position Zero-based AppKit query value.
+ * @return Visual line with its committed text range when available.
+ */
+- (std::optional<AccessibilityTextLine>)ReadTextLine:(AccessibilityTextLineQuery)query
+                                            position:(NSInteger)position {
+    const auto window  = window_.lock();
+    const auto element = element_.lock();
+    if (row_ || !window || !element || position < 0 || position == NSNotFound) {
+        return {};
+    }
+    return window->GetAccessibilityTextLine(*element, query, static_cast<std::size_t>(position));
+}
+
+/**
+ * @brief Return the visual line containing a committed UTF-16 position.
+ * @param index UTF-16 position in committed text.
+ * @return Zero-based visual line number, or NSNotFound for an invalid position.
+ */
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index {
+    const auto line = [self ReadTextLine:AccessibilityTextLineQuery::OFFSET position:index];
+    return line ? static_cast<NSInteger>(line->number_) : NSNotFound;
+}
+
+/**
+ * @brief Return the committed range represented by a visual line.
+ * @param number Zero-based visual line number.
+ * @return Committed UTF-16 range, or NSNotFound when the line is unavailable.
+ */
+- (NSRange)accessibilityRangeForLine:(NSInteger)number {
+    const auto line = [self ReadTextLine:AccessibilityTextLineQuery::NUMBER position:number];
+    return line ? NSMakeRange(line->first_, line->last_ - line->first_)
+                : NSMakeRange(NSNotFound, 0);
+}
+
+/**
+ * @brief Report the insertion point's visual line when the committed selection is collapsed.
+ * @return Zero-based visual line number, or NSNotFound when there is no insertion point.
+ */
+- (NSInteger)accessibilityInsertionPointLineNumber {
+    const auto range = self.accessibilitySelectedTextRange;
+    return range.length == 0 && range.location != NSNotFound
+               ? [self accessibilityLineForIndex:static_cast<NSInteger>(range.location)]
+               : NSNotFound;
 }
 
 /**
@@ -483,13 +573,21 @@ bool CanSetText(AccessibilityRole role) {
         return node && node->enabled_ && CanSetText(node->role_);
     }
     if (selector == @selector(setAccessibilitySelectedText:) ||
-        selector == @selector(setAccessibilitySelectedTextRange:)) {
+        selector == @selector(setAccessibilityInsertionPointLineNumber:)) {
         return NO;
+    }
+    if (selector == @selector(setAccessibilitySelectedTextRange:)) {
+        const auto node = [self ReadNode];
+        return node && node->enabled_ && node->text_.has_value();
     }
     if (selector == @selector(accessibilityNumberOfCharacters) ||
         selector == @selector(accessibilitySelectedTextRange) ||
         selector == @selector(accessibilitySelectedText) ||
-        selector == @selector(accessibilityStringForRange:)) {
+        selector == @selector(accessibilityStringForRange:) ||
+        selector == @selector(accessibilityFrameForRange:) ||
+        selector == @selector(accessibilityLineForIndex:) ||
+        selector == @selector(accessibilityRangeForLine:) ||
+        selector == @selector(accessibilityInsertionPointLineNumber)) {
         const auto node = [self ReadNode];
         return node && node->text_.has_value();
     }

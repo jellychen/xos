@@ -110,10 +110,10 @@ class PingClient final {
 public:
 
     /**
-     * @brief Create a session for repeated connectivity checks.
+     * @brief Store the configuration for repeated connectivity checks.
      * @param caFile Optional PEM CA bundle. An empty path uses system trust.
-     * @throws Error If the HTTP session cannot be initialized.
-     * @throws std::bad_alloc If session state cannot be allocated.
+     * @throws std::filesystem::filesystem_error If a relative CA path cannot be resolved.
+     * @throws std::bad_alloc If client state cannot be allocated.
      */
     explicit PingClient(const std::filesystem::path& caFile = {});
 
@@ -165,6 +165,7 @@ public:
      * @return Future for callback completion or a probe, dispatch, or callback exception.
      * @throws std::invalid_argument If the callback is empty.
      * @throws std::bad_alloc If the dispatch state cannot be allocated.
+     * @throws Error If the Ping callback admission limit is reached.
      */
     std::future<void> PingAsync(
         std::string_view          target,
@@ -201,6 +202,7 @@ public:
      * @return Dispatch completion futures in input order. Callbacks run serially as probes finish.
      * @throws std::invalid_argument If the callback is empty.
      * @throws std::bad_alloc If dispatch state cannot be allocated.
+     * @throws Error If the full batch cannot be admitted.
      */
     std::vector<std::future<void>> PingAllAsync(
         std::span<const std::string_view> targets,
@@ -241,6 +243,7 @@ public:
      * @return Dispatch completion futures in input order.
      * @throws std::invalid_argument If the callback is empty.
      * @throws std::bad_alloc If dispatch state cannot be allocated.
+     * @throws Error If the full batch cannot be admitted.
      */
     std::vector<std::future<void>> PingAllAsync(
         std::initializer_list<std::string_view> targets,

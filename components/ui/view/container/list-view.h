@@ -36,6 +36,21 @@ public:
     using BindRow = std::function<void(Element&, std::size_t)>;
 
     /**
+     * @brief Determines how a prefix removal updates the bindings of surviving views.
+     */
+    enum class RetainedRowBinding {
+        /**
+         * @brief Run the binder for retained views with their shifted absolute indices.
+         */
+        REBIND,
+
+        /**
+         * @brief Keep the existing binding when the record and its presentation are unchanged.
+         */
+        KEEP,
+    };
+
+    /**
      * @brief Reads an accessible name from logical data, independent of the recycled row view.
      */
     using DescribeRow = std::function<std::string(std::size_t)>;
@@ -83,10 +98,14 @@ public:
      * @brief Resize a uniform-height model while retaining and reusing its rows.
      * @param count New logical count, including zero, up to INT32_MAX.
      * @param dropped Number of old rows removed from the front. Retained rows shift by this count.
-     * @details Surviving items keep their view and receive their new absolute index in the binder.
+     * @param binding Whether surviving views need another bind after their index changes.
+     * @details Update the source first. With KEEP, use RefreshItems for any changed record or
+     *          presentation that depends on its new index. Newly realized rows always bind.
      * @return True if the model is uniform and no row callback is running.
      */
-    bool SetUniformItemCount(std::size_t count, std::size_t dropped = 0);
+    bool SetUniformItemCount(
+        std::size_t count, std::size_t dropped = 0,
+        RetainedRowBinding binding = RetainedRowBinding::REBIND);
 
     /**
      * @brief Replace the model with known logical heights indexed by cumulative position.
@@ -120,6 +139,32 @@ public:
      * @return True when the current model accepted the new boundary.
      */
     bool AppendSizedItem(float height);
+
+    /**
+     * @brief Append known row heights and optionally retire a prefix in one model update.
+     * @param heights Logical heights from 1 through 32767 for appended data, in source order.
+     * @param dropped Number of rows removed from the front of the previous model.
+     * @param binding Whether surviving views need another bind after their index changes.
+     * @return True when the entire update was accepted by the indexed model.
+     * @details Update application data before calling. Retained visible rows keep their component
+     *          identity and reading anchor. The binding rules are the same as SetUniformItemCount.
+     *          Prefix removal cannot run during a row binder or factory callback.
+     */
+    bool UpdateSizedItems(
+        std::span<const float> heights, std::size_t dropped = 0,
+        RetainedRowBinding binding = RetainedRowBinding::REBIND);
+
+    /**
+     * @brief Grow or advance an intrinsic-height list without measuring offscreen additions.
+     * @param appended Number of new rows whose heights will be measured when realized.
+     * @param dropped Number of rows removed from the start of the previous model.
+     * @param binding Whether surviving views need another bind after their index changes.
+     * @return True when the entire update was accepted by the estimated model.
+     * @see UpdateSizedItems for data ordering and anchor behavior.
+     */
+    bool UpdateMeasuredItems(
+        std::size_t appended, std::size_t dropped = 0,
+        RetainedRowBinding binding = RetainedRowBinding::REBIND);
 
     /**
      * @brief Change a variable row's height while preserving the scroll anchor above the viewport.
@@ -178,6 +223,19 @@ public:
     [[nodiscard]] double GetScrollOffset() const noexcept;
 
     /**
+     * @brief Reserve scrollable space after the data rows, without adding a logical item.
+     * @param inset Finite nonnegative extent in logical pixels.
+     * @return True when the inset was accepted.
+     */
+    bool SetEndInset(float inset);
+
+    /**
+     * @brief Read the maximum logical offset for the current viewport.
+     * @return Scrollable distance in logical pixels, including the end inset.
+     */
+    [[nodiscard]] double GetScrollLimit() const noexcept;
+
+    /**
      * @brief Check for a wheel animation that has not reached its target.
      * @return True while a native frame is still needed for scrolling.
      */
@@ -197,6 +255,8 @@ public:
     std::shared_ptr<Element> RemoveChild(const Element& child) override;
 
 private:
+
+    friend class ConsoleView;
 
     /**
      * @brief Expose the virtual model as a list when semantic callbacks have been installed.
@@ -285,6 +345,20 @@ private:
     void SetModel(std::shared_ptr<Model> model);
 
     /**
+     * @brief Validate and apply a rolling update to an indexed list.
+     * @param appended Number of tail rows to add.
+     * @param dropped Number of old leading rows to remove.
+     * @param heights Borrowed known heights, or no value for an unmeasured suffix.
+     * @param binding Whether surviving views need another bind after their index changes.
+     * @return True when the full update was installed.
+     */
+    bool UpdateIndexedItems(
+        std::size_t                           appended,
+        std::size_t                           dropped,
+        std::optional<std::span<const float>> heights,
+        RetainedRowBinding                   binding);
+
+    /**
      * @brief Look up a row boundary or the end of the list.
      * @param model Model being scrolled or drawn.
      * @param index Boundary index from zero to the row count.
@@ -338,12 +412,6 @@ private:
      * @param offset Requested logical position.
      */
     void ApplyScrollOffset(double offset);
-
-    /**
-     * @brief Return the last scroll position for the current model and viewport.
-     * @return Maximum logical scroll offset.
-     */
-    [[nodiscard]] double GetScrollLimit() const noexcept;
 
     /**
      * @brief Translate each managed row from its absolute content position into the viewport.
@@ -414,6 +482,11 @@ private:
      * @brief Fixed height per item in logical pixels, at least one.
      */
     float row_height_ = 36;
+
+    /**
+     * @brief Scrollable logical pixels after the last data row.
+     */
+    float end_inset_ = 0;
 
     /**
      * @brief Desired unbounded-from-above geometry request, used on first layout.

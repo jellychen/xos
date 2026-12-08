@@ -18,17 +18,14 @@
 #include <unistd.h>
 #endif
 
-namespace XOS::Common::Path {
-namespace {
-
-using namespace Detail;
+namespace XOS::Common::Path::Detail {
 
 /**
  * @brief Read a process environment entry in the platform's own encoding.
  * @param name Non-terminated variable name.
  * @return Owned value, including an empty value, or no value if unavailable.
  */
-std::optional<std::string> Environment(std::string_view name) {
+std::optional<std::string> ReadEnvironment(std::string_view name) {
     if (name.empty() || HasNul(name)) {
         return std::nullopt;
     }
@@ -61,6 +58,13 @@ std::optional<std::string> Environment(std::string_view name) {
 #endif
 }
 
+}  // namespace XOS::Common::Path::Detail
+
+namespace XOS::Common::Path {
+namespace {
+
+using namespace Detail;
+
 /**
  * @brief Resolve the home directory for the active or named user.
  * @param name Account name, empty for the active user.
@@ -68,16 +72,16 @@ std::optional<std::string> Environment(std::string_view name) {
  */
 std::optional<std::string> Home(std::string_view name) {
 #ifdef _WIN32
-    auto home = Environment("USERPROFILE");
+    auto home = ReadEnvironment("USERPROFILE");
     if (!home) {
-        const auto path = Environment("HOMEPATH");
+        const auto path = ReadEnvironment("HOMEPATH");
         if (!path) {
             return std::nullopt;
         }
-        home = Join(Environment("HOMEDRIVE").value_or(""), *path);
+        home = Join(ReadEnvironment("HOMEDRIVE").value_or(""), *path);
     }
     if (!name.empty()) {
-        const auto user = Environment("USERNAME");
+        const auto user = ReadEnvironment("USERNAME");
         if (!user || *user != name) {
             if (!user || *user != BaseName(*home)) {
                 return std::nullopt;
@@ -88,7 +92,7 @@ std::optional<std::string> Home(std::string_view name) {
     return home;
 #else
     if (name.empty()) {
-        if (auto value = Environment("HOME")) {
+        if (auto value = ReadEnvironment("HOME")) {
             return value;
         }
     } else if (HasNul(name)) {
@@ -215,7 +219,7 @@ std::string ExpandVars(PathView path) {
                 }
                 count = nameEnd;
             }
-            const auto value = Environment(remaining.substr(nameStart, nameEnd - nameStart));
+            const auto value = ReadEnvironment(remaining.substr(nameStart, nameEnd - nameStart));
             if (value) {
                 result.append(*value);
             } else {

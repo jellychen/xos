@@ -68,6 +68,10 @@ struct OpenDescription {
      * @brief Final close hook, or null.
      */
     void (*release_)(OpenDescription&) noexcept;
+    /**
+     * @brief Access mode and file status flags shared by all aliases.
+     */
+    unsigned status_ = 0;
 };
 
 /**

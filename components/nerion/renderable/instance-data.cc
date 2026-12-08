@@ -4,18 +4,34 @@
  */
 
 #include "instance-data.h"
+#include "instance-bounds-index.h"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace XOS::Nerion {
+namespace {
+
+/**
+ * @brief Allocate reusable transform intervals only when several leaves can be rejected.
+ * @param count Number of slots reserved by the placement source.
+ * @return Owned empty hierarchy, or null for sources cheaper to scan individually.
+ */
+std::unique_ptr<Detail::InstanceBoundsIndex> MakeBoundsIndex(std::size_t count) {
+    if (count <= Detail::InstanceBoundsIndex::leaf_capacity_) {
+        return {};
+    }
+    return std::make_unique<Detail::InstanceBoundsIndex>(count);
+}
+
+}  // namespace
 
 /**
  * @brief Initialize the editable slots with the neutral instance values.
  * @param count Maximum number of slots this array can render.
  */
-InstanceData::InstanceData(std::size_t count) : instances_(count) {
+InstanceData::InstanceData(std::size_t count) : instances_(count), bounds_(MakeBoundsIndex(count)) {
 }
 
 /**
@@ -26,7 +42,7 @@ InstanceData::InstanceData(std::size_t count) : instances_(count) {
 InstanceData::InstanceData(
     std::vector<MeshInstance>&&      instances,
     std::vector<InstanceAttribute>&& attributes)
-    : instances_(std::move(instances)) {
+    : instances_(std::move(instances)), bounds_(MakeBoundsIndex(instances_.size())) {
     for (const auto& instance : instances_) {
         Validate(instance);
     }
@@ -47,6 +63,20 @@ InstanceData::InstanceData(
     }
     attributes_ = std::make_shared<const std::vector<InstanceAttribute>>(std::move(attributes));
 }
+
+/**
+ * @brief Detach editable placements and build their bounds on the first use of this copy.
+ * @param source Placement and attribute data to copy from.
+ */
+InstanceData::InstanceData(const InstanceData& source)
+    : instances_(source.instances_), attributes_(source.attributes_),
+      bounds_(MakeBoundsIndex(instances_.size())) {
+}
+
+/**
+ * @brief Release the transform hierarchy after consumers release their placement source.
+ */
+InstanceData::~InstanceData() = default;
 
 /**
  * @brief Reject matrix values that would invalidate culling or projection.

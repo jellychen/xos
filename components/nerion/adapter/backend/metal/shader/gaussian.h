@@ -35,7 +35,11 @@ vertex GaussianVarying GaussianVertex(
     return {clip, local, float4(splat.rgba.rgb, splat.rgba.a * controls.z)};
 }
 
-fragment float4 GaussianFragment(GaussianVarying in [[stage_in]]) {
+fragment float4 GaussianFragment(GaussianVarying in [[stage_in]],
+                                 constant NxrSceneRaster& sceneRaster [[buffer(4)]]) {
+    if (NxrSceneClipped(in.position, sceneRaster.clipping)) {
+        discard_fragment();
+    }
     float distanceSquared = dot(in.local, in.local);
     float alpha = min(0.99, in.tint.a * exp(-4.5 * distanceSquared));
     if (distanceSquared > 1.0 || alpha < 1.0 / 255.0) {

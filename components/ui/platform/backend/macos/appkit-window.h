@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_MACOS_APPKIT_WINDOW_H
 
 #include "../../window.h"
+#include "appkit-shared-raster.h"
 
 #import <CoreVideo/CoreVideo.h>
 
@@ -62,7 +63,7 @@ public:
     /**
      * @brief Forward text input from the AppKit text-input client.
      * @param event Native event translated to UTF-16.
-     * @return True if the current window client consumed the event.
+     * @return True when the client consumed the event or the window discarded stale input.
      */
     bool ForwardTextInput(const TextInputEvent& event);
 
@@ -287,6 +288,11 @@ private:
      * @brief CPU renderer owning recyclable AppKit frame buffers.
      */
     std::unique_ptr<AppKitRasterRenderer> raster_;
+
+    /**
+     * @brief Shared CPU drawables for large frames handed directly to Core Animation.
+     */
+    AppKitSharedRaster shared_raster_;
 
     /**
      * @brief Logical editor session currently exposed to AppKit while the window is key.

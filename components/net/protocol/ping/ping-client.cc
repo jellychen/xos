@@ -12,6 +12,8 @@
 #include <link-probe/link-probe.h>
 
 #include <exception>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -115,31 +117,31 @@ void StartIcmp(
     }
 
     // Reserve a worker instead of leaving a short ping behind a longer trace.
+    const auto deadline  = pending->GetStartTime() + timeout;
     const auto rejection = XOS::LinkProbe::Detail::TryStartDiagnostic(
-        [pending, stop, address = std::string(target), timeout](StopToken shutdown) {
+        [stop, address = std::string(target), deadline](StopToken shutdown) {
             using namespace XOS::LinkProbe;
-            try {
-                const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
-                    pending->GetStartTime() + timeout - Clock::now());
-                if (remaining <= 0ms) {
-                    pending->Complete(PingStatus::TIMEOUT);
-                    return Result{.status_ = Status::TIMEOUT};
-                }
+            const auto remaining =
+                std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+            if (remaining <= 0ms) {
+                return Result{.status_ = Status::TIMEOUT};
+            }
 
-                // Wake the native operation when either the client or the shared pool closes.
-                StopSource combined;
-                const auto cancel = [&combined]() noexcept { combined.request_stop(); };
-                const StopCallback<decltype(cancel)> callerStop(stop, cancel);
-                const StopCallback<decltype(cancel)> workerStop(shutdown, cancel);
-                auto                                 result =
-                    Run(address,
-                        {.count_ = 1, .timeout_ = remaining, .numeric_only_ = true},
-                        combined.get_token());
+            // Wake the native operation when either the client or the shared pool closes.
+            StopSource combined;
+            const auto cancel = [&combined]() noexcept { combined.request_stop(); };
+            const StopCallback<decltype(cancel)> callerStop(stop, cancel);
+            const StopCallback<decltype(cancel)> workerStop(shutdown, cancel);
+            return Run(
+                address,
+                {.count_ = 1, .timeout_ = remaining, .numeric_only_ = true},
+                combined.get_token());
+        },
+        [pending](const XOS::LinkProbe::Result& result, std::exception_ptr failure) {
+            if (failure) {
+                pending->Fail(std::move(failure));
+            } else {
                 pending->Complete(Classify(result.status_));
-                return result;
-            } catch (...) {
-                pending->Fail(std::current_exception());
-                return Result{.status_ = Status::SYSTEM_ERROR};
             }
         });
     if (rejection) {
@@ -150,23 +152,35 @@ void StartIcmp(
 }  // namespace
 
 /**
- * @brief Holds one reused HTTP session and the source that cancels this client's probes.
+ * @brief Owns probe cancellation and initializes the HTTPS-capable session on demand.
  */
 class PingClient::Impl {
 public:
 
     /**
-     * @brief Configure HEAD probes with optional private trust.
+     * @brief Resolve the trust path against the working directory at construction.
      * @param caFile PEM trust bundle, or empty for system trust.
-     * @throws Error If the HTTP session cannot be initialized.
-     * @throws std::bad_alloc If the session or cancellation state cannot be allocated.
+     * @throws std::filesystem::filesystem_error If a relative path cannot be resolved.
+     * @throws std::bad_alloc If configuration or cancellation state cannot be allocated.
      */
     explicit Impl(const std::filesystem::path& caFile)
-        : http_(
-              {.follow_redirects_        = false,
-               .throw_on_http_error_     = false,
-               .ca_file_                 = caFile,
-               .max_response_body_bytes_ = 0}) {
+        : ca_file_(caFile.empty() ? caFile : std::filesystem::absolute(caFile)) {
+    }
+
+    /**
+     * @brief Initialize the HTTP backend only when an HTTP(S) probe needs it.
+     * @return Session shared by URL probes for this client.
+     * @throws Error If the HTTP session cannot be initialized.
+     */
+    Client& GetHttp() {
+        std::call_once(http_once_, [this] {
+            http_.emplace(ClientOptions{
+                .follow_redirects_        = false,
+                .throw_on_http_error_     = false,
+                .ca_file_                 = ca_file_,
+                .max_response_body_bytes_ = 0});
+        });
+        return *http_;
     }
 
     /**
@@ -174,17 +188,21 @@ public:
      */
     StopSource stop_;
 
+private:
+
     /**
-     * @brief Shared HTTP session for header-only reachability checks.
+     * @brief Resolved trust path and one lazily initialized header-only HTTP session.
      */
-    Client http_;
+    const std::filesystem::path ca_file_;
+    std::once_flag              http_once_;
+    std::optional<Client>       http_;
 };
 
 /**
- * @brief Create the reusable session and cancellation owner.
+ * @brief Create the cancellation owner and store HTTPS settings for later use.
  * @param caFile Optional PEM trust bundle. An empty path uses system trust.
- * @throws Error If the HTTP session cannot be initialized.
- * @throws std::bad_alloc If the session or cancellation state cannot be allocated.
+ * @throws std::filesystem::filesystem_error If a relative CA path cannot be resolved.
+ * @throws std::bad_alloc If client or cancellation state cannot be allocated.
  */
 PingClient::PingClient(const std::filesystem::path& caFile)
     : impl_(std::make_unique<Impl>(caFile)) {
@@ -239,6 +257,7 @@ std::future<PingResult> PingClient::PingAsync(
  * @return Future completed after dispatch or carrying the probe or callback exception.
  * @throws std::invalid_argument If the callback is empty.
  * @throws std::bad_alloc If dispatch state cannot be allocated.
+ * @throws Error If the Ping callback admission limit is reached.
  */
 std::future<void> PingClient::PingAsync(
     std::string_view          target,
@@ -247,7 +266,8 @@ std::future<void> PingClient::PingAsync(
     if (!callback) {
         throw std::invalid_argument("Ping callback must not be empty");
     }
-    const auto delivery = std::make_shared<Detail::PendingPing::Delivery>(std::move(callback));
+    using Delivery      = Detail::PendingPing::Delivery;
+    const auto delivery = std::make_shared<Delivery>(std::move(callback), Delivery::Reserve(1));
     auto       result   = delivery->promise_.get_future();
     const auto pending  = std::make_shared<Detail::PendingPing>(impl_->stop_.get_token(), delivery);
     Submit(target, timeout, pending);
@@ -282,9 +302,16 @@ void PingClient::Submit(
         } else if (const auto scheme = target.substr(0, separator);
                    XOS::Common::EqualsIgnoreAsciiCase(scheme, "http") ||
                    XOS::Common::EqualsIgnoreAsciiCase(scheme, "https")) {
-            impl_->http_.HeadWithHandler(
+            auto&      http      = impl_->GetHttp();
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+                pending->GetStartTime() + timeout - Clock::now());
+            if (remaining <= 0ms) {
+                pending->Complete(PingStatus::TIMEOUT);
+                return;
+            }
+            http.HeadWithHandler(
                 target,
-                {.timeout_ = timeout, .stop_token_ = stop},
+                {.timeout_ = remaining, .stop_token_ = stop},
                 [pending](Response response, std::exception_ptr failure) {
                     CompleteHttp(*pending, response.status_, std::move(failure));
                 });
@@ -341,6 +368,7 @@ std::vector<std::future<PingResult>> PingClient::PingAllAsync(
  * @return Callback completion futures in input order.
  * @throws std::invalid_argument If the callback is empty.
  * @throws std::bad_alloc If dispatch state cannot be allocated.
+ * @throws Error If the full batch cannot be admitted.
  */
 std::vector<std::future<void>> PingClient::PingAllAsync(
     std::span<const std::string_view> targets,
@@ -350,15 +378,19 @@ std::vector<std::future<void>> PingClient::PingAllAsync(
         throw std::invalid_argument("Ping batch callback must not be empty");
     }
 
-    // Share the same callable across the batch so it can retain one accumulator.
+    // Admit the whole batch first so a capacity failure never leaves partial submissions.
+    using Delivery     = Detail::PendingPing::Delivery;
+    auto       slots   = Delivery::Reserve(targets.size());
     const auto handler = std::make_shared<PingBatchCallback>(std::move(callback));
+    const auto stop    = impl_->stop_.get_token();
     std::vector<std::future<void>> pending;
     pending.reserve(targets.size());
     for (std::size_t index = 0; index < targets.size(); ++index) {
-        pending.push_back(PingAsync(
-            targets[index],
-            [handler, index](PingResult result) { (*handler)(index, result); },
-            timeout));
+        const auto delivery = std::make_shared<Delivery>(
+            [handler, index](PingResult result) { (*handler)(index, result); }, slots.Split(1));
+        pending.push_back(delivery->promise_.get_future());
+        const auto probe = std::make_shared<Detail::PendingPing>(stop, delivery);
+        Submit(targets[index], timeout, probe);
     }
     return pending;
 }
@@ -371,6 +403,7 @@ std::vector<std::future<void>> PingClient::PingAllAsync(
  * @return Callback completion futures in input order.
  * @throws std::invalid_argument If the callback is empty.
  * @throws std::bad_alloc If dispatch state cannot be allocated.
+ * @throws Error If the full batch cannot be admitted.
  */
 std::vector<std::future<void>> PingClient::PingAllAsync(
     std::initializer_list<std::string_view> targets,

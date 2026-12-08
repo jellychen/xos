@@ -62,6 +62,7 @@ SECTIONS
 
 #ifdef __aarch64__
     ASSERT(__image_end <= __image_start + 0x200000, "Arm64 kernel mapping exceeds 2 MiB")
+    ASSERT(__image_end <= MINIOS_SYSTEM_BASE, "Arm64 kernel overlaps the system image")
 #endif
     ASSERT(SIZEOF(.init_array) == 0, "Kernel cannot run global constructors")
 }

@@ -29,19 +29,6 @@ namespace {
 constexpr double kLatest = std::numeric_limits<double>::max();
 
 /**
- * @brief Choose the premeasured or sample height of one history row.
- * @param message Local history item.
- * @return Row extent including caption and spacing, in logical pixels.
- */
-float GetMessageHeight(const ChatMessage& message) {
-    return message.height_ > 0         ? message.height_
-           : !message.photo_.empty()   ? 195.f
-           : message.text_.size() > 85 ? 105.f
-           : message.text_.size() > 42 ? 82.f
-                                       : 65.f;
-}
-
-/**
  * @brief Retrieve a typed view required by the XML sample.
  * @tparam T Expected view type.
  * @param root Root group of the sample.
@@ -341,14 +328,16 @@ void ChatDemo::UpdateHeader() {
 
 /**
  * @brief Publish a variable-height message model without instantiating offscreen rows.
+ * @param historyHead Optional first logical record of a ring-backed history.
  */
-void ChatDemo::UpdateHistory() {
+void ChatDemo::UpdateHistory(const std::shared_ptr<const std::size_t>& historyHead) {
     const auto         index    = selected_;
     const auto&        messages = conversations_[index].messages_;
     std::vector<float> heights;
     heights.reserve(messages.size());
-    for (const auto& message : messages) {
-        heights.push_back(GetMessageHeight(message));
+    for (std::size_t row = 0; row < messages.size(); ++row) {
+        const auto slot = historyHead ? (*historyHead + row) % messages.size() : row;
+        heights.push_back(messages[slot].GetHeight());
     }
     const auto weak = weak_from_this();
     if (!history_->SetSizedItems(
@@ -359,9 +348,11 @@ void ChatDemo::UpdateHistory() {
                 }
                 return {};
             },
-            [weak, index](Element& view, std::size_t row) {
+            [weak, index, historyHead](Element& view, std::size_t row) {
                 if (const auto chat = weak.lock()) {
-                    const auto& message = chat->conversations_[index].messages_[row];
+                    const auto& records = chat->conversations_[index].messages_;
+                    const auto  slot    = historyHead ? (*historyHead + row) % records.size() : row;
+                    const auto& message = records[slot];
                     static_cast<MessageRow&>(view).Bind(
                         message,
                         chat->GetPortrait(message.sender_),
@@ -433,7 +424,7 @@ void ChatDemo::SendMessage() {
         probe->Layout(SkSize::Make(178, YGUndefined));
         message.height_ = std::max(65.f, probe->GetBounds().height() + 44);
     }
-    if (!history_->AppendSizedItem(GetMessageHeight(message))) {
+    if (!history_->AppendSizedItem(message.GetHeight())) {
         UpdateHistory();
     }
     static_cast<void>(composer_->SetText({}));

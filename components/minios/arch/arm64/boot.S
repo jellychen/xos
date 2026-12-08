@@ -15,6 +15,9 @@ _start:
     mov x0, #3
     msr cnthctl_el2, x0
     msr cntvoff_el2, xzr
+    mrs x0, cptr_el2
+    bic x0, x0, #(1 << 10)
+    msr cptr_el2, x0
     adr x0, 1f
     msr elr_el2, x0
     mov x0, #0x3c5
@@ -23,6 +26,11 @@ _start:
 
 1:
     msr spsel, #1
+    /* Permit the kernel to switch the FP/SIMD bank and permit EL0 to use it. */
+    mrs x0, cpacr_el1
+    orr x0, x0, #(3 << 20)
+    msr cpacr_el1, x0
+    isb
     ldr x0, =__stack_top
     mov sp, x0
     ldr x0, =__bss_start

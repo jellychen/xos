@@ -15,6 +15,11 @@
 
 namespace XOS::Nerion {
 
+namespace Detail {
+class InstanceBoundsIndex;
+class InstanceCulling;
+}
+
 /**
  * @brief Validated instance array that can be assigned to one or more InstancedMesh objects.
  * @details The mesh detaches its instance array before an edit when other meshes share the data.
@@ -42,7 +47,12 @@ public:
      * @brief Copy the instance slots while retaining the same immutable extra attributes.
      * @param source Validated data to detach before an instance edit.
      */
-    InstanceData(const InstanceData& source) = default;
+    InstanceData(const InstanceData& source);
+
+    /**
+     * @brief Release the placement source and any retained transform intervals.
+     */
+    ~InstanceData();
 
     /**
      * @brief Keep the capacity stable for any existing InstancedMesh using this array.
@@ -67,6 +77,7 @@ public:
 private:
 
     friend class InstancedMesh;
+    friend class Detail::InstanceCulling;
 
     /**
      * @brief Validate an instance before publishing it to frame collectors.
@@ -84,6 +95,11 @@ private:
      * @brief Optional immutable imported semantics, retained without copying during edits.
      */
     std::shared_ptr<const std::vector<InstanceAttribute>> attributes_;
+
+    /**
+     * @brief Geometry-independent transform hierarchy for sources larger than one leaf.
+     */
+    std::unique_ptr<Detail::InstanceBoundsIndex> bounds_;
 };
 
 }  // namespace XOS::Nerion

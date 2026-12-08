@@ -29,6 +29,11 @@ inline constexpr PixelSize kWideLineWorkloadSize{768, 512};
 inline constexpr std::size_t kWideLineWorkloadCount = 1000000;
 
 /**
+ * @brief Physical width of a stroke in the dense workload.
+ */
+inline constexpr float kWideLineWorkloadWidth = 1.75f;
+
+/**
  * @brief Add the deterministic instanced workload in a single scene node.
  * @param scene Destination scene reused by all frames of a measurement.
  * @param count Number of authored instances. Small runs use longer and wider strokes.
@@ -57,7 +62,7 @@ AddWideLineWorkload(Scene& scene, std::size_t count, bool spread) {
 
     LineMaterial style;
     style.color_       = {0.6f, 0.8f, 0.4f, 1};
-    style.width_       = dense ? 1.75f : 9.25f;
+    style.width_       = dense ? kWideLineWorkloadWidth : 9.25f;
     style.dash_size_   = dense ? 1.25f : 9.5f;
     style.gap_size_    = dense ? 0.875f : 4.25f;
     style.antialias_   = true;

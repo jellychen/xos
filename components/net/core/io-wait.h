@@ -132,12 +132,16 @@ inline IoWait AwaitTime(IoState::Clock::time_point wake) {
 }
 
 /**
- * @brief Suspend until a scheduled application callback finishes.
+ * @brief Suspend until a scheduled application callback finishes or its queue deadline arrives.
  * @param done Signal requested by the callback after storing its result.
- * @return Awaitable that lets the callback finish even after the operation's deadline.
+ * @param wake Optional deadline for abandoning a callback that has yet to start.
+ * @return Awaitable for the completion signal or the optional deadline.
  */
-inline IoWait AwaitCallback(Net::StopToken done) {
+inline IoWait AwaitCallback(
+    Net::StopToken             done,
+    IoState::Clock::time_point wake = IoState::Clock::time_point::max()) {
     IoWait wait;
+    wait.wake_          = wake;
     wait.callback_done_ = std::move(done);
     return wait;
 }

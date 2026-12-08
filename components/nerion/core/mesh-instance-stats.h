@@ -23,6 +23,17 @@ struct MeshInstanceStats {
      * @brief Native draw commands used for those placements, including individual fallback draws.
      */
     std::size_t draw_calls_{};
+
+    /**
+     * @brief Bytes uploaded or rewritten in native placement streams during this submission.
+     * @details Geometry, materials and separate Morph influence buffers have their own transfers.
+     */
+    std::size_t uploaded_bytes_{};
+
+    /**
+     * @brief Bytes matched to valid GPU placement storage during native batch preparation.
+     */
+    std::size_t reused_bytes_{};
 };
 
 }  // namespace XOS::Nerion

@@ -219,9 +219,12 @@ RunAsync(std::string_view host, const Options& options, XOS::Common::StopToken s
 /**
  * @brief Initialize the platform and schedule a diagnostic without waiting for admission.
  * @param job Owned diagnostic invocation.
+ * @param completion Owned handler called after an admitted job leaves the worker.
  * @return Empty on admission, or the status that prevented admission.
  */
-std::optional<Status> Detail::TryStartDiagnostic(DiagnosticJob job) {
+std::optional<Status> Detail::TryStartDiagnostic(
+    DiagnosticJob        job,
+    DiagnosticCompletion completion) {
 #if defined(XOS_LINK_PROBE_NATIVE)
 #if defined(_WIN32)
     // Keep Winsock alive until the shared pool is joined during process shutdown.
@@ -229,7 +232,7 @@ std::optional<Status> Detail::TryStartDiagnostic(DiagnosticJob job) {
         return SocketError(error).status_;
     }
 #endif
-    if (TryQueueDiagnostic(std::move(job))) {
+    if (TryQueueDiagnostic(std::move(job), std::move(completion))) {
         return std::nullopt;
     }
     return Status::BUSY;

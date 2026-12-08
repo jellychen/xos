@@ -3,6 +3,8 @@
  * @brief Allocates native shared backing and manages separate read and write capabilities.
  */
 
+#include "../files/large-file-offsets.h"
+
 #include "shared-memory-region.h"
 #include "../numerics/checked-math.h"
 

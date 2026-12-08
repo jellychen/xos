@@ -66,6 +66,19 @@ public:
     }
 
     /**
+     * @brief Transfer part of this reservation to a separate owner without changing the budget.
+     * @param bytes Part of the already reserved capacity.
+     * @return Reservation responsible for returning the requested part.
+     * @pre This reservation holds at least bytes units.
+     */
+    [[nodiscard]] PayloadReservation Split(std::size_t bytes) noexcept {
+        PayloadReservation child(budget_);
+        child.bytes_ = bytes;
+        bytes_ -= bytes;
+        return child;
+    }
+
+    /**
      * @brief Return a portion of the reservation after delivering or discarding data.
      * @param bytes Previously reserved bytes to return.
      */

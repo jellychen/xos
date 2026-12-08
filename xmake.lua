@@ -973,13 +973,15 @@ target("nerion")
         "components/(nerion/platform/*.h)", "components/(nerion/platform/apple/*.h)",
         "components/(nerion/renderable/*.h)",
         "components/(nerion/scene/geometry.h)", "components/(nerion/scene/group.h)", "components/(nerion/scene/mesh.h)",
-        "components/(nerion/scene/geometry-bounds.h)",
+        "components/(nerion/scene/geometry-bounds.h)", "components/(nerion/scene/geometry-group.h)",
+        "components/(nerion/scene/draw-range.h)",
         "components/(nerion/scene/primitive-topology.h)",
         "components/(nerion/scene/layers.h)", "components/(nerion/scene/lod.h)", "components/(nerion/scene/lod-level.h)",
         "components/(nerion/scene/morph-channel.h)", "components/(nerion/scene/morph-target.h)", "components/(nerion/scene/morph-weights.h)",
         "components/(nerion/scene/material/*.h)", "components/(nerion/scene/ibl/environment.h)",
         "components/(nerion/scene/object-3d.h)",
         "components/(nerion/scene/light/*.h)", "components/(nerion/scene/camera/*.h)", "components/(nerion/scene/scene.h)", "components/(nerion/scene/scene-bounds.h)",
+        "components/(nerion/scene/clipping-plane.h)",
         "components/(nerion/scene/texture-color-space.h)", "components/(nerion/scene/texture-coordinates.h)",
         "components/(nerion/scene/texture-sampling.h)",
         "components/(nerion/scene/texture.h)",
@@ -989,7 +991,8 @@ target("nerion")
     add_files("components/nerion/isolated.cc", "components/nerion/platform/*.cc", "components/nerion/scene/*.cc",
         "components/nerion/view/*.cc", "components/nerion/compositor/*.cc", "components/nerion/adapter/*.cc",
         "components/nerion/asset/*/*.cc", "components/nerion/utils/*.cc", "components/nerion/animation/*.cc", "components/nerion/scene/ibl/*.cc",
-        "components/nerion/scene/camera/*.cc", "components/nerion/scene/light/*.cc", "components/nerion/renderable/*.cc")
+        "components/nerion/scene/camera/*.cc", "components/nerion/scene/light/*.cc",
+        "components/nerion/scene/material/*.cc", "components/nerion/renderable/*.cc")
     add_files("components/nerion/asset/ktx2/vendor/transcoder/basisu_transcoder.cc",
         "components/nerion/asset/ktx2/vendor/zstd/zstddeclib.c")
     -- Keep the bundled decoder symbols separate from any Draco library used by the host.
@@ -1091,6 +1094,7 @@ target("nerion")
     end
     if is_plat("macosx", "iphoneos") then
         add_files("components/nerion/adapter/backend/metal/device.mm",
+            "components/nerion/adapter/backend/metal/mesh-instance-stream.mm",
             "components/nerion/platform/apple/surface.mm")
         add_defines("NXR_HAS_METAL")
         add_mxflags("-fobjc-arc", {force = true})

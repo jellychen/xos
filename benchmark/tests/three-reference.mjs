@@ -15,10 +15,21 @@ import { CompareMsaaRaster, OutsideSsaaEdges } from "./msaa-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.NXR_PLAYWRIGHT_MODULE ?? "playwright");
 const [, , threeDirectory, ...args] = process.argv;
+const pointCullingBenchmark = args[0] === "--point-culling-bench";
+const drawRangeBenchmark = pointCullingBenchmark || args[0] === "--draw-range-bench";
+const morphCullingBenchmark = args[0] === "--morph-culling-bench";
+const denseMorphBenchmark = args[0] === "--dense-morph-bench";
 const wideLineCullBenchmark = args[0] === "--wide-lines-cull-bench";
-const wideLinesBenchmark = wideLineCullBenchmark || args[0] === "--wide-lines-bench=1000000";
+const wideLineGpuDashedBenchmark = args[0] === "--wide-lines-gpu-bench-dashed";
+const wideLineGpuBenchmark = wideLineGpuDashedBenchmark || args[0] === "--wide-lines-gpu-bench";
+const wideLinesBenchmark = wideLineGpuBenchmark || wideLineCullBenchmark ||
+    args[0] === "--wide-lines-bench=1000000";
 const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : args[0] === "--model" ? "model" :
     wideLinesBenchmark ? "wide-lines-bench" :
+    denseMorphBenchmark ? "dense-morph-bench" :
+    morphCullingBenchmark ? "morph-culling-bench" :
+    pointCullingBenchmark ? "point-culling-bench" :
+    drawRangeBenchmark ? "draw-range-bench" :
     args[0] === "--clearcoat" ? "clearcoat" :
     args[0] === "--anisotropy" ? "anisotropy" :
     args[0] === "--iridescence" ? "iridescence" :
@@ -74,6 +85,8 @@ const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : a
     args[0] === "--halftone" || args[0] === "--halftone-flat" ? args[0].slice(2) :
     args[0] === "--lod-layers" ? "lod-layers" :
     args[0] === "--camera-view-offset" ? "camera-view-offset" :
+    args[0] === "--clipping-planes" ? "clipping-planes" :
+    args[0] === "--material-clipping" ? "material-clipping" :
     args[0] === "--points" ? "points" :
     args[0] === "--wide-lines" ? "wide-lines" :
     args[0] === "--wireframe" ? "wireframe" :
@@ -92,6 +105,14 @@ const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : a
     args[0] === "--depth-material" ? "depth-material" :
     args[0] === "--wide-lines-aa" ? "wide-lines-aa" :
     args[0] === "--msaa" ? "msaa" :
+    args[0] === "--draw-range" ? "draw-range" :
+    args[0] === "--alpha-hash" ? "alpha-hash" :
+    args[0] === "--basic-maps" ? "basic-maps" :
+    args[0] === "--scene-override" ? "scene-override" :
+    args[0] === "--material-groups" ? "material-groups" :
+    args[0] === "--morph-colors" ? "morph-colors" :
+    args[0] === "--instance-morphs" ? "instance-morphs" :
+    args[0] === "--alpha-to-coverage" ? "alpha-to-coverage" :
     args[0] === "--ssaa" ? "ssaa" :
     args[0] === "--taa" ? "taa" :
     args[0] === "--punctual-decay" ? "punctual-decay" :
@@ -151,9 +172,11 @@ const postInputPath = fixture === "fxaa" ? process.env.NXR_FXAA_INPUT
     : fixture === "smaa" ? process.env.NXR_SMAA_INPUT : undefined;
 const sharedPostInput = postInputPath ? await ReadPpm(postInputPath) : null;
 
-if (!threeDirectory || (!wideLinesBenchmark && captureFiles.length === 0 && !referenceOutput) ||
+if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCullingBenchmark &&
+        !denseMorphBenchmark &&
+        captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --msaa | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -856,15 +879,50 @@ async function WritePpm(filename, reference) {
  * @brief Render every pinned pose and verify that the animation and optional morph change the image.
  */
 async function ReferenceFrames(page) {
-    if (wideLinesBenchmark) {
-        const timing = await page.evaluate(async spread => {
-            const { BenchmarkWideLines } = await import("/wide-lines-bench.mjs");
-            return BenchmarkWideLines(spread);
-        }, wideLineCullBenchmark);
+    if (denseMorphBenchmark) {
+        const frame = await page.evaluate(async () => {
+            const { BenchmarkDenseMorphs } = await import("/scene.mjs");
+            return BenchmarkDenseMorphs();
+        });
+        if (frame.revision !== "187") throw new Error("The performance test requires Three.js r187");
+        console.log(`Three.js r${frame.revision} dense Morph ${frame.count} placements, ${frame.calls} `
+            + `draws, ${frame.width}x${frame.height} render + readback p50 ${frame.p50.toFixed(3)} ms`);
+        return [frame];
+    }
+    if (morphCullingBenchmark) {
+        const frame = await page.evaluate(async () => {
+            const { BenchmarkMorphCulling } = await import("/scene.mjs");
+            return BenchmarkMorphCulling();
+        });
+        if (frame.revision !== "187") throw new Error("The performance test requires Three.js r187");
+        console.log(`Three.js r${frame.revision} animated instances at ${frame.width}x${frame.height}, `
+            + `render + readback p50 ${frame.p50[0].toFixed(3)} ms for ${frame.count}, `
+            + `${frame.p50[1].toFixed(3)} ms for ${frame.visible} manually selected`);
+        return [frame];
+    }
+    if (drawRangeBenchmark) {
+        const timing = await page.evaluate(async options => {
+            const { BenchmarkDrawRange } = await import("/scene.mjs");
+            return BenchmarkDrawRange(options);
+        }, { sparse: pointCullingBenchmark,
+             capture: pointCullingBenchmark && (!!referenceOutput || captureFiles.length > 0) });
         if (timing.revision !== "187") throw new Error("The performance test requires Three.js r187");
-        const scene = wideLineCullBenchmark ? "spatial screen solid" : "screen solid";
+        console.log(`Three.js r${timing.revision} ${pointCullingBenchmark ? "sparse " : ""}point cloud at ${timing.width}x${timing.height}, render + readback p50 `
+            + `${timing.p50[0].toFixed(3)} ms for ${timing.count}, `
+            + `${timing.p50[1].toFixed(3)} ms for ${timing.selected} selected from the same buffer`);
+        return timing.frame ? [timing.frame] : [];
+    }
+    if (wideLinesBenchmark) {
+        const timing = await page.evaluate(async options => {
+            const { BenchmarkWideLines } = await import("/wide-lines-bench.mjs");
+            return BenchmarkWideLines(options);
+        }, {spread: wideLineCullBenchmark, gpu: wideLineGpuBenchmark, dashed: wideLineGpuDashedBenchmark});
+        if (timing.revision !== "187") throw new Error("The performance test requires Three.js r187");
+        const scene = wideLineCullBenchmark ? "spatial screen solid" :
+            wideLineGpuDashedBenchmark ? "screen dashed" : "screen solid";
+        const metric = wideLineGpuBenchmark ? "canvas GPU draw" : "render + readback";
         console.log(`Three.js r${timing.revision}, ${timing.count} ${scene} segments at `
-            + `${timing.width}x${timing.height}, render + readback p50 ${timing.p50.toFixed(3)} ms, `
+            + `${timing.width}x${timing.height}, ${metric} p50 ${timing.p50.toFixed(3)} ms, `
             + `p90 ${timing.p90.toFixed(3)} ms, ${timing.samples} samples`);
         return [];
     }
@@ -1044,7 +1102,10 @@ try {
     const softwareSsr = fixture === "ssr" && referenceAngle === "swiftshader";
     const matcap = fixture === "matcap" || fixture === "matcap-ortho";
     const toon = fixture === "toon";
-    const fullImageLimit = fixture === "mask" || fixture === "save-pass" ? [0, 0] :
+    const fullImageLimit = ["mask", "save-pass", "clipping-planes", "material-clipping", "draw-range",
+        "point-culling-bench", "morph-culling-bench", "dense-morph-bench", "basic-maps"
+    ].includes(fixture) ? [0, 0] :
+        ["scene-override", "material-groups", "morph-colors", "instance-morphs"].includes(fixture) ? [0.25, 0] :
         fixture === "sprites" ? [0.025, 0.05] :
         fixture === "shadow-material" ? [0.05, 0] :
         fixture === "wireframe" ? [0.025, 0.05] :
@@ -1371,6 +1432,13 @@ try {
             if (single > 1 || resolved > 1) {
                 process.exitCode = 1;
             }
+        } else if (fixture === "alpha-to-coverage") {
+            const hardClip = Compare(reference, sample, [0, 0, sample.width, sample.height / 4]);
+            // A changing coverage step may select one extra sample on a different driver.
+            // Pixels with full or zero coverage still differ by the full foreground channel.
+            if (hardClip.maxChannelError !== 0 || maxChannelError > Math.ceil(255 / 4)) {
+                process.exitCode = 1;
+            }
         } else if (!softwareGlitch && !stockSao &&
             (meanError > fullImageLimit[0] || outlierPercent > fullImageLimit[1])) {
             process.exitCode = 1;
@@ -1626,7 +1694,10 @@ try {
             const nativeBase = samples[index % frames.length];
             const parity = Compare(nativeBase, sample, undefined, outsideEdges);
             console.log(`  Native backend delta: ${parity.meanError.toFixed(4)}/255, ${parity.outlierPercent.toFixed(4)}%`);
-            if (fixture !== "msaa" &&
+            if (fixture === "alpha-to-coverage" && parity.maxChannelError > Math.ceil(255 / 4)) {
+                process.exitCode = 1;
+            }
+            if (fixture !== "msaa" && fixture !== "alpha-to-coverage" &&
                 (parity.meanError > maxMeanError || parity.outlierPercent > maxOutlierPercent)) {
                 process.exitCode = 1;
             }
@@ -1663,8 +1734,8 @@ try {
                 "gtao", "ssr", "taa", "cube-texture", "render-pixelated", "outline"]
                 .includes(fixture);
             const exactParity = fixture === "transition" || fixture === "render-pixelated" ||
-                fixture === "outline";
-            if (strictParity && parity.maxChannelError > (exactParity ? 0 : 1)) {
+                fixture === "outline" || fixture === "clipping-planes" || fixture === "material-clipping";
+            if ((strictParity || exactParity) && parity.maxChannelError > (exactParity ? 0 : 1)) {
                 process.exitCode = 1;
             }
             if ((["cards", "cloud", "primitives"].includes(objKind) && parity.maxChannelError > 1) ||

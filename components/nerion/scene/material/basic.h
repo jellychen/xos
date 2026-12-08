@@ -7,6 +7,7 @@
 #define NXR_SCENE_MATERIAL_BASIC_H
 
 #include "../../core/color.h"
+#include "clipping.h"
 #include "basic-options.h"
 #include "blend-mode.h"
 #include "custom-blend.h"
@@ -133,6 +134,36 @@ struct MeshBasicMaterial {
      * @brief Blend state used when blending_ is MaterialBlendMode::CUSTOM.
      */
     MaterialCustomBlend custom_blend_{};
+    /**
+     * @brief Optional world-space clipping for this material.
+     */
+    MaterialClipping clipping_{};
+
+    /**
+     * @brief Smooth alpha tests and clipping through the View's multisample coverage.
+     * @details Enable MSAA on the Scene or SceneView for fractional sample coverage.
+     */
+    bool alpha_to_coverage_{};
+
+    /**
+     * @brief Use hashed alpha rejection in the forward pass for triangle mesh surfaces.
+     * @details Set alpha_hash_ and opacity_ on basic, PBR, classic or Matcap meshes to
+     *          produce a stochastic cutout. With opaque blending the fragments write depth.
+     *          TAA can accumulate the coverage as the camera samples move.
+     */
+    bool alpha_hash_{};
+
+    /**
+     * @brief Allow the Scene's camera material to replace this surface during rendering.
+     * @details Set false to keep a material visible during a scene-wide inspection pass.
+     */
+    bool allow_override_{true};
+
+    /**
+     * @brief Submit this material in the camera and shadow passes when the object is visible.
+     * @details Set false to hide a single material slot without affecting its neighboring groups.
+     */
+    bool visible_{true};
 };
 
 }  // namespace XOS::Nerion

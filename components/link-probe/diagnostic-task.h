@@ -26,15 +26,35 @@ struct DiagnosticTask {
     /**
      * @brief Take ownership of a diagnostic invocation.
      * @param job Invocation to run if a worker claims this task.
+     * @param completion Owned handler, or empty for a future-only submission.
      */
-    explicit DiagnosticTask(DiagnosticJob&& job) : job_(std::move(job)) {
+    explicit DiagnosticTask(DiagnosticJob&& job, DiagnosticCompletion&& completion = {})
+        : job_(std::move(job)),
+          result_(completion ? std::nullopt : std::optional<std::promise<Result>>(std::in_place)),
+          completion_(std::move(completion)) {
     }
 
     /**
-     * @brief Owned invocation and its single completion channel.
+     * @brief Publish a result or failure after releasing the queue or worker slot.
+     * @param result Diagnostic result to forward to the observer or future.
+     * @param failure Exception raised by the invocation, if any.
      */
-    DiagnosticJob        job_;
-    std::promise<Result> result_;
+    void Complete(Result&& result, std::exception_ptr failure = {}) {
+        if (completion_) {
+            completion_(result, std::move(failure));
+        } else if (failure) {
+            result_->set_exception(std::move(failure));
+        } else {
+            result_->set_value(std::move(result));
+        }
+    }
+
+    /**
+     * @brief Owned invocation and the selected completion channel.
+     */
+    DiagnosticJob                       job_;
+    std::optional<std::promise<Result>> result_;
+    DiagnosticCompletion                completion_;
 
     /**
      * @brief Queue membership and completion ownership, guarded by the queue mutex.

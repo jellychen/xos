@@ -3,14 +3,13 @@
  * @brief TCP file descriptors and checked POSIX stream operations.
  */
 
-#include "process/pipe.h"
-
 #include "net/tcp-socket.h"
 
 #include "net/socket-address.h"
 #include "net/socket.h"
 #include "net/tcp-segment.h"
 #include "net/tcp.h"
+#include "process/pipe.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -67,8 +66,10 @@ int OpenStream(Process& process, const uint64_t* args) noexcept {
     if (descriptor == nullptr) {
         return -kFileLimit;
     }
-    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr};
-    const int fd                               = ClaimDescriptor(process, *descriptor);
+    const unsigned status                      = kReadWrite | (args[1] & kOpenNonblock);
+    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr, status};
+    const int fd =
+        ClaimDescriptor(process, *descriptor, (args[1] & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0);
     if (fd < 0) {
         return -kFileLimit;
     }
@@ -88,13 +89,15 @@ int OpenStream(Process& process, const uint64_t* args) noexcept {
  * @param stream Caller-owned stream.
  * @param args Syscall argument registers.
  * @param connect True for a remote destination, false for a local bind.
+ * @param nonblocking True to report a pending connection to user space.
  * @return Zero, the internal wait marker, or a negative error.
  */
 int AddressOperation(
     Process&        process,
     TcpStream&      stream,
     const uint64_t* args,
-    bool            connect) noexcept {
+    bool            connect,
+    bool            nonblocking) noexcept {
     Endpoint  address{};
     const int status = ReadEndpoint(process.space_, args[1], args[2], address);
     if (status != 0) {
@@ -103,8 +106,8 @@ int AddressOperation(
     if (!connect) {
         return BindTcp(stream, address);
     }
-    const int result = ConnectTcp(stream, address);
-    return result == -kAgain ? kWaitForIo : result;
+    const int result = ConnectTcp(stream, address, nonblocking);
+    return result == -kInProgress && !nonblocking ? kWaitForIo : result;
 }
 
 /**
@@ -112,19 +115,20 @@ int AddressOperation(
  * @param process Caller and future child descriptor owner.
  * @param listener Listening stream.
  * @param args Accept arguments, including the optional peer address.
+ * @param nonblocking True to return EAGAIN when no child is ready.
  * @return Accepted descriptor, wait marker or negative error.
  */
-int Accept(Process& process, TcpStream& listener, const uint64_t* args) noexcept {
+int Accept(Process& process, TcpStream& listener, const uint64_t* args, bool nonblocking) noexcept {
     TcpStream* child  = nullptr;
     const int  status = PeekTcpAccept(listener, child);
     if (status != 0) {
-        return status == -kAgain ? kWaitForIo : status;
+        return status == -kAgain && !nonblocking ? kWaitForIo : status;
     }
     StreamDescriptor* descriptor = FindFreeDescriptor();
     if (descriptor == nullptr) {
         return -kFileLimit;
     }
-    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr};
+    static_cast<OpenDescription&>(*descriptor) = {DescriptorKind::STREAM, 0, nullptr, kReadWrite};
     const int fd                               = ClaimDescriptor(process, *descriptor);
     if (fd < 0) {
         return -kFileLimit;
@@ -211,6 +215,32 @@ int SetOption(Process& process, TcpStream& stream, const uint64_t* args) noexcep
     return 0;
 }
 
+/**
+ * @brief Reads an integer socket option and consumes SO_ERROR only after a successful copy.
+ * @param process Caller and output memory owner.
+ * @param stream Valid TCP stream.
+ * @param args Socket option level, identifier and output locations.
+ * @return Zero or a negative ABI error.
+ */
+int GetOption(Process& process, TcpStream& stream, const uint64_t* args) noexcept {
+    if (args[1] != kSocketLevel) {
+        return -kNoProtocolOption;
+    }
+
+    int value;
+    switch (args[2]) {
+    case kSocketError:  value = PendingTcpError(stream); break;
+    case kSocketType:   value = kStream; break;
+    case kReuseAddress: value = TcpReuseAddress(stream) ? 1 : 0; break;
+    default:            return -kNoProtocolOption;
+    }
+    const int result = WriteSocketOption(process.space_, value, args[3], args[4]);
+    if (result == 0 && args[2] == kSocketError) {
+        ClearTcpError(stream);
+    }
+    return result;
+}
+
 }  // namespace
 
 /**
@@ -227,21 +257,40 @@ int64_t DispatchTcpSocket(Process& process, Syscall call, const uint64_t* args) 
     if (GetDescriptor(process, args[0]) != DescriptorKind::STREAM) {
         return -kBadDescriptor;
     }
-    auto*      descriptor = static_cast<StreamDescriptor*>(process.descriptors_[args[0]].Get());
-    TcpStream& stream     = *descriptor->tcp_;
+    auto*          descriptor = static_cast<StreamDescriptor*>(process.descriptors_[args[0]].Get());
+    TcpStream&     stream     = *descriptor->tcp_;
+    const bool     nonblocking = (descriptor->status_ & kOpenNonblock) != 0;
+    const uint64_t ioFlags     = nonblocking ? kDontWait : 0;
     switch (call) {
-    case Syscall::BIND:       return AddressOperation(process, stream, args, false);
-    case Syscall::CONNECT:    return AddressOperation(process, stream, args, true);
+    case Syscall::BIND:       return AddressOperation(process, stream, args, false, nonblocking);
+    case Syscall::CONNECT:    return AddressOperation(process, stream, args, true, nonblocking);
     case Syscall::LISTEN:     return ListenTcp(stream, static_cast<int>(args[1]));
-    case Syscall::ACCEPT:     return Accept(process, stream, args);
-    case Syscall::WRITE:      return Send(process, stream, args, 0);
-    case Syscall::SEND:       return Send(process, stream, args, args[3]);
-    case Syscall::READ:       return Receive(process, stream, args, 0);
-    case Syscall::RECV:       return Receive(process, stream, args, args[3]);
+    case Syscall::ACCEPT:     return Accept(process, stream, args, nonblocking);
+    case Syscall::WRITE:      return Send(process, stream, args, ioFlags);
+    case Syscall::SEND:       return Send(process, stream, args, args[3] | ioFlags);
+    case Syscall::READ:       return Receive(process, stream, args, ioFlags);
+    case Syscall::RECV:       return Receive(process, stream, args, args[3] | ioFlags);
     case Syscall::SETSOCKOPT: return SetOption(process, stream, args);
-    case Syscall::SHUTDOWN:   return ShutdownTcp(stream, args[1]);
-    default:                  return -kUnsupported;
+    case Syscall::GETSOCKOPT: return GetOption(process, stream, args);
+    case Syscall::GETSOCKNAME:
+        return ReadSocketName(process.space_, GetTcpLocal(stream), args[1], args[2]);
+    case Syscall::GETPEERNAME:
+        return HasTcpPeer(stream)
+                   ? ReadSocketName(process.space_, GetTcpPeer(stream), args[1], args[2])
+                   : -kNotConnected;
+    case Syscall::SHUTDOWN: return ShutdownTcp(stream, args[1]);
+    default:                return -kUnsupported;
     }
+}
+
+/**
+ * @brief Borrows the TCP stream to inspect its event state.
+ * @param description Valid open TCP description.
+ * @param requested Requested event bits.
+ * @return Currently observable readiness and terminal events.
+ */
+uint16_t TcpSocketEvents(OpenDescription& description, uint16_t requested) noexcept {
+    return TcpEvents(*static_cast<StreamDescriptor&>(description).tcp_, requested);
 }
 
 }  // namespace XOS::MiniOS::Detail

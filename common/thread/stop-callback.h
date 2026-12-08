@@ -42,15 +42,17 @@ public:
     explicit StopCallback(const StopToken& token, Function&& function)
         : state_(token.state_),
           callback_(std::make_shared<Registration>(std::forward<Function>(function))) {
-        if (!token.stop_possible()) {
+        if (!state_) {
             return;
         }
+        // Callable construction can rebind the borrowed token. Use the captured state
+        // consistently for the decision and the registration.
         std::unique_lock lock(state_->mutex_);
-        if (token.stop_requested()) {
+        if (state_->stopped_.load(std::memory_order_acquire)) {
             lock.unlock();
             callback_->Invoke();
-        } else if (token.stop_possible()) {
-            // Recheck source availability while synchronizing with the stop request.
+        } else if (state_->sources_.load(std::memory_order_acquire) != 0) {
+            // Only retain the callback while a source can still request cancellation.
             callback_->position_ = state_->callbacks_.insert(state_->callbacks_.begin(), callback_);
         }
     }

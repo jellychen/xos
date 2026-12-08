@@ -27,6 +27,8 @@ void SetCoverageMaterial(Draw& draw) {
     coverage.transparent_         = false;
     coverage.opacity_             = 1;
     coverage.unlit_.double_sided_ = material.DoubleSided();
+    coverage.unlit_.light_map_.reset();
+    coverage.unlit_.ao_map_.reset();
     // The stencil test only depends on fragments surviving alpha test. Blend opacity is irrelevant.
     if (surface) {
         coverage.unlit_.alpha_mode_   = MeshBasicOptions::AlphaMode::MASK;
@@ -102,7 +104,9 @@ void PostMask::Set(Frame& frame, unsigned source, const MaskGeometry& mask) {
             size,
             false,
             pixel_ratio_,
+            size.height_ / pixel_ratio_,
             frame.draws_,
+            frame.raster_materials_,
             lighting,
             unusedShadows,
             LodHistory{},

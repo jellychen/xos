@@ -323,11 +323,11 @@ TemporaryDirectory(const NameOptions& options, bool ignoreCleanupErrors, bool de
 PathResult GetTempDir() {
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     std::error_code          error = std::make_error_code(std::errc::no_such_file_or_directory);
-    for (const std::string_view key : {"${TMPDIR}", "${TEMP}", "${TMP}"}) {
-        const auto value = Path::ExpandVars(key);
-        if (!value.empty() && value != key) {
+    for (const std::string_view key : {"TMPDIR", "TEMP", "TMP"}) {
+        const auto value = Path::Detail::ReadEnvironment(key);
+        if (value && !value->empty()) {
             try {
-                auto candidate = Probe(Path::Detail::MakeNative(value));
+                auto candidate = Probe(Path::Detail::MakeNative(*value));
                 if (candidate) {
                     return candidate;
                 }

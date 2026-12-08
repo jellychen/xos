@@ -106,6 +106,31 @@ enum class TextCommand {
      * @brief Cancel the current composition or the application-defined action.
      */
     ESCAPE,
+
+    /**
+     * @brief Move to the start of the current or preceding word.
+     */
+    PREVIOUS_WORD_START,
+
+    /**
+     * @brief Move to the start of the following word.
+     */
+    NEXT_WORD_START,
+
+    /**
+     * @brief Move to the end of the current or following word.
+     */
+    NEXT_WORD_END,
+
+    /**
+     * @brief Delete back to the previous word start or delete the selection.
+     */
+    DELETE_WORD_BACKWARD,
+
+    /**
+     * @brief Delete through the next word end or delete the selection.
+     */
+    DELETE_WORD_FORWARD,
 };
 
 /**

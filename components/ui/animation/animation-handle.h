@@ -1,0 +1,109 @@
+/**
+ * @file animation-handle.h
+ * @brief Provides a non-owning playback handle for component animations.
+ */
+
+#ifndef NXR_UI_ANIMATION_HANDLE_H
+#define NXR_UI_ANIMATION_HANDLE_H
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+
+namespace XOS::UI {
+
+class Element;
+class Timeline;
+struct AnimationOptions;
+struct AnimationValues;
+
+/**
+ * @brief Controls a track without retaining the component that owns its clock.
+ * @details Copying or destroying the handle does not change playback. Use it on the UI thread.
+ */
+class AnimationHandle final {
+public:
+
+    /**
+     * @brief Construct an empty handle with no animation attached.
+     */
+    AnimationHandle() noexcept = default;
+
+    /**
+     * @brief Check whether this handle still refers to a scheduled track.
+     * @return True for an active, delayed or paused animation.
+     */
+    [[nodiscard]] explicit operator bool() const noexcept;
+
+    /**
+     * @brief Suspend playback at its current value.
+     * @return True when the track changed to paused.
+     */
+    bool Pause() const noexcept;
+
+    /**
+     * @brief Begin or resume playback after a pause.
+     * @return True when a paused track became eligible to play.
+     */
+    bool Play() const noexcept;
+
+    /**
+     * @brief Preview a position immediately while preserving the playback state.
+     * @param position Time from the first traversal's origin, excluding its outer delay.
+     *                 For a timeline this is the same coordinate used by Timeline::Add.
+     * @return True when sampled. Negative positions clamp to zero and finite tracks clamp
+     *         at their end. Returns false for a retired track or an unrepresentable offset.
+     * @details Seeking does not deliver completion. A running track continues on the frame clock.
+     */
+    bool Seek(std::chrono::milliseconds position) const;
+
+    /**
+     * @brief Restore the starting pose and start playback again with its original delay.
+     * @return True when a live track was restarted, including a staged or paused track.
+     */
+    bool Restart() const;
+
+    /**
+     * @brief End playback, apply the terminal values, and run completion.
+     * @return True when the live track was completed.
+     */
+    bool Complete() const;
+
+    /**
+     * @brief Drop the track and leave the current values in place.
+     * @return True when a track was removed.
+     */
+    bool Cancel() const noexcept;
+
+private:
+
+    friend class Element;
+    friend class Timeline;
+    friend AnimationHandle Animate(
+        Element&,
+        const AnimationValues&,
+        const AnimationOptions&,
+        std::function<void(Element&)>);
+
+    /**
+     * @brief Create a handle for an ID on the given element's registry.
+     * @param target Weak reference to the element driving the animation.
+     * @param id Track identity returned by the registry.
+     */
+    AnimationHandle(std::weak_ptr<Element> target, std::uint64_t id) noexcept;
+
+    /**
+     * @brief Owner of the native playback track, retained weakly.
+     */
+    std::weak_ptr<Element> target_;
+
+    /**
+     * @brief Track identity on the owner, with zero representing an empty handle.
+     */
+    std::uint64_t id_ = 0;
+};
+
+}
+
+#endif

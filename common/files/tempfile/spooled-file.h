@@ -16,7 +16,8 @@ namespace XOS::Common::TempFile {
 /**
  * @brief Seekable, binary temporary storage with explicit or size-triggered rollover.
  * @details Move-only and intended for one sequence. A successful rollover preserves both the
- *          contents and the file position.
+ *          contents and the file position. A failed operation that triggers rollover leaves
+ *          the memory backing intact if no bytes were accepted.
  */
 class SpooledFile final {
 public:
@@ -103,6 +104,19 @@ public:
     [[nodiscard]] std::error_code Close() noexcept;
 
 private:
+
+    /**
+     * @brief Prepare a temporary copy at the current cursor while retaining memory storage.
+     * @return Staged file or a creation, copying or seek error.
+     * @pre The spool is open and still backed by memory.
+     */
+    [[nodiscard]] Result<NamedFile, std::error_code> StageDisk();
+
+    /**
+     * @brief Adopt a staged file and release the previous memory buffer.
+     * @param file Temporary file containing the accepted result of the operation.
+     */
+    void CommitDisk(NamedFile&& file) noexcept;
 
     /**
      * @brief Owned options for future rollover.

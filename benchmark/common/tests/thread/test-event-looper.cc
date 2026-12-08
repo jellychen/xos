@@ -12,6 +12,7 @@
 #include "event-looper-pressure.h"
 
 #include <chrono>
+#include <functional>
 #include <thread>
 
 #if defined(COMMON_HAS_WINDOWS_RUN_LOOP)
@@ -191,6 +192,45 @@ void CheckCurrentTimer(EventLooper::Mode mode) {
 }
 
 /**
+ * @brief Require due timers to run while ready tasks keep posting older deadlines.
+ * @param mode Dedicated-task or native owned dispatch.
+ */
+void CheckOverdueTimerProgress(EventLooper::Mode mode) {
+    auto created = EventLooper::Create(mode, 1);
+    CHECK(created);
+    auto&         loop          = *created.GetValue();
+    const auto    runner        = loop.GetTaskRunner();
+    constexpr int kFailureLimit = 256;
+    int           tasks         = 0;
+    int           timers        = 0;
+
+    // Keep one task ready with a deadline earlier than either timer throughout the run.
+    std::function<void()> post;
+    post = [&] {
+        CHECK(runner.TryPostAt(
+            Task([&] {
+                if (++tasks == kFailureLimit) {
+                    loop.Quit();
+                } else {
+                    post();
+                }
+            }),
+            Deadline::TimePoint::min()));
+    };
+    post();
+    const auto onTimer = [&] {
+        CHECK(runner.RunsTasksInCurrentSequence());
+        if (++timers == 2) {
+            loop.Quit();
+        }
+    };
+    CHECK(Timer::Current()->SetTimeout(onTimer));
+    CHECK(Timer::Current()->SetTimeout(onTimer));
+    const auto exit = loop.Run();
+    CHECK(exit && exit.GetValue() == 0 && timers == 2 && tasks > 0 && tasks <= 64);
+}
+
+/**
  * @brief Run the pressure workload on an owned Common or native event pump.
  * @param mode Dedicated-task or native owned dispatch.
  */
@@ -340,11 +380,13 @@ void TestEventLooper() {
     std::thread owner([] {
         CheckOwnedLoop(EventLooper::Mode::TASKS);
         CheckCurrentTimer(EventLooper::Mode::TASKS);
+        CheckOverdueTimerProgress(EventLooper::Mode::TASKS);
         CheckOwnedPressure(EventLooper::Mode::TASKS);
         CheckConcurrentQuit(EventLooper::Mode::TASKS);
         if (EventLooper::Supports()) {
             CheckOwnedLoop(EventLooper::Mode::OWNED);
             CheckCurrentTimer(EventLooper::Mode::OWNED);
+            CheckOverdueTimerProgress(EventLooper::Mode::OWNED);
             CheckOwnedPressure(EventLooper::Mode::OWNED);
             CheckConcurrentQuit(EventLooper::Mode::OWNED);
 #if defined(COMMON_HAS_WINDOWS_RUN_LOOP) || \

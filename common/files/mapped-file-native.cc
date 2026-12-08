@@ -3,9 +3,7 @@
  * @brief Implements aligned native mappings, storage reservation and flushing.
  */
 
-#if defined(__linux__) && !defined(_FILE_OFFSET_BITS)
-#define _FILE_OFFSET_BITS 64
-#endif
+#include "large-file-offsets.h"
 
 #include "mapped-file-native.h"
 #include "../functional/scope-exit.h"

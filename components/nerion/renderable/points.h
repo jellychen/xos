@@ -18,6 +18,8 @@ namespace XOS::Nerion {
 
 /**
  * @brief Attach a point cloud to a Scene with Add, then edit its transform or material normally.
+ * @details Set frustum_culled_ to false to submit the entire authored interval in every View.
+ *          The default culling preserves source order and the full extent of each sprite.
  */
 class Points final : public Object3D {
 public:

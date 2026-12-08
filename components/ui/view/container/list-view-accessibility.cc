@@ -47,13 +47,15 @@ void ListView::DescribeAccessibility(AccessibilityNode& node) const {
         list.count_ = model_->count_;
         if (list.count_ != 0 && viewport > 0) {
             const auto& heights = model_->heights_;
-            const auto  bottom  = std::min(GetRowTop(*model_, list.count_), offset_ + viewport);
+            const auto  rowsEnd = GetRowTop(*model_, list.count_);
+            const auto  top     = std::min(rowsEnd, offset_);
+            const auto  bottom  = std::min(rowsEnd, offset_ + viewport);
             if (heights.IsEmpty()) {
-                list.visible_begin_ = static_cast<std::size_t>(std::floor(offset_ / row_height_));
+                list.visible_begin_ = static_cast<std::size_t>(std::floor(top / row_height_));
                 list.visible_end_   = std::min(
                     list.count_, static_cast<std::size_t>(std::ceil(bottom / row_height_)));
             } else {
-                list.visible_begin_ = heights.Find(offset_, false);
+                list.visible_begin_ = heights.Find(top, false);
                 list.visible_end_   = heights.Find(bottom, true);
             }
         }

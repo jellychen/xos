@@ -43,6 +43,9 @@ layout(push_constant) uniform Mirror {
     vec4 controls;
 } mirror;
 void main() {
+    if (NxrCameraClipped(gl_FragCoord, sceneRaster.clipping, rasterMaterial.clipping)) {
+        discard;
+    }
     // The reflected camera reverses X, while native image rows increase downward.
     vec2 ndc = vec2(-1.0, 1.0) * (screen.xy / screen.z - mirror.controls.zw);
     vec2 uv = vec2(ndc.x, -ndc.y) * 0.5 + 0.5;

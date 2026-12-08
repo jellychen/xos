@@ -134,9 +134,11 @@ bool ListView::SetItems(std::size_t count, CreateRow create, BindRow bind) {
  * @brief Reconcile a fixed-height model after rows are appended or evicted.
  * @param count New total row count.
  * @param dropped Number of previously published rows removed from the front.
+ * @param binding Whether surviving views need another bind.
  * @return True once the count has been accepted.
  */
-bool ListView::SetUniformItemCount(std::size_t count, std::size_t dropped) {
+bool ListView::SetUniformItemCount(
+    std::size_t count, std::size_t dropped, RetainedRowBinding binding) {
     if (!model_ || model_ != realized_model_ || !model_->heights_.IsEmpty() ||
         dropped > model_->count_ || count > kMaxRows || reconciling_) {
         return false;
@@ -156,7 +158,8 @@ bool ListView::SetUniformItemCount(std::size_t count, std::size_t dropped) {
         model_->count_        = count;
         const auto model      = model_;
         ReconcileRows();
-        if (model == model_ && dropped != 0 && firstShifted < endShifted) {
+        if (binding == RetainedRowBinding::REBIND && model == model_ && dropped != 0 &&
+            firstShifted < endShifted) {
             // These views survived the shift, so their binder receives their new index.
             RefreshItems(firstShifted, endShifted - firstShifted);
         } else if (describe_accessible_row_) {
@@ -235,14 +238,85 @@ void ListView::SetModel(std::shared_ptr<Model> model) {
  * @return True after the boundary is appended to the current sized model.
  */
 bool ListView::AppendSizedItem(float height) {
-    if (!model_ || model_->count_ == kMaxRows || !model_->heights_.Append(height)) {
+    return UpdateSizedItems(std::span(&height, 1));
+}
+
+/**
+ * @brief Publish an indexed tail batch and retire the specified leading rows.
+ * @param heights Known logical row heights for the appended data.
+ * @param dropped Number of old leading rows removed by the data source.
+ * @param binding Whether surviving views need another bind.
+ * @return True when the entire batch was committed.
+ */
+bool ListView::UpdateSizedItems(
+    std::span<const float> heights, std::size_t dropped, RetainedRowBinding binding) {
+    return UpdateIndexedItems(heights.size(), dropped, heights, binding);
+}
+
+/**
+ * @brief Advance an intrinsic-height list using the estimate for newly appended rows.
+ * @param appended Number of unmeasured tail rows.
+ * @param dropped Number of old leading rows removed by the data source.
+ * @param binding Whether surviving views need another bind.
+ * @return True when the entire batch was committed.
+ */
+bool ListView::UpdateMeasuredItems(
+    std::size_t appended, std::size_t dropped, RetainedRowBinding binding) {
+    return UpdateIndexedItems(appended, dropped, std::nullopt, binding);
+}
+
+/**
+ * @brief Apply one rolling geometry update and retain surviving visible records.
+ * @param appended Number of new tail rows.
+ * @param dropped Number of old rows removed from the front.
+ * @param heights Known appended heights, or no value to use the shared estimate.
+ * @param binding Whether surviving views need another bind.
+ * @return True when the model and entire update were valid.
+ */
+bool ListView::UpdateIndexedItems(
+    std::size_t                           appended,
+    std::size_t                           dropped,
+    std::optional<std::span<const float>> heights,
+    RetainedRowBinding                   binding) {
+    const auto model = model_;
+    if (!model || model->heights_.IsEmpty() || dropped > model->count_ ||
+        appended > kMaxRows - (model->count_ - dropped) ||
+        (dropped != 0 && (reconciling_ || model != realized_model_))) {
         return false;
     }
-    ++model_->count_;
-    if (describe_accessible_row_) {
+    auto&      geometry = model->heights_;
+    const auto anchor   = dropped != 0 ? geometry.Find(offset_, false) : 0;
+    const auto oldTop   = dropped != 0 ? geometry.GetTop(anchor) : 0;
+    if (!(heights ? geometry.Append(*heights) : geometry.AppendEstimated(appended))) {
+        return false;
+    }
+    if (dropped == 0 && appended == 0) {
+        return true;
+    }
+    model->count_ += appended;
+    model->count_ -= dropped;
+    if (dropped != 0) {
+        ++accessibility_generation_;
+        geometry.DropPrefix(dropped);
+        geometry.UpdateEstimate();
+        requested_offset_ = offset_;
+        if (anchor >= dropped) {
+            PreserveScrollAnchor(*model, anchor - dropped, oldTop);
+        } else {
+            requested_offset_ = 0;
+            scroll_motion_.Translate(-offset_);
+        }
+        ShiftRealizedRows(dropped);
+    }
+    const auto firstShifted = rows_.empty() ? model->count_ : rows_.begin()->first;
+    const auto endShifted   = rows_.empty() ? model->count_ : rows_.rbegin()->first + 1;
+    ReconcileRows();
+    if (binding == RetainedRowBinding::REBIND && dropped != 0 && model == model_ &&
+        firstShifted < endShifted) {
+        RefreshItems(firstShifted, endShifted - firstShifted);
+    } else if (describe_accessible_row_) {
         InvalidateAccessibilityTree();
     }
-    ReconcileRows();
     Invalidate();
     return true;
 }
@@ -390,6 +464,23 @@ void ListView::ScrollToIndex(std::size_t index) {
  */
 double ListView::GetScrollOffset() const noexcept {
     return offset_;
+}
+
+/**
+ * @brief Adjust trailing space without rebuilding or rebinding the data rows.
+ * @param inset New trailing extent in logical pixels.
+ * @return True when the extent is finite and nonnegative.
+ */
+bool ListView::SetEndInset(float inset) {
+    if (!std::isfinite(inset) || inset < 0) {
+        return false;
+    }
+    if (end_inset_ != inset) {
+        end_inset_ = inset;
+        ReconcileRows();
+        Invalidate();
+    }
+    return true;
 }
 
 /**
@@ -574,7 +665,7 @@ bool ListView::OnPointer(const PointerEvent& event) {
  */
 double ListView::GetScrollLimit() const noexcept {
     const auto content = model_ ? GetRowTop(*model_, model_->count_) : 0;
-    return std::max(0.0, content - GetBounds().height());
+    return std::max(0.0, content + end_inset_ - GetBounds().height());
 }
 
 /**
@@ -652,7 +743,8 @@ void ListView::ReconcileVisibleRows() {
     const auto model    = realized_model_;
     const auto count    = model ? model->count_ : 0;
     const auto viewport = static_cast<double>(std::max(0.f, GetBounds().height()));
-    const auto content  = model ? GetRowTop(*model, count) : 0;
+    const auto rowsEnd  = model ? GetRowTop(*model, count) : 0;
+    const auto content  = rowsEnd + end_inset_;
     offset_             = std::clamp(requested_offset_, 0.0, std::max(0.0, content - viewport));
     const bool bar      = show_scrollbar_ && viewport > 0 && content > viewport;
     scrollbar_->SetVisible(bar);
@@ -665,11 +757,11 @@ void ListView::ReconcileVisibleRows() {
 
     // The visible window is calculated in double precision, including at the end of very large
     // models.
-    const auto  bottom  = std::min(content, offset_ + viewport);
+    const auto  top     = std::min(rowsEnd, offset_);
+    const auto  bottom  = std::min(rowsEnd, offset_ + viewport);
     const auto& heights = model->heights_;
-    const auto  first   = heights.IsEmpty()
-                              ? static_cast<std::size_t>(std::floor(offset_ / row_height_))
-                              : heights.Find(offset_, false);
+    const auto  first = heights.IsEmpty() ? static_cast<std::size_t>(std::floor(top / row_height_))
+                                          : heights.Find(top, false);
     const auto  last = heights.IsEmpty() ? static_cast<std::size_t>(std::ceil(bottom / row_height_))
                                          : heights.Find(bottom, true);
     const auto  end  = std::min(count, last + kOverscan);

@@ -7,6 +7,7 @@
 #define NXR_POSTPROCESS_PASS_RENDER_PIXELATED_H
 
 #include "../render-pixelated-options.h"
+#include "../../core/pixel-size.h"
 
 #include <array>
 #include <optional>
@@ -47,6 +48,15 @@ struct RenderPixelatedPass {
  * @throws std::invalid_argument If size or strength is unsupported.
  */
 void ValidateRenderPixelated(const std::optional<RenderPixelatedOptions>& options);
+
+/**
+ * @brief Size the receiving raster shared by the scene pass and its conservative culling.
+ * @param full Full physical View extent.
+ * @param options Validated reduction divisor.
+ * @return Reduced size, with at least one texel along each axis.
+ */
+[[nodiscard]] PixelSize PixelatedRasterSize(
+    PixelSize full, const RenderPixelatedOptions& options) noexcept;
 
 /**
  * @brief Record low-resolution color, optional normal guides and one nearest-pixel resolve.

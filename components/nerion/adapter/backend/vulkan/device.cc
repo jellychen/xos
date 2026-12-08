@@ -1111,14 +1111,11 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
             target.PrepareScene(
                 context_,
                 scene_pipeline_->PrepareRaster(
-                    target.hdr_,
-                    frame.targets_[draw->target_].sample_depth_,
+                    frame,
+                    *draw,
                     draw->transmission_start_.has_value() || guideMode != 0,
                     draws.subspan(opaque),
-                    draw->shadows_ != nullptr,
-                    target.samples_,
-                    0,
-                    draw->transmission_backfaces_only_));
+                    target.samples_));
             if (guideMode) {
                 // Only the opaque prefix records guide images; glass and alpha blending resume
                 // the normal color/depth framebuffer after the AO resolve.
@@ -1127,11 +1124,10 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
                 target.PrepareAmbient(
                     context_,
                     scene_pipeline_->PrepareRaster(
-                        target.hdr_,
-                        true,
+                        frame,
+                        *draw,
                         false,
                         draws.first(opaque),
-                        draw->shadows_ != nullptr,
                         target.samples_,
                         guideMode),
                     fullResponse);
@@ -1219,7 +1215,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
             if (!slot.lighting_) {
                 slot.lighting_ = std::make_unique<VulkanLitFrame>(context_);
             }
-            slot.lighting_->Prepare(frame, scene_pipeline_->LitUniformLayout());
+            slot.lighting_->Prepare(frame, scene_pipeline_->LitUniformLayout(),
+                                    slot.deformation_.get());
         }
         if (!texture_cache_ && (lighting || std::ranges::any_of(frame.draws_, [](const Draw& draw) {
                                     return draw.material_.map_ || draw.points_.alpha_map_;

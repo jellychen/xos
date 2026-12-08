@@ -19,6 +19,10 @@ struct Segment {
      */
     uintptr_t address_;
     /**
+     * @brief Page-aligned beginning of the mapping.
+     */
+    uintptr_t base_;
+    /**
      * @brief Number of frames, including a possible zero-filled tail.
      */
     size_t pages_;
@@ -57,8 +61,21 @@ uint64_t ReadField(const unsigned char* field, unsigned length) noexcept {
  * @return True if the page ranges overlap.
  */
 bool Overlaps(const Segment& first, const Segment& second) noexcept {
-    return first.address_ < second.address_ + second.pages_ * kUserPage &&
-           second.address_ < first.address_ + first.pages_ * kUserPage;
+    return first.base_ < second.base_ + second.pages_ * kUserPage &&
+           second.base_ < first.base_ + first.pages_ * kUserPage;
+}
+
+/**
+ * @brief Checks whether ELF pages may use a given user aperture.
+ * @param base Beginning of a 2 MiB aperture.
+ * @param linuxAbi True for Linux ELF startup.
+ * @return True for a supported base that cannot overlap board hardware.
+ */
+bool SupportsBase(uintptr_t base, bool linuxAbi) noexcept {
+    if (!linuxAbi) {
+        return base == kUserBase;
+    }
+    return base == kCompatUserBase || (base >= kCompatLowFirst && base < kCompatLowEnd);
 }
 
 }  // namespace
@@ -68,14 +85,16 @@ bool Overlaps(const Segment& first, const Segment& second) noexcept {
  * @param space Empty destination address space.
  * @param image Borrowed ELF file.
  * @param size Number of readable file bytes.
- * @param entry Output populated with a valid executable address.
+ * @param linuxAbi True for a Linux executable.
+ * @param info Output metadata for process startup.
  * @return Zero, ENOEXEC for bad format, or ENOMEM for unavailable frames.
  */
 int LoadElf(
     AddressSpace&        space,
     const unsigned char* image,
     size_t               size,
-    uintptr_t&           entry) noexcept {
+    bool                 linuxAbi,
+    ElfImage&            info) noexcept {
     using namespace Abi;
 
     if (size < 64 || ReadField(image, 4) != 0x464c457f || image[4] != 2 || image[5] != 1 ||
@@ -93,8 +112,10 @@ int LoadElf(
         return -kExecFormat;
     }
 
-    size_t loaded          = 0;
-    bool   executableEntry = false;
+    size_t    loaded          = 0;
+    bool      executableEntry = false;
+    uintptr_t phdr            = 0;
+    uintptr_t base            = 0;
     for (size_t index = 0; index < count; ++index) {
         const unsigned char* header = image + offset + index * stride;
         const uint64_t       type   = ReadField(header, 4);
@@ -116,17 +137,32 @@ int LoadElf(
         if (memorySize == 0) {
             continue;
         }
-        if (flags < 4 || flags > 6 || address < kUserBase || address >= kImageEnd ||
-            address % kUserPage != 0 || fileOffset % kUserPage != 0 ||
-            memorySize > kImageEnd - address) {
+        // Keep all load segments inside the image prefix of one board-safe aperture.
+        const uintptr_t candidate  = address & ~(kUserAperture - 1);
+        const size_t    imageBytes = linuxAbi ? kCompatImageBytes : kImageEnd - kUserBase;
+        const uintptr_t relative   = address - candidate;
+        if (!SupportsBase(candidate, linuxAbi) || (loaded != 0 && candidate != base) || flags < 4 ||
+            flags > 6 || relative >= imageBytes || address % kUserPage != fileOffset % kUserPage ||
+            memorySize > imageBytes - relative) {
             return -kExecFormat;
         }
+        base = candidate;
 
         const MemoryAccess access =
             flags == 5 ? MemoryAccess::EXECUTE
                        : (flags == 6 ? MemoryAccess::READ_WRITE : MemoryAccess::READ_ONLY);
+        const size_t  displacement = address % kUserPage;
         const Segment segment{
-            address, (memorySize + kUserPage - 1) / kUserPage, fileOffset, fileSize, access};
+            address,
+            address - displacement,
+            (displacement + memorySize + kUserPage - 1) / kUserPage,
+            fileOffset,
+            fileSize,
+            access};
+        if (offset >= fileOffset && offset - fileOffset <= fileSize &&
+            count * stride <= fileSize - (offset - fileOffset)) {
+            phdr = address + offset - fileOffset;
+        }
         for (size_t earlier = 0; earlier < loaded; ++earlier) {
             if (Overlaps(plan[earlier], segment)) {
                 return -kExecFormat;
@@ -140,14 +176,16 @@ int LoadElf(
     if (!executableEntry || start % 4 != 0) {
         return -kExecFormat;
     }
+    space.Initialize(base);
     for (size_t index = 0; index < loaded; ++index) {
         const Segment& segment = plan[index];
-        if (!space.Map(segment.address_, segment.pages_, segment.access_) ||
+        if (!space.Map(segment.base_, segment.pages_, segment.access_) ||
             !space.Write(segment.address_, image + segment.offset_, segment.bytes_, true)) {
+            space.Reset();
             return -kNoMemory;
         }
     }
-    entry = start;
+    info = {start, phdr, count};
     return 0;
 }
 

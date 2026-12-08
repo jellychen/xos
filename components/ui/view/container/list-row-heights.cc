@@ -68,6 +68,8 @@ bool ListRowHeights::Assign(std::span<const float> heights) {
     measured_counts_.clear();
     measured_ = 0;
     estimate_ = 0;
+    first_ = retired_measured_ = 0;
+    retired_extent_ = origin_ = 0;
     return true;
 }
 
@@ -90,6 +92,8 @@ bool ListRowHeights::AssignEstimated(std::size_t count, float estimate) {
     extent_          = 0;
     measured_        = 0;
     estimate_        = estimate;
+    first_ = retired_measured_ = 0;
+    retired_extent_ = origin_ = 0;
     return true;
 }
 
@@ -97,8 +101,11 @@ bool ListRowHeights::AssignEstimated(std::size_t count, float estimate) {
  * @brief Refine the common height estimate without updating individual unknown rows.
  */
 void ListRowHeights::UpdateEstimate() noexcept {
-    if (IsEstimated() && measured_ != 0) {
-        estimate_ = extent_ / measured_;
+    if (IsEstimated() && measured_ != retired_measured_) {
+        estimate_ = (extent_ - retired_extent_) / (measured_ - retired_measured_);
+        if (first_ != 0) {
+            origin_ = GetIndexedTop(first_);
+        }
     }
 }
 
@@ -116,35 +123,159 @@ bool ListRowHeights::IsEstimated() const noexcept {
  * @return True when the height was accepted.
  */
 bool ListRowHeights::Append(float height) {
-    if (IsEmpty() || !IsHeightValid(height)) {
+    return Append(std::span(&height, 1));
+}
+
+/**
+ * @brief Validate the entire known suffix before extending its storage.
+ * @param heights Logical row heights in source order.
+ * @return True when the batch was appended to an installed index.
+ */
+bool ListRowHeights::Append(std::span<const float> heights) {
+    if (IsEmpty() ||
+        !std::ranges::all_of(heights, [this](float height) { return IsHeightValid(height); })) {
         return false;
     }
-    const auto  index          = heights_.size() + 1;
-    const auto  extent         = extent_ + height;
-    double      before         = 0;
-    std::size_t measuredBefore = 0;
-    for (auto previous = index - BlockSize(index); previous != 0; previous -= BlockSize(previous)) {
-        before += sums_[previous];
-        if (IsEstimated()) {
-            measuredBefore += measured_counts_[previous];
-        }
+    return IsEstimated() ? AppendRows<true>(heights.size(), heights)
+                         : AppendRows<false>(heights.size(), heights);
+}
+
+/**
+ * @brief Add rows with unknown heights to the estimated suffix.
+ * @param count Number of unmeasured rows.
+ * @return True when the estimated index was extended.
+ */
+bool ListRowHeights::AppendEstimated(std::size_t count) {
+    return IsEstimated() && AppendRows<true>(count, {});
+}
+
+/**
+ * @brief Extend storage and build new Fenwick blocks without scanning existing rows.
+ * @tparam Estimated True when measured counts are indexed with heights.
+ * @param count Number of new entries.
+ * @param heights Known heights in order, or empty for unknown entries.
+ * @return True when the extended storage is representable.
+ */
+template <bool Estimated>
+bool ListRowHeights::AppendRows(std::size_t count, std::span<const float> heights) {
+    const auto oldSize = heights_.size();
+    if (count > sums_.max_size() - sums_.size()) {
+        return false;
     }
+    if (count == 0) {
+        return true;
+    }
+    const auto size = oldSize + count;
     try {
-        heights_.push_back(height);
-        sums_.push_back(extent - before);
-        if (IsEstimated()) {
-            measured_counts_.push_back(measured_ + 1 - measuredBefore);
+        heights_.resize(size);
+        sums_.resize(size + 1);
+        if constexpr (Estimated) {
+            measured_counts_.resize(size + 1);
         }
     } catch (...) {
-        heights_.resize(index - 1);
-        sums_.resize(index);
+        heights_.resize(oldSize);
+        sums_.resize(oldSize + 1);
+        if constexpr (Estimated) {
+            measured_counts_.resize(oldSize + 1);
+        }
         throw;
     }
-    extent_ = extent;
-    if (IsEstimated()) {
-        ++measured_;
+
+    constexpr auto kLevels = std::numeric_limits<std::size_t>::digits;
+    // Only blocks whose bits are set in the previous prefix can be read by a carry.
+    std::array<double, kLevels>                      pending;
+    std::array<std::size_t, Estimated ? kLevels : 0> pendingMeasured;
+    for (auto index = oldSize; index != 0; index -= BlockSize(index)) {
+        const auto level = std::countr_zero(index);
+        pending[level]   = sums_[index];
+        if constexpr (Estimated) {
+            pendingMeasured[level] = measured_counts_[index];
+        }
+    }
+    const bool known = !heights.empty();
+    for (auto index = oldSize + 1; index <= size; ++index) {
+        const auto height   = known ? heights[index - oldSize - 1] : 0.f;
+        heights_[index - 1] = height;
+        extent_ += height;
+        auto       sum      = static_cast<double>(height);
+        auto       measured = static_cast<std::size_t>(known);
+        const auto level    = std::countr_zero(index);
+        // The lower set bits of the previous prefix merge into the block ending here.
+        for (int lower = 0; lower < level; ++lower) {
+            sum += pending[lower];
+            if constexpr (Estimated) {
+                measured += pendingMeasured[lower];
+            }
+        }
+        sums_[index] = pending[level] = sum;
+        if constexpr (Estimated) {
+            measured_counts_[index] = pendingMeasured[level] = measured;
+        }
+    }
+    if constexpr (Estimated) {
+        measured_ += known ? count : 0;
     }
     return true;
+}
+
+/**
+ * @brief Exclude the old prefix without visiting retired rows individually.
+ * @param count Number of active rows removed from the logical start.
+ */
+void ListRowHeights::DropPrefix(std::size_t count) noexcept {
+    if (count == 0) {
+        return;
+    }
+    first_ += count;
+    if (first_ >= (heights_.size() - first_) / 2) {
+        Compact();
+        return;
+    }
+    retired_extent_   = 0;
+    retired_measured_ = 0;
+    for (auto index = first_; index != 0; index -= BlockSize(index)) {
+        retired_extent_ += sums_[index];
+        if (IsEstimated()) {
+            retired_measured_ += measured_counts_[index];
+        }
+    }
+    origin_ = GetIndexedTop(first_);
+}
+
+/**
+ * @brief Rebase the storage in place to keep the retired prefix below the retained size.
+ */
+void ListRowHeights::Compact() noexcept {
+    const auto count     = heights_.size() - first_;
+    const bool estimated = IsEstimated();
+    std::move(heights_.begin() + first_, heights_.end(), heights_.begin());
+    heights_.resize(count);
+    sums_.resize(count + 1);
+    std::ranges::fill(sums_, 0);
+    if (estimated) {
+        measured_counts_.resize(count + 1);
+        std::ranges::fill(measured_counts_, 0);
+    }
+    extent_   = 0;
+    measured_ = 0;
+    for (std::size_t index = 1; index <= count; ++index) {
+        const auto height = heights_[index - 1];
+        const auto parent = index + BlockSize(index);
+        extent_ += height;
+        sums_[index] += height;
+        if (estimated) {
+            measured_ += height > 0;
+            measured_counts_[index] += height > 0;
+        }
+        if (parent <= count) {
+            sums_[parent] += sums_[index];
+            if (estimated) {
+                measured_counts_[parent] += measured_counts_[index];
+            }
+        }
+    }
+    first_ = retired_measured_ = 0;
+    retired_extent_ = origin_ = 0;
 }
 
 /**
@@ -156,14 +287,16 @@ bool ListRowHeights::Append(float height) {
 std::optional<std::size_t> ListRowHeights::SetRange(
     std::size_t            first,
     std::span<const float> heights) noexcept {
-    if (first > heights_.size() || heights.size() > heights_.size() - first ||
+    const auto count = heights_.size() - first_;
+    if (first > count || heights.size() > count - first ||
         !std::ranges::all_of(heights, [this](float height) { return IsHeightValid(height); })) {
         return std::nullopt;
     }
     if (heights.empty()) {
         return 0;
     }
-    return IsEstimated() ? UpdateRange<true>(first, heights) : UpdateRange<false>(first, heights);
+    return IsEstimated() ? UpdateRange<true>(first_ + first, heights)
+                         : UpdateRange<false>(first_ + first, heights);
 }
 
 /**
@@ -262,10 +395,10 @@ std::size_t ListRowHeights::UpdateRange(
 
 /**
  * @brief Check whether individual heights have been installed.
- * @return True when there are no indexed heights.
+ * @return True when no index has been installed, including an unconfigured uniform list.
  */
 bool ListRowHeights::IsEmpty() const noexcept {
-    return heights_.empty();
+    return sums_.empty();
 }
 
 /**
@@ -274,7 +407,7 @@ bool ListRowHeights::IsEmpty() const noexcept {
  * @return Logical row height.
  */
 float ListRowHeights::GetHeight(std::size_t index) const noexcept {
-    const auto known = heights_[index];
+    const auto known = GetKnownHeight(index);
     return known > 0 ? known : static_cast<float>(estimate_);
 }
 
@@ -299,9 +432,22 @@ double ListRowHeights::GetBlock(std::size_t index) const noexcept {
  * @return Logical coordinate of that boundary.
  */
 double ListRowHeights::GetTop(std::size_t index) const noexcept {
-    if (index == heights_.size()) {
-        return extent_ + (heights_.size() - measured_) * estimate_;
+    if (index == 0) {
+        return 0;
     }
+    const auto count = heights_.size() - first_;
+    if (index == count) {
+        return extent_ - retired_extent_ + (count - (measured_ - retired_measured_)) * estimate_;
+    }
+    return GetIndexedTop(first_ + index) - origin_;
+}
+
+/**
+ * @brief Sum physical prefixes in the same order used by Find.
+ * @param index Boundary that includes any retired prefix.
+ * @return Cumulative coordinate in storage order.
+ */
+double ListRowHeights::GetIndexedTop(std::size_t index) const noexcept {
     // Sum the same prefixes as Find. Reversing their order can round an
     // estimated row boundary to the opposite side of an exact scroll target.
     double      offset = 0;
@@ -322,11 +468,12 @@ double ListRowHeights::GetTop(std::size_t index) const noexcept {
  * @return Row at the start or exclusive row at the end.
  */
 std::size_t ListRowHeights::Find(double offset, bool end) const noexcept {
-    if (offset <= 0) {
+    if (!(offset > 0)) {
         return 0;
     }
-    if (offset >= GetTop(heights_.size())) {
-        return heights_.size();
+    const auto count = heights_.size() - first_;
+    if (offset >= GetTop(count)) {
+        return count;
     }
     std::size_t index = 0;
     double      top   = 0;
@@ -336,12 +483,13 @@ std::size_t ListRowHeights::Find(double offset, bool end) const noexcept {
             continue;
         }
         const auto boundary = top + GetBlock(next);
-        if (boundary < offset || (!end && boundary == offset)) {
+        const auto relative = boundary - origin_;
+        if (relative < offset || (!end && relative == offset)) {
             index = next;
             top   = boundary;
         }
     }
-    return index + (end && index < heights_.size());
+    return index - first_ + (end && index < heights_.size());
 }
 
 }

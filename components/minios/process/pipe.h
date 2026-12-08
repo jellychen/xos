@@ -11,6 +11,7 @@
 namespace XOS::MiniOS::Detail {
 
 struct Process;
+struct OpenDescription;
 
 // Internal readiness marker used by the scheduler to park descriptor calls.
 constexpr int kWaitForIo = -4095;
@@ -39,6 +40,13 @@ constexpr int kWaitForIo = -4095;
  * @return Bytes copied, a negative ABI error, or kWaitForIo.
  */
 [[nodiscard]] int WritePipe(Process& process, const uint64_t* args) noexcept;
+
+/**
+ * @brief Returns readiness for a borrowed read or write pipe description.
+ * @param description Pipe endpoint to inspect.
+ * @return Standard read, write, hangup and error event bits as applicable.
+ */
+[[nodiscard]] uint16_t PipeEvents(const OpenDescription& description) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

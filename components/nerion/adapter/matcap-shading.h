@@ -19,7 +19,7 @@ inline constexpr auto matcapShading = R"shader(
 
 float4 NxrMatcapColor(NXR_MATCAP_PARAMETERS float4 base, float3 position, float3 normal,
                      float2 alphaUv, float4 raster, float4x4 worldToView, NxrFogData fog,
-                     int maps, float opacity, float cutoff, bool transparent) {
+                     int maps, float opacity, float cutoff, bool transparent, float4 rasterCoverage) {
     // Even for an orthographic camera, the reference sphere is aligned with the direction
     // from the view-space surface point to the camera origin.
     float3 view = NxrUnit(-(worldToView * float4(position, 1.0)).xyz);
@@ -34,7 +34,27 @@ float4 NxrMatcapColor(NXR_MATCAP_PARAMETERS float4 base, float3 position, float3
     if ((maps & 8) != 0) {
         base.a *= NXR_SAMPLE(aoMap, alphaUv).g;
     }
+    if (rasterCoverage.w > 0.0) {
+        float alpha = base.a * opacity * rasterCoverage.z;
+        if (rasterCoverage.x > 0.0) {
+            alpha = NxrAlphaCoverage(alpha, cutoff);
+        }
+        if (alpha < rasterCoverage.w || (rasterCoverage.x <= 0.0 && alpha < cutoff)) {
+            NXR_DISCARD();
+        }
+        float visibility = NxrFogVisibility(raster, fog, (maps & 524288) != 0);
+        bool blend = rasterCoverage.y > 0.0;
+        return NxrCoverageColor(float4(base.rgb * tint, blend ? alpha : 1.0), fog, visibility, blend);
+    }
     // Leave derivative-dependent texture sampling before the fragment-dependent cutoff.
+    if (rasterCoverage.x > 0.0) {
+        float alpha = NxrAlphaCoverage((base.a * opacity) * rasterCoverage.z, cutoff);
+        if (alpha == 0.0) {
+            NXR_DISCARD();
+        }
+        float visibility = NxrFogVisibility(raster, fog, (maps & 524288) != 0);
+        return NxrCoverageColor(float4(base.rgb * tint, alpha), fog, visibility, rasterCoverage.y > 0.0);
+    }
     if (NXR_ALPHA_TEST && base.a * opacity < cutoff) {
         NXR_DISCARD();
     }

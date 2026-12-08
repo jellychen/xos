@@ -76,5 +76,7 @@ exec xvfb-run -a -s '-noreset -screen 0 1600x1000x24' bash -eu -c '
     xdotool key Multi_key apostrophe e
     await_stage switch
     xdotool key Multi_key apostrophe Tab e
+    await_stage word
+    xdotool key ctrl+Right ctrl+BackSpace
     wait "$client"
 ' linux-native-input "$@"

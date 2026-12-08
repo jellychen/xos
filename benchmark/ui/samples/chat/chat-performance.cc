@@ -20,8 +20,11 @@ namespace XOS::UI::Sample {
 /**
  * @brief Populate both existing virtual list models without materializing additional views.
  * @param count Requested logical rows in each list.
+ * @param historyHead Optional first logical record of a ring-backed benchmark history.
  */
-void ChatDemo::PopulateStressData(std::size_t count) {
+void ChatDemo::PopulateStressData(
+    std::size_t                               count,
+    const std::shared_ptr<const std::size_t>& historyHead) {
     if (count < conversations_.size()) {
         return;
     }
@@ -63,7 +66,7 @@ void ChatDemo::PopulateStressData(std::size_t count) {
         model = std::move(messages);
     }
     UpdateList();
-    UpdateHistory();
+    UpdateHistory(historyHead);
     list_->ScrollTo(0);
     history_->ScrollToIndex(model.size());
 }

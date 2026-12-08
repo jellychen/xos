@@ -13,6 +13,10 @@
 #define AF_INET 2
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
+#define SO_TYPE 3
+#define SO_ERROR 4
+#define SOCK_NONBLOCK 0x800
+#define SOCK_CLOEXEC 0x80000
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SHUT_RD 0
@@ -113,6 +117,35 @@ ssize_t recv(int fd, void* buffer, size_t length, int flags) MINIOS_POSIX_NOEXCE
  */
 int setsockopt(int fd, int level, int option, const void* value, socklen_t length)
     MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads a supported integer socket option.
+ * @param fd Socket descriptor.
+ * @param level Socket option protocol level.
+ * @param option Option identifier.
+ * @param value Writable option bytes.
+ * @param length Supplied capacity and copied byte count.
+ * @return Zero or -1 with errno set.
+ */
+int getsockopt(int fd, int level, int option, void* value, socklen_t* length) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the local address bound to a socket.
+ * @param fd Socket descriptor.
+ * @param address Writable socket address.
+ * @param length Supplied capacity and actual address size.
+ * @return Zero or -1 with errno set.
+ */
+int getsockname(int fd, struct sockaddr* address, socklen_t* length) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the address of a connected peer.
+ * @param fd Connected socket descriptor.
+ * @param address Writable socket address.
+ * @param length Supplied capacity and actual address size.
+ * @return Zero or -1 with errno set.
+ */
+int getpeername(int fd, struct sockaddr* address, socklen_t* length) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Closes one or both directions of a stream while retaining the descriptor.

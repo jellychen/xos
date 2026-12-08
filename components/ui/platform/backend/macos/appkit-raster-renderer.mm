@@ -6,14 +6,42 @@
 #include "appkit-raster-renderer.h"
 
 #include "appkit-raster-image.h"
+#include "../../../../../common/memory/virtual-memory.h"
 
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPixmap.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <memory>
+#include <utility>
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Give the frame reader ownership of pages that bypass the malloc large-block cache.
+ * @param capacity Logical byte length of the raster backing.
+ * @return Shared backing data or empty when allocation fails.
+ */
+sk_sp<SkData> AllocateMappedPixels(std::size_t capacity) {
+    auto allocation = Common::VirtualMemory::Allocate(capacity);
+    if (!allocation) {
+        return {};
+    }
+    auto owner = std::make_unique<Common::VirtualMemory>(std::move(allocation).GetValue());
+    auto data  = SkData::MakeWithProc(
+        owner->Bytes().data(),
+        capacity,
+        [](const void*, void* storage) { delete static_cast<Common::VirtualMemory*>(storage); },
+        owner.get());
+    if (data) {
+        static_cast<void>(owner.release());
+    }
+    return data;
+}
+}
 
 /**
  * @brief Give Skia its own reference to the acquired pixel storage.
@@ -75,17 +103,28 @@ void AppKitRasterRenderer::Finish() noexcept {
  * @return Retained backing pixels, or empty on allocation failure.
  */
 sk_sp<SkData> AppKitRasterRenderer::AcquirePixels(std::size_t bytes) {
-    constexpr std::size_t kPoolBytes = 32 * 1024 * 1024;
-    sk_sp<SkData>*        reusable   = nullptr;
-    sk_sp<SkData>*        replace    = nullptr;
-    std::size_t           cached     = 0;
+    constexpr std::size_t kRasterPoolBytes  = 32 * 1024 * 1024;
+    constexpr std::size_t kMappedFrameBytes = 64 * 1024 * 1024;
+    constexpr std::size_t kMappedPoolBytes  = 2 * kMappedFrameBytes;
+    const bool            mapped            = bytes > kRasterPoolBytes;
+    const auto            poolBytes         = mapped ? kMappedPoolBytes : kRasterPoolBytes;
+    const auto            cacheable         = bytes <= kMappedFrameBytes;
+    sk_sp<SkData>*        reusable          = nullptr;
+    sk_sp<SkData>*        replace           = nullptr;
+    std::size_t           cached            = 0;
     for (auto& buffer : pool_) {
-        if (buffer &&
-            (bytes > kPoolBytes || buffer->size() / 2 > bytes || bytes / 2 > buffer->size())) {
-            buffer.reset();
-        }
         if (buffer) {
-            cached += buffer->size();
+            const auto capacity = buffer->size();
+            const auto smaller  = std::min(bytes, capacity);
+            const auto larger   = std::max(bytes, capacity);
+            // Drop old mapped buffers on a substantial shrink, even if native images retain them.
+            const auto tolerance = mapped ? smaller / 4 : smaller;
+            if (!cacheable || mapped != (capacity > kRasterPoolBytes) ||
+                larger - smaller > tolerance) {
+                buffer.reset();
+            } else {
+                cached += capacity;
+            }
         }
         // A native consumer can release on another thread. Once the pool is the sole
         // owner, only this UI thread can publish the buffer again.
@@ -109,29 +148,31 @@ sk_sp<SkData> AppKitRasterRenderer::AcquirePixels(std::size_t bytes) {
     constexpr std::size_t kCapacityStep = 1 << 20;
     std::size_t           capacity      = bytes;
     bool                  cache         = false;
-    if (replace && bytes <= kPoolBytes) {
+    if (replace && cacheable) {
         const auto rounded   = bytes < kCapacityStep
                                    ? bytes
                                    : (bytes + kCapacityStep - 1) / kCapacityStep * kCapacityStep;
-        const auto available = kPoolBytes - cached + (*replace ? (*replace)->size() : 0);
+        const auto available = poolBytes - cached + (*replace ? (*replace)->size() : 0);
         if (rounded <= available) {
             capacity = rounded;
             cache    = true;
         }
     }
-    const auto pixels = std::malloc(capacity);
-    if (!pixels) {
-        return {};
+    auto data = mapped ? AllocateMappedPixels(capacity) : nullptr;
+    if (!data) {
+        const auto pixels = std::malloc(capacity);
+        if (!pixels) {
+            return {};
+        }
+        data = SkData::MakeWithProc(
+            pixels,
+            capacity,
+            [](const void* address, void*) { std::free(const_cast<void*>(address)); },
+            nullptr);
     }
-    auto data = SkData::MakeWithProc(
-        pixels,
-        capacity,
-        [](const void* address, void*) { std::free(const_cast<void*>(address)); },
-        nullptr);
     if (cache) {
         *replace = data;
     }
     return data;
 }
-
 }

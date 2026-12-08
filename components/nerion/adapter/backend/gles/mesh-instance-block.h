@@ -1,0 +1,36 @@
+/**
+ * @file mesh-instance-block.h
+ * @brief Reuse one context-local GLES instance uniform block with a CPU copy for comparison.
+ */
+
+#ifndef NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
+#define NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
+
+#include "../../raster-instance.h"
+
+#include <GLES3/gl3.h>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Packed bytes and the matching GLES storage from a previous batch.
+ */
+struct GlesMeshInstanceBlock {
+    /**
+     * @brief Buffer name owned and explicitly released by the context's device.
+     */
+    GLuint buffer_{};
+
+    /**
+     * @brief CPU copy of the block, including the prefix last published to the device.
+     */
+    std::vector<RasterInstance> records_;
+
+    /**
+     * @brief Number of complete records with matching bytes in both copies.
+     */
+    std::size_t published_{};
+};
+
+}  // namespace XOS::Nerion::Detail
+#endif

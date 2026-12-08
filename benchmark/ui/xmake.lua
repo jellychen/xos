@@ -7,6 +7,15 @@ target("ui_demo")
         path.join(os.scriptdir(), "samples", "assets"):gsub("\\", "/") .. '"')
 target_end()
 
+if is_plat("linux") then
+    target("ui_x11_clock_probe")
+        set_kind("binary")
+        set_default(false)
+        add_files("tests/x11-present-clock.cc")
+        add_syslinks("xcb-present", "xcb")
+    target_end()
+end
+
 target("ui_text_demo")
     set_kind("binary")
     set_default(false)

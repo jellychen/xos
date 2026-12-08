@@ -3,6 +3,8 @@
  * @brief Exercises declarative desktop UI and optional native display timing.
  */
 
+#include "ui/animation/affine-interpolation.h"
+#include "ui/animation/animation-timeline.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
@@ -13,6 +15,7 @@
 #include "ui/renderer/text/text-layout.h"
 #include "ui/renderer/text/text-paragraph.h"
 #include "ui/view/controller/text-block-layout.h"
+#include "ui/view/controller/text-word-navigation.h"
 #include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/views.h"
 #include "builder-probe.h"
@@ -128,7 +131,7 @@ bool CheckListHeightPerformance(std::ostream& output);
  * @param field Focused hosted editor.
  * @return True when native text composition commits successfully.
  */
-bool CheckAppKitIme(TextField& field);
+bool CheckAppKitIme(Application& app, TextField& field);
 
 /**
  * @brief Exercise Cocoa conversion confirmation and native or logical focus boundaries.
@@ -299,6 +302,12 @@ bool CheckX11WindowActions();
 bool CheckX11PresentReentrancy();
 
 /**
+ * @brief Confirm a window can still repaint after the X server fails to provide native ticks.
+ * @return True when invalid Present completions are rejected.
+ */
+bool CheckX11UnavailablePresentClock();
+
+/**
  * @brief Inspect the X11 drawable pixels before and after a GPU window resize.
  * @return True when both native buffers contain the expected image.
  */
@@ -356,11 +365,13 @@ public:
      * @brief Create an in-memory window facade.
      * @param options Common window properties, including the interactive drag policy.
      * @param updateQuery Context pushed after host frames and editing operations.
+     * @param displayClock True to accept explicitly advanced test display ticks.
      */
     explicit TestWindow(
-        const WindowOptions& options     = {},
-        TextInputQuery       updateQuery = TextInputQuery::FULL)
-        : Window(options), update_query_(updateQuery) {
+        const WindowOptions& options      = {},
+        TextInputQuery       updateQuery  = TextInputQuery::FULL,
+        bool                 displayClock = false)
+        : Window(options), update_query_(updateQuery), display_clock_(displayClock) {
     }
 
     /**
@@ -387,6 +398,13 @@ public:
         present_test_frame_ = submit;
         PaintFromNativeCallback(true);
         present_test_frame_ = true;
+    }
+
+    /**
+     * @brief Deliver a display tick before the benchmark samples the drawable.
+     */
+    void SignalTestFrame() noexcept {
+        SignalVSync();
     }
 
     /**
@@ -446,6 +464,22 @@ private:
      */
     WindowMetrics GetNativeMetrics() const noexcept override {
         return {320, 240, 1, 0};
+    }
+
+    /**
+     * @brief Report whether the fixture accepts manually delivered display ticks.
+     * @return True for a paced fixture.
+     */
+    bool HasNativeVSync() const noexcept override {
+        return display_clock_;
+    }
+
+    /**
+     * @brief Accept a request for the next manually delivered display tick.
+     * @return True for a paced fixture.
+     */
+    bool ArmVSync() override {
+        return display_clock_;
     }
 
     /**
@@ -515,6 +549,11 @@ private:
      * @brief Context requested by the simulated platform on input updates.
      */
     TextInputQuery update_query_;
+
+    /**
+     * @brief Whether the fixture accepts requests and manually delivered display ticks.
+     */
+    bool display_clock_;
 
     /**
      * @brief Count of accepted synthetic native moves.
@@ -731,6 +770,21 @@ void CheckElementTransforms() {
     Require(
         pixels.getColor(52, 60) == SK_ColorWHITE && pixels.getColor(105, 54) == kGreen,
         "clear old tile pixels when transformed content moves");
+    child->SetFocusable(true);
+    Require(
+        child->SetAttribute("focus-transform", "translateX(90px)") && child->RequestFocus(),
+        "resolve a state-specific transform when keyboard focus changes");
+    draw();
+    Require(
+        pixels.getColor(105, 54) == SK_ColorWHITE && pixels.getColor(155, 54) == kGreen &&
+            window->PickElement({105, 54}) != child && window->PickElement({155, 54}) == child,
+        "invalidate tiled paint and hit regions when a state moves the element without layout");
+    child->SetEnabled(false);
+    Require(
+        child->GetTransform() == SkMatrix::Translate(40, 0),
+        "fall back to the original transform when the new state has no override");
+    child->SetEnabled(true);
+    draw();
     Require(
         child->SetOpacity(0) && window->PickElement({105, 54}) == child,
         "pick a transparent component for inspection");
@@ -1024,7 +1078,10 @@ void CheckElementStates(SkSurface& surface) {
     const auto  theme = LoadThemeXml(
         R"xml(<Theme>
       <Resource name="color/hover" value="#00FF00" />
-      <Style name="states"><Item name="hover-background" value="@color/hover" /></Style>
+      <Style name="states">
+        <Item name="hover-background" value="@color/hover" />
+        <Item name="transition" value="0.18s cubic-bezier(0.2, 0, 0.2, 1)" />
+      </Style>
     </Theme>)xml",
         error);
     Require(theme.has_value(), error);
@@ -1051,6 +1108,12 @@ void CheckElementStates(SkSurface& surface) {
     const auto translucent = root->FindViewById("translucent");
     const auto host        = ElementHost::Attach(std::make_shared<TestWindow>(), root);
     Require(parent && target && translucent && host, "attach the element state fixture");
+    Require(
+        !target->SetAttribute("transition", "-150ms ease") &&
+            !target->SetAttribute("transition", "150ms cubic-bezier(1.1, 0, 0, 1)") &&
+            !target->SetAttribute("transition", "150ms linear extra") &&
+            !target->SetAttribute("transition", "150 cubic-bezier(0, 0, 0, 1)"),
+        "reject malformed transition timing without replacing the themed configuration");
     const auto draw    = [&] { host->Draw(*surface.getCanvas(), {1024, 1024, 1}); };
     const auto pixelAt = [&](int x, int y) {
         std::uint32_t  color = 0;
@@ -2429,6 +2492,15 @@ void CheckUniformListPrefixRemoval() {
         list->GetScrollOffset() == 183 && findRow("12") == editor && boundIndex == 9 &&
             focused.text_ == u"12" && focused.caret_ == 1,
         "preserve the record's view, fractional viewport offset, and active caret after eviction");
+    first += 2;
+    Require(
+        list->SetUniformItemCount(50000, 2, ListView::RetainedRowBinding::KEEP),
+        "shift unchanged rows without rebinding their views");
+    draw();
+    Require(
+        list->GetScrollOffset() == 143 && findRow("12") == editor && boundIndex == 9 &&
+            host->GetTextInputState().caret_ == 1 && list->RefreshItem(7) && boundIndex == 7,
+        "preserve the focused editor and expose its shifted index on explicit refresh");
     first += 10;
     Require(list->SetUniformItemCount(49990, 10), "evict the record that owns keyboard focus");
     draw();
@@ -2538,6 +2610,35 @@ void CheckSizedListUpdates() {
     Require(
         list.GetScrollOffset() == kRows * 20 + 40 + 20 + 25 + 75 - 100,
         "include all batch deltas in the scroll range");
+
+    list.ScrollToIndex(kAnchor);
+    list.ScrollTo(list.GetScrollOffset() + 5.25);
+    list.Layout(viewport);
+    const auto beforeStream = list.GetScrollOffset();
+    const auto oldLimit     = list.GetScrollLimit();
+    bound.clear();
+    Require(
+        !list.UpdateSizedItems(invalid, 3) && !list.UpdateSizedItems({}, kRows + 2) &&
+            !list.UpdateMeasuredItems(3, 0) && list.GetScrollOffset() == beforeStream &&
+            list.GetScrollLimit() == oldLimit && bound.empty(),
+        "validate a full append and eviction batch before updating the model");
+    const std::array suffix{33.f, 45.f, 52.f};
+    Require(
+        list.UpdateSizedItems(suffix, 3) && list.GetScrollOffset() == beforeStream - 60 &&
+            list.GetScrollLimit() == oldLimit + 70 && list.GetRealizedCount() <= 9 &&
+            bound.size() <= 9,
+        "append and evict in one batch while retaining a fractional reading anchor");
+    const auto afterStream = list.GetScrollOffset();
+    bound.clear();
+    Require(
+        list.UpdateSizedItems(std::span(suffix).first(1), 1, ListView::RetainedRowBinding::KEEP) &&
+            list.GetScrollOffset() == afterStream - 20 && bound.empty(),
+        "reuse unchanged bindings when shifted indexed rows stay in the viewport");
+    Require(
+        list.UpdateSizedItems({}, kRows + 1) && list.GetScrollOffset() == 0 &&
+            list.GetRealizedCount() == 0 && list.UpdateSizedItems(suffix) &&
+            list.GetScrollLimit() == 30,
+        "preserve the indexed source across an empty interval and append fresh rows");
 }
 
 /**
@@ -2656,7 +2757,9 @@ void CheckMeasuredList() {
     int                   above    = 44;
     int                   leading  = 20;
     int                   trailing = 44;
+    std::size_t           firstRecord = 0;
     std::size_t           created  = 0;
+    std::size_t           anchoredBinds = 0;
     Require(
         host && surface &&
             list->SetMeasuredItems(
@@ -2671,6 +2774,8 @@ void CheckMeasuredList() {
                     return row;
                 },
                 [&](Element& element, std::size_t index) {
+                    index += firstRecord;
+                    anchoredBinds += index == kAnchor;
                     auto& row     = static_cast<ElementGroup&>(element);
                     auto  natural = 20 + static_cast<int>(index % 3) * 12;
                     if (index >= kAnchor - 1 && index <= kAnchor + 2) {
@@ -2731,6 +2836,25 @@ void CheckMeasuredList() {
             list->FindViewById("row-" + anchorId) == anchored && list->GetRealizedCount() <= 16 &&
             created <= 16,
         "batch estimates preserve the visible row without allocating the updated rows");
+
+    firstRecord += 512;
+    Require(
+        list->UpdateMeasuredItems(512, 512), "append unmeasured records and expire the old prefix");
+    draw();
+    Require(
+        leadingHit() && list->FindViewById("row-" + anchorId) == anchored &&
+            anchored->GetBounds().height() == 12 && list->GetRealizedCount() <= 16 && created <= 16,
+        "preserve the measured row and its hit position when recycled indices shift");
+    const auto oldBindingCount = anchoredBinds;
+    firstRecord += 512;
+    Require(
+        list->UpdateMeasuredItems(512, 512, ListView::RetainedRowBinding::KEEP),
+        "append unmeasured records while preserving unchanged measured bindings");
+    draw();
+    Require(
+        leadingHit() && list->FindViewById("row-" + anchorId) == anchored &&
+            anchoredBinds == oldBindingCount && list->GetRealizedCount() <= 16 && created <= 16,
+        "keep the anchor and its measured content while the estimated extent changes");
 }
 
 /**
@@ -3100,6 +3224,68 @@ void CheckLocalizedLayout() {
 }
 
 /**
+ * @brief Verify playback against deterministic timestamps, including skipped display frames.
+ */
+void CheckAnimationTimeline() {
+    using namespace std::chrono_literals;
+    const auto             origin = Window::Clock::time_point{};
+    const AnimationOptions options{
+        .duration_   = 200ms,
+        .delay_      = 100ms,
+        .easing_     = Easing{},
+        .iterations_ = 2,
+        .alternate_  = true};
+    Detail::AnimationTimeline track(options, origin);
+    const auto equal = [&](std::chrono::milliseconds time, double expected, bool final = false) {
+        const auto sample = track.Sample(origin + time, true);
+        return sample && std::abs(sample->progress_ - expected) < 1e-12 && sample->final_ == final;
+    };
+    Require(
+        !track.Sample(origin + 99ms, true) && equal(100ms, 0) && equal(150ms, .25) &&
+            equal(300ms, 1) && equal(350ms, .75) && equal(800ms, 0, true),
+        "sample delay, forward and reverse traversal without replaying missed frames");
+    Require(
+        track.Pause(origin + 40ms) && !track.Pause(origin + 500ms) &&
+            !track.Sample(origin + 900ms, true) && !track.Sample(origin + 900ms, false) &&
+            track.Resume(origin + 1040ms) && !track.Resume(origin + 1050ms) &&
+            !track.Sample(origin + 1099ms, true) && equal(1150ms, .25),
+        "keep the unexpired delay when pausing before the first frame");
+    Require(
+        track.Pause(origin + 1180ms) && track.Resume(origin + 2180ms) && equal(2200ms, .5) &&
+            equal(2500ms, 0, true),
+        "exclude paused time from traversal progress");
+    Require(
+        track.Pause(origin + 2250ms) && track.Seek(350ms, origin + 2300ms) == .25 &&
+            !track.Sample(origin + 2500ms, true) && track.Resume(origin + 2600ms) &&
+            equal(2625ms, .125) && equal(2650ms, 0, true),
+        "seek into the reverse traversal and keep its position while paused");
+    Require(
+        track.Restart(origin + 3000ms) == 0 && !track.Sample(origin + 3099ms, true) &&
+            equal(3100ms, 0) && equal(3150ms, .25),
+        "restore the original delay and first traversal when restarting");
+
+    auto indefinite        = options;
+    indefinite.iterations_ = 0;
+    indefinite.reversed_   = true;
+    Detail::AnimationTimeline loop(indefinite, origin);
+    const auto                fallback = loop.Sample(origin, false);
+    const auto                skipped  = loop.Sample(origin + 1050ms, true);
+    Require(
+        fallback && fallback->final_ && fallback->progress_ == 0 && skipped && !skipped->final_ &&
+            std::abs(skipped->progress_ - .25) < 1e-12 && loop.Finish(origin + 350ms) == 1,
+        "finish an indefinite track at the current direction and settle without a display clock");
+    Require(
+        !loop.Seek(std::chrono::milliseconds::max(), origin) && loop.Seek(-1ms, origin) == 1 &&
+            loop.Restart(origin) == 1,
+        "bound the clock range of indefinite tracks and preserve their initial direction");
+    Require(
+        !Detail::AnimationTimeline::IsValid({.duration_ = 0ms}) &&
+            !Detail::AnimationTimeline::IsValid({.duration_ = 25h}) &&
+            !Detail::AnimationTimeline::IsValid({.delay_ = -1ms}),
+        "reject invalid durations and delays before scheduling");
+}
+
+/**
  * @brief Verify easing, cancellation and opacity compositing without a native display clock.
  */
 void CheckViewAnimations() {
@@ -3108,6 +3294,31 @@ void CheckViewAnimations() {
         Easing{}.Evaluate(0.4) == 0.4 && Easing::EaseOut().Evaluate(0.5) > 0.5 &&
             !Easing::CubicBezier(1.1, 0, 0.8, 1),
         "evaluate named easing and reject an invalid time axis");
+    const auto spring   = Easing::Spring(.55, 2);
+    const auto critical = Easing::Spring(1, 2);
+    Require(
+        spring && critical && !Easing::Spring(1.1, 2) && !Easing::Spring(.5, 0) &&
+            spring->Evaluate(0) == 0 && spring->Evaluate(1) == 1 && spring->Evaluate(.30) > 1 &&
+            critical->Evaluate(.30) < 1 && std::abs(spring->Evaluate(.00001)) < 1e-7 &&
+            std::abs(spring->Evaluate(.99999) - 1) < 1e-7,
+        "offer controllable spring overshoot with zero endpoint velocity");
+    const SkMatrix                    start = SkMatrix::RotateDeg(170);
+    const SkMatrix                    end   = SkMatrix::RotateDeg(-170);
+    const Detail::AffineInterpolation turn(start, end);
+    const auto                        halfway = turn.Sample(.5).mapPoint({1, 0});
+    Require(
+        std::abs(halfway.x() + 1) < .001f && std::abs(halfway.y()) < .001f &&
+            turn.Sample(0) == start && turn.Sample(1) == end,
+        "rotate through the shortest arc across 180 degrees with accurate endpoints");
+    const Detail::AffineInterpolation halfTurn(SkMatrix::I(), SkMatrix::RotateDeg(180));
+    const auto                        quarterTurn = halfTurn.Sample(.5).mapPoint({1, 0});
+    Require(
+        std::abs(quarterTurn.x()) < .001f && std::abs(std::abs(quarterTurn.y()) - 1) < .001f,
+        "keep unit scale through an animated half turn");
+    const Detail::AffineInterpolation collapse(SkMatrix::I(), SkMatrix::Scale(0, 1));
+    Require(
+        collapse.Sample(.5) == SkMatrix::Scale(.5, 1),
+        "interpolate through a singular endpoint without an invalid matrix");
     auto window  = std::make_shared<TestWindow>();
     auto view    = std::make_shared<Element>();
     auto host    = ElementHost::Attach(window, view);
@@ -3116,6 +3327,24 @@ void CheckViewAnimations() {
     view->SetBackground(SK_ColorRED);
     const auto canceled = view->AnimateOpacity(0, 250ms);
     Require(canceled != 0 && view->CancelAnimation(canceled), "cancel pending animation");
+    const auto replaced = view->AnimateOpacity(0, 250ms);
+    const auto latest   = view->AnimateOpacity(0.75f, 100ms);
+    Require(
+        replaced != 0 && latest != 0 && !view->CancelAnimation(replaced) &&
+            view->AnimateOpacity(0, 0ms) == 0,
+        "replace a pending fade and keep it when a later request is invalid");
+    const auto obsoleteMove = view->AnimateTransform(SkMatrix::Translate(10, 0), 250ms);
+    const auto destination  = SkMatrix::Translate(40, 20);
+    Require(
+        obsoleteMove != 0 && view->AnimateTransform(destination, 100ms, *spring) != 0 &&
+            !view->CancelAnimation(obsoleteMove),
+        "replace a transform track without canceling the active opacity animation");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(
+        view->GetOpacity() == 0.75f && view->GetTransform() == destination,
+        "apply the two independent final property values without a display clock");
+    Require(view->SetTransform(SkMatrix::I()), "reset the transform before compositing pixels");
+    surface->getCanvas()->clear(SK_ColorTRANSPARENT);
     int        updates     = 0;
     int        completions = 0;
     const auto started     = view->Animate(
@@ -3167,6 +3396,409 @@ void CheckViewAnimations() {
     Require(passiveUpdates == 3, "defer the chained track to the next frame");
     host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
     Require(passiveUpdates == 4, "retain the frame source registered by a completion callback");
+
+    Element::AnimationId removeNext = 0;
+    const auto           first = passive->Animate(250ms, Easing{}, [&](Element& target, double) {
+        Require(target.CancelAnimation(removeNext), "cancel a later track while sampling");
+        ++passiveUpdates;
+    });
+    removeNext                 = passive->Animate(250ms, Easing{}, step);
+    Require(
+        first != 0 && removeNext != 0 && passive->Animate(250ms, Easing{}, step) != 0,
+        "enqueue consecutive callbacks before their order changes");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(passiveUpdates == 6, "visit the next surviving track exactly once after cancellation");
+
+    int                    settled = 0;
+    const AnimationOptions playback{
+        .duration_   = 250ms,
+        .delay_      = 100ms,
+        .easing_     = Easing{},
+        .iterations_ = 2,
+        .alternate_  = true};
+    const auto pause = passive->AnimateOpacity(.5f, playback, [&](Element&) { ++settled; });
+    Require(
+        pause != 0 && passive->PauseAnimation(pause) && !passive->PauseAnimation(pause),
+        "pause a pending property animation before its first sample");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(
+        settled == 0 && passive->GetOpacity() == 1 && passive->FinishAnimation(pause) &&
+            !passive->FinishAnimation(pause) && settled == 1 && passive->GetOpacity() == 1,
+        "explicitly finish a paused round trip at its starting value exactly once");
+    const auto resumed = passive->Animate(80ms, Easing{}, step);
+    Require(
+        resumed != 0 && passive->PauseAnimation(resumed) && passive->ResumeAnimation(resumed),
+        "restore a paused branch's frame source");
+    host->Draw(*surface->getCanvas(), {80, 60, 1, 0});
+    Require(
+        passiveUpdates == 7 && !passive->ResumeAnimation(resumed),
+        "settle resumed playback on a host without a display clock");
+}
+
+/**
+ * @brief Verify typed property groups and fluent timelines through normal element hosts.
+ */
+void CheckAnimationInterface() {
+    using namespace std::chrono_literals;
+    const auto root    = std::make_shared<ElementGroup>();
+    const auto panel   = std::make_shared<Element>();
+    const auto note    = std::make_shared<Element>();
+    const auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 80));
+    Require(
+        host && surface && root->AddChild(panel) && root->AddChild(note) &&
+            panel->SetSize({60, 30}) && note->SetSize({60, 30}),
+        "mount two timeline targets and the animation clock");
+    const auto draw        = [&] { host->Draw(*surface->getCanvas(), {120, 80, 1}); };
+    const auto destination = SkMatrix::Translate(30, 5);
+    int        completions = 0;
+    const auto staged      = Animate(
+        *panel,
+        {.opacity_ = .5f, .transform_ = destination},
+        {.duration_ = 120ms, .autoplay_ = false},
+        [&](Element&) { ++completions; });
+    draw();
+    Require(
+        staged && panel->GetOpacity() == 1 && panel->GetTransform().isIdentity() &&
+            completions == 0 && staged.Play() && staged.Pause() && staged.Complete() && !staged &&
+            !staged.Complete(),
+        "stage, play, pause and complete one shared property handle");
+    Require(
+        panel->GetOpacity() == .5f && panel->GetTransform() == destination && completions == 1,
+        "apply both destinations and complete once");
+    const auto scrubbed = Animate(
+        *panel,
+        {.opacity_ = 1, .from_opacity_ = 0},
+        {.duration_ = 100ms, .delay_ = 80ms, .easing_ = Easing{}, .autoplay_ = false},
+        [&](Element&) { ++completions; });
+    Require(
+        scrubbed.Seek(25ms) && panel->GetOpacity() == .25f &&
+            scrubbed.Seek(std::chrono::milliseconds::max()) && panel->GetOpacity() == 1,
+        "preview a paused animation with finite clamping and without resuming playback");
+    draw();
+    Require(
+        scrubbed && panel->GetOpacity() == 1 && completions == 1 && scrubbed.Restart() &&
+            panel->GetOpacity() == 0 && scrubbed.Pause() && scrubbed.Cancel() &&
+            !scrubbed.Seek(0ms) && !scrubbed.Restart(),
+        "restart a live track and leave canceled handles inert");
+
+    const auto replaced =
+        Animate(*panel, {.opacity_ = .25f, .transform_ = SkMatrix::I()}, {.autoplay_ = false});
+    const auto independent = Animate(*note, {.opacity_ = .8f}, {.autoplay_ = false});
+    const auto latest      = Animate(*panel, {.opacity_ = .75f}, {.autoplay_ = false});
+    Require(
+        !replaced && latest.Complete() && independent.Cancel() && panel->GetOpacity() == .75f &&
+            panel->GetTransform() == destination,
+        "replace an intersecting property group while independent elements retain their handles");
+
+    Require(panel->SetOpacity(0), "set the baseline before compiling a timeline");
+    const AnimationOptions linear{.duration_ = 100ms, .easing_ = Easing{}};
+    auto                   timeline = CreateTimeline(*root);
+    timeline.Add(*panel, {.opacity_ = 1}, linear)
+        .Add(
+            *panel,
+            {.opacity_ = .25f},
+            {.duration_ = 100ms, .easing_ = Easing{}, .reversed_ = true},
+            50ms)
+        .Add(*note, {.transform_ = destination}, linear);
+    Require(
+        timeline.GetDuration() == 250ms,
+        "place clips at explicit overlaps or after the latest end");
+    const auto firstPlayback = timeline.Play();
+    const auto playback      = timeline.Play([&](Element&) { ++completions; });
+    Require(
+        !firstPlayback && playback.Complete(),
+        "restart a timeline and complete it through one handle");
+    Require(
+        panel->GetOpacity() == .5f && note->GetTransform() == destination && completions == 2,
+        "start an overlapping tween from the earlier tween's value at the overlap boundary");
+
+    Element*   targets[] = {panel.get(), note.get()};
+    const auto batch     = Animate(
+        *root,
+        targets,
+        {.opacity_ = .25f},
+        {.duration_ = 100ms, .autoplay_ = false},
+        Stagger{40ms},
+        [&](Element& owner) {
+            Require(&owner == root.get(), "deliver group completion on the timing owner");
+            ++completions;
+        });
+    draw();
+    Require(
+        batch && panel->GetOpacity() == .5f && note->GetOpacity() == 1 && completions == 2 &&
+            batch.Complete() && !batch && panel->GetOpacity() == .25f &&
+            note->GetOpacity() == .25f && completions == 3,
+        "stage one staggered batch and settle every target with one completion");
+
+    Element* centerPair[] = {panel.get(), note.get(), note.get(), panel.get()};
+    auto     centered     = CreateTimeline(*root);
+    centered.Add(*root, {.opacity_ = .5f}, linear)
+        .Add(centerPair, {.opacity_ = 1.f}, linear, {40ms, Stagger::Origin::CENTER})
+        .Add(*root, {.opacity_ = 1.f}, linear);
+    Require(centered.GetDuration() == 340ms, "append after the last offset in a centered batch");
+    const auto centeredPlayback = centered.Prepare();
+    Require(
+        centeredPlayback && centeredPlayback.Complete() && panel->GetOpacity() == 1 &&
+            note->GetOpacity() == 1 && root->GetOpacity() == 1,
+        "play the centered batch as part of a longer timeline");
+
+    auto oversized = CreateTimeline(*root);
+    oversized.Add(targets, {.opacity_ = .2f}, linear, {std::chrono::milliseconds::max()});
+    Require(
+        oversized.GetDuration() == 0ms && !oversized.Play(),
+        "reject a stagger beyond the timeline limit before scheduling any clip");
+    Element* badTargets[] = {panel.get(), nullptr};
+    Require(
+        !Animate(*root, badTargets, {.opacity_ = .2f}) && panel->GetOpacity() == 1,
+        "reject a null target without affecting another batch member");
+
+    auto invalid = CreateTimeline(*root);
+    invalid.Add(*panel, {.opacity_ = 2});
+    Require(
+        !invalid.Play() && panel->GetOpacity() == 1,
+        "reject an invalid timeline before creating a track");
+    auto       detached = std::make_shared<Element>();
+    const auto expired  = Animate(*detached, {.opacity_ = .4f}, {.autoplay_ = false});
+    detached.reset();
+    Require(
+        !expired && !expired.Play() && !expired.Seek(0ms) && !expired.Restart(),
+        "retain component animations weakly through playback handles");
+
+    const auto origin     = SkMatrix::Translate(-18, 0);
+    const auto fromHandle = Animate(
+        *note,
+        {.opacity_ = .9f, .from_opacity_ = .2f, .from_transform_ = origin},
+        {.reversed_ = true, .autoplay_ = false});
+    Require(
+        fromHandle.Complete() && note->GetOpacity() == .2f && note->GetTransform() == origin,
+        "sample explicit starting endpoints for both managed properties");
+    const auto fromOnly = Animate(*note, {.from_opacity_ = .1f}, {.autoplay_ = false});
+    Require(
+        fromOnly.Complete() && note->GetOpacity() == .2f && note->GetTransform() == origin &&
+            !Animate(*note, {.from_opacity_ = -1}),
+        "end a from-only tween at its captured value and reject invalid starting values");
+
+    auto named = CreateTimeline(*root);
+    named.Label("start-with-gap", 40ms)
+        .Add(*panel, {.opacity_ = 0, .from_opacity_ = 1}, linear, "start-with-gap")
+        .Add(*panel, {.from_opacity_ = .25f}, linear, "<<+=50");
+    Require(
+        named.GetDuration() == 190ms && named.Play().Complete() && panel->GetOpacity() == .5f,
+        "resolve a start offset and take the from-only destination from the earlier clip");
+
+    Require(
+        panel->SetOpacity(.5f) && note->SetOpacity(.25f),
+        "capture the baseline for a scrubbed timeline");
+    auto scrubbable = CreateTimeline(*root);
+    scrubbable.Label("entrance", 40ms)
+        .Add(*panel, {.opacity_ = 1, .from_opacity_ = 0}, linear, "entrance")
+        .Add(*note, {.opacity_ = .75f}, linear);
+    const auto preview = scrubbable.Prepare();
+    Require(
+        preview.Seek(190ms) && panel->GetOpacity() == 1 && note->GetOpacity() == .5f &&
+            preview.Seek(90ms) && panel->GetOpacity() == .5f && note->GetOpacity() == .25f &&
+            preview.Seek(20ms) && panel->GetOpacity() == .5f && note->GetOpacity() == .25f,
+        "scrub in absolute timeline coordinates and restore targets before their first clips");
+    Require(
+        preview.Seek(240ms) && note->GetOpacity() == .75f && preview.Restart() &&
+            panel->GetOpacity() == .5f && note->GetOpacity() == .25f && preview.Complete() &&
+            panel->GetOpacity() == 1 && note->GetOpacity() == .75f,
+        "restart a timeline after previewing its end and resettle all retired targets");
+
+    auto combined = CreateTimeline(*root);
+    combined.Add(*root, {.opacity_ = .9f}, linear, 600ms)
+        .Add(*root, {.opacity_ = .8f}, linear, 0ms)
+        .Add(targets, {.opacity_ = .35f}, linear, Stagger{30ms}, "<-=20");
+    Require(combined.GetDuration() == 700ms, "anchor a batch to the previous clip, not the whole timeline");
+    combined.Label("tail")
+        .Add(*note, {.opacity_ = .6f}, linear, "tail+=10")
+        .Add(*note, {.opacity_ = .7f}, linear, "+=20");
+    Require(
+        combined.GetDuration() == 930ms && combined.Play().Complete() &&
+            panel->GetOpacity() == .35f && note->GetOpacity() == .7f,
+        "resolve named and timeline-end offsets, including a staggered batch");
+    for (const auto position : {"missing", "-=1", "<+=-1", "+=", "+=12x", "+=999999999999999999999"}) {
+        auto badPosition = CreateTimeline(*root);
+        badPosition.Add(*note, {.opacity_ = 0}, linear, position);
+        Require(!badPosition.Play() && note->GetOpacity() == .7f, "reject invalid relative positions");
+    }
+}
+
+/**
+ * @brief Verify sparse percentage keyframes through direct, staggered and overlapping playback.
+ */
+void CheckAnimationKeyframes() {
+    using namespace std::chrono_literals;
+    const auto root  = std::make_shared<ElementGroup>();
+    const auto panel = std::make_shared<Element>();
+    const auto note  = std::make_shared<Element>();
+    Require(
+        root->AddChild(panel) && root->AddChild(note) && panel->SetOpacity(.25f),
+        "mount the keyframe targets with distinct initial values");
+    const AnimationValues values{
+        .opacity_ = .75f,
+        .keyframes_ =
+            {
+                         {.offset_ = .25, .transform_ = SkMatrix::Translate(40, 0), .easing_ = Easing{}},
+                         {.offset_ = .5, .opacity_ = 1.f, .easing_ = Easing{}},
+                         {.offset_ = 1, .opacity_ = .5f, .easing_ = Easing{}},
+                         },
+    };
+    const AnimationOptions staged{.duration_ = 200ms, .autoplay_ = false};
+    const auto             playback = Animate(*panel, values, staged);
+    Require(
+        playback.Seek(25ms) && panel->GetOpacity() == .4375f &&
+            panel->GetTransform() == SkMatrix::Translate(20, 0) && playback.Seek(100ms) &&
+            panel->GetOpacity() == 1.f && panel->GetTransform() == SkMatrix::Translate(40, 0) &&
+            playback.Seek(150ms) && panel->GetOpacity() == .75f && playback.Complete() &&
+            panel->GetOpacity() == .5f,
+        "sample sparse properties at uneased clock positions and honor explicit terminal frames");
+
+    Require(panel->SetOpacity(.25f), "restore the baseline for a reversed traversal");
+    const auto reversed = Animate(
+        *panel,
+        values,
+        {.duration_   = 200ms,
+         .iterations_ = 2,
+         .reversed_   = true,
+         .alternate_  = true,
+         .autoplay_   = false});
+    Require(
+        reversed.Seek(0ms) && panel->GetOpacity() == .5f && reversed.Seek(150ms) &&
+            panel->GetOpacity() == .625f && reversed.Seek(200ms) && panel->GetOpacity() == .25f &&
+            reversed.Seek(250ms) && panel->GetOpacity() == .625f && reversed.Cancel(),
+        "apply keyframes in both directions across an alternating repeat");
+
+    const AnimationOptions linear{.duration_ = 200ms, .easing_ = Easing{}};
+    auto                   timeline = CreateTimeline(*root);
+    timeline.Add(*panel, values, linear, 50ms).Add(*panel, {.opacity_ = 0.f}, linear, "<<+=100");
+    const auto sequence = timeline.Prepare();
+    Require(
+        sequence.Seek(250ms) && panel->GetOpacity() == .5f && sequence.Seek(150ms) &&
+            panel->GetOpacity() == 1.f && sequence.Seek(0ms) && panel->GetOpacity() == .625f &&
+            sequence.Cancel(),
+        "capture the previous keyframe pose at a later clip's start and restore before both clips");
+
+    Require(panel->SetOpacity(0) && note->SetOpacity(.5f), "set staggered keyframe baselines");
+    Element*   targets[] = {panel.get(), note.get()};
+    const auto batch     = Animate(
+        *root,
+        targets,
+        {.keyframes_ = {{.offset_ = .5, .opacity_ = 1.f, .easing_ = Easing{}}}},
+        staged,
+        Stagger{20ms});
+    Require(
+        batch.Seek(40ms) && std::abs(panel->GetOpacity() - .4f) < .0001f &&
+            std::abs(note->GetOpacity() - .6f) < .0001f && batch.Complete() &&
+            panel->GetOpacity() == 1.f && note->GetOpacity() == 1.f,
+        "capture implicit starts independently and hold each final keyframe through completion");
+
+    const auto inherited = Animate(
+        *note,
+        {
+            .opacity_      = 1.f,
+            .from_opacity_ = 1.f,
+            .keyframes_    = {{.offset_ = 0, .opacity_ = 0.f}, {.offset_ = .5, .opacity_ = .5f}}
+    },
+        staged);
+    Require(
+        inherited.Seek(0ms) && note->GetOpacity() == 0.f && inherited.Seek(50ms) &&
+            std::abs(note->GetOpacity() - .5 * staged.easing_.Evaluate(.5)) < .0001 &&
+            inherited.Seek(150ms) &&
+            std::abs(note->GetOpacity() - (.5 + .5 * staged.easing_.Evaluate(.5))) < .0001 &&
+            inherited.Complete() && note->GetOpacity() == 1.f,
+        "override an explicit starting value and inherit easing before and after the middle frame");
+
+    const AnimationKeyframes invalid[] = {
+        {{.offset_ = .5, .opacity_ = 0.f}, {.offset_ = .5, .opacity_ = 1.f}},
+        {{.offset_ = .5, .opacity_ = 0.f}, {.offset_ = .25, .opacity_ = 1.f}},
+        {{.offset_ = std::numeric_limits<double>::quiet_NaN(), .opacity_ = 0.f}},
+        {{.offset_ = .5}},
+        {{.offset_ = 1, .opacity_ = 2.f}},
+    };
+    for (const auto& frames : invalid) {
+        Require(
+            !Animate(*panel, {.opacity_ = 0.f, .keyframes_ = frames}, staged) &&
+                panel->GetOpacity() == 1.f,
+            "reject an entire animation when a keyframe is invalid");
+    }
+}
+
+/**
+ * @brief Measure sparse and simultaneous animation updates through hosted frames.
+ * @param output Stream receiving per-frame p95 timings at each total target count.
+ */
+void CheckAnimationFrameWork(std::ostream& output) {
+    using namespace std::chrono_literals;
+    using Microseconds = std::chrono::duration<double, std::micro>;
+    for (const std::size_t count : {256, 50000}) {
+        const auto window =
+            std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+        const auto root    = std::make_shared<ElementGroup>();
+        const auto hidden  = std::make_shared<ElementGroup>();
+        const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(8, 8));
+        hidden->SetVisible(false);
+        Require(root->AddChild(hidden), "mount a group with paint and layout excluded");
+        std::vector<Element*> targets;
+        targets.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto element = std::make_shared<Element>();
+            Require(hidden->AddChild(element), "attach a timeline benchmark target");
+            targets.push_back(element.get());
+        }
+        const auto host = ElementHost::Attach(window, root);
+        Require(host && surface && window->HasVSync(), "host a paced benchmark surface");
+        const auto draw = [&] { host->Draw(*surface->getCanvas(), {8, 8, 1}); };
+        draw();
+        for (const auto mode :
+             {std::string_view("Staggered"),
+              std::string_view("Simultaneous"),
+              std::string_view("Keyframe")}) {
+            const bool staggered = mode == "Staggered";
+            const bool keyframes = mode == "Keyframe";
+            for (auto* target : targets) {
+                static_cast<void>(target->SetOpacity(1));
+            }
+            const AnimationValues values{
+                .opacity_ = .5f,
+                .keyframes_ =
+                    keyframes
+                        ? AnimationKeyframes{{.offset_ = .25, .opacity_ = .8f}, {.offset_ = .5, .opacity_ = .7f}, {.offset_ = .75, .opacity_ = .6f}}
+                        : AnimationKeyframes{},
+            };
+            const auto handle = Animate(
+                *root,
+                targets,
+                values,
+                {.duration_ = 60s, .easing_ = Easing{}},
+                Stagger{staggered ? 1500ms : 0ms});
+            Require(static_cast<bool>(handle), "start the benchmark timeline");
+            // Sample the first window of playback after warming the draw path.
+            for (int frame = 0; frame < 16; ++frame) {
+                window->SignalTestFrame();
+                draw();
+            }
+            std::array<double, 240> samples;
+            for (auto& elapsed : samples) {
+                window->SignalTestFrame();
+                const auto start = Window::Clock::now();
+                draw();
+                elapsed = Microseconds(Window::Clock::now() - start).count();
+            }
+            Require(
+                targets.front()->GetOpacity() < 1 &&
+                    (targets.back()->GetOpacity() == 1) == staggered,
+                "sample the leading target and verify the last target followed its start time");
+            std::ranges::sort(samples);
+            output << mode << " timeline with " << count << " targets, frame p95 "
+                   << samples[samples.size() * 95 / 100 - 1] << " us\n";
+            Require(
+                handle.Complete() && targets.front()->GetOpacity() == .5f &&
+                    targets.back()->GetOpacity() == .5f,
+                "apply all outstanding endpoints when completing the timeline");
+        }
+    }
 }
 
 /**
@@ -3610,6 +4242,137 @@ void CheckTextBlockPreedit() {
 }
 
 /**
+ * @brief Preserve downstream block offsets through local hard-line edits and CRLF changes.
+ */
+void CheckTextBlockHardLineEdits() {
+    constexpr std::u16string_view kLine = u"abcdef\r\n";
+    std::u16string                text  = u"ab\rX\ncd\n";
+    for (int line = 0; line < 50; ++line) {
+        text += kLine;
+    }
+    Detail::TextBlockLayout          layout;
+    skia::textlayout::ParagraphStyle style;
+    Require(layout.Prepare(text, 240, style), "index several blocks with mixed line separators");
+    const auto head = layout.GetBlockAt(0);
+    const auto tail = layout.GetBlockAt(kLine.size() * 30);
+    Require(
+        layout.UpdateSpan(3, 1, {}) && layout.GetBlockAt(0).last_ == head.last_ - 1 &&
+            layout.GetBlockAt(tail.first_ - 1).first_ == tail.first_ - 1 && layout.Reflow(1000),
+        "join adjacent CR and LF while keeping the downstream partition");
+    const auto joinedHeight = layout.GetHeight();
+    Require(
+        layout.UpdateSpan(3, 0, u"X") && layout.GetBlockAt(tail.first_).first_ == tail.first_ &&
+            layout.Reflow(1001) && layout.GetHeight() > joinedHeight,
+        "split CRLF and restore the hard-line count used for height estimates");
+
+    text.clear();
+    for (int line = 0; line < 14; ++line) {
+        text += kLine;
+    }
+    text += u"ab\rX\nnext\nmore";
+    Require(layout.Prepare(text, 240, style), "place a possible CRLF join at a block boundary");
+    const auto boundary = kLine.size() * 14 + 3;
+    Require(
+        !layout.UpdateSpan(boundary, 1, {}) && layout.GetBlockAt(boundary).last_ == boundary + 1,
+        "leave the existing index available for rebuilding a boundary-spanning edit");
+}
+
+/**
+ * @brief Keep visual line numbering accurate across virtual blocks, edits and width changes.
+ */
+void CheckTextBlockVisualLines() {
+    constexpr std::u16string_view kLine = u"a😎b\r\n";
+    std::u16string                text;
+    for (int line = 0; line < 40; ++line) {
+        text += kLine;
+    }
+    Detail::TextBlockLayout          layout;
+    skia::textlayout::ParagraphStyle style;
+    constexpr auto                   kNumber = AccessibilityTextLineQuery::NUMBER;
+    constexpr auto                   kOffset = AccessibilityTextLineQuery::OFFSET;
+    Require(layout.Prepare(text, 300, style), "index visual lines across multiple blocks");
+    const auto estimatedHeight = layout.GetHeight();
+    const auto boundaryOffset  = 16 * kLine.size();
+    const auto separator       = layout.GetVisualLine(kOffset, boundaryOffset - 1);
+    const auto afterSeparator  = layout.GetVisualLine(kNumber, 16);
+    const auto end             = layout.GetVisualLine(kOffset, text.size());
+    Require(
+        separator && separator->number_ == 15 && separator->last_ == boundaryOffset &&
+            afterSeparator && afterSeparator->first_ == boundaryOffset &&
+            afterSeparator->last_ == boundaryOffset + kLine.size() && end && end->number_ == 40 &&
+            end->first_ == text.size() && end->last_ == text.size() &&
+            !layout.GetVisualLine(kNumber, 41) && layout.GetHeight() == estimatedHeight,
+        "include CRLF and the terminal empty line without changing scroll estimates");
+
+    const auto oldTail = 30 * kLine.size();
+    Require(layout.Reflow(19), "invalidate visual wrapping after narrowing the editor");
+    const auto wrapped = layout.GetVisualLine(kOffset, oldTail);
+    Require(wrapped && wrapped->number_ > 30, "count soft-wrapped lines before the requested block");
+    const auto roundTrip = layout.GetVisualLine(kNumber, wrapped->number_);
+    Require(
+        roundTrip && roundTrip->first_ == oldTail && roundTrip->last_ == wrapped->last_,
+        "round-trip an exact visual line from the new width");
+
+    Require(layout.Reflow(300), "restore the wider editor");
+    const auto rewidened = layout.GetVisualLine(kOffset, oldTail);
+    Require(rewidened && rewidened->number_ == 30 && layout.UpdateSpan(1, 0, u"\n"),
+            "rewiden and insert a hard break in the first block");
+    const auto afterEdit = layout.GetVisualLine(kOffset, oldTail + 1);
+    Require(afterEdit && afterEdit->number_ == 31, "invalidate visual counts after an earlier edit");
+}
+
+/**
+ * @brief Resolve accessible text bounds with wrapping, component transforms and preedit.
+ */
+void CheckAccessibleTextGeometry() {
+    const auto window  = std::make_shared<TestWindow>();
+    const auto root    = std::make_shared<ElementGroup>();
+    const auto field   = std::make_shared<TextField>();
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(
+        host && surface && root->AddChild(field) && field->SetSize({250, 120}) &&
+            field->SetMultiline(true) && field->SetText("A😎Z\nsecond") &&
+            field->SetTransform(SkMatrix::Translate(20, 15)),
+        "mount a translated multiline editor");
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    Require(field->RequestFocus(), "focus the editor receiving assistive selection");
+    const auto first  = window->GetAccessibilityTextBounds(*field, 1, 2);
+    const auto     second    = window->GetAccessibilityTextBounds(*field, 5, 6);
+    const auto     both      = window->GetAccessibilityTextBounds(*field, 1, 10);
+    constexpr auto kNumber   = AccessibilityTextLineQuery::NUMBER;
+    constexpr auto kOffset   = AccessibilityTextLineQuery::OFFSET;
+    const auto     firstLine = window->GetAccessibilityTextLine(*field, kNumber, 0);
+    const auto     lastLine  = window->GetAccessibilityTextLine(*field, kOffset, 5);
+    Require(
+        first && second && both && first->left() >= 20 && first->top() >= 15 &&
+            second->top() > first->top() && both->contains(*first) && both->contains(*second),
+        "map transformed screen-visible text across two lines");
+    Require(
+        firstLine && firstLine->first_ == 0 && firstLine->last_ == 5 && lastLine &&
+            lastLine->number_ == 1 && lastLine->first_ == 5 && lastLine->last_ == 11,
+        "report committed UTF-16 visual lines after a multibyte glyph");
+
+    TextInputEvent mark;
+    mark.type_        = TextInputEvent::Type::MARK;
+    mark.replacement_ = std::pair<std::size_t, std::size_t>(0, 1);
+    mark.text_        = u"candidate";
+    Require(host->OnTextInput(mark), "stage a preedit before the accessible span");
+    const auto shifted       = window->GetAccessibilityTextBounds(*field, 1, 2);
+    const auto candidateLine = window->GetAccessibilityTextLine(*field, kNumber, 0);
+    Require(
+        shifted && shifted->left() > first->left() && candidateLine && candidateLine->last_ == 5 &&
+            window->SetAccessibilityTextSelection(*field, 2, 1) &&
+            !window->SetAccessibilityTextSelection(*field, 11, 1),
+        "translate committed text past the candidate and accept a grapheme-aligned selection");
+    const auto input = host->GetTextInputState();
+    Require(
+        input.anchor_ == 1 && input.caret_ == 3 && input.marked_.empty() &&
+            field->GetText() == "A😎Z\nsecond",
+        "cancel the candidate without altering committed text or splitting the emoji");
+}
+
+/**
  * @brief Exercise the debug console through XML, native text events, and virtual scrollback.
  */
 void CheckDebugConsole() {
@@ -3638,8 +4401,14 @@ void CheckDebugConsole() {
     };
     const auto list = std::dynamic_pointer_cast<ListView>(console->GetChildren().front());
     Require(static_cast<bool>(list), "console output uses a virtualized list");
+    const auto prompt = std::dynamic_pointer_cast<ElementGroup>(console->GetChildren().back());
+    const auto input  = prompt->GetChildren().back();
     draw();
     Require(console->RequestFocus(), "programmatic console focus enters the command editor");
+    Require(
+        host->PickElement({120, 18}) == input && host->GetAccessibilityNode(*input) &&
+            host->GetTextInputState().y_ < 30,
+        "place the empty terminal prompt at the top, with native input and accessibility");
     console->SetOnCommand([&](std::string_view command) {
         commands.emplace_back(command);
         console->AppendLine("ok");
@@ -3678,6 +4447,10 @@ void CheckDebugConsole() {
     console->AppendOutput("\rfinished");
     draw();
     Require(
+        host->PickElement({120, 80}) == input && host->PickElement({120, 18}) != input &&
+            host->GetTextInputState().y_ >= 70,
+        "place the editable prompt on the line after the transcript");
+    Require(
         console->GetOutputLineCount() == 3 && console->GetOutputLine(0) == "first" &&
             console->GetOutputLine(1) == "" && console->GetOutputLine(2) == "finished" &&
             !console->GetOutputLine(3),
@@ -3707,6 +4480,19 @@ void CheckDebugConsole() {
     Require(
         console->GetOutputLineCount() == 20000 && bottom > 390000 && list->GetRealizedCount() < 24,
         "follow a 20,000-line burst while realizing only the viewport");
+    Require(
+        host->PickElement({120, 220}) == input && host->GetAccessibilityNode(*input),
+        "keep the prompt and its native editor in the final visible row");
+    host->OnPointer({.type_ = PointerEvent::Type::SCROLL, .x_ = 120, .y_ = 220, .scroll_y_ = -40});
+    draw();
+    Require(
+        list->GetScrollOffset() < bottom && host->PickElement({120, 220}) != input &&
+            !host->GetAccessibilityNode(*input),
+        "wheel over the prompt scrolls the transcript and moves the prompt out of view");
+    Require(
+        key(TextCommand::END) && list->GetScrollOffset() == bottom &&
+            host->GetTextInputState().y_ >= 210,
+        "return native input to the prompt before editing while reading scrollback");
     list->ScrollTo(1000);
     std::vector<std::weak_ptr<Element>> previousRows;
     for (const auto& child : list->GetChildren()) {
@@ -3731,6 +4517,11 @@ void CheckDebugConsole() {
     console->ScrollToBottom();
     draw();
     Require(list->GetScrollOffset() == bottom, "jump back to the newest output");
+    host->Draw(*surface->getCanvas(), {480, 110, 1});
+    Require(
+        host->PickElement({120, 90}) == input && list->GetScrollOffset() == list->GetScrollLimit(),
+        "keep the prompt visible while resizing a terminal at its tail");
+    draw();
     console->SetFollowTail(false);
     Require(console->SetScrollbackLimit(20001), "increase capacity while it displays output");
     console->AppendLine("detached");
@@ -4123,6 +4914,27 @@ void CheckLargeEditor(std::ostream& output, std::string_view mode, int lines) {
         draw();
     });
     Require(field->GetText() == document, "restore the entire long document");
+    if (mode.empty()) {
+        constexpr std::size_t kSplitOffset = 10;
+        field->SetSelection(kSplitOffset, kSplitOffset);
+        report("Large editor line split and draw", [&] {
+            Require(
+                host->OnTextInput(MakeTextCommand(TextCommand::ENTER)),
+                "split a hard line in the indexed document");
+            draw();
+        });
+        Require(
+            field->GetText().starts_with(
+                document.substr(0, kSplitOffset * 3) + std::string(kSamples, '\n')),
+            "keep each inserted hard line in the committed document");
+        report("Large editor undo line split and draw", [&] {
+            Require(
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)),
+                "join an edited hard line on undo");
+            draw();
+        });
+        Require(field->GetText() == document, "restore the entire document after hard-line edits");
+    }
     bool narrow = false;
     report("Large editor resize and draw", [&] {
         narrow = !narrow;
@@ -4331,6 +5143,60 @@ void CheckLargeEditor(std::ostream& output, std::string_view mode, int lines) {
                 revealed.y_ + revealed.height_ <= 480,
             "measure the paragraph when the caret is revealed again");
     }
+}
+
+/**
+ * @brief Exercise Unicode word motion, reversed selections and reversible deletion.
+ */
+void CheckEditorWordCommands() {
+    using Motion     = Detail::TextWordNavigation::Motion;
+    const auto field = std::make_shared<TextField>();
+    const auto host  = ElementHost::Attach(std::make_shared<TestWindow>(), field);
+    const auto key   = [&](TextCommand command, bool extend = false) {
+        return host->OnTextInput(MakeTextCommand(command, extend));
+    };
+    const auto selection = [&] {
+        const auto state = host->QueryTextInputState(TextInputQuery::SUMMARY);
+        return std::pair{state.anchor_, state.caret_};
+    };
+    const auto requireSelection = [&](std::size_t anchor, std::size_t caret) {
+        return selection() == std::pair{anchor, caret};
+    };
+    constexpr std::string_view kText = "alpha café　👩‍💻 beta";
+    Require(host && field->RequestFocus() && field->SetText(kText), "focus a multilingual editor");
+    field->SetSelection(0, 0);
+    Require(
+        key(TextCommand::NEXT_WORD_START) && requireSelection(6, 6) &&
+            key(TextCommand::NEXT_WORD_START) && requireSelection(11, 11) &&
+            key(TextCommand::NEXT_WORD_END) && requireSelection(16, 16),
+        "seek successive word starts and cross an entire joined emoji to its end");
+    Require(
+        key(TextCommand::PREVIOUS_WORD_START, true) && requireSelection(16, 11) &&
+            key(TextCommand::DELETE_WORD_BACKWARD) && field->GetText() == "alpha café　 beta" &&
+            key(TextCommand::UNDO) && field->GetText() == kText && requireSelection(16, 11),
+        "delete the reversed word selection and restore both endpoints on undo");
+    Require(
+        field->SetText("blue green") && key(TextCommand::PREVIOUS_WORD_START) &&
+            requireSelection(5, 5) && key(TextCommand::DELETE_WORD_FORWARD) &&
+            field->GetText() == "blue ",
+        "resolve a word against the new document after replacing previously cached text");
+
+    Require(
+        field->SetInputType(TextField::InputType::PASSWORD) && field->SetText("one two") &&
+            key(TextCommand::PREVIOUS_WORD_START) && key(TextCommand::DELETE_WORD_FORWARD) &&
+            field->GetText().empty(),
+        "treat masked text as one word");
+
+    std::u16string             large;
+    Detail::TextWordNavigation navigation;
+    for (std::size_t index = 0; index < 110000; ++index) {
+        large.append(u"alpha ");
+    }
+    std::size_t offset = 330000;
+    for (std::size_t index = 0; index < 2000; ++index) {
+        offset = navigation.Move(large, 1, offset, Motion::NEXT_START);
+    }
+    Require(offset == 342000, "navigate locally through a 660,000-unit document");
 }
 
 /**
@@ -5290,14 +6156,19 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
     auto marker = std::make_shared<CanvasView>();
     auto list   = std::make_shared<ListView>();
     auto probe  = std::make_shared<Detail::FrameDeadlineProbe>();
+    const std::vector<float> heights(50000, 20);
+    std::array<float, 512>   suffix;
+    suffix.fill(32.5f);
+    std::size_t firstRecord = 0;
     Require(
         window && marker->SetAttribute("height", "16") && list->SetAttribute("flex-grow", "1") &&
             root->AddChild(marker) && root->AddChild(list) && root->AddChild(probe) &&
-            list->SetItems(
-                50000,
+            list->SetSizedItems(
+                heights,
                 [] { return std::make_shared<Label>(); },
-                [](Element& row, std::size_t index) {
-                    static_cast<Label&>(row).SetText("Row " + std::to_string(index + 1));
+                [&](Element& row, std::size_t index) {
+                    static_cast<Label&>(row).SetText(
+                        "Row " + std::to_string(firstRecord + index + 1));
                 }),
         "host the 50,000-row coalescing fixture");
     auto host = ElementHost::Attach(window, root);
@@ -5329,14 +6200,15 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
         const auto  newRevision = revision + 1;
         std::size_t pacedFrames = 0;
         std::size_t cleanTicks  = 0;
+        double      anchoredOffset = 0;
         window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
             if (!frame.display_paced_ || paintedRevision != newRevision) {
                 return;
             }
             ++pacedFrames;
             Require(
-                list->GetScrollOffset() > 1000 && list->GetRealizedCount() > 0 &&
-                    list->GetRealizedCount() < 64,
+                list->GetScrollOffset() == anchoredOffset && anchoredOffset > 1000 &&
+                    list->GetRealizedCount() > 0 && list->GetRealizedCount() < 64,
                 "present a scrolled, virtualized viewport on the requested tick");
             if (pacedFrames == expected) {
                 Require(
@@ -5353,7 +6225,15 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
         Require(
             window->RequestVSync([&](Window::Clock::time_point) {
                 revision = newRevision;
-                list->ScrollToIndex(10000 * newRevision);
+                list->ScrollTo(10000 * newRevision * 20.0 + .25);
+                anchoredOffset = list->GetScrollOffset();
+                if (requestAnotherFrame) {
+                    firstRecord += suffix.size();
+                    anchoredOffset -= suffix.size() * 20;
+                    Require(
+                        list->UpdateSizedItems(suffix, suffix.size()),
+                        "append and expire indexed rows within one display callback");
+                }
                 window->RequestFrame();
                 invalidateDuringDraw = requestAnotherFrame;
             }),
@@ -5392,6 +6272,311 @@ void CheckNativeFrameCoalescing(BackendKind kind) {
     marker->SetDrawHandler({});
     window->Close();
     std::cout << "Native 50000-row frame coalescing passed\n";
+}
+
+/**
+ * @brief Play and suspend a delayed round trip on an already mapped native drawable.
+ * @param app Application driving the native event loop.
+ * @param window Native window accepting display ticks and frame callbacks.
+ * @param root Mounted paint subtree receiving the animated opacity.
+ */
+void CheckNativeAnimationPlayback(Application& app, Window& window, ElementGroup& root) {
+    using namespace std::chrono_literals;
+    const AnimationOptions options{
+        .duration_   = 240ms,
+        .delay_      = 225ms,
+        .easing_     = Easing{},
+        .iterations_ = 2,
+        .alternate_  = true};
+    const auto pumpUntil = [&](const auto& ready) {
+        const auto deadline = Window::Clock::now() + 3s;
+        while (!ready() && Window::Clock::now() < deadline && app.Pump(20ms)) {
+        }
+        return ready();
+    };
+    const auto start     = Window::Clock::now();
+    int        sampled   = 0;
+    int        completed = 0;
+    double     peak      = 0;
+    double     position  = 0;
+    bool       descended = false;
+    Require(root.SetOpacity(.25f), "set the initial native animation opacity");
+    const auto id = root.Animate(
+        options,
+        [&](Element& target, double progress) {
+            Require(
+                Window::Clock::now() >= start + options.delay_,
+                "paint only after the configured delay");
+            ++sampled;
+            descended |= progress + .05 < peak;
+            peak     = std::max(peak, progress);
+            position = progress;
+            static_cast<void>(target.SetOpacity(static_cast<float>(.25 + .5 * progress)));
+        },
+        [&](Element&) { ++completed; });
+    Require(id != 0 && sampled == 0, "schedule an animation with a native start deadline");
+    bool paused = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (frame.display_paced_ && !paused && position > 0 && position < .75 && !descended) {
+            paused = root.PauseAnimation(id);
+        }
+    });
+    Require(pumpUntil([&] { return paused; }), "pause after a partial sample has been submitted");
+    window.SetFrameSubmissionCallback({});
+    const auto frozenSamples = sampled;
+    const auto frozenOpacity = root.GetOpacity();
+    int        ticks         = 0;
+    Require(
+        window.RequestDisplayTick([&](Window::Clock::time_point) {
+            ++ticks;
+            Require(
+                window.RequestDisplayTick([&](Window::Clock::time_point) { ++ticks; }),
+                "observe a second native clock tick while the animation is paused");
+        }),
+        "observe native clock ticks without resuming a track");
+    Require(
+        pumpUntil([&] { return ticks == 2; }) && sampled == frozenSamples &&
+            root.GetOpacity() == frozenOpacity && completed == 0,
+        "retain the submitted opacity while native display ticks continue");
+
+    Require(
+        root.ResumeAnimation(id) && pumpUntil([&] { return completed == 1; }) && descended &&
+            peak > .65 && root.GetOpacity() == .25f && !root.CancelAnimation(id),
+        "resume the round trip through both directions and complete exactly once");
+
+    const auto note = std::make_shared<Element>();
+    Require(
+        root.AddChild(note) && note->SetSize({30, 20}), "mount a second native timeline target");
+    auto timeline = CreateTimeline(root);
+    timeline.Label("entrance")
+        .Add(root, {.opacity_ = .75f}, {.duration_ = 240ms, .easing_ = Easing{}}, "entrance")
+        .Add(
+            *note,
+            {.transform_ = SkMatrix::Translate(80, 0), .from_transform_ = SkMatrix::Translate(-20, 0)},
+            {.duration_ = 200ms, .easing_ = Easing{}},
+            "<<+=90");
+    bool overlapping = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        const auto shift = note->GetTransform().getTranslateX();
+        overlapping |= frame.display_paced_ && root.GetOpacity() > .25f &&
+                       root.GetOpacity() < .75f && shift > 0 && shift < 80;
+    });
+    const auto handle = timeline.Play([&](Element&) { ++completed; });
+    Require(
+        handle && pumpUntil([&] { return completed == 2; }) && overlapping &&
+            root.GetOpacity() == .75f && note->GetTransform() == SkMatrix::Translate(80, 0),
+        "submit overlapping timeline clips on the same native frames and settle both targets");
+
+    Element* targets[] = {&root, note.get()};
+    bool     staggered = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        staggered |= frame.display_paced_ && root.GetOpacity() == .75f &&
+                     note->GetOpacity() > .5f && note->GetOpacity() < 1.f;
+    });
+    const auto batch = Animate(
+        root,
+        targets,
+        {.opacity_ = .5f},
+        {.duration_ = 220ms, .easing_ = Easing{}},
+        {160ms, Stagger::Origin::LAST},
+        [&](Element&) { ++completed; });
+    Require(
+        batch && pumpUntil([&] { return completed == 3; }) && staggered &&
+            root.GetOpacity() == .5f && note->GetOpacity() == .5f,
+        "start from the last target and hold the first until its offset on the native clock");
+
+    auto separated = CreateTimeline(root);
+    separated.Add(root, {.opacity_ = .75f}, {.duration_ = 100ms}, 70ms)
+        .Add(*note, {.opacity_ = .8f}, {.duration_ = 100ms}, 450ms);
+    bool changedBetweenClips  = false;
+    bool retainedBetweenClips = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (!frame.display_paced_) {
+            return;
+        }
+        if (!changedBetweenClips && root.GetOpacity() == .75f && note->GetOpacity() == .5f) {
+            changedBetweenClips = root.SetOpacity(.35f) && note->SetOpacity(.65f);
+        } else if (changedBetweenClips && root.GetOpacity() == .35f && note->GetOpacity() == .65f) {
+            retainedBetweenClips = true;
+        }
+    });
+    const auto separatePlayback = separated.Play([&](Element&) { ++completed; });
+    Require(
+        separatePlayback && pumpUntil([&] { return completed == 4; }) && retainedBetweenClips &&
+            root.GetOpacity() == .35f && note->GetOpacity() == .8f,
+        "release the finished target and leave the upcoming target unchanged until it starts");
+
+    const auto seekable = Animate(
+        root,
+        {.opacity_ = .5f, .from_opacity_ = 0.f},
+        {.duration_ = 400ms, .delay_ = 90ms, .easing_ = Easing{}, .autoplay_ = false},
+        [&](Element&) { ++completed; });
+    bool submittedAfterSeek = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        submittedAfterSeek |=
+            frame.display_paced_ && root.GetOpacity() > .25f && root.GetOpacity() < .5f;
+    });
+    Require(
+        seekable.Seek(200ms) && root.GetOpacity() == .25f && seekable.Play() &&
+            pumpUntil([&] { return submittedAfterSeek; }),
+        "continue on native frames from the previewed halfway position");
+    auto       restartPaint = Window::Clock::time_point{};
+    const auto restartTime  = Window::Clock::now();
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (frame.display_paced_ && root.GetOpacity() > 0 &&
+            restartPaint == Window::Clock::time_point{}) {
+            restartPaint = Window::Clock::now();
+        }
+    });
+    Require(
+        seekable.Restart() && root.GetOpacity() == 0 && pumpUntil([&] { return completed == 5; }) &&
+            restartPaint >= restartTime + 90ms && root.GetOpacity() == .5f,
+        "restart active playback from zero and honor its delay on native frames");
+
+    bool submittedPeak = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        submittedPeak |= frame.display_paced_ && root.GetOpacity() > .8f;
+    });
+    const auto pulse = Animate(
+        root,
+        {.opacity_ = .5f, .keyframes_ = {{.offset_ = .5, .opacity_ = 1.f}}},
+        {.duration_ = 300ms, .easing_ = Easing{}},
+        [&](Element&) { ++completed; });
+    Require(
+        pulse && pumpUntil([&] { return completed == 6; }) && submittedPeak &&
+            root.GetOpacity() == .5f,
+        "submit an intermediate keyframe pose and settle on the native display clock");
+    window.SetFrameSubmissionCallback({});
+}
+
+/**
+ * @brief Observe a focus transition and an interrupted reversal on the real display clock.
+ * @param app Application owning the native event loop.
+ * @param window Mapped window with a working VSync source.
+ * @param host Element host to use temporarily for the transition fixture.
+ * @param restore Original root to reattach before returning.
+ */
+void CheckNativeStateTransitions(
+    Application&                    app,
+    Window&                         window,
+    ElementHost&                    host,
+    const std::shared_ptr<Element>& restore) {
+    using namespace std::chrono_literals;
+    std::string error;
+    auto        root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"xml(<Flex><View id="target" width="80" height="40" focusable="true"
+                    transition="350ms linear" normal-background="#24405C"
+                    focus-background="#5284BF" focus-opacity="0.25" disabled-opacity="1"
+                    focus-transform="translateX(160px)" /></Flex>)xml",
+        {},
+        error));
+    const auto  view = root ? root->FindViewById("target") : nullptr;
+    Require(view && host.SetRoot(root), error);
+    const auto pumpUntil = [&](const auto& ready) {
+        const auto deadline = Window::Clock::now() + 3s;
+        while (!ready() && Window::Clock::now() < deadline && app.Pump(20ms)) {
+        }
+        return ready();
+    };
+
+    bool mapped = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission&) { mapped = true; });
+    Require(pumpUntil([&] { return mapped; }), "present the transition fixture before focusing");
+    const auto box = view->GetBounds();
+    Require(
+        view->RequestFocus() && view->GetOpacity() == 1,
+        "start the focus transition at the displayed opacity");
+
+    bool  reversed      = false;
+    bool  settled       = false;
+    float lastOpacity   = 1;
+    int   idleFrames    = 0;
+    int   observedTicks = 0;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (!frame.display_paced_) {
+            return;
+        }
+        if (settled) {
+            ++idleFrames;
+            return;
+        }
+        const auto sample = view->GetOpacity();
+        const auto matrix = view->GetTransform();
+        const auto shift  = matrix.getTranslateX();
+        Require(
+            view->GetBounds() == box &&
+                host.PickElement({box.centerX() + shift, box.centerY()}) == view &&
+                std::abs(shift - (1.f - sample) * (160.f / .75f)) < .01f,
+            "use one animation sample for opacity, transform and picking without Yoga layout");
+        if (shift > 2) {
+            Require(
+                host.PickElement({box.left() + 1, box.centerY()}) != view,
+                "remove the former hit region as the animated matrix moves");
+        }
+        if (!reversed) {
+            Require(sample <= lastOpacity, "focus fade advances toward its target");
+            lastOpacity = sample;
+            if (sample > 0.25f && sample < 0.9f) {
+                view->SetEnabled(false);
+                Require(
+                    view->GetOpacity() == sample && view->GetTransform() == matrix &&
+                        view->GetState() == ElementState::DISABLED,
+                    "reverse from the submitted opacity and position while input updates "
+                    "immediately");
+                reversed = true;
+            }
+            return;
+        }
+        Require(sample >= lastOpacity, "the disabled-state reversal continues from that frame");
+        lastOpacity = sample;
+        if (sample == 1) {
+            settled = true;
+            Require(
+                window.RequestDisplayTick([&](Window::Clock::time_point) {
+                    ++observedTicks;
+                    Require(
+                        window.RequestDisplayTick(
+                            [&](Window::Clock::time_point) { ++observedTicks; }),
+                        "observe a second display tick after the transition ends");
+                }),
+                "observe display ticks independently of transition repainting");
+        }
+    });
+    Require(
+        pumpUntil([&] { return observedTicks == 2; }), "interpolate, reverse and settle on VSync");
+    Require(reversed && settled && idleFrames == 0, "settled transitions stop requesting frames");
+    window.SetFrameSubmissionCallback({});
+
+    view->SetEnabled(true);
+    const auto springStart = Window::Clock::now();
+    Require(
+        !view->SetAttribute("transition", "400ms spring(0.55, 0)") &&
+            view->SetAttribute("transition", "400ms spring(0.55, 2)") && view->RequestFocus(),
+        "start a spring transition through the same attribute path used by XML and themes");
+    float peakDisplacement = 0;
+    float lastDisplacement = 0;
+    auto  lastFrameTime    = Window::Clock::duration::zero();
+    bool  springSettled    = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (frame.display_paced_) {
+            lastDisplacement = view->GetTransform().getTranslateX();
+            peakDisplacement = std::max(peakDisplacement, lastDisplacement);
+            // The host samples the transition during the draw.
+            lastFrameTime = frame.draw_finished_ - springStart;
+            springSettled =
+                peakDisplacement > 163 && lastDisplacement == 160 && lastFrameTime >= 400ms;
+        }
+    });
+    const auto presentedSpring = pumpUntil([&] { return springSettled; });
+    Require(
+        presentedSpring,
+        "present spring overshoot and its exact endpoint, peak=" +
+            std::to_string(peakDisplacement) + " final=" + std::to_string(lastDisplacement) +
+            " elapsed_ms=" +
+            std::to_string(std::chrono::duration<double, std::milli>(lastFrameTime).count()));
+    window.SetFrameSubmissionCallback({});
+    CheckNativeAnimationPlayback(app, window, *root);
+    Require(host.SetRoot(restore), "restore the native input fixture after exercising transitions");
 }
 
 /**
@@ -5481,10 +6666,11 @@ void CheckNative(BackendKind kind) {
     // Wayland compositor separately checks that a clock-only request emits no buffer.
     Require(clockTicks == 2, "deliver both chained clock-only callbacks");
     window->SetVSyncEnabled(true);
+    CheckNativeStateTransitions(*app, *window, *host, field);
 #if defined(__APPLE__)
     Require(field->RequestFocus(), "focus the hosted AppKit editor");
     Require(CheckAppKitCursorUpdate(*window), "resolve native AppKit text cursor tracking");
-    Require(CheckAppKitIme(*field), "AppKit native IME integration");
+    Require(CheckAppKitIme(*app, *field), "AppKit native IME integration");
     Require(CheckAppKitEmojiCaret(*field), "AppKit places the caret after emoji before painting");
     Require(CheckAppKitCaret(*app, *field), "AppKit caret blinks and restarts after input");
     auto spin = std::make_shared<DoubleSpinBox>();
@@ -5658,6 +6844,12 @@ int main(int argc, char** argv) {
         XOS::UI::Require(XOS::UI::CheckX11ResizeBurst(), "submit one latest-size X11 frame");
         return 0;
     }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-x11-unavailable-vsync") {
+        XOS::UI::Require(
+            XOS::UI::CheckX11UnavailablePresentClock(), "keep painting after invalid Present timing");
+        std::cout << "X11 unavailable VSync checks passed\n";
+        return 0;
+    }
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-wayland-configure") {
         const std::string_view renderer = argc == 3 ? argv[2] : "cpu";
         XOS::UI::Require(
@@ -5817,6 +7009,29 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-list-heights") {
         return XOS::UI::CheckListHeightPerformance(std::cout) ? 0 : 1;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-animation") {
+        XOS::UI::CheckAnimationFrameWork(std::cout);
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-animation") {
+        using namespace XOS::UI;
+        auto app = Application::Create();
+        Require(static_cast<bool>(app), "open a desktop session for the animation test");
+        auto window = app->OpenWindow({
+            .title_       = "UI animation check",
+            .width_       = 400,
+            .height_      = 300,
+            .render_mode_ = RenderMode::CPU,
+        });
+        Require(static_cast<bool>(window), "open the native animation window");
+        auto root = std::make_shared<ElementGroup>();
+        auto host = ElementHost::Attach(window, root);
+        Require(host && window->HasVSync(), "host animations with a native display clock");
+        CheckNativeAnimationPlayback(*app, *window, *root);
+        window->Close();
+        std::cout << "Native animation checks passed\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-layout") {
         return XOS::UI::CheckDenseLayout(std::cout) ? 0 : 1;
     }
@@ -5870,7 +7085,10 @@ int main(int argc, char** argv) {
     XOS::UI::CheckScrollMotion();
     XOS::UI::CheckCursorStyles();
     XOS::UI::CheckLocalizedLayout();
+    XOS::UI::CheckAnimationTimeline();
     XOS::UI::CheckViewAnimations();
+    XOS::UI::CheckAnimationInterface();
+    XOS::UI::CheckAnimationKeyframes();
     XOS::UI::CheckFrameActions();
     XOS::UI::CheckListReentrancyAndInput();
     XOS::UI::CheckContainers();
@@ -5883,6 +7101,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSplitView();
     XOS::UI::CheckSpinBox();
     XOS::UI::CheckAssetsAndEditing();
+    XOS::UI::CheckEditorWordCommands();
     XOS::UI::CheckEditorHistory();
     XOS::UI::CheckDebugConsole();
     XOS::UI::CheckSublimeEditor();
@@ -5890,6 +7109,9 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSublimeEditorCpp();
     XOS::UI::CheckVisibleTextSelection();
     XOS::UI::CheckTextBlockPreedit();
+    XOS::UI::CheckTextBlockHardLineEdits();
+    XOS::UI::CheckTextBlockVisualLines();
+    XOS::UI::CheckAccessibleTextGeometry();
     XOS::UI::CheckIndexedParagraphPainting();
     XOS::UI::CheckEmojiCaret();
     XOS::UI::CheckImmediateCandidateGeometry();

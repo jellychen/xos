@@ -72,6 +72,8 @@ def main():
                         help="regenerate forward fragments, ambient guide variants and lit masks")
     stages.add_argument("--ambient-only", action="store_true")
     stages.add_argument("--instances-only", action="store_true")
+    stages.add_argument("--deformed-mesh-only", action="store_true",
+                        help="regenerate mesh vertex variants using skinning or morph targets")
     options = parser.parse_args()
     if options.jobs < 1:
         parser.error("--jobs must be positive")
@@ -96,6 +98,8 @@ def main():
     punctual = literal(
         (backend.parents[2] / "punctual-light-shading.h").read_text(), "punctualLightShading")
     fog = literal((backend.parents[2] / "fog-shading.h").read_text(), "fogShading")
+    scene_raster = literal(
+        (backend.parents[2] / "scene-raster-uniforms.h").read_text(), "sceneRasterShading")
     matcap = literal((backend.parents[2] / "matcap-shading.h").read_text(), "matcapShading")
     toon = literal((backend.parents[2] / "toon-shading.h").read_text(), "toonShading")
     shadow_uniforms = (backend.parents[2] / "shadow-uniforms.h").read_text()
@@ -104,10 +108,15 @@ def main():
     material = literal(vulkan, "vulkanLitMaterial")
     vertex = uv + material + literal(vulkan, "vulkanLitVertex")
     prefix = "#version 450\n"
+    local_clipping = ("layout(std140,set=2,binding=3) uniform RasterMaterialBlock "
+                      "{ NxrRasterMaterial rasterMaterial; };\n")
+    clipping_prefix = "#define float4 vec4\n" + fog + scene_raster + local_clipping
     fragment = (
         f"#define NXR_MAX_LIGHTS {capacity}\n"
         + literal(vulkan, "vulkanLitFragmentDefines")
         + fog
+        + scene_raster
+        + local_clipping
         + literal(lighting, "litLightingType")
         + material
         + literal(vulkan, "vulkanLitFragmentInputs")
@@ -156,7 +165,8 @@ def main():
         ("shadowedTransmissionFragment", "frag",
          prefix + "#define NXR_SHADOWS\n#define NXR_TRANSMISSION\n" + fragment,
          "shadowed-transmission-fragment-spirv.h"),
-        ("shadowMaskFragment", "frag", prefix + material + uv + literal(shadow, "shadowMaskFragment"),
+        ("shadowMaskFragment", "frag",
+         prefix + clipping_prefix + material + uv + literal(shadow, "shadowMaskFragment"),
          "shadow-mask-fragment-spirv.h"),
     )
     instance_variants = tuple(
@@ -189,10 +199,13 @@ def main():
              "textured-deformed-vertex-spirv.h"),
         )
     )
-    unlit_fog = ("#define float4 vec4\n" + fog + "\n#ifndef NXR_SHADOW_MASK\n"
-                 "layout(std140,set=2,binding=1) uniform FogBlock { NxrFogData sceneFog; };\n"
-                 "#endif\n")
-    basic_fragment = unlit_fog + literal(basic, "basicFragment").removeprefix("#version 450\n")
+    raster_uniforms = ("\n" + clipping_prefix + "\n#ifndef NXR_SHADOW_MASK\n" +
+                       "layout(std140,set=2,binding=1) uniform SceneRasterBlock { NxrSceneRaster sceneRaster; };\n"
+                       "#endif\n")
+    shadow_clip = (("shadowClipFragment", "frag",
+                    prefix + clipping_prefix + literal(shadow, "shadowClipFragment"),
+                    "shadow-clip-fragment-spirv.h"),)
+    basic_fragment = raster_uniforms + literal(basic, "basicFragment").removeprefix(prefix)
     basic_fragments = tuple(
         (name, "frag", prefix + defines + basic_fragment, output)
         for name, defines, output in (
@@ -262,7 +275,7 @@ def main():
         "postprocess/outline-fragment-spirv.h"),)
     point_shader = (backend / "points.h").read_text()
     point_vertex = literal(point_shader, "vulkanPointVertex")
-    point_fragment = prefix + unlit_fog + literal(
+    point_fragment = prefix + raster_uniforms + literal(
         point_shader, "vulkanPointFragment").removeprefix(prefix)
     point_variants = (
         ("pointVertex", "vert", point_vertex, "point-vertex-spirv.h"),
@@ -273,6 +286,12 @@ def main():
         ("unitUvPointVertex", "vert", point_vertex.replace(
             "\n", "\n#define NXR_POINT_UV\n#define NXR_UNIT_POINTS\n", 1),
          "unit-uv-point-vertex-spirv.h"),
+        ("largePointVertex", "vert", point_vertex.replace(
+            "\n", "\n#define NXR_UNIT_POINTS\n#define NXR_LARGE_POINTS\n", 1),
+         "large-point-vertex-spirv.h"),
+        ("largeUvPointVertex", "vert", point_vertex.replace(
+            "\n", "\n#define NXR_POINT_UV\n#define NXR_UNIT_POINTS\n#define NXR_LARGE_POINTS\n", 1),
+         "large-uv-point-vertex-spirv.h"),
         ("morphPointVertex", "vert", point_vertex.replace(
             "\n", "\n#define NXR_POINT_MORPH\n", 1),
          "morph-point-vertex-spirv.h"),
@@ -298,20 +317,22 @@ def main():
     wide_variants = (
         ("wideLineVertex", "vert", wide_prefix + literal(wide, "glslWideLineVertex"),
          "wide-line-vertex-spirv.h"),
-        ("wideLineFragment", "frag", wide_prefix + unlit_fog + wide_caps +
+        ("wideLineFragment", "frag", wide_prefix + raster_uniforms + wide_caps +
          literal(wide, "glslWideLineFragment"),
          "wide-line-fragment-spirv.h"),
         ("wideLineQuadVertex", "vert", quad_prefix + literal(wide, "glslWideLineQuadVertex"),
          "wide-line-quad-vertex-spirv.h"),
-        ("wideLineQuadFragment", "frag", quad_prefix + unlit_fog + wide_caps +
+        ("wideLineQuadFragment", "frag", quad_prefix + raster_uniforms + wide_caps +
          literal(wide, "glslWideLineFragment"), "wide-line-quad-fragment-spirv.h"),
     )
     gaussian = (backend.parents[2] / "glsl-gaussian.h").read_text()
-    gaussian_variants = tuple(
-        (f"gaussian{name}", stage, literal(gaussian, f"glslGaussian{name}").replace(
-            "#version 300 es", "#version 450\n#define NXR_VULKAN", 1),
-         f"gaussian-{name.lower()}-spirv.h")
-        for name, stage in (("Vertex", "vert"), ("Fragment", "frag"))
+    gaussian_prefix = prefix + "#define NXR_VULKAN\n"
+    gaussian_variants = (
+        ("gaussianVertex", "vert", gaussian_prefix + literal(gaussian, "glslGaussianVertex")
+         .removeprefix("#version 300 es\n"), "gaussian-vertex-spirv.h"),
+        ("gaussianFragment", "frag", gaussian_prefix + raster_uniforms +
+         literal(gaussian, "glslGaussianFragment").removeprefix("#version 300 es\n"),
+         "gaussian-fragment-spirv.h"),
     )
     # An unlit surface can block another's samples, but removes no light from its own color.
     unlit_guides = """
@@ -367,7 +388,8 @@ void main() {
     mirror_variants = (
         ("depthMirrorVertex", "vert", literal(mirror_shader, "depthMirrorVertex"),
          "depth-mirror-vertex-spirv.h"),
-        ("depthMirrorFragment", "frag", literal(mirror_shader, "depthMirrorFragment"),
+        ("depthMirrorFragment", "frag", prefix + raster_uniforms +
+         literal(mirror_shader, "depthMirrorFragment").removeprefix(prefix),
          "depth-mirror-fragment-spirv.h"),
     )
     if options.canvas_only:
@@ -401,12 +423,16 @@ void main() {
         variants = ambient_mesh_variants + ambient_pass_variants
     elif options.instances_only:
         variants = instance_variants
+    elif options.deformed_mesh_only:
+        variants = tuple(variant for variant in mesh_variants + color_variants
+                         if variant[1] == "vert" and "DeformedVertex" in
+                         variant[0][:1].upper() + variant[0][1:])
     elif options.lit_fragments_only:
         variants = tuple(variant for variant in lit_variants + color_variants + ambient_mesh_variants
                          if variant[1] == "frag" and (variant[2].endswith(fragment) or
                              variant[0] in ("shadowMaskFragment", "coloredShadowMaskFragment")))
     else:
-        variants = (mesh_variants + color_variants + instance_variants + canvas_variants + output_variants
+        variants = (mesh_variants + color_variants + shadow_clip + instance_variants + canvas_variants + output_variants
                     + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
                     + point_variants + wide_variants + gaussian_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants

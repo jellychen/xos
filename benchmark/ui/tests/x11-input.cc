@@ -177,6 +177,15 @@ bool CheckX11Input() {
         std::cerr << "X11 Compose survived loss of native keyboard focus\n";
         return false;
     }
+    if (!first->SetText("alpha beta")) {
+        return false;
+    }
+    first->SetSelection(0, 0);
+    if (!sendKeys({XK_Right}, ControlMask) || host->GetTextInputState().caret_ != 6 ||
+        !sendKeys({XK_BackSpace}, ControlMask) || first->GetText() != "beta") {
+        std::cerr << "X11 word movement or deletion failed\n";
+        return false;
+    }
     return true;
 }
 
@@ -294,6 +303,43 @@ bool CheckX11PresentReentrancy() {
     return replacement->RequestDisplayTick([&](Window::Clock::time_point) {
         replacement->RequestFrame();
     }) && PumpUntil(*app, [&] { return paced == 2; });
+}
+
+/**
+ * @brief Exercise a mapped drawable on an X server returning invalid Present timing.
+ * @return True when the native clock is withdrawn and ordinary frames still submit.
+ */
+bool CheckX11UnavailablePresentClock() {
+    const auto app = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const auto window = app->OpenWindow(
+        {.width_ = 130, .height_ = 100, .vsync_ = false, .render_mode_ = RenderMode::CPU});
+    if (!window) {
+        return false;
+    }
+    std::size_t submissions = 0;
+    bool        paced       = false;
+    bool        tick        = false;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ++submissions;
+        paced |= frame.display_paced_ || frame.display_tick_.has_value();
+    });
+    if (!PumpUntil(*app, [&] { return submissions != 0; }) || !window->HasVSync() ||
+        !window->RequestVSync([&](Window::Clock::time_point) { tick = true; })) {
+        return false;
+    }
+    const auto baseline = submissions;
+    window->SetVSyncEnabled(true);
+    window->RequestFrame();
+    if (!PumpUntil(*app, [&] { return !window->HasVSync() && submissions > baseline; })) {
+        return false;
+    }
+    const auto afterLoss = submissions;
+    window->RequestFrame();
+    return !window->RequestDisplayTick([&](Window::Clock::time_point) { tick = true; }) &&
+           PumpUntil(*app, [&] { return submissions > afterLoss; }) && !tick && !paced;
 }
 
 /**

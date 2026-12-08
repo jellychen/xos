@@ -6,6 +6,8 @@
 #ifndef NXR_UI_VIEW_VIEWS_H
 #define NXR_UI_VIEW_VIEWS_H
 
+#include "../animation/animate.h"
+#include "../animation/timeline.h"
 #include "../system-support.h"
 #include "container/dialog.h"
 #include "container/popup.h"

@@ -10,7 +10,6 @@
 #include "../../thread/scoped-blocking-call.h"
 
 #include <algorithm>
-#include <cstdlib>
 
 #ifdef _WIN32
 #include <io.h>
@@ -23,20 +22,6 @@ namespace XOS::Common::Shutil {
 namespace {
 
 using namespace Detail;
-
-/**
- * @brief Read a path list from the native process environment.
- * @param name Environment variable name.
- * @return Owned value when the variable is set.
- */
-std::optional<std::string> Variable(const char* name) {
-    const std::string expression = "${" + std::string(name) + "}";
-    auto              text       = Path::ExpandVars(expression);
-    if (text != expression) {
-        return text;
-    }
-    return std::nullopt;
-}
 
 /**
  * @brief Split a path or suffix list while keeping empty entries.
@@ -98,9 +83,9 @@ Which(Path::PathView command, int mode, std::optional<std::string_view> searchPa
         std::string ownedPath;
         if (!searchPath && !qualified) {
 #ifdef _WIN32
-            ownedPath = Variable("PATH").value_or(".;C:\\bin");
+            ownedPath = Path::Detail::ReadEnvironment("PATH").value_or(".;C:\\bin");
 #else
-            ownedPath = Variable("PATH").value_or("/bin:/usr/bin");
+            ownedPath = Path::Detail::ReadEnvironment("PATH").value_or("/bin:/usr/bin");
 #endif
             searchPath = ownedPath;
         }
@@ -109,8 +94,8 @@ Which(Path::PathView command, int mode, std::optional<std::string_view> searchPa
         }
 #ifdef _WIN32
         constexpr char kListSeparator = ';';
-        const auto     suffixList =
-            Variable("PATHEXT").value_or(".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC");
+        const auto     suffixList     = Path::Detail::ReadEnvironment("PATHEXT").value_or(
+            ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC");
         const auto suffixes    = Parts(suffixList, ';');
         const auto commandName = Path::NormCase(spelling);
         const bool recognized =

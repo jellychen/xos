@@ -11,6 +11,8 @@
 #include "user/include/fcntl.h"
 #include "user/include/netinet/in.h"
 #include "user/include/pthread.h"
+#include "user/include/poll.h"
+#include "user/include/signal.h"
 #include "user/include/spawn.h"
 #include "user/include/stdio.h"
 #include "user/include/sys/mman.h"
@@ -85,6 +87,10 @@ int EchoUdp() noexcept {
         return 10;
     }
     Print("udp echo ready on 7000\n");
+    pollfd pending{fd, POLLIN, 0};
+    if (poll(&pending, 1, -1) != 1 || (pending.revents & POLLIN) == 0) {
+        return 10;
+    }
 
     // Wait until the NIC interrupt makes a complete datagram available.
     char          payload[1472];
@@ -259,10 +265,20 @@ bool CheckDescriptorAliases() noexcept {
         return false;
     }
 
+    if (fcntl(file, F_GETFL) != O_RDWR ||
+        fcntl(copy, F_SETFL, O_WRONLY | O_TRUNC | O_APPEND | O_NONBLOCK) != 0 ||
+        fcntl(another, F_GETFL) != (O_RDWR | O_APPEND | O_NONBLOCK) ||
+        fcntl(another, F_GETFD) != FD_CLOEXEC || write(file, "e", 1) != 1 ||
+        fcntl(another, F_SETFL, 0) != 0 || fcntl(file, F_GETFL) != O_RDWR ||
+        lseek(file, 0, SEEK_SET) != 0) {
+        return false;
+    }
+
     char value;
     return read(file, &value, 1) == 1 && value == 'a' && read(copy, &value, 1) == 1 &&
            value == 'b' && close(file) == 0 && read(another, &value, 1) == 1 && value == 'c' &&
-           close(copy) == 0 && read(another, &value, 1) == 1 && value == 'd' && close(another) == 0;
+           close(copy) == 0 && read(another, &value, 1) == 1 && value == 'd' &&
+           read(another, &value, 1) == 1 && value == 'e' && close(another) == 0;
 }
 
 /**
@@ -271,12 +287,16 @@ bool CheckDescriptorAliases() noexcept {
  */
 bool CheckPipe() noexcept {
     int ends[2];
-    if (pipe2(ends, O_NONBLOCK | O_CLOEXEC) != 0 || fcntl(ends[0], F_GETFD) != FD_CLOEXEC) {
+    if (pipe2(ends, O_CLOEXEC) != 0 || fcntl(ends[0], F_GETFD) != FD_CLOEXEC ||
+        fcntl(ends[0], F_GETFL) != O_RDONLY || fcntl(ends[1], F_GETFL) != O_WRONLY ||
+        fcntl(ends[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(ends[1], F_GETFL) != O_WRONLY) {
         return false;
     }
     const int writer = dup(ends[1]);
     char      bytes[512]{};
-    if (writer < 0 || read(ends[0], bytes, 1) != -1 || errno != EAGAIN || close(ends[1]) != 0) {
+    if (writer < 0 || fcntl(writer, F_SETFL, O_NONBLOCK) != 0 ||
+        fcntl(ends[1], F_GETFL) != (O_WRONLY | O_NONBLOCK) || read(ends[0], bytes, 1) != -1 ||
+        errno != EAGAIN || close(ends[1]) != 0) {
         return false;
     }
     for (unsigned page = 0; page < 8; ++page) {
@@ -305,8 +325,10 @@ bool CheckPipe() noexcept {
     if (read(ends[0], bytes, 1) != 0 || close(ends[0]) != 0) {
         return false;
     }
-    return pipe(ends) == 0 && close(ends[0]) == 0 && write(ends[1], bytes, 1) == -1 &&
-           errno == EPIPE && close(ends[1]) == 0;
+    const minios_sighandler_t old    = signal(SIGPIPE, SIG_IGN);
+    const bool                broken = old != SIG_ERR && pipe(ends) == 0 && close(ends[0]) == 0 &&
+                        write(ends[1], bytes, 1) == -1 && errno == EPIPE && close(ends[1]) == 0;
+    return broken && signal(SIGPIPE, old) == SIG_IGN;
 }
 
 /**

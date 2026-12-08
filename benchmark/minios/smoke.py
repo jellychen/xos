@@ -2,6 +2,7 @@
 """Exercise each MiniOS image over the QEMU serial console."""
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import select
@@ -9,6 +10,7 @@ import shlex
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -202,6 +204,124 @@ def boot(settings, run_target, timeout, check):
                 process.communicate()
 
 
+def check_terminal(console, command):
+    """Run the interactive terminal acceptance against either userspace ABI."""
+    console.send(command + b"\r")
+    console.expect(command + b"\r\ntty: partial line\r\n")
+    console.send(b"abx\x7fc")
+    console.expect(b"abx\b \bc" + b"tty: line terminator\r\n")
+    console.send(b"\r")
+    console.expect(b"\r\ntty: canonical EOF\r\n")
+    console.send(b"\x04")
+    console.expect(b"tty: signal waiting\r\n")
+    console.send(b"\x03")
+    console.expect(b"tty: interbyte waiting\r\n")
+    console.send(b"mn")
+    console.expect(b"tty: foreground job waiting\r\n")
+    console.send(b"k")
+    console.expect(b"tty: resumed writer\r\ntty: modes, signals and foreground job control OK\r\n"
+                   b"posix: status 0, timer preemptions ")
+    if not console.line().isdigit():
+        raise AssertionError("Expected the terminal program to exit successfully")
+    console.expect(PROMPT)
+
+
+def check_external_image(settings, timeout, build):
+    """Boot an independent C17 ELF and mapped asset without rebuilding the kernel."""
+    directory = Path(build) / "arm64"
+    kernel = directory / "minios.elf"
+    before = hashlib.sha256(kernel.read_bytes()).digest()
+    make(*settings, "user-sdk")
+    compiler = shlex.split(os.environ.get("CLANGXX", "clang++"))
+    linker = shlex.split(os.environ.get("LD_LLD", "ld.lld"))
+    target = ["--target=aarch64-none-elf", "-mcpu=cortex-a53"]
+
+    def compile_c(name, *defines):
+        target_object = directory / (name + ".o")
+        subprocess.run([
+            *compiler, *target, "-x", "c", "-std=c17", "-O2", "-Wall", "-Wextra",
+            "-Werror", "-ffreestanding", "-fno-stack-protector", "-fno-pic", "-fno-pie",
+            "-I", str(MINIOS), *defines, "-c", str(Path(__file__).with_name(name + ".c")),
+            "-o", str(target_object),
+        ], check=True)
+        return target_object
+
+    def link_elf(name, *objects):
+        program = directory / (name + ".elf")
+        subprocess.run([
+            *linker, "--gc-sections", "--strip-debug", "--build-id=none", "-z",
+            "max-page-size=4096", "-T", str(MINIOS / "user" / "user.ld"),
+            *map(str, objects), str(directory / "user" / "libminios-posix.a"),
+            "-o", str(program),
+        ], check=True)
+        return program
+
+    program = link_elf("external", compile_c("external"))
+    simd = directory / "fpsimd-test.o"
+    subprocess.run([
+        *compiler, *target, "-c", str(Path(__file__).with_name("fpsimd-test.S")), "-o", str(simd),
+    ], check=True)
+    runtime = link_elf("runtime", compile_c("runtime"),
+                       compile_c("signal-check", "-DMINIOS_NATIVE_POSIX"), simd)
+    terminal = link_elf("terminal", compile_c("terminal-check", "-DMINIOS_NATIVE_POSIX"))
+
+    asset = directory / "external-data"
+    asset.write_bytes(b"first-page".ljust(4096, b"\x00") + b"second-page\n")
+    image = directory / "expanded.img"
+    subprocess.run([
+        sys.executable, str(MINIOS / "tools" / "pack-system.py"), str(image),
+        "--base", str(directory / "system.img"),
+        "--elf", "external", str(program), "--elf", "runtime", str(runtime),
+        "--elf", "terminal", str(terminal),
+        "--file", "external-data", str(asset),
+    ], check=True)
+
+    def check(console):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"/bin/external-data\r")
+        console.expect(b"/bin/external-data\r\nsh: /bin/external-data (errno 13)\r\nsh$ ")
+        console.send(b"external\r")
+        console.expect(b"external\r\nposix: user fault pid ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the mapped tail to fault in the child process")
+        console.expect(b"external ELF: private mmap and SIGBUS OK\r\nsh$ ")
+        console.send(b"runtime\r")
+        console.expect(b"runtime\r\nruntime: FP/SIMD, timer waits, poll and nonblocking sockets OK\r\n"
+                       b"runtime: signal masks, alternate stack, EINTR and SA_RESTART OK\r\n"
+                       b"runtime: positioned I/O, file resize and entropy OK\r\nsh$ ")
+        console.send(b"runtime console\r")
+        console.expect(b"runtime console\r\npoll: waiting for UART\r\n")
+        console.send(b"q")
+        console.expect(b"poll: UART ready without consuming its byte\r\nsh$ ")
+        console.send(b"exit\r")
+        console.expect(b"exit\r\nposix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected normal shell exit after the external program")
+        console.expect(PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        check_terminal(console, b"exec terminal")
+
+    boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", timeout, check)
+    if hashlib.sha256(kernel.read_bytes()).digest() != before:
+        raise AssertionError("Installing an external program changed the kernel image")
+
+    corrupted = directory / "corrupt.img"
+    data = bytearray(image.read_bytes())
+    data[-1] ^= 1
+    corrupted.write_bytes(data)
+
+    def reject(console):
+        console.expect(b"MiniOS: invalid /bin system image\r\nMiniOS arm64\r\n" + PROMPT)
+        console.command(b"info", b"arch arm64\r\n")
+        console.command(b"sh", b"posix: executable not found\r\n")
+
+    boot((*settings, f"SYSTEM_IMAGE={corrupted}"), "run-command", timeout, reject)
+    print("arm64 external ELF, memory, FP/SIMD, sockets and terminal job control: PASS", flush=True)
+
+
 def check_disk(settings, timeout, build):
     """Verify fsync across reboots and recovery after corrupting the newest payload."""
     disk = Path(build) / "smoke-data.raw"
@@ -307,13 +427,100 @@ def check_network(settings, timeout, build):
     print("arm64 VirtIO UDP and TCP active/passive stream tests: PASS", flush=True)
 
 
-def smoke(arch, build, timeout, network):
+def check_musl_image(settings, timeout, build, sysroot):
+    """Link an unmodified static musl executable and run it on the same stock kernel."""
+    directory = Path(build) / "arm64"
+    compiler = shlex.split(os.environ.get("CLANG", os.environ.get("CLANGXX", "clang")))
+    linker = shlex.split(os.environ.get("LD_LLD", "ld.lld"))
+    library = sysroot / "lib"
+    sources = ("musl-probe", "signal-check", "terminal-check")
+    objects = []
+    elf = directory / "musl-probe.elf"
+    legacy = directory / "musl-legacy.elf"
+    terminal = directory / "musl-terminal.elf"
+    image = directory / "musl-system.img"
+    for name in sources:
+        source = Path(__file__).with_name(name + ".c")
+        obj = directory / (name + "-musl.o")
+        subprocess.run([
+            *compiler, "--target=aarch64-linux-musl", "-mcpu=cortex-a53", f"--sysroot={sysroot}",
+            "-x", "c", "-std=c17", "-D_POSIX_C_SOURCE=200809L", "-D_XOPEN_SOURCE=700",
+            "-O2", "-Wall", "-Wextra", "-Werror", "-fno-pic", "-fno-pie",
+            "-c", str(source), "-o", str(obj),
+        ], check=True)
+        objects.append(str(obj))
+    for target, layout, inputs in ((elf, [], objects[:2]),
+                                   (legacy, ["--image-base=0xc0000000"], objects[:2]),
+                                   (terminal, [], objects[2:])):
+        subprocess.run([
+            *linker, "-static", "--gc-sections", "--strip-debug", "--build-id=none", *layout,
+            str(library / "crt1.o"), str(library / "crti.o"), *inputs, str(library / "libc.a"),
+            str(library / "crtn.o"), "-o", str(target),
+        ], check=True)
+    subprocess.run([
+        sys.executable, str(MINIOS / "tools" / "pack-system.py"), str(image),
+        "--base", str(directory / "system.img"), "--linux-elf", "musl-probe", str(elf),
+        "--linux-elf", "musl-legacy", str(legacy),
+        "--linux-elf", "musl-terminal", str(terminal),
+    ], check=True)
+    report = (
+        b"musl: load address, AT_RANDOM and VirtIO entropy OK\r\n"
+        b"musl: ELF startup, TLS, malloc, stdio, stat, poll and time OK\r\n"
+        b"musl: pthread create/join, mutex, condition and thread-local errno OK\r\n"
+        b"musl: child exec into native ELF\r\n"
+        b"musl: readdir, fork, shared offsets, exec and waitpid OK\r\n"
+        b"musl: posix_spawn redirect and exec error propagation OK\r\n"
+        b"musl: positioned I/O, file resize and shared offset OK\r\n"
+        b"musl: signal masks, alternate stack, EINTR and SA_RESTART OK\r\n"
+    )
+
+    def start_shell(console):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+
+    def check(console):
+        start_shell(console)
+        for command in (b"musl-probe argv-ok", b"musl-legacy legacy-ok"):
+            console.send(command + b"\r")
+            console.expect(command + b"\r\n" + report + b"sh$ ")
+        console.send(b"exec musl-probe argv-ok\r")
+        console.expect(b"exec musl-probe argv-ok\r\n" + report +
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the replacement executable to exit successfully")
+        console.expect(PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        check_terminal(console, b"exec musl-terminal")
+
+    def check_without_entropy(console):
+        start_shell(console)
+        console.send(b"exec musl-probe no-entropy\r")
+        console.expect(b"exec musl-probe no-entropy\r\n"
+                       b"musl: no entropy device, no AT_RANDOM or fabricated bytes\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the no-entropy executable to exit successfully")
+        console.expect(PROMPT)
+
+    custom = (*settings, f"SYSTEM_IMAGE={image}", f"DISK={Path(build) / 'smoke-data.raw'}")
+    boot(custom, "run-command", timeout, check)
+    boot((*custom, "RNG="), "run-command", timeout, check_without_entropy)
+    make(*custom, "size-check")
+    print("arm64 unmodified musl: normal and legacy ELF, POSIX probes and terminal job control: PASS", flush=True)
+
+
+def smoke(arch, build, timeout, network, musl_sysroot):
     """Build one target and exercise its available kernel and user interfaces."""
     settings = (f"ARCH={arch}", f"BUILD={build}")
     make(*settings, "all")
     boot(settings, "run-command", timeout, lambda console: check_console(console, arch, build))
     if arch == "arm64":
+        check_external_image(settings, timeout, build)
         check_disk(settings, timeout, build)
+        if musl_sysroot is not None:
+            check_musl_image(settings, timeout, build, musl_sysroot)
         if network:
             check_network(settings, timeout, build)
 
@@ -330,6 +537,7 @@ def main():
     parser.add_argument("arch", nargs="*", metavar="ARCH", help=", ".join(arches))
     parser.add_argument("--timeout", type=float, default=5, help="seconds for each serial response")
     parser.add_argument("--network", action="store_true", help="verify ARM64 NIC via localhost UDP and TCP")
+    parser.add_argument("--musl-sysroot", type=Path, help="run a static AArch64 musl libc program")
     options = parser.parse_args()
     if options.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -340,11 +548,19 @@ def main():
     if options.network and options.arch and "arm64" not in options.arch:
         parser.error("--network requires the arm64 target")
 
+    if options.musl_sysroot is not None:
+        if options.arch and "arm64" not in options.arch:
+            parser.error("--musl-sysroot requires the arm64 target")
+        options.musl_sysroot = options.musl_sysroot.resolve()
+        for name in ("lib/crt1.o", "lib/crti.o", "lib/crtn.o", "lib/libc.a", "include/stdio.h"):
+            if not (options.musl_sysroot / name).is_file():
+                parser.error(f"{options.musl_sysroot} is missing {name}")
+
     success = True
     with tempfile.TemporaryDirectory(prefix="minios-smoke-") as build:
         for arch in options.arch or arches:
             try:
-                smoke(arch, build, options.timeout, options.network)
+                smoke(arch, build, options.timeout, options.network, options.musl_sysroot)
             except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
                 print(f"{arch}: FAIL\n{error}", flush=True)
                 success = False

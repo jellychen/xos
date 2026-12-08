@@ -10,7 +10,6 @@
 #include "../../thread/scoped-blocking-call.h"
 
 #include <array>
-#include <exception>
 #include <istream>
 #include <limits>
 #include <new>
@@ -134,12 +133,13 @@ CopyFileObj(std::istream& source, std::ostream& destination, std::size_t bufferS
             source.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         } catch (const std::bad_alloc&) {
             throw;
-        } catch (const std::exception&) {
-            // A streambuf can rethrow its own exception when badbit is enabled.
+        } catch (const std::ios_base::failure&) {
             // A short read at clean EOF still leaves gcount() bytes to copy.
             if (!source.eof() || source.bad()) {
                 return Error(std::errc::io_error);
             }
+        } catch (...) {
+            return Error(std::errc::io_error);
         }
         try {
             if (source.gcount() > 0 && !destination.write(buffer.data(), source.gcount())) {
@@ -147,7 +147,7 @@ CopyFileObj(std::istream& source, std::ostream& destination, std::size_t bufferS
             }
         } catch (const std::bad_alloc&) {
             throw;
-        } catch (const std::exception&) {
+        } catch (...) {
             return Error(std::errc::io_error);
         }
         if (source.bad() || (source.fail() && !source.eof())) {

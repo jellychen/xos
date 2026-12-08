@@ -6,9 +6,9 @@
 #include "../../../../common/thread/run-loop.h"
 #include "../../../../common/thread/task-queue.h"
 #include "../../../../common/thread/task-runner.h"
+#include "../../../../common/thread/waitable-event.h"
 #include "../../../../common/diagnostics/check.h"
 
-#include <barrier>
 #include <cstddef>
 #include <memory>
 #include <thread>
@@ -63,26 +63,27 @@ void CheckTicketOutlivesRunner() {
 void CheckCancelRacesClaim() {
     constexpr std::size_t kRounds = 512;
     TaskQueue             queue(1);
-    std::barrier          phase(2);
+    WaitableEvent         posted(WaitableEvent::ResetMode::AUTOMATIC);
+    WaitableEvent         dispatched(WaitableEvent::ResetMode::AUTOMATIC);
     unsigned int          runs = 0;
 
-    // The barriers order test observations while leaving cancel and claim free to race.
+    // Publish the task before racing cancel with claim. Observe the count only after dispatch.
     std::thread consumer([&] {
         for (std::size_t round = 0; round < kRounds; ++round) {
-            phase.arrive_and_wait();
+            posted.Wait();
             if (auto task = queue.TryTake()) {
                 std::move(task).Run();
             }
-            phase.arrive_and_wait();
+            dispatched.Signal();
         }
     });
     for (std::size_t round = 0; round < kRounds; ++round) {
         runs              = 0;
         const auto ticket = queue.TryPostCancelable(TaskQueue::Task([&runs] { ++runs; }));
         CHECK(ticket);
-        phase.arrive_and_wait();
+        posted.Signal();
         const bool canceled = ticket.Cancel();
-        phase.arrive_and_wait();
+        dispatched.Wait();
         CHECK(runs == (canceled ? 0u : 1u));
         CHECK(!ticket.IsPending() && !queue.NextDeadline());
     }

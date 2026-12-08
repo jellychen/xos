@@ -71,6 +71,15 @@ bool CheckWaylandInput() {
         std::cerr << "Wayland Compose crossed an editor focus boundary\n";
         return false;
     }
+    if (!first->SetText("alpha beta")) {
+        return false;
+    }
+    first->SetSelection(0, 0);
+    std::cout << "wayland-input: word" << std::endl;
+    if (!waitUntil([&] { return first->GetText() == "beta"; })) {
+        std::cerr << "Wayland word movement or deletion failed\n";
+        return false;
+    }
     return true;
 }
 

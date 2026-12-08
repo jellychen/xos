@@ -268,7 +268,8 @@ public:
      * @brief Draw a gamma sample.
      * @param shape Positive shape parameter.
      * @param scale Positive scale parameter.
-     * @return Sample or a distribution error.
+     * @return Sample, invalid_argument for an invalid parameter, or result_out_of_range
+     *         if the shape exceeds the sampler's numeric range or the sample overflows.
      */
     [[nodiscard]] SampleResult<double> GammaVariate(double shape, double scale) noexcept;
 
@@ -276,7 +277,8 @@ public:
      * @brief Draw a beta sample between zero and one.
      * @param alpha First positive shape.
      * @param beta Second positive shape.
-     * @return Sample or a distribution error.
+     * @return Sample, invalid_argument for an invalid parameter, or result_out_of_range
+     *         if either shape exceeds the underlying gamma sampler's numeric range.
      */
     [[nodiscard]] SampleResult<double> BetaVariate(double alpha, double beta) noexcept;
 

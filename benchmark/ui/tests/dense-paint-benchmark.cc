@@ -187,6 +187,90 @@ bool RunScene(bool custom, int rows, std::ostream& output) {
     return true;
 }
 
+/**
+ * @brief Measure a small moving viewport over a tiled scene with many custom draw callbacks.
+ * @param output Stream receiving initial draw, scrolling and content update timings.
+ * @return True when each viewport contains the expected scene pixels.
+ */
+bool CheckTileViewportWork(std::ostream& output) {
+    constexpr int kRows   = 250;
+    constexpr int kWidth  = 384;
+    constexpr int kHeight = 320;
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(kWidth, kHeight));
+    if (!surface) {
+        return false;
+    }
+    std::size_t draws = 0;
+    bool        alternate = false;
+    const auto color = [&](int row, int column) {
+        return (row + column + alternate) % 2 == 0 ? SK_ColorBLUE : SK_ColorGREEN;
+    };
+    ElementGroup root;
+    for (int row = 0; row < kRows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            auto cell = std::make_shared<CanvasView>();
+            cell->SetDrawHandler([&, row, column](SkCanvas& canvas, const SkRect& bounds) {
+                SkPaint paint;
+                paint.setColor(color(row, column));
+                canvas.drawRect(bounds, paint);
+                ++draws;
+            });
+            Place(*cell, column, row);
+            if (!root.AddChild(std::move(cell))) {
+                return false;
+            }
+        }
+    }
+    root.SetTileCaching(true);
+    root.Layout(SkSize::Make(kColumns * kSide, kRows * kSide));
+    const auto draw = [&](int row, int column, double& time, std::size_t& callbacks) {
+        auto& canvas = *surface->getCanvas();
+        canvas.clear(SK_ColorTRANSPARENT);
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.scale(kScale, kScale);
+        canvas.translate(-column * kSide, -row * kSide);
+        draws            = 0;
+        const auto start = Window::Clock::now();
+        root.Paint(canvas);
+        time      = Millis(Window::Clock::now() - start);
+        callbacks = draws;
+        SkPixmap pixels;
+        return surface->peekPixels(&pixels) && pixels.getColor(1, 1) == color(row, column) &&
+               pixels.getColor(kWidth - 1, kHeight - 1) ==
+                   color(row + (kHeight - 1) / (kSide * kScale),
+                         column + (kWidth - 1) / (kSide * kScale));
+    };
+
+    double      first  = 0;
+    std::size_t initial = 0;
+    if (!draw(0, 0, first, initial)) {
+        return false;
+    }
+    output << "First tiled viewport over " << kColumns * kRows << " elements (ms) " << first
+           << ", draw callbacks " << initial << '\n';
+    for (const bool changing : {false, true}) {
+        std::array<double, kFrames>      elapsed{};
+        std::array<std::size_t, kFrames> callbacks{};
+        for (int frame = 0; frame < kFrames; ++frame) {
+            if (changing) {
+                alternate = !alternate;
+                if (!root.SetCornerRadius(alternate ? .25f : 0.f)) {
+                    return false;
+                }
+            }
+            const int row    = frame * 5 % (kRows - kHeight / (kSide * kScale));
+            const int column = frame * 7 % (kColumns - kWidth / (kSide * kScale));
+            if (!draw(row, column, elapsed[frame], callbacks[frame])) {
+                return false;
+            }
+        }
+        ReportNativeSamples(output, changing ? "Changed tiled viewport" : "Panning tiled viewport",
+                            elapsed, 1000.0 / 60);
+        output << "Maximum viewport draw callbacks " << *std::ranges::max_element(callbacks) << '\n';
+    }
+    return true;
+}
+
 }
 
 /**
@@ -592,6 +676,85 @@ bool CheckNativeSolidRects(SkCanvas& canvas) {
            actualPixels == expectedPixels;
 }
 
+namespace {
+
+/**
+ * @brief Compare sparse viewport recordings against drawing the same scene directly.
+ * @param canvas Destination providing the raster or GPU backend for the test surfaces.
+ * @return True when panning and offscreen changes preserve pixels and cache reuse.
+ */
+bool CheckClippedTileViewport(SkCanvas& canvas) {
+    const auto info      = SkImageInfo::MakeN32Premul(192, 96, SkColorSpace::MakeSRGB());
+    const auto target    = canvas.makeSurface(info);
+    const auto reference = canvas.makeSurface(info);
+    if (!target || !reference) {
+        return false;
+    }
+    const auto bounds = SkRect::MakeWH(2304, 768);
+    const std::array regions{
+        SkRect::MakeXYWH(16, 16, 148, 40), SkRect::MakeXYWH(1616, 16, 148, 40)};
+    std::array colors{SK_ColorRED, SK_ColorGREEN};
+    const auto draw = [&](SkCanvas& destination) {
+        destination.drawColor(0xff17243a);
+        SkPaint paint;
+        for (std::size_t index = 0; index < colors.size(); ++index) {
+            paint.setColor(colors[index]);
+            destination.drawRect(regions[index], paint);
+        }
+    };
+    Detail::TileCache cache;
+    std::uint64_t     revision   = 1;
+    std::size_t       recordings = 0;
+    bool              clipped    = true;
+    const auto        paint      = [&](SkCanvas& destination, std::span<const SkRect> tiles) {
+        ++recordings;
+        clipped &= !tiles.empty() && tiles.size() <= 4;
+        draw(destination);
+    };
+    std::vector<SkColor> actual(info.width() * info.height());
+    std::vector<SkColor> expected(actual.size());
+    const auto compare = [&](float left) {
+        auto& cached = *target->getCanvas();
+        auto& direct = *reference->getCanvas();
+        SkAutoCanvasRestore restoreCached(&cached, true);
+        SkAutoCanvasRestore restoreDirect(&direct, true);
+        for (auto* destination : {&cached, &direct}) {
+            destination->clear(SK_ColorTRANSPARENT);
+            destination->clipRect(SkRect::MakeXYWH(65, 0, 17, 96), SkClipOp::kDifference);
+            destination->translate(.25f - left, .375f);
+            destination->clipRect(bounds);
+        }
+        if (!cache.Draw(cached, bounds, revision, paint)) {
+            return false;
+        }
+        draw(direct);
+        return target->readPixels(info, actual.data(), info.minRowBytes(), 0, 0) &&
+               reference->readPixels(info, expected.data(), info.minRowBytes(), 0, 0) &&
+               actual == expected;
+    };
+    if (!compare(0) || recordings != 1 || !compare(1600) || recordings != 2 ||
+        !compare(0) || recordings != 2 || !compare(1600)) {
+        return false;
+    }
+    colors[0] = SK_ColorBLUE;
+    cache.InvalidateRegion(regions[0], ++revision);
+    if (!compare(1600) || recordings != 2 || !compare(0) || recordings != 3) {
+        return false;
+    }
+    // Consecutive revisions without a damage rectangle exercise clipped immediate painting.
+    colors[0] = SK_ColorCYAN;
+    ++revision;
+    if (!compare(0) || recordings != 4) {
+        return false;
+    }
+    colors[0] = SK_ColorYELLOW;
+    ++revision;
+    return compare(0) && recordings == 5 && compare(0) && recordings == 6 && compare(0) &&
+           recordings == 6 && clipped;
+}
+
+}
+
 /**
  * @brief Compare tile damage and subpixel alignment against direct pixels at four scales.
  * @param canvas Canvas used to create surfaces on the current rendering device.
@@ -703,7 +866,7 @@ bool CheckTileDamageAndScale(SkCanvas& canvas) {
     ++revision;
     colors[0] = SK_ColorCYAN;
     cache.InvalidateRegion(regions[0], ++revision);
-    return compare(2.f, 6.5f, 8.75f) && missing == 0;
+    return compare(2.f, 6.5f, 8.75f) && missing == 0 && CheckClippedTileViewport(canvas);
 }
 
 /**
@@ -758,6 +921,6 @@ bool CheckTilePaint(std::ostream& output) {
                << "p50 " << times[kFrames / 2] << "  p95 " << times[kFrames * 95 / 100 - 1]
                << "  max " << times.back() << '\n';
     }
-    return true;
+    return CheckTileViewportWork(output);
 }
 }

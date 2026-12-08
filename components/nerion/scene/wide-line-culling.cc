@@ -101,10 +101,12 @@ WideLineCulling::WideLineCulling(PixelSize raster, float pixelRatio) noexcept
  * @param geometry Wide-line geometry with immutable endpoint bounds.
  * @param clipFromLocal Centered local-to-clip transform used by the color pass.
  * @param width Logical pixel width of a screen-space stroke.
- * @return Nullopt for a full draw, an empty vector when culled, or ordered visible ranges.
+ * @param selected Nonempty authored interval in the shared stroke stream.
+ * @return Nullopt for the whole interval, an empty vector when culled, or ordered visible ranges.
  */
-std::optional<std::vector<WideLineRange>>
-WideLineCulling::Select(const Geometry& geometry, const Matrix& clipFromLocal, float width) const {
+std::optional<std::vector<DrawRange>>
+WideLineCulling::Select(
+    const Geometry& geometry, const Matrix& clipFromLocal, float width, DrawRange selected) const {
     const float physicalWidth = width * pixel_ratio_;
     if (raster_.width_ <= 0 || raster_.height_ <= 0 || !std::isfinite(physicalWidth)) {
         return std::nullopt;
@@ -124,33 +126,36 @@ WideLineCulling::Select(const Geometry& geometry, const Matrix& clipFromLocal, f
     }
     const auto all = classify(*whole);
     if (all == Visibility::OUTSIDE) {
-        return std::vector<WideLineRange>{};
+        return std::vector<DrawRange>{};
     }
     const auto pages = geometry.WideLinePageBounds();
     if (all == Visibility::INSIDE || pages.empty()) {
         return std::nullopt;
     }
 
-    const auto     count     = static_cast<std::uint32_t>(geometry.WideLineSegments().size());
     constexpr auto kPageSize = Geometry::kWideLineBoundsPageSize;
-    std::vector<WideLineRange> ranges;
-    std::uint32_t              firstVisible = 0;
-    // Close a run only at a rejected page. If none are rejected, the full draw needs no allocation.
-    for (std::uint32_t page = 0; page < pages.size(); ++page) {
+    const auto     end       = selected.first_ + selected.count_;
+    const auto     firstPage = selected.first_ / kPageSize;
+    const auto     lastPage  = (end - 1) / kPageSize;
+    std::vector<DrawRange> ranges;
+    auto                       firstVisible = selected.first_;
+    // Test only pages overlapping the submitted interval. Any visible fragments still retain
+    // their authored order, even if the range starts or ends inside a page.
+    for (auto page = firstPage; page <= lastPage; ++page) {
         if (classify(pages[page]) == Visibility::OUTSIDE) {
             const auto firstHidden = page * kPageSize;
             if (firstVisible < firstHidden) {
                 ranges.push_back({firstVisible, firstHidden - firstVisible});
             }
-            firstVisible = std::min(count, firstHidden + kPageSize);
+            firstVisible = std::min(end, firstHidden + kPageSize);
         }
     }
-    if (firstVisible == 0) {
+    if (firstVisible == selected.first_) {
         return std::nullopt;
     }
     // Flush the trailing range in authored order, including a final partial page.
-    if (firstVisible < count) {
-        ranges.push_back({firstVisible, count - firstVisible});
+    if (firstVisible < end) {
+        ranges.push_back({firstVisible, end - firstVisible});
     }
     return ranges;
 }

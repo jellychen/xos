@@ -75,7 +75,7 @@ void CancelQueued(QueueState& queue, DiagnosticTask& task) noexcept {
         }
         Claim(queue, task);
     }
-    task.result_.set_value(Result{.status_ = Status::CANCELLED});
+    task.Complete(Result{.status_ = Status::CANCELLED});
 }
 
 /**
@@ -118,7 +118,7 @@ public:
      */
     [[nodiscard]] std::future<Result> Submit(DiagnosticJob&& job, XOS::Common::StopToken stop) {
         const auto task   = std::make_shared<DiagnosticTask>(std::move(job));
-        auto       result = task->result_.get_future();
+        auto       result = task->result_->get_future();
 
         // Registration can immediately run the callback, so it must precede locking the queue.
         if (stop.stop_possible()) {
@@ -148,21 +148,22 @@ public:
             }
             Claim(*queue_, *task);
         }
-        task->result_.set_value(Result{.status_ = rejected});
+        task->Complete(Result{.status_ = rejected});
         return result;
     }
 
     /**
      * @brief Admit a job only when the sum of active and pending work leaves a worker available.
      * @param job Invocation to run on the reserved worker.
+     * @param completion Handler called after the worker releases its slot.
      * @return True once a worker slot has been reserved.
      */
-    [[nodiscard]] bool TrySubmit(DiagnosticJob&& job) {
+    [[nodiscard]] bool TrySubmit(DiagnosticJob&& job, DiagnosticCompletion&& completion) {
         const std::lock_guard lock(queue_->mutex_);
         if (queue_->closing_ || queue_->active_ + queue_->pending_.size() >= workers_.size()) {
             return false;
         }
-        auto task       = std::make_shared<DiagnosticTask>(std::move(job));
+        auto task       = std::make_shared<DiagnosticTask>(std::move(job), std::move(completion));
         task->position_ = queue_->pending_.insert(queue_->pending_.end(), task);
         queue_->ready_.notify_one();
         return true;
@@ -192,7 +193,7 @@ private:
                 task = queue_->pending_.front();
                 Claim(*queue_, *task);
             }
-            task->result_.set_value(Result{.status_ = Status::CANCELLED});
+            task->Complete(Result{.status_ = Status::CANCELLED});
         }
 
         for (auto& worker : workers_) {
@@ -231,11 +232,7 @@ private:
                 const std::lock_guard lock(queue_->mutex_);
                 --queue_->active_;
             }
-            if (failure) {
-                task->result_.set_exception(failure);
-            } else {
-                task->result_.set_value(std::move(result));
-            }
+            task->Complete(std::move(result), std::move(failure));
         }
     }
 
@@ -281,10 +278,11 @@ std::future<Result> QueueDiagnostic(DiagnosticJob job, XOS::Common::StopToken st
 /**
  * @brief Submit an invocation only when an existing worker can take it without waiting.
  * @param job Owned diagnostic invocation.
+ * @param completion Owned handler called for admitted work.
  * @return True when the job reserves a worker slot.
  */
-bool TryQueueDiagnostic(DiagnosticJob job) {
-    return SharedWorkerPool().TrySubmit(std::move(job));
+bool TryQueueDiagnostic(DiagnosticJob job, DiagnosticCompletion completion) {
+    return SharedWorkerPool().TrySubmit(std::move(job), std::move(completion));
 }
 
 }  // namespace XOS::LinkProbe::Detail

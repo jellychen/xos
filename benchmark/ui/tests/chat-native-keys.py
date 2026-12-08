@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -53,6 +54,24 @@ def run_chat(binary, backend, options):
 
 def run_in_private_display(binary, backend, options):
     """Select an isolated native stack with a working window manager and US keyboard."""
+    def supporting_window(*window):
+        status = subprocess.run(
+            ["xprop", *window, "_NET_SUPPORTING_WM_CHECK"],
+            capture_output=True, text=True, timeout=3,
+            env={**os.environ, "LC_ALL": "C"})
+        if status.returncode != 0:
+            return None
+        match = re.search(r"window id # (0x[0-9a-fA-F]+)\b", status.stdout)
+        return match.group(1) if match else None
+
+    def window_manager_ready():
+        window = supporting_window("-root")
+        # EWMH requires the live child to point back to itself. Openbox can leave the
+        # root property behind when it exits on the dedicated benchmark display.
+        return window is not None and supporting_window("-id", window) == window
+
+    if backend == "x11" and window_manager_ready():
+        raise RuntimeError("Use a private X11 display without a running window manager.")
     os.environ.update(LC_ALL="C.UTF-8", XMODIFIERS="@im=none", XKB_DEFAULT_LAYOUT="us")
     subprocess.run(["setxkbmap", "-layout", "us"], check=True, timeout=3)
     with TemporaryDirectory(prefix="nxr-chat-keys-", dir="/tmp") as scratch:
@@ -68,12 +87,6 @@ def run_in_private_display(binary, backend, options):
         with open(Path(scratch) / "session.log", "w+") as log:
             with child(command, stdout=log, stderr=subprocess.STDOUT) as desktop:
                 if backend == "x11":
-                    def window_manager_ready():
-                        status = subprocess.run(
-                            ["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"],
-                            capture_output=True, timeout=3)
-                        return b"window id" in status.stdout
-
                     await_ready(desktop, window_manager_ready)
                 else:
                     def compositor_ready():
@@ -98,10 +111,11 @@ def main(arguments):
     if private:
         arguments = arguments[1:]
     options = arguments[2:]
-    if len(arguments) < 2 or arguments[1] not in ("x11", "wayland") or options not in (
-        [], ["--verify-performance"]
+    workload = options[1:] if options[:1] == ["--200k"] else options
+    if len(arguments) < 2 or arguments[1] not in ("x11", "wayland") or workload not in (
+        [], ["--rolling"], ["--verify-performance"], ["--rolling", "--verify-performance"]
     ):
-        print("Usage: chat-native-keys.py UI_CHAT_DEMO x11|wayland [--verify-performance]",
+        print("Usage: chat-native-keys.py UI_CHAT_DEMO x11|wayland [--200k] [--rolling] [--verify-performance]",
               file=sys.stderr)
         return 2
     binary = str(Path(arguments[0]).resolve(strict=True))

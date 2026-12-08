@@ -6,9 +6,12 @@
 #ifndef NXR_UI_RENDERER_TEXT_TEXT_PARAGRAPH_H
 #define NXR_UI_RENDERER_TEXT_TEXT_PARAGRAPH_H
 
+#include "../../platform/accessibility-text-line.h"
+
 #include "include/core/SkRefCnt.h"
 
 #include <memory>
+#include <optional>
 
 class SkCanvas;
 class SkPicture;
@@ -64,6 +67,24 @@ public:
      * @pre The slot contains a paragraph.
      */
     void Layout(float width);
+
+    /**
+     * @brief Read the number of wrapped lines from the existing shape.
+     * @return Line count including the insertion line of an empty paragraph.
+     */
+    [[nodiscard]] std::size_t GetVisualLineCount() const noexcept;
+
+    /**
+     * @brief Locate a line in the current paragraph at its existing wrap width.
+     * @param query Whether to resolve a line number or a UTF-16 offset.
+     * @param position Zero-based value within the paragraph.
+     * @param length Paragraph length in UTF-16 code units.
+     * @return Paragraph-local line and its half-open UTF-16 range.
+     */
+    [[nodiscard]] std::optional<AccessibilityTextLine> GetVisualLine(
+        AccessibilityTextLineQuery query,
+        std::size_t                position,
+        std::size_t                length) const noexcept;
 
     /**
      * @brief Paint using the destination clip to select commands for long paragraphs.

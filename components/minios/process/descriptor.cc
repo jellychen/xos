@@ -14,8 +14,8 @@ namespace XOS::MiniOS::Detail {
 namespace {
 
 // The console resources live for the boot session, regardless of their reference counts.
-constinit OpenDescription g_input{DescriptorKind::CONSOLE_IN, 0, nullptr};
-constinit OpenDescription g_output{DescriptorKind::CONSOLE_OUT, 0, nullptr};
+constinit OpenDescription g_input{DescriptorKind::CONSOLE_IN, 0, nullptr, Abi::kReadOnly};
+constinit OpenDescription g_output{DescriptorKind::CONSOLE_OUT, 0, nullptr, Abi::kWriteOnly};
 
 }  // namespace
 
@@ -160,6 +160,12 @@ int CopyDescriptor(Process& process, uint64_t source, uint64_t target) noexcept 
  */
 void InitializeDescriptors(Process& process, const Process* parent) noexcept {
     if (parent == nullptr) {
+        if (g_input.references_ == 0) {
+            g_input.status_ = Abi::kReadOnly;
+        }
+        if (g_output.references_ == 0) {
+            g_output.status_ = Abi::kWriteOnly;
+        }
         process.descriptors_[0].Attach(g_input, 0);
         process.descriptors_[1].Attach(g_output, 0);
         process.descriptors_[2].Attach(g_output, 0);

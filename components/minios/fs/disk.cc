@@ -6,6 +6,7 @@
 #include "fs/disk.h"
 
 #include "drivers/virtio-block.h"
+#include "fs/checksum.h"
 #include "kernel/text.h"
 
 namespace XOS::MiniOS::Detail {
@@ -45,24 +46,6 @@ constinit uint64_t g_revision = 0;
 constinit bool     g_writable = false;
 constinit bool     g_attached = false;
 constinit Inode    g_staging[kInodeCount]{};
-
-/**
- * @brief Computes a CRC over the supplied bytes without lookup tables.
- * @param input Readable buffer.
- * @param length Number of bytes covered.
- * @return CRC-32 of the buffer.
- */
-uint32_t Checksum(const void* input, unsigned length) noexcept {
-    const auto* bytes = static_cast<const uint8_t*>(input);
-    uint32_t    crc   = 0xffffffffu;
-    for (unsigned index = 0; index < length; ++index) {
-        crc ^= bytes[index];
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            crc = crc >> 1 ^ (0xedb88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
-}
 
 /**
  * @brief Checks that a stored basename is terminated and has no separators.

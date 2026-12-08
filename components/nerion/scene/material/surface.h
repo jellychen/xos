@@ -289,6 +289,10 @@ public:
         if (const auto* sprite = SpriteSettings()) {
             return sprite->alpha_map_;
         }
+        if (unlit_.alpha_mode_ != MeshBasicOptions::AlphaMode::OPAQUE_ALPHA &&
+            std::holds_alternative<std::monostate>(shading_)) {
+            return unlit_.alpha_map_;
+        }
         return empty;
     }
 
@@ -403,6 +407,16 @@ public:
     }
 
     /**
+     * @brief Borrow forward map defaults even when this draw uses mapped unlit shading.
+     * @return Authored lighting inputs or the shared neutral defaults.
+     */
+    [[nodiscard]] const MeshLitParameters& ForwardSurface() const noexcept {
+        static const MeshLitParameters neutral{};
+        const auto* surface = Surface();
+        return surface ? *surface : neutral;
+    }
+
+    /**
      * @brief Return whether the surface receives scene lighting.
      */
     [[nodiscard]] bool Lit() const noexcept {
@@ -440,10 +454,21 @@ public:
     }
 
     /**
+     * @brief Check whether a basic material needs independent coverage or baked map bindings.
+     * @return True only when at least one map contributes to the camera output.
+     */
+    [[nodiscard]] bool MappedUnlit() const noexcept {
+        return std::holds_alternative<std::monostate>(shading_) &&
+               (unlit_.light_map_ || (unlit_.ao_map_ && unlit_.ao_map_intensity_ != 0.0f) ||
+                (unlit_.alpha_map_ && unlit_.alpha_mode_ != MeshBasicOptions::AlphaMode::OPAQUE_ALPHA &&
+                 (Transparent() || alpha_hash_ || alpha_to_coverage_ || UnlitAlphaThreshold() > 0)));
+    }
+
+    /**
      * @brief Return whether the draw needs the forward surface shader.
      */
     [[nodiscard]] bool UsesSurfaceShader() const noexcept {
-        return !std::holds_alternative<std::monostate>(shading_);
+        return !std::holds_alternative<std::monostate>(shading_) || MappedUnlit();
     }
 
     /**
@@ -464,25 +489,31 @@ public:
 
     /**
      * @brief Pack the linear tint and alpha contribution of an unlit material.
-     * @return RGB tint and uniform opacity, including tint alpha in texture-alpha mode.
+     * @return RGB tint and uniform opacity, including tint alpha for hashed or blended textures.
      */
     [[nodiscard]] Color UnlitTint() const noexcept {
-        const float baseAlpha =
-            unlit_.alpha_mode_ == MeshBasicOptions::AlphaMode::TEXTURE_ALPHA ? color_.a_ : 1.0f;
+        const bool  usesTextureAlpha =
+            alpha_hash_ || unlit_.alpha_mode_ == MeshBasicOptions::AlphaMode::TEXTURE_ALPHA;
+        const float baseAlpha = usesTextureAlpha ? color_.a_ : 1.0f;
         return {color_.r_, color_.g_, color_.b_, baseAlpha * Opacity()};
     }
 
     /**
-     * @brief Fold the base tint alpha into the texture sample's mask threshold.
-     * @return -2 for texture alpha, -1 for opaque, or the minimum sampled alpha for a mask.
+     * @brief Resolve the unlit cutoff in the coverage domain used by this pass.
+     * @param shadow Whether the pass uses only the original texture mask for shadows.
+     * @return -2 for texture alpha, -1 for opaque, or a positive mask cutoff.
      */
-    [[nodiscard]] float UnlitAlphaThreshold() const noexcept {
+    [[nodiscard]] float UnlitAlphaThreshold(bool shadow = false) const noexcept {
         using AlphaMode = MeshBasicOptions::AlphaMode;
         if (unlit_.alpha_mode_ == AlphaMode::TEXTURE_ALPHA) {
             return -2.0f;
         }
         if (unlit_.alpha_mode_ == AlphaMode::OPAQUE_ALPHA || !(unlit_.alpha_cutoff_ > 0.0f)) {
             return -1.0f;
+        }
+        if (alpha_hash_ && !shadow) {
+            // The camera hashes the combined texture, tint and opacity.
+            return unlit_.alpha_cutoff_;
         }
         // A nonpositive base alpha cannot pass a positive mask cutoff.
         return color_.a_ > 0.0f ? unlit_.alpha_cutoff_ / color_.a_ : 2.0f;
@@ -526,10 +557,10 @@ public:
 
     /**
      * @brief Decide whether the draw needs the depth-sorted transparent queue.
-     * @return True for authored alpha, partial opacity, or a non-normal blend over opaque color.
+     * @return True for explicit transparency, a non-normal blend or ordinary partial opacity.
      */
     [[nodiscard]] bool Transparent() const noexcept {
-        return (transparent_ || opacity_ < 1.0f ||
+        return (transparent_ || (!alpha_hash_ && opacity_ < 1.0f) ||
                 (blending_ > MaterialBlendMode::NORMAL && blending_ <= MaterialBlendMode::CUSTOM)) &&
                !PacksDepth();
     }

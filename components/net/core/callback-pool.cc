@@ -47,14 +47,19 @@ public:
      * @throws std::bad_alloc If the queue cannot grow.
      */
     void Post(std::function<void()> task) {
+        bool wake;
         {
             const std::lock_guard lock(mutex_);
             if (stopping_) {
                 throw Error(ErrorKind::CANCELLED, "Net callback dispatcher is shutting down");
             }
+            wake = tasks_.empty();
             tasks_.push_back(std::move(task));
         }
-        ready_.notify_one();
+        // Only an empty queue can leave the worker asleep.
+        if (wake) {
+            ready_.notify_one();
+        }
     }
 
 private:
@@ -108,8 +113,8 @@ CallbackDispatcher& Dispatcher() {
  * @return Process-wide HTTP callback admission state.
  */
 CallbackPool& CallbackPool::Http() {
+    static constinit CallbackPool pool;
     Dispatcher();
-    static CallbackPool pool;
     return pool;
 }
 
@@ -118,8 +123,8 @@ CallbackPool& CallbackPool::Http() {
  * @return Process-wide WebSocket callback admission state.
  */
 CallbackPool& CallbackPool::WebSocket() {
+    static constinit CallbackPool pool;
     Dispatcher();
-    static CallbackPool pool;
     return pool;
 }
 
@@ -128,8 +133,8 @@ CallbackPool& CallbackPool::WebSocket() {
  * @return Process-wide packet capture callback state.
  */
 CallbackPool& CallbackPool::Capture() {
+    static constinit CallbackPool pool;
     Dispatcher();
-    static CallbackPool pool;
     return pool;
 }
 

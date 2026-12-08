@@ -67,8 +67,7 @@ int main(int argc, char** argv) {
 
     std::string error;
     const auto  console = std::dynamic_pointer_cast<ConsoleView>(BuildLayoutXml(
-        R"xml(<ConsoleView prompt="debug&gt;" placeholder="输入命令"
-            max-lines="20000" font-size="14" />)xml",
+        R"xml(<ConsoleView prompt="debug@pet:~$" max-lines="20000" font-size="14" />)xml",
         {},
         error));
     if (!console) {
@@ -76,7 +75,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     const auto window = app->OpenWindow(
-        {.title_      = "调试控制台",
+        {.title_      = "PET 调试终端",
          .width_      = 760,
          .height_     = 440,
          .min_width_  = 360,

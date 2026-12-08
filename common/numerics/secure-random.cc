@@ -3,6 +3,8 @@
  * @brief Connects native entropy sources to unbiased numeric sampling.
  */
 
+#include "../files/large-file-offsets.h"
+
 #include "secure-random.h"
 
 #include <algorithm>

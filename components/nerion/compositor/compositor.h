@@ -7,6 +7,7 @@
 #define NXR_COMPOSITOR_COMPOSITOR_H
 
 #include "composition-target.h"
+#include "shared-morph-geometry.h"
 #include "view-image.h"
 #include "../adapter/frame.h"
 #include "../postprocess/pass/saved-targets.h"
@@ -204,6 +205,11 @@ private:
      * @brief Pooled arrays for the current GPU submission.
      */
     Frame frame_;
+
+    /**
+     * @brief Retained raster geometry for heavily reused instance poses on this renderer.
+     */
+    SharedMorphGeometry shared_morph_;
 
     /**
      * @brief Post-effect checkpoints shared across this renderer's View and frame stacks.

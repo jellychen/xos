@@ -38,6 +38,57 @@ ssize_t write(int fd, const void* buffer, size_t count) MINIOS_POSIX_NOEXCEPT;
 ssize_t read(int fd, void* buffer, size_t count) MINIOS_POSIX_NOEXCEPT;
 
 /**
+ * @brief Reads at a file position without changing the shared offset.
+ * @param fd Open regular file.
+ * @param buffer Writable destination.
+ * @param count Number of bytes requested.
+ * @param offset Nonnegative file offset in bytes.
+ * @return Bytes read, zero at EOF, or -1 with errno set.
+ */
+ssize_t pread(int fd, void* buffer, size_t count, off_t offset) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Writes at a file position without changing the shared offset.
+ * @param fd Open regular file with write access.
+ * @param buffer Readable source.
+ * @param count Number of bytes requested.
+ * @param offset Nonnegative file offset in bytes.
+ * @return Bytes written or -1 with errno set.
+ */
+ssize_t pwrite(int fd, const void* buffer, size_t count, off_t offset) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Sets a named regular file's length.
+ * @param path NUL-terminated pathname.
+ * @param length Nonnegative size in bytes.
+ * @return Zero or -1 with errno set.
+ */
+int truncate(const char* path, off_t length) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Sets an open regular file's length without changing its shared offset.
+ * @param fd Open file with write access.
+ * @param length Nonnegative size in bytes.
+ * @return Zero or -1 with errno set.
+ */
+int ftruncate(int fd, off_t length) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Commits writes and necessary metadata for the descriptor.
+ * @param fd Open filesystem descriptor.
+ * @return Zero or -1 with errno set.
+ */
+int fdatasync(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Fills a small buffer with bytes from the system entropy source.
+ * @param buffer Writable output buffer.
+ * @param length Requested number of bytes, at most 256.
+ * @return Zero on success or -1 with errno set.
+ */
+int getentropy(void* buffer, size_t length) MINIOS_POSIX_NOEXCEPT;
+
+/**
  * @brief Changes the current byte position of a regular file description.
  * @param fd Open descriptor.
  * @param offset Signed offset in bytes.
@@ -107,6 +158,43 @@ int dup2(int fd, int target) MINIOS_POSIX_NOEXCEPT;
 int execve(const char* path, char* const argv[], char* const envp[]) MINIOS_POSIX_NOEXCEPT;
 
 /**
+ * @brief Creates a process with copied memory and shared open descriptions.
+ * @return The child PID in the parent, zero in the child or -1 on failure.
+ */
+pid_t fork(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Waits until a caught signal returns.
+ * @return -1 with errno set to EINTR after a handler.
+ */
+int pause(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Returns the calling process's parent ID.
+ */
+pid_t getppid(void) MINIOS_POSIX_NOEXCEPT;
+/**
+ * @brief Returns the calling process's group ID.
+ */
+pid_t getpgrp(void) MINIOS_POSIX_NOEXCEPT;
+/**
+ * @brief Returns pid's group ID, using the caller when pid is zero.
+ */
+pid_t getpgid(pid_t pid) MINIOS_POSIX_NOEXCEPT;
+/**
+ * @brief Assigns pid to group, using POSIX zero defaults for either argument.
+ */
+int setpgid(pid_t pid, pid_t group) MINIOS_POSIX_NOEXCEPT;
+/**
+ * @brief Returns pid's session ID, using the caller when pid is zero.
+ */
+pid_t getsid(pid_t pid) MINIOS_POSIX_NOEXCEPT;
+/**
+ * @brief Makes the caller the leader of a new session and process group.
+ */
+pid_t setsid(void) MINIOS_POSIX_NOEXCEPT;
+
+/**
  * @brief Returns the caller's process ID.
  * @return Positive process ID.
  */
@@ -155,6 +243,28 @@ char* getcwd(char* buffer, size_t size) MINIOS_POSIX_NOEXCEPT;
  * @return Zero or -1 with errno set.
  */
 int unlinkat(int dirfd, const char* path, int flags) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Tests whether a descriptor represents a terminal.
+ * @param fd Candidate descriptor.
+ * @return One for a terminal, zero with errno otherwise.
+ */
+int isatty(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Returns the process group in the foreground of the controlling terminal.
+ * @param fd Open terminal descriptor.
+ * @return Process group ID or -1 with errno.
+ */
+pid_t tcgetpgrp(int fd) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Assigns a same-session process group to the controlling terminal's foreground.
+ * @param fd Open terminal descriptor.
+ * @param group Live process group ID in the controlling session.
+ * @return Zero or -1 with errno.
+ */
+int tcsetpgrp(int fd, pid_t group) MINIOS_POSIX_NOEXCEPT;
 
 MINIOS_POSIX_END
 

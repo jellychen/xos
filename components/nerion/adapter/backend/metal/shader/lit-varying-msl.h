@@ -24,6 +24,7 @@ struct LitVarying {
     float4 volumeUv;
     float4 vertexColor;
     float2 clipDepth;
+    float3 hashPosition;
 };
 )msl";
 

@@ -70,6 +70,7 @@ struct EventLooper::Impl {
                 return;
             }
             queue->native_timer_due_.reset();
+            queue->native_timer_deferrals_ = 0;
         } else {
             using Milliseconds = std::chrono::milliseconds;
             constexpr auto kMaximumDelay =

@@ -36,6 +36,8 @@ VulkanBuffer::VulkanBuffer(
                 requirements.memoryTypeBits,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
         };
+        host_cached_ = (context.MemoryFlags(allocation.memoryTypeIndex) &
+                        VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
         CheckVulkan(
             vkAllocateMemory(device_, &allocation, nullptr, &memory_),
             "Allocating Vulkan readback memory");

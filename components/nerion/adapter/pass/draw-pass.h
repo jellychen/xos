@@ -103,6 +103,15 @@ struct DrawPass {
     std::optional<unsigned> transmission_source_{};
 
     /**
+     * @brief Find the shared boundary for opaque raster and the later forward range.
+     * @return Absolute draw-list offset. An unsplit pass returns its end.
+     */
+    [[nodiscard]] std::size_t OpaqueEnd() const noexcept {
+        return screen_lighting_ ? screen_lighting_->opaque_end_
+                                : transmission_start_.value_or(first_ + count_);
+    }
+
+    /**
      * @brief Check whether only back faces are eligible at this location in the auxiliary raster.
      * @param index Absolute index in the submission's draw list.
      * @return True in the captured transmission range after opaque depth has been written.

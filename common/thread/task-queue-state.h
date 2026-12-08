@@ -215,6 +215,7 @@ struct TaskQueueState {
     std::optional<TaskQueue::TimePoint> native_timer_due_;
     void*                               native_timer_context_ = nullptr;
     void (*native_timer_dispatch_)(void*)                     = nullptr;
+    unsigned native_timer_deferrals_ = 0;  ///< Consecutive turns yielded by a due timer.
 
     // Capacity includes unpublished tasks. They have separate keys until made ready.
     TaskQueueBucket::PlainTasks     reserved_tasks_;

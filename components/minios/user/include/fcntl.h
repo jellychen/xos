@@ -29,6 +29,8 @@
 #define F_DUPFD 0
 #define F_GETFD 1
 #define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
 #define F_DUPFD_CLOEXEC 1030
 
 /**
@@ -51,7 +53,7 @@ MINIOS_POSIX_EXTERN int openat(int dirfd, const char* path, int flags, ...) MINI
 /**
  * @brief Applies a supported descriptor flag or duplication command.
  * @param fd File descriptor.
- * @param command F_GETFD, F_SETFD, F_DUPFD or F_DUPFD_CLOEXEC.
+ * @param command Descriptor flags, file status flags or descriptor duplication operation.
  * @return Command result, or -1 with errno set.
  */
 MINIOS_POSIX_EXTERN int fcntl(int fd, int command, ...) MINIOS_POSIX_NOEXCEPT;

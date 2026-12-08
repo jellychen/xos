@@ -53,6 +53,18 @@ struct ChatMessage {
      * @brief Premeasured height for longer user messages, or zero for a sample row.
      */
     float height_ = 0;
+
+    /**
+     * @brief Compute the estimated extent used by the virtual history list.
+     * @return Logical row height, including caption and spacing.
+     */
+    [[nodiscard]] float GetHeight() const noexcept {
+        return height_ > 0         ? height_
+               : !photo_.empty()   ? 195.f
+               : text_.size() > 85 ? 105.f
+               : text_.size() > 42 ? 82.f
+                                   : 65.f;
+    }
 };
 
 }

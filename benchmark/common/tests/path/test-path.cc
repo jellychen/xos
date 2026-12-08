@@ -5,6 +5,7 @@
 
 #include "../../../../common/path/path.h"
 #include "../../../../common/diagnostics/check.h"
+#include "../../../../common/files/enumerator.h"
 #include "../../../../common/files/file.h"
 #include "../../../../common/files/temporary-directory.h"
 #include "../../../../common/files/util.h"
@@ -142,6 +143,17 @@ void CheckNativePaths() {
     CHECK(!Exists(broken) && LExists(broken) && IsLink(broken));
     const auto canonical = std::filesystem::canonical(root);
     CHECK(RealPath(link / "..").GetValue() == (canonical / "outer").native());
+
+    // Returning to a resolved directory link does not create another unresolved link chain.
+    auto revisited = root;
+    for (int visit = 0; visit < 300; ++visit) {
+        revisited /= "link/../..";
+    }
+    const auto repeated = RealPath(revisited / "file", RealPathMode::REQUIRE_EXISTING);
+    CHECK(repeated && repeated.GetValue() == (canonical / "file").native());
+    const auto missing = RealPath(revisited / "missing", RealPathMode::ALLOW_MISSING);
+    CHECK(missing && missing.GetValue() == (canonical / "missing").native());
+
     CHECK(
         RealPath(broken, RealPathMode::ALLOW_MISSING).GetValue() ==
         (canonical / "missing").native());
@@ -169,6 +181,34 @@ void CheckNativePaths() {
 #endif
 }
 
+#if defined(__linux__)
+/**
+ * @brief Read large sparse file metadata by path, open handle and directory entry.
+ */
+void CheckLargeFileMetadata() {
+    constexpr std::int64_t kLength = (std::int64_t{1} << 31) + 4096;
+    const auto             scratch = TemporaryDirectory::Create();
+    CHECK(scratch);
+    const auto& root     = scratch.GetValue().Path();
+    const auto  filename = root / "sparse";
+    auto opened = File::Open(filename, {FileAccess::READ_WRITE, FileDisposition::CREATE_EXCLUSIVE});
+    CHECK(opened && !opened.GetValue().SetLength(kLength));
+
+    const auto byPath   = Path::GetSize(filename);
+    const auto byHandle = Path::Stat(opened.GetValue().GetNativeHandle());
+    CHECK(byPath && byPath.GetValue() == kLength);
+    CHECK(byHandle && byHandle.GetValue().size_ == kLength);
+    CHECK(Path::RealPath(filename, Path::RealPathMode::REQUIRE_EXISTING));
+
+    auto directory =
+        FileEnumerator::Open(root, {.error_policy_ = FileEnumerationOptions::ErrorPolicy::STOP});
+    CHECK(directory);
+    const auto entry = directory.GetValue().Next();
+    CHECK(entry && entry.GetValue() && entry.GetValue()->path_ == filename);
+    CHECK(entry.GetValue()->type_ == FileEntryType::FILE && entry.GetValue()->size_ == kLength);
+}
+#endif
+
 }  // namespace
 
 /**
@@ -178,6 +218,9 @@ void TestPath() {
     CheckLexicalPaths();
     CheckExpansion();
     CheckNativePaths();
+#if defined(__linux__)
+    CheckLargeFileMetadata();
+#endif
 }
 
 }  // namespace XOS::Common::Tests

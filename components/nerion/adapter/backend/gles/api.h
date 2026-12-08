@@ -42,6 +42,7 @@ namespace XOS::Nerion::Detail {
 #define NXR_GL_FUNCTIONS(F)                                        \
     F(glGetString, gl_get_string_)                                 \
     F(glGetIntegerv, gl_get_integerv_)                             \
+    F(glGetFloatv, gl_get_floatv_)                                 \
     F(glGetError, gl_get_error_)                                   \
     F(glCreateShader, gl_create_shader_)                           \
     F(glShaderSource, gl_shader_source_)                           \

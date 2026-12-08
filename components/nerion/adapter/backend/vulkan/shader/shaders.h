@@ -27,15 +27,22 @@ layout(location=6) in vec2 uv3;
 layout(location=0) out vec2 texcoord;
 #endif
 layout(push_constant) uniform DrawParameters { mat4 transform; vec4 tint; uvec4 offsets; vec4 baseUv[2]; } drawParameters;
+layout(location=9) out vec3 hashPosition;
 void main() {
+    hashPosition = position;
 #ifdef NXR_MESH_INSTANCES
     const uint start = drawParameters.offsets.x + uint(gl_InstanceIndex) * 13u;
     const mat4 transform = NxrInstanceClip(start, uintBitsToFloat(drawParameters.offsets.yz));
-    gl_Position = transform * vec4(position, 1.0);
-    interpolatedColor = instanceWords[start + 12u];
+    vec3 displaced = position;
+    vec3 normal = vec3(0.0), tangent = vec3(0.0);
 #ifdef NXR_VERTEX_COLORS
-    interpolatedColor *= vertexColor;
+    vec4 color = vertexColor;
+#else
+    vec4 color = vec4(1.0);
 #endif
+    NxrInstanceMorph(start, uint(gl_VertexIndex), displaced, normal, tangent, color);
+    gl_Position = transform * vec4(displaced, 1.0);
+    interpolatedColor = color * instanceWords[start + 12u];
 #else
     gl_Position = drawParameters.transform * vec4(position, 1.0);
 #ifdef NXR_VERTEX_COLORS
@@ -78,15 +85,36 @@ mat4 NxrJoint(uint joint, uint base) {
                 uintBitsToFloat(data[i+2u]), uintBitsToFloat(data[i+3u]));
 }
 
+layout(location=9) out vec3 hashPosition;
 void main() {
+    hashPosition = position;
     const uint index = uint(gl_VertexIndex);
     const uvec4 offsets = drawParameters.offsets;
     vec3 displaced = position;
-    for (uint k = 0; k < (offsets.w & 0x7fffffffu); ++k) {
-        uvec4 entry = data[offsets.z+k];
+#ifdef NXR_VERTEX_COLORS
+    vec4 color = vertexColor;
+#endif
+    uint first = offsets.z;
+    uint count = offsets.w & 0x7fffffffu;
+    if (count != 0u && data[first].z == 0xfffffffdu) {
+        // Even a depth pipeline without color must skip the tagged base multiplier.
+#ifdef NXR_VERTEX_COLORS
+        color.rgb *= uintBitsToFloat(data[first].xyw);
+#endif
+        ++first;
+        --count;
+    }
+    for (uint k = 0; k < count; ++k) {
+        uvec4 entry = data[first+k];
         if (entry.x != 0xffffffffu) {
             displaced += uintBitsToFloat(streams[entry.x+index]).xyz * uintBitsToFloat(entry.w);
         }
+#ifdef NXR_VERTEX_COLORS
+        // The same vertex alpha feeds the camera and the depth-only cutout shader.
+        if (entry.z == 0xfffffffeu) {
+            color += uintBitsToFloat(streams[entry.y+index]) * uintBitsToFloat(entry.w);
+        }
+#endif
     }
     vec4 local = vec4(displaced, 1.0);
     if (offsets.x != 0xffffffffu) {
@@ -99,7 +127,7 @@ void main() {
     }
     gl_Position = drawParameters.transform * local;
 #ifdef NXR_VERTEX_COLORS
-    interpolatedColor = vertexColor;
+    interpolatedColor = color;
 #endif
 #ifdef NXR_TEXTURED
     float channel = drawParameters.baseUv[0].w;
@@ -124,9 +152,22 @@ layout(location=0) in vec2 texcoord;
 #endif
 layout(push_constant) uniform DrawParameters { mat4 transform; vec4 tint; uvec4 offsets; vec4 baseUv[2]; } drawParameters;
 #ifndef NXR_SHADOW_MASK
+layout(location=9) in vec3 hashPosition;
 layout(location=0) out vec4 outputColor;
 #endif
 void main() {
+#ifndef NXR_SHADOW_MASK
+    bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
+    float clipCoverage = NxrCameraCoverage(
+        gl_FragCoord, sceneRaster.clipping, rasterMaterial.clipping, alphaToCoverage);
+    if (clipCoverage == 0.0) {
+        discard;
+    }
+#else
+    if (NxrSceneClipped(gl_FragCoord, rasterMaterial.clipping)) {
+        discard;
+    }
+#endif
     vec4 texel = vec4(1.0);
 #ifdef NXR_TEXTURED
 #ifndef NXR_SHADOW_MASK
@@ -147,15 +188,47 @@ void main() {
     texel *= interpolatedColor;
 #endif
     float threshold = drawParameters.baseUv[1].w;
+#ifndef NXR_SHADOW_MASK
+    if (rasterMaterial.coverage.z > 0.0) {
+        vec4 tint = drawParameters.tint;
+        float alpha = tint.a * texel.a * clipCoverage;
+        if (alphaToCoverage) {
+            alpha = NxrAlphaCoverage(alpha, threshold);
+        }
+        float hash = NxrAlphaHashThreshold(hashPosition);
+        if (alpha < hash || (!alphaToCoverage && alpha < threshold)) {
+            discard;
+        }
+        float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog,
+            (drawParameters.offsets.w & 0x80000000u) != 0u);
+        bool blend = rasterMaterial.coverage.y > 0.0;
+        outputColor = NxrCoverageColor(vec4(texel.rgb * tint.rgb, blend ? alpha : 1.0),
+                                       sceneRaster.fog, visibility, blend);
+        return;
+    }
+    if (alphaToCoverage) {
+        vec4 tint = drawParameters.tint;
+        float coverage = tint.a * clipCoverage * (threshold == -1.0 ? 1.0 : texel.a);
+        float alpha = NxrAlphaCoverage(coverage, threshold);
+        if (alpha == 0.0) {
+            discard;
+        }
+        float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog,
+            (drawParameters.offsets.w & 0x80000000u) != 0u);
+        outputColor = NxrCoverageColor(vec4(texel.rgb * tint.rgb, alpha), sceneRaster.fog,
+                                       visibility, rasterMaterial.coverage.y > 0.0);
+        return;
+    }
+#endif
     if (texel.a < threshold) {
         discard;
     }
 #ifndef NXR_SHADOW_MASK
     float alpha = drawParameters.tint.a * (threshold < -1.0 ? texel.a : 1.0);
-    float visibility = NxrFogVisibility(gl_FragCoord, sceneFog,
+    float visibility = NxrFogVisibility(gl_FragCoord, sceneRaster.fog,
         (drawParameters.offsets.w & 0x80000000u) != 0u);
     outputColor = NxrFogged(vec4(texel.rgb * drawParameters.tint.rgb * alpha, alpha),
-                           sceneFog, visibility);
+                           sceneRaster.fog, visibility);
 #endif
 }
 )glsl";

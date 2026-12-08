@@ -38,6 +38,19 @@ void SetPl011ReceiveInterrupt(uintptr_t base, bool enabled) noexcept;
  */
 void WritePl011(uintptr_t base, uint8_t byte) noexcept;
 
+/**
+ * @brief Checks the receive FIFO without consuming a byte.
+ * @param base UART register base.
+ * @return True when input can be read immediately.
+ */
+[[nodiscard]] bool Pl011Readable(uintptr_t base) noexcept;
+
+/**
+ * @brief Waits for the finite transmit FIFO and shift register to drain.
+ * @param base UART register base.
+ */
+void DrainPl011(uintptr_t base) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

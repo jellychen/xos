@@ -56,8 +56,9 @@ public:
 
     /**
      * @brief Re-evaluate the current window's display mode.
+     * @param topologyChanged True when RandR reported a changed display configuration.
      */
-    void UpdateRefresh() noexcept;
+    void UpdateRefresh(bool topologyChanged = false) noexcept;
 
     /**
      * @brief Native XID, or zero if construction failed.
@@ -65,6 +66,11 @@ public:
     xcb_window_t xid_ = XCB_WINDOW_NONE;
 
 private:
+
+    /**
+     * @brief Retire the previous output's clock so new ticks can be requested.
+     */
+    void ResetPresentClock() noexcept;
 
     /**
      * @brief Set a system cursor or upload a custom ARGB image through XRender.
@@ -241,6 +247,16 @@ private:
      * @brief Latest media-stream counter request serial.
      */
     std::uint32_t present_serial_ = 0;
+
+    /**
+     * @brief RandR output used for the current drawable metrics.
+     */
+    std::uint64_t output_id_ = 0;
+
+    /**
+     * @brief True when the current output returns invalid Present timing data.
+     */
+    bool present_clock_invalid_ = false;
 
     /**
      * @brief Latest native media-stream counter used to target the adjacent refresh.

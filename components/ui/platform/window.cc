@@ -176,6 +176,60 @@ std::optional<std::u16string> Window::GetAccessibilityTextRange(
 }
 
 /**
+ * @brief Forward an accessibility geometry query to the current window client.
+ * @param element Borrowed candidate editor.
+ * @param first First UTF-16 code unit in the range.
+ * @param count UTF-16 length, or zero for an insertion point.
+ * @return Visible window-local bounds when the client can resolve them.
+ */
+std::optional<SkRect> Window::GetAccessibilityTextBounds(
+    const Element& element,
+    std::size_t    first,
+    std::size_t    count) const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibilityTextBounds(element, first, count);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Forward a visual line query to the active window client.
+ * @param element Borrowed candidate editor.
+ * @param query Whether to resolve a line number or a UTF-16 offset.
+ * @param position Zero-based value for the requested query.
+ * @return Visual line with its committed range when available.
+ */
+std::optional<AccessibilityTextLine> Window::GetAccessibilityTextLine(
+    const Element&             element,
+    AccessibilityTextLineQuery query,
+    std::size_t                position) const {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->GetAccessibilityTextLine(element, query, position);
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Forward a selection change while the window accepts accessibility actions.
+ * @param element Borrowed candidate editor.
+ * @param first First UTF-16 code unit in the selection.
+ * @param count UTF-16 selection length.
+ * @return True when the live client accepted the selection.
+ */
+bool Window::SetAccessibilityTextSelection(Element& element, std::size_t first, std::size_t count) {
+    if (!IsClosed() && !IsInputBlocked()) {
+        if (const auto client = client_.lock()) {
+            return client->SetAccessibilityTextSelection(element, first, count);
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Read a row through the current client without consulting a realized view.
  * @param list Owning accessible element.
  * @param row Logical identity supplied by the adapter.
@@ -861,6 +915,16 @@ void Window::SignalVSync(
         }
         ScheduleWork();
     }
+}
+
+/**
+ * @brief Wake the window to process damage after its native clock becomes unusable.
+ */
+void Window::DiscardNativeVSync() noexcept {
+    ResetVSync();
+    vsync_paint_requested_ = false;
+    const auto cancelled   = std::exchange(vsync_callbacks_, {});
+    ScheduleWork();
 }
 
 /**

@@ -64,10 +64,15 @@ std::wstring ToWide(std::string_view text) {
  * @brief Translate Win32 virtual keys to portable editor actions.
  * @param key Win32 virtual key.
  * @param editor True when printable text is directed to an editor.
+ * @param shift True while the native Shift modifier is held.
  * @return Portable command if the virtual key is used for editing or focus.
  */
-std::optional<TextCommand> GetCommand(WPARAM key, bool editor) {
-    if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+std::optional<TextCommand> GetCommand(WPARAM key, bool editor, bool shift) {
+    // AltGr can report both Ctrl and Alt while producing a printable character.
+    const bool control =
+        (GetKeyState(VK_CONTROL) & 0x8000) != 0 && (GetKeyState(VK_MENU) & 0x8000) == 0;
+    const bool word = control && editor;
+    if (control) {
         if (key == 'C' || key == VK_INSERT) {
             return TextCommand::COPY;
         }
@@ -81,29 +86,29 @@ std::optional<TextCommand> GetCommand(WPARAM key, bool editor) {
             return TextCommand::SELECT_ALL;
         }
         if (key == 'Z') {
-            return (GetKeyState(VK_SHIFT) & 0x8000) ? TextCommand::REDO : TextCommand::UNDO;
+            return shift ? TextCommand::REDO : TextCommand::UNDO;
         }
         if (key == 'Y') {
             return TextCommand::REDO;
         }
     }
-    if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+    if (shift) {
         if (key == VK_INSERT) {
             return TextCommand::PASTE;
         }
-        if (key == VK_DELETE) {
+        if (key == VK_DELETE && !word) {
             return TextCommand::CUT;
         }
     }
     switch (key) {
-    case VK_LEFT:   return TextCommand::LEFT;
-    case VK_RIGHT:  return TextCommand::RIGHT;
+    case VK_LEFT:   return word ? TextCommand::PREVIOUS_WORD_START : TextCommand::LEFT;
+    case VK_RIGHT:  return word ? TextCommand::NEXT_WORD_START : TextCommand::RIGHT;
     case VK_UP:     return TextCommand::UP;
     case VK_DOWN:   return TextCommand::DOWN;
     case VK_HOME:   return TextCommand::HOME;
     case VK_END:    return TextCommand::END;
-    case VK_BACK:   return TextCommand::BACKSPACE;
-    case VK_DELETE: return TextCommand::DELETE_FORWARD;
+    case VK_BACK:   return word ? TextCommand::DELETE_WORD_BACKWARD : TextCommand::BACKSPACE;
+    case VK_DELETE: return word ? TextCommand::DELETE_WORD_FORWARD : TextCommand::DELETE_FORWARD;
     case VK_RETURN: return TextCommand::ENTER;
     case VK_TAB:    return TextCommand::TAB;
     case VK_ESCAPE: return TextCommand::ESCAPE;
@@ -364,18 +369,12 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         break;
     case kVerticalBlankResult:
-        if (wParam == display_generation_) {
+        if (output_ && wParam == display_generation_) {
             if (lParam) {
                 SignalVSync();
             } else {
-                // An unplug or driver failure invalidates a pending display tick.
-                ResetVSync();
-                if (output_) {
-                    output_->Release();
-                    output_ = nullptr;
-                }
-                // A frame may have been waiting exclusively for the failed native result.
-                RequestFrame();
+                std::exchange(output_, nullptr)->Release();
+                DiscardNativeVSync();
             }
         }
         return 0;
@@ -487,14 +486,15 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             return 0;
         }
         break;
-    case WM_KEYDOWN:
-        if (const auto command = GetCommand(wParam, editor_enabled_)) {
-            const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    case WM_KEYDOWN: {
+        const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if (const auto command = GetCommand(wParam, editor_enabled_, shift)) {
             if (DispatchTextInput(MakeTextCommand(*command, shift))) {
                 return 0;
             }
         }
         break;
+    }
     case WM_CHAR:
         if (canceling_composition_) {
             return 0;
@@ -556,8 +556,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         return 0;
     }
     case WM_DISPLAYCHANGE:
-        monitor_ = nullptr;
-        UpdateMetrics();
+        UpdateMetrics(true);
         RequestFrame();
         break;
     case WM_MOVE:
@@ -634,8 +633,9 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
 
 /**
  * @brief Cache DPI and active monitor mode whenever Win32 reports a change.
+ * @param displayChanged True when the current monitor's display configuration changed.
  */
-void Win32Window::UpdateMetrics() noexcept {
+void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
     RECT rect{};
     GetClientRect(handle_, &rect);
     const auto previous    = metrics_;
@@ -645,7 +645,7 @@ void Win32Window::UpdateMetrics() noexcept {
     metrics_.pixel_height_ = iconic ? 0 : rect.bottom - rect.top;
     metrics_.scale_        = dpi ? dpi / 96.f : 1.f;
     const auto handle      = MonitorFromWindow(handle_, MONITOR_DEFAULTTONEAREST);
-    if (handle != monitor_) {
+    if (displayChanged || handle != monitor_) {
         UpdateOutput(handle);
         metrics_.refresh_hz_ = 0;
         MONITORINFOEXW monitor{};
@@ -674,9 +674,13 @@ void Win32Window::UpdateMetrics() noexcept {
 void Win32Window::UpdateOutput(HMONITOR monitor) noexcept {
     ++display_generation_;
     ResetVSync();
-    if (output_) {
-        output_->Release();
-        output_ = nullptr;
+    const XOS::Common::ScopeExit discardUnavailable([this]() noexcept {
+        if (!output_) {
+            DiscardNativeVSync();
+        }
+    });
+    if (auto* previous = std::exchange(output_, nullptr)) {
+        previous->Release();
     }
     monitor_ = monitor;
     if (!monitor_) {
