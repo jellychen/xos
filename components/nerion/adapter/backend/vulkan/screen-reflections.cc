@@ -62,13 +62,16 @@ void VulkanScreenReflections::Prepare(const Frame& frame, VulkanFrameSlot& slot)
         // descriptor valid in that case, without creating a per-pass fallback image.
         const auto& source      = Texture::ImageSource(pass->environment_);
         const auto* environment = source ? &slot.textures_->OverlayAt(*source) : nullptr;
+        const auto envView = pass->environment_target_
+            ? slot.targets_[*pass->environment_target_]->color_.view_
+            : environment ? environment->image_.view_ : snapshot;
         pipeline_.BindReflection(
             slot.reflections_[index],
             {snapshot,
              target.Depth().view_,
              target.normal_->view_,
              target.responses_[true]->view_,
-             environment ? environment->image_.view_ : snapshot},
+             envView},
             environment ? environment->sampler_ : VK_NULL_HANDLE,
             data);
         ++index;

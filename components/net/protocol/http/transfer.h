@@ -135,8 +135,9 @@ public:
     /**
      * @brief Publish the response or report a rejected HTTP status.
      * @param result Final libcurl result code.
+     * @param cookieFailure Persistence failure to report if the transfer otherwise succeeds.
      */
-    void Complete(CURLcode result);
+    void Complete(CURLcode result, const std::exception_ptr& cookieFailure);
 
     /**
      * @brief Complete the operation through its error path.

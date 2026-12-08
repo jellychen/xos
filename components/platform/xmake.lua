@@ -128,7 +128,7 @@ target("platform_backend")
     add_includedirs("..", {public = true})
     add_headerfiles("(adapter.h)", "(backend/api.h)", "(backend/backend.h)", "(backend/result.h)", "(backend/status.h)", "(backend/status/*.h)", "(backend/system/*.h)", "(backend/schedule.h)", "(backend/schedule/*.h)", "(backend/desktop/*.h)",
         "(backend/files/file-event.h)", "(backend/files/file-watch-options.h)", "(backend/files/file-watch-subscription.h)", {prefixdir = "platform"})
-    add_files("backend/backend.cc", "backend/status.cc", "backend/status/status-subscription.cc", "backend/schedule.cc", "backend/desktop-internal.cc",
+    add_files("backend/backend.cc", "backend/status.cc", "backend/status/status-subscription.cc", "backend/schedule.cc", "backend/desktop-internal.cc", "backend/desktop-shortcut.cc",
         "backend/desktop/global-shortcut-subscription.cc", "backend/desktop/global-input-subscription.cc", "backend/desktop/tray-item.cc",
         "backend/files/file-watch-subscription.cc", "backend/system/environment-variable.cc", "backend/system/storage-volume-info.cc",
         "backend/impls/generic/posix-directories.cc")
@@ -140,6 +140,14 @@ target("platform_backend")
         end
     end
 
+    if is_plat("windows", "mingw", "linux", "macosx", "bsd", "solaris", "haiku", "android", "harmony") then
+        add_defines("NXR_PLATFORM_HAS_DESKTOP_SHORTCUT")
+    end
+    if is_plat("linux", "bsd", "solaris") then
+        add_files("backend/impls/generic/xdg-desktop-shortcut.cc")
+    elseif is_plat("haiku") then
+        add_files("backend/impls/haiku/desktop-shortcut.cc")
+    end
     if is_plat("windows", "mingw", "linux", "macosx") then
         add_files("backend/files/file-snapshot.cc")
         add_defines("NXR_PLATFORM_HAS_FILE_WATCH", "NXR_PLATFORM_HAS_PROCESS_LIST", "NXR_PLATFORM_HAS_GLOBAL_INPUT")
@@ -190,7 +198,11 @@ target("platform_backend")
         add_rules("nxr.platform.linux-tray")
     elseif is_plat("harmony") then
         add_files("backend/impls/harmonyos/*.cc")
-        add_syslinks("dl", {public = true})
+        add_defines("NXR_PLATFORM_HAS_ASYNC_DESKTOP_SHORTCUT_QUERY")
+        add_syslinks("dl", "ace_napi.z", {public = true})
+        add_headerfiles("(backend/impls/harmonyos/host/desktop-shortcut-binding.h)", {prefixdir = "platform"})
+        add_installfiles("backend/impls/harmonyos/host/(desktop-shortcuts.ets)",
+            {prefixdir = "share/nxr/platform/harmonyos-host"})
     elseif is_plat("android") then
         set_runtimes("c++_shared")
         set_symbols("hidden")

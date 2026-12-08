@@ -37,6 +37,16 @@ Result<ProcessHandle, std::error_code> OpenProcessNull([[maybe_unused]] bool for
 }
 
 /**
+ * @brief Reject native handle redirection on an unsupported host.
+ * @param handle Unused native handle.
+ * @return Unsupported-operation error.
+ */
+Result<ProcessHandle, std::error_code> DuplicateProcessStream(
+    [[maybe_unused]] ProcessHandle handle) {
+    return Result<ProcessHandle, std::error_code>::Failure(UnsupportedStream());
+}
+
+/**
  * @brief Release no resources on the unsupported backend.
  * @param handle Unused endpoint.
  */
@@ -49,8 +59,9 @@ void CloseProcessStream([[maybe_unused]] ProcessHandle handle) noexcept {
  * @param output Unchanged destination buffer.
  * @return Unsupported-operation error.
  */
-ProcessTransfer ReadProcessStream([[maybe_unused]] ProcessHandle handle,
-                                  [[maybe_unused]] std::span<char> output) noexcept {
+ProcessTransfer ReadProcessStream(
+    [[maybe_unused]] ProcessHandle   handle,
+    [[maybe_unused]] std::span<char> output) noexcept {
     return ProcessTransfer::Failure(UnsupportedStream());
 }
 
@@ -60,9 +71,22 @@ ProcessTransfer ReadProcessStream([[maybe_unused]] ProcessHandle handle,
  * @param input Unused source buffer.
  * @return Unsupported-operation error.
  */
-ProcessTransfer WriteProcessStream([[maybe_unused]] ProcessHandle handle,
-                                   [[maybe_unused]] std::string_view input) noexcept {
+ProcessTransfer WriteProcessStream(
+    [[maybe_unused]] ProcessHandle    handle,
+    [[maybe_unused]] std::string_view input) noexcept {
     return ProcessTransfer::Failure(UnsupportedStream());
+}
+
+/**
+ * @brief Report that no native stream wait is available.
+ * @param endpoints Unused endpoints.
+ * @param deadline Unused limit.
+ * @return Unsupported-operation error.
+ */
+std::error_code WaitForProcessStreams(
+    [[maybe_unused]] const std::array<ProcessHandle, 3>& endpoints,
+    [[maybe_unused]] std::optional<Deadline>             deadline) noexcept {
+    return UnsupportedStream();
 }
 
 }  // namespace XOS::Common::Detail

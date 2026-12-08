@@ -126,6 +126,21 @@ bool CheckListHeightIndex();
  */
 bool CheckListHeightPerformance(std::ostream& output);
 
+/**
+ * @brief Verify WebView integration using the installed native browser.
+ * @param kind Desktop backend selected for this run.
+ * @return True when the browser and Skia pass the release fixture.
+ */
+bool CheckNativeWebView(BackendKind kind, bool layered);
+
+#if defined(__linux__)
+/**
+ * @brief Check the native descriptor wait and the separate GLib dispatch phase.
+ * @return True on successful readiness and callback ordering.
+ */
+bool CheckLinuxEventPoll();
+#endif
+
 #if defined(__APPLE__)
 /**
  * @brief Route Quartz contact and momentum packets through a real AppKit drawing view.
@@ -7301,6 +7316,33 @@ void CheckNative(BackendKind kind) {
  * @return Zero if all checks pass.
  */
 int main(int argc, char** argv) {
+#if defined(__linux__)
+    if (argc == 2 && std::string_view(argv[1]) == "--linux-event-poll") {
+        XOS::UI::Require(XOS::UI::CheckLinuxEventPoll(), "poll desktop and GLib sources safely");
+        std::cout << "Linux desktop poll checks passed\n";
+        return 0;
+    }
+#endif
+    if (argc > 1 && std::string_view(argv[1]) == "--native-web-view") {
+        using namespace XOS::UI;
+        auto kind = BackendKind::AUTOMATIC;
+        bool layered = false;
+        if (argc == 3 && std::string_view(argv[2]) == "x11") {
+            kind = BackendKind::X11;
+        } else if (argc == 3 && std::string_view(argv[2]) == "wayland") {
+            kind = BackendKind::WAYLAND;
+#if defined(_WIN32)
+        } else if (argc == 3 && std::string_view(argv[2]) == "layered") {
+            layered = true;
+#endif
+        } else if (argc != 2) {
+            std::cerr << "Usage: ui_tests --native-web-view [x11|wayland|layered]\n";
+            return 1;
+        }
+        Require(CheckNativeWebView(kind, layered), "run installed native WebView alongside Skia");
+        std::cout << "Native WebView release check passed\n";
+        return 0;
+    }
 #if defined(__APPLE__)
     if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-scroll-routing") {
         const auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);

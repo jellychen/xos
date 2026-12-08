@@ -58,6 +58,12 @@ using ProcessExitResult = Result<Process::ExitStatus, std::error_code>;
 [[nodiscard]] std::error_code CheckProcessLaunch() noexcept;
 
 /**
+ * @brief Locate the native command interpreter for an explicit shell launch.
+ * @return Absolute shell path or a native or unsupported-operation error.
+ */
+[[nodiscard]] Result<std::filesystem::path, std::error_code> ProcessShellExecutable();
+
+/**
  * @brief Initialize child resources after starting the executable.
  * @param state Empty state reserved by the caller before launch.
  * @param executable Validated absolute target path.
@@ -70,7 +76,7 @@ using ProcessExitResult = Result<Process::ExitStatus, std::error_code>;
     ProcessState&                     state,
     const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments,
-    const ProcessLaunchSettings* settings);
+    const ProcessLaunchSettings*      settings);
 
 /**
  * @brief Observe exit using the platform clock and process wait primitive.
@@ -85,9 +91,10 @@ using ProcessExitResult = Result<Process::ExitStatus, std::error_code>;
 /**
  * @brief Request termination through the native child handle or exclusively reaped PID.
  * @param state Owned child state with no observed exit.
+ * @param force True for immediate termination, false for the platform's normal signal.
  * @return Empty status or a native error.
  */
-[[nodiscard]] std::error_code TerminateNative(const ProcessState& state) noexcept;
+[[nodiscard]] std::error_code TerminateNative(const ProcessState& state, bool force) noexcept;
 
 /**
  * @brief Close native resources or transfer an unfinished POSIX child to its reaper.

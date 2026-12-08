@@ -33,9 +33,8 @@ namespace {
  * @throws Error With the operation and system message.
  */
 [[noreturn]] void Fail(const char* action, int code) {
-    throw Error(
-        ErrorKind::TRANSPORT,
-        std::string(action) + ": " + std::error_code(code, std::system_category()).message());
+    const std::error_code error(code, std::system_category());
+    throw Error(ErrorKind::TRANSPORT, std::string(action) + ": " + error.message(), error);
 }
 
 /**

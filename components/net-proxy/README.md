@@ -212,7 +212,7 @@ python3 benchmark/net-proxy/release-check.py
 python3 benchmark/net-proxy/release-check.py --archive build/net-proxy-release/sdk.zip
 ```
 
-脚本在临时目录构建、运行回归、安装并迁移 SDK，用独立 CMake 项目重新编译和运行，再验证卸载。`--archive` 在运行验证通过后生成 ZIP 并输出 SHA-256。交叉构建可以指定 `--build-only`、相应的 `--xmake-arg` 和 `--cmake-toolchain`，结果只覆盖构建、安装和链接。
+脚本在临时目录构建、运行回归、安装并迁移 SDK，用独立 CMake 项目重新编译和运行，再验证卸载。启用了 GSettings 的原生构建还会用 `glib-compile-schemas` 创建内存测试配置，验证 IPv6 代理、精确恢复、外部修改冲突和不兼容 schema。发行带 GNOME 代理的包时可加 `--require-gsettings`，要求这组测试必须运行。`--archive` 在运行验证通过后生成 ZIP 并输出 SHA-256。交叉构建可以指定 `--build-only`、相应的 `--xmake-arg` 和 `--cmake-toolchain`，结果只覆盖构建、安装和链接。
 
 ## 收发性能
 

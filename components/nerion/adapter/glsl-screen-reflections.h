@@ -146,8 +146,10 @@ void main() {
                 if (environment.x > 0.0) {
                     float lobe = roughness * roughness;
                     vec3 direction = NxrReflectionUnit(mix(ray, normal, lobe * lobe));
+                    direction = NxrEnvironmentBoxDirection(direction, origin, environmentBox[0],
+                        environmentBox[1].xyz, environmentBox[2].xyz);
                     fallback = environment.x * NxrEnvironmentRadiance(
-                        environmentImage, direction, roughness, environment.yz);
+                        environmentImage, direction, roughness, environment);
                 }
 
                 // Exchange only the primary specular term. Preserve scene alpha and other lobes.

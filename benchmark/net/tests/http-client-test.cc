@@ -1395,11 +1395,44 @@ void TestCookieWriteRetry(const ClientOptions& options) {
     Client client(options);
     std::filesystem::create_directory(options.cookie_file_);
     ExpectError([&] { static_cast<void>(client.Get("/late-cookie")); }, ErrorKind::COOKIE_STORAGE);
+    auto missing = client.GetAsync("/missing");
+    try {
+        static_cast<void>(Take(missing, "HTTP status was lost while saving cookies"));
+        throw std::runtime_error("HTTP 404 unexpectedly succeeded while the cookie jar was blocked");
+    } catch (const Error& error) {
+        Expect(error.Kind() == ErrorKind::HTTP && error.Status() == 404 && error.GetResponse() &&
+                   error.GetResponse()->body_ == "missing",
+               "Cookie storage failure masked the HTTP response");
+    }
+    auto truncated = client.GetAsync("/fault-chunk");
+    ExpectError([&] { Take(truncated, "Truncated response did not settle"); }, ErrorKind::TRANSPORT);
+    ExpectError([&] { static_cast<void>(client.Get("/download-binary", {.max_response_body_bytes_ = 1})); },
+                ErrorKind::RESPONSE_TOO_LARGE);
     ExpectError([&] { client.ClearCookies(); }, ErrorKind::COOKIE_STORAGE);
     std::filesystem::remove(options.cookie_file_);
     Expect(client.Get("/private/cookies").body_ == "session=late", "failed save lost the cookie");
     Expect(std::filesystem::is_regular_file(options.cookie_file_), "failed save was not retried");
     client.ClearCookies();
+}
+
+/**
+ * @brief Verify that work waiting during an upgrade inherits the terminal handshake failure.
+ * @param endpoint Plain WebSocket fixture origin.
+ */
+void TestWebSocketHandshakeFailure(std::string_view endpoint) {
+    WebSocketClient socket({.headers_ = {{"X-Test", "websocket"}}, .handshake_timeout_ = 350ms,
+                            .send_timeout_ = 3s, .receive_timeout_ = 3s});
+    auto opening = socket.ConnectAsync(std::string(endpoint) + "/ws-handshake-timeout");
+    auto sending = socket.SendTextAsync("queued during upgrade");
+    auto reading = socket.ReceiveAsync();
+    ExpectError([&] { Take(opening, "WebSocket upgrade did not settle"); }, ErrorKind::TIMEOUT);
+    ExpectError([&] { Take(sending, "WebSocket send survived the failed upgrade"); }, ErrorKind::TIMEOUT);
+    ExpectError([&] { Take(reading, "WebSocket read survived the failed upgrade"); }, ErrorKind::TIMEOUT);
+    auto reconnected = socket.ConnectAsync(std::string(endpoint) + "/ws");
+    Take(reconnected, "WebSocket reconnect stalled");
+    Expect(socket.IsOpen(), "WebSocket did not recover after the failed upgrade");
+    auto closing = socket.CloseAsync();
+    Take(closing, "WebSocket did not close after reconnecting");
 }
 
 /**
@@ -1411,7 +1444,15 @@ void TestCookieFileOwnership(ClientOptions options) {
         Client owner(options);
         auto alias = options;
         alias.cookie_file_ = options.cookie_file_.parent_path() / "." / options.cookie_file_.filename();
-        ExpectError([&] { Client competing(alias); }, ErrorKind::COOKIE_STORAGE);
+        try {
+            Client competing(alias);
+            throw std::runtime_error("another client acquired the same cookie jar");
+        } catch (const Error& error) {
+            Expect(error.Kind() == ErrorKind::COOKIE_STORAGE && error.SystemCode() &&
+                       error.SystemCode().category() == std::system_category() &&
+                       error.CurlCode() == 0,
+                   "competing cookie jar lost the underlying lock error");
+        }
     }
     {
         Client reopened(options);
@@ -2026,6 +2067,7 @@ int main(int argc, char** argv) {
         Net::TestHttpCancellation(options);
         Net::TestHttpCallbacks(options);
         const auto ws = "ws" + std::string(std::string_view(argv[1]).substr(4));
+        Net::TestWebSocketHandshakeFailure(ws);
         Net::TestWebSocketFutureReceive(ws);
         Net::TestWebSocketCancelSyncUpgrade(options, ws);
         Net::TestWebSocketCrossedClose(options, ws);

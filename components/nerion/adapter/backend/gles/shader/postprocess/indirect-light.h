@@ -9,6 +9,7 @@
 #include "../../../../glsl-emissive-diffuse.h"
 #include "../../../../glsl-screen-diffuse.h"
 #include "../../../../glsl-screen-response.h"
+#include "../../../../indirect-history-shading.h"
 
 #include <string>
 
@@ -30,6 +31,7 @@ uniform highp sampler2D depthImage;
 uniform highp sampler2D normalImage;
 uniform highp usampler2D responseImage;
 uniform highp sampler2D emitterImage;
+uniform highp sampler2D previousImage;
 uniform mat4 worldToClip;
 uniform mat4 clipToWorld;
 uniform vec4 trace;
@@ -44,7 +46,12 @@ vec4 ReadEmitter(uint index) {
 #endif
 )glsl")
         .append(glslScreenResponse).append(glslEmissiveDiffuse)
-        .append(glslScreenDiffuse);
+        .append(glslScreenDiffuse)
+        .append(glslIndirectHistoryInputs)
+        .append("#ifdef NXR_GI_TEMPORAL\n")
+        .append(indirectHistoryKernel)
+        .append("#endif\n")
+        .append(glslIndirectHistoryMain);
 }
 
 }  // namespace XOS::Nerion::Detail

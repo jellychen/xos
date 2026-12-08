@@ -40,6 +40,7 @@ class Dialog;
 class ElementHost;
 class WindowClient;
 class WebView;
+struct KeyEvent;
 struct PointerEvent;
 struct TextInputEvent;
 struct ToolPopupPlacement;
@@ -436,6 +437,13 @@ protected:
      * @return True if consumed by the registered client.
      */
     bool DispatchTextInput(const TextInputEvent& event);
+
+    /**
+     * @brief Offer a native key to the current scene client.
+     * @param event Borrowed key data.
+     * @return True when the client consumed the key.
+     */
+    bool DispatchKeyInput(const KeyEvent& event);
 
     /**
      * @brief Retire the client's composition before dismissing the platform input context.

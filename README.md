@@ -106,7 +106,7 @@ cmake --install build/subscriber --config Release --prefix build/subscriber-sdk
 
 在终端打开项目文件夹，复制对应的一行。需要先安装 Python 3、xmake 3.0 或更新版本，以及支持 C++20 的编译器。[Python 下载](https://www.python.org/downloads/) · [xmake 安装说明](https://xmake.io/guide/quick-start.html#installation)
 
-**macOS / Linux**
+**macOS / Linux / BSD / Solaris**
 
 ```sh
 python3 benchmark/ipc/try-ipc.py
@@ -120,7 +120,7 @@ py -3 benchmark/ipc/try-ipc.py
 
 直接运行就能用示例路径体验。想试自己的文件，把文件拖到命令末尾再按回车。看到 **IPC 体验成功**，就表示主实例已收到文件路径。构建、启动和清理会自动完成，中途可按 `Ctrl+C` 取消。
 
-应用接入时，两端用 `Endpoint::Named()` 约定同一个名字，再用 `SendText()` 和 `ReceiveText()` 收发文本。[接入示例与错误处理](components/ipc/README.md#在应用中使用)
+应用接入时，两端用 `Endpoint::Named()` 约定同一个名字，用 `TextServer::Start()` 和 `RequestTextAsync()` 注册接收和回复回调。Android、HarmonyOS 和 Apple 移动端传入应用私有目录。[系统支持与接入示例](components/ipc/README.md#系统支持)
 
 ## 系统代理与虚拟网卡
 
@@ -289,6 +289,10 @@ Wine 的追加实现会先读取文件长度，再按该偏移写入。为避免
 
 进程后端位于 `common/process/backend/`。Windows 的进程句柄、Android 的启动错误回传、Linux 的进程描述符和 macOS 的环境读取分别在各自目录。共享的 POSIX 参数、等待和回收逻辑位于 `posix/`，没有通用子进程启动能力的平台使用 `unsupported/`。
 
+`<common/process/subprocess.h>` 提供 `XOS::Common::Subprocess::Run`、`Call`、`CheckCall`、`CheckOutput` 和 `Popen`。通过 `RunOptions` 传入工作目录、替换环境、标准输入和超时。标准流可以继承、使用管道、重定向到空设备或借用文件句柄，标准错误也可以合并到标准输出。默认按字节读写，设置 `text_` 后使用 UTF-8 并把捕获的换行统一为 LF。
+
+`Popen::Communicate()` 会同时处理输入和两条输出流，超时后可继续读取已保留的输出。`Run()` 遇到超时会终止并回收子进程，错误对象包含已捕获的字节。`RunShell()` 和 `Popen::StartShell()` 显式调用系统 Shell，命令按 Shell 语法解析。常规 `Run()` 和 `Popen::Start()` 接收独立参数。[Python subprocess](https://docs.python.org/3/library/subprocess.html)
+
 ```cpp
 #include <common/strings/split.h>
 #include <common/strings/transform.h>
@@ -320,11 +324,13 @@ python3 benchmark/run-clean.py --common_only=y -m release -- xmake test common_t
 
 发行验收可用 `python3 benchmark/common/release-check.py`。它运行 Release 回归，安装并移动 SDK，再单独编译每个公开头文件，最后从独立 CMake 工程运行链接测试。
 
-使用 Clang 和同版本的 LLVM 工具可运行覆盖率验收。命令生成 `coverage.txt` 和 `coverage.json`，纳入当前构建配置中有覆盖数据的 Common 自维护源码。行、函数或分支未达到 100% 时命令以失败退出。各平台应在自己的构建配置与运行环境中采集数据。
+使用 Clang 和同版本的 LLVM 工具可运行覆盖率验收。`coverage.txt` 和 `coverage.json` 汇总当前构建配置中有覆盖数据的 Common 自维护源码。`coverage-detail.txt` 包含执行次数及分支的两个结果，可用于定位具体缺口。`coverage-inventory.json` 列出有覆盖记录和未测量的文件，包括当前平台未编入的后端及没有独立运行记录的头文件。行、函数或分支未达到 100% 时命令以失败退出。各平台应在自己的构建配置与运行环境中采集数据。
 
 ```sh
 python3 benchmark/common/coverage-check.py --output-dir build/common-coverage
 ```
+
+桌面验收可加 `--window-tracking`，把窗口事件跟踪测试的执行记录合并进同一份报告。Linux 需要 Xvfb、twm 和 xdotool。
 
 用 `xmake install -o <SDK目录> common` 安装后，把 Common SDK 和相同目标平台的 Abseil 安装前缀加入消费工程的 `CMAKE_PREFIX_PATH`。也可以分别设置 `XOSCommon_DIR` 和 `absl_DIR`，指向各自的 CMake 包目录。导入目标提供 C++20、公开头文件、平台宏和链接依赖。启用 oneTBB 构建的 SDK 还会查找目标平台的 oneTBB CMake 包。
 
@@ -794,6 +800,8 @@ GI 对可见表面的一次漫反射去噪，并在世界空间对均匀发光�
 
 SSR 命中时按粗糙度、射线距离和深度置信度混合反射，未命中时保留 IBL。GLES 和 Vulkan 将材质响应打包到一张可复用的颜色附件，SSR 与 GI 共享反射写入前的场景快照。光照效果处理完成后，再捕获供玻璃采样的场景颜色。全部不透明材质都达不到反射条件时，可以跳过 SSR。
 
+当环境来自室内探针时，可以通过 `Scene::SetEnvironmentBox()` 指定房间边界。SSR 用同一套局部探针采样计算替换前的反射，镜头移动或射线离开屏幕时仍可读取已捕获的环境。用法见[室内局部反射](#室内局部反射)。
+
 传入 `std::nullopt` 可以逐项关闭，传入空列表可以关闭图像后处理。GI 和 AO 可通过 `downsample_` 选择半分辨率或四分之一分辨率采样，SSR 可通过 `max_steps_` 调节追踪预算。一般离屏表面的间接光和时域累积仍待实现。 [Lumen 技术说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine)
 
 ```sh
@@ -906,6 +914,8 @@ python3 benchmark/run-clean.py -m release --angle_headers="$ANGLE_HEADERS" --vul
 ```
 
 Apple M4 上的 Metal、ANGLE GLES 和 Vulkan/MoltenVK 均通过 Skia View Tree、HDR 与 Alpha、保留图层更新及小数边界重采样用例。两帧共导出 24 张 PNG。每个后端的角色轮廓有 34,411 个像素随动画变化，舞台与 HUD 在两帧间逐像素一致。统一线性采样后，跨后端整帧平均 RGB 通道差的最大值从 `0.28489/255` 降到 `0.03463/255`。独立图层和整帧的最大 Alpha 差为 `1/255`。
+
+接入室内局部反射后，用同时启用 GLES、Metal 和 Vulkan 的 Ganesh 重新跑完同一组动画与合成测试。六个后端配对与姿势的整帧平均 RGB 差均低于 `0.033/255`，整帧 Alpha 逐字节一致。
 
 ## 构建和测试
 
@@ -1489,6 +1499,95 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
 ```
 
 Apple M4 上，Metal、GLES（ANGLE）和 Vulkan 的六组对照画面逐字节一致。与 Three.js r187 的 ANGLE Metal 参考相比，三种立方贴图混合的区域逐字节一致，整帧最大通道差为 `1/255`。与 SwiftShader 参考相比，整帧平均 RGB 差为 `0.0129/255`，超过 `8/255` 的像素占 `0.0208%`。
+
+### 实时立方体反射
+
+`CubeCamera::Update(renderer, scene)` 在同一设备上捕获六个方向，复用一张面缓冲，在六面提交成功后一起发布。Lambert 和 Phong 材质可以长期持有 `GetTexture()` 返回的句柄。采集时可用相机图层跳过反射物体。采集场景里的反射材质读取上一次发布的贴图，因此可以安全地更新同一目标。选用 `CubeRenderTarget(size, true)` 保留 HDR 辐射值。 [Three.js r187 CubeCamera](https://github.com/mrdoob/three.js/blob/r187/src/cameras/CubeCamera.js)
+
+```cpp
+#include <nerion/scene/camera/cube.h>
+#include <nerion/scene/material/phong.h>
+
+using namespace XOS::Nerion;
+auto target = std::make_shared<CubeRenderTarget>(128);
+auto probe = std::make_shared<CubeCamera>(0.1f, 50.0f, target);
+probe->position_.Set(0, 1, 0);
+captureScene.Add(probe);
+
+MeshPhongMaterial chrome;
+chrome.env_map_ = target->GetTexture();
+chrome.combine_ = MeshEnvironmentParameters::Combine::MIX;
+probe->Update(renderer, captureScene);
+// Use chrome on meshes in the display scene.
+```
+
+在输入场景或探针移动时更新。以下测试核对六个面和偏轴方向的初始帧与更新帧，也检查 HDR 保留和失败回退。对每个设备按初始帧、更新帧的顺序传入 PPM。
+
+```sh
+xmake run render_tests --backend=metal --cube-camera --output="$reference_dir/cube-initial.ppm"
+xmake run render_tests --backend=metal --cube-camera-updated --output="$reference_dir/cube-updated.ppm"
+node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --cube-camera "$reference_dir/cube-initial.ppm" "$reference_dir/cube-updated.ppm"
+```
+
+### 实时 PBR 环境光
+
+在首次捕获前调用 `GetEnvironment()`，把同一个探针连接到任意使用它的场景。六个方向合成后，GPU 使用可复用的源金字塔和滤波图集生成六层线性辐射值。金属反射、清漆和间接漫反射共用图集。完成一次更新后，原始贴图和滤波结果一起发布。使用 `CubeRenderTarget(size, true)` 可保留高于 1 的线性亮度。
+
+```cpp
+#include <nerion/scene/camera/cube.h>
+
+using namespace XOS::Nerion;
+auto target = std::make_shared<CubeRenderTarget>(64, true);
+auto probe = std::make_shared<CubeCamera>(0.1f, 50.0f, target);
+displayScene.environment_ = target->GetEnvironment();
+probe->Update(renderer, captureScene);
+```
+
+对照场景包含六种粗糙度的金属与清漆。两张图使用同一台相机，第二次更新改变场景颜色以验证环境光刷新。
+
+```sh
+xmake run render_tests --backend=metal --cube-environment --output="$reference_dir/pbr-initial.ppm"
+xmake run render_tests --backend=metal --cube-environment-updated --output="$reference_dir/pbr-updated.ppm"
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --cube-environment "$reference_dir/pbr-initial.ppm" "$reference_dir/pbr-updated.ppm"
+```
+
+性能测试使用 32 像素立方体面和 384×128 输出，预热 6 帧后测量 24 帧。每帧修改探针中的颜色，计时覆盖六面采集、预滤波、最终绘制和同步读回。Three.js r187 的自动 PMREM 将此尺寸的输入滤波为至少 256 像素的面。 [Three.js r187 PMREMGenerator](https://github.com/mrdoob/three.js/blob/r187/src/extras/PMREMGenerator.js)
+
+```sh
+xmake run render_tests --backend=metal --cube-environment-bench
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs \
+    "$reference_dir/node_modules/three" --cube-environment-bench
+```
+
+Apple M4 上，两个状态的三后端输出逐字节一致。与 Chrome 的 Three.js r187 参考相比，平均 RGB 差分别是 `0.2543/255` 和 `0.2374/255`，最大单通道差为 `4/255`。按重复运行的 p50 中位数计算，Metal 为 1.72 ms，GLES（ANGLE Metal）为 1.84 ms，Vulkan（MoltenVK）为 2.27 ms，Three.js（ANGLE Metal）为 10.85 ms。加速比分别为 6.31×、5.89×、4.78×，适用于该实时探针场景与测试设置。
+
+### 室内局部反射
+
+室内环境贴图可以用轴对齐的世界坐标包围盒做视差校正。金属和清漆的反射射线先从接收面找到与盒子的交点，再从探针采集点指向这个交点取样。SSR 与材质使用同一反射基线。整个过程复用已有的环境图集和 SSR 附件。
+
+```cpp
+using namespace XOS::Nerion;
+displayScene.environment_ = target->GetEnvironment();
+displayScene.SetEnvironmentBox(EnvironmentBox{
+    .minimum_ = {-3, 0, -4},
+    .maximum_ = {3, 3, 4},
+    .capture_position_ = {0, 1.5f, 0},
+});
+probe->position_ = {0, 1.5f, 0};
+probe->Update(renderer, captureScene);
+```
+
+盒子应贴合探针中墙面的位置，采集点必须在盒内。移动探针后重新采集，并同步设置新的采集点。盒外的接收面继续使用按方向采样的环境反射。漫反射 IBL 沿用原有的法线方向积分。传入 `std::nullopt` 可关闭局部投影。
+
+回归用例把两个彩色面放在相机后方，在两个相机位置比较远处采样和局部投影。测试同时检查金属、清漆、平移后固定世界点的颜色、SSR 未命中、参数回退和关闭后恢复原图。
+
+```sh
+xmake run render_tests --backend=metal --environment-box --output="$reference_dir/environment-box.ppm"
+```
+
+在 Apple M4 上，Metal、ANGLE GLES 与 Vulkan/MoltenVK 输出的 384×256 线性 RGB 图集逐字节一致。三个后端也通过了启用 Ganesh 的 View Tree、HDR、Alpha 和图层复用回归。
 
 ### 点光和聚光的距离衰减
 

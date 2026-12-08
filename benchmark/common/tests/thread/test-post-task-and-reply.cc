@@ -155,6 +155,29 @@ void CheckQueueRejectionAndCancellation() {
     WaitableEvent   release(ResetMode::MANUAL);
     TaskRunner      worker(1, 1);
     const auto      never = [] { CHECK(false); };
+    CHECK(
+        PostTaskAndReply(worker, origin, Task{}, Task(never)).GetError() ==
+        std::errc::invalid_argument);
+    CHECK(
+        PostTaskAndReply(worker, origin, Task(never), Task{}).GetError() ==
+        std::errc::invalid_argument);
+    CHECK(
+        PostTaskAndReplyWithResult(
+            worker, origin, OnceCallback<int()>{}, OnceCallback<void(int)>([](int) {
+                CHECK(false);
+            }))
+            .GetError() == std::errc::invalid_argument);
+    CHECK(
+        PostTaskAndReplyWithResult(
+            worker,
+            origin,
+            OnceCallback<int()>([] {
+                CHECK(false);
+                return 0;
+            }),
+            OnceCallback<void(int)>{})
+            .GetError() == std::errc::invalid_argument);
+    CHECK(!environment.NextTaskTime());
     CHECK(origin.TryPost(Task([] {})));
     const auto fullOrigin = PostTaskAndReply(worker, origin, Task(never), Task(never));
     CHECK(!fullOrigin && fullOrigin.GetError() == std::errc::no_buffer_space);

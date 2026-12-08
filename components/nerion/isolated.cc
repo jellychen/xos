@@ -571,6 +571,18 @@ void Isolated::UpdateView(const View& root, PixelSize size, float pixelRatio) {
 }
 
 /**
+ * @brief Record and submit a cube capture independently of the attached surface.
+ * @param camera Capture origin, clipping interval and destination.
+ * @param scene Borrowed source scene evaluated while recording.
+ */
+void Isolated::UpdateCube(const CubeCamera& camera, const Scene& scene) {
+    impl_->RequireRenderThread();
+    impl_->Update([&]() -> const Detail::Frame& {
+        return impl_->compositor_.BuildCube(camera, scene, impl_->FrameClearColor());
+    });
+}
+
+/**
  * @brief Paint a SkiaView using its explicit bounds or the renderer's size when it fills.
  * @param view View that retains the completed drawing on this renderer.
  * @param painter Receives the GPU-backed canvas for the duration of the call.

@@ -5,11 +5,13 @@
 
 #include "../../../../common/diagnostics/check.h"
 #include "../../../../common/json/codec.h"
+#include "../../../../common/json/parser-input.h"
 
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,11 +19,30 @@
 using namespace std::string_view_literals;
 
 namespace XOS::Common::Tests {
+namespace {
+
+/**
+ * @brief Keep lexer offsets and the previous byte consistent across iterator increments.
+ */
+void CheckParserOffset() {
+    constexpr auto kInput   = "x\0!"sv;
+    std::size_t    offset   = 0;
+    auto           position = Detail::JsonInputIterator{kInput.begin(), &offset};
+    const auto     end      = Detail::JsonInputIterator{kInput.end(), &offset};
+    CHECK(position != end && offset == 0);
+    const auto first = position++;
+    CHECK(*first == 'x' && *position == '\x01' && offset == 1);
+    CHECK(*++position == '!' && offset == 2);
+    CHECK(*position++ == '!' && position == end && offset == 3);
+}
+
+}  // namespace
 
 /**
  * @brief Verify JSON grammar, typed values, round-tripping and recursion bounds.
  */
 void TestJson() {
+    CheckParserOffset();
     constexpr auto kDocument =
         R"({"z":[true,null,false],"text":"\u4e2d\ud83d\ude00\u0000\n","integer":9223372036854775807,"decimal":-1.25e2})"sv;
     auto document = XOS::Common::ParseJson(kDocument);
@@ -101,6 +122,29 @@ void TestJson() {
     CHECK(!XOS::Common::WriteJson(outer));
     auto moved = std::move(outer);
     CHECK(outer.IsNull() && moved.GetArray());
+
+    // Copy assignment retains a nested object's data after its original owner is replaced.
+    Value copy;
+    copy = root;
+    CHECK(copy.GetObject() && *copy.FindScalar<double>("decimal") == -125.0);
+    document.GetValue() = Value(std::int64_t{42});
+    CHECK(*copy.FindScalar<std::string>("text") == "\xe4\xb8\xad\xf0\x9f\x98\x80\0\n"sv);
+    const auto* same = &copy;
+    copy             = *same;
+    CHECK(copy.Find("z")->GetArray()->size() == 3);
+    CHECK(!copy.Find("unknown") && !copy.FindScalar<std::string>("decimal"));
+    CHECK(!Value(std::int64_t{42}).GetObject());
+
+    for (const auto invalid :
+         {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        bool rejected = false;
+        try {
+            static_cast<void>(Value(invalid));
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        CHECK(rejected);
+    }
 }
 
 }  // namespace XOS::Common::Tests

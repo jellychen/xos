@@ -5,6 +5,7 @@
 
 #include "../../backend-internal.h"
 #include "../../process-native.h"
+#include "../generic/proc-fields.h"
 #include "../../../../../common/functional/scope-exit.h"
 
 #include <fcntl.h>
@@ -14,7 +15,6 @@
 #include <charconv>
 #include <fstream>
 #include <limits>
-#include <sstream>
 
 namespace XOS::Platform::Internal {
 namespace {
@@ -101,10 +101,11 @@ ReadProcess(std::uint32_t pid, std::optional<std::chrono::seconds> boot, long ti
     }
 
     // comm may contain spaces and closing parentheses. Its final delimiter precedes field 3.
-    std::istringstream          fields(std::string(stat.substr(last + 2)));
-    std::array<std::string, 22> values;
+    auto                             fields = stat.substr(last + 2);
+    std::array<std::string_view, 22> values;
     for (auto& field : values) {
-        if (!(fields >> field)) {
+        field = NextProcField(fields);
+        if (field.empty()) {
             return Unavailable("The procfs process statistics are incomplete");
         }
     }
@@ -143,7 +144,10 @@ ReadProcess(std::uint32_t pid, std::optional<std::chrono::seconds> boot, long ti
     }
     const int status = openat(directory, "status", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (status >= 0) {
-        const auto count = read(status, buffer.data(), buffer.size());
+        ssize_t count;
+        do {
+            count = read(status, buffer.data(), buffer.size());
+        } while (count < 0 && errno == EINTR);
         close(status);
         if (count > 0) {
             const std::string_view contents(buffer.data(), static_cast<std::size_t>(count));

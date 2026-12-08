@@ -3,6 +3,10 @@
  * @brief Exposes explicit unsupported results on targets without a local transport.
  */
 
+#include "target.h"
+
+#if !defined(XOS_IPC_BACKEND_WINDOWS) && !defined(XOS_IPC_BACKEND_POSIX)
+
 #include "native-listener.h"
 
 namespace XOS::Ipc {
@@ -31,8 +35,8 @@ void WaitBeforeConnectRetry([[maybe_unused]] Common::Deadline retryAt) {
  * @return operation_not_supported on this target.
  */
 Result<std::unique_ptr<NativeChannel>> ConnectNative(
-    [[maybe_unused]] const Endpoint&  endpoint,
-    [[maybe_unused]] Common::Deadline deadline) {
+    [[maybe_unused]] const Endpoint& endpoint,
+    [[maybe_unused]] IoDeadline      deadline) {
     return Result<std::unique_ptr<NativeChannel>>::Failure(
         std::make_error_code(std::errc::operation_not_supported));
 }
@@ -49,3 +53,5 @@ Result<std::unique_ptr<NativeListener>> BindNative([[maybe_unused]] const Endpoi
 
 }  // namespace Detail
 }  // namespace XOS::Ipc
+
+#endif  // No native backend

@@ -11,6 +11,11 @@
 namespace XOS::Clipboard::Detail {
 
 /**
+ * @brief Resume queued native work after a synchronous operation releases the clipboard.
+ */
+void ResumeAsyncOperations() noexcept;
+
+/**
  * @brief Nonblocking lease for one clipboard operation, including a suspended browser call.
  */
 class Operation final {
@@ -19,7 +24,7 @@ public:
     /**
      * @brief Try to acquire the clipboard without blocking a UI loop or a host callback.
      */
-    Operation() noexcept : acquired_(!active_.test_and_set(std::memory_order_acquire)) {
+    Operation() noexcept : acquired_(TryAcquire()) {
     }
 
     Operation(const Operation&)            = delete;
@@ -30,7 +35,8 @@ public:
      */
     ~Operation() {
         if (acquired_) {
-            active_.clear(std::memory_order_release);
+            Release();
+            ResumeAsyncOperations();
         }
     }
 
@@ -40,6 +46,21 @@ public:
      */
     [[nodiscard]] explicit operator bool() const noexcept {
         return acquired_;
+    }
+
+    /**
+     * @brief Reserve the clipboard before handing queued work to a native dispatcher.
+     * @return True when this caller owns the reservation.
+     */
+    [[nodiscard]] static bool TryAcquire() noexcept {
+        return !active_.test_and_set(std::memory_order_acquire);
+    }
+
+    /**
+     * @brief Release a reservation before delivering application completion.
+     */
+    static void Release() noexcept {
+        active_.clear(std::memory_order_release);
     }
 
 private:

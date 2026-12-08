@@ -332,6 +332,8 @@ struct FileWatchSubscription::State {
         auto                         scanAt          = retryAt;
         auto                         nativeNotBefore = retryAt;
         auto                         probeAt         = never;
+        // Keep the last complete scan and reuse the other buffer for the next read.
+        FileSnapshot after;
         while (true) {
             bool notified;
             bool sourceLost;
@@ -359,9 +361,8 @@ struct FileWatchSubscription::State {
                 sourceLost = std::exchange(source_lost_, false);
             }
 
-            const auto rootEntry = previous.find(root);
             const bool isDirectory =
-                rootEntry != previous.end() && rootEntry->second.type_ == fs::file_type::directory;
+                !previous.empty() && previous.front().second.type_ == fs::file_type::directory;
             const auto desired = isDirectory ? root : root.parent_path();
             const auto now     = Clock::now();
             bool       rebound = false;
@@ -397,30 +398,31 @@ struct FileWatchSubscription::State {
                 continue;
             }
 
-            auto current = ReadFileSnapshot(root, options.recursive_, stop_.get_token());
+            after.reserve(previous.size());
+            auto current = ReadFileSnapshot(root, options.recursive_, after, stop_.get_token());
             if (stop_.stop_requested()) {
                 return;
             }
             nativeNotBefore =
                 Deadline(Clock::now(), std::min(options.interval_, kNativeRefreshDelay));
             if (auto* error = std::get_if<Error>(&current)) {
+                after.clear();
                 if (lastError != *error &&
                     !Deliver(callback, {FileEventKind::ERROR, root, false, *error})) {
                     return;
                 }
                 lastError = std::move(*error);
             } else {
-                auto& after = std::get<FileSnapshot>(current);
                 if (!Diff(previous, after, callback)) {
                     return;
                 }
                 // Rebind when the path changes scope or points to a replacement directory.
-                const auto currentRoot  = after.find(root);
-                const bool hasDirectory = currentRoot != after.end() &&
-                                          currentRoot->second.type_ == fs::file_type::directory;
+                const bool hasDirectory =
+                    !after.empty() && after.front().second.type_ == fs::file_type::directory;
                 const bool replaced = isDirectory && hasDirectory &&
-                                      rootEntry->second.WasReplaced(currentRoot->second);
-                previous = std::move(after);
+                                      previous.front().second.WasReplaced(after.front().second);
+                previous.swap(after);
+                after.clear();
                 lastError.reset();
                 if (isDirectory != hasDirectory || replaced) {
                     RetireSource();
@@ -550,11 +552,11 @@ Result<FileWatchSubscription> Backend::WatchFiles(
     while (!root.has_filename() && root != root.root_path()) {
         root = root.parent_path();
     }
-    auto initial = ReadFileSnapshot(root, options.recursive_);
+    FileSnapshot baseline;
+    auto         initial = ReadFileSnapshot(root, options.recursive_, baseline);
     if (auto* failure = std::get_if<Error>(&initial)) {
         return std::move(*failure);
     }
-    auto baseline = std::get<FileSnapshot>(std::move(initial));
     if (baseline.empty() && !fs::is_directory(root.parent_path(), error)) {
         return error ? FileError(error)
                      : Unavailable("The parent directory of the watch path is unavailable");

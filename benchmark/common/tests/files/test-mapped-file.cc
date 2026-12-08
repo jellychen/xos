@@ -32,10 +32,10 @@ constexpr std::size_t kOffset = 64 * 1024 + 3;
  * @param access View protection.
  * @return Owning view or a mapping error.
  */
-Result<MappedFile, std::error_code> MapRange(
-    const std::filesystem::path& path, MappedFile::Region region, Access access) {
+Result<MappedFile, std::error_code>
+MapRange(const std::filesystem::path& path, MappedFile::Region region, Access access) {
     const bool shared = access == Access::READ_WRITE || access == Access::READ_WRITE_EXTEND;
-    auto opened = File::Open(path, {shared ? FileAccess::READ_WRITE : FileAccess::READ});
+    auto       opened = File::Open(path, {shared ? FileAccess::READ_WRITE : FileAccess::READ});
     CHECK(opened);
     return MappedFile::Map(std::move(opened).GetValue(), region, access);
 }
@@ -65,7 +65,8 @@ void CheckPrivateMapping(const std::filesystem::path& path, std::size_t size) {
 
     auto readOwner = File::Open(path);
     CHECK(readOwner);
-    const auto rejected = MappedFile::Map(std::move(readOwner).GetValue(), size, Access::READ_WRITE);
+    const auto rejected =
+        MappedFile::Map(std::move(readOwner).GetValue(), size, Access::READ_WRITE);
     CHECK(!rejected && rejected.GetError() == std::errc::bad_file_descriptor);
     CHECK(!readOwner.GetValue());
 
@@ -86,7 +87,7 @@ void CheckPrivateMapping(const std::filesystem::path& path, std::size_t size) {
  * @param size Known length of the fixture.
  */
 void CheckSharedMapping(const std::filesystem::path& path, std::size_t size) {
-    const auto renamed = path.parent_path() / "mapping-renamed";
+    const auto                            renamed = path.parent_path() / "mapping-renamed";
     constexpr std::array<std::uint8_t, 1> kReplacement{9};
     {
         auto file = File::Open(path, {FileAccess::READ_WRITE});
@@ -97,14 +98,14 @@ void CheckSharedMapping(const std::filesystem::path& path, std::size_t size) {
             std::move(file).GetValue(), MappedFile::Region{kOffset, 777}, Access::READ_WRITE);
         CHECK(mapped && !file.GetValue());
         auto original = std::move(mapped).GetValue();
-        auto view = MappedFile::Open(path, 1, Access::READ_WRITE);
+        auto view     = MappedFile::Open(path, 1, Access::READ_WRITE);
         CHECK(view);
         view.GetValue() = std::move(original);
         CHECK(original.Bytes().empty() && original.WritableBytes().empty());
         const auto range = view.GetValue().WritableBytes();
         CHECK(range.size() == 777);
         range.front() = 21;
-        range.back() = 42;
+        range.back()  = 42;
         CHECK(!view.GetValue().Flush());
     }
     const auto original = ReadFile(renamed, size);
@@ -156,10 +157,28 @@ void CheckExtendingMapping(const std::filesystem::path& path) {
 void TestMappedFile() {
     const auto temporary = TemporaryDirectory::Create();
     CHECK(temporary);
-    const auto& root = temporary.GetValue().Path();
-    const auto path = root / "mapping";
+    const auto&                     root = temporary.GetValue().Path();
+    const auto                      path = root / "mapping";
     const std::vector<std::uint8_t> seed(kOffset + 2048, 0x5a);
     CHECK(WriteFileAtomically(path, seed));
+
+    const auto invalidMode = static_cast<Access>(255);
+    CHECK(
+        MappedFile::Open(path, seed.size(), invalidMode).GetError() == std::errc::invalid_argument);
+    CHECK(
+        MappedFile::Open(root / "absent", seed.size()).GetError() ==
+        std::errc::no_such_file_or_directory);
+
+    // Whole-file access and an explicit zero-length view preserve the file's size.
+    auto bounded = MappedFile::Open(path, seed.size() - 1);
+    CHECK(!bounded && bounded.GetError() == std::errc::file_too_large);
+    auto atEnd =
+        MapRange(path, {static_cast<std::int64_t>(seed.size()), 0}, Access::READ_WRITE_EXTEND);
+    CHECK(atEnd && atEnd.GetValue().Bytes().empty());
+    auto pastEnd =
+        MapRange(path, {static_cast<std::int64_t>(seed.size() + 1), 0}, Access::READ_WRITE_EXTEND);
+    CHECK(!pastEnd && pastEnd.GetError() == std::errc::invalid_argument);
+
     CheckPrivateMapping(path, seed.size());
     CheckSharedMapping(path, seed.size());
     CheckExtendingMapping(root / "extension");

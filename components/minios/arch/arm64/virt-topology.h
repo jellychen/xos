@@ -36,6 +36,13 @@ void VisitVirtCpus(void (*visit)(uint64_t affinity) noexcept) noexcept;
 [[nodiscard]] uintptr_t VirtRamEnd() noexcept;
 
 /**
+ * @brief Returns the first reserved address after the allocator's proposed start.
+ * @param first Lowest physical address to consider.
+ * @return Exclusive upper limit for general-purpose physical pages.
+ */
+[[nodiscard]] uintptr_t VirtAllocationEnd(uintptr_t first) noexcept;
+
+/**
  * @brief Selects the PSCI CPU_ON calling convention described by firmware.
  * @return True if either HVC or SMC PSCI is available.
  */

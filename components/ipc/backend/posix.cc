@@ -3,6 +3,10 @@
  * @brief Transports local IPC over nonblocking Unix domain sockets.
  */
 
+#include "target.h"
+
+#if defined(XOS_IPC_BACKEND_POSIX)
+
 #include "native-listener.h"
 
 #include "endpoint-name.h"
@@ -22,6 +26,17 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/uio.h>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#elif defined(__sun)
+#include <ucred.h>
+#endif
+
+// Older Android SDKs expose accept but not accept4.
+#if defined(__linux__) && (!defined(__ANDROID_API__) || __ANDROID_API__ >= 21)
+#define XOS_IPC_ATOMIC_SOCKET_FLAGS 1
+#endif
 
 namespace XOS::Ipc {
 
@@ -56,6 +71,11 @@ std::error_code PosixError(int code = errno) noexcept {
  */
 Result<std::filesystem::path> DefaultDirectory() {
     using PathResult = Result<std::filesystem::path>;
+#if defined(__ANDROID__) || defined(__OHOS__) || \
+    (defined(__APPLE__) && !TARGET_OS_OSX && !TARGET_OS_MACCATALYST)
+    // An application sandbox supplies its own private location to share with its peer.
+    return PathResult::Failure(std::make_error_code(std::errc::invalid_argument));
+#else
     struct stat root{};
     if (stat("/tmp", &root) != 0) {
         return PathResult::Failure(PosixError());
@@ -67,6 +87,7 @@ Result<std::filesystem::path> DefaultDirectory() {
     }
     return PathResult::Success(
         std::filesystem::path("/tmp") / ("xos-ipc-" + std::to_string(geteuid())));
+#endif
 }
 
 /**
@@ -119,7 +140,8 @@ std::pair<sockaddr_un, socklen_t> Address(const std::filesystem::path& path) noe
     address.sun_family = AF_UNIX;
     const auto length  = offsetof(sockaddr_un, sun_path) + path.native().size() + 1;
     std::memcpy(address.sun_path, path.c_str(), path.native().size() + 1);
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+    defined(__DragonFly__)
     address.sun_len = static_cast<decltype(address.sun_len)>(length);
 #endif
     return {address, static_cast<socklen_t>(length)};
@@ -131,16 +153,23 @@ std::pair<sockaddr_un, socklen_t> Address(const std::filesystem::path& path) noe
  * @return Empty error on success or the failed operation's error.
  */
 std::error_code ConfigureSocket(int socket) noexcept {
-#if defined(__APPLE__)
-    int noSignal = 1;
+#if !defined(XOS_IPC_ATOMIC_SOCKET_FLAGS)
     if (fcntl(socket, F_SETFD, FD_CLOEXEC) < 0 || fcntl(socket, F_SETFL, O_NONBLOCK) < 0) {
         return PosixError();
     }
+#endif
+#if defined(__APPLE__) || (!defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE))
+    const int noSignal = 1;
     if (setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal)) < 0) {
-        // An accepted Darwin socket can already be disconnected when this option is set.
+        // An accepted socket can already be disconnected when this option is set.
         const auto error = errno;
         return error == EINVAL ? std::make_error_code(std::errc::not_connected) : PosixError(error);
     }
+#elif !defined(MSG_NOSIGNAL)
+    static_cast<void>(socket);
+    return std::make_error_code(std::errc::operation_not_supported);
+#endif
+#if defined(__APPLE__)
     // Darwin's default Unix socket buffers can be smaller than one legal IPC frame.
     // Respect larger system defaults and continue with the native sizes if tuning is denied.
     constexpr int kFrameCapacity = static_cast<int>(kMaxMessageSize + sizeof(std::uint32_t));
@@ -152,10 +181,8 @@ std::error_code ConfigureSocket(int socket) noexcept {
             setsockopt(socket, SOL_SOCKET, option, &kFrameCapacity, sizeof(kFrameCapacity));
         }
     }
-#else
-    // Linux sets the descriptor flags atomically during socket creation and accept4.
-    static_cast<void>(socket);
 #endif
+    static_cast<void>(socket);
     return {};
 }
 
@@ -164,13 +191,13 @@ std::error_code ConfigureSocket(int socket) noexcept {
  * @return Owned socket or an error.
  */
 Result<Descriptor> OpenSocket() {
-#if defined(__linux__)
+#if defined(XOS_IPC_ATOMIC_SOCKET_FLAGS)
     Descriptor socket(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
 #else
     Descriptor socket(::socket(AF_UNIX, SOCK_STREAM, 0));
 #endif
     if (socket.Get() < 0) {
-        if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT) {
+        if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT || errno == ENOSYS) {
             return Result<Descriptor>::Failure(
                 std::make_error_code(std::errc::operation_not_supported));
         }
@@ -189,12 +216,12 @@ Result<Descriptor> OpenSocket() {
  * @param deadline Absolute deadline.
  * @return Empty error on readiness, or a timeout or system error.
  */
-std::error_code Wait(int socket, short events, Common::Deadline deadline) noexcept {
+std::error_code Wait(int socket, short events, IoDeadline deadline) noexcept {
     for (;;) {
-        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline.Remaining());
-        if (remaining.count() == 0) {
-            return std::make_error_code(std::errc::timed_out);
+        if (const auto error = deadline.Error()) {
+            return error;
         }
+        const auto remaining = deadline.WaitTime();
         const auto timeout =
             remaining.count() > INT_MAX ? INT_MAX : static_cast<int>(remaining.count());
         pollfd     pollSocket{socket, events, 0};
@@ -221,6 +248,13 @@ std::error_code CheckPeer(int socket) noexcept {
         return PosixError();
     }
     const auto user = credentials.uid;
+#elif defined(__sun)
+    ucred_t* credentials = nullptr;
+    if (getpeerucred(socket, &credentials) != 0) {
+        return PosixError();
+    }
+    const auto user = ucred_geteuid(credentials);
+    ucred_free(credentials);
 #else
     uid_t user{};
     gid_t group{};
@@ -242,9 +276,9 @@ std::error_code CheckPeer(int socket) noexcept {
  */
 template <class Transfer>
 Result<std::size_t>
-TransferBytes(int socket, short events, Common::Deadline deadline, const Transfer& transfer) {
+TransferBytes(int socket, short events, IoDeadline deadline, const Transfer& transfer) {
     using CountResult = Result<std::size_t>;
-    while (!deadline.IsExpired()) {
+    while (!deadline.Error()) {
         const auto count = transfer();
         if (count >= 0) {
             return CountResult::Success(static_cast<std::size_t>(count));
@@ -259,7 +293,7 @@ TransferBytes(int socket, short events, Common::Deadline deadline, const Transfe
             return CountResult::Failure(error);
         }
     }
-    return CountResult::Failure(std::make_error_code(std::errc::timed_out));
+    return CountResult::Failure(deadline.Error());
 }
 
 /**
@@ -281,7 +315,7 @@ public:
      * @param deadline Absolute time limit.
      * @return Received byte count, zero on peer closure, or an error.
      */
-    Result<std::size_t> Read(std::span<std::uint8_t> target, Common::Deadline deadline) override {
+    Result<std::size_t> Read(std::span<std::uint8_t> target, IoDeadline deadline) override {
         return TransferBytes(socket_.Get(), POLLIN, deadline, [&] {
             return recv(socket_.Get(), target.data(), target.size(), 0);
         });
@@ -297,12 +331,15 @@ public:
     Result<std::size_t> Write(
         std::span<const std::uint8_t> prefix,
         std::span<const std::uint8_t> body,
-        Common::Deadline              deadline) override {
-#if defined(__linux__)
-        constexpr int  kSendFlags   = MSG_NOSIGNAL;
-        constexpr auto kGatherLimit = kSmallFrameSize;
+        IoDeadline                    deadline) override {
+#if defined(MSG_NOSIGNAL) && !defined(__APPLE__)
+        constexpr int kSendFlags = MSG_NOSIGNAL;
 #else
         constexpr int kSendFlags = 0;
+#endif
+#if defined(__linux__)
+        constexpr auto kGatherLimit = kSmallFrameSize;
+#else
         // A medium frame fits in one native send. Keep bulk payloads on the direct path.
         constexpr std::size_t kGatherLimit = 8 * 1024;
 #endif
@@ -322,7 +359,7 @@ public:
         };
         msghdr message{};
         message.msg_iov    = buffers.data();
-        message.msg_iovlen = buffers.size();
+        message.msg_iovlen = static_cast<decltype(message.msg_iovlen)>(buffers.size());
         return TransferBytes(socket_.Get(), POLLOUT, deadline, [&] {
             return sendmsg(socket_.Get(), &message, kSendFlags);
         });
@@ -439,10 +476,10 @@ struct PosixListener final : NativeListener {
      * @param deadline Absolute time limit for accepting.
      * @return Owned stream or an error.
      */
-    Result<std::unique_ptr<NativeChannel>> Accept(Common::Deadline deadline) override {
+    Result<std::unique_ptr<NativeChannel>> Accept(IoDeadline deadline) override {
         using StreamResult = Result<std::unique_ptr<NativeChannel>>;
-        while (!deadline.IsExpired()) {
-#if defined(__linux__)
+        while (!deadline.Error()) {
+#if defined(XOS_IPC_ATOMIC_SOCKET_FLAGS)
             Descriptor stream(
                 accept4(socket_.Get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
 #else
@@ -471,7 +508,7 @@ struct PosixListener final : NativeListener {
                 return StreamResult::Failure(error);
             }
         }
-        return StreamResult::Failure(std::make_error_code(std::errc::timed_out));
+        return StreamResult::Failure(deadline.Error());
     }
 
     /**
@@ -505,11 +542,11 @@ void WaitBeforeConnectRetry(Common::Deadline retryAt) {
  * @return Owned stream or a connection, access or deadline error.
  */
 Result<std::unique_ptr<NativeChannel>> ConnectNative(
-    const Endpoint&  endpoint,
-    Common::Deadline deadline) {
+    const Endpoint& endpoint,
+    IoDeadline      deadline) {
     using StreamResult = Result<std::unique_ptr<NativeChannel>>;
-    if (deadline.IsExpired()) {
-        return StreamResult::Failure(std::make_error_code(std::errc::timed_out));
+    if (const auto error = deadline.Error()) {
+        return StreamResult::Failure(error);
     }
     const auto path = ResolvePath(endpoint, false);
     if (!path) {
@@ -585,3 +622,5 @@ Result<std::unique_ptr<NativeListener>> BindNative(const Endpoint& endpoint) {
 
 }  // namespace Detail
 }  // namespace XOS::Ipc
+
+#endif  // defined(XOS_IPC_BACKEND_POSIX)

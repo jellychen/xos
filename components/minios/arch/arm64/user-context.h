@@ -57,7 +57,7 @@ extern "C" void MiniOSEnterUser(const XOS::MiniOS::Detail::UserContext* frame) n
  * @return Next context, or null to return to the kernel caller of MiniOSEnterUser().
  */
 extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
-    const XOS::MiniOS::Detail::UserContext* frame,
-    bool                                    irq) noexcept;
+    XOS::MiniOS::Detail::UserContext* frame,
+    bool                             irq) noexcept;
 
 #endif

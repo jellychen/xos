@@ -22,6 +22,9 @@ from desktop import check_desktop
 MINIOS = Path(__file__).resolve().parents[2] / "components" / "minios"
 PROMPT = b"mini> "
 PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
+POSIX_READY_REPORT = b"posix-ready: mutexes, condition variables, detach and spawn attributes OK\r\n"
+TASK_CAPACITY_REPORT = b"task-capacity: concurrent tasks and resource recovery OK\r\n"
+SCHEDULE_REPORT = b"schedule: inherited priority, preemption and round robin OK\r\n"
 
 
 def make(*arguments, capture=False):
@@ -338,6 +341,11 @@ def check_external_image(settings, timeout, build):
     smp = link_elf("smp", compile_c("smp"))
     links = link_elf("symlink-check", compile_c("symlink-check", "-DMINIOS_NATIVE_POSIX"))
     filesystem = link_elf("fs-capacity", compile_c("fs-capacity"))
+    posix_ready = link_elf("posix-ready", compile_c("posix-ready"))
+    task_capacity = link_elf("task-capacity", compile_c("task-capacity", "-DMINIOS_NATIVE_POSIX"))
+    schedule = link_elf("schedule", compile_c("schedule", "-DMINIOS_NATIVE_POSIX"))
+    lifecycle = link_elf("lifecycle", compile_c("lifecycle"))
+    fork_memory = link_elf("fork-memory", compile_c("fork-memory", "-DMINIOS_NATIVE_POSIX"))
 
     asset = directory / "external-data"
     asset.write_bytes(b"first-page".ljust(4096, b"\x00") + b"second-page\n")
@@ -350,6 +358,11 @@ def check_external_image(settings, timeout, build):
         "--elf", "pty-check", str(pty),
         "--elf", "symlink-check", str(links),
         "--elf", "fs-capacity", str(filesystem),
+        "--elf", "posix-ready", str(posix_ready),
+        "--elf", "task-capacity", str(task_capacity),
+        "--elf", "schedule", str(schedule),
+        "--elf", "lifecycle", str(lifecycle),
+        "--elf", "fork-memory", str(fork_memory),
         "--file", "external-data", str(asset),
     ], check=True)
 
@@ -397,6 +410,8 @@ def check_external_image(settings, timeout, build):
                        b"runtime: positioned I/O, file resize and entropy OK\r\nsh$ ")
         console.send(b"pty-check\r")
         console.expect(b"pty-check\r\n" + PTY_REPORT + b"sh$ ")
+        console.send(b"posix-ready\r")
+        console.expect(b"posix-ready\r\n" + POSIX_READY_REPORT + b"sh$ ")
         console.send(b"runtime console\r")
         console.expect(b"runtime console\r\npoll: waiting for UART\r\n")
         console.send(b"q")
@@ -411,6 +426,63 @@ def check_external_image(settings, timeout, build):
         check_terminal(console, b"exec terminal")
 
     boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", timeout, check)
+    print("arm64 native POSIX mutexes, condition deadlines, thread detach and spawn: PASS",
+          flush=True)
+
+    def check_timers(console):
+        """Exercise overlapping deadlines and cancellation with deterministic CPU ownership."""
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"exec runtime timers\r")
+        console.expect(b"exec runtime timers\r\n"
+                       b"runtime: timed wakeups, signal cancellation and slot reuse OK\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the timer queue probe to exit successfully")
+        console.expect(PROMPT)
+
+    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1"), "run-command", timeout, check_timers)
+    print("arm64 wait deadlines and timer cancellation: PASS", flush=True)
+
+    def check_pipe_waits(console):
+        """Run blocked-reader and blocked-writer tests with deterministic CPU ownership."""
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"runtime pipe-waits\r")
+        console.expect(b"runtime pipe-waits\r\n"
+                       b"runtime: direct pipe waits, descriptor changes and hangup OK\r\nsh$ ")
+
+    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1"), "run-command", timeout, check_pipe_waits)
+    print("arm64 direct pipe waits, descriptor replacement, EOF and EPIPE: PASS", flush=True)
+    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1"), "run-command", timeout,
+         lambda console: check_priority(console, b"schedule"))
+    print("arm64 native POSIX priority scheduling: PASS", flush=True)
+    boot((*settings, f"SYSTEM_IMAGE={image}", "MEMORY=16M", "SMP=2"), "run-command", timeout,
+         lambda console: check_fork_memory(console, b"fork-memory"))
+    print("arm64 native fork: four 4 MiB snapshots in 16 MiB RAM: PASS", flush=True)
+
+    def check_lifecycle(console):
+        """Verify separate joins, their signal restart, and orphaning across process-slot reuse."""
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"lifecycle\r")
+        console.expect(b"lifecycle\r\n"
+                       b"lifecycle: targeted joins, signal restart and child adoption OK\r\nsh$ ")
+
+    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1"), "run-command", timeout, check_lifecycle)
+    print("arm64 join wakeups, signal restart and child adoption: PASS", flush=True)
+    for memory, cores, command in (
+        ("8M", 1, b"task-capacity exhaust"),
+        ("16M", 2, b"task-capacity 32 96"),
+        ("128M", 4, b"task-capacity 512 512"),
+    ):
+        boot((*settings, f"SYSTEM_IMAGE={image}", f"MEMORY={memory}", f"SMP={cores}"),
+             "run-command", timeout, lambda console: check_task_capacity(console, command))
+    print("arm64 task scaling: 8 MiB exhaustion recovery, 32+96 and 512+512 live tasks: PASS",
+          flush=True)
     links_disk = directory / "symlink-data.raw"
     links_disk.write_bytes(bytes(256 * 1024))
     links_boot = (*settings, "SMP=1", f"SYSTEM_IMAGE={image}", f"DISK={links_disk}")
@@ -445,6 +517,22 @@ def check_external_image(settings, timeout, build):
         boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", f"GIC={gic}"),
              "run-command", timeout, lambda console: check_cores(console, cores))
     print("arm64 SMP: concurrent shared-memory pthreads on GICv2 and GICv3: PASS", flush=True)
+
+    def check_local_queries(console):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"exec smp queries\r")
+        console.expect(b"exec smp queries\r\n"
+                       b"smp: identity and clock syscalls return on their worker CPU\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the local syscall probe to exit cleanly")
+        console.expect(PROMPT)
+
+    boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=2", "GIC=3"), "run-command", timeout,
+         check_local_queries)
+    print("arm64 SMP: worker-local identity and clock syscalls: PASS", flush=True)
 
     # QEMU virt maps CPU redistributors above 4 GiB once it exhausts the low GICR region.
     cores = 129
@@ -612,6 +700,20 @@ def expect_arm64_boot(console, uefi):
     console.expect(banner + PROMPT)
 
 
+def check_task_capacity(console, arguments, uefi=False):
+    """Run the memory pressure or simultaneous process and thread workload."""
+    expect_arm64_boot(console, uefi)
+    console.send(b"sh\r")
+    console.expect(b"sh\r\nsh$ ")
+    command = b"exec " + arguments
+    console.send(command + b"\r")
+    console.expect(command + b"\r\n" + TASK_CAPACITY_REPORT +
+                   b"posix: status 0, timer preemptions ")
+    if not console.line().isdigit():
+        raise AssertionError("The task-capacity probe did not exit cleanly")
+    console.expect(PROMPT)
+
+
 def check_dhcp_dns(settings, timeout, uefi):
     """Negotiate a nondefault subnet and resolve a compressed alias over the VirtIO NIC."""
     network = (
@@ -776,19 +878,48 @@ def check_network(settings, timeout, uefi):
     print(f"arm64 {mode}VirtIO UDP and TCP active/passive stream tests: PASS", flush=True)
 
 
+def check_priority(console, command):
+    """Run the isolated single-CPU priority and round-robin probe."""
+    console.expect(b"MiniOS arm64\r\n" + PROMPT)
+    console.send(b"sh\r")
+    console.expect(b"sh\r\nsh$ ")
+    console.send(command + b"\r")
+    console.expect(command + b"\r\n" + SCHEDULE_REPORT + b"sh$ ")
+
+
+def check_fork_memory(console, command):
+    """Verify COW fault handling and kernel copy-out with live parent and child processes."""
+    console.expect(b"MiniOS arm64\r\n" + PROMPT)
+    console.send(b"sh\r")
+    console.expect(b"sh\r\nsh$ ")
+    command = b"exec " + command
+    console.send(command + b"\r")
+    console.expect(command + b"\r\n"
+                   b"fork-memory: four snapshots, private writes and copy-out recovery OK\r\n"
+                   b"posix: status 0, timer preemptions ")
+    if not console.line().isdigit():
+        raise AssertionError("Expected the fork probe to exit normally")
+    console.expect(PROMPT)
+
+
 def check_musl_image(settings, timeout, build, sysroot):
     """Link an unmodified static musl executable and run it on the same stock kernel."""
     directory = Path(build) / "arm64"
     compiler = shlex.split(os.environ.get("CLANG", os.environ.get("CLANGXX", "clang")))
     linker = shlex.split(os.environ.get("LD_LLD", "ld.lld"))
     library = sysroot / "lib"
-    sources = ("musl-probe", "signal-check", "terminal-check", "symlink-check", "pty-check")
+    sources = ("musl-probe", "signal-check", "terminal-check", "symlink-check", "pty-check",
+               "task-capacity", "schedule", "futex-queues", "fork-memory")
     objects = []
     elf = directory / "musl-probe.elf"
     legacy = directory / "musl-legacy.elf"
     terminal = directory / "musl-terminal.elf"
     links = directory / "musl-links.elf"
     pty = directory / "musl-pty.elf"
+    scale = directory / "musl-capacity.elf"
+    schedule = directory / "musl-schedule.elf"
+    futex = directory / "futex-queues.elf"
+    fork_memory = directory / "musl-fork-memory.elf"
     image = directory / "musl-system.img"
     for name in sources:
         source = Path(__file__).with_name(name + ".c")
@@ -804,7 +935,9 @@ def check_musl_image(settings, timeout, build, sysroot):
     for target, layout, inputs in ((elf, [], objects[:2]),
                                    (legacy, ["--image-base=0xc0000000"], objects[:2]),
                                    (terminal, [], objects[2:3]), (links, [], objects[3:4]),
-                                   (pty, [], objects[4:5])):
+                                   (pty, [], objects[4:5]), (scale, [], objects[5:6]),
+                                   (schedule, [], objects[6:7]), (futex, [], objects[7:8]),
+                                   (fork_memory, [], objects[8:9])):
         subprocess.run([
             *linker, "-static", "--gc-sections", "--strip-debug", "--build-id=none", *layout,
             str(library / "crt1.o"), str(library / "crti.o"), *inputs, str(library / "libc.a"),
@@ -816,6 +949,10 @@ def check_musl_image(settings, timeout, build, sysroot):
         "--linux-elf", "musl-legacy", str(legacy),
         "--linux-elf", "musl-terminal", str(terminal), "--linux-elf", "musl-links", str(links),
         "--linux-elf", "musl-pty", str(pty),
+        "--linux-elf", "musl-capacity", str(scale),
+        "--linux-elf", "musl-schedule", str(schedule),
+        "--linux-elf", "futex-queues", str(futex),
+        "--linux-elf", "musl-fork-memory", str(fork_memory),
     ], check=True)
     report = (
         b"musl: load address, AT_RANDOM and VirtIO entropy OK\r\n"
@@ -865,6 +1002,25 @@ def check_musl_image(settings, timeout, build, sysroot):
 
     custom = (*settings, f"SYSTEM_IMAGE={image}", f"DISK={Path(build) / 'smoke-data.raw'}")
     boot(custom, "run-command", timeout, check)
+
+    def check_scheduling_and_futex(console):
+        check_priority(console, b"musl-schedule")
+        console.send(b"exec futex-queues\r")
+        console.expect(b"exec futex-queues\r\n"
+                       b"futex: private keys, bitsets, requeue and waiter cleanup OK\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the futex wait queue probe to exit cleanly")
+        console.expect(PROMPT)
+
+    boot((*custom, "SMP=1"), "run-command", timeout, check_scheduling_and_futex)
+    print("arm64 unmodified musl: POSIX priority scheduling and futex queues: PASS", flush=True)
+    boot((*custom, "MEMORY=16M", "SMP=2"), "run-command", timeout,
+         lambda console: check_fork_memory(console, b"musl-fork-memory"))
+    print("arm64 unmodified musl fork: snapshots, copy-out and mprotect: PASS", flush=True)
+    boot((*custom, "MEMORY=64M", "SMP=2"), "run-command", timeout,
+         lambda console: check_task_capacity(console, b"musl-capacity threads 64"))
+    print("arm64 unmodified musl: 64 simultaneous pthreads: PASS", flush=True)
     boot((*custom, "RNG="), "run-command", timeout, check_without_entropy)
     make(*custom, "size-check")
     print("arm64 unmodified musl: normal and legacy ELF, POSIX probes, PTY and terminal job control: PASS", flush=True)

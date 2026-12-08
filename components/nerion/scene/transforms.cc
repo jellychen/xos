@@ -1405,6 +1405,14 @@ SceneDrawRange AppendSceneDraws(
             std::cos(scene.environment_rotation_),
             std::sin(scene.environment_rotation_),
             0};
+        if (const auto& box = scene.GetEnvironmentBox()) {
+            const auto& origin = box->capture_position_;
+            const auto& low    = box->minimum_;
+            const auto& high   = box->maximum_;
+            lighting.environment_box_origin_  = {origin.x_, origin.y_, origin.z_, 1};
+            lighting.environment_box_minimum_ = {low.x_, low.y_, low.z_, 0};
+            lighting.environment_box_maximum_ = {high.x_, high.y_, high.z_, 0};
+        }
     }
     auto shadowPlan = !coverageOnly && scene.shadows_enabled_ ? std::make_unique<ShadowPlan>() : nullptr;
     if (scene.Children().empty() || !scene.visible_) {

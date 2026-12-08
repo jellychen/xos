@@ -88,7 +88,7 @@ bool IsCompleteFileStatus(long status) noexcept {
 
 void CheckFile(std::error_code error, const char* operation) {
     if (error) {
-        throw Error(ErrorKind::FILE_STORAGE, std::string(operation) + ": " + error.message());
+        throw Error(ErrorKind::FILE_STORAGE, std::string(operation) + ": " + error.message(), error);
     }
 }
 
@@ -365,10 +365,11 @@ void Transfer::ConfigureRemainingTimeout() {
 /**
  * @brief Publish the response or report a rejected HTTP status.
  * @param result Final libcurl result code.
- * @throws Error If the transfer fails or HTTP status policy rejects the response.
+ * @param cookieFailure Persistence failure to report if the transfer otherwise succeeds.
+ * @throws Error If the transfer, status policy or cookie storage fails.
  * @throws std::exception If a libcurl write callback recorded a parsing or allocation failure.
  */
-void Transfer::Complete(CURLcode result) {
+void Transfer::Complete(CURLcode result, const std::exception_ptr& cookieFailure) {
     if (callback_error_) {
         std::rethrow_exception(callback_error_);
     }
@@ -384,11 +385,17 @@ void Transfer::Complete(CURLcode result) {
     auto response = std::exchange(response_, {});
     response_reservation_.Reset();
     ReleaseRequest();
-    if (auto* download = Download()) {
-        if (!IsCompleteFileStatus(response.status_)) {
-            auto message = "HTTP file download returned " + std::to_string(response.status_);
-            throw Error(ErrorKind::HTTP, message, 0, std::move(response));
-        }
+    auto* download = Download();
+    if (download ? !IsCompleteFileStatus(response.status_)
+                 : throw_on_http_error_ && (response.status_ < 200 || response.status_ >= 300)) {
+        const char* operation = download ? "HTTP file download" : "HTTP request";
+        auto message = std::string(operation) + " returned " + std::to_string(response.status_);
+        throw Error(ErrorKind::HTTP, message, 0, std::move(response));
+    }
+    if (cookieFailure) {
+        std::rethrow_exception(cookieFailure);
+    }
+    if (download) {
         CheckDownloadDeadline();
         auto& writer = DownloadWriter(*download);
         CheckFile(writer.Flush(), "Sync HTTP download");
@@ -397,10 +404,6 @@ void Transfer::Complete(CURLcode result) {
         download->writer.reset();
         download->promise.set_value();
         return;
-    }
-    if (throw_on_http_error_ && (response.status_ < 200 || response.status_ >= 300)) {
-        auto message = "HTTP request returned " + std::to_string(response.status_);
-        throw Error(ErrorKind::HTTP, message, 0, std::move(response));
     }
     if (auto* promise = std::get_if<std::promise<Response>>(&completion_)) {
         promise->set_value(std::move(response));

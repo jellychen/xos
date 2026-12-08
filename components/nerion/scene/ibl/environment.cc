@@ -27,6 +27,13 @@ Environment::Environment(std::shared_ptr<const Texture> atlas) : atlas_(std::mov
 }
 
 /**
+ * @brief Keep the GPU prefilter output addressable without owning its native allocations.
+ * @param capture Logical name used to find the current renderer's published atlas.
+ */
+Environment::Environment(PostCapture capture) : capture_(std::move(capture)) {
+}
+
+/**
  * @brief Load an HDR panorama and bake its diffuse and reflection lighting.
  * @param path Local path to a Radiance HDR image.
  * @return Environment ready to assign to a Scene.

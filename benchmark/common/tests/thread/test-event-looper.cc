@@ -41,6 +41,33 @@ namespace {
 using namespace std::chrono_literals;
 using Task = SequencedTaskRunner::Task;
 
+/**
+ * @brief Check the task-only loop's capability boundary and nested-run guard.
+ */
+void CheckTaskLoopCapabilities() {
+    constexpr auto invalidMode = static_cast<EventLooper::Mode>(-1);
+    CHECK(!EventLooper::Supports(invalidMode));
+    CHECK(EventLooper::Create(invalidMode).GetError() == std::errc::invalid_argument);
+    CHECK(!EventLooper::CurrentTaskRunner().TryPost(Task([] { CHECK(false); })));
+
+    auto created = EventLooper::Create(EventLooper::Mode::TASKS);
+    CHECK(created);
+    auto& loop = *created.GetValue();
+    CHECK(loop.GetHostDescriptor() == -1 && !loop.DispatchHostEvents());
+    const auto watch = loop.WatchDescriptor(
+        -1,
+        EventLooper::DescriptorInterest::READ,
+        [](int, EventLooper::DescriptorEvents) { CHECK(false); },
+        false);
+    CHECK(!watch && watch.GetError() == std::errc::operation_not_supported);
+    CHECK(loop.UnwatchDescriptor(1).GetError() == std::errc::operation_not_supported);
+    CHECK(loop.GetTaskRunner().TryPost(Task([&] {
+        CHECK(loop.Run().GetError() == std::errc::operation_in_progress);
+        loop.Quit();
+    })));
+    CHECK(loop.Run().GetValue() == 0);
+}
+
 #if defined(COMMON_HAS_WINDOWS_RUN_LOOP)
 /**
  * @brief Handle a native WM_TIMER and send a WM_QUIT with a known process exit code.
@@ -177,13 +204,13 @@ void CheckCurrentTimer(EventLooper::Mode mode) {
     int           ticks = 0;
     Timer::Handle interval;
     interval = timer.SetInterval(
-        [&] {
+        Timer::Callback([&] {
             CHECK(EventLooper::Current() == &loop && Timer::Current() == &timer);
             if (++ticks == 2) {
                 CHECK(timer.Cancel(interval));
                 CHECK(timer.SetTimeout([&] { loop.Quit(); }, 5));
             }
-        },
+        }),
         5);
     CHECK(interval && timer.SetTimeout([] { CHECK(false); }, 3000));
     const auto exit = loop.Run();
@@ -309,13 +336,12 @@ void CheckLinuxHostedLoop() {
         std::thread producer([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             CHECK(runner.TryPost(Task([&] {
-                CHECK(
-                    Timer::Current()->SetTimeout(
-                        [&] {
-                            CHECK(timer.Cancel(later));
-                            fired = true;
-                        },
-                        10));
+                CHECK(Timer::Current()->SetTimeout(
+                    [&] {
+                        CHECK(timer.Cancel(later));
+                        fired = true;
+                    },
+                    10));
             })));
         });
         CHECK(poll(&descriptor, 1, 4000) == 1 && (descriptor.revents & POLLIN));
@@ -347,6 +373,7 @@ void CheckLinuxHostedLoop() {
  * @brief Validate the common facade without competing with a test app's existing GUI pump.
  */
 void TestEventLooper() {
+    CheckTaskLoopCapabilities();
     const auto invalid = EventLooper::Create(EventLooper::Mode::OWNED, 0);
     CHECK(!invalid && invalid.GetError() == std::errc::invalid_argument);
 
@@ -364,6 +391,9 @@ void TestEventLooper() {
 #else
     if (EventLooper::Supports(EventLooper::Mode::HOST)) {
         CHECK(host);
+#if defined(__APPLE__) || defined(_WIN32)
+        CHECK(host.GetValue()->GetHostDescriptor() == -1 && !host.GetValue()->DispatchHostEvents());
+#endif
         const auto run = host.GetValue()->Run();
         CHECK(!run && run.GetError() == std::errc::operation_not_supported);
         host.GetValue()->Quit();

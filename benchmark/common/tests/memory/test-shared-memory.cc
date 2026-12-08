@@ -6,9 +6,11 @@
 #include "../../../../common/memory/shared-memory-region.h"
 #include "../../../../common/diagnostics/check.h"
 #include "../../../../common/files/temporary-directory.h"
+#include "../../../../common/files/util.h"
 #include "../../../../common/functional/scope-exit.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <limits>
 #include <string>
@@ -103,6 +105,69 @@ SharedMemoryMapping ReadMarkers(SharedMemoryHandle handle) {
     return std::move(mapping).GetValue();
 }
 
+/**
+ * @brief Replace live mappings and capabilities without invalidating independent views.
+ */
+void CheckSharedMemoryMoveAssignment() {
+    auto first  = SharedMemoryRegion::Create(kRegionSize);
+    auto second = SharedMemoryRegion::Create(kRegionSize);
+    CHECK(first && second);
+    WriteMarkers(second.GetValue());
+    auto oldView = first.GetValue().MapReadOnly();
+    auto newView = second.GetValue().MapWritable();
+    CHECK(oldView && newView);
+    auto oldHandle = first.GetValue().DuplicateReadOnlyHandle();
+    auto newHandle = second.GetValue().DuplicateReadOnlyHandle();
+    CHECK(oldHandle && newHandle);
+
+    first.GetValue() = std::move(second.GetValue());
+    CHECK(second.GetValue().Size() == 0 && !second.GetValue().MapReadOnly());
+    CHECK(newView.GetValue().Bytes().back() == 0xe3 && oldView.GetValue().Bytes().back() == 0);
+    oldView.GetValue() = std::move(newView.GetValue());
+    CHECK(newView.GetValue().Bytes().empty() && !newView.GetValue().WritableBytes());
+    CHECK(oldView.GetValue().WritableBytes());
+    (*oldView.GetValue().WritableBytes())[0] = 0xf1;
+    oldHandle.GetValue()                     = std::move(newHandle.GetValue());
+    CHECK(!newHandle.GetValue());
+    auto reader = SharedMemoryRegion::ImportReadOnly(std::move(oldHandle).GetValue(), kRegionSize);
+    CHECK(reader);
+    const auto mapped = reader.GetValue().MapReadOnly();
+    CHECK(mapped && mapped.GetValue().Bytes().front() == 0xf1);
+}
+
+#ifndef _WIN32
+/**
+ * @brief Reject descriptors that cannot supply the requested read-only mapping.
+ * @param parent Private directory where the test creates real backing storage.
+ */
+void CheckInvalidImports(const std::filesystem::path& parent) {
+    constexpr std::array<std::uint8_t, 3> kContents{1, 2, 3};
+    const auto                            file = parent / "import-backing";
+    CHECK(WriteFileAtomically(file, kContents));
+
+    const auto writable = open(file.c_str(), O_RDWR | O_CLOEXEC);
+    CHECK(writable >= 0);
+    const auto rejectedWriter =
+        SharedMemoryRegion::ImportReadOnly(SharedMemoryHandle::Adopt(writable), kContents.size());
+    CHECK(!rejectedWriter && rejectedWriter.GetError() == std::errc::permission_denied);
+
+    const auto directory = open(parent.c_str(), O_RDONLY | O_CLOEXEC);
+    CHECK(directory >= 0);
+    const auto rejectedDirectory =
+        SharedMemoryRegion::ImportReadOnly(SharedMemoryHandle::Adopt(directory), kContents.size());
+    CHECK(!rejectedDirectory && rejectedDirectory.GetError() == std::errc::invalid_argument);
+
+#ifdef O_PATH
+    // A metadata-only handle matches the backing's type and extent but cannot authorize a map.
+    const auto metadata = open(file.c_str(), O_PATH | O_CLOEXEC);
+    CHECK(metadata >= 0);
+    const auto rejectedMetadata =
+        SharedMemoryRegion::ImportReadOnly(SharedMemoryHandle::Adopt(metadata), kContents.size());
+    CHECK(!rejectedMetadata && rejectedMetadata.GetError() == std::errc::bad_file_descriptor);
+#endif
+}
+#endif
+
 #ifdef COMMON_TEST_SHARED_MEMORY_CHILD
 /**
  * @brief Launch the test fixture with only the explicitly inherited shared-memory capability.
@@ -166,6 +231,7 @@ void TestSharedMemory(char* executable) {
     CHECK(!SharedMemoryRegion::Create(0));
     CHECK(!SharedMemoryRegion::Create(std::numeric_limits<std::size_t>::max()));
     CHECK(!SharedMemoryRegion::ImportReadOnly({}, kRegionSize));
+    CheckSharedMemoryMoveAssignment();
 
 #ifdef _WIN32
     const auto staged = SharedMemoryRegion::Create(kRegionSize, std::filesystem::path(L"."));
@@ -182,6 +248,7 @@ void TestSharedMemory(char* executable) {
     auto stagedReader = staged.GetValue().DuplicateReadOnlyHandle();
     CHECK(stagedReader);
     ReadMarkers(std::move(stagedReader).GetValue());
+    CheckInvalidImports(parent);
 #endif
 
     // Keep only a mapped reader after both regions have released their backing handles.

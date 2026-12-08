@@ -84,11 +84,11 @@ unsigned UpgradeWebSocket(const HttpRequest& request, std::string& response) {
     if (versions != 1 || version != "13") {
         return 426;
     }
-    if (keys != 1 || key.size() != 24) {
+    if (keys != 1 || key.size() != 24 || !key.ends_with("==")) {
         return 400;
     }
-    const auto decoded = Common::DecodeBase64(key, 16);
-    if (!decoded || decoded.GetValue().size() != 16) {
+    // Twenty-four symbols with two padding bytes encode the required sixteen-byte nonce.
+    if (!Common::DecodeBase64(key, 16)) {
         return 400;
     }
     response =

@@ -26,9 +26,9 @@ int ConfigureChild(const char* directory, const ProcessLaunchSettings* settings)
     if (settings) {
         for (std::size_t index = 0; index < settings->streams_.size(); ++index) {
             const auto handle = settings->streams_[index];
-            const auto source = handle == kMergeProcessStream ? STDOUT_FILENO : static_cast<int>(handle);
-            if (handle != kInheritProcessStream &&
-                dup2(source, static_cast<int>(index)) < 0) {
+            const auto source =
+                handle == kMergeProcessStream ? STDOUT_FILENO : static_cast<int>(handle);
+            if (handle != kInheritProcessStream && dup2(source, static_cast<int>(index)) < 0) {
                 return errno;
             }
         }
@@ -48,16 +48,17 @@ int ConfigureChild(const char* directory, const ProcessLaunchSettings* settings)
  * @return Zero on exec success or a native error.
  */
 int ForkExecChild(
-    pid_t& child,
-    const char* program,
-    char* const argv[],
-    char* const environment[],
+    pid_t&                       child,
+    const char*                  program,
+    char* const                  argv[],
+    char* const                  environment[],
     const ProcessLaunchSettings* settings) noexcept {
     int errorPipe[2];
     if (const int error = CreateProcessPipeDescriptors(errorPipe)) {
         return error;
     }
-    const char* directory = settings && settings->directory_ ? settings->directory_->c_str() : nullptr;
+    const char* directory =
+        settings && settings->directory_ ? settings->directory_->c_str() : nullptr;
     child = fork();
     if (child == 0) {
         // Only native asynchronous-signal-safe operations can run before replacing the process.
@@ -77,7 +78,7 @@ int ForkExecChild(
         close(errorPipe[0]);
         return forkError;
     }
-    int execError = 0;
+    int     execError = 0;
     ssize_t bytes;
     do {
         bytes = read(errorPipe[0], &execError, sizeof(execError));

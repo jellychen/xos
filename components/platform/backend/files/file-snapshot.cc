@@ -6,6 +6,7 @@
 #include "file-snapshot.h"
 #include "../backend-internal.h"
 
+#include <algorithm>
 #include <type_traits>
 
 namespace XOS::Platform::Internal {
@@ -73,7 +74,7 @@ ActionResult ReadChildren(Iterator current, FileSnapshot& snapshot, std::stop_to
             }
         }
         if (item) {
-            snapshot.emplace(path, std::move(*item));
+            snapshot.emplace_back(path, std::move(*item));
         }
 
         // A traversal error can hide an entire subtree. Keep the previous scan in that case.
@@ -112,27 +113,32 @@ bool FileEntry::WasReplaced(const FileEntry& other) const {
  * @brief Captures a complete flat or recursive snapshot of one absolute path.
  * @param root File or directory path to inspect.
  * @param recursive Whether to inspect nested directories below the root.
+ * @param snapshot Reusable output, valid when the scan succeeds.
  * @param stop Cancellation checked between filesystem operations.
- * @return The complete snapshot or a portable error for a partial read.
+ * @return Success or a portable error for a partial read.
  */
-Result<FileSnapshot> ReadFileSnapshot(const fs::path& root, bool recursive, std::stop_token stop) {
+ActionResult ReadFileSnapshot(
+    const fs::path& root,
+    bool            recursive,
+    FileSnapshot&   snapshot,
+    std::stop_token stop) {
     if (stop.stop_requested()) {
         return Error{ErrorCode::CANCELLED, "The filesystem scan was cancelled"};
     }
+    snapshot.clear();
     auto entry = ReadEntry(root);
     if (auto* error = std::get_if<Error>(&entry)) {
         return std::move(*error);
     }
-    auto&        item = std::get<std::optional<FileEntry>>(entry);
-    FileSnapshot snapshot;
+    auto& item = std::get<std::optional<FileEntry>>(entry);
     if (!item) {
-        return snapshot;
+        return std::monostate{};
     }
 
     const bool directory = item->type_ == fs::file_type::directory;
-    const auto rootEntry = snapshot.emplace(root, std::move(*item)).first;
+    snapshot.emplace_back(root, std::move(*item));
     if (!directory) {
-        return snapshot;
+        return std::monostate{};
     }
 
     std::error_code error;
@@ -155,6 +161,20 @@ Result<FileSnapshot> ReadFileSnapshot(const fs::path& root, bool recursive, std:
         return std::move(*failure);
     }
 
+    if (stop.stop_requested()) {
+        return Error{ErrorCode::CANCELLED, "The filesystem scan was cancelled"};
+    }
+    // Sort once after collecting the directory entries. The root remains first for scope checks.
+    const auto children = snapshot.begin() + 1;
+    std::sort(children, snapshot.end(), [](const auto& left, const auto& right) {
+        return left.first < right.first;
+    });
+    if (std::adjacent_find(children, snapshot.end(), [](const auto& left, const auto& right) {
+            return left.first == right.first;
+        }) != snapshot.end()) {
+        return Unavailable("A directory entry was repeated during the filesystem scan");
+    }
+
     // Reject a traversal that may have crossed between two objects at the same root path.
     if (stop.stop_requested()) {
         return Error{ErrorCode::CANCELLED, "The filesystem scan was cancelled"};
@@ -164,10 +184,10 @@ Result<FileSnapshot> ReadFileSnapshot(const fs::path& root, bool recursive, std:
         return FileError(error);
     }
     if (!latest || latest->type_ != fs::file_type::directory ||
-        latest->WasReplaced(rootEntry->second)) {
+        latest->WasReplaced(snapshot.front().second)) {
         return Unavailable("The watched directory changed during the filesystem scan");
     }
-    return snapshot;
+    return std::monostate{};
 }
 
 }  // namespace XOS::Platform::Internal

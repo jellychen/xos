@@ -87,6 +87,7 @@ target("common")
         "(random/system-random.h)", {prefixdir = "common"})
     add_headerfiles("(files/filecmp/*.h)", {prefixdir = "common"})
     add_headerfiles("(files/tempfile/*.h)", {prefixdir = "common"})
+    add_headerfiles("(process/subprocess*.h)", "(process/completed-process.h)", {prefixdir = "common"})
     add_headerfiles("(files/shutil/shutil.h)", "(files/shutil/archive.h)",
         "(files/shutil/disk-usage.h)", "(files/shutil/tree-options.h)", {prefixdir = "common"})
     add_headerfiles("(time/timer-scheduler.h)", "(timer/timer.h)", "(timer/timer-handle.h)",
@@ -101,7 +102,8 @@ target("common")
         add_files("process/backend/windows/*.cc")
     elseif process_targets("macosx", "macos", "linux", "bsd", "freebsd", "netbsd",
             "openbsd", "dragonfly", "android", "harmony", "harmonyos", "ohos") then
-        add_files("process/backend/posix/process.cc")
+        add_files("process/backend/posix/process.cc", "process/backend/posix/pipe.cc",
+            "process/backend/posix/fork-exec.cc")
         if process_targets("macosx", "macos") then
             add_files("process/backend/macos/*.cc")
         else

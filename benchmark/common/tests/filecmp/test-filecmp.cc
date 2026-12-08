@@ -149,6 +149,38 @@ void CheckSameTimestampRewrite(const std::filesystem::path& root) {
     CHECK(different && !different.GetValue());
 }
 
+/**
+ * @brief Exercise multi-chunk comparisons and bounded caching with different file timestamps.
+ * @param root Disposable directory for the fixtures.
+ */
+void CheckComparisonCache(const std::filesystem::path& root) {
+    using namespace FileCmp;
+    const auto                left  = root / "large-left";
+    const auto                right = root / "large-right";
+    std::vector<std::uint8_t> bytes(64 * 1024 + 1, 4);
+    const auto stamp = std::filesystem::file_time_type::clock::now() - std::chrono::hours(4);
+    CHECK(WriteFileAtomically(left, bytes) && WriteFileAtomically(right, bytes));
+    std::filesystem::last_write_time(left, stamp);
+    std::filesystem::last_write_time(right, stamp + std::chrono::hours(1));
+    ClearCache();
+    CHECK(Cmp(left, right).GetValue());
+    CHECK(Cmp(right, left).GetValue());
+    bytes.back() = 7;
+    CHECK(WriteFileAtomically(right, bytes));
+    std::filesystem::last_write_time(right, stamp + std::chrono::hours(2));
+    CHECK(!Cmp(left, right).GetValue());
+    CHECK(!Cmp(right, left).GetValue());
+
+    // A distinct timestamp on each comparison makes the bounded cache evict old entries.
+    for (int revision = 0; revision < 104; ++revision) {
+        std::filesystem::last_write_time(right, stamp + std::chrono::minutes(revision + 1));
+        CHECK(!Cmp(left, right).GetValue());
+    }
+    CHECK(WriteFileAtomically(right, std::span(bytes).first(1)));
+    CHECK(!Cmp(left, right, false).GetValue());
+    ClearCache();
+}
+
 #ifndef _WIN32
 /**
  * @brief A deep comparison reads new bytes after a mapped page is already dirty.
@@ -181,6 +213,7 @@ void TestFileCmp() {
     const auto parent = TemporaryDirectory::Create();
     CHECK(parent);
     CheckSameTimestampRewrite(parent.GetValue().Path());
+    CheckComparisonCache(parent.GetValue().Path());
 #ifndef _WIN32
     CheckMappedWrite(parent.GetValue().Path());
 #else
@@ -206,12 +239,21 @@ void TestFileCmp() {
     CHECK(Cmp(left / "diff", right / "diff").GetValue());
     CHECK(!Cmp(left / "diff", right / "diff", false).GetValue());
     CHECK(Cmp(left / "same", right / "same", false).GetValue());
+    CHECK(!Cmp(left / "type", right / "type", false).GetValue());
     CHECK(!Cmp(left, right, false).GetValue() && !Cmp(left / "missing", right / "same"));
 
     const auto batch = CmpFiles(left, right, {"same", "diff", "missing"}, false);
     CHECK(
         batch && batch.GetValue().match_.size() == 1 && batch.GetValue().mismatch_.size() == 1 &&
         batch.GetValue().errors_.size() == 1);
+    CHECK(CmpFiles("", right, {"same"}).GetError() == std::errc::invalid_argument);
+    CHECK(CmpFiles(left, "", {"same"}).GetError() == std::errc::invalid_argument);
+    CHECK(Cmp(left / "same", right / "absent").GetError() == std::errc::no_such_file_or_directory);
+    CHECK(DirCmp::Create("", right).GetError() == std::errc::invalid_argument);
+    CHECK(
+        DirCmp::Create(left / "absent", right).GetError() == std::errc::no_such_file_or_directory);
+    CHECK(
+        DirCmp::Create(left, right / "absent").GetError() == std::errc::no_such_file_or_directory);
 
     DirOptions options;
     options.shallow_   = false;
@@ -228,7 +270,18 @@ void TestFileCmp() {
     std::ostringstream output;
     CHECK(!directory.ReportFullClosure(output));
     CHECK(output.str().find("Differing files: [\"child\"]") != std::string::npos);
+    CHECK(directory.Subdir("missing").GetError() == std::errc::no_such_file_or_directory);
     CheckClosureWriteFailure(directory);
+
+    // An explicit ignore list replaces the defaults while the hide list still applies.
+    DirOptions explicitNames;
+    explicitNames.ignore_ = std::vector<std::filesystem::path>{"left-only"};
+    explicitNames.hide_.push_back("right-only");
+    const auto named = DirCmp::Create(left, right, explicitNames);
+    CHECK(
+        named &&
+        named.GetValue().Lists().left_only_ == (std::vector<std::filesystem::path>{".git"}));
+    CHECK(named.GetValue().Lists().right_only_.empty());
 
     CHECK(WriteFileAtomically(right / "diff", a));
     CHECK(Cmp(left / "diff", right / "diff", false).GetValue());
@@ -242,6 +295,13 @@ void TestFileCmp() {
         cycled &&
         cycled.GetValue().ReportFullClosure(output) == std::errc::too_many_symbolic_link_levels);
 #endif
+    CHECK(std::filesystem::remove_all(right / "sub") > 0);
+    CHECK(directory.Subdirectories().GetError() == std::errc::no_such_file_or_directory);
+    CHECK(directory.ReportPartialClosure(output) == std::errc::no_such_file_or_directory);
+    // A byte-length mismatch rules out equality in both comparison modes.
+    CHECK(WriteFileAtomically(right / "same", std::span(a).first(1)));
+    CHECK(!Cmp(left / "same", right / "same", true).GetValue());
+    CHECK(!Cmp(left / "same", right / "same", false).GetValue());
 }
 
 }  // namespace XOS::Common::Tests

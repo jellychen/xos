@@ -368,7 +368,7 @@ inline constexpr auto litShadingBody = R"shader(
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
         float3 location = NxrEnvironmentFace(normal, lighting.environment.yz);
         indirect += base.rgb * lighting.environment.x * NxrEnvironmentSample(
-            environmentMap, location, nxrEnvironmentMaxLevel);
+            environmentMap, location, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
     }
     float classicOcclusion = 1.0;
     if (!standard) {
@@ -448,9 +448,11 @@ inline constexpr auto litShadingBody = R"shader(
             if (lighting.environment.x > 0.0) {
                 float alpha = coatRoughness * coatRoughness;
                 float3 ray = NxrUnit(mix(reflect(-view, coatNormal), coatNormal, alpha * alpha));
+                ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                    lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 float2 dfgCoat = NXR_DFG(float2(coatRoughness, coatNv));
                 coatRadiance = lighting.environment.x * (0.04 * dfgCoat.x + dfgCoat.y) *
-                    NxrEnvironmentRadiance(environmentMap, ray, coatRoughness, lighting.environment.yz);
+                    NxrEnvironmentRadiance(environmentMap, ray, coatRoughness, lighting.environment);
             }
         }
 #endif
@@ -579,7 +581,7 @@ inline constexpr auto litShadingBody = R"shader(
             float2 rotation = lighting.environment.yz;
             float3 normalFace = NxrEnvironmentFace(normal, rotation);
             float3 irradiance = NxrEnvironmentSample(
-                environmentMap, normalFace, nxrEnvironmentMaxLevel);
+                environmentMap, normalFace, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
             // Keep a broad lobe pointed into the receiver's visible hemisphere.
             float squaredRoughness = roughness * roughness;
             float3 reflectionNormal = normal;
@@ -592,8 +594,10 @@ inline constexpr auto litShadingBody = R"shader(
             }
             float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
                                      squaredRoughness * squaredRoughness));
+            ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
             float3 radiance = NxrEnvironmentRadiance(
-                environmentMap, ray, roughness, rotation);
+                environmentMap, ray, roughness, lighting.environment);
             float3 singleScatter = filmCoverage > 0.0 ? filmSingle : f0 * dfg.x + f90 * dfg.y;
             float3 multiScatter = filmCoverage > 0.0 ? filmMultiple : NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
             float3 reflectedDiffuse = diffuseEnergy * indirectDiffuse / nxrInvPi;
@@ -774,12 +778,13 @@ inline constexpr auto litShadingBody = R"shader(
     float opacity = material[7].w * (material[5].x > 0.0 ? NxrSaturate(base.a) : 1.0);
     float3 outgoing = reflected + emission;
     if (cubeBlend > 0.0 && material[10].x != 0.0) {
-        // Invert the authored XYZ rotation, then apply the loaded cube's X-axis convention.
-        float3 ray = material[10].w > 0.0
+        // Captured cubes stay in world axes. Uploaded cube faces use the loader's X flip.
+        bool captured = material[10].w >= 2.0;
+        float3 ray = mod(material[10].w, 2.0) > 0.0
             ? refract(-view, normal, material[10].y) : reflect(-view, normal);
-        ray = float3(-dot(material[6].xyz, ray), dot(material[7].xyz, ray),
+        ray = float3((captured ? 1.0 : -1.0) * dot(material[6].xyz, ray), dot(material[7].xyz, ray),
                      dot(material[8].xyz, ray));
-        float3 cubeColor = NxrMaterialCube(environmentMap, ray);
+        float3 cubeColor = NxrMaterialCube(environmentMap, ray, captured, captured);
         float strength = lambert ? 1.0 : channels.r;
         if (lambert && (materialMaps & 128) != 0) {
             strength = NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).r;

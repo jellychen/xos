@@ -653,30 +653,31 @@ void WebSocketEventLoop::Finish(std::exception_ptr failure) {
         session_.reset();
     }
     pong_.reset();
-    const auto closedError = [] {
-        // Use the same exception capture path as errors thrown by the transport.
+    // Every accepted operation loses the same connection and receives its terminal cause.
+    auto operationError = failure;
+    if (!operationError) {
         try {
             throw Error(ErrorKind::TRANSPORT, "WebSocket connection is closed");
         } catch (...) {
-            return std::current_exception();
+            operationError = std::current_exception();
         }
-    };
+    }
     if (!established_) {
-        opened_.set_exception(failure ? failure : closedError());
+        opened_.set_exception(operationError);
     }
     for (auto* operation : {&output_, &ping_, &closing_}) {
         if (*operation) {
             (*operation)->ReleasePayload();
-            (*operation)->result_.set_exception(failure ? failure : closedError());
+            (*operation)->result_.set_exception(operationError);
             operation->reset();
         }
     }
     for (auto& operation : pending) {
         operation.ReleasePayload();
-        operation.result_.set_exception(closedError());
+        operation.result_.set_exception(operationError);
     }
     for (auto& read : reads) {
-        read.result.set_exception(failure ? failure : closedError());
+        read.result.set_exception(operationError);
     }
     if (failure) {
         Report(failure, true);

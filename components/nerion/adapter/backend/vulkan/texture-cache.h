@@ -12,6 +12,7 @@
 #include "texture-frame.h"
 
 #include <map>
+#include <span>
 
 namespace XOS::Nerion::Detail {
 
@@ -46,16 +47,18 @@ public:
      * @brief Pack new pixels and retain bindings for materials and an optional post-process input.
      * @param plan Frame draws whose texture inputs must be retained.
      * @param frame Fenced texture bindings and staging storage.
+     * @param targets Frame-slot attachments borrowed for rendered material cubes.
      * @param basic Descriptor layout for unlit material textures.
      * @param lit Descriptor layout for lit material textures.
      * @param postTexture Immutable post-process input retained with the material images.
      * @return View of the additional input or VK_NULL_HANDLE when the frame has none.
      */
     [[nodiscard]] VkImageView Prepare(
-        const Frame&                         plan,
-        VulkanTextureFrame&                  frame,
-        VkDescriptorSetLayout                basic,
-        VkDescriptorSetLayout                lit,
+        const Frame&                                       plan,
+        VulkanTextureFrame&                                frame,
+        std::span<const std::shared_ptr<VulkanSceneTarget>> targets,
+        VkDescriptorSetLayout                              basic,
+        VkDescriptorSetLayout                              lit,
         const std::shared_ptr<const Texture>& postTexture);
 
     /**

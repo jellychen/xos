@@ -13,6 +13,9 @@ if is_plat("windows") and expat_root == "" then
     add_requires("expat")
 end
 
+includes("platform/backend/windows/webview2-runtime.lua")
+includes("platform/backend/linux/glib.xmake.lua")
+
 target("ui")
     add_files("system-support.cc")
     add_defines("XOS_UI_DESKTOP")
@@ -57,18 +60,11 @@ target("ui")
     elseif is_plat("windows") then
         add_files("platform/backend/windows/*.cc")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
-        local webview2_sdk = get_config("ui_webview2_sdk") or ""
-        if webview2_sdk ~= "" then
-            local headers = path.join(webview2_sdk, "build", "native", "include")
-            if not os.isfile(path.join(headers, "WebView2.h")) then
-                raise("--ui_webview2_sdk must point to an extracted Microsoft.Web.WebView2 SDK.")
-            end
-            add_sysincludedirs(headers)
-            add_defines("NXR_UI_WEBVIEW2")
-        end
+        add_rules("xos.ui.webview2-runtime")
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
-            "oleaut32", "uiautomationcore", "opengl32", {public = true})
+            "oleaut32", "uiautomationcore", "opengl32", "dcomp", {public = true})
     elseif is_plat("linux") then
+        add_rules("xos.ui.linux-glib")
         add_files("platform/backend/linux/*.cc", "platform/backend/linux/x11/*.cc",
             "platform/backend/linux/wayland/*.cc")
         add_defines("SK_GL")

@@ -70,6 +70,29 @@ if is_plat("watchos", "appletvos", "applexros") then
 end
 
 if is_plat("macosx", "windows", "mingw", "linux") then
+    target("platform_status_relay_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_files("../tests/platform-status-relay-tests.cc", "../../components/platform/backend/status-signals.cc")
+        if is_plat("linux") then
+            add_syslinks("pthread")
+        end
+        add_tests("status_relay", {group = "platform-release", timeout = 20})
+    target_end()
+
+    target("platform_desktop_shortcut_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-desktop-shortcut-tests.cc")
+        if is_plat("macosx") then
+            add_frameworks("CoreFoundation")
+        end
+        add_tests("desktop_shortcut", {group = "platform-release", timeout = 20})
+    target_end()
+
     target("platform_tests")
         set_kind("binary")
         set_languages("cxx20")

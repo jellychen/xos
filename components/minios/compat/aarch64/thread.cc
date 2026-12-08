@@ -7,6 +7,7 @@
 
 #include "abi/syscall.h"
 #include "process/futex.h"
+#include "process/ready-queue.h"
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
@@ -47,10 +48,10 @@ int CloneCompatThread(
     }
     if (args[1] < 16 || !process.space_.Allows(args[1] - 16, 16, MemoryAccess::READ_WRITE) ||
         ((flags & kSetTls) != 0 && !process.space_.Allows(args[3], 1, MemoryAccess::READ_WRITE)) ||
-        ((flags & kParentTid) != 0 &&
-         !process.space_.Allows(args[2], 4, MemoryAccess::READ_WRITE)) ||
         ((flags & (kClearTid | kChildTid)) != 0 &&
-         !process.space_.Allows(args[4], 4, MemoryAccess::READ_WRITE))) {
+         !process.space_.Allows(args[4], 4, MemoryAccess::READ_WRITE)) ||
+        ((flags & kParentTid) != 0 && !process.space_.PrepareWrite(args[2], 4)) ||
+        ((flags & kChildTid) != 0 && !process.space_.PrepareWrite(args[4], 4))) {
         return -kFault;
     }
 
@@ -61,6 +62,7 @@ int CloneCompatThread(
     child.frame_.stack_        = args[1];
     child.frame_.registers_[0] = 0;
     child.signal_mask_         = parent.signal_mask_;
+    child.priority_            = parent.priority_;
     if ((flags & kSetTls) != 0) {
         child.frame_.tls_ = args[3];
     }
@@ -68,29 +70,34 @@ int CloneCompatThread(
         child.clear_tid_ = args[4];
     }
     if ((flags & kParentTid) != 0) {
-        static_cast<void>(process.space_.Write(args[2], &tid, sizeof(tid)));
+        static_cast<void>(process.space_.WriteDirect(args[2], &tid, sizeof(tid)));
     }
     if ((flags & kChildTid) != 0) {
-        static_cast<void>(process.space_.Write(args[4], &tid, sizeof(tid)));
+        static_cast<void>(process.space_.WriteDirect(args[4], &tid, sizeof(tid)));
     }
     CaptureFpsimd(child.fpsimd_);
-    child.state_ = ThreadState::RUNNABLE;
+    SetThreadState(child, ThreadState::RUNNABLE);
     return static_cast<int>(tid);
 }
 
 /**
  * @brief Clears the opted-in user TID word and wakes the futex joiner.
  * @param thread Exiting thread and owner of the clear address.
- * @param threads Scheduler slots that might wait on that address.
- * @param count Slot count.
+ * @return False if allocation failure prevents publishing exit to a writable TID word.
  */
-void ClearChildThreadId(Thread& thread, Thread* threads, unsigned count) noexcept {
-    const int zero = 0;
-    if (thread.clear_tid_ != 0 &&
-        thread.process_->space_.Write(thread.clear_tid_, &zero, sizeof(zero))) {
-        WakeFutexJoiner(*thread.process_, threads, count, thread.clear_tid_);
-    }
+bool ClearChildThreadId(Thread& thread) noexcept {
+    AddressSpace& space = thread.process_->space_;
+    const uintptr_t address = thread.clear_tid_;
     thread.clear_tid_ = 0;
+    const int zero = 0;
+    if (address == 0 || !space.Allows(address, sizeof(zero), MemoryAccess::READ_WRITE)) {
+        return true;
+    }
+    if (!space.Write(address, &zero, sizeof(zero))) {
+        return false;
+    }
+    WakeFutexJoiner(*thread.process_, address);
+    return true;
 }
 
 }  // namespace XOS::MiniOS::Detail

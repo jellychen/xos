@@ -1,12 +1,14 @@
 /**
  * @file win32-web-view.cc
- * @brief Hosts WebView2 in the Win32 client area with independent native input and clipping.
+ * @brief Hosts WebView2 in HWND and DirectComposition viewports.
  */
 
 #include "win32-window.h"
 
 #if defined(NXR_UI_WEBVIEW2)
 #include "webview2-callback.h"
+#include "win32-composition.h"
+#include "../../pointer-event.h"
 #include "../../unicode.h"
 
 #include <WebView2.h>
@@ -14,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #endif
@@ -21,9 +24,9 @@
 namespace XOS::UI::Detail {
 
 #if defined(NXR_UI_WEBVIEW2)
-namespace {
-
 using Microsoft::WRL::ComPtr;
+
+namespace {
 
 /**
  * @brief Balance WebView2's STA initialization once per hosting UI thread.
@@ -99,17 +102,22 @@ std::string TakeNativeString(wchar_t* value) {
 }
 
 /**
- * @brief Owns a clipped WebView2 HWND and rejects callbacks after detachment.
+ * @brief Owns a clipped WebView2 viewport and rejects callbacks after detachment.
  */
 class Win32WebView final : public NativeWebView, public std::enable_shared_from_this<Win32WebView> {
 public:
 
     /**
-     * @brief Create a hidden child that clips the complete page viewport.
+     * @brief Use a composition visual for a layered window or a native child otherwise.
      * @param parent Win32 window hosting Skia and the browser.
+     * @param composition Optional visual tree shared by the layered window's browsers.
      * @param ready Notification when the runtime initializes or fails.
      */
-    Win32WebView(HWND parent, ReadyCallback ready) : ready_(std::move(ready)) {
+    Win32WebView(HWND parent, std::shared_ptr<Win32Composition> composition, ReadyCallback ready)
+        : parent_(parent), composition_(std::move(composition)), ready_(std::move(ready)) {
+        if (composition_) {
+            return;
+        }
         clip_ = CreateWindowExW(
             0,
             L"STATIC",
@@ -135,6 +143,15 @@ public:
         if (web_ && finish_token_) {
             web_->remove_NavigationCompleted(*finish_token_);
         }
+        if (composition_controller_) {
+            if (cursor_token_) {
+                composition_controller_->remove_CursorChanged(*cursor_token_);
+            }
+            composition_controller_->put_RootVisualTarget(nullptr);
+        }
+        if (visual_) {
+            composition_->Remove(visual_.Get());
+        }
         if (controller_) {
             controller_->Close();
         }
@@ -155,10 +172,13 @@ public:
             L"WebView2Loader.dll",
             nullptr,
             LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-        static const auto create = module ? reinterpret_cast<CreateEnvironment>(GetProcAddress(
+        static const auto create = module ? std::bit_cast<CreateEnvironment>(GetProcAddress(
                                                 module, "CreateCoreWebView2EnvironmentWithOptions"))
                                           : nullptr;
-        if (!clip_ || !create || FAILED(apartment.status_)) {
+        if ((!clip_ && !composition_) || !create || FAILED(apartment.status_)) {
+            return false;
+        }
+        if (composition_ && !composition_->Append(visual_, opacity_effect_)) {
             return false;
         }
         const auto profile = GetBrowserProfile();
@@ -173,8 +193,9 @@ public:
         };
         using Handler = ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler;
         ComPtr<Handler> callback;
+        // Use the interface UUID directly so the loader remains a runtime-only dependency.
         callback.Attach(new WebView2Callback<Handler, ICoreWebView2Environment, decltype(complete)>(
-            IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, std::move(complete)));
+            __uuidof(Handler), std::move(complete)));
         return SUCCEEDED(create(nullptr, profile.c_str(), nullptr, callback.Get()));
     }
 
@@ -185,7 +206,11 @@ public:
      * @param scale Current window pixel scale.
      */
     void Place(const SkRect& bounds, const SkRect& clip, float scale) override {
-        auto       outer   = ToPixels(clip, scale);
+        auto outer = ToPixels(clip, scale);
+        if (visual_) {
+            PlaceVisual(ToPixels(bounds, scale), outer);
+            return;
+        }
         const bool visible = !IsRectEmpty(&outer);
         if (!visible) {
             if (visible_) {
@@ -269,8 +294,11 @@ public:
         }
         BOOL enabled = FALSE;
         switch (command) {
-        case Command::RELOAD: return SUCCEEDED(web_->Reload());
-        case Command::STOP:   return SUCCEEDED(web_->Stop());
+        case Command::RELOAD:
+            // Inline HTML has no network request for WebView2 to replay.
+            return html_ && GetSource() == "about:blank" ? LoadDocument()
+                                                         : SUCCEEDED(web_->Reload());
+        case Command::STOP: return SUCCEEDED(web_->Stop());
         case Command::BACK:
             return SUCCEEDED(web_->get_CanGoBack(&enabled)) && enabled && SUCCEEDED(web_->GoBack());
         case Command::FORWARD:
@@ -327,7 +355,7 @@ public:
         const std::wstring       source(utf16.begin(), utf16.end());
         ComPtr<ICoreWebView2_21> extended;
         if (SUCCEEDED(web_->QueryInterface(
-                IID_ICoreWebView2_21, reinterpret_cast<void**>(extended.GetAddressOf())))) {
+                __uuidof(ICoreWebView2_21), reinterpret_cast<void**>(extended.GetAddressOf())))) {
             auto complete = [notify = std::move(callback)](
                                 HRESULT status, ICoreWebView2ExecuteScriptResult* result) {
                 BOOL succeeded = FALSE;
@@ -353,7 +381,7 @@ public:
             ComPtr<Handler> nativeCallback;
             nativeCallback.Attach(
                 new WebView2Callback<Handler, ICoreWebView2ExecuteScriptResult, decltype(complete)>(
-                    IID_ICoreWebView2ExecuteScriptWithResultCompletedHandler, std::move(complete)));
+                    __uuidof(Handler), std::move(complete)));
             return SUCCEEDED(
                 extended->ExecuteScriptWithResult(source.c_str(), nativeCallback.Get()));
         }
@@ -368,7 +396,7 @@ public:
         using Handler = ICoreWebView2ExecuteScriptCompletedHandler;
         ComPtr<Handler> nativeCallback;
         nativeCallback.Attach(new WebView2Callback<Handler, const wchar_t, decltype(complete)>(
-            IID_ICoreWebView2ExecuteScriptCompletedHandler, std::move(complete)));
+            __uuidof(Handler), std::move(complete)));
         return SUCCEEDED(web_->ExecuteScript(source.c_str(), nativeCallback.Get()));
     }
 
@@ -376,7 +404,7 @@ public:
      * @brief Enter native WebView2 keyboard handling.
      */
     void Focus() override {
-        if (controller_ && visible_ && IsWindowEnabled(clip_)) {
+        if (controller_ && visible_ && enabled_ && (!visual_ || GetCapture() != parent_)) {
             controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
     }
@@ -386,12 +414,181 @@ public:
      * @param enabled True when the browser may receive user input.
      */
     void SetInputEnabled(bool enabled) override {
-        if (clip_ && (IsWindowEnabled(clip_) != FALSE) != enabled) {
+        if (enabled_ == enabled) {
+            return;
+        }
+        enabled_ = enabled;
+        if (clip_) {
             EnableWindow(clip_, enabled ? TRUE : FALSE);
+        } else if (!enabled) {
+            LeavePointer();
+            Blur();
+        }
+    }
+
+    /**
+     * @brief Restore host keyboard focus when leaving a visually hosted browser.
+     */
+    void Blur() override {
+        if (!visual_) {
+            return;
+        }
+        if (std::exchange(pressed_, false) && composition_controller_) {
+            composition_controller_->SendMouseInput(
+                COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
+                COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
+                0,
+                {-1, -1});
+        }
+        if (IsChild(parent_, GetFocus())) {
+            ::SetFocus(parent_);
+        }
+    }
+
+    /**
+     * @brief Apply element and ancestor opacity to the layered browser visual.
+     * @param opacity Effective alpha in the range from zero to one.
+     */
+    void SetOpacity(float opacity) override {
+        if (opacity_effect_ && opacity_ != opacity &&
+            SUCCEEDED(opacity_effect_->SetOpacity(opacity)) && composition_->Commit()) {
+            opacity_ = opacity;
+        }
+    }
+
+    /**
+     * @brief Pass a routed primary pointer or wheel event to the composition controller.
+     * @param event Logical input relative to the element.
+     * @param viewport Untransformed Yoga size in logical pixels.
+     * @return True if WebView2 accepted the event.
+     */
+    bool HandlePointer(const PointerEvent& event, SkSize viewport) override {
+        if (!composition_controller_ || !enabled_ || !visible_ || viewport.isEmpty()) {
+            return false;
+        }
+        POINT point{
+            RoundPixel(event.x_ * viewport_.right / viewport.width()),
+            RoundPixel(event.y_ * viewport_.bottom / viewport.height())};
+        UINT32 wheel = 0;
+        auto   kind  = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
+        switch (event.type_) {
+        case PointerEvent::Type::DOWN:
+            kind     = COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN;
+            pressed_ = true;
+            break;
+        case PointerEvent::Type::CANCEL: point = {-1, -1}; [[fallthrough]];
+        case PointerEvent::Type::UP:
+            if (!std::exchange(pressed_, false)) {
+                return false;
+            }
+            kind = COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
+            break;
+        case PointerEvent::Type::MOVE: break;
+        case PointerEvent::Type::SCROLL:
+            if (!event.scroll_native_units_) {
+                return false;
+            }
+            kind  = event.scroll_x_ != 0 ? COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL
+                                         : COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL;
+            wheel = static_cast<UINT32>(event.scroll_native_units_);
+            break;
+        }
+        auto keys = pressed_ ? COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON
+                             : COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
+        if (GetKeyState(VK_SHIFT) < 0) {
+            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT;
+        }
+        if (GetKeyState(VK_CONTROL) < 0) {
+            keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL;
+        }
+        hovering_ = PtInRect(&viewport_, point) != FALSE;
+        const bool handled =
+            SUCCEEDED(composition_controller_->SendMouseInput(kind, keys, wheel, point));
+        if (event.type_ == PointerEvent::Type::DOWN && !handled) {
+            pressed_ = false;
+        } else if (event.type_ == PointerEvent::Type::UP && handled && hovering_) {
+            Focus();
+        }
+        UpdateCursor();
+        return handled;
+    }
+
+    /**
+     * @brief Retire native hover without transferring to another component.
+     */
+    void LeavePointer() noexcept override {
+        if (std::exchange(hovering_, false) && composition_controller_) {
+            composition_controller_->SendMouseInput(
+                COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
+                COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
+                0,
+                {});
         }
     }
 
 private:
+
+    /**
+     * @brief Update the native cursor only while the routed pointer is over this browser.
+     */
+    void UpdateCursor() noexcept {
+        HCURSOR cursor = nullptr;
+        if (hovering_ && enabled_ && visible_ &&
+            SUCCEEDED(composition_controller_->get_Cursor(&cursor)) && cursor) {
+            ::SetCursor(cursor);
+        }
+    }
+
+    /**
+     * @brief Update document size and the window-space clip independently.
+     * @param bounds Unclipped viewport in physical host coordinates.
+     * @param clip Visible region in physical host coordinates.
+     */
+    void PlaceVisual(RECT bounds, const RECT& clip) {
+        RECT       intersection{};
+        const bool visible = IntersectRect(&intersection, &bounds, &clip) != FALSE;
+        if (!visible) {
+            if (visible_) {
+                visible_ = false;
+                LeavePointer();
+                Blur();
+                if (controller_) {
+                    controller_->put_IsVisible(FALSE);
+                }
+            }
+            return;
+        }
+
+        if (!EqualRect(&bounds, &position_) || !EqualRect(&intersection, &outer_)) {
+            const D2D_RECT_F relative{
+                static_cast<float>(intersection.left - bounds.left),
+                static_cast<float>(intersection.top - bounds.top),
+                static_cast<float>(intersection.right - bounds.left),
+                static_cast<float>(intersection.bottom - bounds.top)};
+            if ((controller_ && !EqualRect(&bounds, &position_) &&
+                 FAILED(controller_->put_Bounds(bounds))) ||
+                FAILED(visual_->SetOffsetX(static_cast<float>(bounds.left))) ||
+                FAILED(visual_->SetOffsetY(static_cast<float>(bounds.top))) ||
+                FAILED(visual_->SetClip(relative)) || !composition_->Commit()) {
+                return;
+            }
+            position_ = bounds;
+            outer_    = intersection;
+            viewport_ = {0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top};
+        }
+        if (!visible_) {
+            visible_ = true;
+            if (controller_) {
+                controller_->put_IsVisible(TRUE);
+            }
+        }
+        POINT screen{};
+        if (controller_ && ClientToScreen(parent_, &screen) &&
+            (!screen_ || screen.x != screen_->x || screen.y != screen_->y)) {
+            controller_->NotifyParentWindowPositionChanged();
+            screen_ = screen;
+        }
+    }
 
     /**
      * @brief Ask the ready environment to create a browser for the existing child HWND.
@@ -401,6 +598,10 @@ private:
     void CreateController(HRESULT status, ICoreWebView2Environment* environment) {
         if (FAILED(status) || !environment) {
             Report(false);
+            return;
+        }
+        if (visual_) {
+            CreateVisualController(*environment);
             return;
         }
         auto complete = [weak = weak_from_this()](
@@ -414,10 +615,89 @@ private:
         using Handler = ICoreWebView2CreateCoreWebView2ControllerCompletedHandler;
         ComPtr<Handler> callback;
         callback.Attach(new WebView2Callback<Handler, ICoreWebView2Controller, decltype(complete)>(
-            IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, std::move(complete)));
+            __uuidof(Handler), std::move(complete)));
         if (FAILED(environment->CreateCoreWebView2Controller(clip_, callback.Get()))) {
             Report(false);
         }
+    }
+
+    /**
+     * @brief Start WebView2's visual hosting controller for a layered HWND.
+     * @param environment Ready WebView2 environment.
+     */
+    void CreateVisualController(ICoreWebView2Environment& environment) {
+        ComPtr<ICoreWebView2Environment3> visualEnvironment;
+        if (FAILED(environment.QueryInterface(
+                __uuidof(ICoreWebView2Environment3),
+                reinterpret_cast<void**>(visualEnvironment.GetAddressOf())))) {
+            Report(false);
+            return;
+        }
+        auto complete = [weak = weak_from_this()](
+                            HRESULT status, ICoreWebView2CompositionController* composition) {
+            ComPtr<ICoreWebView2Controller> controller;
+            if (composition) {
+                composition->QueryInterface(
+                    __uuidof(ICoreWebView2Controller),
+                    reinterpret_cast<void**>(controller.GetAddressOf()));
+            }
+            if (const auto browser = weak.lock()) {
+                if (SUCCEEDED(status) && controller &&
+                    browser->ConnectVisual(*composition, *controller.Get())) {
+                    browser->SetController(status, controller.Get());
+                    return;
+                }
+                browser->Report(false);
+            }
+            if (controller) {
+                controller->Close();
+            }
+        };
+        using Handler    = ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler;
+        using Controller = ICoreWebView2CompositionController;
+        ComPtr<Handler> callback;
+        callback.Attach(new WebView2Callback<Handler, Controller, decltype(complete)>(
+            __uuidof(Handler), std::move(complete)));
+        if (FAILED(visualEnvironment->CreateCoreWebView2CompositionController(
+                parent_, callback.Get()))) {
+            Report(false);
+        }
+    }
+
+    /**
+     * @brief Attach the browser to its visual and enable alpha composition.
+     * @param composition Native visual controller.
+     * @param controller Base controller from the same browser instance.
+     * @return True when WebView2 and DirectComposition accepted the visual.
+     */
+    bool ConnectVisual(
+        ICoreWebView2CompositionController& composition,
+        ICoreWebView2Controller&            controller) {
+        ComPtr<ICoreWebView2Controller2> background;
+        if (FAILED(controller.put_IsVisible(FALSE)) ||
+            FAILED(controller.QueryInterface(
+                __uuidof(ICoreWebView2Controller2),
+                reinterpret_cast<void**>(background.GetAddressOf()))) ||
+            FAILED(background->put_DefaultBackgroundColor({0, 0, 0, 0})) ||
+            FAILED(composition.put_RootVisualTarget(visual_.Get())) || !composition_->Commit()) {
+            return false;
+        }
+        composition_controller_ = &composition;
+        auto update = [weak = weak_from_this()](ICoreWebView2CompositionController*, IUnknown*) {
+            if (const auto browser = weak.lock()) {
+                browser->UpdateCursor();
+            }
+        };
+        using Handler    = ICoreWebView2CursorChangedEventHandler;
+        using Controller = ICoreWebView2CompositionController;
+        ComPtr<Handler> callback;
+        callback.Attach(new WebView2Callback<Handler, IUnknown, decltype(update), Controller*>(
+            __uuidof(Handler), std::move(update)));
+        EventRegistrationToken token{};
+        if (SUCCEEDED(composition.add_CursorChanged(callback.Get(), &token))) {
+            cursor_token_ = token;
+        }
+        return true;
     }
 
     /**
@@ -435,14 +715,14 @@ private:
             return;
         }
         controller_ = controller;
-        controller_->put_Bounds(viewport_);
+        controller_->put_Bounds(visual_ ? position_ : viewport_);
         controller_->put_IsVisible(visible_);
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(web_->get_Settings(settings.GetAddressOf()))) {
             settings->put_IsWebMessageEnabled(FALSE);
             settings->put_AreHostObjectsAllowed(FALSE);
             settings->QueryInterface(
-                IID_ICoreWebView2Settings2,
+                __uuidof(ICoreWebView2Settings2),
                 reinterpret_cast<void**>(settings_with_ua_.GetAddressOf()));
             if (settings_with_ua_) {
                 LPWSTR original = nullptr;
@@ -501,7 +781,7 @@ private:
         using StartArgs = ICoreWebView2NavigationStartingEventArgs;
         ComPtr<Start> starting;
         starting.Attach(new WebView2Callback<Start, StartArgs, decltype(start), ICoreWebView2*>(
-            IID_ICoreWebView2NavigationStartingEventHandler, std::move(start)));
+            __uuidof(Start), std::move(start)));
         EventRegistrationToken token{};
         if (SUCCEEDED(web_->add_NavigationStarting(starting.Get(), &token))) {
             start_token_ = token;
@@ -517,7 +797,7 @@ private:
         using FinishArgs = ICoreWebView2NavigationCompletedEventArgs;
         ComPtr<Finish> completed;
         completed.Attach(new WebView2Callback<Finish, FinishArgs, decltype(finish), ICoreWebView2*>(
-            IID_ICoreWebView2NavigationCompletedEventHandler, std::move(finish)));
+            __uuidof(Finish), std::move(finish)));
         if (SUCCEEDED(web_->add_NavigationCompleted(completed.Get(), &token))) {
             finish_token_ = token;
         }
@@ -578,17 +858,15 @@ private:
 
     /**
      * @brief Navigate the ready browser using its current UTF-16 document.
+     * @return True when WebView2 accepted the navigation.
      */
-    void LoadDocument() {
+    bool LoadDocument() {
         if (!web_) {
-            return;
+            return false;
         }
         const std::wstring document(content_.begin(), content_.end());
-        if (html_) {
-            web_->NavigateToString(document.c_str());
-        } else {
-            web_->Navigate(document.c_str());
-        }
+        return SUCCEEDED(
+            html_ ? web_->NavigateToString(document.c_str()) : web_->Navigate(document.c_str()));
     }
 
     /**
@@ -605,6 +883,61 @@ private:
      * @brief Child window providing rectangular clipping independently of Skia.
      */
     HWND clip_ = nullptr;
+
+    /**
+     * @brief Borrowed host window, valid until browser detachment.
+     */
+    HWND parent_ = nullptr;
+
+    /**
+     * @brief Retained composition target for layered visual hosting.
+     */
+    std::shared_ptr<Win32Composition> composition_;
+
+    /**
+     * @brief Browser viewport visual positioned in the host client.
+     */
+    ComPtr<IDCompositionVisual> visual_;
+
+    /**
+     * @brief Alpha effect applied to the complete browser visual.
+     */
+    ComPtr<IDCompositionEffectGroup> opacity_effect_;
+
+    /**
+     * @brief WebView2 visual controller used for composition and pointer forwarding.
+     */
+    ComPtr<ICoreWebView2CompositionController> composition_controller_;
+
+    /**
+     * @brief Registration for page-specific native cursor updates.
+     */
+    std::optional<EventRegistrationToken> cursor_token_;
+
+    /**
+     * @brief Unclipped visual rectangle in physical host coordinates.
+     */
+    RECT position_{};
+
+    /**
+     * @brief Last effective alpha committed to the browser visual.
+     */
+    float opacity_ = 1;
+
+    /**
+     * @brief Whether scene input is enabled for the browser.
+     */
+    bool enabled_ = true;
+
+    /**
+     * @brief Whether WebView2 received the active primary press.
+     */
+    bool pressed_ = false;
+
+    /**
+     * @brief Whether browser cursor updates should affect the desktop pointer.
+     */
+    bool hovering_ = false;
 
     /**
      * @brief Completion for the owning element's current registration.
@@ -696,15 +1029,22 @@ private:
 #endif
 
 /**
- * @brief Create WebView2 for a Win32 window using ordinary client composition.
+ * @brief Create WebView2 for a native child or the layered window visual tree.
  * @param ready Callback reporting asynchronous initialization.
  * @return Native browser or null if the SDK, runtime loader or compatible parent is unavailable.
  */
 std::shared_ptr<NativeWebView> Win32Window::CreateNativeWebView(
     NativeWebView::ReadyCallback ready) {
 #if defined(NXR_UI_WEBVIEW2)
-    if (handle_ && !IsClosed() && !layered_) {
-        auto browser = std::make_shared<Win32WebView>(handle_, std::move(ready));
+    if (handle_ && !IsClosed()) {
+        if (layered_ && !composition_) {
+            auto composition = std::make_shared<Win32Composition>();
+            if (!composition->Start(handle_)) {
+                return {};
+            }
+            composition_ = std::move(composition);
+        }
+        auto browser = std::make_shared<Win32WebView>(handle_, composition_, std::move(ready));
         if (browser->Start()) {
             return browser;
         }

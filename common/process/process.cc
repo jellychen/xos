@@ -71,8 +71,8 @@ Result<Process, std::error_code> Process::Launch(
  * @return Child owner or the original error.
  */
 Result<Process, std::error_code> Process::LaunchConfigured(
-    const std::filesystem::path& executable,
-    std::span<const std::string_view> arguments,
+    const std::filesystem::path&         executable,
+    std::span<const std::string_view>    arguments,
     const Detail::ProcessLaunchSettings* settings) {
     using LaunchResult = Result<Process, std::error_code>;
     if (const auto error = Detail::CheckProcessLaunch()) {
@@ -173,6 +173,15 @@ Result<Process::ExitStatus, std::error_code> Process::WaitImpl(
  * @return Success for an already exited child, or a status from the native request.
  */
 Result<void, std::error_code> Process::Terminate() noexcept {
+    return SignalExit(true);
+}
+
+/**
+ * @brief Request termination after confirming that the child is still owned.
+ * @param force True for immediate termination, false for normal termination.
+ * @return Success, an ownership error, or the native signaling error.
+ */
+Result<void, std::error_code> Process::SignalExit(bool force) noexcept {
     using TerminateResult = Result<void, std::error_code>;
     const auto observed   = WaitUntil(Deadline(Deadline::Clock::now()));
     if (observed) {
@@ -181,7 +190,7 @@ Result<void, std::error_code> Process::Terminate() noexcept {
     if (observed.GetError() != std::errc::timed_out) {
         return TerminateResult::Failure(observed.GetError());
     }
-    if (const auto error = Detail::TerminateNative(*state_)) {
+    if (const auto error = Detail::TerminateNative(*state_, force)) {
         // A child can exit between the status probe and the native termination request.
         const auto finalStatus = WaitUntil(Deadline(Deadline::Clock::now()));
         if (!finalStatus) {

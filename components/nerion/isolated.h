@@ -25,6 +25,8 @@
 
 namespace XOS::Nerion {
 
+class CubeCamera;
+
 /**
  * @brief Embeddable renderer. Create, use and destroy it on the host's submission thread.
  */
@@ -332,6 +334,14 @@ public:
 private:
 
     class Impl;
+    friend class CubeCamera;
+
+    /**
+     * @brief Submit a GPU cube capture on the same device as the consuming scene.
+     * @param camera Capture origin, clipping interval and destination.
+     * @param scene Borrowed source scene evaluated while recording.
+     */
+    void UpdateCube(const CubeCamera& camera, const Scene& scene);
 
     /**
      * @brief Owns frame planning, the rendering device, and the surface lease.

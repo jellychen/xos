@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstring>
+#include <system_error>
 
 namespace Net::Detail {
 namespace {
@@ -34,14 +35,25 @@ using Socket                  = SOCKET;
 using Length                  = int;
 constexpr Socket kInvalid     = INVALID_SOCKET;
 constexpr int    kInterrupted = WSAEINTR;
-constexpr int    kWouldBlock  = WSAEWOULDBLOCK;
 #else
 using Socket                  = int;
 using Length                  = socklen_t;
 constexpr Socket kInvalid     = -1;
 constexpr int    kInterrupted = EINTR;
-constexpr int    kWouldBlock  = EWOULDBLOCK;
 #endif
+
+/**
+ * @brief Recognize a nonblocking socket that needs another readiness notification.
+ * @param code Native error saved immediately after the socket call.
+ * @return True if retrying after readiness may make progress.
+ */
+bool WouldBlock(int code) noexcept {
+#ifdef _WIN32
+    return code == WSAEWOULDBLOCK;
+#else
+    return code == EAGAIN || code == EWOULDBLOCK;
+#endif
+}
 
 /**
  * @brief Ensure writes and reads cannot block beyond the enclosing operation.
@@ -75,14 +87,17 @@ int LastError() {
 }
 
 /**
- * @brief Report the last socket failure.
+ * @brief Report a native socket failure with an operation name and system diagnostic.
  * @param operation Failed socket operation.
- * @throws Error Containing the operation and platform error code.
+ * @param code Platform error captured before any other socket or system call.
+ * @throws Error Containing the operation, platform error code and diagnostic.
  */
-[[noreturn]] void SocketError(const char* operation) {
-    const auto code = LastError();
+[[noreturn]] void SocketError(const char* operation, int code = LastError()) {
+    const std::error_code error(code, std::system_category());
     throw Error(
-        ErrorKind::TRANSPORT, std::string(operation) + " failed (" + std::to_string(code) + ")");
+        ErrorKind::TRANSPORT,
+        std::string(operation) + " failed (" + std::to_string(code) + "): " + error.message(),
+        error);
 }
 
 /**
@@ -105,7 +120,7 @@ void InitializeSockets() {
     static const auto cleanup = [] {
         WSADATA info{};
         if (const auto status = WSAStartup(MAKEWORD(2, 2), &info); status != 0) {
-            throw Error(ErrorKind::TRANSPORT, "WSAStartup failed (" + std::to_string(status) + ")");
+            SocketError("WSAStartup", status);
         }
         return XOS::Common::ScopeExit([]() noexcept { WSACleanup(); });
     }();
@@ -268,11 +283,19 @@ Datagram::Datagram(
         }
     }
     if (localPort != 0 || broadcast) {
-        sockaddr_in local{};
-        local.sin_family = AF_INET;
-        local.sin_port   = htons(localPort);
-        if (family != AF_INET ||
-            bind(impl_->handle_, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) {
+        int status;
+        if (family == AF_INET6) {
+            sockaddr_in6 local{};
+            local.sin6_family = AF_INET6;
+            local.sin6_port   = htons(localPort);
+            status = bind(impl_->handle_, reinterpret_cast<const sockaddr*>(&local), sizeof(local));
+        } else {
+            sockaddr_in local{};
+            local.sin_family = AF_INET;
+            local.sin_port   = htons(localPort);
+            status = bind(impl_->handle_, reinterpret_cast<const sockaddr*>(&local), sizeof(local));
+        }
+        if (status != 0) {
             SocketError("UDP bind");
         }
     }
@@ -313,11 +336,14 @@ bool Datagram::TrySend(std::string_view bytes) {
     if (sent == count) {
         return true;
     }
+    if (sent >= 0) {
+        throw Error(ErrorKind::TRANSPORT, "UDP socket did not send the whole datagram");
+    }
     const auto code = LastError();
-    if (code == kInterrupted || code == kWouldBlock) {
+    if (code == kInterrupted || WouldBlock(code)) {
         return false;
     }
-    SocketError("UDP send");
+    SocketError("UDP send", code);
 }
 
 /**
@@ -362,10 +388,10 @@ std::optional<std::string_view> Datagram::TryReceive(std::span<char> buffer) {
         return std::string_view{};
     }
 #endif
-    if (code == kInterrupted || code == kWouldBlock) {
+    if (code == kInterrupted || WouldBlock(code)) {
         return std::nullopt;
     }
-    SocketError("UDP receive");
+    SocketError("UDP receive", code);
 }
 
 /**

@@ -178,6 +178,12 @@ std::error_code ValidateReader(const SharedMemoryHandle& reader, std::size_t siz
     if (mode < 0) {
         return LastError();
     }
+#ifdef O_PATH
+    // F_GETFL reports access bits equal to O_RDONLY for metadata-only descriptors.
+    if ((mode & O_PATH) != 0) {
+        return std::make_error_code(std::errc::bad_file_descriptor);
+    }
+#endif
     if ((mode & O_ACCMODE) != O_RDONLY) {
         return std::make_error_code(std::errc::permission_denied);
     }

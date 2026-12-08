@@ -210,6 +210,9 @@ void Element::SetHovered(bool hovered) noexcept {
         const auto previous = GetState();
         hovered_            = hovered;
         UpdateStateTransition(previous);
+        if (!hovered) {
+            OnPointerLeave();
+        }
     }
 }
 

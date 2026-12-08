@@ -19,6 +19,7 @@
 #include "fog/linear.h"
 #include "clipping-plane.h"
 #include "object-3d.h"
+#include "ibl/environment-box.h"
 #include "ibl/environment.h"
 
 #include <cstdint>
@@ -234,6 +235,21 @@ public:
     float environment_rotation_{};
 
     /**
+     * @brief Project specular environment samples against the bounds of a captured room.
+     * @param box World space bounds and capture position. Pass std::nullopt for distant sampling.
+     * @throws std::invalid_argument If the bounds are nonfinite or do not contain the capture.
+     */
+    void SetEnvironmentBox(const std::optional<EnvironmentBox>& box);
+
+    /**
+     * @brief Borrow the current box used by all views of this Scene.
+     * @return Projection settings valid until the next SetEnvironmentBox call.
+     */
+    [[nodiscard]] const std::optional<EnvironmentBox>& GetEnvironmentBox() const noexcept {
+        return environment_box_;
+    }
+
+    /**
      * @brief Enable shadow passes for this scene. Each light and mesh opts in independently.
      */
     bool shadows_enabled_{};
@@ -251,6 +267,11 @@ public:
     unsigned shadow_map_size_{512};
 
 private:
+
+    /**
+     * @brief Optional local projection for the scene's specular environment radiance.
+     */
+    std::optional<EnvironmentBox> environment_box_;
 
     /**
      * @brief World-space half-spaces used by every camera recording of this Scene.

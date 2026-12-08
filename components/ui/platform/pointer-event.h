@@ -195,6 +195,11 @@ struct PointerEvent {
      * @brief Native contact or momentum phase when the system reports it separately.
      */
     ScrollPhase scroll_phase_ = ScrollPhase::NONE;
+
+    /**
+     * @brief Signed native wheel units before line or page conversion, or zero when absent.
+     */
+    std::int32_t scroll_native_units_ = 0;
 };
 
 }

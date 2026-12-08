@@ -205,6 +205,9 @@ void AppendPlanarReflections(
             shadows,
             LodHistory{},
             lods);
+        // This secondary perspective reads the same accepted environment as its parent.
+        lights.SetEnvironmentAtlas(
+            draw.environment_target_ || draw.environment_, draw.environment_target_.has_value());
         if (range.transmission_start_) {
             lights.backdrop_uv_ = {1, 1, 0, 0};
         }
@@ -226,7 +229,8 @@ void AppendPlanarReflections(
             .pixel_ratio_        = pixelRatio,
             .logical_height_     = draw.logical_height_,
             .clear_color_        = draw.clear_color_,
-            .transmission_backfaces_enabled_ = draw.transmission_backfaces_enabled_
+            .transmission_backfaces_enabled_ = draw.transmission_backfaces_enabled_,
+            .environment_target_ = draw.environment_target_
         });
         if (depth) {
             live.back().inverse_     = glm::inverse(lights.world_to_clip_);

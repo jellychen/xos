@@ -11,10 +11,11 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <optional>
 #include <stop_token>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace XOS::Platform::Internal {
 
@@ -50,9 +51,9 @@ struct FileEntry {
 };
 
 /**
- * @brief Contains absolute paths from one complete scan in deterministic order.
+ * @brief Stores the watched root first, followed by its children in path order.
  */
-using FileSnapshot = std::map<std::filesystem::path, FileEntry>;
+using FileSnapshot = std::vector<std::pair<std::filesystem::path, FileEntry>>;
 
 /**
  * @brief Captures native metadata without following a symlink at the final path component.
@@ -68,11 +69,15 @@ using FileSnapshot = std::map<std::filesystem::path, FileEntry>;
  * @brief Reads the watched path and any children in its configured scope.
  * @param root Absolute watch path. A missing root produces an empty snapshot.
  * @param recursive Whether to include nested entries in real directories.
+ * @param snapshot Reusable output buffer. Only usable if the scan succeeds.
  * @param stop Cancellation checked between filesystem operations.
- * @return Complete snapshot or the portable error for an incomplete scan.
+ * @return Success after a complete scan or a portable error.
  */
-[[nodiscard]] Result<FileSnapshot>
-ReadFileSnapshot(const std::filesystem::path& root, bool recursive, std::stop_token stop = {});
+[[nodiscard]] ActionResult ReadFileSnapshot(
+    const std::filesystem::path& root,
+    bool                         recursive,
+    FileSnapshot&                snapshot,
+    std::stop_token              stop = {});
 
 }  // namespace XOS::Platform::Internal
 

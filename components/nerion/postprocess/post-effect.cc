@@ -550,7 +550,7 @@ PostEffect PostEffect::CubeMap(
     const PerspectiveCamera&                  camera,
     const std::shared_ptr<const CubeTexture>& texture,
     float                                     opacity) {
-    if (!texture || !std::isfinite(opacity) || opacity < 0 || opacity > 1) {
+    if (!texture || !texture->Atlas() || !std::isfinite(opacity) || opacity < 0 || opacity > 1) {
         throw std::invalid_argument("Invalid NXR CubeMap texture or opacity");
     }
     PostEffect effect{

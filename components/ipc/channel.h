@@ -21,9 +21,12 @@
 
 namespace XOS::Ipc {
 namespace Detail {
+class IoDeadline;
 class NativeChannel;
+struct PendingRequest;
 }
 class Listener;
+class TextServer;
 
 /**
  * @brief Maximum application payload size in bytes. An empty payload is legal.
@@ -145,6 +148,17 @@ public:
         Common::Deadline deadline = Common::Deadline::After(kDefaultTimeout));
 
     /**
+     * @brief Receives text directly into reusable string storage.
+     * @param buffer Caller-owned storage. Replaced on success and cleared on error.
+     * @param deadline Time limit for the frame.
+     * @return Same success, errors and channel lifetime as ReceiveInto.
+     * @throws std::bad_alloc If the buffer must grow and cannot allocate. The connection closes.
+     */
+    [[nodiscard]] Result<void> ReceiveTextInto(
+        std::string&     buffer,
+        Common::Deadline deadline = Common::Deadline::After(kDefaultTimeout));
+
+    /**
      * @brief Releases local resources. Use an application acknowledgment to confirm consumption.
      */
     void Close() noexcept;
@@ -152,6 +166,38 @@ public:
 private:
 
     friend class Listener;
+    friend class TextServer;
+    friend struct Detail::PendingRequest;
+
+    /**
+     * @brief Waits for a connection within a cancelable budget.
+     * @param endpoint Listener address.
+     * @param deadline Time limit and optional shutdown flag.
+     * @return Connected channel or the reason waiting ended.
+     */
+    [[nodiscard]] static Result<Channel> ConnectWhenReadyWithDeadline(
+        const Endpoint&    endpoint,
+        Detail::IoDeadline deadline);
+
+    /**
+     * @brief Writes a complete frame within a cancelable budget.
+     * @param message Borrowed payload.
+     * @param deadline Time limit and optional shutdown flag.
+     * @return Success or a transport, deadline or cancellation error.
+     */
+    [[nodiscard]] Result<void> SendFrame(
+        std::span<const std::uint8_t> message,
+        Detail::IoDeadline            deadline);
+
+    /**
+     * @brief Reads a text frame into reusable storage within a cancelable budget.
+     * @param buffer Receiver storage, cleared on failure.
+     * @param deadline Time limit and optional shutdown flag.
+     * @return Success or a transport, deadline or cancellation error.
+     */
+    [[nodiscard]] Result<void> ReceiveTextWithDeadline(
+        std::string&       buffer,
+        Detail::IoDeadline deadline);
 
     /**
      * @brief Reads a frame directly into an owning byte or character buffer.
@@ -160,7 +206,7 @@ private:
      * @return Success after the complete frame has been read.
      */
     template <class Buffer>
-    [[nodiscard]] Result<void> ReadFrame(Buffer& buffer, Common::Deadline deadline);
+    [[nodiscard]] Result<void> ReadFrame(Buffer& buffer, Detail::IoDeadline deadline);
 
     /**
      * @brief Adopts a connected backend.

@@ -1,0 +1,72 @@
+/**
+ * @file indirect-history.cc
+ * @brief Bind the previous per-View atlas and stage its alternate attachment for writing.
+ */
+
+#include "indirect-history.h"
+#include "../../adapter/frame.h"
+#include "../../view/scene-view.h"
+
+#include <cmath>
+
+namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Preserve the last accepted irradiance until a new screen-space resolve finishes.
+ * @param frame Submission owning the GPU attachments.
+ * @param draw Opaque scene that will gather and resolve the diffuse contribution.
+ * @param view Source scene and layer mask of the current update.
+ * @param previous Published View history, if this View has been rendered before.
+ * @return Staged metadata for the next accepted View image.
+ */
+IndirectHistory AppendIndirectHistory(
+    Frame& frame, DrawPass& draw, const SceneView& view,
+    const std::optional<IndirectHistory>& previous) {
+    const auto& options = *draw.screen_lighting_->indirect_;
+    const auto& lighting = frame.lighting_[draw.lighting_];
+    const auto extent = frame.targets_[draw.target_].size_;
+    const int stride = static_cast<int>(options.downsample_);
+    const PixelSize atlas{
+        2 * ((extent.width_ + stride - 1) / stride), (extent.height_ + stride - 1) / stride};
+    const auto layers = view.Camera().layers_.mask_;
+
+    // A changed raster lattice, scene or ray configuration cannot reuse the old samples.
+    const bool compatible =
+        previous && previous->extent_ == extent && previous->scene_ == &view.GetScene() &&
+        previous->layers_ == layers && previous->options_.downsample_ == options.downsample_ &&
+        previous->options_.max_distance_ == options.max_distance_ &&
+        previous->options_.thickness_ == options.thickness_ &&
+        previous->options_.mesh_emitters_ == options.mesh_emitters_;
+    const bool reuse = previous && previous->spare_.image_ && previous->spare_.size_ == atlas;
+    IndirectHistory next{
+        .atlas_ = {.size_ = atlas,
+                   .image_ = reuse ? previous->spare_.image_ : std::make_shared<const std::byte>(),
+                   .hdr_ = true,
+                   .initialized_ = reuse},
+        .spare_ = previous ? previous->atlas_ : FrameTarget{},
+        .projection_ = lighting.world_to_clip_,
+        .eye_ = glm::vec3{lighting.camera_},
+        .scene_ = &view.GetScene(),
+        .layers_ = layers,
+        .options_ = options,
+        .extent_ = extent,
+        .sample_ = compatible ? (previous->sample_ + 1u) % 64u : 0u};
+
+    IndirectHistoryPass stage{.target_ = static_cast<unsigned>(frame.targets_.size())};
+    frame.targets_.push_back(next.atlas_);
+    next.atlas_.initialized_ = true;
+    if (compatible) {
+        stage.previous_ = static_cast<unsigned>(frame.targets_.size());
+        frame.targets_.push_back(previous->atlas_);
+        stage.previous_projection_ = previous->projection_;
+        stage.previous_eye_weight_ = {previous->eye_, options.history_weight_};
+        // Keep the first update compatible with the spatial-only pattern and rotate later rays.
+        constexpr float kRotation = 0.75487767f;
+        const float phase = float(next.sample_) * kRotation;
+        stage.phase_ = phase - std::floor(phase);
+    }
+    draw.screen_lighting_->history_ = stage;
+    return next;
+}
+
+}  // namespace XOS::Nerion::Detail

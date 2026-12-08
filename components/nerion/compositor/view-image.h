@@ -8,6 +8,7 @@
 
 #include "../adapter/frame-target.h"
 #include "../postprocess/pass/depth-projection.h"
+#include "../postprocess/pass/indirect-history.h"
 #include "../postprocess/pass/outline-mask.h"
 #include "../postprocess/pass/occlusion-guide.h"
 #include "../postprocess/pass/taa-history.h"
@@ -55,6 +56,11 @@ struct ViewImage {
      * @brief Optional static-shot accumulation published together with this View.
      */
     std::optional<TaaHistory> taa_;
+
+    /**
+     * @brief Diffuse irradiance history committed with the last accepted View update.
+     */
+    std::optional<IndirectHistory> indirect_;
 
     /**
      * @brief Geometry masks retained with the camera and scene snapshot that produced this image.

@@ -8,6 +8,7 @@
 #include <array>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -277,13 +278,16 @@ Snapshot MakeSnapshot(const ProxyOptions& options) {
     for (const auto& entry : options.bypass_) {
         bypass.push_back(entry.c_str());
     }
+    // GNOME's GIO resolver interpolates the stored host directly into an HTTP URI.
+    const auto host =
+        options.host_.find(':') == std::string::npos ? options.host_ : "[" + options.host_ + "]";
     return {
         Variant(g_variant_ref_sink(g_variant_new_string("manual"))),
         Variant(g_variant_ref_sink(g_variant_new_strv(bypass.data(), bypass.size()))),
-        Variant(g_variant_ref_sink(g_variant_new_string(options.host_.c_str()))),
+        Variant(g_variant_ref_sink(g_variant_new_string(host.c_str()))),
         Variant(g_variant_ref_sink(g_variant_new_int32(options.port_))),
         Variant(g_variant_ref_sink(g_variant_new_boolean(false))),
-        Variant(g_variant_ref_sink(g_variant_new_string(options.host_.c_str()))),
+        Variant(g_variant_ref_sink(g_variant_new_string(host.c_str()))),
         Variant(g_variant_ref_sink(g_variant_new_int32(options.port_))),
         Variant(g_variant_ref_sink(g_variant_new_string(""))),
     };

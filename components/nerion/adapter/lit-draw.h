@@ -360,14 +360,15 @@ struct LitDraw {
             specular_or_light_map_ = &basic.light_map_;
         }
         if (const auto* environment = draw.Material().EnvironmentParameters();
-            environment && environment->env_map_) {
+            environment && environment->env_map_ &&
+            (environment->env_map_->Atlas() || draw.cube_target_)) {
             // An explicit cube overrides scene irradiance even at zero reflectivity.
             parameters_[10] = {
                 environment->reflectivity_,
                 std::clamp(environment->refraction_ratio_, 0.0f, 1.0f),
                 static_cast<float>(environment->combine_),
-                environment->env_map_mode_ == MeshEnvironmentParameters::Mapping::REFRACTION
-                    ? 1.0f : 0.0f};
+                (environment->env_map_mode_ == MeshEnvironmentParameters::Mapping::REFRACTION
+                     ? 1.0f : 0.0f) + (draw.cube_target_ ? 2.0f : 0.0f)};
             if (environment->reflectivity_ != 0.0f) {
                 // Classic materials reuse the transmission vectors for the inverse cube rotation.
                 // The columns of Rx Ry Rz are the rows of its inverse.

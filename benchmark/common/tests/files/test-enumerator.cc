@@ -79,11 +79,18 @@ void CheckFilters(const std::filesystem::path& base) {
     const auto data = exact.GetValue().Next();
     CHECK(data && data.GetValue());
     const auto& entry = *data.GetValue();
-    CHECK(
-        entry.path_ == root / "a.txt" && entry.type_ == FileEntryType::FILE && entry.size_ == 3);
+    CHECK(entry.path_ == root / "a.txt" && entry.type_ == FileEntryType::FILE && entry.size_ == 3);
     const auto now = GetSystemTime();
     CHECK(entry.modified_ && *entry.modified_ >= now - 13h && *entry.modified_ <= now - 11h);
     CHECK(Collect(exact.GetValue(), prefix).empty());
+
+    options.types_ = FileEntryType::FILE | FileEntryType::DIRECTORY;
+    auto combined  = FileEnumerator::Open(root, options);
+    CHECK(combined);
+    auto& destination = exact.GetValue();
+    destination       = std::move(combined).GetValue();
+    CHECK((Collect(destination, root) == std::set<std::filesystem::path>{"a.txt", "group.txt"}));
+    options.types_ = FileEntryType::FILE;
 
     options.recursive_ = true;
     auto matched       = FileEnumerator::Open(root, options);
@@ -135,8 +142,7 @@ void CheckNames(const std::filesystem::path& base) {
         CHECK(item.type_ == FileEntryType::UNKNOWN && item.size_ == 0 && !item.modified_);
         CHECK(names.insert(item.path_.filename()).second);
     }
-    CHECK(
-        names.size() == 256 && names.contains("file-100.txt") && names.contains("file-355.txt"));
+    CHECK(names.size() == 256 && names.contains("file-100.txt") && names.contains("file-355.txt"));
 
     options.include_parent_ = true;
     options.pattern_.clear();

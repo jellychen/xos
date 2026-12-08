@@ -1,4 +1,5 @@
 # Import the archive together with the link dependencies of the installed build.
+set(XOSNetProxy_WITH_GSETTINGS @USES_GIO@)
 if(TARGET XOS::NetProxy)
     return()
 endif()
@@ -24,7 +25,7 @@ foreach(_xos_net_proxy_file IN ITEMS
 endforeach()
 
 set(_xos_net_proxy_dependencies "@SYSTEM_LIBRARIES@")
-if(@USES_GIO@)
+if(XOSNetProxy_WITH_GSETTINGS)
     include(CMakeFindDependencyMacro)
     find_dependency(PkgConfig)
     pkg_check_modules(XOSNetProxyGio QUIET IMPORTED_TARGET GLOBAL gio-2.0)

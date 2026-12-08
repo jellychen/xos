@@ -37,6 +37,13 @@ struct ScreenSpaceIndirectLightOptions {
      * separately.
      */
     bool mesh_emitters_{true};
+
+    /**
+     * @brief Blend reprojected irradiance from the previous View update, from 0 to 0.95.
+     * @details Zero disables temporal integration. A value of 0.85 is suitable for diffuse
+     * bounces in a moving camera. Call ResetPostProcessingHistory after an abrupt cut.
+     */
+    float history_weight_{};
 };
 
 }  // namespace XOS::Nerion

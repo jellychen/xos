@@ -11,6 +11,7 @@
 #include "lit-varying-msl.h"
 #include "shadow-shading.h"
 #include "../../../scene-lighting.h"
+#include "../../../environment-box-shading.h"
 #include "../../../matcap-shading.h"
 #include "../../../toon-shading.h"
 #include "../../../punctual-light-shading.h"
@@ -113,6 +114,7 @@ constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
         .append(litDfgSampling)
         .append(kPbrEnvironmentAlbedo)
         .append(metalLitEnvironmentSampling)
+        .append(environmentBoxShading)
         .append(kTransmissionShadingFunctions)
         .append(matcapShading)
         .append(toonShading)

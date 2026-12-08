@@ -123,6 +123,11 @@ struct Draw {
     std::optional<unsigned> reflection_depth_{};
 
     /**
+     * @brief Published GPU cube atlas selected for a classic environment material.
+     */
+    std::optional<unsigned> cube_target_{};
+
+    /**
      * @brief Authored queue priorities captured during scene traversal.
      */
     float group_order_{};

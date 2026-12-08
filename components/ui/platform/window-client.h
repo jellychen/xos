@@ -23,6 +23,7 @@ class SkCanvas;
 namespace XOS::UI {
 
 class Element;
+struct KeyEvent;
 struct PointerEvent;
 struct TextInputEvent;
 struct WindowMetrics;
@@ -79,6 +80,16 @@ public:
      * @return True if the client consumed it.
      */
     virtual bool OnTextInput(const TextInputEvent& event) {
+        static_cast<void>(event);
+        return false;
+    }
+
+    /**
+     * @brief Offer a key to the active component before applying desktop editing commands.
+     * @param event Borrowed native key identity.
+     * @return True when the component handled the key.
+     */
+    virtual bool OnKeyInput(const KeyEvent& event) {
         static_cast<void>(event);
         return false;
     }

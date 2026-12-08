@@ -37,9 +37,11 @@ inline void Validate(const std::optional<ScreenSpaceIndirectLightOptions>& optio
     if (options && (!std::isfinite(options->max_distance_) || options->max_distance_ <= 0 ||
                     !std::isfinite(options->thickness_) || options->thickness_ <= 0 ||
                     !std::isfinite(options->strength_) || options->strength_ < 0 ||
+                    !std::isfinite(options->history_weight_) || options->history_weight_ < 0 ||
+                    options->history_weight_ > 0.95f ||
                     (options->downsample_ != 2 && options->downsample_ != 4))) {
         throw std::invalid_argument(
-            "Invalid screen-space indirect light distance, thickness, strength, or downsampling");
+            "Invalid screen-space indirect light distance, thickness, strength, history, or downsampling");
     }
 }
 

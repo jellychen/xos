@@ -46,6 +46,11 @@ struct ScreenReflectionUniforms {
     glm::vec4 weights_;
 
     /**
+     * @brief Capture origin with enable flag, minimum, and maximum of the opaque reflection box.
+     */
+    std::array<glm::vec4, 3> environment_box_;
+
+    /**
      * @brief Pack the camera and explicit SSR controls for the current opaque draw.
      * @param pass Draw whose screen-lighting settings enable reflections.
      * @param lighting Projection and environment from the same View.
@@ -54,7 +59,10 @@ struct ScreenReflectionUniforms {
         : world_to_clip_(lighting.world_to_clip_),
           clip_to_world_(glm::inverse(world_to_clip_)),
           camera_(lighting.eye_direction_.w > 0 ? lighting.eye_direction_ : lighting.camera_),
-          environment_(lighting.environment_) {
+          environment_(lighting.environment_),
+          environment_box_{lighting.environment_box_origin_,
+                           lighting.environment_box_minimum_,
+                           lighting.environment_box_maximum_} {
         const auto& effects    = *pass.screen_lighting_;
         const auto& reflection = *effects.reflections_;
         trace_                 = {
@@ -67,7 +75,7 @@ struct ScreenReflectionUniforms {
     }
 };
 
-static_assert(sizeof(ScreenReflectionUniforms) == 192);
+static_assert(sizeof(ScreenReflectionUniforms) == 240);
 
 }  // namespace XOS::Nerion::Detail
 #endif

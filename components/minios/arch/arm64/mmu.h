@@ -11,7 +11,7 @@
 
 namespace XOS::MiniOS::Detail {
 
-// One 2 MiB user range per process. Executable image, stacks and mmap use disjoint subranges.
+// Keep the original 2 MiB ABI window for the image, trampolines and initial mappings.
 constexpr uintptr_t kUserBase = 0x100000000;
 // The low Linux image aperture ends before the QEMU virt GIC's MMIO range.
 constexpr uintptr_t kCompatLowFirst = 0x00200000;
@@ -26,6 +26,12 @@ constexpr uintptr_t kUserEnd        = kUserBase + kPageEntries * kUserPage;
 constexpr size_t    kUserAperture   = kUserEnd - kUserBase;
 // Linux executables can have gaps between segments due to the linker's page alignment.
 constexpr size_t kCompatImageBytes = 512 * 1024;
+
+// Extended mappings and guarded native stacks use separate, sparse 1 GiB regions.
+constexpr uintptr_t kExtendedMapStart = 0x200000000ull;
+constexpr uintptr_t kExtendedMapEnd   = kExtendedMapStart + (1ull << 30);
+constexpr uintptr_t kNativeStackStart = kExtendedMapEnd;
+constexpr uintptr_t kNativeStackEnd   = kNativeStackStart + (1ull << 30);
 
 /**
  * @brief Permissions exposed by an installed user leaf.
@@ -50,16 +56,16 @@ enum class MemoryAccess {
 };
 
 /**
- * @brief Three translation levels with one private L3 table covering the user range.
+ * @brief Three translation levels with the original ABI window and sparse extended regions.
  */
 class AddressSpace {
 public:
 
     /**
      * @brief Binds a process slot to an ASID for the lifetime of the slot.
-     * @param identifier Unique nonzero eight-bit identifier assigned before the slot can run.
+     * @param slot Zero-based index of the slot, assigned before the process can run.
      */
-    void BindIdentifier(uint8_t identifier) noexcept;
+    void BindIdentifier(unsigned slot) noexcept;
 
     /**
      * @brief Installs shared kernel mappings and links the selected user aperture.
@@ -76,8 +82,8 @@ public:
     }
 
     /**
-     * @brief Returns the exclusive end of the private user range.
-     * @return Upper boundary for user addresses.
+     * @brief Returns the exclusive end of the original ABI window.
+     * @return Upper boundary for addresses in the initial image and mapping window.
      */
     [[nodiscard]] uintptr_t UserEnd() const noexcept {
         return base_ + kUserEnd - kUserBase;
@@ -100,16 +106,40 @@ public:
     }
 
     /**
+     * @brief Tests whether an interval belongs to one of the allocatable mapping regions.
+     * @param address First byte of the interval.
+     * @param length Interval length in bytes.
+     * @return True when the interval is contained in a single mmap region.
+     */
+    [[nodiscard]] bool ContainsMapping(uintptr_t address, size_t length) const noexcept;
+
+    /**
+     * @brief Checks the address range of a restored user stack pointer.
+     * @param address Potential stack pointer, possibly one byte beyond the top of the stack.
+     * @return True for a supported user region.
+     */
+    [[nodiscard]] bool IsUserStackPointer(uintptr_t address) const noexcept;
+
+    /**
      * @brief Returns all owned frames and clears the private table.
      */
     void Reset() noexcept;
 
     /**
-     * @brief Copies the source's user memory and permissions into an empty fork address space.
-     * @param source Existing source mappings, which remain unchanged.
-     * @return True after copying all pages. On failure the destination has no user mappings.
+     * @brief Shares a snapshot of the parent's pages, protecting writable mappings until written.
+     * @param source Parent whose mappings are retained and write-protected as needed.
+     * @return True once the snapshot is complete. On failure the destination is empty.
+     * @pre CPU 0 has stopped other users of the parent address space.
      */
-    [[nodiscard]] bool CopyFrom(const AddressSpace& source) noexcept;
+    [[nodiscard]] bool ShareFrom(AddressSpace& source) noexcept;
+
+    /**
+     * @brief Restores private write access to a copy-on-write page after a permission fault.
+     * @param address User address reported by the CPU.
+     * @return True once the write can be retried, or false for other faults or exhaustion.
+     * @pre CPU 0 has stopped other users of this address space.
+     */
+    [[nodiscard]] bool ResolveCopyOnWrite(uintptr_t address) noexcept;
 
     /**
      * @brief Replaces the user mappings with frames staged in a second address space.
@@ -178,15 +208,35 @@ public:
     [[nodiscard]] bool Read(void* output, uintptr_t address, size_t length) const noexcept;
 
     /**
-     * @brief Copies kernel data to checked user memory.
+     * @brief Makes the entire range hardware-writable before committing a syscall's side effects.
+     * @param address First byte of the user output range.
+     * @param length Number of bytes to prepare.
+     * @return True if all pages are writable, or false without modifying user data.
+     * @pre CPU 0 has stopped other users of this address space.
+     */
+    [[nodiscard]] bool PrepareWrite(uintptr_t address, size_t length) noexcept;
+
+    /**
+     * @brief Copies kernel data to user memory, splitting shared pages before writing.
      * @param address Start of the user destination.
      * @param input Kernel source borrowed for the duration of the call.
      * @param length Length in bytes.
      * @param initializing True only to populate a new image before it can run.
      * @return True when all bytes were copied.
+     * @pre CPU 0 has stopped other users of this address space.
      */
     [[nodiscard]] bool
     Write(uintptr_t address, const void* input, size_t length, bool initializing = false) noexcept;
+
+    /**
+     * @brief Copies data through hardware-writable mappings without changing any page tables.
+     * @param address First user byte to write.
+     * @param input Borrowed kernel source.
+     * @param length Number of bytes to copy.
+     * @return True when the entire range was already writable, or false before writing any bytes.
+     */
+    [[nodiscard]] bool WriteDirect(uintptr_t address, const void* input, size_t length)
+        const noexcept;
 
     /**
      * @brief Selects this translation root with its process ASID.
@@ -194,6 +244,81 @@ public:
     void Activate() const noexcept;
 
 private:
+
+    /**
+     * @brief Finds an existing hardware leaf slot without allocating missing tables.
+     * @param address User address.
+     * @return Pointer to the descriptor, or null in an unmapped block.
+     */
+    [[nodiscard]] uint64_t*       Leaf(uintptr_t address) noexcept;
+    [[nodiscard]] const uint64_t* Leaf(uintptr_t address) const noexcept;
+
+    /**
+     * @brief Allocates any missing tables for the supplied user address.
+     * @param address Address in one of the valid user regions.
+     * @return Leaf slot or null when there is no space for the table.
+     */
+    [[nodiscard]] uint64_t* EnsureLeaf(uintptr_t address) noexcept;
+
+    /**
+     * @brief Finds the exclusive bound of the user region containing an address.
+     * @param address User address.
+     * @return Exclusive bound, or zero outside the user regions.
+     */
+    [[nodiscard]] uintptr_t RegionEnd(uintptr_t address) const noexcept;
+
+    /**
+     * @brief Finds a free contiguous interval inside one region.
+     * @param first Inclusive first address to scan.
+     * @param end Exclusive region end.
+     * @param pages Consecutive pages required.
+     * @return Start address or zero when there is no fitting interval.
+     */
+    [[nodiscard]] uintptr_t FindRun(uintptr_t first, uintptr_t end, size_t pages) const noexcept;
+
+    /**
+     * @brief Shares one backed leaf or preserves an unbacked file page.
+     * @param address Virtual page of the destination.
+     * @param descriptor Parent leaf, write-protected when the frame becomes shared.
+     * @return True once the target leaf is installed or skipped.
+     */
+    [[nodiscard]] bool ShareLeaf(uintptr_t address, uint64_t& descriptor) noexcept;
+
+    /**
+     * @brief Installs shared references for all regions without publishing a runnable child.
+     * @param source Quiesced parent's address space.
+     * @return True if all required table pages could be allocated.
+     */
+    [[nodiscard]] bool ShareLeaves(AddressSpace& source) noexcept;
+
+    /**
+     * @brief Checks an interval against logical or hardware access permissions.
+     * @param address First user byte.
+     * @param length Size of the interval in bytes.
+     * @param access Required access throughout the interval.
+     * @param allowCopyOnWrite True when a write can be resolved on CPU 0.
+     * @return True when every page satisfies the requested permissions.
+     */
+    [[nodiscard]] bool CheckAccess(
+        uintptr_t    address,
+        size_t       length,
+        MemoryAccess access,
+        bool         allowCopyOnWrite) const noexcept;
+
+    /**
+     * @brief Copies bytes through the kernel alias after validating writable mappings.
+     * @param address First destination byte.
+     * @param input Kernel source.
+     * @param length Number of bytes to copy.
+     */
+    void WriteMapped(uintptr_t address, const void* input, size_t length) const noexcept;
+
+    /**
+     * @brief Reclaims empty sparse tables after removing mappings.
+     * @param address First unmapped page.
+     * @param pages Number of pages removed from the region.
+     */
+    void PruneTables(uintptr_t address, size_t pages) noexcept;
 
     /**
      * @brief Private TTBR0 root.
@@ -213,9 +338,9 @@ private:
     uintptr_t base_;
 
     /**
-     * @brief Stable process slot ASID, or zero for the inactive exec staging space.
+     * @brief Dedicated or shared process tag, or zero for inactive exec staging.
      */
-    uint8_t identifier_;
+    uint16_t identifier_;
 };
 
 /**

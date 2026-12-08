@@ -172,7 +172,12 @@ public:
             return false;
         }
         switch (command) {
-        case Command::RELOAD:  return [browser_ reload] != nil;
+        case Command::RELOAD:
+            // Inline HTML has no network request for WebKit to replay.
+            if (html_ && (!browser_.URL || [browser_.URL.absoluteString isEqualToString:@"about:blank"])) {
+                return LoadDocument();
+            }
+            return [browser_ reload] != nil;
         case Command::STOP:    [browser_ stopLoading]; return true;
         case Command::BACK:    return [browser_ goBack] != nil;
         case Command::FORWARD: return [browser_ goForward] != nil;
@@ -334,16 +339,17 @@ private:
 
     /**
      * @brief Navigate when both WebKit and the currently requested document are available.
+     * @return True when WebKit started the requested navigation.
      */
-    void LoadDocument() {
+    bool LoadDocument() {
         if (!browser_ || !document_) {
-            return;
+            return false;
         }
         if (html_) {
-            [browser_ loadHTMLString:document_ baseURL:nil];
-        } else if (auto* url = [NSURL URLWithString:document_]) {
-            [browser_ loadRequest:[NSURLRequest requestWithURL:url]];
+            return [browser_ loadHTMLString:document_ baseURL:nil] != nil;
         }
+        auto* url = [NSURL URLWithString:document_];
+        return url && [browser_ loadRequest:[NSURLRequest requestWithURL:url]] != nil;
     }
 
     /**

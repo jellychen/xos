@@ -152,6 +152,14 @@ bool EglRenderer::IsValid() const noexcept {
 }
 
 /**
+ * @brief Identify the active graphics connection without adopting a nested window's context.
+ * @return Window EGL display, or EGL_NO_DISPLAY when this renderer is not bound.
+ */
+EGLDisplay EglRenderer::GetActiveDisplay() const noexcept {
+    return bound_ && eglGetCurrentContext() == egl_context_ ? display_ : EGL_NO_DISPLAY;
+}
+
+/**
  * @brief Bind the GLES context and retain the previous binding for a nested native event loop.
  * @return True when this window can render on the current thread.
  */

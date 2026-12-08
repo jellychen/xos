@@ -4,10 +4,19 @@
  */
 
 #include "native-child.h"
+#include "../../process-state.h"
 
 #include <spawn.h>
 
 namespace XOS::Common::Detail {
+
+/**
+ * @brief Resolve the standard POSIX shell without searching the working directory or PATH.
+ * @return Absolute POSIX shell path.
+ */
+Result<std::filesystem::path, std::error_code> ProcessShellExecutable() {
+    return Result<std::filesystem::path, std::error_code>::Success("/bin/sh");
+}
 
 /**
  * @brief Start the child without taking ownership of a PID returned after an error.
@@ -19,10 +28,10 @@ namespace XOS::Common::Detail {
  * @return Zero on success or a native errno value.
  */
 int SpawnNativeChild(
-    pid_t&      child,
-    const char* program,
-    char* const argv[],
-    char* const environment[],
+    pid_t&                       child,
+    const char*                  program,
+    char* const                  argv[],
+    char* const                  environment[],
     const ProcessLaunchSettings* settings) noexcept {
     if (settings) {
         return ForkExecChild(child, program, argv, environment, settings);

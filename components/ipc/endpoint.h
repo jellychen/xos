@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace XOS::Ipc {
 
@@ -26,10 +27,20 @@ struct Endpoint {
     }
 
     /**
+     * @brief Names an endpoint inside an application-provided runtime directory.
+     * @param name Name copied into the endpoint and validated when used.
+     * @param directory Absolute, owner-only directory shared by both processes.
+     * @return Address in the supplied directory on POSIX, or in the logon namespace on Windows.
+     */
+    [[nodiscard]] static Endpoint Named(std::string_view name, std::filesystem::path directory) {
+        return {std::move(directory), std::string(name)};
+    }
+
+    /**
      * @brief Absolute application-owned runtime directory on POSIX, restricted to its owner.
-     * @details Leave empty for the default per-user directory, created by Bind as needed.
-     *          Create a custom directory before binding. Windows derives its namespace from
-     *          the current logon session and does not use this path.
+     * @details Create a custom directory before binding. Desktop POSIX uses a per-user default
+     *          when empty. Android, HarmonyOS and Apple mobile targets need an app directory.
+     *          Windows derives its namespace from the current logon session.
      */
     std::filesystem::path directory_;
 

@@ -5,11 +5,11 @@
 
 #include "../../storage-internal.h"
 #include "../../backend-internal.h"
+#include "proc-fields.h"
 
 #include <algorithm>
 #include <array>
 #include <fstream>
-#include <sstream>
 
 namespace XOS::Platform::Internal {
 namespace {
@@ -20,6 +20,9 @@ namespace {
  * @return Its original bytes.
  */
 std::string DecodeMountField(std::string_view field) {
+    if (field.find('\\') == field.npos) {
+        return std::string(field);
+    }
     std::string result;
     result.reserve(field.size());
     while (!field.empty()) {
@@ -52,25 +55,37 @@ bool ReadOnly(std::string_view options) {
 
 /**
  * @brief Parses one mountinfo record, including entries with escaped mount paths.
- * @param line One owned input line from procfs.
+ * @param line One borrowed input line from procfs.
  * @return A decoded record, or no value for a malformed line.
  */
-std::optional<StorageVolumeInfo> ParseMount(std::string line) {
-    std::istringstream fields(std::move(line));
-    StorageVolumeInfo  info;
-    std::string        parent, device, root, point, options, field, filesystemOptions;
-    if (!(fields >> info.id_ >> parent >> device >> root >> point >> options)) {
+std::optional<StorageVolumeInfo> ParseMount(std::string_view line) {
+    const auto id = NextProcField(line);
+    // Parent ID, device number and filesystem-relative root are not exposed by this interface.
+    for (unsigned i = 0; i < 3; ++i) {
+        NextProcField(line);
+    }
+    const auto point   = NextProcField(line);
+    const auto options = NextProcField(line);
+    if (options.empty()) {
         return std::nullopt;
     }
     // Optional propagation and mount attributes end with a standalone separator.
-    while (fields >> field && field != "-") {
+    auto field = NextProcField(line);
+    while (!field.empty() && field != "-") {
+        field = NextProcField(line);
     }
-    if (field != "-" || !(fields >> info.filesystem_ >> info.source_ >> filesystemOptions)) {
+    const auto filesystem        = NextProcField(line);
+    const auto source            = NextProcField(line);
+    const auto filesystemOptions = NextProcField(line);
+    if (field != "-" || filesystemOptions.empty()) {
         return std::nullopt;
     }
 
+    StorageVolumeInfo info;
+    info.id_         = id;
+    info.filesystem_ = filesystem;
     info.mount_points_.emplace_back(DecodeMountField(point));
-    info.source_    = DecodeMountField(info.source_);
+    info.source_    = DecodeMountField(source);
     info.read_only_ = ReadOnly(options) || ReadOnly(filesystemOptions);
     constexpr std::array<std::string_view, 9> kRemoteTypes{
         "nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "sshfs", "ceph", "afs", "ncpfs"};
@@ -94,7 +109,7 @@ Result<std::vector<StorageVolumeInfo>> ReadNativeStorageVolumes() {
     }
     std::vector<StorageVolumeInfo> volumes;
     for (std::string line; std::getline(file, line);) {
-        auto mount = ParseMount(std::move(line));
+        auto mount = ParseMount(line);
         if (!mount) {
             return Error{ErrorCode::SYSTEM_ERROR, "Invalid Linux mount table record"};
         }

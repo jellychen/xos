@@ -58,7 +58,8 @@ def Verify(arguments: argparse.Namespace, benchmark: Path, scratch: Path) -> Non
     )
     Run(
         "cmake", "-S", str(consumer), "-B", str(consumer_build),
-        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={sdk}", *toolchain,
+        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={sdk}",
+        f"-DNET_PROXY_REQUIRE_GSETTINGS={'ON' if arguments.require_gsettings else 'OFF'}", *toolchain,
         cwd=scratch,
     )
     Run("cmake", "--build", str(consumer_build), "--config", "Release", cwd=scratch)
@@ -96,13 +97,15 @@ def Main() -> None:
     parser.add_argument("--archive", type=Path, help="Write a new SDK ZIP after runtime verification")
     parser.add_argument("--native", action="store_true", help="Run native smoke tests on Linux or Windows")
     parser.add_argument("--wintun", type=Path, help="Trusted Wintun DLL for Windows native acceptance")
+    parser.add_argument("--require-gsettings", action="store_true",
+                        help="Require the installed SDK to run the GNOME settings tests")
     parser.add_argument("--build-only", action="store_true", help="Build and link without executing tests")
     parser.add_argument("--cmake-toolchain", type=Path, help="Matching CMake toolchain for a cross build")
     parser.add_argument("--xmake-arg", action="append", default=[], help="Extra xmake configuration token")
     parser.add_argument("--verify-install", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args()
-    if arguments.build_only and (arguments.archive or arguments.native):
-        parser.error("--build-only cannot produce a verified archive or run native tests")
+    if arguments.build_only and (arguments.archive or arguments.native or arguments.require_gsettings):
+        parser.error("--build-only cannot produce a verified archive or require runtime tests")
     if arguments.native and not (sys.platform.startswith("linux") or sys.platform == "win32"):
         parser.error("Native CLI tests are available on Linux and Windows. See native-acceptance.md.")
     if arguments.native and sys.platform == "win32" and (

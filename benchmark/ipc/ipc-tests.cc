@@ -15,6 +15,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -134,6 +135,24 @@ int Child(std::string_view mode, const Endpoint& endpoint) {
     if (mode == "--crash-listener") {
         auto listener = Take(Listener::Bind(endpoint));
         std::_Exit(0);
+    }
+    if (mode == "--crash-after-request" || mode == "--reply-to-request") {
+        auto listener = Take(Listener::Bind(endpoint));
+        auto peer     = Take(listener.Accept());
+        Require(Take(peer.ReceiveText()) == "request", "child did not receive the request");
+        if (mode == "--crash-after-request") {
+            std::_Exit(0);
+        }
+        Take(peer.SendText("reply"));
+        static_cast<void>(peer.ReceiveText());
+        return 0;
+    }
+    if (mode == "--exit-with-pending-request") {
+        auto control =
+            Take(Listener::Bind(Endpoint::Named(endpoint.name_ + ".exit", endpoint.directory_)));
+        Take(RequestTextAsync(endpoint, "request", [](TextReply) {}, Deadline::After(1h)));
+        Take(control.Accept());
+        return 0;
     }
     Require(mode == "--client", "unknown child test mode");
     auto client = Take(Channel::ConnectWhenReady(endpoint, Deadline::After(5s)));
@@ -269,6 +288,19 @@ void TestFrames(const Endpoint& endpoint) {
     ExpectMessage(server, kReply);
     Take(client.Send(kConfirmed, Deadline::After(5s)));
     ExpectMessage(server, kConfirmed);
+
+    const std::string text("hello\0IPC", 9);
+    std::string       textBuffer;
+    textBuffer.reserve(128);
+    const auto capacity = textBuffer.capacity();
+    Take(client.SendText(text));
+    const auto expiredText = server.ReceiveTextInto(textBuffer, Deadline::After(0ms));
+    Require(
+        !expiredText && expiredText.GetError() == std::errc::timed_out && server.IsOpen(),
+        "expired text read closed the channel");
+    Take(server.ReceiveTextInto(textBuffer));
+    Require(textBuffer == text && textBuffer.capacity() == capacity, "text storage was not reused");
+
     std::vector<std::uint8_t> largest(kMaxMessageSize, 42);
     std::jthread              sender([&] {
         if (!client.Send(largest, Deadline::After(5s))) {
@@ -294,6 +326,266 @@ void TestFrames(const Endpoint& endpoint) {
     Require(
         !disconnected && disconnected.GetError() == std::errc::connection_reset,
         "peer exit not observed");
+}
+
+/**
+ * @brief Verifies asynchronous replies, a stalled peer, process recovery and bounded admission.
+ * @param executable This test binary.
+ * @param endpoint Dedicated test address.
+ */
+void TestAsyncRequest(const std::filesystem::path& executable, const Endpoint& endpoint) {
+    auto       listener = Take(Listener::Bind(endpoint));
+    const auto start    = [&](const Endpoint&            address,
+                           Deadline                   deadline,
+                           const RequestCancellation* cancellation = nullptr) {
+        auto completed = std::make_shared<std::promise<TextReply>>();
+        auto result    = completed->get_future();
+        for (;;) {
+            auto reply = [completed](TextReply value) { completed->set_value(std::move(value)); };
+            const auto submitted =
+                cancellation ? RequestTextAsync(address, "request", reply, deadline, *cancellation)
+                                : RequestTextAsync(address, "request", reply, deadline);
+            if (submitted) {
+                return result;
+            }
+            Require(
+                submitted.GetError() == std::errc::device_or_resource_busy,
+                "async request could not be submitted");
+            // A previous callback may have signaled its result just before releasing its slot.
+            Require(!deadline.IsExpired(), "async worker did not release its slot");
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+    const auto finish = [](std::future<TextReply>& result) {
+        Require(result.wait_for(5s) == std::future_status::ready, "async callback did not run");
+        return result.get();
+    };
+
+    auto answered = start(endpoint, Deadline::After(5s));
+    {
+        auto peer = Take(listener.Accept());
+        Require(Take(peer.ReceiveText()) == "request", "unexpected asynchronous request");
+        Take(peer.SendText("reply"));
+        const auto reply = finish(answered);
+        Require(reply && reply.GetValue() == "reply", "unexpected asynchronous reply");
+    }
+
+    auto unconfirmed = start(endpoint, Deadline::After(5s));
+    {
+        auto peer = Take(listener.Accept());
+        Require(Take(peer.ReceiveText()) == "request", "unconfirmed request was not delivered");
+    }
+    const auto failure = finish(unconfirmed);
+    Require(
+        !failure && failure.GetError().delivery_unknown_,
+        "lost reply should preserve possible delivery");
+
+    auto stalled = start(endpoint, Deadline::After(1s));
+    {
+        auto peer = Take(listener.Accept());
+        Require(Take(peer.ReceiveText()) == "request", "stalled peer did not receive the request");
+        const auto timeout = finish(stalled);
+        Require(
+            !timeout && ClassifyError(timeout.GetError().code_) == ErrorKind::TIMED_OUT &&
+                timeout.GetError().delivery_unknown_,
+            "silent peer should time out with an unknown delivery result");
+    }
+
+    RequestCancellation waitingForReply;
+    auto                cancelled = start(endpoint, Deadline::After(1h), &waitingForReply);
+    {
+        auto peer = Take(listener.Accept());
+        Require(Take(peer.ReceiveText()) == "request", "cancelled request did not reach the peer");
+        waitingForReply.Cancel();
+        Require(cancelled.wait_for(1s) == std::future_status::ready, "reply cancellation stalled");
+        const auto result = finish(cancelled);
+        Require(
+            !result && ClassifyError(result.GetError().code_) == ErrorKind::CANCELLED &&
+                result.GetError().delivery_unknown_,
+            "cancelling a reply wait should preserve possible delivery");
+    }
+    listener.Close();
+
+    // Start a new receiver at the same address before sending a separate request.
+    const auto directory = endpoint.directory_.string();
+    for (const std::string_view mode : {"--crash-after-request", "--reply-to-request"}) {
+        const std::array<std::string_view, 3> arguments{mode, directory, endpoint.name_};
+        auto                                  child = Take(Process::Launch(executable, arguments));
+        const ScopeExit                       stopChild([&]() noexcept {
+            static_cast<void>(child.Terminate());
+            static_cast<void>(child.WaitUntil(Deadline::After(2s)));
+        });
+        auto                                  result    = start(endpoint, Deadline::After(5s));
+        const auto                            completed = finish(result);
+        if (mode == "--crash-after-request") {
+            Require(
+                !completed &&
+                    ClassifyError(completed.GetError().code_) == ErrorKind::DISCONNECTED &&
+                    completed.GetError().delivery_unknown_,
+                "crashed peer should disconnect with an unknown delivery result");
+        } else {
+            Require(completed && completed.GetValue() == "reply", "restarted peer did not reply");
+        }
+        const auto status = Take(child.WaitUntil(Deadline::After(2s)));
+        Require(status.kind_ == Process::ExitKind::EXITED && status.code_ == 0, "receiver failed");
+    }
+
+    Endpoint absent = endpoint;
+    absent.name_ += ".absent";
+    RequestCancellation waitingForPeer;
+    auto                connecting = start(absent, Deadline::After(1h), &waitingForPeer);
+    waitingForPeer.Cancel();
+    Require(
+        connecting.wait_for(1s) == std::future_status::ready, "connection cancellation stalled");
+    const auto cancelledConnect = finish(connecting);
+    Require(
+        !cancelledConnect &&
+            ClassifyError(cancelledConnect.GetError().code_) == ErrorKind::CANCELLED &&
+            !cancelledConnect.GetError().delivery_unknown_,
+        "cancelled connection should report that no request was sent");
+    const auto alreadyCancelled =
+        RequestTextAsync(absent, "request", [](TextReply) {}, Deadline::After(1h), waitingForPeer);
+    Require(
+        !alreadyCancelled && ClassifyError(alreadyCancelled.GetError()) == ErrorKind::CANCELLED,
+        "already cancelled request was admitted");
+
+    std::array<std::future<TextReply>, 4> waiting;
+    const auto                            expires = Deadline::After(2s);
+    for (auto& result : waiting) {
+        result = start(absent, expires);
+    }
+    const auto saturated = RequestTextAsync(absent, "request", [](TextReply) {}, expires);
+    Require(
+        !saturated && ClassifyError(saturated.GetError()) == ErrorKind::BUSY,
+        "full worker pool accepted more work");
+    for (auto& result : waiting) {
+        const auto timeout = finish(result);
+        Require(
+            !timeout && timeout.GetError().code_ == std::errc::timed_out &&
+                !timeout.GetError().delivery_unknown_,
+            "connection timeout should report that no request was sent");
+    }
+}
+
+/**
+ * @brief Checks that exiting does not wait for a long request whose peer remains alive.
+ * @param executable This test binary.
+ * @param endpoint Dedicated address shared with the exiting child.
+ */
+void TestAsyncExit(const std::filesystem::path& executable, const Endpoint& endpoint) {
+    auto                                  listener  = Take(Listener::Bind(endpoint));
+    const auto                            directory = endpoint.directory_.string();
+    const std::array<std::string_view, 3> args{
+        "--exit-with-pending-request", directory, endpoint.name_};
+    auto            child = Take(Process::Launch(executable, args));
+    const ScopeExit stopChild([&]() noexcept {
+        static_cast<void>(child.Terminate());
+        static_cast<void>(child.WaitUntil(Deadline::After(2s)));
+    });
+    auto            peer = Take(listener.Accept());
+    Require(Take(peer.ReceiveText()) == "request", "exiting child did not send its request");
+    auto control = Take(
+        Channel::ConnectWhenReady(Endpoint::Named(endpoint.name_ + ".exit", endpoint.directory_)));
+    const auto status = Take(child.WaitUntil(Deadline::After(2s)));
+    Require(status.kind_ == Process::ExitKind::EXITED && status.code_ == 0, "child exit stalled");
+}
+
+/**
+ * @brief Checks request failures, callback failures, cleanup and immediate rebinding.
+ * @param endpoint Dedicated test address.
+ */
+void TestTextServer(const Endpoint& endpoint) {
+    const auto invalid = TextServer::Start(endpoint, {});
+    Require(
+        !invalid && invalid.GetError() == std::errc::invalid_argument, "empty handler accepted");
+
+    auto       timedOut = std::make_shared<std::promise<void>>();
+    auto       timeout  = timedOut->get_future();
+    auto       rejected = std::make_shared<std::promise<void>>();
+    auto       reported = rejected->get_future();
+    auto       server   = Take(TextServer::Start(
+        endpoint,
+        [](std::string_view text) {
+            if (text == "throw") {
+                throw std::system_error(std::make_error_code(std::errc::permission_denied));
+            }
+            return std::string("reply: ") + std::string(text);
+        },
+        [timedOut, rejected](std::error_code error) {
+            if (error == std::errc::timed_out) {
+                timedOut->set_value();
+            }
+            if (error == std::errc::permission_denied) {
+                rejected->set_value();
+            }
+            // The listener must survive exceptions in its error callback too.
+            throw std::runtime_error("observer failed");
+        },
+        500ms));
+    const auto conflict = TextServer::Start(endpoint, [](std::string_view) { return ""; });
+    Require(!conflict && conflict.GetError() == std::errc::address_in_use, "address bound twice");
+
+    auto stalled = Take(Channel::ConnectWhenReady(endpoint));
+    Require(timeout.wait_for(3s) == std::future_status::ready, "stalled client was not timed out");
+    stalled.Close();
+    {
+        auto peer = Take(Channel::ConnectWhenReady(endpoint));
+        Take(peer.SendText("throw"));
+        auto failed = peer.ReceiveText();
+        Require(
+            !failed && ClassifyError(failed.GetError()) == ErrorKind::DISCONNECTED,
+            "failing handler left the client waiting");
+    }
+    Require(reported.wait_for(1s) == std::future_status::ready, "handler error code was lost");
+    {
+        auto peer = Take(Channel::ConnectWhenReady(endpoint));
+        Take(peer.SendText("你好"));
+        Require(Take(peer.ReceiveText()) == "reply: 你好", "server did not recover after an error");
+    }
+    server.Stop();
+    Require(server.WaitStopped(Deadline::After(2s)), "idle server was not released");
+    Take(Listener::Bind(endpoint));
+}
+
+/**
+ * @brief Checks that Stop returns during a running callback and retains its in-flight reply.
+ * @param endpoint Dedicated test address.
+ */
+void TestTextServerStop(const Endpoint& endpoint) {
+    auto               entered  = std::make_shared<std::promise<void>>();
+    auto               started  = entered->get_future();
+    auto               callback = std::make_shared<std::promise<TextReply>>();
+    auto               reply    = callback->get_future();
+    std::promise<void> release;
+    auto               server = Take(TextServer::Start(
+        endpoint,
+        [entered, ready = release.get_future().share()](std::string_view) {
+            entered->set_value();
+            ready.wait();
+            return "done";
+        },
+        {},
+        5s));
+    Take(RequestTextAsync(endpoint, "work", [callback](TextReply result) {
+        callback->set_value(std::move(result));
+    }));
+    Require(started.wait_for(3s) == std::future_status::ready, "handler did not start");
+    server.Stop();
+    Require(!server.WaitStopped(Deadline::After(0ms)), "active handler was reported stopped");
+    release.set_value();
+    Require(reply.wait_for(3s) == std::future_status::ready, "in-flight reply did not arrive");
+    auto result = reply.get();
+    Require(result && result.GetValue() == "done", "shutdown discarded the in-flight reply");
+    Require(server.WaitStopped(Deadline::After(2s)), "server did not finish shutdown");
+
+    // A connected peer that never sends must not keep the address for its full exchange timeout.
+    auto idle =
+        Take(TextServer::Start(endpoint, [](std::string_view) { return "unused"; }, {}, 1h));
+    auto peer = Take(Channel::ConnectWhenReady(endpoint));
+    std::this_thread::sleep_for(100ms);
+    idle.Stop();
+    Require(idle.WaitStopped(Deadline::After(1s)), "silent client blocked server shutdown");
+    Take(Listener::Bind(endpoint));
 }
 
 /**
@@ -554,6 +846,12 @@ int RunTests(int argc, char** argv) {
             !channel && channel.GetError() == std::errc::operation_not_supported, "stub connect");
         const auto waiting = Channel::ConnectWhenReady(Endpoint::Named(name));
         Require(!waiting && waiting.GetError() == std::errc::operation_not_supported, "stub retry");
+        const auto async = RequestTextAsync(endpoint, "request", [](TextReply) {});
+        Require(
+            !async && async.GetError() == std::errc::operation_not_supported, "stub async request");
+        const auto server = TextServer::Start(endpoint, [](std::string_view) { return ""; });
+        Require(
+            !server && server.GetError() == std::errc::operation_not_supported, "stub text server");
         std::cout << "IPC unsupported backend passed\n";
         return 0;
     }
@@ -576,6 +874,13 @@ int RunTests(int argc, char** argv) {
         TestNamedEndpoint(executable, name + ".named");
     });
     RunCase("frame limits", [&] { TestFrames({directory, name + ".frames"}); });
+    RunCase("asynchronous requests", [&] {
+        TestAsyncRequest(executable, {directory, name + ".async"});
+    });
+    RunCase(
+        "async client shutdown", [&] { TestAsyncExit(executable, {directory, name + ".exit"}); });
+    RunCase("callback server recovery", [&] { TestTextServer({directory, name + ".server"}); });
+    RunCase("callback server shutdown", [&] { TestTextServerStop({directory, name + ".stop"}); });
     RunCase("waiting for listener", [&] { TestWaitForListener({directory, name + ".wait"}); });
     RunCase("mixed frames under backpressure", [&] {
         TestBackpressure({directory, name + ".backpressure"});

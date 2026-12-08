@@ -271,7 +271,8 @@ struct StatusSubscription::State {
         auto sampleAt       = SteadyClock::now();
         auto retryAt        = sampleAt + kReconnectDelay;
         auto readRetryDelay = kFirstReadRetry;
-        std::optional<Result<StatusValue>> previous;
+        // Clock drift needs the last sample, even when it did not produce an event.
+        std::optional<Result<StatusValue>> undeliveredClock;
         std::optional<Result<StatusValue>> lastDelivered;
         SteadyClock::time_point            previousTime{};
         std::uint64_t                      sequence = 0;
@@ -329,6 +330,7 @@ struct StatusSubscription::State {
             lock.unlock();
             auto       current   = ReadStatusTopic(topic);
             const bool retryRead = CanRetryRead(current);
+            const auto& previous  = undeliveredClock ? undeliveredClock : lastDelivered;
             const bool changed =
                 !previous || sourceChanged || invalidated ||
                 (clockAdjusted && topic == StatusTopic::CLOCK) ||
@@ -343,7 +345,13 @@ struct StatusSubscription::State {
                                      : sourceChanged ? StatusEventReason::SOURCE_CHANGED
                                                      : StatusEventReason::CHANGED;
                 StatusEvent event{
-                    topic, ++sequence, observed, lastDelivered, current, source, reason};
+                    topic,
+                    ++sequence,
+                    observed,
+                    std::move(lastDelivered),
+                    std::move(current),
+                    source,
+                    reason};
                 active_ = true;
                 lock.unlock();
                 try {
@@ -353,11 +361,15 @@ struct StatusSubscription::State {
                     // A client exception must not discard the native registration.
                 }
                 lastDelivered = std::move(event.current_);
+                undeliveredClock.reset();
                 lock.lock();
                 active_ = false;
-                changed_.notify_all();
+                if (stopped_) {
+                    changed_.notify_all();
+                }
+            } else if (topic == StatusTopic::CLOCK) {
+                undeliveredClock = std::move(current);
             }
-            previous       = std::move(current);
             previousTime   = observed;
             const auto now = SteadyClock::now();
             sampleAt       = source == ObservationSource::NATIVE ? SteadyClock::time_point::max()

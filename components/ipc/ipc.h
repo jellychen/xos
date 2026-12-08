@@ -6,7 +6,9 @@
 #ifndef XOS_IPC_IPC_H
 #define XOS_IPC_IPC_H
 
-#include "system-support.h"
+#include "async-request.h"
 #include "listener.h"
+#include "system-support.h"
+#include "text-server.h"
 
 #endif  // XOS_IPC_IPC_H

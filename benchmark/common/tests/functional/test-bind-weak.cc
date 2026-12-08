@@ -83,6 +83,9 @@ void CheckWeakTaskAndReply() {
         static_cast<void (WeakReceiver::*)(std::unique_ptr<int>)>(nullptr),
         std::make_unique<int>(1));
     CHECK(!empty);
+    const auto emptyRepeating =
+        BindWeakRepeating(weak, static_cast<void (WeakReceiver::*)(int&)>(nullptr), 1);
+    CHECK(!emptyRepeating);
 
     const auto finished = std::make_shared<WaitableEvent>(WaitableEvent::ResetMode::MANUAL);
     TaskRunner worker(1, 2);

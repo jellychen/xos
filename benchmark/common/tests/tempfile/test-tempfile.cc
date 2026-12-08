@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -132,6 +133,16 @@ void CheckLifetimes(const std::filesystem::path& root) {
     CHECK(XOS::Common::Path::IsDir(cleaned));
     const auto rejected = MkSTemp({root, "../escape-", ""});
     CHECK(!rejected && rejected.GetError() == std::errc::invalid_argument);
+    constexpr auto    kMissing = std::errc::no_such_file_or_directory;
+    const NameOptions missing{root / "missing-parent"};
+    CHECK(MkSTemp(missing).GetError() == kMissing);
+    CHECK(MkDTemp(missing).GetError() == kMissing);
+    CHECK(NamedTemporaryFile(missing).GetError() == kMissing);
+    CHECK(TemporaryFile(missing).GetError() == kMissing);
+    const NameOptions malformedParent{
+        std::filesystem::path(std::string_view("bad\0directory", 13))};
+    CHECK(MkSTemp(malformedParent).GetError() == std::errc::invalid_argument);
+    CHECK(MkDTemp(malformedParent).GetError() == std::errc::invalid_argument);
     CHECK(!MkTemp(options) && MkTemp(options).GetError() == std::errc::operation_not_supported);
 }
 
@@ -169,6 +180,45 @@ void CheckSpool(const std::filesystem::path& root) {
         !unavailable.Write(data) && !unavailable.IsRolledOver() &&
         unavailable.GetLength().GetValue() == 4);
     CHECK(unavailable.Seek(File::Origin::CURRENT, 0).GetValue() == 4);
+    CHECK(unavailable.Rollover() == std::errc::no_such_file_or_directory);
+    CHECK(unavailable.Truncate(8) == std::errc::no_such_file_or_directory);
+    CHECK(!unavailable.IsRolledOver() && unavailable.GetLength().GetValue() == 4);
+}
+
+/**
+ * @brief Verify stream boundaries across both backing stores.
+ * @param root Private parent for the disk backing.
+ */
+void CheckSpoolBoundaries(const std::filesystem::path& root) {
+    using namespace TempFile;
+    constexpr std::array<std::uint8_t, 3> kBytes{2, 4, 8};
+    for (bool disk : {false, true}) {
+        auto spool = SpooledTemporaryFile(0, {root});
+        if (disk) {
+            CHECK(!spool.Rollover());
+        }
+        std::array<std::uint8_t, 4> read{};
+        CHECK(spool.Read(read).GetValue() == 0 && spool.Write({}).GetValue() == 0);
+        CHECK(spool.Write(kBytes).GetValue() == kBytes.size());
+        CHECK(spool.Seek(File::Origin::END, -2).GetValue() == 1);
+        CHECK(spool.Read({}).GetValue() == 0);
+        CHECK(spool.Read(read).GetValue() == 2 && read[0] == 4 && read[1] == 8);
+        CHECK(spool.Read(read).GetValue() == 0);
+        CHECK(spool.Seek(File::Origin::BEGIN, -1).GetError() == std::errc::invalid_argument);
+        CHECK(
+            spool.Seek(static_cast<File::Origin>(-1), 0).GetError() == std::errc::invalid_argument);
+
+        const auto maximum = std::numeric_limits<std::int64_t>::max();
+        CHECK(spool.Seek(File::Origin::BEGIN, maximum).GetValue() == maximum);
+        CHECK(spool.Seek(File::Origin::CURRENT, 1).GetError() == std::errc::value_too_large);
+        CHECK(spool.Write(kBytes).GetError() == std::errc::value_too_large);
+        CHECK(spool.Seek(File::Origin::CURRENT, 0).GetValue() == maximum);
+        CHECK(spool.GetLength().GetValue() == kBytes.size());
+        CHECK(!spool.Close());
+        CHECK(spool.Write(kBytes).GetError() == std::errc::bad_file_descriptor);
+        CHECK(spool.Seek(File::Origin::BEGIN, 0).GetError() == std::errc::bad_file_descriptor);
+        CHECK(spool.Truncate(0) == std::errc::bad_file_descriptor);
+    }
 }
 
 /**
@@ -282,6 +332,7 @@ void TestTempFile() {
 #endif
     CheckLifetimes(parent.GetValue().Path());
     CheckSpool(parent.GetValue().Path());
+    CheckSpoolBoundaries(parent.GetValue().Path());
     CheckSpoolResizeAndMove(parent.GetValue().Path());
 #if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
     CheckShortSpoolWrite(parent.GetValue().Path());

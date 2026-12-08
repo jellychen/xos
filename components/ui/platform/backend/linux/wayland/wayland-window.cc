@@ -5,6 +5,8 @@
 
 #include "wayland-window.h"
 
+#include "../wpe-web-view.h"
+
 #include "frame-timestamp.h"
 #include "wayland-clipboard.h"
 
@@ -26,6 +28,17 @@
 #include <wayland-egl.h>
 
 namespace XOS::UI::Detail {
+
+/**
+ * @brief Create a WPE browser in this window's client scene.
+ * @param ready Callback on the UI thread once creation completes.
+ * @return Owned browser, or null if the window closed or WPE is unavailable.
+ */
+std::shared_ptr<NativeWebView> WaylandWindow::CreateNativeWebView(
+    NativeWebView::ReadyCallback ready) {
+    return IsClosed() ? nullptr : CreateWpeWebView(
+        std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
+}
 
 /**
  * @brief Create and commit an empty xdg-shell surface to request its initial configure.
@@ -223,6 +236,15 @@ void WaylandWindow::ForwardPointer(PointerEvent event, std::uint32_t serial) {
  */
 bool WaylandWindow::ForwardTextInput(const TextInputEvent& event) {
     return DispatchTextInput(event);
+}
+
+/**
+ * @brief Dispatch Wayland key identity without translating it into a text command.
+ * @param event Physical key and current layout metadata.
+ * @return True if consumed by the scene.
+ */
+bool WaylandWindow::ForwardKeyInput(const KeyEvent& event) {
+    return DispatchKeyInput(event);
 }
 
 /**

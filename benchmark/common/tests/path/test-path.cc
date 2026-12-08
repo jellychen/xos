@@ -5,6 +5,7 @@
 
 #include "../../../../common/path/path.h"
 #include "../../../../common/diagnostics/check.h"
+#include "../../../../common/path/detail.h"
 #include "../../../../common/files/enumerator.h"
 #include "../../../../common/files/file.h"
 #include "../../../../common/files/temporary-directory.h"
@@ -12,6 +13,7 @@
 #include "../../../../common/functional/scope-exit.h"
 
 #include <cstdlib>
+#include <optional>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -28,6 +30,14 @@ void CheckLexicalPaths() {
     const std::filesystem::path native("alpha");
     const std::string           beta("beta");
     const std::string_view      empty;
+    const char* const           missing = nullptr;
+    const PathView              emptyArgument(missing);
+    const PathView              textArgument(beta);
+    CHECK(emptyArgument.GetText().empty() && emptyArgument.GetNativePath() == nullptr);
+    CHECK(textArgument.GetText().data() == beta.data() && textArgument.GetText() == beta);
+    CHECK(
+        XOS::Common::Path::Detail::IsSeparator('/') &&
+        !XOS::Common::Path::Detail::IsSeparator('x'));
 #ifdef _WIN32
     CHECK(Join(native, beta, empty) == "alpha\\beta\\");
     CHECK(Join("C:\\root", "\\part", "tail") == "C:\\part\\tail");
@@ -60,12 +70,14 @@ void CheckLexicalPaths() {
     CHECK(RelPath("/x/a/child", "/x/b").GetValue() == "../a/child");
 #endif
     CHECK(SplitExt("foo.tar.gz") == Parts("foo.tar", ".gz"));
+    CHECK(SplitExt("plain") == Parts("plain", ""));
     CHECK(SplitExt("...file") == Parts("...file", ""));
     CHECK(SplitExt("...file.") == Parts("...file", "."));
     CHECK(SplitExt("/x/.profile") == Parts("/x/.profile", ""));
     CHECK(BaseName("dir/") == "" && DirName("dir/") == "dir");
     CHECK(NormPath("") == "." && NormPath("a/..") == ".");
     CHECK(CommonPrefix({"extra", "extract", "ex"}) == "ex");
+    CHECK(CommonPrefix({"alpha", "beta", "gamma"}).empty());
     CHECK(CommonPrefix({"test-é", "test-ê"}) == "test-");
     CHECK(CommonPrefix({"test-🖌", "test-🖋"}) == "test-");
     const std::string_view malformed = "test-\xc3x";
@@ -75,6 +87,7 @@ void CheckLexicalPaths() {
     CHECK(CommonPrefix({malformed, "test-\xc3y"}) == "test-\xc3");
     CHECK(CommonPrefix({}).empty() && !CommonPath({}));
     CHECK(!CommonPath({"/absolute", "relative"}) && !RelPath(""));
+    CHECK(CommonPath({"alpha", "beta", "gamma"}).GetValue().empty());
     const std::array nativePaths{std::filesystem::path("dir/a"), std::filesystem::path("dir/b")};
     CHECK(CommonPath(nativePaths).GetValue() == "dir");
 }
@@ -98,9 +111,37 @@ void CheckExpansion() {
     CHECK(ExpandVars("a/${COMMON_PATH_TEST_VALUE}/$COMMON_PATH_TEST_VALUE") == "a/known/known");
     CHECK(ExpandVars("${COMMON_PATH_TEST_VALUE") == "${COMMON_PATH_TEST_VALUE");
     CHECK(ExpandVars("$COMMON_PATH_TEST_MISSING") == "$COMMON_PATH_TEST_MISSING");
+    CHECK(ExpandVars("${}/$") == "${}/$");
+    CHECK(
+        ExpandVars(std::string_view("${XOS\0INVALID}", 14)) ==
+        std::string_view("${XOS\0INVALID}", 14));
+    CHECK(ExpandVars("$COMMON_PATH_TEST_VALUE.txt") == "known.txt");
     CHECK(ExpandUser("a/~") == "a/~");
     CHECK(IsAbs(AbsPath("").GetValue()));
 }
+
+#ifndef _WIN32
+/**
+ * @brief Expand a configured POSIX home without altering the spelling of its suffix.
+ */
+void CheckPosixHomeExpansion() {
+    const char* const previous = std::getenv("HOME");
+    const auto        saved    = previous ? std::optional<std::string>(previous) : std::nullopt;
+    const ScopeExit   restore([&]() noexcept {
+        CHECK((saved ? setenv("HOME", saved->c_str(), 1) : unsetenv("HOME")) == 0);
+    });
+    CHECK(setenv("HOME", "/common-home///", 1) == 0);
+    CHECK(Path::ExpandUser("~") == "/common-home");
+    CHECK(Path::ExpandUser("~/dir//leaf/") == "/common-home/dir//leaf/");
+    CHECK(setenv("HOME", "/", 1) == 0);
+    CHECK(Path::ExpandUser("~") == "/" && Path::ExpandUser("~/leaf") == "/leaf");
+    CHECK(
+        Path::ExpandUser("~xos-common-no-such-user-c66f89/file") ==
+        "~xos-common-no-such-user-c66f89/file");
+    const std::string_view invalidAccount("~user\0suffix/path", 17);
+    CHECK(Path::ExpandUser(invalidAccount) == invalidAccount);
+}
+#endif
 
 /**
  * @brief Verify symlink and metadata behavior on a disposable filesystem fixture.
@@ -122,6 +163,10 @@ void CheckNativePaths() {
     const auto info = Stat(file);
     CHECK(info && SameStat(info.GetValue(), Stat(file).GetValue()));
     CHECK(SameFile(file, file).GetValue() && !SameFile(file, root).GetValue());
+    CHECK(RelPath(root, root).GetValue() == ".");
+    const auto up = std::filesystem::path("..") / "..";
+    CHECK(RelPath(root, root / "outer" / "inner").GetValue() == up.string());
+    CHECK(RelPath(file, root).GetValue() == "file");
     const auto owner  = File::Open(file);
     const auto second = File::Open(file);
     CHECK(owner && second && Exists(owner.GetValue().GetNativeHandle()));
@@ -217,6 +262,9 @@ void CheckLargeFileMetadata() {
 void TestPath() {
     CheckLexicalPaths();
     CheckExpansion();
+#ifndef _WIN32
+    CheckPosixHomeExpansion();
+#endif
     CheckNativePaths();
 #if defined(__linux__)
     CheckLargeFileMetadata();

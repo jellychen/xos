@@ -278,8 +278,11 @@ std::error_code EventLoop::Impl::Poll(std::chrono::milliseconds timeout) {
         }
         auto& client           = found->second;
         client.deferred_write_ = false;
-        if (client.sending_ == 0 && !client.output_.empty() && Advance(id, client)) {
-            Drop(id, true);
+        if (client.sending_ == 0 && !client.output_.empty()) {
+            if (const auto error = Advance(id, client)) {
+                Drop(id, true);
+                Report(id, error);
+            }
         }
     }
     return {};
@@ -334,19 +337,23 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
         if (listener.tls_) {
             client.tls_ = listener.tls_->Start();
             if (!client.tls_) {
+                Report(clientId, std::make_error_code(std::errc::protocol_error));
                 return;
             }
         }
         if (listener.ssh_) {
             client.ssh_ = listener.ssh_->Start();
             if (!client.ssh_) {
+                Report(clientId, std::make_error_code(std::errc::protocol_error));
                 return;
             }
             client.output_.assign(Detail::kSshIdentification).append("\r\n");
         }
         Greet(client, listener);
         auto& saved = clients_.emplace(clientId, std::move(client)).first->second;
-        if (!Advance(clientId, saved)) {
+        if (const auto error = Advance(clientId, saved)) {
+            Report(clientId, error);
+        } else {
             rollback.Release();
         }
         return;
@@ -354,10 +361,15 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
 
     const auto datagram = datagrams_.find(id);
     if (datagram != datagrams_.end()) {
-        if (event.kind_ == Kind::READ && !event.error_) {
+        const auto listenerId = datagram->second;
+        if (event.kind_ == Kind::READ) {
+            if (event.error_) {
+                Rearm(id, event.error_);
+                return;
+            }
             std::string reply;
             try {
-                const auto& listener = listeners_.at(datagram->second);
+                const auto& listener = listeners_.at(listenerId);
 #if XOS_SERVICE_NTP
                 if (listener.ntp_) {
                     reply = Detail::AnswerNtp(
@@ -371,17 +383,19 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
 #endif
                 static_cast<void>(listener);
             } catch (const std::system_error& error) {
-                Report(id, error.code());
+                Report(listenerId, error.code());
             } catch (...) {
-                Report(id, std::make_error_code(std::errc::operation_canceled));
+                Report(listenerId, std::make_error_code(std::errc::operation_canceled));
             }
             if (!reply.empty()) {
                 const auto error = backend_->Write(id, std::move(reply));
                 if (!error) {
                     return;
                 }
-                Report(id, error);
+                Report(listenerId, error);
             }
+        } else if (event.error_) {
+            Report(listenerId, event.error_);
         }
         Rearm(id);
         return;
@@ -417,6 +431,7 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
                 if (client.tls_) {
                     if (!client.tls_->Receive(event.data_, client.input_, peerClosed)) {
                         Drop(id, true);
+                        Report(id, std::make_error_code(std::errc::protocol_error));
                         return;
                     }
                 } else {
@@ -501,10 +516,10 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
             }
         }
     } catch (const std::system_error& error) {
-        Drop(id, false);
+        Drop(id, true);
         Report(id, error.code());
     } catch (...) {
-        Drop(id, false);
+        Drop(id, true);
         Report(id, std::make_error_code(std::errc::operation_canceled));
     }
 }
@@ -793,13 +808,14 @@ void EventLoop::Impl::Report(std::uintptr_t id, std::error_code error) noexcept 
 /**
  * @brief Retry failed listener submissions after a short delay.
  * @param id Socket to rearm.
- * @param deferredError Error from the previous accept, when applicable.
+ * @param deferredError Error from the previous accept or UDP receive, when applicable.
  */
 void EventLoop::Impl::Rearm(std::uintptr_t id, std::error_code deferredError) {
     const auto error = deferredError ? deferredError : backend_->Read(id);
     if (error) {
         rearm_.insert_or_assign(id, Clock::now() + kSweepInterval);
-        Report(id, error);
+        const auto datagram = datagrams_.find(id);
+        Report(datagram == datagrams_.end() ? id : datagram->second, error);
     }
 }
 

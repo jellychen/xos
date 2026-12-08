@@ -33,9 +33,9 @@ override SMP := $(SMP)
 ifeq ($(shell printf '%s\n' "$(SMP)" | awk '/^[1-9][0-9]*$$/ {print "valid"}'),)
 $(error SMP must be a positive decimal CPU count)
 endif
-# Increase RAM once CPU records exceed the first 1 MiB boot RAM gap.
+# Keep eight MiB for growable task and page storage above the fixed boot reservations.
 MEMORY ?= $(shell bytes=$$(( $(SMP) * $(cpu_state_bytes) )); \
-    if test "$$bytes" -le 1048576; then echo 8M; else echo $$((8 + (bytes + 1048575) / 1048576))M; fi)
+    if test "$$bytes" -le 1048576; then echo 16M; else echo $$((16 + (bytes + 1048575) / 1048576))M; fi)
 else
 MEMORY ?= 8M
 SMP ?= 1

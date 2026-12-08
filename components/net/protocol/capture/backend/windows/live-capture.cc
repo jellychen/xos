@@ -10,6 +10,7 @@
 #include <common/functional/scope-exit.h>
 #include <algorithm>
 #include <array>
+#include <system_error>
 #include <utility>
 
 #include <winsock2.h>
@@ -27,7 +28,11 @@ namespace {
  * @throws Error With the operation and error code.
  */
 [[noreturn]] void Fail(const char* action, unsigned long code) {
-    throw Error(ErrorKind::TRANSPORT, std::string(action) + " (" + std::to_string(code) + ")");
+    const std::error_code error(static_cast<int>(code), std::system_category());
+    throw Error(
+        ErrorKind::TRANSPORT,
+        std::string(action) + " (" + std::to_string(code) + "): " + error.message(),
+        error);
 }
 
 /**

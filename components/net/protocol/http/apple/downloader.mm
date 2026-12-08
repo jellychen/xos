@@ -125,7 +125,7 @@ std::chrono::milliseconds ValidateTimeout(std::chrono::milliseconds timeout) {
 
 void CheckFile(std::error_code error, const char* operation) {
     if (error) {
-        throw Error(ErrorKind::FILE_STORAGE, std::string(operation) + ": " + error.message());
+        throw Error(ErrorKind::FILE_STORAGE, std::string(operation) + ": " + error.message(), error);
     }
 }
 
@@ -295,14 +295,17 @@ struct HttpOperation final {
     }
 
     void Publish(NSError* error) {
-        CheckDeadline();
-        if (failure) {
+        // A delayed delegate completion must preserve an error already seen during the transfer.
+        if (failure && !stop.stop_requested()) {
             std::rethrow_exception(failure);
         }
+        CheckDeadline();
         if (error) {
             const auto kind = [error.domain isEqualToString:NSURLErrorDomain] &&
                 error.code == NSURLErrorTimedOut ? ErrorKind::TIMEOUT : ErrorKind::TRANSPORT;
-            throw Error(kind, "URLSession HTTP download failed (" + std::to_string(error.code) + ")");
+            throw Error(
+                kind, "URLSession HTTP request failed (" + Text(error.domain) + " " +
+                          std::to_string(error.code) + ")");
         }
         if (!AcceptedStatus() && throw_on_http_error) {
             auto message = "HTTP request returned " + std::to_string(response.status_);
@@ -402,7 +405,7 @@ struct HttpOperation final {
     completionHandler:(void (^)(NSURLRequest*))completion {
     auto* download = [self downloadFor:task];
     NSURLRequest* approved = nil;
-    if (download && download->follow_redirects) {
+    if (download && !download->failure && download->follow_redirects) {
         try {
             download->CheckDeadline();
             const bool sameOrigin = Net::Detail::SameOrigin(response.URL, request.URL);

@@ -24,9 +24,20 @@ class MainLooper final {
 public:
 
     /**
-     * @brief Register the nonblocking descriptor on the installing Android UI thread.
+     * @brief Remember the UI thread that installs the first Android clipboard provider.
      */
     MainLooper() : thread_(std::this_thread::get_id()) {
+    }
+
+    /**
+     * @brief Register the channel after Android has prepared its main looper.
+     * @details An early installation can retry on the next SetAndroidClipboard call.
+     */
+    void Prepare() {
+        std::lock_guard lock(mutex_);
+        if (looper_) {
+            return;
+        }
         auto* looper = ALooper_forThread();
         if (!looper) {
             return;
@@ -66,11 +77,11 @@ public:
             task();
             return {};
         }
+        std::lock_guard lock(mutex_);
         if (!looper_) {
             return std::make_error_code(std::errc::not_connected);
         }
-        std::lock_guard lock(mutex_);
-        const bool      wake = tasks_.empty();
+        const bool wake = tasks_.empty();
         tasks_.push_back(std::move(task));
         if (wake) {
             int status;
@@ -147,7 +158,7 @@ MainLooper& Dispatcher() {
  * @brief Initialize the dispatcher before publishing the host to worker threads.
  */
 void PrepareAndroidDispatch() {
-    static_cast<void>(Dispatcher());
+    Dispatcher().Prepare();
 }
 
 /**

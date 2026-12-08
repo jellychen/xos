@@ -7,6 +7,7 @@
 #include "../../../../common/process/command-line.h"
 
 #include <array>
+#include <span>
 #include <string_view>
 
 using namespace std::string_view_literals;
@@ -17,6 +18,10 @@ namespace XOS::Common::Tests {
  * @brief Check switch parsing, positional ordering and repeated switches.
  */
 void TestCommandLine() {
+    const CommandLine empty(std::span<const std::string_view>{});
+    CHECK(empty.GetProgram().empty());
+    CHECK(empty.GetArguments().empty() && !empty.FindSwitch("backend"));
+
     constexpr std::array kArguments{
         "app"sv,
         "model.glb"sv,

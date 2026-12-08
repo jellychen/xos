@@ -6,6 +6,7 @@
 #include "text-input.h"
 
 #include "wayland-window.h"
+#include "../../../key-event.h"
 #include "../../../unicode.h"
 #include "../../../../../../common/functional/scope-exit.h"
 
@@ -80,6 +81,32 @@ const char* GetLocale() {
         }
     }
     return "C";
+}
+
+/**
+ * @brief Capture a physical key and its effective XKB modifiers.
+ * @param keys Active XKB state for the seat.
+ * @param key Native evdev key number.
+ * @param time Native timestamp in milliseconds.
+ * @param pressed True for a press or repeat.
+ * @return Key event with XKB's keycode and symbol.
+ */
+KeyEvent MakeKeyEvent(xkb_state* keys, std::uint32_t key, std::uint32_t time, bool pressed) {
+    const auto active = [&](const char* name) {
+        return xkb_state_mod_name_is_active(keys, name, XKB_STATE_MODS_EFFECTIVE) > 0;
+    };
+    const auto code = key + 8;
+    return {
+        .code_ = code,
+        .symbol_ = xkb_state_key_get_one_sym(keys, code),
+        .time_ms_ = time,
+        .pressed_ = pressed,
+        .shift_ = active(XKB_MOD_NAME_SHIFT),
+        .control_ = active(XKB_MOD_NAME_CTRL),
+        .alt_ = active(XKB_MOD_NAME_ALT),
+        .super_ = active(XKB_MOD_NAME_LOGO),
+        .caps_lock_ = active(XKB_MOD_NAME_CAPS),
+    };
 }
 
 /**
@@ -280,10 +307,10 @@ void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
         listener.key = [](void* data,
                           wl_keyboard*,
                           std::uint32_t serial,
-                          std::uint32_t,
+                          std::uint32_t time,
                           std::uint32_t key,
                           std::uint32_t state) {
-            static_cast<WaylandTextInput*>(data)->OnKey(serial, key, state);
+            static_cast<WaylandTextInput*>(data)->OnKey(serial, time, key, state);
         };
         listener.modifiers = [](void* data,
                                 wl_keyboard*,
@@ -605,15 +632,20 @@ void WaylandTextInput::BindSeat() {
 /**
  * @brief Dispatch a physical key and arm repeats when the XKB keymap permits.
  * @param serial Compositor keyboard serial.
+ * @param time Compositor event time in milliseconds.
  * @param key Native Wayland evdev key number.
  * @param state Physical key state sent by the compositor.
  */
-void WaylandTextInput::OnKey(std::uint32_t serial, std::uint32_t key, std::uint32_t state) {
+void WaylandTextInput::OnKey(
+    std::uint32_t serial, std::uint32_t time, std::uint32_t key, std::uint32_t state) {
+    auto* view = keyboard_target_;
     if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
         repeat_.Release(key);
+        if (keys_ && view) {
+            view->ForwardKeyInput(MakeKeyEvent(keys_, key, time, false));
+        }
         return;
     }
-    auto* view = keyboard_target_;
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !keys_ || !view) {
         return;
     }
@@ -622,7 +654,7 @@ void WaylandTextInput::OnKey(std::uint32_t serial, std::uint32_t key, std::uint3
     if (!view->IsInputBlocked() && xkb_keymap_key_repeats(xkb_state_get_keymap(keys_), key + 8)) {
         repeat_.Press(key, editor.focus_session_, WaylandKeyRepeat::Clock::now());
     }
-    DispatchKey(*view, key, editor);
+    DispatchKey(*view, key, time, editor);
 }
 
 /**
@@ -655,7 +687,7 @@ void WaylandTextInput::DispatchKeyRepeat() {
     }
     const auto editor = view->GetEditorState(TextInputQuery::SUMMARY);
     if (const auto key = repeat_.Take(WaylandKeyRepeat::Clock::now(), editor.focus_session_)) {
-        DispatchKey(*view, *key, editor);
+        DispatchKey(*view, *key, 0, editor);
     }
 }
 
@@ -663,31 +695,33 @@ void WaylandTextInput::DispatchKeyRepeat() {
  * @brief Translate a key using the XKB map, current modifiers and optional compose sequence.
  * @param view Active native keyboard target.
  * @param key Native Wayland evdev key number.
+ * @param time Native timestamp, or zero for application-generated repeat.
  * @param state Current editor context.
  */
 void WaylandTextInput::DispatchKey(
     WaylandWindow&        view,
     std::uint32_t         key,
+    std::uint32_t         time,
     const TextInputState& state) {
     ResetComposeIfFocusChanged(state);
-    const auto code   = key + 8;
-    const auto symbol = xkb_state_key_get_one_sym(keys_, code);
-    const bool shift =
-        xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
-    const bool control =
-        xkb_state_mod_name_is_active(keys_, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
-    if (const auto command = GetCommand(symbol, control, shift, state.enabled_)) {
-        if (view.ForwardTextInput(
-                MakeTextCommand(*command, shift || symbol == XKB_KEY_ISO_Left_Tab))) {
+    const auto native = MakeKeyEvent(keys_, key, time, true);
+    const auto command = GetCommand(native.symbol_, native.control_, native.shift_, state.enabled_);
+    if (command) {
+        if (view.ForwardKeyInput(native) ||
+            view.ForwardTextInput(
+                MakeTextCommand(*command, native.shift_ || native.symbol_ == XKB_KEY_ISO_Left_Tab))) {
             return;
         }
     }
-    if (!state.enabled_ || control) {
+    if (!state.enabled_ || native.control_) {
+        if (!command) {
+            view.ForwardKeyInput(native);
+        }
         return;
     }
 
     bool composed = false;
-    if (compose_ && xkb_compose_state_feed(compose_, symbol) == XKB_COMPOSE_FEED_ACCEPTED) {
+    if (compose_ && xkb_compose_state_feed(compose_, native.symbol_) == XKB_COMPOSE_FEED_ACCEPTED) {
         const auto status = xkb_compose_state_get_status(compose_);
         if (status == XKB_COMPOSE_COMPOSING) {
             compose_focus_session_ = state.focus_session_;
@@ -700,10 +734,14 @@ void WaylandTextInput::DispatchKey(
         }
         composed = status == XKB_COMPOSE_COMPOSED;
     }
+    // A Compose result goes through the IME route instead of inserting the final raw key.
+    if (!composed && !command && view.ForwardKeyInput(native)) {
+        return;
+    }
 
     const auto readText = [&](char* buffer, std::size_t capacity) {
         return composed ? xkb_compose_state_get_utf8(compose_, buffer, capacity)
-                        : xkb_state_key_get_utf8(keys_, code, buffer, capacity);
+                        : xkb_state_key_get_utf8(keys_, native.code_, buffer, capacity);
     };
     char local[128]{};
     auto size = readText(local, sizeof(local));

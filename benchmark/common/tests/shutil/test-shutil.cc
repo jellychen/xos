@@ -12,12 +12,15 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#include <limits>
 #include <new>
 #include <sstream>
 #include <stdexcept>
 #include <streambuf>
 
 #ifndef _WIN32
+#include <grp.h>
+#include <pwd.h>
 #include <unistd.h>
 #endif
 
@@ -75,6 +78,17 @@ void CheckCopy(const std::filesystem::path& root) {
     std::ostringstream thrownOutput;
     CHECK(!CopyFileObj(throwsOnEof, thrownOutput) && thrownOutput.str() == "value");
 
+    std::istringstream failedState("bytes");
+    failedState.setstate(std::ios::failbit);
+    CHECK(CopyFileObj(failedState, output) == std::errc::io_error);
+    std::istringstream readable("value");
+    std::ostringstream unavailableOutput;
+    unavailableOutput.setstate(std::ios::badbit);
+    CHECK(CopyFileObj(readable, unavailableOutput) == std::errc::io_error);
+    CHECK(
+        CopyFileObj(readable, output, std::numeric_limits<std::size_t>::max()) ==
+        std::errc::invalid_argument);
+
     for (const auto& failure :
          {std::make_exception_ptr(std::runtime_error("device failed")),
           std::make_exception_ptr(std::errc::io_error),
@@ -114,6 +128,16 @@ void CheckCopy(const std::filesystem::path& root) {
                        original.end()));
     const auto sameFile = CopyFileContents(source, source);
     CHECK(!sameFile && sameFile.GetError() == std::errc::file_exists);
+    CHECK(CopyFileContents("", target).GetError() == std::errc::invalid_argument);
+    CHECK(CopyFileContents(source, "").GetError() == std::errc::invalid_argument);
+    CHECK(Copy2(source, source).GetError() == std::errc::file_exists);
+    CHECK(Copy2("", target).GetError() == std::errc::invalid_argument);
+    CHECK(
+        CopyFileContents(root / "absent", target).GetError() ==
+        std::errc::no_such_file_or_directory);
+    CHECK(
+        CopyFileContents(source, root / "absent" / "target").GetError() ==
+        std::errc::no_such_file_or_directory);
     CHECK(Path::GetSize(source).GetValue() == original.size());
     const auto sourceTime = Path::GetMTime(source);
     CHECK(Copy2(source, second) && sourceTime.GetValue() == Path::GetMTime(second).GetValue());
@@ -279,6 +303,76 @@ void CheckTree(const std::filesystem::path& root) {
 }
 
 /**
+ * @brief Verify tree copy and move failures preserve the source and existing targets.
+ * @param root Private scratch directory.
+ */
+void CheckTreeFailures(const std::filesystem::path& root) {
+    using namespace XOS::Common::Shutil;
+    namespace Fs       = std::filesystem;
+    const auto source  = root / "tree-errors-source";
+    const auto target  = root / "tree-errors-target";
+    const auto missing = root / "tree-errors-missing";
+    Fs::create_directory(source);
+    Fs::create_directory(target);
+    CHECK(WriteFileAtomically(source / "file", {}));
+    const auto noSource = CopyTree(missing, target);
+    CHECK(!noSource && noSource.GetError() == std::errc::no_such_file_or_directory);
+    CHECK(!CopyTree(source, "") && !CopyTree("", target));
+    const auto blocked = CopyTree(source, source / "file" / ".." / "copy");
+    CHECK(!blocked);
+    CHECK(CopyTree(source, target / "blocker"));
+    const auto alreadyThere = CopyTree(source, target / "blocker");
+    CHECK(!alreadyThere && alreadyThere.GetError() == std::errc::file_exists);
+    CHECK(Path::IsFile(target / "blocker" / "file"));
+    CHECK(WriteFileAtomically(target / "file-destination", {}));
+    TreeOptions merge;
+    merge.dirs_exist_ok_ = true;
+    CHECK(!CopyTree(source, target / "file-destination", merge));
+    CHECK(RmTree(target / "file-destination") == std::errc::not_a_directory);
+    CHECK(!RmTree(target / "file-destination", true));
+
+    const auto denied    = std::make_error_code(std::errc::permission_denied);
+    merge.copy_function_ = [&](Path::PathView input, Path::PathView output) {
+        CHECK(input.GetNativePath() && *input.GetNativePath() == source / "file");
+        CHECK(output.GetNativePath() && *output.GetNativePath() == target / "file");
+        return Path::PathResult<Fs::path>::Failure(denied);
+    };
+    const auto rejected = CopyTree(source, target, merge);
+    CHECK(!rejected && rejected.GetError() == denied);
+    CHECK(Path::IsFile(source / "file") && !Path::LExists(target / "file"));
+    merge.copy_function_ = [](const auto& from, const auto& to) {
+        return CopyFileContents(from, to);
+    };
+    merge.ignore_ = [denied](const auto& directory, const auto&) -> std::vector<Fs::path> {
+        throw Fs::filesystem_error("fixture refusal", directory, denied);
+    };
+    const auto exception = CopyTree(source, target, merge);
+    CHECK(!exception && exception.GetError() == denied && !Path::LExists(target / "file"));
+    merge.ignore_ = {};
+    CHECK(CopyTree(source, target, merge) && Path::IsFile(target / "file"));
+
+    const auto same = Move(source, source);
+    CHECK(same && same.GetValue() == source);
+    const auto occupied = Move(source / "file", target);
+    CHECK(!occupied && occupied.GetError() == std::errc::file_exists);
+    const auto absent = Move(missing, target);
+    CHECK(!absent && absent.GetError() == std::errc::no_such_file_or_directory);
+    CHECK(!Move(source, "") && !Move("", target));
+
+#ifndef _WIN32
+    const auto link = source / "dangling";
+    Fs::create_symlink("missing", link);
+    CHECK(!CopyTree(source, target, merge));
+    merge.ignore_dangling_symlinks_ = true;
+    CHECK(CopyTree(source, target, merge));
+    CHECK(Path::IsLink(link) && !Path::LExists(target / "dangling"));
+    merge.symlinks_ = true;
+    CHECK(CopyTree(source, target, merge) && Path::IsLink(target / "dangling"));
+    CHECK(!CopyTree(source, target, merge) && Path::IsLink(target / "dangling"));
+#endif
+}
+
+/**
  * @brief Exercise archive format registration and archive round trips where a backend exists.
  * @param root Private scratch directory.
  */
@@ -299,10 +393,42 @@ void CheckArchives(const std::filesystem::path& root) {
         const auto copied = CopyFileContents(name, target / "data");
         return copied ? std::error_code{} : copied.GetError();
     }));
+    const auto registered = GetUnpackFormats();
+    const auto customReader =
+        std::find_if(registered.begin(), registered.end(), [&](const auto& item) {
+            return item.name_ == custom.name_;
+        });
+    CHECK(customReader != registered.end() && customReader->extensions_ == custom.extensions_);
+    const auto placeholder = [](const auto&, const auto&) { return std::error_code{}; };
+    CHECK(RegisterUnpackFormat({"", {".empty"}, ""}, placeholder) == std::errc::invalid_argument);
+    CHECK(
+        RegisterUnpackFormat({"invalid-suffix", {"."}, ""}, placeholder) ==
+        std::errc::invalid_argument);
+    CHECK(
+        RegisterUnpackFormat({"invalid-suffix", {".name/child"}, ""}, placeholder) ==
+        std::errc::invalid_argument);
+    CHECK(
+        RegisterUnpackFormat({"empty-suffixes", {}, ""}, placeholder) ==
+        std::errc::invalid_argument);
+    CHECK(
+        RegisterUnpackFormat({"missing-reader", {".unused"}, ""}, {}) ==
+        std::errc::invalid_argument);
+    auto conflict  = custom;
+    conflict.name_ = "conflicting-format";
+    CHECK(RegisterUnpackFormat(conflict, [](const auto&, const auto&) {
+              return std::error_code{};
+          }) == std::errc::file_exists);
     const auto customArchive = MakeArchive(root / "custom", "test-format", root, "archive-input");
     CHECK(customArchive && !UnpackArchive(customArchive.GetValue(), root / "custom-out"));
     CHECK(ReadFile(root / "custom-out" / "data", payload.size()));
     CHECK(UnregisterArchiveFormat("test-format") && UnregisterUnpackFormat("test-format"));
+    const auto unregistered = GetUnpackFormats();
+    CHECK(std::none_of(unregistered.begin(), unregistered.end(), [&](const auto& item) {
+        return item.name_ == custom.name_;
+    }));
+    CHECK(
+        UnpackArchive(root / "custom.nxrfixture", root, "test-format") ==
+        std::errc::invalid_argument);
 
     const ArchiveFormat shortSuffix{"a-short", {".nxrfixture"}, "short suffix"};
     const ArchiveFormat longSuffix{"z-long", {".data.nxrfixture"}, "long suffix"};
@@ -358,6 +484,27 @@ void CheckArchives(const std::filesystem::path& root) {
     CHECK(!Path::Exists(extracted / "report[1].tar"));
     CHECK(Path::IsFile(extracted / "nested" / "report[1].tar"));
     CHECK(Path::IsFile(extracted / "report1.tar"));
+
+    const auto output         = root / "invalid-output";
+    const auto invalidArchive = MakeArchive(output, "tar", source, source);
+    CHECK(!invalidArchive && invalidArchive.GetError() == std::errc::invalid_argument);
+    const auto relativeParent = MakeArchive(output, "tar", source, "../archive-input");
+    CHECK(!relativeParent && relativeParent.GetError() == std::errc::invalid_argument);
+    CHECK(!Path::LExists(root / "invalid-output.tar"));
+    CHECK(!MakeArchive(output, "tar", source, "absent"));
+    CHECK(!Path::LExists(root / "invalid-output.tar"));
+    CHECK(WriteFileAtomically(root / "invalid.tar", payload));
+    CHECK(!MakeArchive(root / "invalid.tar" / "nested", "tar", source));
+    CHECK(UnpackArchive(root / "invalid.tar", root / "invalid-destination"));
+    CHECK(!Path::LExists(root / "invalid-destination"));
+    CHECK(!UnpackArchive(replaced.GetValue(), root / "archive-with-separator" / ""));
+#ifndef _WIN32
+    const auto redirected = root / "archive-destination-link";
+    std::filesystem::create_directory_symlink(extracted, redirected);
+    CHECK(
+        UnpackArchive(replaced.GetValue(), redirected / "") ==
+        std::errc::too_many_symbolic_link_levels);
+#endif
 }
 
 /**
@@ -368,13 +515,72 @@ void CheckSystem(const std::filesystem::path& root) {
     using namespace XOS::Common::Shutil;
     const auto usage = DiskUsage(root);
     CHECK(usage && usage.GetValue().total_ >= usage.GetValue().free_);
+    const auto empty = DiskUsage(std::filesystem::path{});
+    CHECK(!empty && empty.GetError() == std::errc::invalid_argument);
+    const auto missing = DiskUsage(root / "missing-usage-entry");
+    CHECK(!missing && missing.GetError() == std::errc::no_such_file_or_directory);
     CHECK(!Which("nxr-not-an-executable-name", 1, ""));
     const auto terminal = GetTerminalSize({80, 24});
     CHECK(terminal.first > 0 && terminal.second > 0);
 #ifndef _WIN32
-    const auto file = root / "source";
-    CHECK(!Chown(file, Account{static_cast<std::uint64_t>(getuid())}) || Path::Exists(file));
+    {
+        // Explicit values take precedence. Invalid values use detected dimensions or defaults.
+        const auto*     columns      = std::getenv("COLUMNS");
+        const auto      savedColumns = columns ? std::optional<std::string>(columns) : std::nullopt;
+        const auto*     lines        = std::getenv("LINES");
+        const auto      savedLines   = lines ? std::optional<std::string>(lines) : std::nullopt;
+        const ScopeExit restore([&]() noexcept {
+            CHECK(
+                (savedColumns ? setenv("COLUMNS", savedColumns->c_str(), 1)
+                              : unsetenv("COLUMNS")) == 0);
+            CHECK((savedLines ? setenv("LINES", savedLines->c_str(), 1) : unsetenv("LINES")) == 0);
+        });
+        CHECK(setenv("COLUMNS", "117", 1) == 0 && setenv("LINES", "43", 1) == 0);
+        CHECK(GetTerminalSize({80, 24}) == std::make_pair(117u, 43u));
+        CHECK(setenv("COLUMNS", "117x", 1) == 0 && setenv("LINES", "-43", 1) == 0);
+        const auto detected = GetTerminalSize({80, 24});
+        CHECK(detected.first > 0 && detected.second > 0);
+        CHECK(setenv("COLUMNS", "0", 1) == 0 && unsetenv("LINES") == 0);
+        const auto fallback = GetTerminalSize({80, 24});
+        CHECK(fallback.first > 0 && fallback.second > 0);
+    }
+
+    const auto file         = root / "source";
+    const auto ownerId      = static_cast<std::uint64_t>(geteuid());
+    const auto groupId      = static_cast<std::uint64_t>(getegid());
+    const auto numericOwner = Chown(file, Account{ownerId}, Account{groupId});
+    if (const auto* user = getpwuid(geteuid()); user && user->pw_name) {
+        const std::string userName(user->pw_name);
+        if (const auto* group = getgrgid(getegid()); group && group->gr_name) {
+            CHECK(
+                Chown(
+                    file,
+                    Account{std::string_view(userName)},
+                    Account{std::string_view(group->gr_name)}) == numericOwner);
+        }
+    }
+    constexpr auto kMissingAccount = "nxr-no-such-user-5419";
+    if (!getpwnam(kMissingAccount)) {
+        CHECK(
+            Chown(file, Account{std::string_view(kMissingAccount)}) ==
+            std::errc::no_such_file_or_directory);
+    }
     CHECK(Which(file, 0) == file && !Which(file));
+    CHECK(Chown(file, Account{}) == std::errc::invalid_argument);
+    CHECK(Chown(std::filesystem::path{}, Account{std::uint64_t{0}}) == std::errc::invalid_argument);
+    CHECK(
+        Chown(file, Account{std::numeric_limits<std::uint64_t>::max()}) ==
+        std::errc::invalid_argument);
+    CHECK(Chown(file, Account{std::string_view{}}) == std::errc::invalid_argument);
+    CHECK(
+        Chown(root / "missing-ownership-entry", Account{static_cast<std::uint64_t>(getuid())}) ==
+        std::errc::no_such_file_or_directory);
+    CHECK(
+        Chown(file, Account{std::string_view("missing\0account", 15)}) ==
+        std::errc::invalid_argument);
+    CHECK(
+        Chown(file, Account{}, Account{std::numeric_limits<std::uint64_t>::max()}) ==
+        std::errc::invalid_argument);
 
     const auto                  cwd       = std::filesystem::current_path();
     const auto* const           path      = std::getenv("PATH");
@@ -407,6 +613,7 @@ void TestShutil() {
     CheckIgnorePatterns();
     CheckCopyTreeListing(root);
     CheckTree(root);
+    CheckTreeFailures(root);
     CheckArchives(root);
     CheckSystem(root);
 }

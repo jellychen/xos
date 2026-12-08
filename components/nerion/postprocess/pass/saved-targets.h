@@ -32,6 +32,13 @@ public:
     void Begin(bool preview);
 
     /**
+     * @brief Check whether any live capture has allocated state on this renderer.
+     */
+    [[nodiscard]] bool Empty() const noexcept {
+        return images_.empty();
+    }
+
+    /**
      * @brief Copy the stack's current color into the capture's writable image.
      * @param frame Submission that owns the ordered resources and operations.
      * @param source Working image to preserve at this point in the stack.
@@ -41,12 +48,26 @@ public:
     void Append(Frame& frame, unsigned source, const PostCapture& capture, bool srgb);
 
     /**
+     * @brief Reserve a writable image while retaining the last successful version.
+     * @param frame Submission planning the attachment and its writes.
+     * @param size Extent in physical pixels.
+     * @param hdr Whether the staged target stores half-float color.
+     * @param capture Shared identity to publish after submission.
+     * @param srgb Whether the staged image contains display-encoded color.
+     * @return Frame target index to fill before the submission ends.
+     */
+    [[nodiscard]] unsigned Stage(
+        Frame& frame, PixelSize size, bool hdr, const PostCapture& capture, bool srgb);
+
+    /**
      * @brief Resolve the latest preceding save or the image published in a previous submission.
      * @param frame Submission that will sample the resolved image.
      * @param capture Logical name in the renderer-local cache.
+     * @param includeStaged Whether to resolve writes already planned in this submission.
      * @return Sampleable frame target, or no index before the first save.
      */
-    [[nodiscard]] std::optional<unsigned> Sample(Frame& frame, const PostCapture& capture) const;
+    [[nodiscard]] std::optional<unsigned> Sample(
+        Frame& frame, const PostCapture& capture, bool includeStaged = true) const;
 
     /**
      * @brief Look up the most recently accepted snapshot independently of this frame's plan.

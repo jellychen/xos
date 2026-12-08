@@ -476,6 +476,23 @@ bool Window::DispatchTextInput(const TextInputEvent& event) {
 }
 
 /**
+ * @brief Offer an untranslated key to the live client while native focus is active.
+ * @param event Borrowed key data.
+ * @return True if handled or blocked by a modal window.
+ */
+bool Window::DispatchKeyInput(const KeyEvent& event) {
+    if (IsInputBlocked()) {
+        return true;
+    }
+    if (!IsClosed() && HasNativeKeyboardFocus()) {
+        if (const auto client = client_.lock()) {
+            return client->OnKeyInput(event);
+        }
+    }
+    return false;
+}
+
+/**
  * @brief End the current preedit separately from user editing and modal input filtering.
  */
 void Window::CancelTextComposition() noexcept {

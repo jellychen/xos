@@ -70,9 +70,12 @@ using WriteCallback = std::function<void(std::error_code)>;
 
 /**
  * @brief Read a clipboard item with completion on the backend's execution thread.
- * @details The callback can run inline or on the destination thread. Posting to a UI loop
- *          does not wait for completion. Scheduling errors complete on the submitting thread.
- *          Completion must not throw. On the web, submit from the browser's user gesture handler.
+ * @details The callback can run inline or on the destination thread. Posting to a UI loop does
+ *          not wait for completion. Native requests run in submission order. A dispatcher that
+ *          discards posted work completes it with operation_canceled on the discarding thread.
+ *          Do not wait for another request from a completion or UI event loop. Submit browser
+ *          requests from the user gesture handler. Overlapping browser requests report
+ *          device_or_resource_busy. Completion must not throw.
  * @param complete Required callback receiving the owned result or scheduling error.
  * @param mime Optional lowercase format name, owned by the request.
  * @throws std::bad_alloc If the completion cannot be allocated.
@@ -81,7 +84,8 @@ void ReadAsync(ReadCallback complete, std::string mime = {});
 
 /**
  * @brief Write a clipboard item with completion on the backend's execution thread.
- * @details The call may complete inline. Pass an rvalue to transfer a large item by move.
+ * @details Uses the same queue and scheduling rules as ReadAsync(). The call may complete inline.
+ *          Pass an rvalue to transfer a large item by move.
  * @param data Item owned by the request until publication finishes.
  * @param complete Required callback receiving success or an access or scheduling error.
  * @throws std::bad_alloc If the completion cannot be allocated.

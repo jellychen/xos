@@ -3,7 +3,9 @@
  * @brief Proves simultaneous user-thread progress using atomic memory on Arm virt CPUs.
  */
 
+#include "user/include/errno.h"
 #include "user/include/pthread.h"
+#include "user/include/time.h"
 #include "user/include/unistd.h"
 
 #include <stdint.h>
@@ -23,6 +25,8 @@ static unsigned cpu_id[kLimit];
 // The coverage phase records which logical CPUs have executed either pthread.
 static unsigned visited[kVirtCpus];
 static unsigned stop_scanning;
+static unsigned query_done;
+static pid_t query_pid;
 
 /**
  * @brief Reads the kernel-provided read-only identifier of this virtual CPU.
@@ -158,6 +162,85 @@ static void* BusySibling(void* cookie) {
 }
 
 /**
+ * @brief Checks that identity and clock SVCs return on the original secondary CPU.
+ * @param expected ID assigned by pthread_create.
+ * @return True if a complete trial stayed on one worker.
+ */
+static int CheckWorkerQueries(pthread_t expected) {
+    uint64_t frequency;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+    const uint64_t deadline = ReadTicks() + frequency / 4;
+    do {
+        const unsigned cpu = ReadCpu();
+        if (cpu == 0) {
+            continue;
+        }
+        struct timespec now;
+        const pid_t     pid              = getpid();
+        const int       pid_local        = ReadCpu() == cpu;
+        const pthread_t tid              = pthread_self();
+        const int       tid_local        = ReadCpu() == cpu;
+        const int       clock_ok         = clock_gettime(CLOCK_MONOTONIC, &now);
+        const int       clock_local      = ReadCpu() == cpu;
+        const int       resolution_ok    = clock_getres(CLOCK_MONOTONIC, 0);
+        const int       resolution_local = ReadCpu() == cpu;
+        if (pid != query_pid || tid != expected || clock_ok != 0 || now.tv_nsec < 0 ||
+            now.tv_nsec >= 1000000000 || resolution_ok != 0) {
+            return 0;
+        }
+        if (pid_local && tid_local && clock_local && resolution_local) {
+            const int invalid       = clock_gettime(-1, &now);
+            const int invalid_error = errno;
+            const int inaccessible = clock_gettime(CLOCK_MONOTONIC, (struct timespec*)(uintptr_t)1);
+            if (invalid != -1 || invalid_error != EINVAL || inaccessible != -1 || errno != EFAULT) {
+                return 0;
+            }
+            if (ReadCpu() == cpu) {
+                return 1;
+            }
+        }
+    } while (ReadTicks() < deadline);
+    return 0;
+}
+
+/**
+ * @brief Runs the query trial and lets the boot CPU know it can stop spinning.
+ * @param cookie Address of the worker ID written by pthread_create.
+ * @return Cookie on success or null on failure.
+ */
+static void* QueryWorker(void* cookie) {
+    const int passed = CheckWorkerQueries(*(pthread_t*)cookie);
+    __atomic_store_n(&query_done, 1, __ATOMIC_RELEASE);
+    return passed ? cookie : 0;
+}
+
+/**
+ * @brief Verifies the secondary query path while another thread occupies the boot CPU.
+ */
+static _Noreturn void CheckLocalQueries(void) {
+    pthread_t worker;
+    void*     result;
+    query_pid = getpid();
+    if (pthread_create(&worker, 0, QueryWorker, &worker) != 0) {
+        _exit(12);
+    }
+    uint64_t frequency;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+    const uint64_t deadline = ReadTicks() + 2 * frequency;
+    while (__atomic_load_n(&query_done, __ATOMIC_ACQUIRE) == 0) {
+        if (ReadTicks() >= deadline) {
+            _exit(13);
+        }
+    }
+    if (pthread_join(worker, &result) != 0 || result != &worker) {
+        _exit(14);
+    }
+    static const char passed[] = "smp: identity and clock syscalls return on their worker CPU\n";
+    (void)write(STDOUT_FILENO, passed, sizeof(passed) - 1);
+    _exit(0);
+}
+
+/**
  * @brief Runs a multi-core handoff on normal pthreads built independently of the kernel.
  * @param argc Number of arguments.
  * @param argv Expected participant count is the second argument.
@@ -166,6 +249,9 @@ static void* BusySibling(void* cookie) {
 _Noreturn void _start(int argc, char** argv, char** envp) {
     if (argc == 3 && argv[1][0] == 's') {
         ScanCpus(ReadCount(argv[2]));
+    }
+    if (argc == 2 && argv[1][0] == 'q') {
+        CheckLocalQueries();
     }
     if (argc != 2 || argv[1][0] < '2' || argv[1][0] > '4' || argv[1][1] != '\0') {
         _exit(1);

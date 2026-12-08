@@ -16,9 +16,9 @@ namespace XOS::Clipboard {
 /**
  * @brief Optional provider for an application that owns the platform clipboard context.
  * @details Only one clipboard operation runs at a time. Synchronous calls use the calling thread.
- *          Asynchronous calls can use the host dispatcher. Reentering a pending operation returns
- *          device_or_resource_busy. Keep callbacks immutable
- *          after installation and keep their native services alive until active transfers finish.
+ *          Asynchronous calls can use the host dispatcher. A synchronous call during an active
+ *          operation returns device_or_resource_busy. Keep native services captured by callbacks
+ *          alive until queued and active transfers finish.
  */
 struct Host {
     /**
@@ -33,9 +33,11 @@ struct Host {
 
     /**
      * @brief Schedule an asynchronous operation on the host's clipboard thread.
-     * @details Must be thread-safe and must not throw after accepting work. On success it owns the
-     * task and runs it exactly once. On failure it returns an error without running the task. Leave
-     * empty when the host operations may run immediately on the calling thread.
+     * @details Must be thread-safe and must not throw after accepting work. On success it runs the
+     * task once, or releases it without running it if the event loop shuts down. On failure return
+     * an error without running the task. Running or releasing it may invoke completion, so do so
+     * outside locks needed by callbacks. Leave empty when the host operations can run on whichever
+     * thread advances the clipboard queue.
      */
     std::function<std::error_code(std::function<void()>)> dispatch_;
 };
@@ -43,9 +45,9 @@ struct Host {
 /**
  * @brief Install a process-wide clipboard host or restore the native backend.
  * @param host Shared provider with both callbacks, or null to restore the default.
- * @details Thread-safe replacement takes effect for the next operation. An active operation
- *          retains its original provider until completion.
- * @return Success or invalid_argument if either callback is missing.
+ * @details The host's callbacks are copied when installed. Queued and active operations retain
+ *          the provider selected when they were submitted.
+ * @return Success, invalid_argument for a missing callback, or an error copying the provider.
  */
 [[nodiscard]] std::error_code SetHost(std::shared_ptr<const Host> host) noexcept;
 

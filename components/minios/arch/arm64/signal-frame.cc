@@ -97,7 +97,7 @@ bool OnAlternateStack(const Thread& thread) noexcept {
  * @return Executable trampoline location.
  */
 uintptr_t Trampoline(const AddressSpace& space) noexcept {
-    // Reserve a page at the end of the stack arena, separate from the heap break.
+    // Keep the ABI's trampoline address above its original heap break range.
     return space.UserEnd() - kUserPage * 96;
 }
 
@@ -214,7 +214,7 @@ bool ReturnFromSignal(Thread& thread) noexcept {
     const uintptr_t stack  = Get(kSpOffset);
     const uintptr_t pc     = Get(kPcOffset);
     const uint64_t  status = Get(kStatusOffset);
-    if (stack % 16 != 0 || stack < space.UserBase() || stack > space.UserEnd() || pc % 4 != 0 ||
+    if (stack % 16 != 0 || !space.IsUserStackPointer(stack) || pc % 4 != 0 ||
         !space.Allows(pc, 4, MemoryAccess::EXECUTE) || (status & ~kUserNzcv) != 0 ||
         Get(kExtensions, 4) != kFpsimdMagic || Get(kExtensions + 4, 4) != kFpsimdBytes ||
         Get(kExtensions + kFpsimdBytes) != 0) {

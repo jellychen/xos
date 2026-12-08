@@ -15,6 +15,14 @@
 namespace XOS::Clipboard {
 
 /**
+ * @brief Bind the active GTK display before the first clipboard request from a worker.
+ * @details Call on the GTK thread after the display opens. Any clipboard operation on the GTK
+ *          thread also binds it. Worker requests require the host to run the default GLib loop.
+ * @return Success, not_connected when there is no display, or operation_not_permitted.
+ */
+[[nodiscard]] std::error_code InitializeGtkClipboard() noexcept;
+
+/**
  * @brief Handles the selected drop format and local drop position on the host UI thread.
  * @details Return true if the data was accepted. The data is borrowed during the callback.
  */

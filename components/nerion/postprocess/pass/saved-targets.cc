@@ -28,10 +28,25 @@ void SavedTargets::Begin(bool preview) {
  * @param srgb Whether this stage contains encoded sRGB color.
  */
 void SavedTargets::Append(Frame& frame, unsigned source, const PostCapture& capture, bool srgb) {
-    auto&       entry      = images_[capture.key_];
     const auto& current    = frame.targets_[source];
+    const auto  staged     = Stage(frame, current.size_, current.hdr_, capture, srgb);
+    frame.passes_.emplace_back(CopyColorPass{source, staged});
+}
+
+/**
+ * @brief Reuse a spare attachment without writing over the currently published image.
+ * @param frame Submission planning the attachment and its writes.
+ * @param size Extent in physical pixels.
+ * @param hdr Whether the stage stores half-float color.
+ * @param capture Shared identity to publish after submission.
+ * @param srgb Whether the staged image contains display-encoded color.
+ * @return Attachment index available to the producer of this image.
+ */
+unsigned SavedTargets::Stage(
+    Frame& frame, PixelSize size, bool hdr, const PostCapture& capture, bool srgb) {
+    auto& entry = images_[capture.key_];
     const auto  compatible = [&](const FrameTarget& candidate) {
-        return candidate.size_ == current.size_ && candidate.hdr_ == current.hdr_;
+        return candidate.size_ == size && candidate.hdr_ == hdr;
     };
     // Reuse the recorded index for repeated writes of the same format. The Vulkan tracker
     // must see one index per image when a later pass samples it and a new save overwrites it.
@@ -39,7 +54,7 @@ void SavedTargets::Append(Frame& frame, unsigned source, const PostCapture& capt
         const bool  first = !entry.staged_;
         const bool  reuse = first && !preview_ && entry.spare_.image_ && compatible(entry.spare_);
         const auto  next  = static_cast<unsigned>(frame.targets_.size());
-        FrameTarget target{.size_ = current.size_, .hdr_ = current.hdr_};
+        FrameTarget target{.size_ = size, .hdr_ = hdr};
         // Never write the published image in place. Preview uses unshared transient attachments.
         if (!preview_) {
             target.image_       = reuse ? entry.spare_.image_ : std::make_shared<const std::byte>();
@@ -52,23 +67,29 @@ void SavedTargets::Append(Frame& frame, unsigned source, const PostCapture& capt
         entry.staged_ = next;
     }
     entry.staged_srgb_ = srgb;
-    frame.passes_.emplace_back(CopyColorPass{source, *entry.staged_});
+    return *entry.staged_;
 }
 
 /**
  * @brief Borrow the latest capture visible at the current position in the frame.
  * @param frame Submission to which any previously published attachment is added.
  * @param capture Shared logical identity of the image to sample.
+ * @param includeStaged Whether the recorded producer can already be sampled.
  * @return Its existing or newly recorded frame index, or no value before the first save.
  */
-std::optional<unsigned> SavedTargets::Sample(Frame& frame, const PostCapture& capture) const {
+std::optional<unsigned> SavedTargets::Sample(
+    Frame& frame, const PostCapture& capture, bool includeStaged) const {
     const auto item = images_.find(capture.key_);
     if (item == images_.end()) {
         return std::nullopt;
     }
     const auto& entry = item->second;
-    if (entry.staged_ || !entry.published_.image_) {
+    // A cube capture samples the previously accepted state while it paints the next version.
+    if (includeStaged && entry.staged_) {
         return entry.staged_;
+    }
+    if (!entry.published_.image_) {
+        return std::nullopt;
     }
     const auto target =
         std::ranges::find(frame.targets_, entry.published_.image_, &FrameTarget::image_);

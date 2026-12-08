@@ -36,6 +36,46 @@ void CheckNamedIds() {
     CHECK(
         Uuid5(kUuidNamespaceDns, multiBlock).AsLowercaseString() ==
         "69b5a616-6ae8-5c37-8b46-37d527314c4d");
+
+    // Hash an empty payload, a final block that needs a second padding block, and full payload
+    // blocks.
+    const std::string extraPadding(104, 'x');
+    const std::string fullBlocks(112, 'x');
+    CHECK(
+        Uuid3(kUuidNamespaceDns, "").AsLowercaseString() == "c87ee674-4ddc-3efe-a74e-dfe25da5d7b3");
+    CHECK(
+        Uuid5(kUuidNamespaceDns, "").AsLowercaseString() == "4ebd0208-8328-5d69-8c44-ec50939c0967");
+    CHECK(
+        Uuid3(kUuidNamespaceDns, extraPadding).AsLowercaseString() ==
+        "b8a61313-7683-3917-8433-6a4fb82ab9b9");
+    CHECK(
+        Uuid5(kUuidNamespaceDns, extraPadding).AsLowercaseString() ==
+        "c917ca2c-8395-5e00-8f28-a898d41a4b8d");
+    CHECK(
+        Uuid3(kUuidNamespaceDns, fullBlocks).AsLowercaseString() ==
+        "c895aa10-1fd4-3cd5-95ce-f5e7e8a202f7");
+    CHECK(
+        Uuid5(kUuidNamespaceDns, fullBlocks).AsLowercaseString() ==
+        "0243b19e-8bd4-5b57-95a2-1fcacc3142a0");
+}
+
+/**
+ * @brief Verify random UUID layouts and automatic node and clock selection.
+ */
+void CheckAutomaticIds() {
+    const auto v4 = Uuid4();
+    if (!v4 && v4.GetError() == std::errc::operation_not_supported) {
+        return;
+    }
+    CHECK(
+        v4 && v4.GetValue().GetVersion() == 4 &&
+        v4.GetValue().GetVariant() == UuidVariant::RFC_9562);
+    const auto v1 = Uuid1();
+    const auto v6 = Uuid6();
+    CHECK(v1 && v6 && v1.GetValue().GetVersion() == 1 && v6.GetValue().GetVersion() == 6);
+    CHECK(v1.GetValue().GetFields().node_ == v6.GetValue().GetFields().node_);
+    const auto automatic = Uuid8({}, 0x1234, {});
+    CHECK(automatic && automatic.GetValue().GetVersion() == 8);
 }
 
 /**
@@ -85,6 +125,8 @@ void TestUuidVersions() {
     CHECK(UUID::FromFields(value.GetFields()).GetValue() == value);
     const auto [high, low] = value.GetInteger();
     CHECK(UUID::FromInteger(high, low) == value);
+    CHECK(UUID::FromInteger(high, low).GetBytes() == value.GetBytes());
+    CHECK(value.GetSafety() == SafeUuid::UNKNOWN);
     const std::unordered_set<UUID> keys{value, kNilUuid};
     CHECK(keys.contains(UUID::Parse(value.AsUrn()).GetValue()));
     CHECK(UUID::Parse(value.AsHex(), 7).GetValue().GetVersion() == 7);
@@ -92,6 +134,7 @@ void TestUuidVersions() {
     CHECK(kNilUuid.IsNil() && kMaxUuid.GetVariant() == UuidVariant::RESERVED_FUTURE);
     CheckNamedIds();
     CheckTimedIds();
+    CheckAutomaticIds();
 }
 
 }  // namespace XOS::Common::Tests

@@ -14,7 +14,12 @@
 #include "../postprocess/stack.h"
 #include "../postprocess/pass/mask.h"
 #include "../renderable/reflector.h"
+#include "../scene/camera/cube.h"
 #include "../scene/camera/perspective.h"
+#include "../scene/cube-layout.h"
+#include "../scene/group.h"
+#include "../scene/ibl/captured-prefilter.h"
+#include "../scene/object-transform.h"
 #include "../scene/scene.h"
 #include "../scene/transforms.h"
 #include "../view/canvas-view.h"
@@ -24,6 +29,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <glm/geometric.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -163,8 +171,10 @@ void Compositor::Begin(PixelSize size, float ratio, bool hdr, bool preview) {
     frame_.skia_.clear();
     frame_.passes_.clear();
     frame_.hdr_ = hdr;
+    cube_capture_ = false;
     preview_effects_ = preview;
     saved_.Begin(preview);
+    cube_captures_.Begin(false);
     pending_.clear();
     pending_history_.clear();
     std::erase_if(images_, [](const auto& entry) { return entry.first.expired(); });
@@ -384,6 +394,84 @@ const Frame& Compositor::BuildUpdate(
 }
 
 /**
+ * @brief Reuse one face attachment for six raster passes and composite into a staged cube atlas.
+ * @param capture Mounted cube camera and shared destination.
+ * @param scene Scene sampled by each face.
+ * @param clearColor Fallback color when the scene has no explicit background.
+ * @return Borrowed offscreen submission owning all six passes.
+ */
+const Frame& Compositor::BuildCube(
+    const CubeCamera& capture, const Scene& scene, Color clearColor) {
+    const auto& target   = *capture.target_;
+    const bool  hdr      = target.Hdr();
+    const int   faceSize = target.FaceSize();
+    const int   stride   = faceSize + 2;
+    const PixelSize atlasSize{stride * kCubeColumns, stride * kCubeRows};
+    // Offscreen updates keep a minimal target zero for the optional presentation output.
+    Begin({1, 1}, 1, hdr);
+    cube_capture_ = true;
+
+    const auto output =
+        cube_captures_.Stage(frame_, atlasSize, hdr, *target.GetTexture()->capture_, false);
+    const auto face   = AddTarget(
+        {.size_ = {stride, stride}, .image_ = target.face_storage_, .hdr_ = hdr,
+         .initialized_ = true});
+    frame_.passes_.emplace_back(ClearPass{output, transparent});
+    const PixelRect raster{0, 0, stride, stride};
+    const Rect      bounds{0, 0, float(stride), float(stride)};
+    const Color     background = scene.background_.value_or(clearColor);
+    const Matrix    parent     = WorldTransform(capture);
+
+    // At stride pixels the 90-degree frustum covers exactly the interior. The extra
+    // texels are rendered from the neighboring directions and filter across tile edges.
+    const float fov = std::atan(float(stride) / float(faceSize)) * 360 / std::numbers::pi_v<float>;
+    PerspectiveCamera camera{fov, capture.near_plane_, capture.far_plane_, 1};
+    camera.layers_ = capture.layers_;
+    // Camera::Pose derives a rigid optical basis from its mount, including at the poles.
+    const auto mount = std::make_shared<Group>();
+    auto&      matrix = mount->matrix_.emplace();
+    camera.position_ = {};
+    camera.LookAt(0, 0, -1);
+    camera.SetMount(mount);
+    SceneView view{scene, camera};
+    view.SetRenderPixelated(std::nullopt);
+    view.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    view.SetScreenSpaceIndirectLight(std::nullopt);
+    view.SetScreenSpaceReflections(std::nullopt);
+    view.SetSsaa(SsaaOptions{.samples_ = 1});
+    const ViewImage previous;
+    ViewImage       next;
+    for (unsigned i = 0; i < kCubeFaceAxes.size(); ++i) {
+        // A right-handed camera reverses cube columns. The sampling shader handles it
+        // so that face culling and ordinary scene shading keep their usual orientation.
+        const Matrix local{
+            glm::vec4{-kCubeColumnAxes[i], 0},
+            glm::vec4{-kCubeRowAxes[i], 0},
+            glm::vec4{-kCubeFaceAxes[i], 0},
+            glm::vec4{0, 0, 0, 1}
+        };
+        const Matrix world = parent * local;
+        std::copy_n(glm::value_ptr(world), matrix.size(), matrix.begin());
+        AppendContent(view, bounds, {face, raster}, 1, background, {}, previous, next);
+        const PixelRect tile{
+            int(i % kCubeColumns) * stride, int(i / kCubeColumns) * stride, stride, stride};
+        frame_.passes_.emplace_back(CompositePass{face, output, tile, tile, 0, 1});
+    }
+    if (target.environment_) {
+        // Filter from the complete raw capture. The previous pair remains usable until the
+        // accepted submission publishes both new images.
+        const auto environment = cube_captures_.Stage(
+            frame_, CapturedEnvironmentSize(faceSize), hdr, *target.environment_->capture_, false);
+        const auto pyramid = AddTarget(
+            {.size_ = CapturedPyramidSize(faceSize), .image_ = target.filter_storage_,
+             .hdr_ = hdr, .initialized_ = true});
+        AppendCapturedPrefilter(frame_, output, pyramid, environment, faceSize);
+    }
+    shared_morph_.Prepare(frame_.draws_);
+    return frame_;
+}
+
+/**
  * @brief Paint a local Skia target of the supplied physical size without presenting.
  * @param view View being painted, exported or located in the compositor cache.
  * @param painter Borrowed paint callback that must stay alive until the recorded frame is consumed.
@@ -521,6 +609,7 @@ unsigned Compositor::BeginPaint(
  */
 void Compositor::Finish(bool submitted, bool mayHaveFailedWrites) noexcept {
     saved_.Finish(frame_, submitted, mayHaveFailedWrites);
+    cube_captures_.Finish(frame_, submitted, mayHaveFailedWrites);
     // Publish retained targets together after submission. Before that point composition must see
     // only completed content.
     for (auto& [image, painted] : pending_) {
@@ -534,6 +623,10 @@ void Compositor::Finish(bool submitted, bool mayHaveFailedWrites) noexcept {
             image->occlusion_guide_.reset();
             if (painted.taa_) {
                 image->taa_.reset();
+            }
+            if (painted.indirect_ && image->indirect_) {
+                // The staged write may have changed the spare's native contents or layout.
+                image->indirect_->spare_ = {};
             }
             if (image->target_.image_ == painted.target_.image_) {
                 auto history = std::move(image->lod_history_);
@@ -556,6 +649,7 @@ void Compositor::ResetPostProcessingHistory() noexcept {
     histories_.clear();
     for (auto& entry : images_) {
         entry.second.taa_.reset();
+        entry.second.indirect_.reset();
     }
 }
 
@@ -919,6 +1013,17 @@ void Compositor::AppendContent(
             next.lod_history_);
         const auto count        = range.count_;
         const auto transmissionStart = range.transmission_start_;
+        // Resolve on the submission owner. Other renderers may have different captures
+        // for the same material, and a recording cube must not sample its writable image.
+        if (!cube_captures_.Empty()) {
+            for (auto& draw : std::span{frame_.draws_}.subspan(first, count)) {
+                const auto* environment = draw.Material().EnvironmentParameters();
+                if (environment && environment->env_map_ && environment->env_map_->capture_) {
+                    draw.cube_target_ =
+                        cube_captures_.Sample(frame_, *environment->env_map_->capture_, false);
+                }
+            }
+        }
         const bool ambientGuide = !inspectDepth && NeedsAmbientGuide(effects);
         const bool ssrGuide = !inspectDepth && NeedsSsrGuide(effects);
         const bool needsOcclusionGuide = ambientGuide || ssrGuide;
@@ -1010,7 +1115,7 @@ void Compositor::AppendContent(
         }
         auto& attachment = frame_.targets_[target.index_];
         attachment.sample_depth_ |= inspectDepth;
-        const auto& taa = scene->Taa();
+        const auto* taa = !cube_capture_ && scene->Taa() ? &*scene->Taa() : nullptr;
         const auto  ssaa =
             taa ? SsaaOptions{taa->samples_per_frame_, taa->unbiased_} : scene->Ssaa();
         const bool supersampled = !inspectDepth && !pixelated && (taa || ssaa.samples_ > 1);
@@ -1021,6 +1126,12 @@ void Compositor::AppendContent(
                                     : scene->MsaaSamples();
         next.target_.samples_ = attachment.samples_;
         const auto&    environment = scene->GetScene().environment_;
+        const auto environmentTarget = environment && environment->capture_
+            ? cube_captures_.Sample(frame_, *environment->capture_, false) : std::nullopt;
+        // A live environment can be bound before the first successful camera update.
+        lighting.SetEnvironmentAtlas(
+            environmentTarget || (environment && environment->Atlas()),
+            environmentTarget.has_value());
         DrawPass draw{
             target.index_,
             clip,
@@ -1034,6 +1145,7 @@ void Compositor::AppendContent(
             rasterRatio,
             bounds.height_,
             clearColor};
+        draw.environment_target_ = environmentTarget;
         draw.transmission_backfaces_enabled_ = scene->GetScene().transmission_backfaces_enabled_;
         if (!inspectDepth) {
             AppendPlanarReflections(frame_, scene->GetScene(), scene->Camera(), draw,
@@ -1123,6 +1235,15 @@ void Compositor::AppendContent(
                 scene->Camera().DepthEffectFarPlane(),
                 scene->Camera().IsOrthographic()});
         } else {
+            if (preview_effects_) {
+                next.indirect_ = previous.indirect_;
+            } else if (!supersampled && draw.screen_lighting_ &&
+                       draw.screen_lighting_->indirect_ &&
+                       draw.screen_lighting_->indirect_->history_weight_ > 0) {
+                // A single opaque raster gives this update one history writer. Spatial
+                // multisampling integrates its samples independently before this point.
+                next.indirect_ = AppendIndirectHistory(frame_, draw, *scene, previous.indirect_);
+            }
             AppendSceneRaster(frame_, draw);
         }
         return;

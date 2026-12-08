@@ -17,7 +17,7 @@ import time
 
 SCRIPT = Path(__file__).resolve()
 PROJECT = SCRIPT.parents[2]
-USAGE = """macOS / Linux 运行  python3 benchmark/ipc/try-ipc.py [文件路径 ...]
+USAGE = """macOS / Linux / BSD / Solaris  python3 benchmark/ipc/try-ipc.py [文件路径 ...]
 Windows 运行        py -3 benchmark/ipc/try-ipc.py [文件路径 ...]
 
 直接运行就能体验。也可以把一个或多个本地文件拖到命令末尾再回车。"""
@@ -113,7 +113,10 @@ def main(arguments: list[str]) -> int:
     if arguments in (["-h"], ["--help"]):
         print(USAGE)
         return 0
-    if platform.system() not in {"Darwin", "Linux", "Windows"}:
+    if platform.system() not in {
+        "Darwin", "Linux", "Windows", "FreeBSD", "NetBSD", "OpenBSD", "DragonFly",
+        "SunOS",
+    }:
         print("当前系统不支持 IPC 体验（unsupported）。")
         return UNSUPPORTED
 
@@ -143,7 +146,8 @@ def main(arguments: list[str]) -> int:
     run_clean = runpy.run_path(str(PROJECT / "benchmark" / "run-clean.py"))["main"]
     with TemporaryFile() as log:
         status = run_clean(
-            ["--ipc_only=y", "--", sys.executable, str(SCRIPT), "--run-in-clean-build", *paths],
+            ["--ipc_only=y", "--ipc_demo_only=y", "--", sys.executable, str(SCRIPT),
+             "--run-in-clean-build", *paths],
             {"PYTHONIOENCODING": "utf-8"},
             output=log,
             # Keep Unix socket paths short within the same workspace cleaned on interruption.

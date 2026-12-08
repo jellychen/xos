@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_GLES_LIT_SHADERS_H
 
 #include "lit-shading.h"
+#include "../../../environment-box-shading.h"
 #include "../../../fog-shading.h"
 #include "../../../matcap-shading.h"
 #include "../../../toon-shading.h"
@@ -257,6 +258,7 @@ layout(location=2) out uvec4 guideResponse;
         .append(rectAreaShading)
         .append(rectAreaContribution)
         .append(glslEnvironmentRadiance)
+        .append(environmentBoxShading)
         .append(glslScreenResponse)
         .append(shadowLightingFunctions)
         .append(kShadowMaterialShading)

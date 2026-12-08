@@ -8,9 +8,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.media.AudioManager;
+import android.graphics.drawable.Icon;
 import android.net.wifi.SupplicantState;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -34,6 +37,67 @@ public final class PlatformBackendProvider extends ContentProvider {
     /** Identifies a Wear OS compatible device without opening any Android service. */
     private static boolean isWearDevice(Context context) {
         return context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH);
+    }
+
+    /** Checks launcher support or reads or requests a shortcut that starts the current app. */
+    private static int desktopShortcut(Context context, byte[] name, boolean lookup) {
+        if (Build.VERSION.SDK_INT < 26) {
+            return 3;
+        }
+        try {
+            ShortcutManager shortcuts = context.getSystemService(ShortcutManager.class);
+            if (shortcuts == null) {
+                return 3;
+            }
+            if (lookup) {
+                if (name == null) {
+                    return 0;
+                }
+                String label = new String(name, StandardCharsets.UTF_8);
+                return isDesktopShortcutPinned(shortcuts, "nxr.platform.desktop." + label) ? 0 : 6;
+            }
+            if (!shortcuts.isRequestPinShortcutSupported()) {
+                return 3;
+            }
+            Intent launch = context.getPackageManager()
+                    .getLaunchIntentForPackage(context.getPackageName());
+            if (launch == null) {
+                return 3;
+            }
+            if (name == null) {
+                return 0;
+            }
+            String label = new String(name, StandardCharsets.UTF_8);
+            String id = "nxr.platform.desktop." + label;
+            if (isDesktopShortcutPinned(shortcuts, id)) {
+                return 4;
+            }
+            ShortcutInfo.Builder builder = new ShortcutInfo.Builder(context, id)
+                    .setShortLabel(label)
+                    .setIntent(launch);
+            int icon = context.getApplicationInfo().icon;
+            if (icon != 0) {
+                builder.setIcon(Icon.createWithResource(context, icon));
+            }
+            // The launcher owns the confirmation UI and the final placement.
+            return shortcuts.requestPinShortcut(builder.build(), null) ? 0 : 1;
+        } catch (SecurityException failure) {
+            return 2;
+        } catch (IllegalStateException failure) {
+            return 1;
+        } catch (IllegalArgumentException failure) {
+            return 5;
+        }
+    }
+
+    /** Reads only pinned shortcuts belonging to this app. */
+    private static boolean isDesktopShortcutPinned(ShortcutManager shortcuts, String id) {
+        for (ShortcutInfo shortcut : shortcuts.getPinnedShortcuts()) {
+            if (id.equals(shortcut.getId())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Reports static status capabilities to the native adapter before it starts a worker. */

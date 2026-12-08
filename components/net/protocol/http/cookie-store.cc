@@ -92,7 +92,8 @@ void WriteCookieFile(const std::filesystem::path& path, const std::string& cooki
         reinterpret_cast<const std::uint8_t*>(contents.data()), contents.size());
     const auto result = XOS::Common::WriteFileAtomically(path, bytes);
     if (!result) {
-        throw Error(ErrorKind::COOKIE_STORAGE, "Cannot replace cookie jar: " + result.GetError().message());
+        const auto error = result.GetError();
+        throw Error(ErrorKind::COOKIE_STORAGE, "Cannot replace cookie jar: " + error.message(), error);
     }
 }
 
@@ -112,9 +113,12 @@ struct CookieStore::WriterLock {
         handle_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE) {
-            const bool busy = GetLastError() == ERROR_SHARING_VIOLATION;
-            throw Error(ErrorKind::COOKIE_STORAGE,
-                busy ? "Cookie jar already has an active writer" : "Cannot open cookie jar lock");
+            const auto code = GetLastError();
+            throw Error(
+                ErrorKind::COOKIE_STORAGE,
+                code == ERROR_SHARING_VIOLATION ? "Cookie jar already has an active writer"
+                                                : "Cannot open cookie jar lock",
+                std::error_code(static_cast<int>(code), std::system_category()));
         }
         BY_HANDLE_FILE_INFORMATION attributes{};
         if (GetFileType(handle_) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle_, &attributes) ||
@@ -125,7 +129,10 @@ struct CookieStore::WriterLock {
 #else
         descriptor_ = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
         if (descriptor_ < 0) {
-            throw Error(ErrorKind::COOKIE_STORAGE, "Cannot open cookie jar lock");
+            throw Error(
+                ErrorKind::COOKIE_STORAGE,
+                "Cannot open cookie jar lock",
+                std::error_code(errno, std::system_category()));
         }
         struct stat status{};
         if (fstat(descriptor_, &status) != 0 || !S_ISREG(status.st_mode)) {
@@ -137,10 +144,13 @@ struct CookieStore::WriterLock {
             locked = flock(descriptor_, LOCK_EX | LOCK_NB);
         } while (locked != 0 && errno == EINTR);
         if (locked != 0) {
-            const bool busy = errno == EWOULDBLOCK || errno == EAGAIN;
+            const auto code = errno;
+            const bool busy = code == EWOULDBLOCK || code == EAGAIN;
             close(descriptor_);
-            throw Error(ErrorKind::COOKIE_STORAGE,
-                busy ? "Cookie jar already has an active writer" : "Cannot lock cookie jar");
+            throw Error(
+                ErrorKind::COOKIE_STORAGE,
+                busy ? "Cookie jar already has an active writer" : "Cannot lock cookie jar",
+                std::error_code(code, std::system_category()));
         }
 #endif
     }
@@ -185,7 +195,7 @@ CookieStore::CookieStore(std::filesystem::path path) {
             writer_ = std::make_unique<WriterLock>(sidecar);
         }
     } catch (const std::filesystem::filesystem_error& error) {
-        throw Error(ErrorKind::COOKIE_STORAGE, error.what());
+        throw Error(ErrorKind::COOKIE_STORAGE, error.what(), error.code());
     }
 }
 
@@ -242,7 +252,7 @@ void CookieStore::Load(CURL* handle) {
         }
         saved_cookies_ = Snapshot(handle);
     } catch (const std::filesystem::filesystem_error& error) {
-        throw Error(ErrorKind::COOKIE_STORAGE, error.what());
+        throw Error(ErrorKind::COOKIE_STORAGE, error.what(), error.code());
     }
 }
 
@@ -266,6 +276,8 @@ void CookieStore::Save(CURL* handle, bool receivedCookie) {
         dirty_ = false;
     } catch (const Error&) {
         throw;
+    } catch (const std::filesystem::filesystem_error& error) {
+        throw Error(ErrorKind::COOKIE_STORAGE, error.what(), error.code());
     } catch (const std::exception& error) {
         throw Error(ErrorKind::COOKIE_STORAGE, error.what());
     }
@@ -285,7 +297,7 @@ void CookieStore::Clear(CURL* handle) {
         saved_cookies_.clear();
         dirty_ = false;
     } catch (const std::filesystem::filesystem_error& error) {
-        throw Error(ErrorKind::COOKIE_STORAGE, error.what());
+        throw Error(ErrorKind::COOKIE_STORAGE, error.what(), error.code());
     }
 }
 

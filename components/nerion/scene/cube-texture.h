@@ -7,15 +7,23 @@
 #define NXR_SCENE_CUBE_TEXTURE_H
 
 #include "texture.h"
+#include "../postprocess/post-capture.h"
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
+#include <utility>
 
 namespace XOS::Nerion {
 
+class CubeRenderTarget;
+namespace Detail {
+class Compositor;
+}
+
 /**
- * @brief Share a cubemap between ordered post-processing layers and renderers.
+ * @brief Share six-face color for materials or ordered post-processing layers.
  * @details Face order is +X, -X, +Y, -Y, +Z, -Z. Each face uses top-down image rows.
  */
 class CubeTexture final {
@@ -50,13 +58,16 @@ public:
 
     /**
      * @brief Borrow the packed 3×2 atlas with one seamless gutter around each face.
-     * @return Immutable GPU upload source valid while this CubeTexture is alive.
+     * @return Immutable upload source, or null for a renderer-local CubeRenderTarget.
      */
     [[nodiscard]] const std::shared_ptr<const Texture>& Atlas() const noexcept {
         return atlas_;
     }
 
 private:
+
+    friend class CubeRenderTarget;
+    friend class Detail::Compositor;
 
     /**
      * @brief Keep the packed faces under a single resource identity.
@@ -65,9 +76,21 @@ private:
     explicit CubeTexture(std::shared_ptr<const Texture> atlas) noexcept;
 
     /**
+     * @brief Keep one logical capture identity without owning any native device resources.
+     * @param capture Logical handle for the renderer's published atlas.
+     */
+    explicit CubeTexture(PostCapture capture) noexcept : capture_(std::move(capture)) {
+    }
+
+    /**
      * @brief Atlas shared by every stage sampling the cube.
      */
     std::shared_ptr<const Texture> atlas_;
+
+    /**
+     * @brief Present for cubes rendered by the renderer rather than uploaded from images.
+     */
+    std::optional<PostCapture> capture_;
 };
 
 }  // namespace XOS::Nerion

@@ -22,6 +22,7 @@ struct PopenState;
  */
 class Popen final {
 public:
+
     /**
      * @brief Start an executable with standard stream and environment options.
      * @param executable Path or program name. A bare name is searched on PATH.
@@ -30,9 +31,19 @@ public:
      * @return Started child or a launch, validation or unsupported-operation error.
      */
     [[nodiscard]] static Result<Popen, std::error_code> Start(
-        const std::filesystem::path& executable,
+        const std::filesystem::path&      executable,
         std::span<const std::string_view> arguments = {},
-        const Options& options = {});
+        const Options&                    options   = {});
+
+    /**
+     * @brief Start an explicit command through the platform shell.
+     * @param command Trusted UTF-8 shell source with native quoting and expansion rules.
+     * @param options Borrowed child options.
+     * @return Started shell or the reason launch failed.
+     */
+    [[nodiscard]] static Result<Popen, std::error_code> StartShell(
+        std::string_view command,
+        const Options&   options = {});
 
     /**
      * @brief Transfer the child and all communication state.
@@ -77,28 +88,35 @@ public:
      * @brief Request immediate native termination.
      * @return Empty status on success or the native error.
      */
-    [[nodiscard]] Result<void,std::error_code> Kill() noexcept;
+    [[nodiscard]] Result<void, std::error_code> Kill() noexcept;
+
+    /**
+     * @brief Request normal child termination.
+     * @return Empty status on acceptance or a native error.
+     * @details Sends SIGTERM on POSIX and uses TerminateProcess on Windows.
+     */
+    [[nodiscard]] Result<void, std::error_code> Terminate() noexcept;
 
     /**
      * @brief Read available bytes from the parent stdout pipe.
      * @param output Borrowed destination.
      * @return Bytes read, zero for EOF or empty output, or a nonblocking I/O error.
      */
-    [[nodiscard]] Result<std::size_t,std::error_code> ReadStdout(std::span<char> output) noexcept;
+    [[nodiscard]] Result<std::size_t, std::error_code> ReadStdout(std::span<char> output) noexcept;
 
     /**
      * @brief Read available bytes from the parent stderr pipe.
      * @param output Borrowed destination.
      * @return Bytes read, zero for EOF or empty output, or a nonblocking I/O error.
      */
-    [[nodiscard]] Result<std::size_t,std::error_code> ReadStderr(std::span<char> output) noexcept;
+    [[nodiscard]] Result<std::size_t, std::error_code> ReadStderr(std::span<char> output) noexcept;
 
     /**
      * @brief Send bytes to the parent stdin pipe without blocking.
      * @param input Borrowed bytes.
      * @return Bytes accepted or a nonblocking I/O error.
      */
-    [[nodiscard]] Result<std::size_t,std::error_code> WriteStdin(std::string_view input) noexcept;
+    [[nodiscard]] Result<std::size_t, std::error_code> WriteStdin(std::string_view input) noexcept;
 
     /**
      * @brief Close the parent stdin endpoint so the child can observe EOF.
@@ -114,20 +132,49 @@ public:
      *          input to resume communication. The first call owns a copy of pending input.
      */
     [[nodiscard]] Result<CompletedProcess, std::error_code> Communicate(
-        std::optional<std::string_view> input = {},
-        std::optional<Deadline> deadline = {});
+        std::optional<std::string_view> input    = {},
+        std::optional<Deadline>         deadline = {});
 
 private:
+
     /**
      * @brief Adopt initialized native child resources and pipe state.
      * @param state State to own.
      */
     explicit Popen(std::unique_ptr<Detail::PopenState> state) noexcept;
 
-    friend Result<CompletedProcess, RunError> Run(
-        const std::filesystem::path&,
-        std::span<const std::string_view>,
-        const RunOptions&);
+    friend Result<CompletedProcess, RunError>
+    Run(const std::filesystem::path&, std::span<const std::string_view>, const RunOptions&);
+
+    friend Result<CompletedProcess, RunError> RunShell(std::string_view, const RunOptions&);
+
+    /**
+     * @brief Prepare standard descriptors and launch the selected program or shell.
+     * @param executable Path or name of the program to launch.
+     * @param arguments Borrowed direct execution arguments.
+     * @param options Borrowed child options.
+     * @param command Shell command or no value for direct execution.
+     * @return Child owner or typed failure.
+     */
+    [[nodiscard]] static Result<Popen, std::error_code> StartConfigured(
+        const std::filesystem::path&      executable,
+        std::span<const std::string_view> arguments,
+        const Options&                    options,
+        std::optional<std::string_view>   command);
+
+    /**
+     * @brief Run and reap a direct or shell child.
+     * @param executable Path or name for direct execution.
+     * @param arguments Borrowed direct execution arguments.
+     * @param options Borrowed run options.
+     * @param command Shell command or no value for direct execution.
+     * @return Completed result or structured failure.
+     */
+    [[nodiscard]] static Result<CompletedProcess, RunError> RunConfigured(
+        const std::filesystem::path&      executable,
+        std::span<const std::string_view> arguments,
+        const RunOptions&                 options,
+        std::optional<std::string_view>   command);
 
     /**
      * @brief Owns process resources, endpoints, and retained communication buffers.
@@ -143,8 +190,18 @@ private:
  * @return Completed process, or a typed failure carrying any captured output.
  */
 [[nodiscard]] Result<CompletedProcess, RunError> Run(
-    const std::filesystem::path& executable,
+    const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments = {},
+    const RunOptions&                 options   = {});
+
+/**
+ * @brief Execute and wait for an explicit shell command.
+ * @param command Trusted UTF-8 shell source.
+ * @param options Borrowed launch, capture and timeout options.
+ * @return Completed shell process or a structured failure.
+ */
+[[nodiscard]] Result<CompletedProcess, RunError> RunShell(
+    std::string_view  command,
     const RunOptions& options = {});
 
 /**
@@ -155,9 +212,9 @@ private:
  * @return Numeric exit code or a launch, communication or timeout failure.
  */
 [[nodiscard]] Result<std::int64_t, RunError> Call(
-    const std::filesystem::path& executable,
+    const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments = {},
-    const RunOptions& options = {});
+    const RunOptions&                 options   = {});
 
 /**
  * @brief Run a command whose exit code must be zero.
@@ -167,9 +224,9 @@ private:
  * @return Zero or a failure.
  */
 [[nodiscard]] Result<std::int64_t, RunError> CheckCall(
-    const std::filesystem::path& executable,
+    const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments = {},
-    const RunOptions& options = {});
+    const RunOptions&                 options   = {});
 
 /**
  * @brief Return stdout bytes from a command whose exit code must be zero.
@@ -179,9 +236,9 @@ private:
  * @return Owned stdout bytes or a failure with available captured output.
  */
 [[nodiscard]] Result<std::string, RunError> CheckOutput(
-    const std::filesystem::path& executable,
+    const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments = {},
-    const RunOptions& options = {});
+    const RunOptions&                 options   = {});
 
 }  // namespace XOS::Common::Subprocess
 

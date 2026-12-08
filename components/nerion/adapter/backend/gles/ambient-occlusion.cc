@@ -337,7 +337,8 @@ void GlesAmbientOcclusion::ResolveIndirect(
 void GlesAmbientOcclusion::SetReflectionProgram(GLuint program) {
     reflection_program_ = program;
     constexpr std::array images{"sceneImage", "depthImage", "normalImage", "responseImage", "environmentImage"};
-    constexpr std::array controls{"worldToClip", "clipToWorld", "camera", "environment", "trace", "weights"};
+    constexpr std::array controls{
+        "worldToClip", "clipToWorld", "camera", "environment", "trace", "weights", "environmentBox[0]"};
     api_.gl_use_program_(program);
     for (unsigned index = 0; index < images.size(); ++index) {
         api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, images[index]), index);
@@ -393,6 +394,7 @@ void GlesAmbientOcclusion::ResolveReflections(
     api_.gl_uniform4fv_(u[3], 1, glm::value_ptr(data.environment_));
     api_.gl_uniform4fv_(u[4], 1, glm::value_ptr(data.trace_));
     api_.gl_uniform4fv_(u[5], 1, glm::value_ptr(data.weights_));
+    api_.gl_uniform4fv_(u[6], 3, glm::value_ptr(data.environment_box_.front()));
     api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
     api_.gl_framebuffer_texture2_d_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
     api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);

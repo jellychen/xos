@@ -148,8 +148,9 @@ public:
             lock.lock();
             callback->caller_ = {};
 
-            // Publish completion on unlock, then dispose captures outside the state mutex.
+            // Release waiters before disposing captures outside the state mutex.
             lock.unlock();
+            state->callback_finished_.notify_all();
             callback.reset();
             lock.lock();
         }

@@ -1,11 +1,13 @@
 /**
  * @file platform-linux-power-tests.cc
- * @brief Verifies Linux battery and charger query semantics with isolated sysfs fixtures.
+ * @brief Verifies Linux power status and action availability with isolated fixtures.
  */
 
 #include "../../common/files/temporary-directory.h"
+#include "../../components/platform/adapter.h"
 #include "../../components/platform/backend/impls/linux/power-status.h"
 
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -61,6 +63,29 @@ PowerStatus ReadPower(const fs::path& root) {
         throw std::runtime_error(error->message_);
     }
     return std::get<PowerStatus>(result);
+}
+
+/**
+ * @brief Verifies that hardware support, authorization and invalid replies stay distinct.
+ * @param root Directory for a disposable busctl helper.
+ */
+void CheckActionAvailability(const fs::path& root) {
+    const auto helper = root / "busctl";
+    Require(setenv("PATH", root.c_str(), 1) == 0, "Could not isolate helper lookup");
+    const auto backend = CreateBackend();
+    const auto check   = [&](const char* script, Availability expected) {
+        Write(helper, script);
+        fs::permissions(helper, fs::perms::owner_exec, fs::perm_options::add);
+        Require(backend->Query(PowerAction::SLEEP) == expected, "Unexpected logind availability");
+    };
+    check("#!/bin/sh\nprintf 's \"yes\"\\n'", Availability::AVAILABLE);
+    check("#!/bin/sh\nprintf 's \"challenge\"\\n'", Availability::AUTHORIZATION_REQUIRED);
+    check("#!/bin/sh\nprintf 's \"na\"\\n'", Availability::UNSUPPORTED);
+    check("#!/bin/sh\nprintf 's \"no\"\\n'", Availability::UNAVAILABLE);
+    check("#!/bin/sh\nprintf 's \"yes\" unexpected\\n'", Availability::UNAVAILABLE);
+    Require(
+        backend->Query(static_cast<ProcessMatch>(-1)) == Availability::UNSUPPORTED,
+        "An unknown process match mode must report unsupported");
 }
 
 }  // namespace
@@ -120,6 +145,7 @@ int main() {
         Require(
             multiple.external_power_ == true && multiple.source_ == PowerSource::UNKNOWN,
             "Multiple online source types must not select one by enumeration order");
+        CheckActionAvailability(root);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

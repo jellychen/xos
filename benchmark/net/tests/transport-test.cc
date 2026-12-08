@@ -13,13 +13,18 @@
 #include "../../../components/net/protocol/ntp/client.h"
 #include "../../../components/net/protocol/snmp/client.h"
 
+#include <cerrno>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <sys/socket.h>
 #endif
 
 #ifdef __APPLE__
@@ -225,6 +230,59 @@ void TestMqtt(const char* port, const std::filesystem::path& caFile = {}) {
 }
 
 /**
+ * @brief Read the local port selected for a fixture connection.
+ * @param socket Borrowed IPv4 or IPv6 socket.
+ * @return Local port in host byte order.
+ */
+std::uint16_t BoundPort(const Detail::Datagram& socket) {
+    sockaddr_storage address{};
+#ifdef _WIN32
+    int size = sizeof(address);
+#else
+    socklen_t size = sizeof(address);
+#endif
+    Expect(getsockname(socket.Handle(), reinterpret_cast<sockaddr*>(&address), &size) == 0,
+           "Cannot read UDP test socket address");
+    return ntohs(address.ss_family == AF_INET6
+                     ? reinterpret_cast<const sockaddr_in6*>(&address)->sin6_port
+                     : reinterpret_cast<const sockaddr_in*>(&address)->sin_port);
+}
+
+/**
+ * @brief Verify the native bind failure and reuse of a port after its owner closes.
+ * @param host Numeric loopback address for the chosen address family.
+ * @param remotePort Port of an available fixture.
+ */
+void TestDatagramBind(std::string_view host, std::uint16_t remotePort) {
+    std::uint16_t localPort;
+    {
+        const Detail::Datagram owner(host, remotePort);
+        localPort = BoundPort(owner);
+        Expect(localPort != 0, "The connected UDP socket has no local port");
+        try {
+            Detail::Datagram conflicting(host, remotePort, localPort);
+            throw std::runtime_error("UDP bound an already occupied port");
+        } catch (const Error& error) {
+#ifdef _WIN32
+            constexpr int occupied = WSAEADDRINUSE;
+#else
+            constexpr int occupied = EADDRINUSE;
+#endif
+            const std::string_view message(error.what());
+            const auto detail = message.find("): ");
+            Expect(error.Kind() == ErrorKind::TRANSPORT && message.starts_with("UDP bind failed (") &&
+                       detail != message.npos && detail + 3 < message.size(),
+                   "UDP bind failure lost its native diagnostic");
+            Expect(error.SystemCode() == std::error_code(occupied, std::system_category()) &&
+                       error.CurlCode() == 0,
+                   "UDP bind failure lost its native error code");
+        }
+    }
+    const Detail::Datagram rebound(host, remotePort, localPort);
+    Expect(BoundPort(rebound) == localPort, "UDP did not bind the released local port");
+}
+
+/**
  * @brief Verify both API modes for all UDP protocols.
  * @param ntpPort Fixture NTP port.
  * @param dhcpPort Fixture DHCP server port.
@@ -239,6 +297,7 @@ void TestUdp(
     std::uint16_t quietPort,
     std::uint16_t unsyncedPort) {
     constexpr std::string_view host = "127.0.0.1";
+    TestDatagramBind(host, ntpPort);
     const auto                 ntp  = NtpClient::Query(host, ntpPort);
     Expect(ntp.stratum_ == 2 && ntp.offset_ > -1s && ntp.offset_ < 1s, "NTP sample was invalid");
     Expect(NtpClient::QueryAsync(host, ntpPort).get().stratum_ == 2, "background NTP query failed");
@@ -306,6 +365,7 @@ void TestIpv6(std::uint16_t ntpPort, std::uint16_t snmpPort) {
         return;
     }
     constexpr std::string_view host = "::1";
+    TestDatagramBind(host, ntpPort);
     constexpr std::string_view oid  = "1.3.6.1.2.1.1.1.0";
     auto                       ntp  = NtpClient::QueryAsync(host, ntpPort, 2s);
     auto                       snmp = SnmpClient::GetAsync(host, "fixture", oid, snmpPort, 2s);

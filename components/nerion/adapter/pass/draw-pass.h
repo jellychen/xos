@@ -103,6 +103,22 @@ struct DrawPass {
     std::optional<unsigned> transmission_source_{};
 
     /**
+     * @brief Published GPU prefiltered environment index used in place of an uploaded atlas.
+     */
+    std::optional<unsigned> environment_target_{};
+
+    /**
+     * @brief Resolve the material cube override before the view's captured environment.
+     * @param materialTarget Renderer-local raw cube referenced by the material.
+     * @param uploadedCube Whether this material overrides the view with an uploaded cube.
+     * @return Render target index to bind, or no index for the uploaded texture path.
+     */
+    [[nodiscard]] std::optional<unsigned> SampledEnvironment(
+        std::optional<unsigned> materialTarget, bool uploadedCube) const noexcept {
+        return materialTarget ? materialTarget : uploadedCube ? std::nullopt : environment_target_;
+    }
+
+    /**
      * @brief Find the shared boundary for opaque raster and the later forward range.
      * @return Absolute draw-list offset. An unsplit pass returns its end.
      */

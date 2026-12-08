@@ -140,11 +140,17 @@ option("ipc_stub")
     set_description("Build local IPC with the unsupported backend")
 option_end()
 
+option("ipc_demo_only")
+    set_default(false)
+    set_description("Build the IPC activation example with its minimal dependencies")
+option_end()
+
 if has_config("ipc_only") then
     set_policy("run.autobuild", true)
-    includes("common/xmake.lua")
+    if not has_config("ipc_demo_only") then
+        includes("common/xmake.lua")
+    end
     includes("components/ipc/xmake.lua")
-    includes("components/platform/xmake.lua")
     includes("benchmark/ipc/xmake.lua")
     return
 end
@@ -974,6 +980,7 @@ target("nerion")
         "components/(nerion/scene/layers.h)", "components/(nerion/scene/lod.h)", "components/(nerion/scene/lod-level.h)",
         "components/(nerion/scene/morph-channel.h)", "components/(nerion/scene/morph-target.h)", "components/(nerion/scene/morph-weights.h)",
         "components/(nerion/scene/material/*.h)", "components/(nerion/scene/ibl/environment.h)",
+        "components/(nerion/scene/ibl/environment-box.h)",
         "components/(nerion/scene/object-3d.h)",
         "components/(nerion/scene/light/*.h)", "components/(nerion/scene/camera/*.h)", "components/(nerion/scene/scene.h)", "components/(nerion/scene/scene-bounds.h)",
         "components/(nerion/scene/clipping-plane.h)",
@@ -982,6 +989,7 @@ target("nerion")
         "components/(nerion/scene/texture.h)",
         "components/(nerion/scene/fog/*.h)",
         "components/(nerion/scene/cube-texture.h)",
+        "components/(nerion/scene/cube-render-target.h)",
         "components/(nerion/scene/vertex.h)")
     add_files("components/nerion/isolated.cc", "components/nerion/platform/*.cc", "components/nerion/scene/*.cc",
         "components/nerion/view/*.cc", "components/nerion/compositor/*.cc", "components/nerion/adapter/*.cc",

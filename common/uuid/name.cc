@@ -15,18 +15,14 @@ namespace {
 
 /**
  * @brief Fill and pad the namespace and name without constructing a concatenated message.
+ * @tparam LittleEndianLength Whether the message length uses MD5 little-endian encoding.
  * @tparam Compress Block compression callable.
  * @param domain UUID namespace bytes.
  * @param name Borrowed name bytes.
- * @param littleEndianLength Whether the message length uses MD5 little-endian encoding.
  * @param compress Callable consuming an exact 64-byte message block.
  */
-template <class Compress>
-void HashName(
-    const UUID::Bytes& domain,
-    std::string_view   name,
-    bool               littleEndianLength,
-    Compress&&         compress) noexcept {
+template <bool LittleEndianLength, class Compress>
+void HashName(const UUID::Bytes& domain, std::string_view name, Compress&& compress) noexcept {
     std::array<std::uint8_t, 64> block{};
     std::copy(domain.begin(), domain.end(), block.begin());
     const auto length     = (static_cast<std::uint64_t>(name.size()) + domain.size()) * 8;
@@ -60,7 +56,7 @@ void HashName(
         block.fill(0);
     }
     Detail::WriteUuidField(std::span(block).template last<8>(), length);
-    if (littleEndianLength) {
+    if constexpr (LittleEndianLength) {
         std::reverse(block.begin() + 56, block.end());
     }
     compress(std::span(block));
@@ -145,7 +141,7 @@ void Md5Block(
  */
 UUID Uuid3(const UUID& nameSpace, std::string_view name) noexcept {
     std::array<std::uint32_t, 4> state{0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
-    HashName(nameSpace.GetBytes(), name, true, [&state](auto block) { Md5Block(state, block); });
+    HashName<true>(nameSpace.GetBytes(), name, [&state](auto block) { Md5Block(state, block); });
     UUID::Bytes bytes;
     for (std::size_t index = 0; index < state.size(); ++index) {
         auto word = state[index];
@@ -165,9 +161,8 @@ UUID Uuid3(const UUID& nameSpace, std::string_view name) noexcept {
  */
 UUID Uuid5(const UUID& nameSpace, std::string_view name) noexcept {
     std::array<std::uint32_t, 5> state{0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
-    HashName(nameSpace.GetBytes(), name, false, [&state](auto block) {
-        Detail::Sha1Block(state, block);
-    });
+    HashName<false>(
+        nameSpace.GetBytes(), name, [&state](auto block) { Detail::Sha1Block(state, block); });
     UUID::Bytes bytes;
     for (std::size_t index = 0; index < 4; ++index) {
         Detail::WriteUuidField(std::span(bytes).subspan(index * 4, 4), state[index]);

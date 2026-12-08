@@ -402,8 +402,9 @@ private:
      * @brief Reuse or prepare the target and its retained resources before recording a scene.
      * @param frame Recorded frame and the resources referenced by its passes.
      * @param slot Per-frame resource slot used for command recording.
+     * @param finalOutput Whether the frame writes the host or readback attachment at slot zero.
      */
-    void PrepareScene(const Frame& frame, VulkanFrameSlot& slot);
+    void PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool finalOutput = true);
 
     /**
      * @brief Prepare pipelines and reusable descriptors for authored fullscreen stages.
@@ -1020,15 +1021,16 @@ void VulkanDevice::PrepareShaders(const Frame& frame, VulkanFrameSlot& slot) {
  * @brief Reuse or prepare the target and its retained resources before recording a scene.
  * @param frame Recorded frame and the resources referenced by its passes.
  * @param slot Per-frame resource slot used for command recording.
+ * @param finalOutput Whether the frame writes the host or readback attachment at slot zero.
  */
-void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
+void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool finalOutput) {
     std::erase_if(retained_targets_, [](const auto& entry) { return entry.first.expired(); });
     slot.targets_.resize(frame.targets_.size());
     slot.transient_targets_.resize(frame.targets_.size());
     slot.layouts_.resize(frame.targets_.size());
-    // Match each target's extent and usage before creating framebuffers. A retained view may
-    // outlive any particular frame slot.
-    for (std::size_t index = 0; index < frame.targets_.size(); ++index) {
+    // Offscreen updates reserve slot zero to keep attachment indices stable. Leave its previous
+    // output allocated so alternating capture and readback never resize it to the placeholder.
+    for (std::size_t index = finalOutput ? 0 : 1; index < frame.targets_.size(); ++index) {
         const auto& attachment = frame.targets_[index];
         const auto  size       = attachment.size_;
         const auto  samples    = SceneSamples(attachment.hdr_, attachment.samples_);
@@ -1258,6 +1260,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
         smaaLookup = texture_cache_->Prepare(
             frame,
             *slot.textures_,
+            slot.targets_,
             scene_pipeline_ ? scene_pipeline_->TextureLayout() : VK_NULL_HANDLE,
             scene_pipeline_ ? scene_pipeline_->LitTextureLayout() : VK_NULL_HANDLE,
             smaaNeeded ? SmaaLookupTexture() : nullptr);
@@ -2157,7 +2160,7 @@ void VulkanDevice::Update(const Frame& frame) {
     SetupCommands();
     static_cast<void>(CanBegin(readback_slot_, true));
     CollectGpuTiming();
-    PrepareScene(frame, readback_slot_);
+    PrepareScene(frame, readback_slot_, false);
 #if defined(NXR_HAS_SKIA)
     DrawSkiaLayers(frame, readback_slot_);
 #endif

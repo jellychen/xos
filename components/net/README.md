@@ -73,6 +73,8 @@ try {
 
 `error.Status()` 返回服务端状态，超时和取消时为空。`GetResponse()` 可取出 HTTP 失败的响应体。非法 JSON 通过 `INVALID_RESPONSE` 报告解析位置。
 
+启用 Cookie 持久化后，HTTP 状态错误和传输错误会保留原始分类。请求成功但 Cookie 无法写入时，返回 `COOKIE_STORAGE`，后续请求会重试保存。
+
 用 `python3 benchmark/net/run.py json` 本地运行 [JSON 样例](../../benchmark/net/examples/http-json.cc)，输出 `HTTP 201` 和 `Ada`。macOS 可追加 `--native` 体验 URLSession 后端，或用 `python3 benchmark/net/run.py check --native` 运行该后端的 HTTP 和下载回归。
 
 ## 接入应用
@@ -204,6 +206,8 @@ api.ClearCookies();
 
 Net 的 HTTP、Ping、WebSocket 和异步抓包回调在进程内共用同一个后台线程，逐个执行。回调应尽快返回。等待另一个回调结束会阻塞该线程。UI 更新可交回应用的主线程。
 
+用 `Net::Error::Kind()` 判断超时、取消、背压、HTTP 状态错误和文件写入失败等类别。对于带系统错误的 UDP、实时抓包和 HTTP 文件操作，`SystemCode()` 返回原始 `std::error_code`。例如，文件父目录不存在时，可以与 `std::errc::no_such_file_or_directory` 比较。
+
 ```cpp
 #include <iostream>
 
@@ -308,6 +312,7 @@ auto connected = socket.ConnectAsync("wss://example.com/ws", {
 - 接收空闲达到 `receive_timeout_` 时会回调 `on_error_`，错误类型为 `Net::ErrorKind::TIMEOUT`，随后继续监听。收到帧分片时刷新空闲计时，消息组装完整后才交付。
 - `message_timeout_` 单独限制一条消息从首段数据到组装完成的时间，默认 30 秒，适用于同步和异步接收。期限到达时连接以 `TIMEOUT` 结束，并丢弃未完成的消息。普通的单次 `Receive(timeout)` 超时后，可以继续接收仍在组装期限内的消息。
 - 异步发送、Ping 和关闭从提交时计时，包含握手期间和发送队列里的等待。发送遇到背压时，接收和事件回调可以继续运行。
+- 握手或连接出现终止性错误时，等待该连接的异步操作会收到同一个失败原因，例如握手超时会让排队发送和接收报告 `TIMEOUT`。
 - `max_pending_operations_` 和 `max_pending_bytes_` 分别限制每条连接的待发送队列和回调队列。发送队列满时，提交的 future 返回 `Net::ErrorKind::BACKPRESSURE`。回调积压超过限额时，连接报告错误并关闭。
 - 全进程同时接收最多 8,192 条异步 WebSocket 连接，计入等待升级、正在传输和仍有回调待派发的连接。容量用尽时，`ConnectAsync()` 的 future 返回 `BACKPRESSURE`。
 - 全进程的 WebSocket 异步发送共用 128 MiB 载荷预算，计入排队和正在发送的数据。容量耗尽时，新提交的发送返回 BACKPRESSURE。发送完成、超时或取消后立即归还容量。

@@ -11,17 +11,6 @@
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Reads the chosen clock or its resolution into checked user memory.
- * @param thread Calling thread.
- * @param clock Requested clock ID.
- * @param output User result address.
- * @param resolution True for clock_getres rather than clock_gettime.
- * @return Zero or a negative ABI error.
- */
-[[nodiscard]] int
-GetUserClock(Thread& thread, int clock, uintptr_t output, bool resolution) noexcept;
-
-/**
  * @brief Starts or resumes a POSIX sleep using its original deadline.
  * @param thread Calling thread.
  * @param args Saved registers with clock, flags and requested timespec address.

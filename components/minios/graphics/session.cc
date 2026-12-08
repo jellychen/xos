@@ -90,7 +90,7 @@ int ReadInput(Process& caller, const uint64_t* args) noexcept {
     if (capacity == 0 || capacity > kInputBatch || watchCount > kDisplayWakeDescriptors) {
         return -kInvalid;
     }
-    if (!space.Allows(output, capacity * sizeof(InputEvent), MemoryAccess::READ_WRITE)) {
+    if (!space.PrepareWrite(output, capacity * sizeof(InputEvent))) {
         return -kFault;
     }
 
@@ -114,7 +114,7 @@ int ReadInput(Process& caller, const uint64_t* args) noexcept {
     InputEvent     events[kInputBatch];
     const unsigned count = ReadVirtioInput(events, capacity);
     if (count != 0) {
-        static_cast<void>(space.Write(output, events, count * sizeof(InputEvent)));
+        static_cast<void>(space.WriteDirect(output, events, count * sizeof(InputEvent)));
         return static_cast<int>(count);
     }
     for (unsigned index = 0; index < outputs; ++index) {

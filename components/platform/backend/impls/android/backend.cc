@@ -5,6 +5,7 @@
 
 #include "../../proc-memory.h"
 #include "jni-scope.h"
+#include "../../desktop-shortcut-internal.h"
 #include "../../posix-status.h"
 #include "../../status-internal.h"
 #include "../../schedule-internal.h"
@@ -339,6 +340,59 @@ Error AndroidStatusError(jlong code) {
     case 2:  return {ErrorCode::PERMISSION_DENIED, "Android system access is restricted"};
     case 3:  return Unsupported();
     default: return Unavailable("The Android system service is unavailable");
+    }
+}
+
+/**
+ * @brief Probes, reads or requests a launcher shortcut through the application host.
+ * @param name Validated UTF-8 name, or an empty string for a read-only probe.
+ * @param lookup Whether to read the current launcher records instead of requesting a shortcut.
+ * @return Presence for a lookup, true for an accepted request or probe, or its failure.
+ */
+Result<bool> AndroidDesktopShortcut(std::string_view name, bool lookup) {
+    const auto     current = CurrentHost();
+    const JniScope scope(current.vm_);
+    auto*          env = scope.Local();
+    if (!env) {
+        return Unavailable("The Android host is not initialized");
+    }
+    const auto method = env->GetStaticMethodID(
+        current.provider_, "desktopShortcut", "(Landroid/content/Context;[BZ)I");
+    if (!method) {
+        env->ExceptionClear();
+        return Unavailable("The installed Android host does not provide desktop shortcuts");
+    }
+    jbyteArray bytes = nullptr;
+    if (!name.empty()) {
+        bytes = env->NewByteArray(static_cast<jsize>(name.size()));
+        if (bytes) {
+            env->SetByteArrayRegion(
+                bytes,
+                0,
+                static_cast<jsize>(name.size()),
+                reinterpret_cast<const jbyte*>(name.data()));
+        }
+        if (!bytes || env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return Error{ErrorCode::SYSTEM_ERROR, "Android could not encode the shortcut name"};
+        }
+    }
+    const auto status = env->CallStaticIntMethod(
+        current.provider_, method, current.context_, bytes, static_cast<jboolean>(lookup));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return Error{ErrorCode::SYSTEM_ERROR, "The Android launcher shortcut request failed"};
+    }
+    switch (status) {
+    case 0: return true;
+    case 1:
+        return Unavailable(
+            lookup ? "Android shortcut records are unavailable"
+                   : "Android requires an available launcher and foreground app");
+    case 4:  return Error{ErrorCode::CONFLICT, "The Android launcher already has this shortcut"};
+    case 5:  return Error{ErrorCode::INVALID_ARGUMENT, "The Android launcher rejected the shortcut"};
+    case 6:  return false;
+    default: return AndroidStatusError(status);
     }
 }
 
@@ -1621,6 +1675,55 @@ const Internal::ScheduleAdapter& Internal::NativeScheduleAdapter() {
  */
 std::unique_ptr<Backend> CreateBackend(BackendOptions) {
     return std::make_unique<AndroidBackend>();
+}
+
+/**
+ * @brief Checks whether the Android launcher supports pinning for the current application.
+ * @return Current support and service availability.
+ */
+Availability Internal::QueryNativeDesktopShortcut(const Backend&) {
+    const auto  result = AndroidDesktopShortcut({}, false);
+    const auto* error  = std::get_if<Error>(&result);
+    return error ? ErrorAvailability(*error) : Availability::AVAILABLE;
+}
+
+/**
+ * @brief Checks whether the app can read Android launcher records.
+ * @return Current lookup availability.
+ */
+Availability Internal::QueryNativeDesktopShortcutPresence(const Backend&) {
+    const auto  result = AndroidDesktopShortcut({}, true);
+    const auto* error  = std::get_if<Error>(&result);
+    return error ? ErrorAvailability(*error) : Availability::AVAILABLE;
+}
+
+/**
+ * @brief Reads whether the app's launcher shortcut ID is pinned.
+ * @param name Shortcut name supplied at creation.
+ * @return Pinned state or an Android service error.
+ */
+Result<bool> Internal::ReadNativeDesktopShortcut(const Backend&, std::string_view name) {
+    return AndroidDesktopShortcut(name, true);
+}
+
+/**
+ * @brief Requests an Android home screen shortcut for the current application.
+ * @param options Validated name and optional target.
+ * @return Launcher request state or a support or availability error.
+ */
+Result<DesktopShortcutResult> Internal::CreateNativeDesktopShortcut(
+    const Backend&,
+    const DesktopShortcutOptions& options) {
+    if (!options.target_.empty()) {
+        return Error{
+            ErrorCode::UNSUPPORTED,
+            "Android launcher shortcuts require the current application as target"};
+    }
+    const auto result = AndroidDesktopShortcut(options.name_, false);
+    if (const auto* error = std::get_if<Error>(&result)) {
+        return *error;
+    }
+    return DesktopShortcutResult{DesktopShortcutState::REQUESTED, std::nullopt};
 }
 
 /**

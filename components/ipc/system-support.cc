@@ -5,6 +5,8 @@
 
 #include "system-support.h"
 
+#include "endpoint.h"
+
 namespace XOS::Ipc {
 
 /**
@@ -13,11 +15,7 @@ namespace XOS::Ipc {
  * @return The component's system support level.
  */
 XOS::SystemSupport IsCurrentSystemSupported() noexcept {
-#if defined(XOS_IPC_NATIVE)
-    return SystemSupport::SUPPORTED;
-#else
-    return SystemSupport::UNSUPPORTED;
-#endif
+    return IsSupported() ? SystemSupport::SUPPORTED : SystemSupport::UNSUPPORTED;
 }
 
 }  // namespace XOS::Ipc

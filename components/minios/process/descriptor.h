@@ -115,8 +115,9 @@ public:
 
     /**
      * @brief Drops this slot and releases the resource when it loses its last reference.
+     * @return True when the resource lost its last reference.
      */
-    void Reset() noexcept;
+    bool Reset() noexcept;
 
 private:
 

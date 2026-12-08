@@ -16,6 +16,7 @@
 #include "arch/arm64/clock.h"
 #include "arch/platform.h"
 #include "process/descriptor.h"
+#include "process/io-wait.h"
 #include "process/pipe.h"
 #include "process/process.h"
 #include "process/signal.h"

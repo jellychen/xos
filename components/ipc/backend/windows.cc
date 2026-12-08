@@ -3,6 +3,10 @@
  * @brief Transports local IPC over overlapped Windows named pipes.
  */
 
+#include "target.h"
+
+#if defined(XOS_IPC_BACKEND_WINDOWS)
+
 #include "native-listener.h"
 
 #include "endpoint-name.h"
@@ -233,14 +237,11 @@ std::error_code CheckServer(HANDLE pipe, const LUID& identity) {
  * @param deadline Absolute time limit.
  * @return Transferred byte count or an error.
  */
-Result<DWORD> Finish(HANDLE pipe, OVERLAPPED& request, Common::Deadline deadline) {
-    DWORD count = 0;
-    for (;;) {
-        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline.Remaining());
-        const auto countMs   = remaining.count();
-        if (countMs == 0) {
-            break;
-        }
+Result<DWORD> Finish(HANDLE pipe, OVERLAPPED& request, IoDeadline deadline) {
+    DWORD           count = 0;
+    std::error_code ended;
+    while (!(ended = deadline.Error())) {
+        const auto countMs = deadline.WaitTime().count();
         const auto timeout = countMs >= INFINITE ? INFINITE - 1 : static_cast<DWORD>(countMs);
         const auto status  = WaitForSingleObject(request.hEvent, timeout);
         if (status == WAIT_OBJECT_0) {
@@ -262,9 +263,7 @@ Result<DWORD> Finish(HANDLE pipe, OVERLAPPED& request, Common::Deadline deadline
         return Result<DWORD>::Success(count);
     }
     const auto code = GetLastError();
-    return Result<DWORD>::Failure(
-        code == ERROR_OPERATION_ABORTED ? std::make_error_code(std::errc::timed_out)
-                                        : PipeError(code));
+    return Result<DWORD>::Failure(code == ERROR_OPERATION_ABORTED ? ended : PipeError(code));
 }
 
 /**
@@ -276,11 +275,10 @@ Result<DWORD> Finish(HANDLE pipe, OVERLAPPED& request, Common::Deadline deadline
  * @return Byte count or an error.
  */
 template <class Start>
-Result<std::size_t>
-Transfer(HANDLE pipe, HANDLE event, Common::Deadline deadline, const Start& start) {
+Result<std::size_t> Transfer(HANDLE pipe, HANDLE event, IoDeadline deadline, const Start& start) {
     using CountResult = Result<std::size_t>;
-    if (deadline.IsExpired()) {
-        return CountResult::Failure(std::make_error_code(std::errc::timed_out));
+    if (const auto error = deadline.Error()) {
+        return CountResult::Failure(error);
     }
     // ReadFile and WriteFile reset the event themselves before starting overlapped I/O.
     OVERLAPPED request{};
@@ -321,7 +319,7 @@ public:
      * @param deadline Absolute time limit.
      * @return Byte count or an error.
      */
-    Result<std::size_t> Read(std::span<std::uint8_t> target, Common::Deadline deadline) override {
+    Result<std::size_t> Read(std::span<std::uint8_t> target, IoDeadline deadline) override {
         return Transfer(pipe_.Get(), event_.Get(), deadline, [&](OVERLAPPED& request) {
             return ReadFile(
                 pipe_.Get(), target.data(), static_cast<DWORD>(target.size()), nullptr, &request);
@@ -338,7 +336,7 @@ public:
     Result<std::size_t> Write(
         std::span<const std::uint8_t> prefix,
         std::span<const std::uint8_t> body,
-        Common::Deadline              deadline) override {
+        IoDeadline                    deadline) override {
         // For large frames, send the short header separately to avoid copying the payload.
         std::array<std::uint8_t, kSmallFrameSize> frame;
         auto                                      source = prefix.empty() ? body : prefix;
@@ -385,13 +383,13 @@ struct PipeListener final : NativeListener {
      * @param deadline Absolute time limit for accepting.
      * @return Owned pipe connection or an error.
      */
-    Result<std::unique_ptr<NativeChannel>> Accept(Common::Deadline deadline) override {
+    Result<std::unique_ptr<NativeChannel>> Accept(IoDeadline deadline) override {
         using StreamResult = Result<std::unique_ptr<NativeChannel>>;
         Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         if (!event.Get()) {
             return StreamResult::Failure(PipeError());
         }
-        while (!deadline.IsExpired()) {
+        while (!deadline.Error()) {
             if (!ResetEvent(event.Get())) {
                 return StreamResult::Failure(PipeError());
             }
@@ -433,7 +431,7 @@ struct PipeListener final : NativeListener {
             return StreamResult::Success(
                 std::make_unique<PipeChannel>(std::move(connected), std::move(event)));
         }
-        return StreamResult::Failure(std::make_error_code(std::errc::timed_out));
+        return StreamResult::Failure(deadline.Error());
     }
 
     /**
@@ -465,14 +463,14 @@ void WaitBeforeConnectRetry(Common::Deadline retryAt) {
  * @return Connected stream or an error. A busy pipe may be retried by the caller.
  */
 Result<std::unique_ptr<NativeChannel>> ConnectNative(
-    const Endpoint&  endpoint,
-    Common::Deadline deadline) {
+    const Endpoint& endpoint,
+    IoDeadline      deadline) {
     using StreamResult = Result<std::unique_ptr<NativeChannel>>;
     if (!IsEndpointName(endpoint.name_)) {
         return StreamResult::Failure(std::make_error_code(std::errc::invalid_argument));
     }
-    if (deadline.IsExpired()) {
-        return StreamResult::Failure(std::make_error_code(std::errc::timed_out));
+    if (const auto error = deadline.Error()) {
+        return StreamResult::Failure(error);
     }
 
     const auto token = OpenToken(GetCurrentProcess());
@@ -544,3 +542,5 @@ Result<std::unique_ptr<NativeListener>> BindNative(const Endpoint& endpoint) {
 
 }  // namespace Detail
 }  // namespace XOS::Ipc
+
+#endif  // defined(XOS_IPC_BACKEND_WINDOWS)

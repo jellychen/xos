@@ -50,6 +50,7 @@ Win32WheelSettings::Translate(UINT message, WPARAM parameter, float x, float y) 
     }
     const float  detents = static_cast<float>(units) / WHEEL_DELTA;
     PointerEvent event{PointerEvent::Type::SCROLL, x, y};
+    event.scroll_native_units_ = units;
     event.scroll_source_ = units % WHEEL_DELTA == 0 ? PointerEvent::ScrollSource::WHEEL
                                                     : PointerEvent::ScrollSource::WHEEL_FRACTION;
     const bool pages     = amount == WHEEL_PAGESCROLL;

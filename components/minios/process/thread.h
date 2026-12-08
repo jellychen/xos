@@ -9,6 +9,7 @@
 #include "abi/signal-stack.h"
 #include "arch/arm64/fpsimd.h"
 #include "process/signal-queue.h"
+#include "process/wait-queue.h"
 #include "arch/arm64/user-context.h"
 
 namespace XOS::MiniOS::Detail {
@@ -70,6 +71,19 @@ enum class ThreadState {
  */
 struct Thread {
     /**
+     * @brief Queue links for the boot CPU's runnable list at this priority.
+     */
+    Thread* ready_previous_;
+    Thread* ready_next_;
+    /**
+     * @brief Static round-robin priority, or zero for ordinary scheduling.
+     */
+    unsigned priority_;
+    /**
+     * @brief Next context held by a secondary CPU in the boot CPU's lease list.
+     */
+    Thread* next_lease_;
+    /**
      * @brief Logical worker CPU currently holding this context, or zero.
      */
     unsigned leased_cpu_;
@@ -99,13 +113,40 @@ struct Thread {
      */
     Process* process_;
     /**
+     * @brief Neighboring published contexts in the owning process, including joinable exits.
+     */
+    Thread* process_previous_;
+    Thread* process_next_;
+    /**
+     * @brief Native threads waiting for this context's exit or detachment.
+     */
+    WaitQueue join_waiters_;
+    /**
      * @brief Return value for pthread_join.
      */
     uintptr_t result_;
     /**
+     * @brief True when native thread exit should release the slot without a joiner.
+     */
+    bool detached_;
+    /**
      * @brief Absolute counter deadline retained while retrying a timed syscall, or zero.
      */
     uint64_t deadline_;
+    /**
+     * @brief One-based index of the current wait in the deadline heap, or zero when unqueued.
+     */
+    unsigned deadline_index_;
+    /**
+     * @brief Owning resource wait queue and neighboring waits while this context is parked.
+     */
+    WaitQueue* wait_queue_;
+    Thread*    wait_previous_;
+    Thread*    wait_next_;
+    /**
+     * @brief Optional resource selector, such as the slot for a direct descriptor wait.
+     */
+    uint64_t wait_key_;
     /**
      * @brief User address cleared and woken when the thread exits.
      */
@@ -155,9 +196,14 @@ struct Thread {
      */
     uintptr_t futex_;
     /**
-     * @brief Wake bitset for that futex wait.
+     * @brief Wake bitset for that futex wait, zero when not linked in a wait queue.
      */
     uint32_t futex_mask_;
+    /**
+     * @brief Neighboring waiters in the futex bucket's FIFO list.
+     */
+    Thread* futex_previous_;
+    Thread* futex_next_;
     /**
      * @brief User-visible thread ID.
      */

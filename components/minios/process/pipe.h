@@ -12,6 +12,7 @@ namespace XOS::MiniOS::Detail {
 
 struct Process;
 struct OpenDescription;
+struct WaitQueue;
 
 // Internal readiness marker used by the scheduler to park descriptor calls.
 constexpr int kWaitForIo = -4095;
@@ -47,6 +48,13 @@ constexpr int kWaitForIo = -4095;
  * @return Standard read, write, hangup and error event bits as applicable.
  */
 [[nodiscard]] uint16_t PipeEvents(const OpenDescription& description) noexcept;
+
+/**
+ * @brief Identifies the queue for a direct pipe read or write.
+ * @param description Open description that might be a pipe endpoint.
+ * @return Borrowed endpoint queue or null for another resource.
+ */
+[[nodiscard]] WaitQueue* PipeWaitQueue(OpenDescription& description) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

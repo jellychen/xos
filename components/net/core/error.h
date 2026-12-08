@@ -1,6 +1,6 @@
 /**
  * @file error.h
- * @brief HTTP client failure and the associated response, when available.
+ * @brief Network operation failure and its diagnostic details.
  */
 
 #ifndef NXR_NET_CORE_ERROR_H
@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 namespace Net {
 
@@ -35,6 +36,14 @@ public:
         std::optional<Response> response = std::nullopt);
 
     /**
+     * @brief Construct a failure that preserves an operating system error.
+     * @param kind Failure category.
+     * @param message Diagnostic text copied into the exception.
+     * @param systemCode Error preserving the originating category and numeric value.
+     */
+    Error(ErrorKind kind, const std::string& message, std::error_code systemCode);
+
+    /**
      * @brief Categorize the operation failure for the caller.
      * @return The category supplied when the error was constructed.
      */
@@ -45,6 +54,12 @@ public:
      * @return A libcurl easy status code, or zero if none is associated.
      */
     [[nodiscard]] int CurlCode() const noexcept;
+
+    /**
+     * @brief Read the system error associated with a failed socket or file operation.
+     * @return System error, or a default error code when none is available.
+     */
+    [[nodiscard]] std::error_code SystemCode() const noexcept;
 
     /**
      * @brief Borrow the response associated with an HTTP status error, if present.
@@ -71,6 +86,11 @@ private:
      * @brief Response retained for the active request or HTTP status error.
      */
     std::optional<Response> response_;
+
+    /**
+     * @brief System error recorded at the failure site, if available.
+     */
+    std::error_code system_code_;
 };
 
 }  // namespace Net

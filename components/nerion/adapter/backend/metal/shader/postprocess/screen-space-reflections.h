@@ -46,6 +46,7 @@ struct ReflectionUniforms {
     float4 environment;
     float4 controls; // Near, far, max ray distance, allowed view-space thickness.
     float4 weights;  // Strength, depth sample cap, and orthographic mode.
+    float4 environmentBox[3];
 };
 
 // The device's depth range is zero-to-one. Convert to distance along the view axis for thickness.
@@ -174,9 +175,12 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
                 float3 fallback(0.0);
                 if (view.environment.x > 0.0) {
                     const float cosineLobe = roughness * roughness;
-                    const float3 direction = NxrUnit(mix(ray, normal, cosineLobe * cosineLobe));
+                    const float3 rayDirection = NxrUnit(mix(ray, normal, cosineLobe * cosineLobe));
+                    const float3 direction = NxrEnvironmentBoxDirection(
+                        rayDirection, origin, view.environmentBox[0],
+                        view.environmentBox[1].xyz, view.environmentBox[2].xyz);
                     fallback = view.environment.x * NxrEnvironmentRadiance(
-                        environment, environmentSampler, direction, roughness, view.environment.yz);
+                        environment, environmentSampler, direction, roughness, view.environment);
                 }
                 // Exchange the split-sum environment specular for traced radiance on valid hits.
                 const float4 original = sceneColor.read(pixel);

@@ -5,6 +5,7 @@
 #include "user/include/netinet/in.h"
 #include "user/include/poll.h"
 #include "user/include/pthread.h"
+#include "user/include/signal.h"
 #include "user/include/time.h"
 #include "user/include/unistd.h"
 
@@ -52,6 +53,86 @@ static int64_t Nanoseconds(struct timespec value) {
     return (int64_t)value.tv_sec * 1000000000 + value.tv_nsec;
 }
 
+struct TimedWait {
+    struct timespec deadline;
+    int             notify;
+    int             interrupt;
+};
+
+static void InterruptTimedWait(int signal) {
+    (void)signal;
+}
+
+static void* RunTimedWait(void* argument) {
+    const struct TimedWait* wait = argument;
+    if (write(wait->notify, "r", 1) != 1) {
+        return 0;
+    }
+    const int status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wait->deadline, 0);
+    if (wait->interrupt) {
+        return status == EINTR ? argument : 0;
+    }
+    struct timespec after;
+    return status == 0 && clock_gettime(CLOCK_MONOTONIC, &after) == 0 &&
+                   Nanoseconds(after) >= Nanoseconds(wait->deadline)
+               ? argument
+               : 0;
+}
+
+static int TestTimerQueue(void) {
+    enum {
+        waitCount = 96
+    };
+    struct TimedWait       waits[waitCount];
+    pthread_t              threads[waitCount];
+    int                    ready[2];
+    const struct sigaction action = {.sa_handler = InterruptTimedWait};
+    struct timespec        base;
+    if (sigaction(SIGUSR1, &action, 0) != 0 || pipe(ready) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &base) != 0) {
+        return 0;
+    }
+
+    // Mix repeated deadlines with long waits that will be removed in a different order.
+    for (unsigned i = 0; i < waitCount; ++i) {
+        const int     interrupt = (i % 2 == 0);
+        const int64_t deadline =
+            Nanoseconds(base) + (interrupt ? 60ll : 1ll) * 1000000000 + ((i * 17) % 13) * 1000000;
+        waits[i] = (struct TimedWait){
+            {deadline / 1000000000, deadline % 1000000000},
+            ready[1], interrupt
+        };
+        if (pthread_create(&threads[i], 0, RunTimedWait, &waits[i]) != 0) {
+            return 0;
+        }
+    }
+    for (unsigned received = 0; received < waitCount;) {
+        char          bytes[waitCount];
+        const ssize_t count = read(ready[0], bytes, waitCount - received);
+        if (count <= 0) {
+            return 0;
+        }
+        received += (unsigned)count;
+    }
+
+    // On one CPU this lets the last notifier enter its wait before sending a signal.
+    if (sched_yield() != 0) {
+        return 0;
+    }
+    for (unsigned i = waitCount; i != 0; --i) {
+        if (waits[i - 1].interrupt && pthread_kill(threads[i - 1], SIGUSR1) != 0) {
+            return 0;
+        }
+    }
+    for (unsigned i = 0; i < waitCount; ++i) {
+        void* result;
+        if (pthread_join(threads[i], &result) != 0 || result != &waits[i]) {
+            return 0;
+        }
+    }
+    return close(ready[0]) == 0 && close(ready[1]) == 0;
+}
+
 static int TestClocks(void) {
     struct timespec before;
     struct timespec after;
@@ -92,6 +173,18 @@ static void* CompletePipe(void* pointer) {
     return nanosleep(&delay, 0) == 0 && write(fd, "p", 1) == 1 && close(fd) == 0 ? pointer : 0;
 }
 
+static void* SleepFor(void* pointer) {
+    const struct timespec* delay = pointer;
+    struct timespec        begin;
+    struct timespec        end;
+    if (clock_gettime(CLOCK_MONOTONIC, &begin) != 0 || nanosleep(delay, 0) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &end) != 0 ||
+        Nanoseconds(end) - Nanoseconds(begin) < Nanoseconds(*delay)) {
+        return 0;
+    }
+    return pointer;
+}
+
 static int TestPoll(void) {
     int fds[2];
     if (pipe(fds) != 0) {
@@ -116,18 +209,127 @@ static int TestPoll(void) {
         return 0;
     }
 
-    pthread_t worker;
-    if (pthread_create(&worker, 0, CompletePipe, &fds[1]) != 0 ||
-        poll(&checks[2], 1, 1000) != 1 || (checks[2].revents & POLLIN) == 0) {
+    pthread_t       sleeper;
+    pthread_t       writer;
+    struct timespec longDelay = {0, 700000000};
+    if (pthread_create(&sleeper, 0, SleepFor, &longDelay) != 0 ||
+        pthread_create(&writer, 0, CompletePipe, &fds[1]) != 0 || poll(&checks[2], 1, 500) != 1 ||
+        (checks[2].revents & POLLIN) == 0) {
         return 0;
     }
     void* result;
-    char byte;
+    char  byte;
     checks[2].events = 0;
-    return pthread_join(worker, &result) == 0 && result == &fds[1] &&
+    // Pipe readiness cancels the earlier poll timeout. The sleeper still needs its timer.
+    return pthread_join(writer, &result) == 0 && result == &fds[1] &&
+           pthread_join(sleeper, &result) == 0 && result == &longDelay &&
            poll(&checks[2], 1, 0) == 1 && checks[2].revents == POLLHUP &&
            read(fds[0], &byte, 1) == 1 && byte == 'p' && read(fds[0], &byte, 1) == 0 &&
            close(fds[0]) == 0;
+}
+
+enum PipeOperation {
+    PIPE_READ,
+    PIPE_WRITE,
+    PIPE_POLL_WRITE,
+};
+
+struct PipeCall {
+    int                descriptor;
+    enum PipeOperation operation;
+    ssize_t            expected;
+    int                error;
+    char               byte;
+};
+
+static void* RunPipeCall(void* argument) {
+    const struct PipeCall* call = argument;
+    if (call->operation == PIPE_POLL_WRITE) {
+        struct pollfd descriptor = {.fd = call->descriptor, .events = POLLOUT};
+        return poll(&descriptor, 1, -1) == 1 && descriptor.revents == POLLOUT ? argument : 0;
+    }
+    char          byte  = call->byte;
+    const ssize_t count = call->operation == PIPE_WRITE ? write(call->descriptor, &byte, 1)
+                                                        : read(call->descriptor, &byte, 1);
+    if (count != call->expected || (count == -1 && errno != call->error) ||
+        (count == 1 && byte != call->byte)) {
+        return 0;
+    }
+    return argument;
+}
+
+static int StartPipeCall(pthread_t* thread, struct PipeCall* call) {
+    const struct sched_param parameters = {.sched_priority = 1};
+    // The higher-priority worker runs until it parks before the single boot CPU returns here.
+    return pthread_create(thread, 0, RunPipeCall, call) == 0 &&
+           pthread_setschedparam(*thread, SCHED_RR, &parameters) == 0;
+}
+
+static int JoinPipeCall(pthread_t thread, const struct PipeCall* call) {
+    void* result;
+    return pthread_join(thread, &result) == 0 && result == call;
+}
+
+static int TestPipeDescriptorChanges(void) {
+    int pipeFds[2];
+    if (pipe(pipeFds) != 0) {
+        return 0;
+    }
+    const int       alias = dup(pipeFds[0]);
+    pthread_t       first;
+    pthread_t       second;
+    struct PipeCall closed = {.descriptor = pipeFds[0], .expected = -1, .error = EBADF};
+    struct PipeCall eof    = {.descriptor = alias, .expected = 0};
+    return alias >= 0 && StartPipeCall(&first, &closed) && StartPipeCall(&second, &eof) &&
+           close(pipeFds[0]) == 0 && JoinPipeCall(first, &closed) && close(pipeFds[1]) == 0 &&
+           JoinPipeCall(second, &eof) && close(alias) == 0;
+}
+
+static int TestPipeReplacement(void) {
+    int original[2];
+    int replacement[2];
+    if (pipe(original) != 0 || pipe(replacement) != 0) {
+        return 0;
+    }
+    const int       alias = dup(original[0]);
+    pthread_t       first;
+    pthread_t       second;
+    struct PipeCall replaced    = {.descriptor = original[0], .expected = 1, .byte = 'y'};
+    struct PipeCall nonblocking = {.descriptor = alias, .expected = -1, .error = EAGAIN};
+    return alias >= 0 && write(replacement[1], "y", 1) == 1 && StartPipeCall(&first, &replaced) &&
+           StartPipeCall(&second, &nonblocking) &&
+           dup2(replacement[0], original[0]) == original[0] && JoinPipeCall(first, &replaced) &&
+           fcntl(alias, F_SETFL, O_NONBLOCK) == 0 && JoinPipeCall(second, &nonblocking) &&
+           close(alias) == 0 && close(original[0]) == 0 && close(original[1]) == 0 &&
+           close(replacement[0]) == 0 && close(replacement[1]) == 0;
+}
+
+static int TestPipeWriterWake(void) {
+    int pipeFds[2];
+    if (pipe(pipeFds) != 0 || signal(SIGPIPE, SIG_IGN) == SIG_ERR ||
+        fcntl(pipeFds[1], F_SETFL, O_NONBLOCK) != 0) {
+        return 0;
+    }
+    char    bytes[512] = {0};
+    ssize_t count;
+    do {
+        count = write(pipeFds[1], bytes, sizeof(bytes));
+    } while (count == sizeof(bytes));
+    pthread_t       thread;
+    pthread_t       observer;
+    struct PipeCall space = {
+        .descriptor = pipeFds[1], .operation = PIPE_WRITE, .expected = 1, .byte = 'x'};
+    struct PipeCall readiness = {.descriptor = pipeFds[1], .operation = PIPE_POLL_WRITE};
+    struct PipeCall broken    = {
+           .descriptor = pipeFds[1], .operation = PIPE_WRITE, .expected = -1, .error = EPIPE};
+    return count == -1 && errno == EAGAIN && fcntl(pipeFds[1], F_SETFL, 0) == 0 &&
+           StartPipeCall(&observer, &readiness) && StartPipeCall(&thread, &space) &&
+           read(pipeFds[0], bytes, 1) == 1 && JoinPipeCall(thread, &space) &&
+           read(pipeFds[0], bytes, sizeof(bytes)) == sizeof(bytes) &&
+           JoinPipeCall(observer, &readiness) &&
+           write(pipeFds[1], bytes, sizeof(bytes)) == sizeof(bytes) &&
+           StartPipeCall(&thread, &broken) && close(pipeFds[0]) == 0 &&
+           JoinPipeCall(thread, &broken) && close(pipeFds[1]) == 0;
 }
 
 static int TestNonblockingUdp(void) {
@@ -241,8 +443,23 @@ static int TestFilePositionsAndEntropy(void) {
 }
 
 _Noreturn void _start(int argc, char** argv, char** envp) {
-    (void)argv;
     (void)envp;
+    if (argc == 2 && argv[1][0] == 'p') {
+        if (!TestPipeDescriptorChanges() || !TestPipeReplacement() || !TestPipeWriterWake()) {
+            _exit(12);
+        }
+        static const char passed[] =
+            "runtime: direct pipe waits, descriptor changes and hangup OK\n";
+        _exit(write(STDOUT_FILENO, passed, sizeof(passed) - 1) == sizeof(passed) - 1 ? 0 : 13);
+    }
+    if (argc == 2 && argv[1][0] == 't') {
+        if (!TestTimerQueue() || !TestTimerQueue()) {
+            _exit(10);
+        }
+        static const char passed[] =
+            "runtime: timed wakeups, signal cancellation and slot reuse OK\n";
+        _exit(write(STDOUT_FILENO, passed, sizeof(passed) - 1) == sizeof(passed) - 1 ? 0 : 11);
+    }
     if (argc == 2) {
         static const char ready[] = "poll: waiting for UART\n";
         static const char done[] = "poll: UART ready without consuming its byte\n";

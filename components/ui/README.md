@@ -26,6 +26,8 @@ UI 链接的 Common JSON 模块需要 `nlohmann/json.hpp`。可安装 nlohmann/j
 
 Linux 链接 Xlib、Xlib-xcb、XInput（libXi）、XCB、XCB RandR、XCB Present、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。Ubuntu 的 UI 构建需要 `libxi-dev`，Linux 的 `ui_tests` 还需要 `libxtst-dev`。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
 
+Linux 构建检测到目标的 `glib-2.0` 时，会把默认 GLib 主上下文的描述符和超时纳入 X11、Wayland 原生等待。Wayland 先完成或取消当前读取，再派发 GLib 回调。未提供 GLib 的构建继续使用原生 `poll`。用 `xmake run ui_tests --linux-event-poll` 验证描述符唤醒、超时和回调顺序。
+
 ## 组件调试台
 
 `ui_gallery` 在一个原生窗口里展示当前公开的组件。左侧按组件名、类别或 XML 别名搜索，中间直接操作控件。右侧可以切换预览的浅色和深色主题，输入逻辑像素、百分比或 `auto` 调整当前组件宽高，查看布局后的实际尺寸与事件值。原生弹窗、SVG、Lottie 和 5 万行虚拟列表可在各自的样例中试用。
@@ -277,7 +279,15 @@ AppKit WebView 默认在 WebKit 的 UA 后追加本机 Safari 版本标识，让
 
 一次本机前后对照中，从程序入口到 Skia 首帧提交由 1261 ms 降至 420 ms，到 WebKit 报告加载完成由 1810 ms 降至 1543 ms。页面的端到端加载时间包含服务器响应和浏览器缓存的影响。
 
-macOS 使用系统 `WKWebView`。Windows 配置时传入 `--ui_webview2_sdk=/path/to/extracted-sdk`，运行时在应用可执行文件旁放置对应架构的 `WebView2Loader.dll`，系统需有 WebView2 Runtime。当前 Win32 路径适用于普通窗口和非 layered 无边框窗口，支持在同一布局中并排显示网页和 Skia 控件。Win32 的透明叠放和 layered 窗口，以及 Linux X11 和 Wayland 的浏览器适配仍待接入。 [Microsoft WebView2 部署文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+macOS 使用系统 `WKWebView`。Windows 配置时传入 `--ui_webview2_sdk=/path/to/extracted-sdk`。构建会在 UI 的默认输出目录放置对应架构的 `WebView2Loader.dll`，`xmake install` 会把它随依赖 UI 的应用安装到默认的 `bin` 目录。自定义安装目录时将 DLL 与应用可执行文件一起放置。目标系统需安装 WebView2 Evergreen Runtime，发行安装器应把它作为前置组件。当前 Win32 路径适用于普通窗口和非 layered 无边框窗口，支持在同一布局中并排显示网页和 Skia 控件。Win32 的透明叠放和 layered 窗口仍待接入。 [Microsoft WebView2 部署文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+
+Linux 的 X11 和 Wayland 共用 WPE WebView。构建检测目标系统的 `wpe-webkit-2.0` 和 `wpe-platform-2.0`，两者均需 2.54 或更新版本。页面图像参与普通 Skia 场景绘制，随元素裁剪和透明度一起合成。WPE 提供的共享内存缓冲会在归还前复制为不可变图像。支持的 DMA-BUF 格式通过 EGL 导入，由 Ganesh 在 GPU 上生成场景图像。网页接收主键点击、滚动和 DOM 按键事件。X11 通过 XIM 提交文本，Wayland 的 text-input-v3 可传入组合文本并更新候选框位置。输入法查询会隐藏密码内容。当前支持光标处的普通周边删除，组合期间带显式替换范围的编辑仍待补齐。 [WPE Platform 架构](https://wpewebkit.org/about/architecture.html)
+
+可用 `xmake build ui_wpe_frame_test` 和 `xmake run ui_wpe_frame_test` 验证离线网页帧、旧图像保留、DOM 键盘事件、含 emoji 的输入法组合与提交，以及密码字段的文本隔离。已有桌面会话中运行 `xmake run ui_tests --native-web-view x11` 或 `xmake run ui_tests --native-web-view wayland`，可额外验证对应窗口内的 WebView 和 Skia。X11 测试通过 XTest 验证原生按键送达网页。
+
+Debian ARM64 和 WPE 2.54.4 已通过离线帧测试，以及 Xvfb 和 Weston 下的原生 WebView 验收。该虚拟机使用软件 Mesa，WPE 页面通过共享内存输出，DMA-BUF 路径仍需要在具备 DRM 渲染节点的机器上做硬件验收。
+
+构建 `ui_tests` 后，用 `xmake install -o /path/to/stage ui_tests` 生成发布目录。把 `/path/to/stage/bin/ui_tests` 或 Windows 的 `ui_tests.exe` 传给 `python3 benchmark/ui/tests/webview-release.py`，在目标桌面检查离线 XML 网页、Skia GPU 提交、导航拦截、UA、JavaScript 和组件重新挂接。Windows 交叉构建可追加 `--layout-only`，校验可执行文件旁的加载器及其 PE 架构。原生运行仍需要目标系统上的浏览器运行时。
 
 ### 注册应用自己的组件
 
@@ -413,6 +423,19 @@ Ant Design 6.7.2 的组件和行为逐项记录在 [组件验收清单](../../be
 
 ## 引擎验收
 
+桌面引擎的交付验收覆盖 AppKit、Win32、X11 和 Wayland。
+
+1. 非客户区可自定义，标题栏、窗口按钮、拖动和边缘缩放在各自的系统消息循环中可用。
+2. 组件支持 normal、hover、focus、disabled 四种状态。下拉菜单验证锚点、屏幕边缘、键盘选择和关闭。WebView 从发布目录验证加载、导航、UA、JavaScript 和与 Skia 控件混排。
+3. Yoga 布局验证绝对定位、尺寸变化、局部重排和复杂树的布局耗时。
+4. 应用启动时可选择 CPU 或 GPU。GPU 场景验证实际提交后端和零像素回读，包含 tile 与 WebView 混合场景。
+5. 动画通过简洁的接口支持关键帧、缓动、组合、序列和取消，按原生显示节拍验收。
+6. 滚动条外观可定制，验证惯性、拖动、滚轮，以及不等高条目的快速滚动和高度更新。
+7. XML 可创建界面和自定义组件，支持属性、主题、文本资源及事件绑定。
+8. 元素树可以动态挂接、移除和销毁，验证事件分发期间变更，以及焦点、动画和原生组件资源的释放。
+9. 系统托盘可定制图标、提示和菜单，验证点击回调、退出清理及桌面托盘服务重启后的恢复。托盘实现位于 [Platform 模块](../platform/README.md#全局快捷键和系统托盘)。
+10. 分别跑 5 万条数据的虚拟列表和 5 万个可见元素的密集场景。60 Hz 环境以 60 FPS 为目标，记录帧间隔、布局与绘制耗时、输入到提交延迟和内存占用，并注明分辨率、像素比例和 GPU。
+
 项目级易用性和稳定性以 Qt Widgets 的同功能实现作对照。使用同一组交互任务检查 XML 创建界面、绑定事件、注册自定义组件、替换主题和处理布局错误，记录所需步骤、修改文件和诊断可读性。 [Qt Designer 的 XML 界面](https://doc.qt.io/qt-6/designer-using-a-ui-file.html)
 
 稳定性验证覆盖 AppKit、Win32、X11 和 Wayland 的窗口生命周期、焦点、输入法组合与提交、剪贴板、拖动缩放、视图树变更以及大列表快速跳转和追加。大列表对照使用相同数据、窗口尺寸、像素比例、测试操作与构建模式，分别记录首屏、滚动、输入延迟、内存和错误。Qt 侧使用列表模型和委托。 [Qt 模型与视图](https://doc.qt.io/qt-6/model-view-programming.html) [Qt Test](https://doc.qt.io/qt-6/qtest-overview.html)
@@ -443,6 +466,12 @@ xmake run ui_tests --benchmark-list-heights
 加入变换动画后在 30 Hz 输出上复测 `--benchmark-dense-native 50000 gpu damage`。160 帧全部随原生节拍提交，仍然每帧调用 4 次自绘。全帧工作 p95 为 1.27 ms，提交间隔 p95 为 33.80 ms。场景每帧改变一个元素。
 
 跳过没有帧源的子树后，同机复测中局部补绘的完整帧工作 p95 从 5.45 ms 降到 1.16 ms。5 万个自绘元素每帧都变化时，完整帧工作 p95 为 19.57 ms，约每秒提交 52 帧。
+
+WebView 发布回归同轮从 macOS 安装目录复测了 5 万个可见元素的两个 Metal 场景。1600×1000 物理像素、2×、30 Hz 下，两项均提交 160 个原生节拍帧，提交率均为 30.00 帧每秒。单元素更新每帧调用 4 次自绘，完整帧工作 p95 为 1.35 ms。5 万个元素每帧同时变化时，完整帧工作 p95 为 19.91 ms，高于 60 Hz 下每帧 16.67 ms 的预算。
+
+在 Apple M4 的 60 Hz 输出上复测。1600×1000 物理像素、2× 下，单元素更新提交率为 60.00 帧每秒，完整帧工作 p95 为 0.27 ms。5 万个自绘元素逐帧同时变化时，提交率为 49.76 帧每秒，完整帧工作 p95 为 20.21 ms。两张各 5 万条数据的变高虚拟列表在 1960×1340 物理像素下通过滚动、批量更新和输入并发验收。混合场景提交率为 60.00 帧每秒，活跃工作 p95 为 0.48 ms，最多实例化 24 个会话和 21 条消息，记录到的滚动 GPU 回读为零。
+
+绘制遍历复用同级元素的父级裁剪范围。叶节点的最后一次自绘使用外层画布保存状态。Apple M4 Metal 在相同 1600×1000 物理像素、2×、60 Hz 下各测两轮。5 万个自绘元素每帧都变化时，完整帧工作 p95 从 19.85–20.27 ms 变为 18.88–19.95 ms，提交率从 50.79–50.88 帧每秒变为 51.36–53.36 帧每秒。GPU 像素回归覆盖了自绘越界裁剪、画布状态恢复和离屏自绘跳过。同轮两张各 5 万条数据的列表通过混合负载门槛，提交率为 60.03 帧每秒，滚动 GPU 回读为零。
 
 `--benchmark-layout` 在 50,000 个 flex-wrap 子项上分别计时纯 Yoga 缩放、完整 Element 缩放和行高改动。纯 Yoga 缩放覆盖无边距样式、四分之一子项设置边距等属性、以及全部子项设置这些属性。Yoga 为每个容器的逐行布局复用临时数组，只有存在可伸缩子项且确实有剩余空间时才执行第一阶段的约束分配。布局回归覆盖换行、无换行、双向布局、最小最大尺寸、自动边距和 `display: contents`。
 

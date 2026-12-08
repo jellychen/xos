@@ -25,6 +25,7 @@ const wideLineCullBenchmark = args[0] === "--wide-lines-cull-bench";
 const worldLineBands = args[0] === "--wide-lines-world-cull-bench" ? 16 :
     args[0] === "--wide-lines-world-cull-bench=64" ? 64 : 0;
 const wideLineGpuDashedBenchmark = args[0] === "--wide-lines-gpu-bench-dashed";
+const cubeEnvironmentBenchmark = args[0] === "--cube-environment-bench";
 const wideLineGpuBenchmark = wideLineGpuDashedBenchmark || args[0] === "--wide-lines-gpu-bench";
 const wideLinesBenchmark = wideLineGpuBenchmark || wideLineCullBenchmark || worldLineBands !== 0 ||
     args[0] === "--wide-lines-bench=1000000";
@@ -123,6 +124,8 @@ const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : a
     args[0] === "--taa" ? "taa" :
     args[0] === "--punctual-decay" ? "punctual-decay" :
     args[0] === "--rect-area-light" ? "rect-area-light" :
+    args[0] === "--cube-camera" ? "cube-camera" :
+    args[0] === "--cube-environment" || cubeEnvironmentBenchmark ? "cube-environment" :
     args[0] === "--fog-linear" || args[0] === "--fog-exp2" ? args[0].slice(2) :
     args[0] === "--light-probe" ? "light-probe" :
     args[0] === "--hemisphere" ? "hemisphere" :
@@ -167,6 +170,10 @@ const fixtureCaptures = new Map([
 const modelCapture = fixture === "model" || fixture === "dragon" || fixtureCaptures.has(fixture);
 const objCapture = fixture === "obj";
 const captureFiles = args.slice(modelCapture || objCapture ? 2 : fixture === "unlit" ? 0 : 1);
+const cubeFixture = ["cube-camera", "cube-environment"].includes(fixture);
+if (cubeFixture && captureFiles.length % 2 !== 0) {
+    throw new Error("Supply the initial and refreshed cube captures for each backend");
+}
 const referenceOutput = process.env.NXR_REFERENCE_PPM;
 const compareSkinState = process.env.NXR_COMPARE_SKIN_STATE === "1";
 if (compareSkinState && (!["model", "draco"].includes(fixture) || !captureFiles.length)) {
@@ -186,10 +193,10 @@ const postInputPath = fixture === "fxaa" ? process.env.NXR_FXAA_INPUT
 const sharedPostInput = postInputPath ? await ReadPpm(postInputPath) : null;
 
 if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCullingBenchmark &&
-        !denseMorphBenchmark &&
+        !denseMorphBenchmark && !cubeEnvironmentBenchmark &&
         captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -310,6 +317,12 @@ const assets = new Map([
         file: join(threeDirectory, "build", "three.core.js"),
     }],
 ]);
+if (cubeFixture) {
+    assets.set("/cube-camera.mjs", {
+        mime: "text/javascript",
+        file: fileURLToPath(new URL("./three-cube-camera.mjs", import.meta.url)),
+    });
+}
 if (fixture === "rect-area-light") {
     assets.set("/rect-area.mjs", {
         mime: "text/javascript",
@@ -916,6 +929,17 @@ async function WritePpm(filename, reference) {
  * @brief Render every pinned pose and verify that the animation and optional morph change the image.
  */
 async function ReferenceFrames(page) {
+    if (cubeFixture) {
+        const result = await page.evaluate(async ({ environment, measure }) => {
+            const { CaptureCubeCamera, CaptureCubeEnvironment } = await import("/cube-camera.mjs");
+            return environment ? CaptureCubeEnvironment(measure) : { frames: CaptureCubeCamera() };
+        }, { environment: fixture === "cube-environment", measure: cubeEnvironmentBenchmark });
+        if (result.timing) {
+            console.log("Three.js r187 Cube PMREM 32px 384x128 capture + render + readback " +
+                `p50 ${result.timing.p50.toFixed(3)} ms, p95 ${result.timing.p95.toFixed(3)} ms from 24 frames`);
+        }
+        return result.frames;
+    }
     if (fixture === "rect-area-light") {
         return [await page.evaluate(async () => {
             const { CaptureRectAreaLights } = await import("/rect-area.mjs");
@@ -1136,7 +1160,7 @@ try {
     // Save the reference for pixel-level investigation when requested.
     if (referenceOutput) {
         for (const [index, reference] of frames.entries()) {
-            const name = model
+            const name = model || cubeFixture
                 ? join(dirname(referenceOutput), `${basename(referenceOutput, extname(referenceOutput))}-${index}.ppm`)
                 : referenceOutput;
             await WritePpm(name, reference);
@@ -1507,7 +1531,10 @@ try {
             if (hardClip.maxChannelError !== 0 || maxChannelError > Math.ceil(255 / 4)) {
                 process.exitCode = 1;
             }
-        } else if (fixture === "rect-area-light" && maxChannelError > 1) {
+        } else if (["rect-area-light", "cube-camera"].includes(fixture) && maxChannelError > 1) {
+            process.exitCode = 1;
+        } else if (fixture === "cube-environment" && maxChannelError > 8) {
+            console.error(`${filename}: captured environment channels differ by ${maxChannelError}/255`);
             process.exitCode = 1;
         } else if (!softwareGlitch && !stockSao &&
             (meanError > fullImageLimit[0] || outlierPercent > fullImageLimit[1])) {

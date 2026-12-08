@@ -29,10 +29,12 @@ enum class ErrorKind {
     ACCESS_DENIED,      ///< The operating system refused access.
     ADDRESS_IN_USE,     ///< Another listener owns the address.
     NOT_READY,          ///< The listener is absent, starting, or busy.
+    BUSY,               ///< The asynchronous worker pool cannot admit more requests.
     TIMED_OUT,          ///< The operation reached its deadline.
     DISCONNECTED,       ///< The channel is closed or the peer exited.
     MESSAGE_TOO_LARGE,  ///< The frame exceeds the permitted payload size.
     SYSTEM_ERROR,       ///< The caller should consult the native error.
+    CANCELLED,          ///< Local cancellation or shutdown stopped the operation.
 };
 
 /**
@@ -72,8 +74,14 @@ enum class ErrorKind {
     if (error == std::errc::address_in_use) {
         return ErrorKind::ADDRESS_IN_USE;
     }
+    if (error == std::errc::device_or_resource_busy) {
+        return ErrorKind::BUSY;
+    }
     if (error == std::errc::timed_out) {
         return ErrorKind::TIMED_OUT;
+    }
+    if (error == std::errc::operation_canceled) {
+        return ErrorKind::CANCELLED;
     }
     if (error == std::errc::message_size) {
         return ErrorKind::MESSAGE_TOO_LARGE;
@@ -101,10 +109,12 @@ enum class ErrorKind {
         return "Check that both processes use the same account and a private runtime directory.";
     case ErrorKind::ADDRESS_IN_USE:    return "Another instance is listening at this address.";
     case ErrorKind::NOT_READY:         return "The other process is not ready to accept a connection.";
+    case ErrorKind::BUSY:              return "IPC is busy. Try again after a request finishes.";
     case ErrorKind::TIMED_OUT:         return "The IPC operation timed out.";
     case ErrorKind::DISCONNECTED:      return "The connection closed or the other process exited.";
     case ErrorKind::MESSAGE_TOO_LARGE: return "Send less data in each IPC message.";
     case ErrorKind::SYSTEM_ERROR:      return "The operating system returned an IPC error.";
+    case ErrorKind::CANCELLED:         return "The IPC operation was cancelled.";
     }
     return "The operating system returned an IPC error.";
 }

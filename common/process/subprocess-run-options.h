@@ -38,6 +38,11 @@ struct RunOptions {
      * @brief Report a nonzero exit or signal termination as a child failure.
      */
     bool check_ = false;
+    /**
+     * @brief Validate UTF-8 input and output and translate platform line endings.
+     * @details Captured text uses LF. In binary mode bytes are carried unchanged.
+     */
+    bool text_ = false;
 };
 
 }  // namespace XOS::Common::Subprocess

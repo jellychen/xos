@@ -22,6 +22,7 @@ namespace Detail {
 struct ProcessLaunchSettings;
 struct ProcessState;
 }
+
 namespace Subprocess {
 class Popen;
 }
@@ -154,6 +155,13 @@ private:
     friend class Subprocess::Popen;
 
     /**
+     * @brief Signal the owned child after confirming its wait ownership.
+     * @param force True for immediate termination, false for normal termination.
+     * @return Empty status on success or the first native error.
+     */
+    [[nodiscard]] Result<void, std::error_code> SignalExit(bool force) noexcept;
+
+    /**
      * @brief Start the child with validated options prepared by the subprocess layer.
      * @param executable Path resolved to an absolute executable before native launch.
      * @param arguments UTF-8 arguments after the program name.
@@ -161,8 +169,8 @@ private:
      * @return Child owner or the reason launch failed.
      */
     [[nodiscard]] static Result<Process, std::error_code> LaunchConfigured(
-        const std::filesystem::path& executable,
-        std::span<const std::string_view> arguments,
+        const std::filesystem::path&         executable,
+        std::span<const std::string_view>    arguments,
         const Detail::ProcessLaunchSettings* settings);
 
     /**

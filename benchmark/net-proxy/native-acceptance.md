@@ -4,7 +4,7 @@
 
 ## 发行前检查
 
-从仓库根目录运行 `python3 benchmark/net-proxy/release-check.py`，验证构建、安装目录迁移、下游运行和卸载。Linux 隔离环境可加 `--native`，同时验证真实 TUN 的描述符接入、IPv4 回包、IPv6 地址、流量统计和吞吐。Windows 隔离会话可加 `--native --wintun <DLL>`，同时验证 WinINet 恢复和真实 Wintun 收发。
+从仓库根目录运行 `python3 benchmark/net-proxy/release-check.py`，验证构建、安装目录迁移、下游运行和卸载。Linux 隔离环境可加 `--native`，同时验证真实 TUN 的描述符接入、IPv4 回包、IPv6 地址、流量统计和吞吐。为 GNOME 发行时加 `--require-gsettings`，验证私有内存配置中的 IPv6 代理、恢复冲突和不兼容 schema。Windows 隔离会话可加 `--native --wintun <DLL>`，同时验证 WinINet 恢复和真实 Wintun 收发。
 
 0.2 的 Linux 原生冒烟程序已通过 `AsyncVirtualNetwork` 反射实际 TUN 流量。Windows、Android、iOS 和 HarmonyOS 的 VPN 探针也调用这套异步接口。macOS 已验证迁移后 SDK 的 kqueue 分发、操作取消和 Apple 回调桥接。Windows x64 测试已在 Wine 中通过接收事件到 IOCP 的通知验证。签名后的 Packet Tunnel 授权和 Wintun 真机测试仍分别按下方步骤执行。
 
@@ -12,7 +12,7 @@
 
 - **Linux ARM64** 已在隔离虚拟机验证真实 TUN 和批量回退，迁移后的 SDK 也已通过交叉链接。
 - **macOS ARM64** 已验证应用只使用迁移后的 SDK 即可编译运行，包括 Apple 桥接链接检查。签名的 Packet Tunnel 宿主仍待实际运行。
-- **Windows x64** 已通过迁移后的 SDK 交叉链接。此前已验证 Wine 中的 WinINet 恢复和通用回归，原生 WinINet 与 Wintun 仍待在 Windows 验收。
+- **Windows x64** 已通过迁移后的 SDK 交叉链接。在 Wine 中已验证 WinINet 精确恢复和保留外部修改，原生 WinINet 与 Wintun 仍待在 Windows 验收。
 - **Android** 已在 API 35 模拟器完成授权、收发、计数和代理恢复，真机验收仍待完成。
 - **iOS ARM64** 已完成扩展交叉构建及迁移后 SDK 链接，签名后装机和 VPN 授权仍待验收。
 - **HarmonyOS** 已验证宿主桥接的描述符、收发和流量计数，DevEco 构建及真机 VPN 授权仍待验收。
@@ -27,7 +27,7 @@ xmake run net_proxy_windows_smoke --proxy
 xmake run net_proxy_windows_smoke --wintun 'C:\test\wintun.dll'
 ```
 
-`--proxy` 在一次性 Windows 用户会话中比较应用前、应用后和恢复后的 WinINet 设置。测试应用阶段会临时指向本机端口 18080。`--wintun` 需要安装适配器的权限和与目标架构匹配的 Wintun DLL。失败时显示错误类别、编号和系统说明。Wine 结果仅用于记录 WinINet 兼容性。 [Wintun 签名二进制](https://www.wintun.net/)
+`--proxy` 在一次性 Windows 用户会话中比较应用前、应用后和恢复后的 WinINet 设置，并独立修改设置，验证恢复时会报告冲突并保留这一修改。测试期间代理会指向本机。`--wintun` 需要安装适配器的权限和与目标架构匹配的 Wintun DLL。失败时显示错误类别、编号和系统说明。Wine 结果仅用于记录 WinINet 兼容性。 [Wintun 签名二进制](https://www.wintun.net/)
 
 ## Android
 

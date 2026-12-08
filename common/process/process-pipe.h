@@ -7,6 +7,7 @@
 #define COMMON_PROCESS_PROCESS_PIPE_H
 
 #include "launch-settings.h"
+#include "../time/deadline.h"
 #include "../types/result.h"
 
 #include <span>
@@ -39,6 +40,13 @@ using ProcessTransfer = Result<std::size_t, std::error_code>;
 [[nodiscard]] Result<ProcessHandle, std::error_code> OpenProcessNull(bool forReading);
 
 /**
+ * @brief Duplicate a borrowed native stream without consuming the source.
+ * @param handle Source handle, valid through this call.
+ * @return Owned non-inheritable duplicate or a native error.
+ */
+[[nodiscard]] Result<ProcessHandle, std::error_code> DuplicateProcessStream(ProcessHandle handle);
+
+/**
  * @brief Close an owned native endpoint.
  * @param handle Valid endpoint or the inheritance sentinel.
  */
@@ -50,7 +58,9 @@ void CloseProcessStream(ProcessHandle handle) noexcept;
  * @param output Borrowed destination.
  * @return Bytes read, zero at EOF, or a native error.
  */
-[[nodiscard]] ProcessTransfer ReadProcessStream(ProcessHandle handle, std::span<char> output) noexcept;
+[[nodiscard]] ProcessTransfer ReadProcessStream(
+    ProcessHandle   handle,
+    std::span<char> output) noexcept;
 
 /**
  * @brief Write available bytes or report that the pipe would block.
@@ -58,13 +68,26 @@ void CloseProcessStream(ProcessHandle handle) noexcept;
  * @param input Borrowed bytes.
  * @return Bytes accepted or a native error.
  */
-[[nodiscard]] ProcessTransfer WriteProcessStream(ProcessHandle handle, std::string_view input) noexcept;
+[[nodiscard]] ProcessTransfer WriteProcessStream(
+    ProcessHandle    handle,
+    std::string_view input) noexcept;
+
+/**
+ * @brief Suspend a communication loop while no pipe transfer can make progress.
+ * @param endpoints Open endpoints in stdin, stdout and stderr order.
+ * @param deadline Optional limit for the wait.
+ * @return Empty status or a native wait error.
+ */
+[[nodiscard]] std::error_code WaitForProcessStreams(
+    const std::array<ProcessHandle, 3>& endpoints,
+    std::optional<Deadline>             deadline) noexcept;
 
 /**
  * @brief Owns one native endpoint without exposing platform handle APIs.
  */
 class ProcessPipe final {
 public:
+
     /**
      * @brief Initialize a closed endpoint.
      */
@@ -129,6 +152,7 @@ public:
     }
 
 private:
+
     /**
      * @brief Solely owned endpoint or the closed sentinel.
      */

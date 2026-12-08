@@ -56,6 +56,15 @@ Result<Listener> Listener::Bind(const Endpoint& endpoint) {
  * @return Channel or an error.
  */
 Result<Channel> Listener::Accept(Common::Deadline deadline) {
+    return AcceptWithDeadline(deadline);
+}
+
+/**
+ * @brief Accepts a native stream within a cancelable budget.
+ * @param deadline Time limit and optional shutdown flag.
+ * @return Connected channel or an error.
+ */
+Result<Channel> Listener::AcceptWithDeadline(Detail::IoDeadline deadline) {
     if (!native_) {
         return Result<Channel>::Failure(std::make_error_code(std::errc::bad_file_descriptor));
     }

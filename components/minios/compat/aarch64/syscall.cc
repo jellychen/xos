@@ -106,7 +106,7 @@ bool DecodeProtection(uint64_t flags, MemoryAccess& access) noexcept {
 int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
     MemoryAccess   access;
     const uint64_t anonymous = kMapPrivate | kMapAnonymous;
-    if (args[1] == 0 || args[1] > kMapEnd - kMapStart || args[5] != 0 ||
+    if (args[1] == 0 || args[1] > kExtendedMapEnd - kExtendedMapStart || args[5] != 0 ||
         !DecodeProtection(args[2], access)) {
         return -kInvalid;
     }
@@ -138,7 +138,7 @@ int64_t MapAnonymous(Process& process, const uint64_t* args) noexcept {
  */
 int64_t Protect(Process& process, const uint64_t* args) noexcept {
     MemoryAccess access;
-    if (args[0] % kUserPage != 0 || args[1] > kUserEnd - kUserBase ||
+    if (args[0] % kUserPage != 0 || args[1] > kExtendedMapEnd - kExtendedMapStart ||
         !DecodeProtection(args[2], access)) {
         return -kInvalid;
     }
@@ -227,8 +227,14 @@ bool TranslateCompatSyscall(
     case 113: native = Syscall::CLOCK_GETTIME; break;
     case 114: native = Syscall::CLOCK_GETRES; break;
     case 115: native = Syscall::CLOCK_NANOSLEEP; break;
+    case 118: native = Syscall::SCHED_SETPARAM; break;
+    case 119: native = Syscall::SCHED_SETSCHEDULER; break;
+    case 120: native = Syscall::SCHED_GETSCHEDULER; break;
+    case 121: native = Syscall::SCHED_GETPARAM; break;
     case 124: native = Syscall::YIELD; break;
-    case 172: native = Syscall::GETPID; break;
+    case 125: native = Syscall::SCHED_GET_PRIORITY_MAX; break;
+    case 126: native = Syscall::SCHED_GET_PRIORITY_MIN; break;
+    case 127: native = Syscall::SCHED_RR_GET_INTERVAL; break;
     case 198: native = Syscall::SOCKET; break;
     case 200: native = Syscall::BIND; break;
     case 201: native = Syscall::LISTEN; break;
@@ -297,7 +303,7 @@ int64_t DispatchCompatSyscall(Process& process, uint64_t number, const uint64_t*
                            : status;
     }
     case 160: return Uname(process.space_, args[0]);
-    case 173: return process.parent_;
+    case 173: return process.ParentId();
     case 174:
     case 175:
     case 176:

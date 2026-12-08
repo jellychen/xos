@@ -24,6 +24,11 @@ inline constexpr unsigned vulkanLitMapCount = 15;
 inline constexpr unsigned vulkanDisplacementMap = 9;
 
 /**
+ * @brief Sample binding shared by prefiltered lighting and classic environment cubes.
+ */
+inline constexpr unsigned vulkanEnvironmentMap = 6;
+
+/**
  * @brief Return the shared identity texel for an absent material map.
  * @return Stable white texture used by both mesh and point descriptors.
  */
@@ -37,12 +42,14 @@ inline constexpr unsigned vulkanDisplacementMap = 9;
  * @param material Immutable material state retained by the frame.
  * @param environment Indirect light atlas selected by the view.
  * @param materialData Packed optional surface textures and parameters.
+ * @param capturedCube Whether a rendered cube will replace the ordinary environment binding.
  * @return Texture references in the Vulkan fragment and vertex binding order.
  */
 [[nodiscard]] inline auto VulkanLitMaps(
     const MeshMaterial&                   material,
     const std::shared_ptr<const Texture>& environment,
-    const std::shared_ptr<const Texture>& materialData) {
+    const std::shared_ptr<const Texture>& materialData,
+    bool                                  capturedCube) {
     const auto&       white    = VulkanWhiteTexture();
     const auto*       standard = material.Standard();
     const auto*       phong    = material.Phong();
@@ -72,7 +79,7 @@ inline constexpr unsigned vulkanDisplacementMap = 9;
         standard ? &standard->specular_color_map_
                  : phong && phong->ao_map_intensity_ != 0.0f ? &phong->ao_map_
                  : toon ? &toon->gradient_map_
-                 : lambert && cube ? &lambert->specular_map_
+                 : lambert && (cube || capturedCube) ? &lambert->specular_map_
                  : &white,
         &surface.displacement_map_,
         standard ? &standard->transmission_map_ : &white,

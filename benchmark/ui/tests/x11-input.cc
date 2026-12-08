@@ -81,6 +81,30 @@ bool PumpUntil(Application& app, Predicate ready) {
 }
 
 /**
+ * @brief Deliver a physical keystroke to an already mapped WebView release fixture.
+ * @param title Unique title of the fixture's native window.
+ * @return True when XTest submitted both sides of the keystroke.
+ */
+bool TypeX11WebViewKey(std::string_view title) {
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!connection) {
+        return false;
+    }
+    auto*      display = connection.get();
+    const auto window  = FindWindow(display, DefaultRootWindow(display), title);
+    const auto key     = XKeysymToKeycode(display, XK_a);
+    if (window == None || !key) {
+        return false;
+    }
+    XSetInputFocus(display, window, RevertToParent, CurrentTime);
+    const bool pressed  = XTestFakeKeyEvent(display, key, True, CurrentTime);
+    const bool released = XTestFakeKeyEvent(display, key, False, CurrentTime);
+    XSync(display, False);
+    return pressed && released;
+}
+
+/**
  * @brief Test keyboard commands and compose isolation on an X11 display with Multi_key.
  * @return True when native events reach only the intended text editor.
  */

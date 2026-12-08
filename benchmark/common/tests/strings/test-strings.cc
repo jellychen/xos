@@ -24,6 +24,43 @@ namespace {
 using namespace std::string_view_literals;
 
 /**
+ * @brief Check ASCII classification and case mapping for every possible byte.
+ */
+void TestAsciiByteDomain() {
+    for (unsigned value = 0; value < 256; ++value) {
+        const char             byte = static_cast<char>(value);
+        const std::string_view text(&byte, 1);
+        // Classifications are defined by ASCII byte values and independent of char signedness.
+        const bool upper = value >= 0x41 && value <= 0x5a;
+        const bool lower = value >= 0x61 && value <= 0x7a;
+        const bool digit = value >= 0x30 && value <= 0x39;
+        const bool space = value == 0x20 || (value >= 0x09 && value <= 0x0d);
+        CHECK(IsAscii(text) == (value < 0x80));
+        CHECK(IsAsciiAlpha(text) == (upper || lower));
+        CHECK(IsAsciiDigit(text) == digit);
+        CHECK(IsAsciiAlnum(text) == (upper || lower || digit));
+        CHECK(IsAsciiSpace(text) == space);
+        CHECK(IsAsciiControl(static_cast<unsigned char>(byte)) == (value <= 0x1f || value == 0x7f));
+        CHECK(ToUpperAscii(text) == std::string(1, lower ? static_cast<char>(value - 0x20) : byte));
+        CHECK(ToLowerAscii(text) == std::string(1, upper ? static_cast<char>(value + 0x20) : byte));
+    }
+    CHECK(!IsAsciiAlpha({}) && !IsAsciiDigit({}) && !IsAsciiAlnum({}) && !IsAsciiSpace({}));
+    CHECK(!IsAsciiAlpha("A0") && !IsAsciiDigit("0z") && !IsAsciiAlnum("ab_"));
+    CHECK(IsAsciiAlpha("AZaz") && IsAsciiDigit("019") && IsAsciiAlnum("aZ0"));
+
+    // Compare embedded bytes and verify trimming borrows from the original storage.
+    const auto text    = "\t Aa\0z \r\n"sv;
+    const auto trimmed = TrimAsciiWhitespace(text);
+    CHECK(trimmed.data() == text.data() + 2 && trimmed == "Aa\0z"sv);
+    CHECK(EqualsIgnoreAsciiCase(trimmed, "aA\0Z"sv));
+    CHECK(!EqualsIgnoreAsciiCase(trimmed, "aa"sv));
+    CHECK(!EqualsIgnoreAsciiCase(trimmed, "Aa\0x"sv));
+    CHECK(!EqualsIgnoreAsciiCase("\xc0"sv, "\xe0"sv));
+    CHECK(TrimAsciiWhitespace(" \r\n\t\v\f").empty());
+    CHECK(TrimAsciiWhitespace({}).empty());
+}
+
+/**
  * @brief Cover signed indices, backwards search and empty matches.
  */
 void TestSearch() {
@@ -55,8 +92,17 @@ void TestSearch() {
 void TestSearchWindows() {
     using namespace XOS::Common;
     const std::string source("a\0aba", 5);
-    const auto        length = static_cast<std::ptrdiff_t>(source.size());
-    const auto        index  = [length](std::ptrdiff_t offset) {
+    CHECK(RemovePrefix(source, "a\0"sv) == "aba");
+    CHECK(RemovePrefix(source, "other") == source);
+    CHECK(RemoveSuffix(source, "aba") == "a\0"sv);
+    CHECK(RemoveSuffix(source, "other") == source);
+    CHECK(Strip(source, "a") == "\0ab"sv);
+    CHECK(TrimAsciiWhitespace(" \tWord\r") == "Word");
+    CHECK(EqualsIgnoreAsciiCase("Word", "wORD"));
+    CHECK(!EqualsIgnoreAsciiCase("Word", "wORE"));
+    CHECK(!EqualsIgnoreAsciiCase("Word", "word!"));
+    const auto length = static_cast<std::ptrdiff_t>(source.size());
+    const auto index  = [length](std::ptrdiff_t offset) {
         return static_cast<std::size_t>(
             std::clamp(offset < 0 ? length + offset : offset, std::ptrdiff_t{0}, length));
     };
@@ -158,21 +204,33 @@ void TestTransforms() {
     CHECK(XOS::Common::Replace("abc", "", "-", 2) == "-a-bc");
     CHECK(XOS::Common::Replace("abc", "", "-") == "-a-b-c-");
     CHECK(XOS::Common::Replace("", "", "-") == "-");
+    CHECK(XOS::Common::Replace("a\0a"sv, "a", "b", 0) == "a\0a"sv);
+    CHECK(XOS::Common::Replace("a\0a"sv, "a", "a") == "a\0a"sv);
     CHECK(XOS::Common::Pad("ab", 5, XOS::Common::StringAlignment::CENTER, '-') == "--ab-");
     CHECK(XOS::Common::Pad("a", 4, XOS::Common::StringAlignment::CENTER, '-') == "-a--");
     CHECK(XOS::Common::Pad("ab", 4, XOS::Common::StringAlignment::RIGHT) == "  ab");
+    CHECK(XOS::Common::Pad("ab", 4, XOS::Common::StringAlignment::LEFT, '-') == "ab--");
+    CHECK(XOS::Common::Pad("a\0b"sv, 2, XOS::Common::StringAlignment::CENTER) == "a\0b"sv);
     CHECK(XOS::Common::ZeroFill("-42", 6) == "-00042");
     CHECK(XOS::Common::ZeroFill("+", 3) == "+00");
+    CHECK(XOS::Common::ZeroFill("012", 2) == "012");
+    CHECK(XOS::Common::ZeroFill({}, 2) == "00");
     CHECK(XOS::Common::ExpandTabs("ab\tc\r\tz\nx\t", 4) == "ab  c\r    z\nx   ");
     CHECK(XOS::Common::ExpandTabs("a\tb\n\t", 0) == "ab\n");
     CHECK(XOS::Common::ExpandTabs("12345678\t\t\n\t!", 4) == "12345678        \n    !");
     CHECK(XOS::Common::ExpandTabs("x\0y\tz"sv, 4) == "x\0y z"sv);
     CHECK(XOS::Common::ExpandTabs("XX\r12345\tz", 4) == "XX\r12345   z");
     CHECK(XOS::Common::ExpandTabs("\tx", 0) == "x");
+    CHECK(XOS::Common::ExpandTabs("unchanged\0\ntext"sv, 4) == "unchanged\0\ntext"sv);
 
     const auto table = XOS::Common::MakeTranslationTable("abc", "ABC");
     CHECK(XOS::Common::Translate("a(b)c", table, "()b") == "AC");
     CHECK(XOS::Common::Translate("a\0z"sv, table, "\0"sv) == "Az");
+    try {
+        static_cast<void>(XOS::Common::MakeTranslationTable("ab", "A"));
+        CHECK(false);
+    } catch (const std::invalid_argument&) {
+    }
     constexpr auto kHuge = std::numeric_limits<std::size_t>::max();
     try {
         static_cast<void>(XOS::Common::ExpandTabs("\tx\t", kHuge));
@@ -186,6 +244,7 @@ void TestTransforms() {
     XOS::Common::LowerAsciiInPlace(casing);
     CHECK(casing == "az-\xff");
     CHECK(XOS::Common::CapitalizeAscii("aBc") == "Abc");
+    CHECK(XOS::Common::CapitalizeAscii("").empty());
     CHECK(XOS::Common::TitleAscii("THEY'RE hERE") == "They'Re Here");
     CHECK(XOS::Common::SwapAsciiCase("AbZ#") == "aBz#");
     CHECK(XOS::Common::IsAsciiTitle("They'Re Here") && !XOS::Common::IsAsciiTitle("they're"));
@@ -280,6 +339,7 @@ void TestUtf8Boundaries() {
  * @brief Run tests for borrowed byte operations and Unicode scalar support.
  */
 void TestStrings() {
+    TestAsciiByteDomain();
     TestSearch();
     TestSearchWindows();
     TestSplit();
@@ -287,8 +347,11 @@ void TestStrings() {
     TestScalars();
     TestUtf8Boundaries();
     // Protocol comparison folds only ASCII. UTF-8 accepts NUL but rejects invalid scalars.
-    CHECK(XOS::Common::EqualsIgnoreAsciiCase("hEADer", "Header"));
-    CHECK(!XOS::Common::EqualsIgnoreAsciiCase("\xc3\x84", "\xc3\xa4"));
+    std::string header = "hEADer";
+    CHECK(XOS::Common::EqualsIgnoreAsciiCase(header, "Header"));
+    CHECK(!XOS::Common::EqualsIgnoreAsciiCase(header, "Header!"));
+    header = "\xc3\x84";
+    CHECK(!XOS::Common::EqualsIgnoreAsciiCase(header, "\xc3\xa4"));
     CHECK(XOS::Common::TrimAsciiWhitespace(" \t abc \v\r\n") == "abc");
     CHECK(XOS::Common::TrimAsciiWhitespace("\t ").empty());
     CHECK(XOS::Common::IsValidUtf8("\0\xe4\xb8\xad\xf0\x9f\x98\x80"sv));

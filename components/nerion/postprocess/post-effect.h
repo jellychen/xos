@@ -571,10 +571,10 @@ struct PostEffect {
     /**
      * @brief Composite a cubemap at this position in a View or final frame stack.
      * @param camera Live perspective camera that must outlive every copy of this effect.
-     * @param texture Shared cube with +X, -X, +Y, -Y, +Z, -Z image faces.
+     * @param texture Uploaded cube with +X, -X, +Y, -Y, +Z, -Z image faces.
      * @param opacity Linear alpha in [0, 1]. A value of one replaces the input.
      * @return Effect that follows the camera's orientation and zoom.
-     * @throws std::invalid_argument If the cube is empty or the opacity is outside [0, 1].
+     * @throws std::invalid_argument If there are no uploaded faces or opacity is outside [0, 1].
      */
     [[nodiscard]] static PostEffect CubeMap(
         const PerspectiveCamera&                  camera,

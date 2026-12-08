@@ -11,7 +11,7 @@
 namespace XOS::MiniOS::Detail {
 
 /**
- * @brief Calls requiring scheduler state in addition to a saved register argument array.
+ * @brief Linux syscall numbers shared by the trap and process dispatch paths.
  */
 enum class CompatCall : uint64_t {
     PSELECT6        = 72,
@@ -19,6 +19,8 @@ enum class CompatCall : uint64_t {
     EXIT            = 93,
     SET_TID_ADDRESS = 96,
     NANOSLEEP       = 101,
+    CLOCK_GETTIME   = 113,
+    CLOCK_GETRES    = 114,
     KILL            = 129,
     TKILL           = 130,
     TGKILL          = 131,
@@ -34,6 +36,7 @@ enum class CompatCall : uint64_t {
     GETPGID         = 155,
     GETSID          = 156,
     SETSID          = 157,
+    GETPID          = 172,
     GETPPID         = 173,
     GETTID          = 178,
     CLONE           = 220,

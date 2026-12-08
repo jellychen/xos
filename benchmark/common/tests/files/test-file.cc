@@ -116,6 +116,15 @@ void CheckOwnership(const std::filesystem::path& root) {
     CHECK(!file.Close() && !file.Close());
     const auto closed = file.Read(original);
     CHECK(!closed && closed.GetError() == std::errc::bad_file_descriptor);
+    constexpr auto kClosed = std::errc::bad_file_descriptor;
+    CHECK(file.Duplicate().GetError() == kClosed);
+    CHECK(file.ReadAt(0, original).GetError() == kClosed);
+    CHECK(file.Write(kData).GetError() == kClosed);
+    CHECK(file.WriteAt(0, kData).GetError() == kClosed);
+    CHECK(file.Seek(File::Origin::BEGIN, 0).GetError() == kClosed);
+    CHECK(file.GetLength().GetError() == kClosed);
+    CHECK(file.GetInfo().GetError() == kClosed);
+    CHECK(file.SetLength(0) == kClosed && file.Flush() == kClosed);
 
     auto       owner  = std::move(copied).GetValue();
     const auto handle = owner.TakeNativeHandle();
@@ -134,17 +143,16 @@ void CheckOwnership(const std::filesystem::path& root) {
 void CheckMetadata(const std::filesystem::path& root) {
     using namespace std::chrono;
 
-    const auto path = root / "metadata";
-    const auto renamed = root / "metadata-renamed";
+    const auto                            path    = root / "metadata";
+    const auto                            renamed = root / "metadata-renamed";
     constexpr std::array<std::uint8_t, 5> kBytes{1, 2, 3, 4, 5};
-    constexpr FileTime kAccessed = sys_days{year{2030}/January/1} + microseconds{123456};
-    constexpr FileTime kModified = sys_days{year{2031}/January/1} + microseconds{654321};
+    constexpr FileTime kAccessed = sys_days{year{2030} / January / 1} + microseconds{123456};
+    constexpr FileTime kModified = sys_days{year{2031} / January / 1} + microseconds{654321};
     CHECK(WriteFileAtomically(path, kBytes));
 
     auto readOnly = File::Open(path);
     CHECK(readOnly);
-    CHECK(readOnly.GetValue().SetTimes(kAccessed, kModified) ==
-              std::errc::bad_file_descriptor);
+    CHECK(readOnly.GetValue().SetTimes(kAccessed, kModified) == std::errc::bad_file_descriptor);
     const auto initial = readOnly.GetValue().GetInfo();
     CHECK(initial && initial.GetValue().size_ == kBytes.size());
 
@@ -155,7 +163,7 @@ void CheckMetadata(const std::filesystem::path& root) {
     auto duplicate = attributes.GetValue().Duplicate();
     CHECK(duplicate);
     File moved;
-    moved = std::move(duplicate).GetValue();
+    moved                = std::move(duplicate).GetValue();
     const auto stillOpen = attributes.GetValue().GetInfo();
     CHECK(stillOpen && stillOpen.GetValue().size_ == kBytes.size());
     CHECK(!moved.Write(kBytes));
@@ -207,6 +215,13 @@ void CheckModes(const std::filesystem::path& root) {
     CHECK(!exists && exists.GetError() == std::errc::file_exists);
     const auto invalid = File::Open(path, {FileAccess::READ, FileDisposition::OPEN_TRUNCATED});
     CHECK(!invalid && invalid.GetError() == std::errc::invalid_argument);
+    CHECK(
+        File::Open(path, {FileAccess::READ, static_cast<FileDisposition>(255)}).GetError() ==
+        std::errc::invalid_argument);
+    CHECK(
+        File::Open(path, {static_cast<FileAccess>(255), FileDisposition::OPEN}).GetError() ==
+        std::errc::invalid_argument);
+    CHECK(File::Open(path, {.delete_on_close_ = true}).GetError() == std::errc::invalid_argument);
     const auto existing = File::Open(path, {FileAccess::READ, FileDisposition::OPEN_OR_CREATE});
     CHECK(existing && existing.GetValue().GetLength().GetValue() == 1);
     auto dir = File::Open(root);
@@ -229,6 +244,21 @@ void CheckModes(const std::filesystem::path& root) {
     const auto created =
         File::Open(root / "new", {FileAccess::READ_WRITE, FileDisposition::CREATE_OR_TRUNCATE});
     CHECK(created && created.GetValue().GetLength().GetValue() == 0);
+    CHECK(created.GetValue().SetLength(-1) == std::errc::invalid_argument);
+
+    const auto ephemeral   = root / "delete-on-close";
+    auto       privateFile = File::Open(
+        ephemeral,
+        {.access_          = FileAccess::READ_WRITE,
+               .disposition_     = FileDisposition::CREATE_EXCLUSIVE,
+               .delete_on_close_ = true});
+#ifdef _WIN32
+    CHECK(privateFile && privateFile.GetValue().Write(kData).GetValue() == kData.size());
+    CHECK(!privateFile.GetValue().Close() && !std::filesystem::exists(ephemeral));
+#else
+    CHECK(!privateFile && privateFile.GetError() == std::errc::operation_not_supported);
+    CHECK(!std::filesystem::exists(ephemeral));
+#endif
 #ifdef __ANDROID__
     const auto content = File::Open("content://test.invalid/file");
     CHECK(!content && content.GetError() == std::errc::operation_not_supported);
@@ -275,8 +305,9 @@ void CheckAppend(const std::filesystem::path& root) {
     for (std::size_t offset = 0; offset < data.size(); offset += kRecordSize) {
         const auto record = data.subspan(offset, kRecordSize);
         CHECK(record.front() == 1 || record.front() == 2);
-        CHECK(std::all_of(record.begin(), record.end(),
-                              [value = record.front()](auto byte) { return byte == value; }));
+        CHECK(std::all_of(record.begin(), record.end(), [value = record.front()](auto byte) {
+            return byte == value;
+        }));
     }
     CHECK(std::count(data.begin(), data.end(), 1) == kRecords * kRecordSize);
 }

@@ -10,6 +10,7 @@
 #include "arch/arm64/mmu.h"
 #include "process/signal-queue.h"
 #include "process/descriptor.h"
+#include "process/wait-queue.h"
 
 namespace XOS::MiniOS::Detail {
 
@@ -30,9 +31,24 @@ struct Process {
      */
     unsigned working_directory_;
     /**
-     * @brief Parent ID or zero when adopted by the kernel.
+     * @brief Live parent, or null after adoption by the kernel.
      */
-    unsigned parent_;
+    Process* parent_;
+    /**
+     * @brief First child and neighbors in the parent's list, including unreaped exits.
+     */
+    Process* first_child_;
+    Process* previous_sibling_;
+    Process* next_sibling_;
+    /**
+     * @brief Published threads and contexts waiting for any child in a requested group.
+     */
+    Thread*   threads_;
+    WaitQueue child_waiters_;
+    /**
+     * @brief Parent threads waiting for this specific process to change state.
+     */
+    WaitQueue status_waiters_;
     /**
      * @brief Process group ID.
      */
@@ -85,6 +101,14 @@ struct Process {
      * @brief Suspended single-threaded parent whose address space is temporarily owned here.
      */
     Process* vfork_parent_;
+
+    /**
+     * @brief Reads the current parent ID, including kernel adoption.
+     * @return Live parent ID or zero.
+     */
+    [[nodiscard]] unsigned ParentId() const noexcept {
+        return parent_ == nullptr ? 0 : parent_->id_;
+    }
 };
 
 }  // namespace XOS::MiniOS::Detail

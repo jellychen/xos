@@ -1,6 +1,6 @@
 /**
  * @file error.cc
- * @brief Exposes the failure category, libcurl status and optional HTTP response.
+ * @brief Exposes network failure categories and their diagnostic details.
  */
 
 #include "error.h"
@@ -28,6 +28,16 @@ Error::Error(
 }
 
 /**
+ * @brief Retain the category and value supplied by a failed system operation.
+ * @param kind Failure category.
+ * @param message Diagnostic text copied into the exception.
+ * @param systemCode Error preserving the originating category and numeric value.
+ */
+Error::Error(ErrorKind kind, const std::string& message, std::error_code systemCode)
+    : std::runtime_error(message), kind_(kind), curl_code_(0), system_code_(systemCode) {
+}
+
+/**
  * @brief Categorize the operation failure for the caller.
  * @return The category supplied when the error was constructed.
  */
@@ -41,6 +51,14 @@ ErrorKind Error::Kind() const noexcept {
  */
 int Error::CurlCode() const noexcept {
     return curl_code_;
+}
+
+/**
+ * @brief Read the system error saved at the failure site.
+ * @return System error, or a default error code when none was recorded.
+ */
+std::error_code Error::SystemCode() const noexcept {
+    return system_code_;
 }
 
 /**

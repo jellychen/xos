@@ -63,6 +63,8 @@ TCP 接受连接、UDP 收发、TLS 握手和协议读写由同一个事件循�
 
 可以用 `loop.Supports(Protocol::HTTPS)` 等接口检查协议是否已编译且有对应后端。端口占用和身份文件错误通过 `ListenResult::error_` 返回。传入 `SetErrorHandler()` 的回调可以收集运行错误。单个会话失败只会关闭该会话，监听器暂时无法接收时会间隔重试，事件队列故障通过 `Run()` 返回。
 
+UDP 错误回调使用对应的 `ListenResult::id_`，TCP 会话错误使用会话 ID。已升级的 WebSocket 会话因处理回调抛出异常而关闭时，库会发送 `WebSocketEvent::CLOSE`，应用可以用它清理会话状态。
+
 ## TLS 身份准备
 
 HTTPS、WSS、SMTPS、IMAPS 和 POP3S 都接收一个 `TlsOptions`。以下命令为本地测试生成带主机名和回环 IP 的自签名证书，并将证书和私钥装入 PKCS#12 容器。测试客户端使用 `localhost.crt` 指定信任证书。
@@ -433,6 +435,8 @@ xmake f --service_only=y --service_protocols=dns,ntp -m release
 xmake build service
 ```
 
+协议名写错或列表包含空项时，构建会报告配置错误。
+
 ## 平台和协议范围
 
 - Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。运行环境没有提供或禁止创建 epoll 或 kqueue 时，服务会改用 `poll`。其他已列入构建的 POSIX 平台直接使用 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，具备 BSD 套接字和 `poll` 的其他系统可指定 `--target_os=posix`。
@@ -449,3 +453,13 @@ xmake build service
 ```sh
 python3 benchmark/run-clean.py --service_only=y -m release -- xmake test -g service-release
 ```
+
+发行检查在 macOS、Linux 和 Windows 上跑回环测试，并单独构建只启用 DNS 和 NTP 的变体。macOS 回环测试覆盖 TLS、SSH 和 SFTP，Linux 和 Windows 回环任务覆盖明文协议。
+
+在 macOS 或装有 Clang 和 LLVM 工具的 Linux 上，可以生成行、函数和分支覆盖率报告。macOS 测试会分别运行原生 kqueue 和模拟 kqueue 不可用后的 poll 回退。所有监听器由同一个事件循环驱动。
+
+```sh
+python3 benchmark/service/coverage-check.py --report-only --output-dir /tmp/service-coverage
+```
+
+省略 `--report-only` 后，任一已编译指标低于 100% 时命令返回失败。检查 `coverage-inventory.json` 可查看本次构建未计入的其他平台源码和没有生成覆盖率映射的头文件。

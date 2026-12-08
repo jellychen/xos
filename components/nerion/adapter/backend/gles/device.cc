@@ -2858,7 +2858,9 @@ void GlesDevice::Draw(
             // Capture before SSR so diffuse rays do not feed the current reflection back in.
             CaptureBackdrop(frame, pass, target.framebuffer_);
             opaque = backdrop_.color_;
-            const auto environment = pass.environment_ ? GetTexture(pass.environment_) : white_;
+            const auto environment = pass.environment_target_
+                ? attachments_[*pass.environment_target_]->color_
+                : pass.environment_ ? GetTexture(pass.environment_) : white_;
             ambient_.ResolveReflections(target, pass, scene, opaque, environment, vao_);
         }
         if (lighting->indirect_) {
@@ -2954,6 +2956,8 @@ void GlesDevice::DrawScene(
     // Reuse material bindings while consecutive meshes share textures or use the white fallback.
     std::array<std::optional<const Texture*>, kForwardTextureUnitCount> boundMaps;
     std::optional<unsigned> boundReflection;
+    // A retained cube can change independently of the material or its uploaded texture slots.
+    std::optional<unsigned> boundCube;
     const auto bindMap = [&](unsigned unit, const std::shared_ptr<const Texture>& binding) {
         if (unit == 0) {
             boundReflection.reset();
@@ -3357,8 +3361,22 @@ void GlesDevice::DrawScene(
             bindMap(5, data ? data : SpecularIntegration());
             bindMap(6, settings.displacement_map_);
             // The cached unit alternates between the view irradiance atlas and authored cubes.
-            const auto& cube = standard ? pass.environment_ : item.Material().EnvironmentAtlas();
-            bindMap(7, cube ? cube : pass.environment_);
+            const auto captured = pass.SampledEnvironment(
+                item.cube_target_, bool(item.Material().EnvironmentAtlas()));
+            if (captured) {
+                if (boundCube != captured) {
+                    api_.gl_active_texture_(GL_TEXTURE0 + 7);
+                    api_.gl_bind_sampler_(7, 0);
+                    api_.gl_bind_texture_(GL_TEXTURE_2D, attachments_[*captured]->color_);
+                    boundMaps[7].reset();
+                    boundCube = captured;
+                }
+            } else {
+                const auto& cube =
+                    standard ? pass.environment_ : item.Material().EnvironmentAtlas();
+                bindMap(7, cube ? cube : pass.environment_);
+                boundCube.reset();
+            }
             bindMap(8, standard ? standard->transmission_map_ : nullptr);
             bindMap(9, standard ? standard->thickness_map_ : nullptr);
             bindMap(14, settings.SpecularOrLightMap());

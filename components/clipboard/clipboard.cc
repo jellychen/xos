@@ -6,7 +6,12 @@
 #include "clipboard.h"
 #include "backend/native.h"
 #include "host.h"
+#include "mime-name.h"
 #include "operation.h"
+
+#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+#include "async-queue.h"
+#endif
 
 #include <atomic>
 #include <type_traits>
@@ -20,30 +25,54 @@ namespace {
 std::shared_ptr<const Host> currentHost;
 
 /**
- * @brief Read through one provider snapshot under the process-wide operation lease.
+ * @brief Retain the current provider before using its callbacks outside the publication lock.
+ * @return Current provider or null for the native backend.
+ */
+std::shared_ptr<const Host> GetHost() noexcept {
+#if (defined(__EMSCRIPTEN__) || defined(__wasi__)) && !defined(__wasm_atomics__)
+    return currentHost;
+#else
+    return std::atomic_load(&currentHost);
+#endif
+}
+
+#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+/**
+ * @brief Published native scheduler, initialized on the first asynchronous call.
+ */
+std::atomic<Detail::AsyncQueue*> asyncQueue{};
+
+/**
+ * @brief Obtain the process-wide native request queue.
+ * @return Scheduler retained for the lifetime of the process and its native callbacks.
+ */
+Detail::AsyncQueue& GetAsyncQueue() {
+    static auto* const queue = [] {
+        auto* created = new Detail::AsyncQueue;
+        asyncQueue.store(created, std::memory_order_release);
+        return created;
+    }();
+    return *queue;
+}
+#endif
+
+/**
+ * @brief Read through one provider snapshot while its caller owns the clipboard reservation.
  * @param host Provider retained by the caller, or null for the native backend.
  * @param mime Optional format name.
  * @return Owned data or a clipboard error.
  */
 ReadResult ReadWithHost(const Host* host, std::string_view mime) {
-    const Detail::Operation operation;
-    if (!operation) {
-        return ReadResult::Failure(std::make_error_code(std::errc::device_or_resource_busy));
-    }
     return host ? host->read_(mime) : Detail::ReadNative(mime);
 }
 
 /**
- * @brief Write through one provider snapshot under the process-wide operation lease.
+ * @brief Write through one provider snapshot while its caller owns the clipboard reservation.
  * @param host Provider retained by the caller, or null for the native backend.
  * @param data Borrowed clipboard item.
  * @return Success or a clipboard error.
  */
 std::error_code WriteWithHost(const Host* host, const Data& data) {
-    const Detail::Operation operation;
-    if (!operation) {
-        return std::make_error_code(std::errc::device_or_resource_busy);
-    }
     return host ? host->write_(data) : Detail::WriteNative(data);
 }
 
@@ -104,17 +133,77 @@ std::invoke_result_t<Work, const Host*> Run(Work& work, const Host* host) {
  * @param result Owned result to deliver to it.
  */
 template <typename Callback, typename Result>
-void Complete(const Callback& callback, Result result) noexcept {
+void Complete(const Callback& callback, Result&& result) noexcept {
 #if defined(__cpp_exceptions)
     try {
-        callback(std::move(result));
+        callback(std::forward<Result>(result));
     } catch (...) {
         // Application callbacks cannot unwind into GDK, GCD, or ALooper.
     }
 #else
-    callback(std::move(result));
+    callback(std::forward<Result>(result));
 #endif
 }
+
+/**
+ * @brief Own a request until its task, dispatcher error, or abandoned callback completes it.
+ * @tparam Work Read or write closure with owned arguments.
+ * @tparam Callback Clipboard completion signature.
+ */
+template <typename Work, typename Callback>
+struct AsyncRequest final {
+    /**
+     * @brief Result produced by this request's provider.
+     */
+    using Result = std::invoke_result_t<Work, const Host*>;
+
+    /**
+     * @brief Capture the request before reserving the native clipboard.
+     * @param work Clipboard operation with its owned arguments.
+     * @param callback Application completion moved into the request.
+     */
+    AsyncRequest(Work&& work, Callback&& callback)
+        : work_(std::move(work)), callback_(std::move(callback)) {
+    }
+
+    /**
+     * @brief Release the reservation if an accepted task was destroyed without running.
+     */
+    ~AsyncRequest() {
+        if (started_ && !claimed_.test_and_set()) {
+            Finish(Failure<Result>(std::make_error_code(std::errc::operation_canceled)));
+        }
+    }
+
+    /**
+     * @brief Release the clipboard before delivering completion and advancing the queue.
+     * @param result Completed operation or scheduling error.
+     */
+    void Finish(Result&& result) noexcept {
+        Detail::Operation::Release();
+        Complete(callback_, std::move(result));
+        if (retire_) {
+            retire_();
+        }
+    }
+
+    /**
+     * @brief Owned operation and completion, prepared before the clipboard is reserved.
+     */
+    Work     work_;
+    Callback callback_;
+
+    /**
+     * @brief Reservation and queue callback set before handing the task to a dispatcher.
+     */
+    bool started_              = false;
+    void (*retire_)() noexcept = nullptr;
+
+    /**
+     * @brief Set by the first task or dispatch outcome allowed to finish the request.
+     */
+    std::atomic_flag claimed_{};
+};
 
 /**
  * @brief Schedule a provider snapshot and report completion after its operation has finished.
@@ -128,26 +217,48 @@ void Submit(Work work, Callback complete) {
         return;
     }
 
-    const auto host     = std::atomic_load(&currentHost);
-    auto       callback = std::make_shared<Callback>(std::move(complete));
-    auto       task     = [host, callback, work = std::move(work)]() mutable {
-        Complete(*callback, Run(work, host.get()));
-    };
-    auto dispatch = [&](const Host* provider) -> std::error_code {
-        if (provider && provider->dispatch_) {
-            return provider->dispatch_(std::move(task));
-        }
+    const auto host = GetHost();
+    auto       state =
+        std::make_shared<AsyncRequest<Work, Callback>>(std::move(work), std::move(complete));
+    auto start = [host, state](void (*retire)() noexcept) noexcept {
+        state->started_ = true;
+        state->retire_  = retire;
+        auto task       = [host, state]() noexcept {
+            if (!state->claimed_.test_and_set()) {
+                state->Finish(Run(state->work_, host.get()));
+            }
+        };
+        auto dispatch = [&](const Host* provider) -> std::error_code {
+            if (provider && provider->dispatch_) {
+                return provider->dispatch_(std::move(task));
+            }
 #if defined(XOS_CLIPBOARD_NATIVE_DISPATCH)
-        if (!provider) {
-            return Detail::DispatchNative(std::move(task));
-        }
+            if (!provider) {
+                return Detail::DispatchNative(std::move(task));
+            }
 #endif
-        task();
-        return {};
+            task();
+            return {};
+        };
+        if (const auto error = Run(dispatch, host.get());
+            error && !state->claimed_.test_and_set()) {
+            state->Finish(Failure<Result>(error));
+        }
     };
-    if (const auto error = Run(dispatch, host.get())) {
-        Complete(*callback, Failure<Result>(error));
+#if defined(__EMSCRIPTEN__) || defined(__wasi__)
+    // A queued browser request can lose the user activation that permits clipboard access.
+    if (!Detail::Operation::TryAcquire()) {
+        Complete(
+            state->callback_,
+            Failure<Result>(std::make_error_code(std::errc::device_or_resource_busy)));
+        return;
     }
+    start(nullptr);
+#else
+    GetAsyncQueue().Submit([start = std::move(start)]() noexcept {
+        start(+[]() noexcept { GetAsyncQueue().Finish(); });
+    });
+#endif
 }
 
 }  // namespace
@@ -161,8 +272,27 @@ std::error_code SetHost(std::shared_ptr<const Host> host) noexcept {
     if (host && (!host->read_ || !host->write_)) {
         return std::make_error_code(std::errc::invalid_argument);
     }
-    std::atomic_store(&currentHost, std::move(host));
-    return {};
+    auto install = [&](const Host*) -> std::error_code {
+        auto snapshot = host ? std::make_shared<const Host>(*host) : nullptr;
+#if (defined(__EMSCRIPTEN__) || defined(__wasi__)) && !defined(__wasm_atomics__)
+        currentHost.swap(snapshot);
+#else
+        std::atomic_store(&currentHost, std::move(snapshot));
+#endif
+        return {};
+    };
+    return Run(install, nullptr);
+}
+
+/**
+ * @brief Resume pending asynchronous transfers after a synchronous transfer releases its lease.
+ */
+void Detail::ResumeAsyncOperations() noexcept {
+#if !defined(__EMSCRIPTEN__) && !defined(__wasi__)
+    if (auto* queue = asyncQueue.load(std::memory_order_acquire)) {
+        queue->Pump();
+    }
+#endif
 }
 
 /**
@@ -170,7 +300,7 @@ std::error_code SetHost(std::shared_ptr<const Host> host) noexcept {
  * @return True when a host is configured.
  */
 bool Detail::HasHost() noexcept {
-    return std::atomic_load(&currentHost) != nullptr;
+    return GetHost() != nullptr;
 }
 
 /**
@@ -179,8 +309,16 @@ bool Detail::HasHost() noexcept {
  * @return Owned data or a native access error.
  */
 ReadResult Read(std::string_view mime) {
-    const auto host = std::atomic_load(&currentHost);
-    return ReadWithHost(host.get(), mime);
+    if (!mime.empty() && !Detail::IsMimeName(mime)) {
+        return ReadResult::Failure(std::make_error_code(std::errc::invalid_argument));
+    }
+    const auto              host = GetHost();
+    const Detail::Operation operation;
+    if (!operation) {
+        return ReadResult::Failure(std::make_error_code(std::errc::device_or_resource_busy));
+    }
+    auto read = [mime](const Host* provider) { return ReadWithHost(provider, mime); };
+    return Run(read, host.get());
 }
 
 /**
@@ -189,8 +327,13 @@ ReadResult Read(std::string_view mime) {
  * @return Success or a native access error.
  */
 std::error_code Write(const Data& data) {
-    const auto host = std::atomic_load(&currentHost);
-    return WriteWithHost(host.get(), data);
+    const auto              host = GetHost();
+    const Detail::Operation operation;
+    if (!operation) {
+        return std::make_error_code(std::errc::device_or_resource_busy);
+    }
+    auto write = [&data](const Host* provider) { return WriteWithHost(provider, data); };
+    return Run(write, host.get());
 }
 
 /**
@@ -220,6 +363,13 @@ std::error_code WriteText(std::string_view text) {
  * @param mime Optional format name moved into the operation.
  */
 void ReadAsync(ReadCallback complete, std::string mime) {
+    if (!complete) {
+        return;
+    }
+    if (!mime.empty() && !Detail::IsMimeName(mime)) {
+        Complete(complete, ReadResult::Failure(std::make_error_code(std::errc::invalid_argument)));
+        return;
+    }
     Submit(
         [mime = std::move(mime)](const Host* host) { return ReadWithHost(host, mime); },
         std::move(complete));

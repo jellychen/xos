@@ -146,18 +146,24 @@ private:
     /**
      * @brief Process a physical keyboard event and update the held-key schedule.
      * @param serial Compositor input serial.
+     * @param time Compositor key timestamp in milliseconds.
      * @param key Linux evdev key number.
      * @param state Wayland's pressed or released state.
      */
-    void OnKey(std::uint32_t serial, std::uint32_t key, std::uint32_t state);
+    void OnKey(std::uint32_t serial, std::uint32_t time, std::uint32_t key, std::uint32_t state);
 
     /**
      * @brief Dispatch a key using current modifiers and the local compose table.
      * @param view Active native keyboard target.
      * @param key Linux evdev key number.
+     * @param time Native timestamp or zero for a repeat.
      * @param state Current editor context.
      */
-    void DispatchKey(WaylandWindow& view, std::uint32_t key, const TextInputState& state);
+    void DispatchKey(
+        WaylandWindow&        view,
+        std::uint32_t         key,
+        std::uint32_t         time,
+        const TextInputState& state);
 
     /**
      * @brief Apply the current native input-method transaction in protocol order.

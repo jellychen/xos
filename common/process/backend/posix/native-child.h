@@ -29,10 +29,10 @@ struct ProcessLaunchSettings;
  * @return Zero on success or a native errno value.
  */
 [[nodiscard]] int SpawnNativeChild(
-    pid_t&      child,
-    const char* program,
-    char* const argv[],
-    char* const environment[],
+    pid_t&                       child,
+    const char*                  program,
+    char* const                  argv[],
+    char* const                  environment[],
     const ProcessLaunchSettings* settings) noexcept;
 
 /**
@@ -45,10 +45,10 @@ struct ProcessLaunchSettings;
  * @return Zero or native errno from pipe, fork, child setup, or exec.
  */
 [[nodiscard]] int ForkExecChild(
-    pid_t& child,
-    const char* program,
-    char* const argv[],
-    char* const environment[],
+    pid_t&                       child,
+    const char*                  program,
+    char* const                  argv[],
+    char* const                  environment[],
     const ProcessLaunchSettings* settings) noexcept;
 
 /**

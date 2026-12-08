@@ -23,6 +23,7 @@ class WglRenderer;
 class LayeredSurface;
 class VerticalBlank;
 class Win32Accessibility;
+class Win32Composition;
 
 /**
  * @brief Owns an HWND and sends top-down Skia pixels through GDI.
@@ -269,6 +270,11 @@ private:
      * @brief Native bitmap shared with the current Skia surface.
      */
     sk_sp<LayeredSurface> layered_surface_;
+
+    /**
+     * @brief Shared desktop composition target for layered browser visuals.
+     */
+    std::shared_ptr<Win32Composition> composition_;
 
     /**
      * @brief Hardware renderer when GPU mode was selected at startup.

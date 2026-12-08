@@ -79,6 +79,76 @@ Result<ProxySnapshot> ReadSnapshot() {
 }
 
 /**
+ * @brief Write an observed profile independently of the component under test.
+ * @param snapshot Test profile whose strings are kept alive for the native call.
+ * @return Success or the WinINet write error.
+ */
+std::error_code WriteSnapshot(const ProxySnapshot& snapshot) noexcept {
+    std::array<INTERNET_PER_CONN_OPTIONW, 4> values{};
+    values[0].dwOption      = INTERNET_PER_CONN_FLAGS;
+    values[0].Value.dwValue = snapshot.flags_;
+    values[1].dwOption      = INTERNET_PER_CONN_PROXY_SERVER;
+    values[2].dwOption      = INTERNET_PER_CONN_PROXY_BYPASS;
+    values[3].dwOption      = INTERNET_PER_CONN_AUTOCONFIG_URL;
+    for (std::size_t index = 0; index < snapshot.values_.size(); ++index) {
+        values[index + 1].Value.pszValue = const_cast<wchar_t*>(snapshot.values_[index].c_str());
+    }
+    INTERNET_PER_CONN_OPTION_LISTW options{};
+    options.dwSize        = sizeof(options);
+    options.dwOptionCount = static_cast<DWORD>(values.size());
+    options.pOptions      = values.data();
+    if (!InternetSetOptionW(
+            nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &options, sizeof(options))) {
+        return {static_cast<int>(GetLastError()), std::system_category()};
+    }
+    static_cast<void>(InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0));
+    return {};
+}
+
+/**
+ * @brief Verify that restoration leaves a profile changed by another writer intact.
+ * @param original Profile to restore when the smoke test ends.
+ * @return Success after observing the conflict and restoring the original test environment.
+ */
+Result<void> CheckProxyConflict(const ProxySnapshot& original) {
+    XOS::Common::ScopeExit reset(
+        [&original]() noexcept { static_cast<void>(WriteSnapshot(original)); });
+    auto owner = SystemProxy::Apply("127.0.0.1", 18081);
+    if (!owner) {
+        return Result<void>::Failure(owner.GetError());
+    }
+    auto edited = ReadSnapshot();
+    if (!edited) {
+        return Result<void>::Failure(edited.GetError());
+    }
+    edited.GetValue().values_[1] = L"external.test";
+    if (const auto error = WriteSnapshot(edited.GetValue()); error) {
+        return Result<void>::Failure(error);
+    }
+    const auto conflict = owner.GetValue().Restore();
+    const auto after    = ReadSnapshot();
+    if (!after) {
+        return Result<void>::Failure(after.GetError());
+    }
+    if (conflict || conflict.GetError() != std::errc::state_not_recoverable ||
+        after.GetValue() != edited.GetValue()) {
+        return Result<void>::Failure(std::make_error_code(std::errc::protocol_error));
+    }
+    if (const auto error = WriteSnapshot(original); error) {
+        return Result<void>::Failure(error);
+    }
+    const auto restored = ReadSnapshot();
+    if (!restored) {
+        return Result<void>::Failure(restored.GetError());
+    }
+    if (restored.GetValue() != original) {
+        return Result<void>::Failure(std::make_error_code(std::errc::protocol_error));
+    }
+    reset.Release();
+    return Result<void>::Success();
+}
+
+/**
  * @brief Verify that a proxy change is applied and its settings are restored.
  * @return Success only after exact WinINet readback confirms restoration.
  */
@@ -105,9 +175,10 @@ Result<void> CheckProxy() {
     const bool changedCorrectly =
         (changed.GetValue().flags_ & PROXY_TYPE_PROXY) != 0 &&
         changed.GetValue().values_[0].find(L"127.0.0.1:18080") != std::wstring::npos;
-    return changedCorrectly && after.GetValue() == before.GetValue()
-               ? Result<void>::Success()
-               : Result<void>::Failure(std::make_error_code(std::errc::protocol_error));
+    if (!changedCorrectly || after.GetValue() != before.GetValue()) {
+        return Result<void>::Failure(std::make_error_code(std::errc::protocol_error));
+    }
+    return CheckProxyConflict(before.GetValue());
 }
 
 /**

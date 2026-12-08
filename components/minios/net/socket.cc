@@ -195,10 +195,10 @@ int Receive(Socket& socket, Process& process, Syscall call, const uint64_t* args
 
     const Datagram& packet = socket.packets_[socket.head_];
     const size_t    copied = packet.length_ < args[2] ? packet.length_ : args[2];
-    if (!process.space_.Allows(args[1], copied, MemoryAccess::READ_WRITE) ||
+    if (!process.space_.PrepareWrite(args[1], copied) ||
         (call == Syscall::RECVFROM &&
          !WriteEndpoint(process.space_, packet.source_, args[4], args[5])) ||
-        !process.space_.Write(args[1], packet.bytes_, copied)) {
+        !process.space_.WriteDirect(args[1], packet.bytes_, copied)) {
         return -kFault;
     }
     socket.head_ = (socket.head_ + 1) % kPackets;

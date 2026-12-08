@@ -6,8 +6,11 @@
 #ifndef COMMON_PROCESS_SUBPROCESS_OPTIONS_H
 #define COMMON_PROCESS_SUBPROCESS_OPTIONS_H
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 
 namespace XOS::Common::Subprocess {
@@ -32,6 +35,10 @@ enum class Redirect {
      * @brief Connect standard error to the child's standard output.
      */
     STDOUT,
+    /**
+     * @brief Borrow the corresponding native handle supplied in Options.
+     */
+    FILE,
 };
 
 /**
@@ -63,6 +70,12 @@ struct Options {
      * @brief Standard error connection, optionally merged with standard output.
      */
     Redirect stderr_ = Redirect::INHERIT;
+    /**
+     * @brief Borrowed native handles in stdin, stdout, and stderr order.
+     * @details Supply an entry only with FILE. The source must stay open until launch returns.
+     *          Redirection uses the native file position shared by duplicated handles.
+     */
+    std::array<std::optional<std::intptr_t>, 3> file_handles_{};
 };
 
 }  // namespace XOS::Common::Subprocess

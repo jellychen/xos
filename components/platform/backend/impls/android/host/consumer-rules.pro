@@ -3,6 +3,7 @@
     private static byte[] timeZone();
     private static boolean supportsStatus(android.content.Context, int);
     private static boolean isWearDevice(android.content.Context);
+    private static int desktopShortcut(android.content.Context, byte[], boolean);
     private static boolean startStatusObserver(android.content.Context, int);
     private static void stopStatusObserver(int);
     private static byte[] readClipboard(android.content.Context);

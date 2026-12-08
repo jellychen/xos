@@ -8,7 +8,7 @@
 #include "abi/file.h"
 #include "abi/poll.h"
 #include "abi/syscall.h"
-#include "process/process.h"
+#include "process/io-wait.h"
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
@@ -23,6 +23,12 @@ constexpr size_t   kAtomicWrite = 512;
 class Pipe;
 
 /**
+ * @brief Publishes EOF or a broken pipe when an endpoint loses its final descriptor.
+ * @param description Endpoint that closed.
+ */
+void ReleasePipeEnd(OpenDescription& description) noexcept;
+
+/**
  * @brief A shared open description pointing to either end of one pipe.
  */
 struct PipeEnd : OpenDescription {
@@ -30,6 +36,10 @@ struct PipeEnd : OpenDescription {
      * @brief Queue shared by both ends.
      */
     Pipe* pipe_;
+    /**
+     * @brief Readers or writers blocked directly on this endpoint.
+     */
+    WaitQueue waiters_;
 };
 
 /**
@@ -65,12 +75,14 @@ public:
      */
     void Initialize(unsigned flags) noexcept {
         reader_ = {
-            {DescriptorKind::PIPE_READ, 0, nullptr, kReadOnly | (flags & kOpenNonblock)},
-            this
+            {DescriptorKind::PIPE_READ, 0, ReleasePipeEnd, kReadOnly | (flags & kOpenNonblock)},
+            this,
+            {}
         };
         writer_ = {
-            {DescriptorKind::PIPE_WRITE, 0, nullptr, kWriteOnly | (flags & kOpenNonblock)},
-            this
+            {DescriptorKind::PIPE_WRITE, 0, ReleasePipeEnd, kWriteOnly | (flags & kOpenNonblock)},
+            this,
+            {}
         };
         head_  = 0;
         count_ = 0;
@@ -78,6 +90,18 @@ public:
 };
 
 constinit Pipe g_pipes[kPipes]{};
+
+/**
+ * @brief Wakes the opposite endpoint and pollers after the final close.
+ * @param description Endpoint that closed.
+ */
+void ReleasePipeEnd(OpenDescription& description) noexcept {
+    Pipe&    pipe = *static_cast<PipeEnd&>(description).pipe_;
+    PipeEnd& opposite =
+        description.kind_ == DescriptorKind::PIPE_READ ? pipe.writer_ : pipe.reader_;
+    WakeIoWaiters(opposite.waiters_);
+    WakeIoWaiters(MultiplexedIoWaitQueue());
+}
 
 }  // namespace
 
@@ -93,7 +117,7 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
         return -kInvalid;
     }
     int descriptors[2];
-    if (!process.space_.Allows(output, sizeof(descriptors), MemoryAccess::READ_WRITE)) {
+    if (!process.space_.PrepareWrite(output, sizeof(descriptors))) {
         return -kFault;
     }
     const unsigned slotFlags = (flags & kOpenCloseOnExec) != 0 ? kCloseOnExec : 0;
@@ -111,7 +135,7 @@ int OpenPipe(Process& process, uintptr_t output, unsigned flags) noexcept {
             process.descriptors_[descriptors[0]].Reset();
             return descriptors[1];
         }
-        static_cast<void>(process.space_.Write(output, descriptors, sizeof(descriptors)));
+        static_cast<void>(process.space_.WriteDirect(output, descriptors, sizeof(descriptors)));
         return 0;
     }
     return -kFileLimit;
@@ -135,15 +159,19 @@ int ReadPipe(Process& process, const uint64_t* args) noexcept {
         return (pipe.reader_.status_ & kOpenNonblock) != 0 ? -kAgain : kWaitForIo;
     }
     const size_t count = args[2] < pipe.count_ ? args[2] : pipe.count_;
-    if (!process.space_.Allows(args[1], count, MemoryAccess::READ_WRITE)) {
+    if (!process.space_.PrepareWrite(args[1], count)) {
         return -kFault;
     }
     const size_t first = count < kCapacity - pipe.head_ ? count : kCapacity - pipe.head_;
-    static_cast<void>(process.space_.Write(args[1], pipe.bytes_ + pipe.head_, first));
-    static_cast<void>(process.space_.Write(args[1] + first, pipe.bytes_, count - first));
-    pipe.head_ = (pipe.head_ + count) % kCapacity;
+    static_cast<void>(process.space_.WriteDirect(args[1], pipe.bytes_ + pipe.head_, first));
+    static_cast<void>(process.space_.WriteDirect(args[1] + first, pipe.bytes_, count - first));
+    const bool wasWritable = kCapacity - pipe.count_ >= kAtomicWrite;
+    pipe.head_             = (pipe.head_ + count) % kCapacity;
     pipe.count_ -= count;
-    WakeIo();
+    WakeIoWaiters(pipe.writer_.waiters_);
+    if (!wasWritable && kCapacity - pipe.count_ >= kAtomicWrite) {
+        WakeIoWaiters(MultiplexedIoWaitQueue());
+    }
     return static_cast<int>(count);
 }
 
@@ -173,8 +201,12 @@ int WritePipe(Process& process, const uint64_t* args) noexcept {
     const size_t first = count < kCapacity - tail ? count : kCapacity - tail;
     static_cast<void>(process.space_.Read(pipe.bytes_ + tail, args[1], first));
     static_cast<void>(process.space_.Read(pipe.bytes_, args[1] + first, count - first));
+    const bool wasReadable = pipe.count_ != 0;
     pipe.count_ += count;
-    WakeIo();
+    WakeIoWaiters(pipe.reader_.waiters_);
+    if (!wasReadable) {
+        WakeIoWaiters(MultiplexedIoWaitQueue());
+    }
     return static_cast<int>(count);
 }
 
@@ -193,6 +225,19 @@ uint16_t PipeEvents(const OpenDescription& description) noexcept {
         return kPollError;
     }
     return kCapacity - pipe.count_ >= kAtomicWrite ? kPollWriteMask : 0;
+}
+
+/**
+ * @brief Returns an endpoint's direct I/O wait queue when applicable.
+ * @param description Open description that might be a pipe endpoint.
+ * @return A borrowed queue or null for other kinds of descriptor.
+ */
+WaitQueue* PipeWaitQueue(OpenDescription& description) noexcept {
+    if (description.kind_ == DescriptorKind::PIPE_READ ||
+        description.kind_ == DescriptorKind::PIPE_WRITE) {
+        return &static_cast<PipeEnd&>(description).waiters_;
+    }
+    return nullptr;
 }
 
 }  // namespace XOS::MiniOS::Detail

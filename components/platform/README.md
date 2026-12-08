@@ -35,6 +35,17 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 
 各操作系统的实现和 `generic` 后备实现放在 `components/platform/backend/impls/`。`<platform/adapter.h>` 汇总系统操作、状态订阅、文件监控、日历提醒和桌面集成的公共声明。平台后端内部的头文件引用相对于包含它的源文件。
 
+## 功能索引
+
+- **平台与资源** · `CreateBackend()`、`IsCurrentSystemSupported()`、`System()`、`GetSystemInfo()`、`GetMemoryInfo()`、`GetStorageInfo()`、`GetStorageVolumes()`、`GetDirectory()`、`GetEnvironmentValue()`、`ListEnvironmentVariables()`。 [系统与资源](#系统cpu磁盘和内存) · [系统目录](#系统目录和应用存储) · [环境变量](#进程环境变量)
+- **系统状态** · `GetStatus()`、`Subscribe()`、`GetTrashStatus()`、`GetPowerStatus()`、`GetClockStatus()`、`GetBluetoothStatus()`、`GetWifiStatus()`、`GetDisplayStatus()`、`SetBluetoothEnabled()`、`RequestBluetoothAccess()`、`SetBrightness()`。 [状态与变化订阅](#状态与变化订阅)
+- **设备与音频** · `GetAudioStatus()`、`GetOutputVolume()`、`SetOutputVolume()`、`SetOutputMuted()`、`SubscribeAudioStatus()`、`GetAudioDevices()`、`HasConnectedAudioDevice()`、`HasMicrophone()`、`HasSpeaker()`、`SubscribeAudioDevices()`、`GetUsbDevices()`、`SubscribeUsbDevices()`。 [剪贴板、USB 和音频设备](#剪贴板usb-和音频设备)
+- **摄像头与输入设备** · `GetCameras()`、`GetCameraCount()`、`HasCamera()`、`SubscribeCameras()`、`GetInputDevices()`、`HasInputDevice()`、`SubscribeInputDevices()`、`GetInputMethod()`、`SubscribeInputMethod()`。 [摄像头和输入设备](#摄像头和输入设备) · [当前输入法](#当前输入法)
+- **剪贴板、网络接口与文件** · `GetClipboardText()`、`SetClipboardText()`、`SubscribeClipboard()`、`GetNetworkInterfaces()`、`SubscribeNetworkInterfaces()`、`WatchFiles()`。 [剪贴板](#剪贴板usb-和音频设备) · [网卡与本机 IP](#网卡和本机-ip-地址) · [文件监控](#文件监控)
+- **桌面输入与托盘** · `GetPointerPosition()`、`RequestPointerAccess()`、`SubscribePointerPosition()`、`SubscribeGlobalInput()`、`RequestGlobalInputAccess()`、`SubscribeGlobalShortcut()`、`AddTrayItem()`。 [鼠标位置](#全局鼠标位置) · [全局输入](#全局键盘和鼠标事件) · [快捷键与托盘](#全局快捷键和系统托盘)
+- **桌面启动、进程与会话** · `CreateDesktopShortcut()`、`HasDesktopShortcut()`、`GetLoginStartup()`、`SetLoginStartup()`、`FindProcess()`、`GetProcesses()`、`GetProcessInfo()`、`AcquireSingleInstance()`、`OpenWebPage()`、`OpenPath()`、`RevealPath()`、`OpenSettings()`、`RequestPowerAction()`。 [桌面快捷方式](#桌面快捷方式) · [登录自启动](#登录自启动) · [进程与单实例](#进程枚举和单实例) · [系统分发与电源操作](#系统分发与电源操作)
+- **日历与提醒** · `RequestScheduleAccess()`、`ListCalendars()`、`GetCalendarEvents()`、`AddCalendarEvent()`、`AddSystemReminder()`、`ScheduleLocalReminder()`、`CancelLocalReminder()`。 [日历和提醒](#日历和提醒)
+
 ## 回调重入
 
 状态、文件监控、快捷键和托盘回调可重新查询状态、创建订阅或取消当前及其他订阅。每个订阅串行交付事件，不同订阅可并行。同一个句柄的取消调用可并发，移动和销毁句柄时由调用方持有独占访问权。
@@ -43,16 +54,25 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 
 权限和提醒完成回调可重入后端。一次请求至多交付一次完成结果。Apple 本地提醒按 ID 串行交付完成回调，回调内提交或取消同 ID 请求后的结果会在当前回调退出后交付。
 
+状态、文件监控、全局输入和全局快捷键句柄可显式调用 `Cancel()`。托盘使用 `TrayItem::Remove()`，状态和文件监控还可以用 `CancelAndWait(timeout)` 等待资源释放。单实例锁使用 `SingleInstanceLock::Active()` 查询句柄是否持锁，`Release()` 提前释放。
+
 ## 接口约定
 
 各平台使用同一套入口。操作系统、系统版本、硬件或桌面会话明确缺少某项功能时，操作返回 `ErrorCode::UNSUPPORTED`，查询返回 `Availability::UNSUPPORTED`。已确认不支持的状态订阅会直接返回该错误。权限不足使用 `PERMISSION_DENIED`，系统服务暂时不可访问使用 `UNAVAILABLE`。
 
-- `Query()` 可以分别查询目录、系统信息、设置页、进程匹配方式和电源操作。返回值区分可用、需要授权、当前环境不可用和平台不支持。系统权限、会话或设备状态变化时，以实际调用结果为准。
+- `Query()` 提供 `Capability`、`Directory`、`SettingsPage`、`PowerAction`、`ProcessMatch`、`StatusTopic + StatusOperation`、`SystemControl` 和 `ScheduleCapability` 八种查询。返回值区分可用、需要授权、当前环境不可用和平台不支持。系统权限、会话或设备状态变化时，以实际调用结果为准。
+- `Result<T>` 保存结果或 `Error`，无返回值的操作使用 `ActionResult`。无效参数使用 `INVALID_ARGUMENT`，同名或排他资源冲突使用 `CONFLICT`，已取消使用 `CANCELLED`，其他系统调用失败使用 `SYSTEM_ERROR`。
+- `Query(Capability)` 的入口包括 `SYSTEM_INFO`、`MEMORY_INFO`、`STORAGE_INFO`、`STORAGE_VOLUMES`、`ENVIRONMENT_VARIABLES`、`OPEN_WEB_PAGE`、`OPEN_PATH`、`REVEAL_PATH`、`LOGIN_STARTUP`、`GLOBAL_SHORTCUT`、`GLOBAL_INPUT`、`SYSTEM_TRAY`、`FILE_WATCH`、`PROCESS_LIST`、`SINGLE_INSTANCE`、`DESKTOP_SHORTCUT` 和 `DESKTOP_SHORTCUT_QUERY`。
 - 目录接口返回路径，调用者按需创建目录。Windows 和 Linux 的应用目录和登录项使用 `application_id_`。macOS 的应用目录可从主应用的 bundle ID 取值。磁盘空间通过现有路径定位存储卷，容量以字节计。可用内存是平台提供的值或估计值，缺少同等数据时为空。
 - 进程查询采用系统可见范围内的精确匹配。macOS 支持 bundle ID，三个桌面平台支持进程名和绝对可执行文件路径。Linux 的进程名来自内核 `comm`，长文件名可用绝对路径查询。访问受限或无法完成枚举时可能返回 `Unknown`。进程状态只代表查询时的快照。
 - Windows 和 Linux 的 `Registered` 表示写入了当前应用自己的登录注册。启动时机和桌面策略由系统决定。macOS 使用 `SMAppService` 读取实际的登录项状态，要求 macOS 13 或更高版本以及有效的应用包。Windows 和 Linux 默认注册当前可执行文件，打包器可以传入稳定的 `startup_executable_`。
-- 打开 HTTP(S) 网页、打开文件或目录、在文件管理器中定位，以及打开设置页都通过系统分发。Linux 的浏览器入口使用 `xdg-open`，设置页随桌面环境变化。macOS 的具体设置页随系统版本变化。返回成功表示已提交请求，目标界面是否最终显示由系统决定。
-- 电源接口请求系统操作。macOS 通过登录窗口显示关机和重启对话框，宿主须满足系统的 Apple Events 授权要求。Linux 使用 `busctl` 查询并调用 `systemd-logind`。Windows 使用原生会话和关机接口。普通 Android 和 iOS 应用返回不支持。
+
+## 系统分发与电源操作
+
+- `OpenWebPage()` 把 HTTP 或 HTTPS 地址交给系统默认浏览器。用 `OpenPath()` 打开本地文件或目录，用 `RevealPath()` 在系统文件管理器中定位。Linux 的外部打开入口依赖可用的桌面服务。接口成功表示系统接受了请求。
+- `OpenSettings()` 支持查询和打开系统设置入口。可选择首页 `HOME`、关于 `ABOUT`、显示 `DISPLAY`、声音 `SOUND`、存储 `STORAGE`、`WIFI`、`BLUETOOTH`、应用列表 `APPS`、本应用 `THIS_APP`、日期时间 `DATE_TIME`、电池 `BATTERY` 和修改系统设置授权页 `WRITE_SYSTEM_SETTINGS`。用 `Query(SettingsPage)` 检查所选页面。可用页面随系统版本、宿主和桌面环境变化。
+- `RequestPowerAction()` 支持查询并提交关机 `SHUTDOWN`、重启 `RESTART`、睡眠 `SLEEP`、锁屏 `LOCK` 和注销 `LOG_OUT`。Windows 使用系统会话和电源接口。macOS 通过登录窗口提交关机、重启和注销，睡眠取决于系统电源管理。Linux 通过 `systemd-logind` 查询和执行电源操作，注销还取决于桌面会话。普通移动应用缺少系统电源控制权限。 [systemd-logind D-Bus 接口](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
+- Linux 的电源查询区分操作可用、需要认证、当前调用方被拒绝以及硬件或驱动不支持。系统阻止操作或服务无法响应时返回 `UNAVAILABLE`。 [logind 能力查询](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 
 ## 系统目录和应用存储
 
@@ -86,7 +106,9 @@ auto variables = system->ListEnvironmentVariables();
 
 Windows 使用 UTF-8 并按系统规则忽略名称大小写。POSIX 保留原始字节并区分大小写。进程内调用 POSIX 接口修改环境时，调用方须与读取同步。快照可能含令牌或凭据，应避免整份写入日志。
 
-## 磁盘和内存
+## 系统、CPU、磁盘和内存
+
+`System()` 返回后端识别到的系统枚举。`GetSystemInfo()` 读取系统名称、版本、架构、逻辑 CPU 数，以及系统提供的 CPU 型号和运行时间。运行时间以秒计。`IsCurrentSystemSupported()` 返回当前构建的组件支持级别，单项功能以 `Query(Capability)` 为准。
 
 `GetStorageVolumes()` 枚举当前进程可见的卷或挂载记录，包含原生标识、挂载路径、文件系统、来源和系统能报告的卷标签、只读、本地及可移动状态。Linux、Android 和 HarmonyOS 返回当前进程的挂载命名空间，Apple 平台读取系统可见的挂载表，Windows 按卷 GUID 枚举。没有卷枚举提供者的平台返回 `UNSUPPORTED`。
 
@@ -105,6 +127,8 @@ Windows 使用 UTF-8 并按系统规则忽略名称大小写。POSIX 保留原�
 安装了 Xvfb 和 XCB XInput、XTEST 依赖的 Linux 可通过 `--nxr_platform_linux_input_tests=y` 启用独立 X 服务器上的输入验收。
 
 ## 进程枚举和单实例
+
+`FindProcess()` 支持按应用标识 `APPLICATION_ID`、绝对可执行路径 `EXECUTABLE_PATH` 或进程名 `PROCESS_NAME` 查找。`Query(ProcessMatch)` 可检查匹配方式，查询结果区分 `RUNNING`、`NOT_RUNNING` 和 `UNKNOWN`。
 
 Windows、macOS 和 Linux 可通过 `GetProcesses()` 获取当前会话可见的进程快照，通过 `GetProcessInfo(pid)` 按 PID 查询单个进程。记录按 PID 排序，包含系统能提供的进程名、父 PID、可执行文件路径、用户 ID、启动时间、累计用户及内核 CPU 时间、常驻内存和线程数。受保护字段留空。权限、沙箱和 PID 命名空间会限制能看到的范围，进程退出后 PID 可能被复用。
 
@@ -175,7 +199,14 @@ Garmin Connect IQ、Fitbit OS 等使用各自应用运行时的设备需要独�
 
 Android 10 及以上系统可以屏蔽无焦点应用的剪贴板元数据。无法确认当前 revision 时，订阅报告 `UNAVAILABLE` 并继续等待可用的事件或采样。iOS 从系统主屏读取亮度，无需活跃窗口。写入亮度仍要求主屏上的活跃场景。
 
-`GetStatus()` 覆盖垃圾桶、电池与供电、系统时间、蓝牙、音量、Wi‑Fi、亮度、日历访问状态和全局鼠标位置。`Query(StatusTopic, StatusOperation::SUBSCRIBE)` 返回当前可用性和预计的观测来源，`StatusEvent::source_` 返回本次订阅实际使用的来源。`Query(SystemControl)` 查询写入能力。快照中的空字段表示当前数据源无法判断，例如电量、外部供电和充电状态可以分别缺失。
+`GetStatus(topic)` 和 `Subscribe(topic, callback)` 支持统一的状态主题。`Query(StatusTopic, StatusOperation::READ)` 查询读取能力，`StatusOperation::SUBSCRIBE` 查询订阅能力和预计来源。回调的 `StatusEvent::source_` 提供实际来源。快照中的空字段表示数据源无法判断该字段。
+
+- `TRASH` 读取垃圾桶是否为空及观察范围，`POWER` 读取电池、接电和充电状态，`CLOCK` 读取系统 UTC 时间、时区和偏移。可分别调用 `GetTrashStatus()`、`GetPowerStatus()` 和 `GetClockStatus()`。
+- `BLUETOOTH` 读取蓝牙开关状态，`AUDIO` 读取默认输出音量和静音，`WIFI` 读取本机 Wi-Fi 链路与信号强度，`DISPLAY` 读取支持的亮度。读取可使用 `GetBluetoothStatus()`、`GetAudioStatus()`、`GetWifiStatus()` 和 `GetDisplayStatus()`。
+- `CALENDAR` 读取日历和提醒存储的访问状态，`POINTER` 读取全局鼠标位置，`CLIPBOARD` 读取剪贴板版本。
+- `USB`、`AUDIO_DEVICES`、`CAMERAS`、`INPUT_DEVICES`、`NETWORK_INTERFACES` 和 `INPUT_METHOD` 分别提供 USB、音频端点、摄像头、输入设备、网卡地址和当前输入法的快照与变化。
+
+`Query(SystemControl)` 独立查询控制能力。`ENABLE_BLUETOOTH`、`DISABLE_BLUETOOTH` 和 `REQUEST_BLUETOOTH_ACCESS` 对应 `SetBluetoothEnabled()` 和 `RequestBluetoothAccess()`。`OUTPUT_VOLUME`、`OUTPUT_MUTE` 和 `BRIGHTNESS` 对应 `SetOutputVolume()`、`SetOutputMuted()` 和 `SetBrightness()`。音量和亮度使用 0 至 100 的百分比。`REQUEST_POINTER_ACCESS` 和 `CLIPBOARD_TEXT` 对应 `RequestPointerAccess()` 和 `SetClipboardText()`。
 
 ### 当前输入法
 
@@ -262,7 +293,7 @@ Windows 使用 `ReadDirectoryChangesW` 和 IOCP，Linux 使用 inotify，macOS �
 
 - `GetClipboardText()` 和 `SetClipboardText()` 读写最多 64 KiB 的 UTF-8 纯文本。空字符串是有效内容，空 optional 表示系统没有提供纯文本。`SubscribeClipboard()` 回调只返回 revision 或读取错误。Windows 使用系统通知，macOS 检查 AppKit change count。Linux X11 使用 XFixes 监听选区变化，可以在关闭采样时收到重复复制和非文本选区的更新，监听过程只读取选区元数据。构建机需要 XCB 和 XFixes 开发头文件，运行环境需要 `libxcb` 和 `libxcb-xfixes`。缺少 XFixes 时可回退采样。Wayland 通过 `wl-clipboard` 采样文本，同文本和非文本变更可能合并。Linux 显式读写使用本地 `wl-clipboard` 或 `xclip`。Android 读写受系统前台规则约束。iOS 和 visionOS 的文本读写在前台应用的主线程调用，后台查询 revision 会请求主线程刷新并返回最近的快照。
 - `GetUsbDevices()` 返回当前可见的 USB 设备。`SubscribeUsbDevices()` 从初次成功扫描建立基线，随后按批报告 `ATTACHED` 和 `DETACHED`。短时间内的通知可能合并。读取失败会报告错误，并在恢复后与最近一次成功读取比较。Android 需支持 USB Host，拔出由系统广播唤醒，插入通过采样发现。iOS 普通应用不提供通用 USB 设备清单。
-- `GetAudioDevices()` 和 `SubscribeAudioDevices()` 查询和订阅耳机、麦克风及扬声器。`HasMicrophone()` 和 `HasSpeaker()` 检查连接状态。空 optional 表示驱动或当前应用路由无法判定。可用 `built_in_` 区分内置和外接设备。Linux 需要支持 JSON 输出的 `pactl` 以及 PulseAudio 或 PipeWire PulseAudio 兼容服务。
+- `GetAudioDevices()` 和 `SubscribeAudioDevices()` 查询和订阅耳机、麦克风及扬声器。`HasConnectedAudioDevice(kind)` 按类型检查，`HasMicrophone()` 和 `HasSpeaker()` 是常用入口。空 optional 表示驱动或当前应用路由无法判定。可用 `built_in_` 区分内置和外接设备。Linux 需要支持 JSON 输出的 `pactl` 以及 PulseAudio 或 PipeWire PulseAudio 兼容服务。
 - `GetOutputVolume()` 读取当前输出音量，`GetAudioStatus()` 同时读取音量、静音和系统提供的输出标识。`SubscribeAudioStatus()` 先回调初始音频状态，再回调变化。音量范围为 0 到 100，系统未报告数值时返回空 optional。Linux 优先使用 `pactl`，也可通过 WirePlumber 的 `wpctl` 读取和采样。
 - HarmonyOS 在 SDK 和运行时提供相应接口时使用 AudioKit、Pasteboard 和 UsbManager。音量需要 AudioKit API 20，音频设备需要 AudioKit API 12，通用 USB Host 枚举需要 HarmonyOS 26.0.1 以上版本的 UsbManager C API。
 
@@ -342,6 +373,20 @@ auto item = system->AddTrayItem(tray, [](const TrayEvent& event) {
 
 同一有效句柄可被多个线程取消。外部取消会等待正在执行的业务回调结束，并释放回调捕获的对象。后端回调发起取消时，由工作线程释放注册和捕获对象。移动或销毁句柄时，调用方应确保其他线程已经结束对该句柄的访问。快捷键与托盘每个句柄最多保留 256 个待处理事件，回调长时间阻塞时，超出容量的新事件会丢弃。
 
+## 桌面快捷方式
+
+`Query(Capability::DESKTOP_SHORTCUT)` 查询可用性。`CreateDesktopShortcut(options)` 接收 UTF-8 名称和可选的绝对本地路径。目标路径留空时为当前应用创建启动入口。名称是单个可见的文件名，文件扩展名由后端添加。已有同名条目时返回 `CONFLICT`，原条目会保留。
+
+- Windows 创建 Shell Link（`.lnk`），macOS 创建 Finder 替身。两者支持应用、文件和目录。
+- Linux 及启用了 XDG 桌面的 BSD、Solaris 为可执行文件创建 `.desktop` 启动器，为文档和目录创建符号链接。部分桌面环境首次启动时会询问是否信任该文件。部分 Unix 系统需要显式提供目标路径。Haiku 使用 Tracker 的桌面目录和文件系统链接。
+- Android 8.0 及以上在启动器支持固定快捷方式、应用有启动 Activity，并运行在前台 Activity 或前台服务时，可请求将当前应用添加到主屏幕。Wear OS 使用同样的运行时查询，启动器缺少该能力时返回 `UNSUPPORTED`。 [Android ShortcutManager](https://developer.android.com/reference/android/content/pm/ShortcutManager#requestPinShortcut(android.content.pm.ShortcutInfo,android.content.IntentSender))
+- 具备 AppGallery Kit 加桌能力的 HarmonyOS 设备可以请求为当前应用创建主屏幕图标，由用户确认。可用性由宿主和设备能力共同决定。 [HarmonyOS 加桌接口](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/appgallery-productview-addshortcut/)
+- iOS、iPadOS、watchOS、tvOS、visionOS、WASI 及 Emscripten 等无对应宿主接口的目标返回 `UNSUPPORTED`。
+
+`CREATED` 带有生成文件的绝对路径。`REQUESTED` 表示请求已进入系统或宿主的确认流程，`path_` 为空。缺少桌面目录或宿主当前不可用时返回相应错误。
+
+`HasDesktopShortcut(name, completion)` 按创建时使用的名称读取。回调收到 `true` 表示已存在，`false` 表示未找到。只提交了请求、仍待确认的移动端快捷方式不计为存在。查询错误可能直接返回或由异步回调返回。用 `Query(Capability::DESKTOP_SHORTCUT_QUERY)` 查询读取能力。Android 查询读取当前应用自己的已固定记录，宜从工作线程调用。HarmonyOS 的读取能力需要 6.1.1（API 24）或以上的 AppGallery Kit，低版本仍可按系统支持情况创建。 [HarmonyOS 快捷方式查询](https://developer.huawei.com/consumer/en/doc/harmonyos-references/store-productviewmanager/)
+
 ## 登录自启动
 
 用 `Query(Capability::LOGIN_STARTUP)` 查询能力，用 `GetLoginStartup()` 读取状态，用 `SetLoginStartup(bool)` 开启或关闭。这里管理当前用户登录时的应用启动。
@@ -352,8 +397,9 @@ auto item = system->AddTrayItem(tray, [](const TrayEvent& event) {
 
 ## 日历和提醒
 
-`Query(ScheduleCapability)` 分别检查日历读取、写入、系统提醒事项和应用通知。日历查询使用开始与结束时间区间，时间统一传入 `std::chrono::system_clock::time_point`。
+`Query(ScheduleCapability)` 分别检查日历读取 `READ_CALENDAR`、写入 `WRITE_CALENDAR`、系统提醒事项 `SYSTEM_REMINDER` 和应用通知 `LOCAL_NOTIFICATION`。日历查询使用开始与结束时间区间，时间统一传入 `std::chrono::system_clock::time_point`。
 
+- `ListCalendars()` 返回可见日历和写入标记，`GetCalendarEvents(start, end)` 读取区间内的事件，`AddCalendarEvent(event)` 创建事件并返回系统标识。系统提醒事项通过 `AddSystemReminder()` 写入。请求通知提交和最后结果分别由返回值和完成回调提供。
 - macOS / iOS 使用 EventKit。通过 `RequestScheduleAccess()` 在用户操作时请求授权。写入默认日历可用仅写权限，列出日历、查询事件或指定日历 ID 需要完整访问。宿主按系统版本配置 Calendar 和 Reminders 对应的 `Info.plist` 用途说明，以及 macOS 沙盒所需权限。
 - Android 使用 CalendarContract。在应用权限中授权读写日历后，可以列出日历、查询事件并创建带提前提醒的事件。没有唯一的主日历或可写日历时，调用方通过 `calendar_id_` 选择。提醒需要应用通知权限及已启用的提醒频道，用户可用 `OpenSettings(SettingsPage::THIS_APP)` 进入设置。关闭通知后仍可取消已安排的提醒。
 - `AddSystemReminder()` 在支持 EventKit 的平台写入系统提醒事项。`ScheduleLocalReminder()` 用应用通知实现提醒，并通过回调返回系统提交结果。同 ID 可更新，`CancelLocalReminder()` 取消待触发提醒。Android 在没有精确闹钟权限或提交时精确闹钟被拒绝的情况下使用非精确闹钟，设备重启后需要由宿主根据自己的持久数据重新安排。
@@ -373,9 +419,20 @@ xmake build -P components/platform platform_backend
 
 本实现包含基础系统信息、内存、临时目录、存储空间、系统时钟，以及动态可用的原生 NDK 电量和外部供电（API 13）与媒体音量读取（API 20）。蓝牙、Wi‑Fi、屏幕亮度、日历与提醒仍需接入 ArkTS 宿主桥接，当前能力查询返回不支持。鸿蒙旧机型的 Android 兼容运行和 HarmonyOS NDK 目标分开验收。
 
+鸿蒙桌面快捷方式需要 Stage 模型宿主接入一次。SDK 安装后的 `share/nxr/platform/harmonyos-host/desktop-shortcuts.ets` 提供 `CreateDesktopShortcutHandler`，由前台 `UIAbility` 传入上下文、沙盒内不超过 100 KB 的 PNG 或 WebP 图标路径和最终结果回调。应用已有的 Node-API 模块链接同一个 `NXR::platform_backend`，使用 `<platform/backend/impls/harmonyos/host/desktop-shortcut-binding.h>` 中的 `BindHarmonyDesktopShortcuts` 暴露绑定入口，并传入 ArkTS 处理函数和 `SupportsDesktopShortcutLookup()` 的结果。ArkTS 宿主使用 API 24 或以上 SDK 编译，按运行时实际功能查询。传入工厂返回的 `null` 表示设备不支持，Ability 离开前台时传入 `undefined` 解除绑定。业务层仍调用统一的 `CreateDesktopShortcut()` 和 `HasDesktopShortcut()`。宿主创建回调收到 AppGallery Kit 的最终结果码，零表示系统确认已添加。 [HarmonyOS AppGallery Kit](https://developer.huawei.com/consumer/en/doc/harmonyos-references/store-productviewmanager/)
+
 ## 验证
 
 桌面目标可用 `xmake test -P components/platform --group=platform-release` 执行发布测试组。Linux 托盘可用 `--nxr_platform_linux_tray=required` 在配置时要求 GIO，发布测试也会要求私有 D-Bus 集成通过。默认值 `auto` 按依赖启用，`disabled` 关闭 Linux 托盘构建。
+
+### 热路径与专项测试
+
+- 状态通知按主题查找监听者，通知分发过程中复用已发布的监听者快照。一条原生唤醒回调失败时，其他监听者仍会收到通知。状态事件移动新旧快照，时钟额外保留用于漂移判断的最近采样值。全局输入、快捷键和托盘只在队列由空变为非空时唤醒工作线程。
+- 文件监控交替复用两块快照缓冲区。扫描后按路径排序，再做线性差异比较。扫描失败时继续保留最近完整快照。Linux 进程与挂载清单直接借用 procfs 字段解析，跳过逐字段字符串分配。
+- `platform_status_relay_tests/status_relay` 验证不同主题的隔离、回调异常、回调内重新注册和并发分发。运行 `xmake run -P components/platform platform_status_relay_tests --benchmark` 可测量单主题和十六主题已注册时，每次分发的中位开销。该基准只测进程内分发。
+- `platform_desktop_shortcut_tests/desktop_shortcut` 验证真实快捷方式文件的目标、查询、同名冲突和并发创建。Android 用 `sh benchmark/platform/verify-android-desktop-shortcut.sh <SDK 安装目录> <模拟器序列号>` 验证确认前后和旧系统的查询结果。
+
+### SDK 与平台验收
 
 安装后可用独立消费项目验证 SDK。桌面使用本机工具链，交叉构建时为 CMake 指定与 SDK 一致的目标工具链。冒烟测试连续创建和释放 8 个后端，逐次确认时钟订阅交付初始快照、取消后释放回调对象，并检查文件监控的能力查询和错误返回是否一致。
 

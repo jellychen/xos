@@ -6,6 +6,7 @@
 #include "../../../../common/diagnostics/check.h"
 #include "../../../../common/numerics/checked-math.h"
 
+#include <array>
 #include <cstdint>
 #include <limits>
 
@@ -41,6 +42,37 @@ void TestNumerics() {
             CHECK(
                 XOS::Common::CheckedMultiply(first, second) ==
                 XOS::Common::CheckedCast<std::int8_t>(left * right));
+        }
+    }
+
+    // These operands exercise the signed and unsigned native-width overloads at runtime.
+    constexpr std::array signedCases{
+        std::numeric_limits<std::int32_t>::min(),
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        std::numeric_limits<std::int32_t>::max()};
+    for (const auto left : signedCases) {
+        for (const auto right : signedCases) {
+            const auto wide = static_cast<std::int64_t>(left);
+            CHECK(CheckedAdd(left, right) == CheckedCast<std::int32_t>(wide + right));
+            CHECK(CheckedSubtract(left, right) == CheckedCast<std::int32_t>(wide - right));
+            CHECK(CheckedMultiply(left, right) == CheckedCast<std::int32_t>(wide * right));
+        }
+        const auto wide = static_cast<std::int64_t>(left);
+        CHECK(CheckedCast<std::uint32_t>(left) == CheckedCast<std::uint32_t>(wide));
+        CHECK(CheckedCast<std::uint8_t>(left) == CheckedCast<std::uint8_t>(wide));
+    }
+    constexpr std::array unsignedCases{0U, 1U, 2U, 65536U, std::uint32_t{0xffffffff}};
+    for (const std::uint32_t left : unsignedCases) {
+        for (const std::uint32_t right : unsignedCases) {
+            const auto wide = static_cast<std::uint64_t>(left);
+            CHECK(CheckedAdd(left, right) == CheckedCast<std::uint32_t>(wide + right));
+            CHECK(CheckedMultiply(left, right) == CheckedCast<std::uint32_t>(wide * right));
+            const auto difference = static_cast<std::int64_t>(left) - right;
+            CHECK(CheckedSubtract(left, right) == CheckedCast<std::uint32_t>(difference));
         }
     }
 }

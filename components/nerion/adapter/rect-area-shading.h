@@ -117,7 +117,8 @@ void NxrAddAreaLights(
     bool areaCoat, float3 coatNormal, float coatRoughness, NXR_AREA_ACCUMULATOR coatRadiance,
 #endif
     NXR_AREA_ACCUMULATOR reflected) {
-    int rectangleCount = int(lighting.environment.w);
+    float packedCount = lighting.environment.w;
+    int rectangleCount = int(packedCount < 0.0 ? -packedCount - 1.0 : packedCount);
     if (rectangleCount > 0) {
         // The fit depends on the material and camera. Reuse it for all emitters at this pixel.
         float3x3 basis = NxrAreaFrame(normal, view);

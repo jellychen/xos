@@ -98,10 +98,40 @@ void TestParallel() {
     ParallelInvoke(
         {.max_concurrency_ = 1}, [&caller] { CHECK(std::this_thread::get_id() == caller); });
 
+    // The serial backend reports itself and delivers a single range regardless of grain size.
+    std::atomic<int> visited{0};
+    std::atomic<int> ranges{0};
+    ParallelForRanges(
+        0,
+        63,
+        [&](int begin, int end) {
+            visited.fetch_add(end - begin, std::memory_order_relaxed);
+            ranges.fetch_add(1, std::memory_order_relaxed);
+        },
+        {.grain_size_ = 3});
+    CHECK(visited.load() == 63);
+    if (!HasOneTbb()) {
+        CHECK(ranges.load() == 1);
+    }
+
     // Reject invalid scheduling options consistently on both backends.
     threw = false;
     try {
         ParallelFor(0, 2, [](int) { CHECK(false); }, {.grain_size_ = 0});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
+        ParallelFor(
+            0,
+            2,
+            [](int) { CHECK(false); },
+            {
+                .max_concurrency_ = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1,
+            });
     } catch (const std::invalid_argument&) {
         threw = true;
     }

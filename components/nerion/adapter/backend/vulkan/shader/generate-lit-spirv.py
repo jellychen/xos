@@ -96,6 +96,8 @@ def main():
         (backend.parents[2] / "glsl-screen-response.h").read_text(), "glslScreenResponse")
     environment = literal(
         (backend.parents[2] / "glsl-environment-radiance.h").read_text(), "glslEnvironmentRadiance")
+    environment_box = literal(
+        (backend.parents[2] / "environment-box-shading.h").read_text(), "environmentBoxShading")
     lighting = (backend.parents[2] / "scene-lighting.h").read_text()
     punctual = literal(
         (backend.parents[2] / "punctual-light-shading.h").read_text(), "punctualLightShading")
@@ -149,6 +151,7 @@ def main():
         + literal(area_light, "rectAreaShading")
         + literal(area_light, "rectAreaContribution")
         + environment
+        + environment_box
         + packed_response
         + "#ifdef NXR_SHADOWS\n"
         + f"#define NXR_SHADOW_FACES {shadow_capacity}\n"
@@ -390,14 +393,19 @@ void main() {
         (backend.parents[2] / "glsl-emissive-diffuse.h").read_text(), "glslEmissiveDiffuse")
     indirect_shader += literal(
         (backend.parents[2] / "glsl-screen-diffuse.h").read_text(), "glslScreenDiffuse")
+    history_source = (backend.parents[2] / "indirect-history-shading.h").read_text()
+    indirect_shader += literal(history_source, "glslIndirectHistoryInputs")
+    indirect_shader += "\n#ifdef NXR_GI_TEMPORAL\n"
+    indirect_shader += literal(history_source, "indirectHistoryKernel")
+    indirect_shader += "\n#endif\n" + literal(history_source, "glslIndirectHistoryMain")
     indirect_variants = tuple(
         ("indirect" + name.capitalize() + "Fragment", "frag",
          indirect_shader.replace("\n", f"\n#define NXR_GI_{name.upper()}\n", 1),
          f"postprocess/indirect-{name}-fragment-spirv.h")
-        for name in ("gather", "filter", "resolve"))
+        for name in ("gather", "filter", "resolve", "temporal"))
     reflection_shader = literal(
         (backend / "postprocess/screen-reflections.h").read_text(), "vulkanScreenReflections")
-    reflection_shader += packed_response + environment + literal(
+    reflection_shader += packed_response + environment + environment_box + literal(
         (backend.parents[2] / "glsl-screen-reflections.h").read_text(), "glslScreenReflections")
     reflection_variants = (("screenReflectionFragment", "frag", reflection_shader,
                            "postprocess/screen-reflection-fragment-spirv.h"),)

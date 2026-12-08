@@ -7,8 +7,16 @@
 #define NXR_SCENE_IBL_ENVIRONMENT_H
 
 #include "../texture.h"
+#include "../../postprocess/post-capture.h"
+
+#include <optional>
 
 namespace XOS::Nerion {
+
+class CubeRenderTarget;
+namespace Detail {
+class Compositor;
+}
 
 /**
  * @brief Assign a reusable prefiltered environment to Scene::environment_.
@@ -40,8 +48,8 @@ public:
 
     /**
      * @brief Borrow the linear RGBM cube atlas shared by the graphics backends.
-     * @return Immutable texture valid for the lifetime of this environment. A uniform environment
-     * uses one texel.
+     * @return Immutable uploaded texture, or null for a renderer-local environment capture.
+     * A uniform uploaded environment uses one texel.
      */
     [[nodiscard]] const std::shared_ptr<const Texture>& Atlas() const noexcept {
         return atlas_;
@@ -49,15 +57,29 @@ public:
 
 private:
 
+    friend class CubeRenderTarget;
+    friend class Detail::Compositor;
+
     /**
      * @brief Retain the computed texture for lazy GPU upload.
      */
     explicit Environment(std::shared_ptr<const Texture> atlas);
 
     /**
+     * @brief Identify a GPU environment captured and prefiltered by a CubeCamera.
+     * @param capture Logical name for the atlas published separately by every renderer.
+     */
+    explicit Environment(PostCapture capture);
+
+    /**
      * @brief Mirror-to-diffuse cubemap levels. The last level also supplies cosine irradiance.
      */
     std::shared_ptr<const Texture> atlas_;
+
+    /**
+     * @brief Linear radiance atlas to resolve on the renderer consuming this environment.
+     */
+    std::optional<PostCapture> capture_;
 };
 
 }  // namespace XOS::Nerion

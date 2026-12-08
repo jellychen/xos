@@ -94,9 +94,7 @@ void CheckCompletionLifetime() {
         const auto unused = BarrierCallback<int>(
             1,
             OnceCallback<void(std::vector<int>)>(
-                [retained = std::move(abandoned)](std::vector<int>) {
-                    CHECK(*retained == 0);
-                }));
+                [retained = std::move(abandoned)](std::vector<int>) { CHECK(*retained == 0); }));
         CHECK(unused && !dropped.expired());
     }
     CHECK(dropped.expired());
@@ -181,6 +179,19 @@ void CheckResultOwnershipAndFailure() {
 }
 
 }  // namespace
+
+/**
+ * @brief Invoke the rejected arrival of an already-completed empty barrier.
+ * @param closure Use the argument-free barrier when true.
+ * @details Runs in a subprocess because an arrival after completion terminates the process.
+ */
+void RunEmptyBarrierFailure(bool closure) {
+    if (closure) {
+        BarrierClosure(0, OnceCallback<void()>([] {})).Run();
+        return;
+    }
+    BarrierCallback<int>(0, OnceCallback<void(std::vector<int>)>([](std::vector<int>) {})).Run(1);
+}
 
 /**
  * @brief Run closure and typed barrier regressions.

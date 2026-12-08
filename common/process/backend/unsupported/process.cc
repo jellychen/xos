@@ -20,6 +20,14 @@ std::error_code CheckProcessLaunch() noexcept {
 }
 
 /**
+ * @brief Reject shell selection on hosts without a native child launcher.
+ * @return Unsupported-operation error.
+ */
+Result<std::filesystem::path, std::error_code> ProcessShellExecutable() {
+    return Result<std::filesystem::path, std::error_code>::Failure(CheckProcessLaunch());
+}
+
+/**
  * @brief Reject an unavailable child launch.
  * @param state Unused child state.
  * @param executable Unused target path.
@@ -50,9 +58,10 @@ ProcessExitResult WaitNative(
 /**
  * @brief Reject a native termination request on unsupported platforms.
  * @param state Unused child state.
+ * @param force Unused termination mode.
  * @return Operation-not-supported error.
  */
-std::error_code TerminateNative(const ProcessState& /*state*/) noexcept {
+std::error_code TerminateNative(const ProcessState& /*state*/, bool /*force*/) noexcept {
     return CheckProcessLaunch();
 }
 

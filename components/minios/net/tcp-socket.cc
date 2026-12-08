@@ -185,11 +185,11 @@ int Receive(Process& process, TcpStream& stream, const uint64_t* args, uint64_t 
     if (count <= 0) {
         return count == -kAgain && (flags & kDontWait) == 0 ? kWaitForIo : count;
     }
-    if (!process.space_.Allows(args[1], count, MemoryAccess::READ_WRITE)) {
+    if (!process.space_.PrepareWrite(args[1], count)) {
         return -kFault;
     }
     ReadTcp(stream, buffer, count);
-    static_cast<void>(process.space_.Write(args[1], buffer, count));
+    static_cast<void>(process.space_.WriteDirect(args[1], buffer, count));
     return count;
 }
 

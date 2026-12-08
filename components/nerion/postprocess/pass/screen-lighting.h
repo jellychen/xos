@@ -9,6 +9,7 @@
 #include "../screen-space-indirect-light-options.h"
 #include "../screen-space-ambient-occlusion-options.h"
 #include "../screen-space-reflection-options.h"
+#include "indirect-history-pass.h"
 
 #include <cstddef>
 #include <memory>
@@ -51,6 +52,11 @@ struct ScreenSpaceLightingPass {
      * @brief Immutable world-space light records shared by all samples of this View.
      */
     std::shared_ptr<const EmissiveLighting> emitters_{};
+
+    /**
+     * @brief Optional reduced-resolution history resolve for indirect irradiance.
+     */
+    std::optional<IndirectHistoryPass> history_{};
 };
 
 }  // namespace XOS::Nerion::Detail

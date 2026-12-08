@@ -44,7 +44,13 @@ struct ProcessLaunchSettings {
      * @brief Child endpoints in stdin, stdout, and stderr order.
      */
     std::array<ProcessHandle, 3> streams_{
-        kInheritProcessStream, kInheritProcessStream, kInheritProcessStream};
+        kInheritProcessStream,
+        kInheritProcessStream,
+        kInheritProcessStream};
+    /**
+     * @brief UTF-8 shell command supplied when the caller explicitly requests a shell.
+     */
+    std::optional<std::string_view> shell_command_;
 };
 
 }  // namespace XOS::Common::Detail

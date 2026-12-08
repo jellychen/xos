@@ -15,9 +15,9 @@ namespace XOS::Common::Tests {
  * @brief Verify observers can remove and add registrations during nested notification.
  */
 void TestObservers() {
-    int                       first  = 1;
-    int                       second = 2;
-    int                       third  = 3;
+    int                            first  = 1;
+    int                            second = 2;
+    int                            third  = 3;
     XOS::Common::ObserverList<int> observers;
     CHECK(observers.Add(first) && observers.Add(second));
     CHECK(!observers.Add(first));
@@ -44,6 +44,11 @@ void TestObservers() {
     observed.clear();
     observers.Notify([&](int& value) { observed.push_back(value); });
     CHECK((observed == std::vector<int>{3, 1}));
+    CHECK(!observers.Remove(second));
+    CHECK(observers.Remove(third));
+    observed.clear();
+    observers.Notify([&](int& value) { observed.push_back(value); });
+    CHECK(observed == (std::vector<int>{1}));
 }
 
 }  // namespace XOS::Common::Tests

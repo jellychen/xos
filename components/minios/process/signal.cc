@@ -9,6 +9,8 @@
 #include "arch/arm64/clock.h"
 #include "arch/arm64/signal-frame.h"
 #include "compat/aarch64/call.h"
+#include "process/futex.h"
+#include "process/ready-queue.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -211,8 +213,12 @@ int WaitForQueuedSignal(Thread& thread, const uint64_t* args) noexcept {
     }
 
     set &= ~kUnblockableSignals;
-    const SignalInfo info = Dequeue(thread, PendingSignals(thread) & set);
-    if (info.number_ != 0) {
+    const uint64_t pending = PendingSignals(thread) & set;
+    if (pending != 0) {
+        if (args[1] != 0 && !space.PrepareWrite(args[1], kSignalInfoSize)) {
+            return -kFault;
+        }
+        const SignalInfo info = Dequeue(thread, pending);
         if (args[1] != 0) {
             static_cast<void>(WriteUserSignalInfo(space, args[1], info));
         }
@@ -393,7 +399,7 @@ int SuspendForSignal(Thread& thread, uintptr_t input, uint64_t bytes) noexcept {
         return status;
     }
     thread.parked_call_ = ThreadState::SIGNAL;
-    thread.state_       = ThreadState::SIGNAL;
+    SetThreadState(thread, ThreadState::SIGNAL);
     return 0;
 }
 
@@ -425,6 +431,8 @@ uint64_t InterruptForSignal(Thread& thread, const SignalAction& action) noexcept
     if (!restart) {
         if (parked == ThreadState::SLEEP) {
             StoreSleepRemaining(thread);
+        } else if (parked == ThreadState::FUTEX) {
+            RemoveFutexWait(thread);
         }
         if (parked != ThreadState::SIGNAL && parked != ThreadState::FUTEX) {
             // Wait-like calls are parked with PC at their SVC, to retry after ordinary wakeup.

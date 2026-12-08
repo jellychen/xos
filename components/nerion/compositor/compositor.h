@@ -18,6 +18,7 @@
 #include <array>
 
 namespace XOS::Nerion {
+class CubeCamera;
 class TransitionView;
 }
 
@@ -76,6 +77,16 @@ public:
      */
     [[nodiscard]] const Frame&
     BuildUpdate(const View& root, PixelSize size, float pixelRatio, Color clearColor, bool hdr);
+
+    /**
+     * @brief Record six views and publish their linear color in one retained atlas.
+     * @param capture Mounted cube camera and shared destination.
+     * @param scene Scene sampled by each face.
+     * @param clearColor Fallback color when the scene has no explicit background.
+     * @return Update frame valid until the next compositor build.
+     */
+    [[nodiscard]] const Frame& BuildCube(
+        const CubeCamera& capture, const Scene& scene, Color clearColor);
 
     /**
      * @brief Paint a local Skia target of the supplied physical size without presenting.
@@ -217,6 +228,11 @@ private:
     SavedTargets saved_;
 
     /**
+     * @brief Preserve two atlas versions per live camera target on this renderer.
+     */
+    SavedTargets cube_captures_;
+
+    /**
      * @brief Program and application bindings for the renderer's selected custom curve.
      */
     std::shared_ptr<const ShaderOptions> custom_tone_mapping_;
@@ -251,6 +267,11 @@ private:
      * @brief Whether this plan updates drawable content as it walks the tree.
      */
     bool update_{};
+
+    /**
+     * @brief Omit presentation-dependent temporal sampling during a cube capture.
+     */
+    bool cube_capture_{};
 
     /**
      * @brief Whether this plan reads but does not advance temporal effects.

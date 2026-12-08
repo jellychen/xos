@@ -104,14 +104,16 @@ void ElementHost::TrackWebView(const std::shared_ptr<WebView>& browser) {
     }
     if (std::ranges::none_of(web_views_, [&](const auto& entry) { return entry.lock() == browser; })) {
         web_views_.push_back(browser);
+        Invalidate();
     }
 }
 
 /**
  * @brief Update browser placement independently of paint damage and tile reuse.
+ * @param canvas Bound window destination used to prepare imported page images.
  * @param scale Physical pixels per logical pixel.
  */
-void ElementHost::SynchronizeWebViews(float scale) {
+void ElementHost::SynchronizeWebViews(SkCanvas& canvas, float scale) {
     if (web_views_.empty() || window_->IsClosed()) {
         return;
     }
@@ -128,13 +130,13 @@ void ElementHost::SynchronizeWebViews(float scale) {
         const auto transform       = GetTransformToWindow(*view);
         const bool nativePlacement = transform && transform->isScaleTranslate() &&
                                      transform->getScaleX() > 0 && transform->getScaleY() > 0;
-        const auto clip =
-            nativePlacement && !window_->IsInputBlocked() ? GetVisibleAnchor(*view) : std::nullopt;
+        const auto clip = transform && !window_->IsInputBlocked()
+                              ? GetVisibleAnchor(*view) : std::nullopt;
         const auto bounds =
             nativePlacement
                 ? transform->mapRect(SkRect::MakeWH(view->bounds_.width(), view->bounds_.height()))
                 : SkRect::MakeEmpty();
-        view->Synchronize(*window_, bounds, clip.value_or(SkRect::MakeEmpty()), scale);
+        view->Synchronize(*window_, canvas, bounds, clip.value_or(SkRect::MakeEmpty()), scale);
     }
     std::erase_if(web_views_, [&](const auto& entry) {
         const auto view = entry.lock();
@@ -222,12 +224,15 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         }
         prepared = true;
     }
+    SynchronizeWebViews(canvas, metrics.scale_);
+    if (root != root_ || window_->IsClosed()) {
+        return;
+    }
     root->Paint(canvas);
     if (root != root_) {
         return;
     }
     const bool animatePopup = DrawPopup(canvas, timestamp);
-    SynchronizeWebViews(metrics.scale_);
     UpdatePointerCursor();
     if (auto focused = focused_.lock()) {
         if (!focused->CanReceiveFocus() || !GetTransformToWindow(*focused)) {
@@ -734,6 +739,17 @@ bool ElementHost::OnTextInput(const TextInputEvent& event) {
     }
     window_->UpdateTextInput();
     return true;
+}
+
+/**
+ * @brief Pass an untranslated key to the component owning scene focus.
+ * @param event Native key identity.
+ * @return True if the component owns the key's default behavior.
+ */
+bool ElementHost::OnKeyInput(const KeyEvent& event) {
+    const auto view = focused_.lock();
+    return view && view->CanReceiveFocus() && GetTransformToWindow(*view) &&
+           view->OnKeyInput(event);
 }
 
 /**

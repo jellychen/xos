@@ -4,7 +4,9 @@
  */
 
 #include <service/service.h>
+#include <service/system-support.h>
 
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -42,6 +44,50 @@ bool CheckWake(XOS::Service::EventLoop& loop) {
 }
 
 /**
+ * @brief Verify capabilities and startup failures without entering the event loop.
+ */
+bool CheckListeners(XOS::Service::EventLoop& loop) {
+    using namespace XOS::Service;
+    const auto invalid = std::make_error_code(std::errc::invalid_argument);
+    constexpr std::array plain{
+        Protocol::HTTP, Protocol::WEBSOCKET, Protocol::DNS, Protocol::NTP,
+        Protocol::MQTT, Protocol::SMTP, Protocol::IMAP, Protocol::POP3,
+    };
+    constexpr std::array secure{
+        Protocol::HTTPS, Protocol::WSS, Protocol::SMTPS, Protocol::IMAPS,
+        Protocol::POP3S, Protocol::SSH, Protocol::SFTP,
+    };
+    for (const auto protocol : plain) {
+        if (!loop.Supports(protocol)) {
+            return false;
+        }
+    }
+    bool allSecure = true;
+    for (const auto protocol : secure) {
+        allSecure &= loop.Supports(protocol);
+    }
+    const auto expected = allSecure ? XOS::SystemSupport::SUPPORTED
+                                    : XOS::SystemSupport::PARTIALLY_SUPPORTED;
+    return IsCurrentSystemSupported() == expected &&
+           loop.ListenHttp({}, {}).error_ == invalid &&
+           loop.ListenHttps({}, {}, {}).error_ == invalid &&
+           loop.ListenWebSocket({}, {}).error_ == invalid &&
+           loop.ListenWss({}, {}, {}).error_ == invalid &&
+           loop.ListenDns({}, {}).error_ == invalid &&
+           loop.ListenSmtp({}, {}).error_ == invalid &&
+           loop.ListenSmtps({}, {}, {}).error_ == invalid &&
+           loop.ListenImap({}, {}).error_ == invalid &&
+           loop.ListenImaps({}, {}, {}).error_ == invalid &&
+           loop.ListenPop3({}, {}).error_ == invalid &&
+           loop.ListenPop3s({}, {}, {}).error_ == invalid &&
+           (!loop.Supports(Protocol::SSH) || loop.ListenSsh({}, {}, {}, {}).error_ == invalid) &&
+           (!loop.Supports(Protocol::SFTP) || loop.ListenSftp({}, {}, {}, {}).error_ == invalid) &&
+           loop.ListenNtp({0, ""}).error_ == invalid &&
+           loop.ListenMqtt({0, "invalid-ip"}).error_ == invalid &&
+           ServeHttp({}, {}) == invalid;
+}
+
+/**
  * @brief Prepare the fixture's credential bytes before registering its listeners.
  */
 std::string ReadFixture(const std::filesystem::path& path) {
@@ -62,8 +108,8 @@ int main(int argc, char** argv) {
     const auto         owner = std::this_thread::get_id();
     Service::EventLoop loop(65);
     std::uintptr_t     activeWebSocket = 0;
-    if (!loop.Supports(Service::Protocol::HTTP) || !loop.Supports(Service::Protocol::DNS) ||
-        !loop.Supports(Service::Protocol::WEBSOCKET)) {
+    if (!CheckListeners(loop)) {
+        std::cerr << "Unexpected listener capability or startup validation\n";
         return 9;
     }
     if (!CheckWake(loop)) {
@@ -71,11 +117,15 @@ int main(int argc, char** argv) {
         return 12;
     }
 
-    unsigned errors = 0;
+    unsigned       errors          = 0;
+    std::uintptr_t dnsListenerId   = 0;
+    bool           dnsErrorMatched = false;
     if (loop.SetErrorHandler([&](std::uintptr_t id, std::error_code error) {
             CheckThread(owner);
             if (id != 0 && error == std::errc::permission_denied) {
                 ++errors;
+            } else if (error == std::errc::io_error) {
+                dnsErrorMatched = id == dnsListenerId;
             }
         })) {
         return 8;
@@ -90,6 +140,10 @@ int main(int argc, char** argv) {
             throw std::system_error(std::make_error_code(std::errc::permission_denied));
         } else if (request.target_ == "/errors") {
             response.body_ = std::to_string(errors);
+        } else if (request.target_ == "/dns-error") {
+            response.body_ = dnsErrorMatched ? "matched" : "unmatched";
+        } else if (request.target_ == "/websocket-state") {
+            response.body_ = activeWebSocket == 0 ? "closed" : "open";
         } else if (request.target_ == "/push") {
             if (const auto error = loop.SendWebSocket(activeWebSocket, "push")) {
                 throw std::system_error(error);
@@ -113,6 +167,9 @@ int main(int argc, char** argv) {
             activeWebSocket = 0;
         } else if (
             event == Service::WebSocketEvent::TEXT || event == Service::WebSocketEvent::BINARY) {
+            if (payload == "throw") {
+                throw std::runtime_error("fixture WebSocket handler failed");
+            }
             const bool binary = event == Service::WebSocketEvent::BINARY;
             if (const auto error = loop.SendWebSocket(connection, payload, binary)) {
                 throw std::system_error(error);
@@ -127,6 +184,9 @@ int main(int argc, char** argv) {
     const auto standalone = loop.ListenWebSocket({}, websocket, filter);
     const auto dns        = loop.ListenDns({}, [&](const Service::DnsQuestion& question) {
         CheckThread(owner);
+        if (question.name_ == "failure.test.") {
+            throw std::system_error(std::make_error_code(std::errc::io_error));
+        }
         Service::DnsReply reply;
         if (question.name_ == "example.test." && question.class_ == 1) {
             if (question.type_ == 1) {
@@ -148,6 +208,7 @@ int main(int argc, char** argv) {
                   << dns.error_.message() << '\n';
         return 1;
     }
+    dnsListenerId = dns.id_;
 
     // A failed bind must leave all original listeners working.
     if (loop.ListenHttp({regular.port_}, http)) {
@@ -165,7 +226,10 @@ int main(int argc, char** argv) {
         inbox.push_back({static_cast<std::uint32_t>(inbox.size() + 1), message.data_});
         return true;
     };
-    const auto recipients = [](std::string_view address) { return address == "me@example.test"; };
+    const auto recipients = [&](std::string_view address) {
+        CheckThread(owner);
+        return address == "me@example.test";
+    };
     const Service::EventLoop::MailboxHandler mailbox = [&](std::string_view name,
                                                            std::string_view key) {
         CheckThread(owner);
@@ -177,7 +241,10 @@ int main(int argc, char** argv) {
     const auto imap = loop.ListenImap({}, mailbox);
     const auto pop3 = loop.ListenPop3({}, mailbox);
     const auto ntp  = loop.ListenNtp({});
-    const auto mqtt = loop.ListenMqtt({});
+    const auto mqtt = loop.ListenMqtt({}, [&](std::string_view user, std::string_view password) {
+        CheckThread(owner);
+        return user.empty() && password.empty();
+    });
     if (!smtp || !imap || !pop3 || !ntp || !mqtt) {
         return 7;
     }
@@ -185,6 +252,8 @@ int main(int argc, char** argv) {
     Service::ListenResult https{};
     Service::ListenResult wss{};
     Service::ListenResult smtps{};
+    Service::ListenResult imaps{};
+    Service::ListenResult pop3s{};
     Service::ListenResult ssh{};
     Service::ListenResult sftp{};
     if (argc >= 3) {
@@ -207,9 +276,12 @@ int main(int argc, char** argv) {
             https = loop.ListenHttps({}, memory, http, websocket, filter);
             wss   = loop.ListenWss({}, memory, websocket, filter);
             smtps = loop.ListenSmtps({}, identity, deliver, recipients);
-            if (!https || !wss || !smtps) {
+            imaps = loop.ListenImaps({}, memory, mailbox);
+            pop3s = loop.ListenPop3s({}, memory, mailbox);
+            if (!https || !wss || !smtps || !imaps || !pop3s) {
                 std::cerr << https.error_.message() << ' ' << wss.error_.message() << ' '
-                          << smtps.error_.message() << '\n';
+                          << smtps.error_.message() << ' ' << imaps.error_.message() << ' '
+                          << pop3s.error_.message() << '\n';
                 return 5;
             }
         }
@@ -224,7 +296,8 @@ int main(int argc, char** argv) {
             if (keyBytes.empty()) {
                 return 11;
             }
-            const auto auth    = [](std::string_view user, std::string_view password) {
+            const auto auth    = [&](std::string_view user, std::string_view password) {
+                CheckThread(owner);
                 return user == "me" && password == "secret";
             };
             ssh = loop.ListenSsh(
@@ -251,7 +324,8 @@ int main(int argc, char** argv) {
     std::cout << regular.port_ << ' ' << standalone.port_ << ' ' << dns.port_ << ' ' << ipv6.port_
               << ' ' << https.port_ << ' ' << wss.port_ << ' ' << smtp.port_ << ' ' << imap.port_
               << ' ' << pop3.port_ << ' ' << ntp.port_ << ' ' << mqtt.port_ << ' ' << smtps.port_
-              << ' ' << ssh.port_ << ' ' << sftp.port_ << std::endl;
+              << ' ' << imaps.port_ << ' ' << pop3s.port_ << ' ' << ssh.port_ << ' ' << sftp.port_
+              << std::endl;
     if (const auto error = loop.Run()) {
         std::cerr << error.message() << '\n';
         return 6;

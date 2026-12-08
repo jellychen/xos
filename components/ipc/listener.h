@@ -62,6 +62,15 @@ public:
 
 private:
 
+    friend class TextServer;
+
+    /**
+     * @brief Accepts a stream until a deadline or background shutdown.
+     * @param deadline Time limit and optional shutdown flag.
+     * @return Connected channel or error with the listener still owned.
+     */
+    [[nodiscard]] Result<Channel> AcceptWithDeadline(Detail::IoDeadline deadline);
+
     /**
      * @brief Adopts a bound backend.
      * @param native Exclusive ownership of the listening backend.

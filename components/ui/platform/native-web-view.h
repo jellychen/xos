@@ -9,12 +9,23 @@
 #include "web-navigation-state.h"
 
 #include "include/core/SkRect.h"
+#include "include/core/SkRefCnt.h"
+#include "include/core/SkSize.h"
 
 #include <functional>
 #include <optional>
 #include <string_view>
 
 class SkImage;
+class SkCanvas;
+
+namespace XOS::UI {
+struct KeyEvent;
+struct PointerEvent;
+struct TextInputEvent;
+struct TextInputState;
+enum class TextInputQuery;
+}
 
 namespace XOS::UI::Detail {
 
@@ -127,6 +138,97 @@ public:
      * @brief Move native keyboard focus into the browser.
      */
     virtual void Focus() = 0;
+
+    /**
+     * @brief Leave browser focus when the UI scene changes its focused element.
+     */
+    virtual void Blur() {}
+
+    /**
+     * @brief Forward a localized pointer event to a scene-backed browser.
+     * @param event Pointer coordinates relative to the browser viewport.
+     * @param viewport Untransformed layout size in logical pixels.
+     * @return True when the browser handled the event.
+     */
+    virtual bool HandlePointer(const PointerEvent& event, SkSize viewport) {
+        static_cast<void>(event);
+        static_cast<void>(viewport);
+        return false;
+    }
+
+    /**
+     * @brief Clear native hover after the pointer exits the hosted viewport.
+     */
+    virtual void LeavePointer() noexcept {}
+
+    /**
+     * @brief Send a physical key to an in-scene browser.
+     * @param event Native key event before editing-command translation.
+     * @return True when the browser consumed it.
+     */
+    virtual bool HandleKey(const KeyEvent& event) {
+        static_cast<void>(event);
+        return false;
+    }
+
+    /**
+     * @brief Send a platform text-input event to the focused page editor.
+     * @param event Committed text, preedit change, or edit operation.
+     * @return True when the browser handled the event.
+     */
+    virtual bool HandleTextInput(const TextInputEvent& event) {
+        static_cast<void>(event);
+        return false;
+    }
+
+    /**
+     * @brief Clear unfinished composition while preserving browser focus.
+     */
+    virtual void CancelTextComposition() noexcept {}
+
+    /**
+     * @brief Read the editable page's context for the window input method.
+     * @param query Information needed by the caller.
+     * @return The editor state in browser-local coordinates.
+     */
+    [[nodiscard]] virtual TextInputState QueryTextInputState(TextInputQuery query) const;
+
+    /**
+     * @brief Notify the window when the page changes the native input context.
+     * @param callback UI-thread notification for the current browser registration.
+     */
+    virtual void SetInputStateObserver(std::function<void()> callback) {
+        static_cast<void>(callback);
+    }
+
+    /**
+     * @brief Report that the owning scene can receive desktop keyboard focus.
+     * @param focused True when the native window has keyboard focus.
+     */
+    virtual void SetWindowKeyboardFocused(bool focused) {
+        static_cast<void>(focused);
+    }
+
+    /**
+     * @brief Report whether the browser participates in Skia scene drawing.
+     * @return True for a browser that exports frames to this window.
+     */
+    [[nodiscard]] virtual bool ComposesInScene() const noexcept { return false; }
+
+    /**
+     * @brief Notify the element when a new page frame is ready to import.
+     * @param invalidate Callback on the owning UI thread.
+     */
+    virtual void SetSceneInvalidator(std::function<void()> invalidate) {
+        static_cast<void>(invalidate);
+    }
+
+    /**
+     * @brief Prepare the current image with the native window context bound.
+     * @param canvas Window canvas, before tile recording starts.
+     * @return Image safe to cache and draw in the current scene.
+     */
+    [[nodiscard]] virtual sk_sp<SkImage> PrepareScene(SkCanvas& canvas);
 
     /**
      * @brief Enable native input while keeping the document and its pixels alive.

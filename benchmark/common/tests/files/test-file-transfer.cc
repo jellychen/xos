@@ -5,14 +5,18 @@
 
 #include "../../../../common/files/file.h"
 #include "../../../../common/diagnostics/check.h"
+#include "../../../../common/files/atomic-file-writer.h"
+#include "../../../../common/files/mapped-file.h"
 #include "../../../../common/files/temporary-directory.h"
 #include "../../../../common/files/util.h"
+#include "../../../../common/memory/shared-memory-region.h"
 #include "../../../../common/process/process.h"
 #include "../equal-bytes.h"
 #include "../run-tests.h"
 
 #include <array>
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <string_view>
 
@@ -87,7 +91,7 @@ void CheckAppendTransfers(const std::filesystem::path& path) {
         return;
     }
     CHECK(opened);
-    auto& file = opened.GetValue();
+    auto&      file       = opened.GetValue();
     const auto positioned = file.WriteAtBestEffort(0, kPayload);
     CHECK(positioned.bytes_ == 0 && positioned.error_ == std::errc::operation_not_supported);
     CHECK(file.WriteBestEffort(kPayload).IsComplete(kPayload.size()));
@@ -97,6 +101,33 @@ void CheckAppendTransfers(const std::filesystem::path& path) {
     const std::span appended(bytes.GetValue());
     CHECK(EqualBytes(appended.first(kPayload.size()), kPayload));
     CHECK(EqualBytes(appended.last(kPayload.size()), kPayload));
+}
+
+/**
+ * @brief Verify that failed publication preserves the destination and removes staging entries.
+ * @param root Private directory where the test creates the destination.
+ */
+void CheckAtomicPublication(const std::filesystem::path& root) {
+    const auto parent      = root / "atomic-publication";
+    const auto destination = parent / "destination-directory";
+    CHECK(std::filesystem::create_directory(parent));
+    CHECK(std::filesystem::create_directory(destination));
+    CHECK(WriteFileAtomically(destination / "keep", kPayload));
+    {
+        auto writer = AtomicFileWriter::Open(destination);
+        CHECK(writer);
+        auto& staging = writer.GetValue();
+        CHECK(staging.Publish() == std::errc::operation_not_permitted);
+        CHECK(!staging.Write(kPayload) && !staging.Flush());
+        CHECK(staging.Flush() == std::errc::bad_file_descriptor);
+        CHECK(staging.Write(kPayload) == std::errc::bad_file_descriptor);
+        CHECK(staging.Publish());
+    }
+    CHECK(!WriteFileAtomically(destination, kPayload));
+    CHECK(!WriteFileAtomically({}, kPayload));
+    const auto kept = ReadFile(destination / "keep", kPayload.size());
+    CHECK(kept && EqualBytes(kept.GetValue(), kPayload));
+    CHECK(std::distance(std::filesystem::directory_iterator(parent), {}) == 1);
 }
 
 }  // namespace
@@ -124,10 +155,10 @@ int RunFileTransferLimitChild(const char* directory) {
     CHECK(std::signal(SIGXFSZ, SIG_IGN) != SIG_ERR && setrlimit(RLIMIT_FSIZE, &limits) == 0);
 
     const std::filesystem::path root(directory);
-    const auto path = root / "partial-write";
+    const auto                  path = root / "partial-write";
     auto opened = File::Open(path, {FileAccess::READ_WRITE, FileDisposition::CREATE_EXCLUSIVE});
     CHECK(opened);
-    auto& file = opened.GetValue();
+    auto&                        file = opened.GetValue();
     std::array<std::uint8_t, 32> input;
     input.fill(73);
     const auto sequential = file.WriteBestEffort(input);
@@ -146,15 +177,42 @@ int RunFileTransferLimitChild(const char* directory) {
         CHECK(written.GetValue().empty());
     } else {
         CHECK(written.GetValue().size() == kLimit);
-        CHECK(EqualBytes(std::span(written.GetValue()).subspan(5),
-                             std::span(input).first(kPositionedProgress)));
+        CHECK(EqualBytes(
+            std::span(written.GetValue()).subspan(5), std::span(input).first(kPositionedProgress)));
     }
 
     const auto destination = root / "atomic-original";
     const auto replacement = WriteFileAtomically(destination, input);
     CHECK(!replacement && replacement.GetError() == sequential.error_);
+    {
+        auto writer = AtomicFileWriter::Open(destination);
+        CHECK(writer);
+        auto& staging = writer.GetValue();
+        CHECK(staging.Write(input) == sequential.error_);
+        CHECK(staging.Write(kPayload) == sequential.error_);
+        CHECK(staging.Flush() == sequential.error_);
+        CHECK(staging.Publish() == std::errc::operation_not_permitted);
+    }
     const auto original = ReadFile(destination, kPayload.size());
     CHECK(original && EqualBytes(original.GetValue(), kPayload));
+
+    // A disjoint mapping must report a growth failure before exposing any bytes.
+    auto mappingSource = File::Open(destination, {FileAccess::READ_WRITE});
+    CHECK(mappingSource);
+    const auto extent = MappedFile::Map(
+        std::move(mappingSource).GetValue(),
+        {kLimit + 1, 4},
+        MappedFile::Access::READ_WRITE_EXTEND);
+    CHECK(!extent && extent.GetError() == std::errc::file_too_large);
+    const auto afterMapping = ReadFile(destination, kPayload.size());
+    CHECK(afterMapping && EqualBytes(afterMapping.GetValue(), kPayload));
+
+    // A region that cannot reserve its backing length must leave the staging directory empty.
+    const auto staging = root / "shared-memory-staging";
+    CHECK(std::filesystem::create_directory(staging));
+    const auto region = SharedMemoryRegion::Create(kLimit + 1, staging);
+    CHECK(!region && region.GetError() == std::errc::file_too_large);
+    CHECK(std::filesystem::is_empty(staging));
     return 0;
 }
 #endif
@@ -169,19 +227,21 @@ void TestFileTransfer(const char* argvZero) {
     const auto& root = temporary.GetValue().Path();
     CheckTransfers(root / "transfer");
     CheckAppendTransfers(root / "transfer-append");
+    CheckAtomicPublication(root);
 #ifdef _WIN32
     static_cast<void>(argvZero);
 #else
     CHECK(WriteFileAtomically(root / "atomic-original", kPayload));
     const std::array<std::string_view, 2> args{"--file-transfer-limit-child", root.native()};
-    auto child = Process::Launch(ExecutablePath(argvZero), args);
+    auto                                  child = Process::Launch(ExecutablePath(argvZero), args);
     if (!child && child.GetError() == std::errc::operation_not_supported) {
         return;
     }
     CHECK(child);
     const auto status = child.GetValue().WaitUntil(Deadline::After(std::chrono::seconds(5)));
-    CHECK(status && status.GetValue().kind_ == Process::ExitKind::EXITED &&
-              status.GetValue().code_ == 0);
+    CHECK(
+        status && status.GetValue().kind_ == Process::ExitKind::EXITED &&
+        status.GetValue().code_ == 0);
 #endif
 }
 

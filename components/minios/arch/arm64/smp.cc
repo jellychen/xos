@@ -5,6 +5,8 @@
 
 #include "arch/arm64/smp.h"
 
+#include "kernel/placement.h"
+
 #include "arch/arm-common/virt-interrupt.h"
 #include "arch/arm64/boot-system.h"
 #include "arch/arm64/clock.h"
@@ -18,21 +20,10 @@
  */
 extern "C" void MiniOSSecondaryEntry() noexcept;
 
-/**
- * @brief Constructs the CPU table in previously reserved boot RAM.
- * @param size Byte count already checked against the reserved range.
- * @param storage Aligned physical address of the allocation.
- * @return Address where the CPU table is constructed.
- */
-inline void* operator new[](size_t size, void* storage) noexcept {
-    static_cast<void>(size);
-    return storage;
-}
-
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// Workers only enter EL0, capture exceptions and exchange mailboxes. CPU 0 uses the linker stack.
+// Workers run EL0, local queries and mailbox handoffs. CPU 0 uses the linker stack.
 constexpr size_t kSecondaryStack = 4096;
 // Wake a worker without confusing dispatch with the SGI that requests preemption.
 constexpr unsigned kDispatchInterrupt = 2;
@@ -199,6 +190,15 @@ unsigned CpuCount() noexcept {
 }
 
 /**
+ * @brief Keeps the frame allocator above the framebuffer and any secondary CPU records.
+ * @return Exclusive end of the reserved boot layout.
+ */
+uintptr_t CpuStorageEnd() noexcept {
+    const uintptr_t end = reinterpret_cast<uintptr_t>(g_cpus + g_cpuCount);
+    return end > kExtraCpuRam ? end : kExtraCpuRam;
+}
+
+/**
  * @brief Reads the logical CPU identifier installed by the assembly entry.
  * @return Dense index into the boot CPU table.
  */
@@ -318,14 +318,17 @@ void NotifyCpu(unsigned cpu) noexcept {
  * @param space Stable borrowed user mappings.
  * @param frame Staged user registers.
  * @param fpsimd Staged FP and SIMD registers.
+ * @param identity Stable ID and ABI information for local queries.
  */
 void QueueCpuWork(
-    unsigned             cpu,
-    const AddressSpace&  space,
-    const UserContext&   frame,
-    const FpsimdContext& fpsimd) noexcept {
+    unsigned                 cpu,
+    const AddressSpace&      space,
+    const UserContext&       frame,
+    const FpsimdContext&     fpsimd,
+    const UserQueryIdentity& identity) noexcept {
     CpuWork& work     = g_cpus[cpu].work_;
     work.space_       = &space;
+    work.identity_    = identity;
     work.frame_       = frame;
     work.fpsimd_      = fpsimd;
     work.synchronous_ = false;
@@ -355,12 +358,12 @@ void ReleaseCpuWork(unsigned cpu) noexcept {
 }
 
 /**
- * @brief Handles a dispatch wakeup or captures the trap that finished a worker slice.
+ * @brief Handles a local syscall or captures the trap that finished a worker slice.
  * @param frame Interrupted user registers.
  * @param irq True for an interrupt rather than a synchronous exception.
  * @return True if the boot CPU needs the result of this slice.
  */
-bool RecordWorkerTrap(const UserContext& frame, bool irq) noexcept {
+bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
     CpuWork& work = g_cpus[CpuIndex()].work_;
     if (irq) {
         const unsigned token     = BeginVirtInterrupt();
@@ -373,8 +376,15 @@ bool RecordWorkerTrap(const UserContext& frame, bool irq) noexcept {
         work.expired_ = interrupt == kVirtualTimerIrq;
         EndVirtInterrupt(token);
     } else {
+        uint64_t syndrome;
+        asm volatile("mrs %0, esr_el1" : "=r"(syndrome));
+        if ((syndrome >> 26) == 0x15 && TryUserQuery(work.identity_, *work.space_, frame)) {
+            // Retain the current time slice, page tables and FP register ownership.
+            return false;
+        }
         StopWorkerTimer();
-        asm volatile("mrs %0, esr_el1; mrs %1, far_el1" : "=r"(work.syndrome_), "=r"(work.fault_));
+        work.syndrome_ = syndrome;
+        asm volatile("mrs %0, far_el1" : "=r"(work.fault_));
         work.synchronous_ = true;
     }
     work.frame_ = frame;

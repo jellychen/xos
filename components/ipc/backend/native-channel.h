@@ -7,6 +7,7 @@
 #define XOS_IPC_BACKEND_NATIVE_CHANNEL_H
 
 #include "../channel.h"
+#include "io-deadline.h"
 
 #include <algorithm>
 #include <array>
@@ -38,7 +39,7 @@ public:
      * @return Received byte count, zero on end of stream, or an error.
      */
     [[nodiscard]] Result<std::size_t>
-    ReadBuffered(std::span<std::uint8_t> target, Common::Deadline deadline, bool readingHeader) {
+    ReadBuffered(std::span<std::uint8_t> target, IoDeadline deadline, bool readingHeader) {
         if (read_offset_ == read_size_) {
             if (!readingHeader || !prefer_lookahead_) {
                 return Read(target, deadline);
@@ -49,8 +50,8 @@ public:
             }
             read_offset_ = 0;
             read_size_   = loaded.GetValue();
-        } else if (deadline.IsExpired()) {
-            return Result<std::size_t>::Failure(std::make_error_code(std::errc::timed_out));
+        } else if (const auto error = deadline.Error()) {
+            return Result<std::size_t>::Failure(error);
         }
 
         // A native read can contain a body and the beginning of a later frame.
@@ -77,7 +78,7 @@ public:
      */
     [[nodiscard]] virtual Result<std::size_t> Read(
         std::span<std::uint8_t> target,
-        Common::Deadline        deadline) = 0;
+        IoDeadline              deadline) = 0;
 
     /**
      * @brief Writes from two ordered spans, at least one of which is nonempty.
@@ -89,7 +90,7 @@ public:
     [[nodiscard]] virtual Result<std::size_t> Write(
         std::span<const std::uint8_t> prefix,
         std::span<const std::uint8_t> body,
-        Common::Deadline              deadline) = 0;
+        IoDeadline                    deadline) = 0;
 
 private:
 
@@ -113,8 +114,8 @@ private:
  * @return Owned connection or an error.
  */
 [[nodiscard]] Result<std::unique_ptr<NativeChannel>> ConnectNative(
-    const Endpoint&  endpoint,
-    Common::Deadline deadline);
+    const Endpoint& endpoint,
+    IoDeadline      deadline);
 
 /**
  * @brief Waits before another connection attempt on a supported target.

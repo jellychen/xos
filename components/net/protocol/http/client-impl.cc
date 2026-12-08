@@ -118,7 +118,10 @@ std::future<void> Client::Impl::DownloadToFileAsync(
         auto file = std::make_unique<Detail::Transfer::FileDownload>();
         file->destination = std::filesystem::absolute(destination, error);
         if (error) {
-            throw Error(ErrorKind::FILE_STORAGE, "Resolve HTTP download destination: " + error.message());
+            throw Error(
+                ErrorKind::FILE_STORAGE,
+                "Resolve HTTP download destination: " + error.message(),
+                error);
         }
         auto result = file->promise.get_future();
         Enqueue(std::make_unique<Detail::Transfer>(
@@ -323,21 +326,26 @@ void Client::Impl::StartReadyWork(Detail::HttpReactor& reactor) {
  * @brief Persist cookie changes and settle a finished transfer.
  * @param transfer Transfer state being attached or finalized.
  * @param result Final libcurl result code.
+ * @param failure Earlier transfer failure, if the reactor could not finish the exchange.
  */
 void Client::Impl::CompleteTransfer(
     Detail::Transfer& transfer, CURLcode result, std::exception_ptr failure) {
     const bool cancelled = transfer.StopRequested();
+    std::exception_ptr cookieFailure;
     try {
         // Received headers can update session cookies before a transfer fails or is stopped.
         cookies_.Save(cookie_handle_.get(), transfer.ReceivedCookie());
-        if (!cancelled && !failure) {
-            transfer.Complete(result);
-        }
     } catch (...) {
-        failure = std::current_exception();
+        cookieFailure = std::current_exception();
     }
     if (cancelled) {
         failure = Detail::HttpCancellation();
+    } else if (!failure) {
+        try {
+            transfer.Complete(result, cookieFailure);
+        } catch (...) {
+            failure = std::current_exception();
+        }
     }
     if (failure) {
         transfer.Fail(std::move(failure));

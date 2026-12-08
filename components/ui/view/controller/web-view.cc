@@ -7,6 +7,9 @@
 
 #include "../base/element-host.h"
 
+#include "include/core/SkCanvas.h"
+#include "include/core/SkSamplingOptions.h"
+
 #include <algorithm>
 
 namespace XOS::UI {
@@ -213,11 +216,17 @@ bool WebView::OnFrame(Window::Clock::time_point timestamp) {
 /**
  * @brief Create a browser for visible content or update its existing viewport.
  * @param window Owning native window.
+ * @param canvas Bound window destination used to prepare the scene image.
  * @param bounds Entire browser viewport in logical pixels.
  * @param clip Visible portion in logical pixels.
  * @param scale Window pixel scale.
  */
-void WebView::Synchronize(Window& window, const SkRect& bounds, const SkRect& clip, float scale) {
+void WebView::Synchronize(
+    Window&       window,
+    SkCanvas&     canvas,
+    const SkRect& bounds,
+    const SkRect& clip,
+    float         scale) {
     if (status_ == Status::DETACHED && !clip.isEmpty()) {
         status_ = Status::STARTING;
         native_ = window.CreateNativeWebView(
@@ -235,29 +244,81 @@ void WebView::Synchronize(Window& window, const SkRect& bounds, const SkRect& cl
         } else {
             BindNavigationCallbacks();
             static_cast<void>(native_->SetUserAgent(custom_user_agent_));
+            if (native_->ComposesInScene()) {
+                native_->SetSceneInvalidator([weak = weak_from_this(), generation = generation_] {
+                    if (const auto element = weak.lock()) {
+                        auto& view = static_cast<WebView&>(*element);
+                        if (view.generation_ == generation) {
+                            view.Invalidate();
+                        }
+                    }
+                });
+                native_->SetInputStateObserver([weak = weak_from_this(), generation = generation_] {
+                    if (const auto element = weak.lock()) {
+                        auto& view = static_cast<WebView&>(*element);
+                        if (view.generation_ == generation && view.interaction_focused_ &&
+                            view.registered_host_ && view.GetHost() == view.registered_host_) {
+                            view.registered_host_->window_->UpdateTextInput();
+                        }
+                    }
+                });
+            }
         }
     }
     if (status_ == Status::UNAVAILABLE) {
         native_.reset();
+        scene_image_.reset();
         return;
     }
     if (native_) {
-        float opacity = 1;
-        for (const Element* element = this; element; element = element->parent_) {
-            opacity *= element->GetOpacity();
+        const auto browser = native_;
+        const bool scene   = browser->ComposesInScene();
+        float      opacity = 1;
+        if (!scene) {
+            for (const Element* element = this; element; element = element->parent_) {
+                opacity *= element->GetOpacity();
+            }
         }
-        native_->SetOpacity(opacity);
-        native_->SetInputEnabled(IsEnabled());
+        browser->SetOpacity(opacity);
+        browser->SetInputEnabled(IsEnabled());
+        if (scene) {
+            browser->SetWindowKeyboardFocused(window.HasNativeKeyboardFocus());
+        }
         if (foreground_pending_) {
             foreground_pending_ = false;
-            native_->SetForeground(foreground_.get(), foreground_bounds_);
+            browser->SetForeground(foreground_.get(), foreground_bounds_);
         }
-        native_->Place(bounds, clip, scale);
+        if (scene) {
+            browser->Place(SkRect::MakeWH(bounds_.width(), bounds_.height()), clip, scale);
+        } else {
+            browser->Place(bounds, bounds.isEmpty() ? SkRect::MakeEmpty() : clip, scale);
+        }
         if (document_pending_) {
-            document_pending_  = false;
-            const auto browser = native_;
+            document_pending_ = false;
             browser->Navigate(content_, html_);
         }
+        if (scene && native_ == browser) {
+            auto image = browser->PrepareScene(canvas);
+            if (image != scene_image_) {
+                scene_image_ = std::move(image);
+                MarkPaintDirty();
+            }
+        }
+    }
+}
+
+/**
+ * @brief Draw the prepared page in ordinary Skia paint order.
+ * @param canvas Window canvas or tile picture recorder.
+ * @param bounds Local browser viewport.
+ */
+void WebView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    if (scene_image_) {
+        canvas.drawImageRect(scene_image_, bounds, SkSamplingOptions(SkFilterMode::kLinear));
+    }
+    if (native_ && native_->ComposesInScene() && foreground_) {
+        canvas.drawImageRect(
+            foreground_, foreground_bounds_, SkSamplingOptions(SkFilterMode::kLinear));
     }
 }
 
@@ -309,6 +370,7 @@ void WebView::Detach(ElementHost& host) noexcept {
         registered_host_ = nullptr;
         ++generation_;
         native_.reset();
+        scene_image_.reset();
         status_             = Status::DETACHED;
         document_pending_   = true;
         foreground_pending_ = static_cast<bool>(foreground_);
@@ -328,9 +390,88 @@ bool WebView::AcceptsFocus() const noexcept {
  * @param focused True on focus entry.
  */
 void WebView::OnFocusChanged(bool focused) {
-    if (focused && native_) {
-        native_->Focus();
+    if (const auto browser = native_) {
+        if (focused) {
+            browser->Focus();
+        } else {
+            browser->Blur();
+        }
     }
+}
+
+/**
+ * @brief Deliver an event while retaining the browser through native dispatch.
+ * @param event View-local pointer input.
+ * @return True when delivered to the browser.
+ */
+bool WebView::OnPointer(const PointerEvent& event) {
+    const auto browser = native_;
+    return browser &&
+           browser->HandlePointer(event, SkSize::Make(bounds_.width(), bounds_.height()));
+}
+
+/**
+ * @brief Forward a logical pointer exit to the native browser.
+ */
+void WebView::OnPointerLeave() noexcept {
+    if (const auto browser = native_) {
+        browser->LeavePointer();
+    }
+}
+
+/**
+ * @brief Offer raw input to the page while retaining its adapter during callback dispatch.
+ * @param event Native key event.
+ * @return True if the browser consumed it.
+ */
+bool WebView::OnKeyInput(const KeyEvent& event) {
+    const auto browser = native_;
+    if (!browser || !registered_host_ || !browser->ComposesInScene()) {
+        return false;
+    }
+    // Focus and the first key can arrive in one native event batch before the next scene paint.
+    browser->SetWindowKeyboardFocused(registered_host_->window_->HasNativeKeyboardFocus());
+    return browser->HandleKey(event);
+}
+
+/**
+ * @brief Apply a native input-method event to the page's current editing target.
+ * @param event Platform text input.
+ * @return True when accepted by the browser.
+ */
+bool WebView::OnTextInput(const TextInputEvent& event) {
+    const auto browser = native_;
+    return browser && browser->HandleTextInput(event);
+}
+
+/**
+ * @brief Retire composition when the platform ends the native input session.
+ */
+void WebView::CancelTextComposition() noexcept {
+    if (const auto browser = native_) {
+        browser->CancelTextComposition();
+    }
+}
+
+/**
+ * @brief Read a full page editor snapshot for input-method adapters.
+ * @return Editor state or a disabled context.
+ */
+TextInputState WebView::GetTextInputState() const {
+    return QueryTextInputState(TextInputQuery::FULL);
+}
+
+/**
+ * @brief Obtain just the context needed by a native adapter.
+ * @param query Requested text or geometry.
+ * @return Current browser editor state.
+ */
+TextInputState WebView::QueryTextInputState(TextInputQuery query) const {
+    const auto browser = native_;
+    if (!browser || !registered_host_ || !registered_host_->window_->HasNativeKeyboardFocus()) {
+        return {};
+    }
+    return browser->QueryTextInputState(query);
 }
 
 }

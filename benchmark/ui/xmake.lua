@@ -88,7 +88,7 @@ target("ui_tests")
     set_default(false)
     add_deps("ui")
     add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc",
-        "tests/large-editor-native.cc")
+        "tests/large-editor-native.cc", "tests/native-web-view.cc")
     if is_plat("macosx") then
         add_files("tests/appkit-*.mm")
         add_mxflags("-fobjc-arc", {force = true})
@@ -96,10 +96,22 @@ target("ui_tests")
         add_files("tests/win32-*.cc")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00")
     elseif is_plat("linux") then
+        add_rules("xos.ui.linux-glib")
         add_files("tests/x11-input.cc", "tests/wayland-input.cc", "tests/wayland-configure-client.cc")
-        add_files("tests/wayland-ime-client.cc", "tests/egl-recovery.cc")
+        add_files("tests/wayland-ime-client.cc", "tests/egl-recovery.cc", "tests/linux-event-poll.cc")
         add_syslinks("Xtst")
         add_ldflags("-Wl,--wrap=eglMakeCurrent", "-Wl,--wrap=eglSwapBuffers", {force = true})
+        add_tests("linux-event-poll", {runargs = {"--linux-event-poll"}})
     end
     add_tests("ui")
 target_end()
+
+if is_plat("linux") then
+    target("ui_wpe_frame_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("ui")
+        add_rules("xos.ui.linux-glib")
+        add_files("tests/wpe-frame-test.cc")
+    target_end()
+end

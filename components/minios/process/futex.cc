@@ -8,6 +8,9 @@
 #include "abi/futex.h"
 #include "abi/syscall.h"
 #include "arch/arm64/clock.h"
+#include "arch/arm64/physical-pages.h"
+#include "kernel/placement.h"
+#include "process/ready-queue.h"
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
@@ -16,10 +19,75 @@ namespace {
 using namespace Abi;
 
 /**
+ * @brief FIFO of private futex waiters whose keys hash to the same slot.
+ */
+struct FutexBucket {
+    /**
+     * @brief First and last waiting thread, null when empty.
+     */
+    Thread* first_;
+    Thread* last_;
+};
+
+// CPU 0 serializes the compare-and-park, enqueue, wake, and requeue operations.
+constexpr unsigned     kSmallBucketCount = 32;
+constinit FutexBucket  g_smallBuckets[kSmallBucketCount]{};
+constinit FutexBucket* g_buckets    = g_smallBuckets;
+constinit unsigned     g_bucketMask = kSmallBucketCount - 1;
+
+/**
+ * @brief Hashes both parts of a private futex key into an existing bucket.
+ * @param process Owner of the user address, affecting the hash and equality.
+ * @param address Four-byte-aligned user address.
+ * @return Bucket that may also contain waiters with different keys.
+ */
+FutexBucket& BucketFor(const Process& process, uintptr_t address) noexcept {
+    uint64_t key = (address >> 2) ^ (reinterpret_cast<uintptr_t>(&process) * 0x9e3779b97f4a7c15ull);
+    key ^= key >> 30;
+    key *= 0xbf58476d1ce4e5b9ull;
+    key ^= key >> 27;
+    key *= 0x94d049bb133111ebull;
+    return g_buckets[(key ^ (key >> 31)) & g_bucketMask];
+}
+
+/**
+ * @brief Appends a detached thread after all older waiters in the bucket.
+ * @param bucket Hash bucket for the address and owning process.
+ * @param thread Thread whose futex key has been initialized.
+ */
+void AppendWaiter(FutexBucket& bucket, Thread& thread) noexcept {
+    thread.futex_previous_ = bucket.last_;
+    if (bucket.last_ != nullptr) {
+        bucket.last_->futex_next_ = &thread;
+    } else {
+        bucket.first_ = &thread;
+    }
+    bucket.last_ = &thread;
+}
+
+/**
+ * @brief Detaches a known waiter without changing its saved futex arguments.
+ * @param bucket Bucket currently linking the thread.
+ * @param thread Linked waiter being removed or requeued.
+ */
+void DetachWaiter(FutexBucket& bucket, Thread& thread) noexcept {
+    if (thread.futex_previous_ != nullptr) {
+        thread.futex_previous_->futex_next_ = thread.futex_next_;
+    } else {
+        bucket.first_ = thread.futex_next_;
+    }
+    if (thread.futex_next_ != nullptr) {
+        thread.futex_next_->futex_previous_ = thread.futex_previous_;
+    } else {
+        bucket.last_ = thread.futex_previous_;
+    }
+    thread.futex_previous_ = nullptr;
+    thread.futex_next_     = nullptr;
+}
+
+/**
  * @brief Wakes matching waiters, then optionally moves later waiters to the second key.
  * @param process Address space defining both private keys.
- * @param threads Scheduler thread slots.
- * @param count Slot count.
  * @param address Source futex address.
  * @param wakes Maximum number to wake with a successful wait result.
  * @param mask Bitset matched against each waiter.
@@ -29,29 +97,37 @@ using namespace Abi;
  */
 int WakeOrRequeue(
     const Process& process,
-    Thread*        threads,
-    unsigned       count,
     uintptr_t      address,
     unsigned       wakes,
     uint32_t       mask,
     unsigned       requeue = 0,
     uintptr_t      target  = 0) noexcept {
-    int affected = 0;
-    for (unsigned index = 0; index < count && (wakes != 0 || requeue != 0); ++index) {
-        Thread& other = threads[index];
-        if (other.state_ != ThreadState::FUTEX || other.process_ != &process ||
-            other.futex_ != address || (other.futex_mask_ & mask) == 0) {
+    FutexBucket& source      = BucketFor(process, address);
+    FutexBucket& destination = requeue != 0 ? BucketFor(process, target) : source;
+    int          affected    = 0;
+    for (Thread* pending = source.first_; pending != nullptr && (wakes != 0 || requeue != 0);) {
+        Thread& other = *pending;
+        pending       = other.futex_next_;
+        if (other.process_ != &process || other.futex_ != address ||
+            (other.futex_mask_ & mask) == 0) {
             continue;
         }
         if (wakes != 0) {
             --wakes;
+            DetachWaiter(source, other);
+            other.futex_               = 0;
+            other.futex_mask_          = 0;
             other.frame_.registers_[0] = 0;
-            other.deadline_            = 0;
             other.parked_call_         = ThreadState::FREE;
-            other.state_               = ThreadState::RUNNABLE;
+            SetThreadState(other, ThreadState::RUNNABLE);
+            other.deadline_ = 0;
         } else {
             --requeue;
             other.futex_ = target;
+            if (&destination != &source) {
+                DetachWaiter(source, other);
+                AppendWaiter(destination, other);
+            }
         }
         ++affected;
     }
@@ -109,14 +185,41 @@ int FutexDeadline(
 }  // namespace
 
 /**
+ * @brief Reserves a power-of-two bucket count scaled with the available thread slots.
+ * @param capacity Maximum configured threads, including the small fallback.
+ */
+void InitializeFutexQueues(unsigned capacity) noexcept {
+    unsigned count = kSmallBucketCount;
+    while (count <= capacity / 2) {
+        count *= 2;
+    }
+    if (count > kSmallBucketCount) {
+        if (void* storage = ReserveBootRam(count * sizeof(FutexBucket)); storage != nullptr) {
+            g_buckets    = new (storage) FutexBucket[count]{};
+            g_bucketMask = count - 1;
+        }
+    }
+}
+
+/**
+ * @brief Unlinks a parked wait before another kernel path resolves or discards it.
+ * @param thread Thread to unlink if it is waiting on a futex.
+ */
+void RemoveFutexWait(Thread& thread) noexcept {
+    if (thread.futex_mask_ != 0) {
+        DetachWaiter(BucketFor(*thread.process_, thread.futex_), thread);
+        thread.futex_      = 0;
+        thread.futex_mask_ = 0;
+    }
+}
+
+/**
  * @brief Serializes the compare-and-park or wake decision on the single kernel CPU.
  * @param thread Caller and futex address-space owner.
- * @param threads All scheduler slots.
- * @param count Slot count.
  * @param args Futex arguments, unchanged from EL0.
  * @return Number of affected waiters, negated error, or kParkOnFutex.
  */
-int WaitOnFutex(Thread& thread, Thread* threads, unsigned count, const uint64_t* args) noexcept {
+int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
     const unsigned operation = args[1] & ~(kFutexPrivate | kFutexRealtime);
     const bool     realtime  = (args[1] & kFutexRealtime) != 0;
     if (args[0] % 4 != 0 || (realtime && operation != kFutexWaitBitset)) {
@@ -146,13 +249,13 @@ int WaitOnFutex(Thread& thread, Thread* threads, unsigned count, const uint64_t*
         thread.futex_      = args[0];
         thread.futex_mask_ = mask;
         thread.deadline_   = deadline;
-        thread.state_      = ThreadState::FUTEX;
+        AppendWaiter(BucketFor(process, args[0]), thread);
+        SetThreadState(thread, ThreadState::FUTEX);
         return kParkOnFutex;
     }
     case kFutexWake:
     case kFutexWakeBitset:
-        return args[2] <= INT32_MAX ? WakeOrRequeue(process, threads, count, args[0], args[2], mask)
-                                    : -kInvalid;
+        return args[2] <= INT32_MAX ? WakeOrRequeue(process, args[0], args[2], mask) : -kInvalid;
     case kFutexRequeue:
     case kFutexCompareRequeue:
         if (args[2] > INT32_MAX || args[3] > INT32_MAX || args[4] % 4 != 0 || args[0] == args[4]) {
@@ -164,8 +267,7 @@ int WaitOnFutex(Thread& thread, Thread* threads, unsigned count, const uint64_t*
         if (operation == kFutexCompareRequeue && actual != static_cast<uint32_t>(args[5])) {
             return -kAgain;
         }
-        return WakeOrRequeue(
-            process, threads, count, args[0], args[2], UINT32_MAX, args[3], args[4]);
+        return WakeOrRequeue(process, args[0], args[2], UINT32_MAX, args[3], args[4]);
     default: return -kNotImplemented;
     }
 }
@@ -173,16 +275,10 @@ int WaitOnFutex(Thread& thread, Thread* threads, unsigned count, const uint64_t*
 /**
  * @brief Wakes one waiter after clearing the exiting thread's TID.
  * @param process Address space containing the word.
- * @param threads Scheduler slots.
- * @param count Number of slots.
  * @param address Cleared user word.
  */
-void WakeFutexJoiner(
-    const Process& process,
-    Thread*        threads,
-    unsigned       count,
-    uintptr_t      address) noexcept {
-    static_cast<void>(WakeOrRequeue(process, threads, count, address, 1, UINT32_MAX));
+void WakeFutexJoiner(const Process& process, uintptr_t address) noexcept {
+    static_cast<void>(WakeOrRequeue(process, address, 1, UINT32_MAX));
 }
 
 }  // namespace XOS::MiniOS::Detail

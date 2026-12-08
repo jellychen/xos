@@ -45,6 +45,7 @@
 #include "animation-blend-fixture.h"
 #include "world-line-benchmark.h"
 #include "rect-area-fixture.h"
+#include "cube-camera-fixture.h"
 #include "skin-state-fixture.h"
 #include "asset-lifetime-fixture.h"
 #include "avif-fixture.h"
@@ -12458,6 +12459,14 @@ int main(int argc, char** argv) {
         // Capture per-light inverse distance, cutoff and cone attenuation.
         bool punctualDecay = false;
         bool rectAreaLight = false;
+        // Select the initial or updated realtime cube reference.
+        std::optional<unsigned> cubeCapture;
+        // Select a linear PBR reflection frame baked from the cube capture.
+        std::optional<unsigned> cubeEnvironment;
+        // Measure warm cube updates with the same fixed browser fixture.
+        bool cubeEnvironmentBenchmark = false;
+        // Capture two viewing positions with and without the local environment box.
+        bool environmentBox = false;
         bool assetLifetimes = false;
         // Select the glTF clearcoat reference and its independent lighting modes.
         std::optional<bool> clearcoatReference;
@@ -12679,6 +12688,14 @@ int main(int argc, char** argv) {
                 punctualDecay = true;
             } else if (argument == "--rect-area-light") {
                 rectAreaLight = true;
+            } else if (argument == "--cube-camera" || argument == "--cube-camera-updated") {
+                cubeCapture = argument == "--cube-camera" ? 0 : 1;
+            } else if (argument == "--cube-environment" || argument == "--cube-environment-updated") {
+                cubeEnvironment = argument == "--cube-environment" ? 0 : 1;
+            } else if (argument == "--cube-environment-bench") {
+                cubeEnvironmentBenchmark = true;
+            } else if (argument == "--environment-box") {
+                environmentBox = true;
             } else if (argument == "--asset-lifetimes") {
                 assetLifetimes = true;
             } else if (argument == "--clearcoat" || argument == "--clearcoat-ibl") {
@@ -13869,6 +13886,25 @@ int main(int argc, char** argv) {
             WritePpm(XOS::Nerion::test::CaptureRectAreaLights(renderer), output);
             return 0;
         }
+        if (cubeCapture) {
+            Expect(!output.empty(), "The cube camera reference requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureCubeCamera(renderer)[*cubeCapture], output);
+            return 0;
+        }
+        if (cubeEnvironmentBenchmark) {
+            static_cast<void>(XOS::Nerion::test::CaptureCubeEnvironment(renderer, true));
+            return 0;
+        }
+        if (cubeEnvironment) {
+            Expect(!output.empty(), "The cube environment reference requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureCubeEnvironment(renderer)[*cubeEnvironment], output);
+            return 0;
+        }
+        if (environmentBox) {
+            Expect(!output.empty(), "The environment box reference requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureEnvironmentBox(renderer), output);
+            return 0;
+        }
         if (referenceColorSpace || litReference) {
             Expect(!output.empty(), "The Three.js reference scene requires --output=FILE");
             WritePpm(
@@ -14073,6 +14109,9 @@ int main(int argc, char** argv) {
             TestRetainedViews(renderer);
         }
 #endif
+        static_cast<void>(XOS::Nerion::test::CaptureCubeCamera(renderer));
+        static_cast<void>(XOS::Nerion::test::CaptureCubeEnvironment(renderer));
+        static_cast<void>(XOS::Nerion::test::CaptureEnvironmentBox(renderer));
         std::cout << "Scene, geometry, depth, textures, morph and skin, lit materials, shadows, "
                      "opacity, transmission, and composition passed\n";
         return 0;

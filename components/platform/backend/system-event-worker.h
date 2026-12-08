@@ -49,8 +49,11 @@ public:
         try {
             std::lock_guard lock(mutex_);
             if (!stopped_ && events_.size() < capacity_) {
+                const bool needsWake = events_.empty();
                 events_.push_back(std::move(event));
-                ready_.notify_one();
+                if (needsWake) {
+                    ready_.notify_one();
+                }
             }
         } catch (...) {
             // An allocation failure must not escape into a native callback.
@@ -127,7 +130,9 @@ private:
             }
             lock.lock();
             active_ = false;
-            ready_.notify_all();
+            if (stopped_) {
+                ready_.notify_all();
+            }
         }
     }
 

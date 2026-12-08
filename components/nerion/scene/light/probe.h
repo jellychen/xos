@@ -37,6 +37,7 @@ public:
      * @param cube Loaded cube in Three.js face order. Source RGB is decoded to linear light.
      * @param intensity Multiplier applied after the bake.
      * @return Shared scene node with independent coefficients. The source cube may be released.
+     * @throws std::invalid_argument If the cube only has renderer-local GPU faces.
      * @details Call on an asset worker for large cubes. The CPU projection is independent of
      * the renderer, and alpha and atlas padding play no part in radiance integration.
      */

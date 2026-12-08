@@ -5,6 +5,7 @@
 
 #include "texture-cache.h"
 #include "image-transfer.h"
+#include "scene-target.h"
 
 #include <algorithm>
 #include <bit>
@@ -14,6 +15,11 @@
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/**
+ * @brief Distinguish a frame target index from an uploaded image index in a descriptor tuple.
+ */
+constexpr auto cubeTargetBit = std::size_t{1} << (std::numeric_limits<std::size_t>::digits - 1);
 
 /**
  * @brief Map the material's normalized addressing mode to Vulkan.
@@ -238,9 +244,15 @@ void VulkanTextureCache::PrepareDescriptors(
     images.reserve(imageCount);
     writes.reserve(imageCount);
     const auto write = [&](std::size_t set, std::uint32_t binding, std::size_t image) {
-        const auto& texture = *frame.images_[image];
-        images.push_back(
-            {texture.sampler_, texture.image_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        if (image & cubeTargetBit) {
+            const auto target = static_cast<unsigned>(image ^ cubeTargetBit);
+            images.push_back({frame.cube_sampler_, frame.cube_images_.at(target)->color_.view_,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        } else {
+            const auto& texture = *frame.images_[image];
+            images.push_back(
+                {texture.sampler_, texture.image_.view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        }
         writes.push_back(
             {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
              .dstSet          = frame.descriptors_[set],
@@ -265,16 +277,18 @@ void VulkanTextureCache::PrepareDescriptors(
  * @brief Pack new pixels and retain descriptors for distinct basic and lit material bindings.
  * @param plan Recorded data used to prepare the current pass or submission.
  * @param frame Frame data for the current submission.
+ * @param targets Frame-slot attachments borrowed for rendered material cubes.
  * @param basic Layout for the basic texture descriptor bindings.
  * @param lit Lit material configuration or its descriptor layout.
  * @param postTexture Optional extra texture uploaded by the same transfer path.
  * @return Resident image view of the extra texture, or VK_NULL_HANDLE.
  */
 VkImageView VulkanTextureCache::Prepare(
-    const Frame&                         plan,
-    VulkanTextureFrame&                  frame,
-    VkDescriptorSetLayout                basic,
-    VkDescriptorSetLayout                lit,
+    const Frame&                                       plan,
+    VulkanTextureFrame&                                frame,
+    std::span<const std::shared_ptr<VulkanSceneTarget>> targets,
+    VkDescriptorSetLayout                              basic,
+    VkDescriptorSetLayout                              lit,
     const std::shared_ptr<const Texture>& postTexture) {
     material_data_.Collect();
     std::erase_if(images_, [](const auto& entry) { return entry.first.expired(); });
@@ -345,13 +359,28 @@ VkImageView VulkanTextureCache::Prepare(
     }
     const auto basicCount = next.size();
     std::map<std::array<std::size_t, vulkanLitMapCount>, std::size_t> sets;
+    std::unordered_map<unsigned, std::shared_ptr<VulkanSceneTarget>> cubeImages;
     // View and shadow commands can share a descriptor for the same stored draw packet.
-    const auto prepareLit = [&](std::size_t index, const std::shared_ptr<const Texture>& environment) {
-        const auto& material = plan.draws_[index].Material();
-        const auto& data = material_data_.Get(MaterialDataLayout{material.Standard()});
-        const auto  maps = VulkanLitMaps(material, environment, data);
+    const auto prepareLit = [&](std::size_t index,
+                                const std::shared_ptr<const Texture>& environment,
+                                const DrawPass* pass) {
+        const auto& draw     = plan.draws_[index];
+        const auto& material = draw.Material();
+        const auto& data     = material_data_.Get(MaterialDataLayout{material.Standard()});
+        const auto  maps     = VulkanLitMaps(material, environment, data, draw.cube_target_.has_value());
+        const auto  captured = pass
+            ? pass->SampledEnvironment(draw.cube_target_, bool(material.EnvironmentAtlas()))
+            : std::nullopt;
         std::array<std::size_t, vulkanLitMapCount> key;
-        std::ranges::transform(maps, key.begin(), [&](const auto* map) { return retain(*map); });
+        for (std::size_t binding = 0; binding < maps.size(); ++binding) {
+            if (binding == vulkanEnvironmentMap && captured) {
+                const auto target = *captured;
+                key[binding] = cubeTargetBit | target;
+                cubeImages.try_emplace(target, targets[target]);
+            } else {
+                key[binding] = retain(*maps[binding]);
+            }
+        }
         const auto [entry, added] = sets.try_emplace(key, frame.next_lit_maps_.size());
         if (added) {
             frame.next_lit_maps_.push_back(key);
@@ -371,11 +400,12 @@ VkImageView VulkanTextureCache::Prepare(
                 ++i;
                 continue;
             }
-            prepareLit(i, pass->environment_);
+            prepareLit(i, pass->environment_, pass);
             const auto binding = frame.draws_[i++];
             // Placements of one material share all sampled images in this view. Preserve any
             // binding already assigned when a different pass prepared part of this range.
             while (i < end && frame.draws_[i] <= basicCount &&
+                   plan.draws_[i].cube_target_ == draw.cube_target_ &&
                    plan.draws_[i].material_.Shares(draw.material_)) {
                 frame.draws_[i++] = binding;
             }
@@ -386,7 +416,7 @@ VkImageView VulkanTextureCache::Prepare(
         const auto end = shadow->standalone_first_ + shadow->standalone_count_;
         for (auto index = shadow->standalone_first_; index < end; ++index) {
             if (plan.draws_[index].Material().UsesSurfaceShader()) {
-                prepareLit(index, {});
+                prepareLit(index, {}, nullptr);
             }
         }
     }
@@ -430,7 +460,7 @@ VkImageView VulkanTextureCache::Prepare(
         }
     }
     if (frame.material_image_count_ != materialCount || frame.basic_count_ != basicCount ||
-        frame.lit_maps_ != frame.next_lit_maps_ ||
+        frame.lit_maps_ != frame.next_lit_maps_ || frame.cube_images_ != cubeImages ||
         !std::ranges::equal(
             std::span{frame.images_}.first(materialCount), std::span{next}.first(materialCount))) {
         frame.descriptors_.clear();
@@ -439,6 +469,10 @@ VkImageView VulkanTextureCache::Prepare(
     frame.lit_maps_.swap(frame.next_lit_maps_);
     frame.basic_count_          = basicCount;
     frame.material_image_count_ = materialCount;
+    frame.cube_images_          = std::move(cubeImages);
+    if (!frame.cube_images_.empty()) {
+        frame.cube_sampler_ = Sampler(TextureSampling{});
+    }
     next.clear();
     frame.next_lit_maps_.clear();
     if (frame.descriptors_.size() != basicCount + frame.lit_maps_.size()) {

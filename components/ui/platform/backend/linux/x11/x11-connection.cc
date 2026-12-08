@@ -5,6 +5,8 @@
 
 #include "x11-connection.h"
 
+#include "../event-poll.h"
+
 #include "x11-clipboard.h"
 #include "x11-pointer-input.h"
 #include "x11-window.h"
@@ -306,6 +308,9 @@ EGLDisplay X11Connection::GetEglDisplay() noexcept {
  */
 bool X11Connection::Pump(std::chrono::milliseconds timeout) {
     using XOS::Common::EventLooper;
+    if (LinuxEventPoll::DispatchPending()) {
+        timeout = std::chrono::milliseconds::zero();
+    }
     if (auto* looper = EventLooper::Current(); looper && looper->DispatchHostEvents()) {
         timeout = std::chrono::milliseconds::zero();
     }
@@ -346,15 +351,17 @@ bool X11Connection::Pump(std::chrono::milliseconds timeout) {
             pollfd{xcb_get_file_descriptor(connection_), POLLIN, 0},
             pollfd{host ? host->GetHostDescriptor() : -1, POLLIN, 0},
         };
-        poll(
-            descriptors.data(),
-            descriptors.size(),
-            static_cast<int>(clipboard_->GetWait(timeout).count()));
+        LinuxEventPoll wait(descriptors);
+        wait.Wait(clipboard_->GetWait(timeout));
         if (descriptors[0].revents & (POLLHUP | POLLERR | POLLNVAL)) {
             return false;
         }
-        if (host && (descriptors[1].revents & POLLIN)) {
-            host->DispatchHostEvents();
+        wait.Dispatch();
+        if (descriptors[1].revents & POLLIN) {
+            if (auto* looper = EventLooper::Current();
+                looper && looper->GetHostDescriptor() == descriptors[1].fd) {
+                looper->DispatchHostEvents();
+            }
         }
     }
     clipboard_->Expire();

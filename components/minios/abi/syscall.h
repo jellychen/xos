@@ -350,6 +350,46 @@ enum class Syscall : uint64_t {
      * @brief Waits on or wakes a word in the calling process.
      */
     FUTEX,
+    /**
+     * @brief Starts a process with explicit POSIX spawn attributes in x5.
+     */
+    SPAWN_WITH_ATTRIBUTES,
+    /**
+     * @brief Starts a detached thread whose stack is reclaimed at exit.
+     */
+    CREATE_DETACHED_THREAD,
+    /**
+     * @brief Marks an existing native thread as detached.
+     */
+    DETACH_THREAD,
+    /**
+     * @brief Updates a thread's priority in its current scheduling policy.
+     */
+    SCHED_SETPARAM,
+    /**
+     * @brief Sets a thread's scheduling policy and priority together.
+     */
+    SCHED_SETSCHEDULER,
+    /**
+     * @brief Reads a thread's scheduling policy.
+     */
+    SCHED_GETSCHEDULER,
+    /**
+     * @brief Reads a thread's scheduling priority.
+     */
+    SCHED_GETPARAM,
+    /**
+     * @brief Reads the maximum priority of the selected policy.
+     */
+    SCHED_GET_PRIORITY_MAX,
+    /**
+     * @brief Reads the minimum priority of the selected policy.
+     */
+    SCHED_GET_PRIORITY_MIN,
+    /**
+     * @brief Reads the round-robin quantum.
+     */
+    SCHED_RR_GET_INTERVAL,
 };
 
 // Positive error values returned negated by syscalls.

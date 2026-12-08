@@ -83,6 +83,7 @@ void CheckReproducibility() {
     CHECK(boundary() != 0);
     CHECK(!generator.GetRandBits(65) && generator.GetRandBits(0).GetValue() == 0);
     CHECK(!generator.RandRange(2, 2) && !generator.RandRange(1, 5, 0));
+    CHECK(generator.RandRange(1, 5, -1).GetError() == std::errc::invalid_argument);
     CHECK(generator.RandInt(
         std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()));
 }
@@ -110,6 +111,7 @@ void CheckSampling() {
     const std::array zero{0.0, 0.0, 0.0};
     CHECK(!generator.Choices(3, 1, zero));
     std::array values{1, 2, 3, 4, 5};
+    CHECK(generator.Choice(std::span<const int>{}).GetError() == std::errc::invalid_argument);
     CHECK(generator.Choice(std::span<const int>(values)));
     generator.Shuffle(std::span<int>(values));
     std::sort(values.begin(), values.end());
@@ -233,6 +235,50 @@ void CheckDistributions() {
 }
 
 /**
+ * @brief Verify degenerate distributions, rejected domains and finite-result constraints.
+ */
+void CheckDistributionBoundaries() {
+    using XOS::Common::Random::Generator;
+    constexpr auto kInfinity = std::numeric_limits<double>::infinity();
+    constexpr auto kNaN      = std::numeric_limits<double>::quiet_NaN();
+    constexpr auto kLargest  = std::numeric_limits<double>::max();
+    Generator      generator(42);
+
+    CHECK(generator.Triangular(4, 4).GetValue() == 4);
+    const auto extremePeak = generator.Triangular(-kLargest, kLargest, 0);
+    CHECK(extremePeak && std::isfinite(extremePeak.GetValue()));
+    const auto defaultPeak = generator.Triangular(1, 2);
+    CHECK(defaultPeak && defaultPeak.GetValue() >= 1 && defaultPeak.GetValue() <= 2);
+    CHECK(generator.ExpoVariate(-0.5).GetValue() < 0);
+    CHECK(generator.Gauss(5, 0).GetValue() == 5);
+    CHECK(generator.NormalVariate(-3, 0).GetValue() == -3);
+    const auto exponentialOverflow = generator.LogNormalVariate(kLargest, 0);
+    CHECK(!exponentialOverflow && exponentialOverflow.GetError() == std::errc::result_out_of_range);
+
+    // Invalid inputs must leave the next successful pseudorandom draw unchanged.
+    const auto state = generator.GetState();
+    CHECK(!generator.Triangular(kInfinity, 2));
+    CHECK(!generator.Triangular(1, kInfinity));
+    CHECK(!generator.Triangular(1, 2, kNaN));
+    CHECK(!generator.Triangular(1, 2, 0) && !generator.Triangular(1, 2, 3));
+    CHECK(!generator.ExpoVariate(kInfinity));
+    CHECK(!generator.Gauss(kNaN, 1) && !generator.Gauss(0, -1));
+    CHECK(!generator.NormalVariate(0, kInfinity));
+    CHECK(!generator.LogNormalVariate(0, -1));
+    CHECK(!generator.GammaVariate(0, 1) && !generator.GammaVariate(1, -1));
+    CHECK(!generator.BetaVariate(-1, 1) && !generator.BetaVariate(1, kNaN));
+    CHECK(!generator.ParetoVariate(kNaN));
+    CHECK(!generator.WeibullVariate(0, 1) && !generator.WeibullVariate(1, 0));
+    CHECK(!generator.VonMisesVariate(kInfinity, 1) && !generator.VonMisesVariate(0, -1));
+    Generator restored;
+    CHECK(!restored.SetState(state) && generator.Random() == restored.Random());
+
+    CHECK(generator.BinomialVariate(0, 0.5).GetValue() == 0);
+    CHECK(generator.BinomialVariate(5, 0).GetValue() == 0);
+    CHECK(generator.BinomialVariate(5, 1).GetValue() == 5);
+}
+
+/**
  * @brief Verify seed byte handling and bounds without relying on particular OS entropy bytes.
  */
 void CheckSeedAndEntropy() {
@@ -282,6 +328,7 @@ void TestRandom() {
     CheckConcentratedAngles();
     CheckGammaNumericRange();
     CheckDistributions();
+    CheckDistributionBoundaries();
     CheckSeedAndEntropy();
 }
 

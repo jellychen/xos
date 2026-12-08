@@ -11,6 +11,7 @@
 #include "abi/terminal.h"
 #include "process/pipe.h"
 #include "process/process.h"
+#include "process/io-wait.h"
 #include "process/pty-endpoint.h"
 #include "process/task.h"
 #include "process/terminal.h"
@@ -279,9 +280,9 @@ ReadMaster(Pty& device, AddressSpace& space, uintptr_t output, size_t size, int 
     const size_t length    = size < device.count_ ? size : device.count_;
     const size_t untilWrap = kOutputCapacity - device.head_;
     const size_t first     = length < untilWrap ? length : untilWrap;
-    if (!space.Allows(output, length, MemoryAccess::READ_WRITE) ||
-        !space.Write(output, device.output_ + device.head_, first) ||
-        (first < length && !space.Write(output + first, device.output_, length - first))) {
+    if (!space.PrepareWrite(output, length) ||
+        !space.WriteDirect(output, device.output_ + device.head_, first) ||
+        (first < length && !space.WriteDirect(output + first, device.output_, length - first))) {
         return -kFault;
     }
     device.head_ = (device.head_ + length) % kOutputCapacity;

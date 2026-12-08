@@ -72,8 +72,9 @@ extern "C" EGLBoolean EGLAPIENTRY __real_eglSwapBuffers(EGLDisplay display, EGLS
  * @param read Read surface.
  * @param context Context to make current, or the empty binding.
  * @return The injected failure or the result from EGL.
+ * @details GNU ld can bind EGL references from the linked WPE shared library to this wrapper.
  */
-extern "C" EGLBoolean EGLAPIENTRY
+extern "C" [[gnu::visibility("default")]] EGLBoolean EGLAPIENTRY
 __wrap_eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
     if (failure.phase_ == "bind-mapped" && failure.swapped_ && !failure.injected_ &&
         context != EGL_NO_CONTEXT) {
@@ -89,7 +90,8 @@ __wrap_eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLC
  * @param surface Native window surface.
  * @return The injected failure or the result from EGL.
  */
-extern "C" EGLBoolean EGLAPIENTRY __wrap_eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
+extern "C" [[gnu::visibility("default")]] EGLBoolean EGLAPIENTRY
+__wrap_eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
     if (!failure.injected_ && ((failure.phase_ == "swap-initial" && !failure.swapped_) ||
                                (failure.phase_ == "swap-mapped" && failure.swapped_))) {
         failure.injected_ = true;

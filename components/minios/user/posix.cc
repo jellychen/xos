@@ -149,6 +149,182 @@ extern "C" int sched_yield() noexcept {
 }
 
 /**
+ * @brief Changes scheduling policy and priority through the native syscall ABI.
+ * @param pid Thread ID, or zero for the caller.
+ * @param policy Requested scheduling policy.
+ * @param parameters Priority in the requested policy.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int sched_setscheduler(pid_t pid, int policy, const sched_param* parameters) noexcept {
+    return PosixResult(
+        Invoke(Syscall::SCHED_SETSCHEDULER, pid, policy, reinterpret_cast<uintptr_t>(parameters)));
+}
+
+/**
+ * @brief Reads the execution policy of a thread.
+ * @param pid Thread ID, or zero for the caller.
+ * @return Policy or -1 with errno set.
+ */
+extern "C" int sched_getscheduler(pid_t pid) noexcept {
+    return PosixResult(Invoke(Syscall::SCHED_GETSCHEDULER, pid));
+}
+
+/**
+ * @brief Changes priority without changing scheduling policy.
+ * @param pid Thread ID, or zero for the caller.
+ * @param parameters Requested priority.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int sched_setparam(pid_t pid, const sched_param* parameters) noexcept {
+    return PosixResult(
+        Invoke(Syscall::SCHED_SETPARAM, pid, reinterpret_cast<uintptr_t>(parameters)));
+}
+
+/**
+ * @brief Reads the static priority associated with a thread.
+ * @param pid Thread ID, or zero for the caller.
+ * @param parameters Destination for priority.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int sched_getparam(pid_t pid, sched_param* parameters) noexcept {
+    return PosixResult(
+        Invoke(Syscall::SCHED_GETPARAM, pid, reinterpret_cast<uintptr_t>(parameters)));
+}
+
+/**
+ * @brief Returns the highest supported priority for a policy.
+ * @param policy Scheduling policy.
+ * @return Highest priority or -1 with errno set.
+ */
+extern "C" int sched_get_priority_max(int policy) noexcept {
+    return PosixResult(Invoke(Syscall::SCHED_GET_PRIORITY_MAX, policy));
+}
+
+/**
+ * @brief Returns the lowest supported priority for a policy.
+ * @param policy Scheduling policy.
+ * @return Lowest priority or -1 with errno set.
+ */
+extern "C" int sched_get_priority_min(int policy) noexcept {
+    return PosixResult(Invoke(Syscall::SCHED_GET_PRIORITY_MIN, policy));
+}
+
+/**
+ * @brief Reads the scheduler's round-robin slice duration.
+ * @param pid Thread ID, or zero for the caller.
+ * @param interval Destination for the duration.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int sched_rr_get_interval(pid_t pid, timespec* interval) noexcept {
+    return PosixResult(
+        Invoke(Syscall::SCHED_RR_GET_INTERVAL, pid, reinterpret_cast<uintptr_t>(interval)));
+}
+
+/**
+ * @brief Reads a thread's priority and policy in the same syscall.
+ * @param thread Target in the current process.
+ * @param policy Destination for policy.
+ * @param parameters Destination for priority.
+ * @return Zero or an error number returned directly.
+ */
+extern "C" int
+pthread_getschedparam(pthread_t thread, int* policy, sched_param* parameters) noexcept {
+    if (thread == 0 || thread > INT32_MAX) {
+        return ESRCH;
+    }
+    if (policy == nullptr || parameters == nullptr) {
+        return EINVAL;
+    }
+    return static_cast<int>(-Invoke(
+        Syscall::SCHED_GETPARAM,
+        thread,
+        reinterpret_cast<uintptr_t>(parameters),
+        reinterpret_cast<uintptr_t>(policy),
+        1));
+}
+
+/**
+ * @brief Changes a thread's scheduling policy and priority together.
+ * @param thread Target in the current process.
+ * @param policy Requested policy.
+ * @param parameters Priority in the requested policy.
+ * @return Zero or an error number returned directly.
+ */
+extern "C" int
+pthread_setschedparam(pthread_t thread, int policy, const sched_param* parameters) noexcept {
+    if (thread == 0 || thread > INT32_MAX) {
+        return ESRCH;
+    }
+    return static_cast<int>(-Invoke(
+        Syscall::SCHED_SETSCHEDULER, thread, policy, reinterpret_cast<uintptr_t>(parameters), 1));
+}
+
+/**
+ * @brief Compares thread IDs from the native runtime.
+ * @param first First thread identity.
+ * @param second Second thread identity.
+ * @return Nonzero for equal IDs.
+ */
+extern "C" int pthread_equal(pthread_t first, pthread_t second) noexcept {
+    return first == second;
+}
+
+/**
+ * @brief Initializes default, joinable thread attributes.
+ * @param attributes Writable attributes.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_init(pthread_attr_t* attributes) noexcept {
+    if (attributes == nullptr) {
+        return EINVAL;
+    }
+    *attributes = PTHREAD_CREATE_JOINABLE;
+    return 0;
+}
+
+/**
+ * @brief Destroys the thread attribute object.
+ * @param attributes Initialized attributes.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_destroy(pthread_attr_t* attributes) noexcept {
+    if (attributes == nullptr) {
+        return EINVAL;
+    }
+    *attributes = -1;
+    return 0;
+}
+
+/**
+ * @brief Reads the detach state selected for new threads.
+ * @param attributes Initialized attributes.
+ * @param state Receives the selected state.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state) noexcept {
+    if (attributes == nullptr || state == nullptr) {
+        return EINVAL;
+    }
+    *state = *attributes;
+    return 0;
+}
+
+/**
+ * @brief Selects whether new threads are joinable or detached.
+ * @param attributes Initialized attributes.
+ * @param state Requested detach state.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_setdetachstate(pthread_attr_t* attributes, int state) noexcept {
+    if (attributes == nullptr ||
+        (state != PTHREAD_CREATE_JOINABLE && state != PTHREAD_CREATE_DETACHED)) {
+        return EINVAL;
+    }
+    *attributes = state;
+    return 0;
+}
+
+/**
  * @brief Creates a thread using the MiniOS runtime trampoline.
  * @param thread Writable thread ID.
  * @param attributes Null to request default attributes.
@@ -161,11 +337,12 @@ extern "C" int pthread_create(
     const pthread_attr_t* attributes,
     void* (*start)(void*),
     void* argument) noexcept {
-    if (attributes != nullptr) {
-        return ENOTSUP;
+    const int state = attributes == nullptr ? PTHREAD_CREATE_JOINABLE : *attributes;
+    if (state != PTHREAD_CREATE_JOINABLE && state != PTHREAD_CREATE_DETACHED) {
+        return EINVAL;
     }
     return static_cast<int>(-Invoke(
-        Syscall::CREATE_THREAD,
+        state == PTHREAD_CREATE_DETACHED ? Syscall::CREATE_DETACHED_THREAD : Syscall::CREATE_THREAD,
         reinterpret_cast<uintptr_t>(thread),
         reinterpret_cast<uintptr_t>(EnterThread),
         reinterpret_cast<uintptr_t>(start),
@@ -184,6 +361,15 @@ extern "C" int pthread_join(pthread_t thread, void** result) noexcept {
 }
 
 /**
+ * @brief Arranges for a native thread's stack and slot to be collected at exit.
+ * @param thread Joinable thread owned by this process.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_detach(pthread_t thread) noexcept {
+    return static_cast<int>(-Invoke(Syscall::DETACH_THREAD, thread));
+}
+
+/**
  * @brief Finishes the caller while retaining its result for collection.
  * @param result User pointer value to return to the joiner.
  */
@@ -193,11 +379,11 @@ extern "C" [[noreturn]] void pthread_exit(void* result) noexcept {
 }
 
 /**
- * @brief Starts an embedded ELF executable with default attributes.
+ * @brief Starts an embedded ELF executable with optional process attributes.
  * @param pid Writable child ID.
  * @param path Program path.
  * @param actions Optional ordered descriptor actions.
- * @param attributes Optional process attributes, currently required to be null.
+ * @param attributes Optional initialized process attributes.
  * @param argv Terminated pointer array of arguments.
  * @param envp Null or a terminated environment vector.
  * @return Zero or a positive error.
@@ -209,16 +395,160 @@ extern "C" int posix_spawn(
     const posix_spawnattr_t*          attributes,
     char* const                       argv[],
     char* const                       envp[]) noexcept {
-    if (attributes != nullptr) {
-        return ENOTSUP;
-    }
     return static_cast<int>(-Invoke(
-        Syscall::SPAWN,
+        attributes == nullptr ? Syscall::SPAWN : Syscall::SPAWN_WITH_ATTRIBUTES,
         reinterpret_cast<uintptr_t>(pid),
         reinterpret_cast<uintptr_t>(path),
         reinterpret_cast<uintptr_t>(argv),
         reinterpret_cast<uintptr_t>(envp),
-        reinterpret_cast<uintptr_t>(actions)));
+        reinterpret_cast<uintptr_t>(actions),
+        reinterpret_cast<uintptr_t>(attributes)));
+}
+
+/**
+ * @brief Initializes the default spawn attributes.
+ * @param attributes Writable attribute storage.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_init(posix_spawnattr_t* attributes) noexcept {
+    if (attributes == nullptr) {
+        return EINVAL;
+    }
+    *attributes = {};
+    return 0;
+}
+
+/**
+ * @brief Destroys the spawn attributes.
+ * @param attributes Initialized spawn attributes.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_destroy(posix_spawnattr_t* attributes) noexcept {
+    return posix_spawnattr_init(attributes);
+}
+
+/**
+ * @brief Reads the spawn flags.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_getflags(
+    const posix_spawnattr_t* attributes,
+    short*                   value) noexcept {
+    if (attributes == nullptr || value == nullptr) {
+        return EINVAL;
+    }
+    *value = static_cast<short>(attributes->flags_);
+    return 0;
+}
+
+/**
+ * @brief Changes the spawn flags.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_setflags(posix_spawnattr_t* attributes, short value) noexcept {
+    if (attributes == nullptr || (static_cast<unsigned>(value) & ~MINIOS_SPAWN_VALID_FLAGS) != 0) {
+        return EINVAL;
+    }
+    attributes->flags_ = value;
+    return 0;
+}
+
+/**
+ * @brief Reads the spawn process group.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_getpgroup(
+    const posix_spawnattr_t* attributes,
+    pid_t*                   value) noexcept {
+    if (attributes == nullptr || value == nullptr) {
+        return EINVAL;
+    }
+    *value = static_cast<pid_t>(attributes->group_);
+    return 0;
+}
+
+/**
+ * @brief Changes the spawn process group.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_setpgroup(posix_spawnattr_t* attributes, pid_t value) noexcept {
+    if (attributes == nullptr || value < 0) {
+        return EINVAL;
+    }
+    attributes->group_ = value;
+    return 0;
+}
+
+/**
+ * @brief Reads the signals reset to their default disposition.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_getsigdefault(
+    const posix_spawnattr_t* attributes,
+    sigset_t*                value) noexcept {
+    if (attributes == nullptr || value == nullptr) {
+        return EINVAL;
+    }
+    *value = static_cast<sigset_t>(attributes->defaults_);
+    return 0;
+}
+
+/**
+ * @brief Changes the signals reset to their default disposition.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_setsigdefault(
+    posix_spawnattr_t* attributes,
+    const sigset_t*    value) noexcept {
+    if (attributes == nullptr || value == nullptr) {
+        return EINVAL;
+    }
+    attributes->defaults_ = *value;
+    return 0;
+}
+
+/**
+ * @brief Reads the initial blocked signal set.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_getsigmask(
+    const posix_spawnattr_t* attributes,
+    sigset_t*                value) noexcept {
+    if (attributes == nullptr || value == nullptr) {
+        return EINVAL;
+    }
+    *value = static_cast<sigset_t>(attributes->mask_);
+    return 0;
+}
+
+/**
+ * @brief Changes the initial blocked signal set.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_setsigmask(
+    posix_spawnattr_t* attributes,
+    const sigset_t*    value) noexcept {
+    if (attributes == nullptr || value == nullptr) {
+        return EINVAL;
+    }
+    attributes->mask_ = *value;
+    return 0;
 }
 
 /**
@@ -1759,9 +2089,9 @@ namespace XOS::MiniOS::User {
  */
 int WaitThreadWord(
     const uint32_t* word,
-    uint32_t expected,
+    uint32_t        expected,
     const timespec* deadline,
-    clockid_t clock) noexcept {
+    clockid_t       clock) noexcept {
     const unsigned operation = Abi::kFutexWaitBitset | Abi::kFutexPrivate |
                                (clock == CLOCK_REALTIME ? Abi::kFutexRealtime : 0);
     return static_cast<int>(-Invoke(

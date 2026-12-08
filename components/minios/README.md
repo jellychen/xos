@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 freestanding C++20 和各架构的启动汇编。各目标通常以 **8 MiB 虚拟机 RAM** 在 QEMU 启动。AArch64 读取设备树并启用所有可用 CPU，启动器会在 CPU 数量需要时增加 RAM。AArch64 是首个具备 EL0 用户态、抢占调度、虚拟内存、磁盘文件系统和网络的目标。内核与只读系统镜像独立构建，用户态 Shell 可以从系统镜像按路径启动静态 ELF。
+MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 freestanding C++20 和各架构的启动汇编。AArch64 默认以 **16 MiB 虚拟机 RAM** 在 QEMU 启动，其他架构沿用 8 MiB。AArch64 读取设备树并启用所有可用 CPU，启动器会在 CPU 数量需要时增加 RAM。AArch64 是首个具备 EL0 用户态、抢占调度、虚拟内存、磁盘文件系统和网络的目标。内核与只读系统镜像独立构建，用户态 Shell 可以从系统镜像按路径启动静态 ELF。
 
 项目参考 vibeOS 的单体内核分层、静态 ELF 装载、用户指针检查、一次性调度定时器、网络协议分层和传输定时器，以及交替提交的磁盘镜像。MiniOS 使用固定容量资源池，提供原生 POSIX 运行库和可执行静态 musl 程序的 Linux AArch64 ABI。 [vibeOS 源码](https://github.com/DimitriFourny/vibeOS) · [调度器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/mod.rs) · [ELF 装载器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/proc/elf.rs) · [进程启动](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/proc/spawn.rs) · [磁盘格式](https://github.com/DimitriFourny/vibeOS/blob/main/libs/fs/src/lib.rs) · [网络栈](https://github.com/DimitriFourny/vibeOS/blob/main/libs/net/src/stack.rs) · [TCP](https://github.com/DimitriFourny/vibeOS/blob/main/libs/net/src/tcp.rs)
 
@@ -18,8 +18,15 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 ## AArch64 功能
 
 - **进程与线程**。装载静态 AArch64 ELF，进程分别拥有页表和描述符表。启动子进程及复制描述符时，共享底层打开对象和文件偏移。线程共享进程地址空间，各有自己的寄存器、带保护页的栈及 `errno`。AArch64 按设备树给出的完整硬件亲和性通过 PSCI 启动次级核，并动态分配每核内核栈和调度邮箱。内核通过 GICv3 发送跨簇中断，也支持 GICv2 配置。调度器以每核一次性定时器支持同一进程的线程或独立进程并行运行。CPU 0 统一处理系统调用和设备中断，次级核通过 GIC 软件中断提交上下文。内核修改地址空间或处理可能结束进程的信号前，会先暂停相关次级核。AArch64 在线程切换时保存和恢复 V0–V31、FPCR、FPSR。新 pthread 继承创建者的浮点环境，`execve` 重置浮点环境。浮点寄存器的所有权和保存时机参考 Linux arm64。 [vibeOS GICv3](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/gic/v3.rs) · [Linux arm64 FPSIMD](https://github.com/torvalds/linux/blob/master/arch/arm64/kernel/fpsimd.c) · [Arm PSCI](https://documentation-service.arm.com/static/5f905b78f86e16515cdc1fca#page=43)
-- **虚拟内存**。用户页拥有独立访问权限，EL0 无权读写内核页。ELF 映射执行页与写入页分离。匿名映射使用分配时清零的页，解除映射后回收。非法访问终止对应进程，系统调用先检查用户指针。
-- **地址空间切换**。AArch64 为每个进程槽固定分配一个 ASID，切换进程时保留其他进程的 TLB 条目。映射、权限或进程镜像变化时，按对应 ASID 同步失效。系统调用仍检查整个用户缓冲区，再按页复制数据。 [vibeOS 的地址空间切换](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/mmu.rs)
+- **任务容量**。AArch64 根据可用 RAM 为进程和线程预留可复用的槽位，并按需分配实际页面。退出清理用户页面，等待或分离回收任务槽。物理分配避开内核、只读系统卷、帧缓冲、CPU 记录及设备树保留区。默认 16 MiB 已验证同时运行 32 个子进程和 96 个工作线程，128 MiB 的 QEMU 直载和 256 MiB 的 UEFI 启动均已验证 512 个子进程和 512 个工作线程同时存活。8 MiB 配置保留小容量启动和耗尽后回收能力。
+- **退出与回收**。`pthread_join` 等待目标线程，指定 PID 的 `waitpid` 等待目标子进程。任意子进程和进程组等待共享父进程的事件队列。线程回收、信号取消和 `execve` 通过调度状态更新摘除等待项。进程退出只遍历自己的线程和子进程。子进程在父进程退出后交由内核接管。 [vibeOS 线程退出等待](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/thread.rs)
+- **优先级调度**。AArch64 参考 Linux 实时类，使用优先级位图和每级 FIFO 就绪队列。就绪线程入队、出队及查询最高优先级均为常数时间。同级线程使用 10 ms 时间片轮转。默认 `SCHED_OTHER` 使用优先级 0，`SCHED_RR` 支持 1–99。原生运行库提供 `sched_*` 和 `pthread_*schedparam`。Linux AArch64 ABI 提供对应的系统调用，已用静态 musl 的 pthread 接口和直接系统调用验证。跨核回收只检查已交给次级核的线程。 [Linux 实时调度](https://github.com/torvalds/linux/blob/master/kernel/sched/rt.c) · [Linux 普通任务 EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html)
+- **多核查询和等待队列**。`getpid`、`gettid`、`clock_gettime` 和 `clock_getres` 在当前 CPU 完成，继续使用原时间片。CPU 0 处理修改进程状态或映射的系统调用。原生 pthread 与 Linux ABI 共用进程私有 futex，按进程和用户地址查找等待线程。哈希桶数量随线程容量增长，超时、信号和退出都会摘除等待项。 [vibeOS 调度](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/mod.rs) · [vibeOS futex](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/object/futex.rs)
+- **定时等待**。AArch64 参考 vibeOS 的有序定时器队列，将设有期限的睡眠、描述符等待、同步信号等待和 futex 等待放入索引最小堆。读取下一期限为常数时间，加入和取消为对数时间。队列与线程表一同预分配，定时等待无需额外分配内存。 [vibeOS 定时器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/time/timer.rs)
+- **写时复制**。AArch64 的 `fork()` 保留只读和可执行映射，并暂时将共享的可写页设为只读。用户写入或系统调用写回时才复制相关页。帧只剩一个引用时，写入直接恢复原页权限。跨核保护和物理页替换会刷新相关地址的 TLB。原生与 musl 测试均在 16 MiB RAM 下保留四个并发子进程的 4 MiB 快照，并验证管道读在无法分配私有页时保留待收数据。 [Linux `fork(2)`](https://www.man7.org/linux/man-pages/man2/fork.2.html)
+- **I/O 等待队列**。AArch64 的普通管道读写按端点休眠，字节传输只唤醒同一管道另一端的读写线程。`close` 和 `dup2` 会重试同一进程中使用被改动描述符的等待，最后一个读端或写端关闭时向另一端交付 EPIPE 或 EOF。管道数据变化只有在产生新的可读或可写条件时才通知 `poll` 和 `select`。通用设备和多路复用通知只遍历实际挂起的 I/O 调用。 [vibeOS 等待队列](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sync/waitqueue.rs)
+- **虚拟内存**。用户页拥有独立访问权限，EL0 无权读写内核页。ELF 映射执行页与写入页分离。匿名映射使用分配时清零的页，解除映射后回收。原始映射区用满后可使用稀疏的扩展映射区。原生线程栈有独立的扩展区和未映射的保护页。非法访问终止对应进程，系统调用先检查用户指针。
+- **地址空间切换**。AArch64 优先为进程槽分配独立 ASID，切换时保留其他进程的 TLB 条目。独立 ASID 用尽时，额外进程共享一个切换时清理的备用 ASID。映射、权限或进程镜像变化时，按对应 ASID 同步失效。系统调用仍检查整个用户缓冲区，再按页复制数据。 [vibeOS 的地址空间切换](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/mmu.rs)
 - **文件系统**。用户态支持目录、普通文件、符号链接、顺序读写、定位、追加、打开后删除、原子重命名与 `fsync`。重命名可以替换现有文件，已打开的旧文件描述符仍保留原 inode。默认 1 MiB 数据盘使用带 CRC 的双槽快照，支持根目录之外 63 个条目和 256 KiB 总文件数据，单文件可用满剩余容量。独立的 `system.img` 挂载为只读 `/bin`，可枚举文件、读取资产并执行标有执行权限的静态 ELF。系统卷上限为 2 MiB。
 - **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls`、`env`、`pwd`、`mkdir`、`mv` 和 `host` 随启动镜像提供。Shell 支持 `cd [DIRECTORY]`、引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。串口和图形交互模式提供作业控制。
 - **网络**。VirtIO 网卡支持以太网、ARP、IPv4、ICMP Echo、UDP 和 TCP。UDP 和 TCP 均支持回环及阻塞收发。TCP 支持主动和被动连接、独立关闭读写方向、滑动窗口与 TIME-WAIT。每条连接使用 8 KiB 发送环和 4 KiB 接收环，支持多段在途、乱序重组、零窗口探测、NewReno 多段丢包恢复与按往返时间调整重传间隔。DHCPv4 从网卡获取 IPv4 地址、子网掩码、默认网关和最多两台 DNS 服务器，并以一次性定时器处理续租、重绑定和租约到期。默认 QEMU 网络从 `10.0.2.15/24` 开始分配，网关为 `10.0.2.2`。演示端口只在宿主机 `127.0.0.1` 上监听。 [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html) · [RFC 6298](https://www.rfc-editor.org/rfc/rfc6298.html) · [RFC 6582](https://www.rfc-editor.org/rfc/rfc6582.html)
@@ -28,7 +35,8 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 `user/include/` 的公开头可被 C17 和 C++20 包含。`user/posix.cc` 将 POSIX 返回约定和线程局部 `errno` 转换到 MiniOS 的 SVC ABI。当前覆盖如下。
 
-- 进程和线程提供 `fork`、`posix_spawn`、`execve`、`waitpid`、`getpid`、`getppid`、`_exit`、`sched_yield`、`pthread_create`、`pthread_join` 和 `pthread_exit`。程序启动使用明确的 `argv` 与 `envp`。Spawn 文件动作支持 `addclose`、`adddup2` 和 `addopen`，进程创建属性使用默认值。
+- 进程和线程提供 `fork`、`posix_spawn`、`execve`、`waitpid`、`getpid`、`getppid`、`_exit`、`sched_yield`、`pthread_create`、`pthread_join`、`pthread_detach` 和 `pthread_exit`。分离线程退出时回收栈和线程槽，也可通过线程属性创建分离线程。Spawn 文件动作支持 `addclose`、`adddup2` 和 `addopen`，属性支持信号屏蔽、默认信号处理、进程组和新会话。
+- 原生 pthread 支持进程内互斥锁与条件变量，可静态初始化。互斥锁支持普通、错误检查和递归模式，以及尝试加锁和限时加锁。条件等待自动释放并重新取得关联互斥锁，支持通知一个线程、广播唤醒和限时等待。限时操作可使用实时或单调时钟。等待复用内核的进程内 futex 队列。
 - 信号支持 `sigaction`、`sigprocmask`、`sigpending`、`sigsuspend`、`sigaltstack`、`kill`、`raise`、`pthread_sigmask` 和 `pthread_kill`。信号返回恢复整数及 FP/SIMD 上下文。阻塞读写按 `SA_RESTART` 行为恢复或返回 `EINTR`。管道断开时会发出 `SIGPIPE`。原生运行库和 Linux ABI 支持 `sigqueue`、`sigwait`、`sigwaitinfo` 和 `sigtimedwait`。每个待决队列可保存 32 个实时信号，按编号优先，同一编号按入队顺序交付并保留 `sigval`。 [实时信号与同步等待](https://man7.org/linux/man-pages/man7/signal.7.html)
 - 进程组和会话支持 `setpgid`、`getpgid`、`getpgrp`、`setsid`、`getsid`，以及按组发信号和等待子进程。父进程可通过 `waitpid` 的 `WUNTRACED`、`WCONTINUED` 观察停止和继续。串口和图形伪终端可作为控制终端，通过 `tcgetpgrp`、`tcsetpgrp` 和 `tcgetsid` 查询或切换同一会话的前台组。
 - 串口和伪终端提供 `isatty`、`tcgetattr`、`tcsetattr`、`tcdrain` 和 `tcflush`，原生运行库与 Linux AArch64 ABI 共用同一行规程。规范模式支持回显、擦除、整行清除、EOF 和完整行就绪。非规范模式支持 `VMIN`／`VTIME` 的四种组合。启用 `ISIG` 后，终端控制字符可向前台组发送信号。后台读入使用 SIGTTIN，启用 `TOSTOP` 后后台写入使用 SIGTTOU。内置 Shell 启动时沿用它的字符输入模式，终端硬件速率保持 115200。 [termios 接口](https://man7.org/linux/man-pages/man3/termios.3.html)
@@ -46,9 +54,9 @@ MicroPython 已通过端到端运行验证。完整 POSIX.1-2024 和运行 CPyth
 
 ## 静态 musl 用户程序
 
-AArch64 支持在原生程序旁运行显式标记为 Linux ABI 的静态 ELF。`pack-system.py --linux-elf NAME PATH` 在系统卷中保存这个标记。Linux 程序使用 Linux 的入口栈、辅助向量和系统调用编号。内核可装载默认 LLD 地址及旧的 `0xc0000000` 地址，无需重定位。每个低地址程序使用一个从 2 MiB 边界开始的 2 MiB 地址窗口，窗口起点至少为 `0x00200000`，且严格低于 GIC 区域 `0x08000000`。其中前 512 KiB 用于 ELF 段。原生 MiniOS ELF 的基址及入口 ABI 保持原样。 [musl 静态 TLS 初始化](https://github.com/ifduyue/musl/blob/v1.2.5/src/env/__init_tls.c)
+AArch64 支持在原生程序旁运行显式标记为 Linux ABI 的静态 ELF。`pack-system.py --linux-elf NAME PATH` 在系统卷中保存这个标记。Linux 程序使用 Linux 的入口栈、辅助向量和系统调用编号。内核可装载默认 LLD 地址及旧的 `0xc0000000` 地址，无需重定位。每个低地址程序使用一个从 2 MiB 边界开始的 2 MiB 地址窗口，窗口起点至少为 `0x00200000`，且严格低于 GIC 区域 `0x08000000`。其中前 512 KiB 用于 ELF 段。匿名映射超出低地址窗口时可以使用扩展映射区。原生 MiniOS ELF 的基址及入口 ABI 保持原样。 [musl 静态 TLS 初始化](https://github.com/ifduyue/musl/blob/v1.2.5/src/env/__init_tls.c)
 
-已用未修改的 musl 1.2.5 验证 libc 启动及线程局部 `errno`、分配器、stdio、`stat`、`readdir`、`poll`、时钟、pthread 互斥锁和条件变量、`fork`／`execve`／`waitpid`，以及 `posix_spawn` 的文件动作和错误返回。线程使用同一地址空间内的 futex 等待队列，`fork` 复制用户页并继承打开文件，单线程 `vfork` 在子进程执行新程序或退出前挂起父线程。 [Linux futex 接口](https://man7.org/linux/man-pages/man2/futex.2.html)
+已用未修改的 musl 1.2.5 验证 libc 启动及线程局部 `errno`、分配器、stdio、`stat`、`readdir`、`poll`、时钟、pthread 互斥锁和条件变量、`fork`／`execve`／`waitpid`，以及 `posix_spawn` 的文件动作和错误返回。线程使用同一地址空间内的 futex 等待队列，`fork` 继承写时复制的用户映射和打开文件，单线程 `vfork` 在子进程执行新程序或退出前挂起父线程。 [Linux futex 接口](https://man7.org/linux/man-pages/man2/futex.2.html)
 
 当前 Linux ABI 范围为符合上述地址窗口的 AArch64 静态 ELF。动态链接、共享映射上的跨进程 futex、线程取消、robust／PI futex 和多线程 `vfork` 路径仍未实现。默认 QEMU 启动参数加入 VirtIO RNG。Linux ELF 的 `AT_RANDOM`、Linux `getrandom` 和原生 `getentropy` 都使用设备提供的随机字节。设置 `RNG=` 可关闭设备，此时省略 `AT_RANDOM`，读取随机字节返回 `ENOSYS`。 [VirtIO 1.2](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
 
@@ -164,6 +172,7 @@ sh$ host example.org
 
 ```sh
 make -C components/minios run ARCH=x64
+make -C components/minios run ARCH=arm64 MEMORY=128M SMP=4
 make -C components/minios run-disk ARCH=arm64
 make -C components/minios size-check ARCH=arm64
 ```

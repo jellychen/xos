@@ -60,17 +60,20 @@ bool WriteEndpoint(
         return true;
     }
     uint32_t capacity;
-    if (!space.Read(&capacity, size, sizeof(capacity)) ||
-        !space.Allows(size, sizeof(capacity), MemoryAccess::READ_WRITE)) {
+    if (!space.Read(&capacity, size, sizeof(capacity))) {
         return false;
     }
     const uint32_t actual = kSockaddrLength;
     const uint32_t copied = capacity < actual ? capacity : actual;
-    uint8_t        bytes[kSockaddrLength]{};
+    if (!space.PrepareWrite(name, copied) || !space.PrepareWrite(size, sizeof(actual))) {
+        return false;
+    }
+    uint8_t bytes[kSockaddrLength]{};
     bytes[0] = kInet;
     WriteBe16(bytes + 2, endpoint.port_);
     WriteBe32(bytes + 4, endpoint.address_);
-    return space.Write(name, bytes, copied) && space.Write(size, &actual, sizeof(actual));
+    return space.WriteDirect(name, bytes, copied) &&
+           space.WriteDirect(size, &actual, sizeof(actual));
 }
 
 /**
@@ -103,12 +106,11 @@ int WriteSocketOption(AddressSpace& space, int value, uintptr_t output, uintptr_
         return -kFault;
     }
     const uint32_t copied = capacity < sizeof(value) ? capacity : sizeof(value);
-    if (!space.Allows(output, copied, MemoryAccess::READ_WRITE) ||
-        !space.Allows(length, sizeof(copied), MemoryAccess::READ_WRITE)) {
+    if (!space.PrepareWrite(output, copied) || !space.PrepareWrite(length, sizeof(copied))) {
         return -kFault;
     }
-    static_cast<void>(space.Write(output, &value, copied));
-    static_cast<void>(space.Write(length, &copied, sizeof(copied)));
+    static_cast<void>(space.WriteDirect(output, &value, copied));
+    static_cast<void>(space.WriteDirect(length, &copied, sizeof(copied)));
     return 0;
 }
 

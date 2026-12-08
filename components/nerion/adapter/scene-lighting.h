@@ -40,7 +40,8 @@ struct alignas(16) SceneLighting {
     glm::vec4 ambient_{};
 
     /**
-     * @brief Environment intensity, cosine and sine of its rotation, and rectangle count.
+     * @brief Environment intensity, cosine and sine of its rotation, and packed rectangle count.
+     * @details Negative W encodes a linear environment atlas and a count of -W - 1.
      */
     glm::vec4 environment_{};
 
@@ -99,17 +100,46 @@ struct alignas(16) SceneLighting {
     std::array<glm::vec4, 5> diffuse_curvature_{};
 
     /**
+     * @brief World capture point and enable flag for local specular projection.
+     */
+    glm::vec4 environment_box_origin_{};
+
+    /**
+     * @brief Minimum world coordinates of the local reflection box.
+     */
+    glm::vec4 environment_box_minimum_{};
+
+    /**
+     * @brief Maximum world coordinates of the local reflection box.
+     */
+    glm::vec4 environment_box_maximum_{};
+
+    /**
      * @brief Wide-line projection scales, followed by perspective shifts or reciprocal depth scale.
      * @details This final vector is consumed by the CPU when packing line shader controls.
      */
     glm::vec4 line_projection_{};
+
+    /**
+     * @brief Bind the atlas encoding after light collection or suppress an empty live source.
+     * @param available Whether the view can sample an uploaded or captured environment.
+     * @param linearAtlas Whether the bound environment stores linear radiance.
+     */
+    void SetEnvironmentAtlas(bool available, bool linearAtlas) noexcept {
+        if (!available) {
+            environment_.x = 0;
+        }
+        if (linearAtlas) {
+            environment_.w = -environment_.w - 1;
+        }
+    }
 };
 
 static_assert(SceneLighting::capacity_ % 4 == 0);
 static_assert(
     sizeof(SceneLighting) ==
     sizeof(SceneRasterUniforms) +
-        (22 + 3 * SceneLighting::capacity_ + SceneLighting::capacity_ / 4) * 16);
+        (25 + 3 * SceneLighting::capacity_ + SceneLighting::capacity_ / 4) * 16);
 
 /**
  * @brief Native shader layout of the preceding View block.
@@ -130,6 +160,9 @@ struct Lighting {
     float4x4 worldToView;
     float4 diffuseGradient[3];
     float4 diffuseCurvature[5];
+    float4 environmentBoxOrigin;
+    float4 environmentBoxMinimum;
+    float4 environmentBoxMaximum;
 };
 )shader";
 

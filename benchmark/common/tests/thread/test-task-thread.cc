@@ -6,6 +6,7 @@
 #include "../../../../common/thread/task-thread.h"
 #include "../../../../common/diagnostics/check.h"
 
+#include <array>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -52,6 +53,7 @@ void CheckLocalDispatch() {
 
     // An unhandled application exception must leave the worker available for later tasks.
     CHECK(worker->TryPost([] { throw std::runtime_error("TaskThread regression callback"); }));
+    CHECK(worker->TryPost([] { throw 42; }));
     CHECK(worker->TryPost([&] {
         CHECK(worker->IsCurrentThread());
         CHECK(TaskThread::CurrentTaskRunner().RunsTasksInCurrentSequence());
@@ -114,6 +116,64 @@ void CheckShutdown(bool discardReady) {
 }
 
 /**
+ * @brief Race several retained posting handles with close while the worker is occupied.
+ * @details Accepted callbacks must drain exactly once. Rejected callbacks retain their captures.
+ */
+void CheckConcurrentShutdown() {
+    auto               worker = StartWorker();
+    auto               runner = worker->GetTaskRunner();
+    std::promise<void> occupied;
+    std::promise<void> release;
+    std::promise<void> startRace;
+    auto               entrance = occupied.get_future();
+    auto               released = release.get_future();
+    const auto         start    = startRace.get_future().share();
+
+    CHECK(runner.TryPost(TaskThread::Task([&] {
+        occupied.set_value();
+        Await(released);
+    })));
+    Await(entrance);
+
+    // The worker waits while the queue accepts or rejects each producer's unique token.
+    constexpr std::size_t                    kProducers = 4;
+    constexpr std::size_t                    kAttempts  = 16;
+    std::array<bool, kProducers * kAttempts> accepted{};
+    std::array<unsigned, accepted.size()>    executions{};
+    std::array<std::thread, kProducers>      producers;
+    for (std::size_t index = 0; index < producers.size(); ++index) {
+        producers[index] = std::thread([&, index, runner] {
+            CHECK(start.wait_for(5s) == std::future_status::ready);
+            for (std::size_t post = 0; post < kAttempts; ++post) {
+                const auto       slot = index * kAttempts + post;
+                TaskThread::Task callback(
+                    [&, token = std::make_unique<std::size_t>(slot)] { ++executions[*token]; });
+                accepted[slot] = runner.TryPost(std::move(callback));
+                CHECK(static_cast<bool>(callback) != accepted[slot]);
+            }
+        });
+    }
+    std::thread closer([&] {
+        CHECK(start.wait_for(5s) == std::future_status::ready);
+        worker->RequestStop();
+    });
+    startRace.set_value();
+    for (auto& producer : producers) {
+        producer.join();
+    }
+    closer.join();
+    CHECK(!runner.TryPost(TaskThread::Task([] { CHECK(false); })));
+
+    std::thread joiner([&] { CHECK(worker->Join()); });
+    release.set_value();
+    CHECK(worker->Join());
+    joiner.join();
+    for (std::size_t slot = 0; slot < accepted.size(); ++slot) {
+        CHECK(executions[slot] == static_cast<unsigned>(accepted[slot]));
+    }
+}
+
+/**
  * @brief Verify that a callback can release the owner without joining itself.
  */
 void CheckOwnerReleaseOnWorker() {
@@ -136,6 +196,29 @@ void CheckOwnerReleaseOnWorker() {
     CHECK(!worker && !runner.TryPost(TaskThread::Task([] { CHECK(false); })));
 }
 
+/**
+ * @brief Verify destruction off the worker joins the claimed callback and drops delayed work.
+ */
+void CheckOwnerJoinOnDestruction() {
+    auto               worker = StartWorker();
+    const auto         runner = worker->GetTaskRunner();
+    std::promise<void> occupied;
+    std::promise<void> release;
+    auto               entrance = occupied.get_future();
+    auto               released = release.get_future();
+    bool               finished = false;
+    CHECK(worker->TryPost([&] {
+        occupied.set_value();
+        Await(released);
+        finished = true;
+    }));
+    Await(entrance);
+    CHECK(worker->TryPostDelayed([] { CHECK(false); }, 1h));
+    release.set_value();
+    worker.reset();
+    CHECK(finished && !runner.TryPost(TaskThread::Task([] { CHECK(false); })));
+}
+
 }  // namespace
 
 /**
@@ -147,7 +230,9 @@ void TestTaskThread() {
     CheckLocalDispatch();
     CheckShutdown(false);
     CheckShutdown(true);
+    CheckConcurrentShutdown();
     CheckOwnerReleaseOnWorker();
+    CheckOwnerJoinOnDestruction();
 }
 
 }  // namespace XOS::Common::Tests

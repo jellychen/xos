@@ -1,13 +1,11 @@
 /**
  * @file activation-demo.cc
- * @brief Demonstrates single-instance activation and dispatch to an application thread.
+ * @brief Demonstrates single-instance activation and dispatch by a console application.
  */
 
 #include <ipc/ipc.h>
-#include <platform/adapter.h>
 
 #include <common/json/codec.h>
-#include <common/thread/run-loop.h>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +21,6 @@
 namespace {
 
 using XOS::Common::Deadline;
-using XOS::Common::RunLoop;
 using XOS::Common::Value;
 using namespace XOS::Ipc;
 using namespace std::chrono_literals;
@@ -120,13 +117,13 @@ void Dispatch(const Value::Array& files) {
 }
 
 /**
- * @brief Receives one valid activation while keeping blocking I/O off the host thread.
- * @param listener Bound listener owned by the worker.
- * @param mainLoop Main-thread executor that outlives the worker.
- * @return True once a validated request has been queued.
+ * @brief Receives one valid activation and confirms its acceptance.
+ * @param listener Bound listener.
+ * @return Owned file list, or no result if the console host stopped waiting.
  */
-bool ServeActivation(Listener& listener, RunLoop& mainLoop) {
-    const auto expires = Deadline::After(20s);
+std::optional<Value::Array> ServeActivation(Listener& listener) {
+    const auto  expires = Deadline::After(20s);
+    std::string message;
     while (!expires.IsExpired()) {
         auto accepted = listener.Accept(expires);
         if (!accepted) {
@@ -138,63 +135,46 @@ bool ServeActivation(Listener& listener, RunLoop& mainLoop) {
                 break;
             }
             ReportError("accept", error);
-            return false;
+            return {};
         }
         auto&      channel = accepted.GetValue();
         const auto deadline =
             Deadline(std::min(expires.GetTimePoint(), Deadline::After(2s).GetTimePoint()));
-        const auto message = channel.ReceiveText(deadline);
-        if (!message) {
+        if (!channel.ReceiveTextInto(message, deadline)) {
             continue;
         }
-        auto       files = DecodeRequest(message.GetValue());
-        const bool queued =
-            files &&
-            mainLoop.TryPost(RunLoop::Task([files = std::move(*files)] { Dispatch(files); }));
+        auto files = DecodeRequest(message);
 
         // Keep the reply available even if the client reads it just before the deadline.
-        if (channel.Send(queued ? kAccepted : kRejected, deadline)) {
+        if (channel.Send(files ? kAccepted : kRejected, deadline)) {
             static_cast<void>(channel.Receive(deadline));
         }
-        if (queued) {
-            return true;
+        if (files) {
+            return files;
         }
     }
     std::cerr << "no activation request was accepted before the deadline\n";
-    return false;
+    return {};
 }
 
 /**
- * @brief Runs the primary application loop and waits for one forwarded activation.
- * @param endpoint Address for secondary instances.
+ * @brief Waits for one forwarded activation and dispatches it in the console host.
+ * @param listener Bound listener that owns the single-instance address.
+ * @param name Address name reported once the receiver is ready.
  * @param files Files requested directly when the primary started.
- * @return Zero on completion, 77 for unsupported, or one on error.
+ * @return Zero on completion or one on error.
  */
-int RunPrimary(const Endpoint& endpoint, const Value::Array& files) {
-    auto listener = Listener::Bind(endpoint);
-    if (!listener) {
-        const auto& error = listener.GetError();
-        ReportError("bind", error);
-        return ClassifyError(error) == ErrorKind::UNSUPPORTED ? 77 : 1;
-    }
-
+int RunPrimary(Listener& listener, std::string_view name, const Value::Array& files) {
     if (!files.empty()) {
         Dispatch(files);
     }
-    RunLoop      loop(8);
-    bool         served = false;
-    std::jthread worker([&] {
-        try {
-            served = ServeActivation(listener.GetValue(), loop);
-        } catch (const std::exception& error) {
-            std::cerr << error.what() << '\n';
-        }
-        loop.QuitWhenIdle();
-    });
-    std::cout << "listening " << endpoint.name_ << '\n' << std::flush;
-    loop.Run();
-    worker.join();
-    return served ? 0 : 1;
+    std::cout << "listening " << name << '\n' << std::flush;
+    auto received = ServeActivation(listener);
+    if (!received) {
+        return 1;
+    }
+    Dispatch(*received);
+    return 0;
 }
 
 /**
@@ -232,7 +212,7 @@ int Forward(Channel& channel, std::string_view request, Deadline deadline) {
 }
 
 /**
- * @brief Claims the single-instance lock or forwards a request to its current owner.
+ * @brief Publishes the single-instance endpoint or forwards the request to its current owner.
  * @param endpoint Local address used by both instances.
  * @param files Absolute file paths to pass to the primary.
  * @return Demo exit code.
@@ -248,18 +228,16 @@ int Activate(const Endpoint& endpoint, const Value::Array& files) {
         std::cerr << "activation request is invalid or too large\n";
         return 1;
     }
-    const auto system   = XOS::Platform::CreateBackend({endpoint.name_, {}});
     const auto deadline = Deadline::After(5s);
     while (!deadline.IsExpired()) {
-        // Separate profiles get separate platform lock files within their runtime directories.
-        auto lock = system->AcquireSingleInstance(endpoint.directory_);
-        if (std::holds_alternative<XOS::Platform::SingleInstanceLock>(lock)) {
-            return RunPrimary(endpoint, files);
+        auto listener = Listener::Bind(endpoint);
+        if (listener) {
+            return RunPrimary(listener.GetValue(), endpoint.name_, files);
         }
-        const auto& lockError = std::get<XOS::Platform::Error>(lock);
-        if (lockError.code_ != XOS::Platform::ErrorCode::CONFLICT) {
-            std::cerr << lockError.message_ << '\n';
-            return lockError.code_ == XOS::Platform::ErrorCode::UNSUPPORTED ? 77 : 1;
+        const auto& bindError = listener.GetError();
+        if (bindError != std::errc::address_in_use) {
+            ReportError("bind", bindError);
+            return ClassifyError(bindError) == ErrorKind::UNSUPPORTED ? 77 : 1;
         }
 
         auto connected = Channel::Connect(endpoint, deadline);

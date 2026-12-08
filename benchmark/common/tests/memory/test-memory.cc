@@ -71,6 +71,11 @@ void TestMemory() {
     CHECK(page > 0 && !VirtualMemory::Allocate(0));
     const auto overflow = VirtualMemory::Allocate(std::numeric_limits<std::size_t>::max());
     CHECK(!overflow && overflow.GetError() == std::errc::value_too_large);
+    if constexpr (sizeof(std::size_t) == 8) {
+        // The size passes arithmetic validation but exceeds the supported user address spaces.
+        const auto oversized = VirtualMemory::Allocate(std::numeric_limits<std::size_t>::max() / 4);
+        CHECK(!oversized && oversized.GetError() != std::errc::value_too_large);
+    }
     auto allocation = VirtualMemory::Allocate(page + 1);
     CHECK(allocation && allocation.GetValue().Bytes().size() == page + 1);
     auto region = std::move(allocation).GetValue();

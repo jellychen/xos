@@ -171,10 +171,12 @@ inline constexpr auto metalLitEnvironmentSampling = R"shader(float3 NxrEnvironme
     return float3(uv, positive ? 4.0 : 5.0);
 }
 
-// Sample an authored LDR cube with its native texture color space and filter.
-float3 NxrMaterialCube(texture2d<float> map, sampler filterSampler, float3 ray) {
-    // Each texel gutter copies a neighboring face so linear sampling remains seamless.
+// Uploaded cubes and rendered cubes both include a one-texel cross-face gutter.
+float3 NxrMaterialCube(texture2d<float> map, sampler filterSampler, float3 ray, bool captured) {
     float3 location = NxrEnvironmentFace(ray, float2(1.0, 0.0));
+    if (captured) {
+        location.x = 1.0 - location.x;
+    }
     float2 extent = float2(map.get_width(), map.get_height());
     float row = floor(location.z / 3.0);
     float2 tile = float2(location.z - 3.0 * row, row);
@@ -199,23 +201,46 @@ float3 NxrDecodeHDR(float4 rgbm) {
 }
 
 
+// Live atlases store linear radiance in consecutive bands, with a gutter on every face.
+float2 NxrLinearEnvironmentUV(float3 location, int level, float2 extent) {
+    int base = int(extent.x) / 3 - 2;
+    int top = 0;
+    for (int i = 0; i < level; ++i) {
+        top += 2 * (max(base >> i, 8) + 2);
+    }
+    float size = float(max(base >> level, 8));
+    float row = floor(location.z / 3.0);
+    float2 tile = float2(location.z - 3.0 * row, row);
+    return (float2(0.0, float(top)) + tile * (size + 2.0) +
+        1.0 + clamp(location.xy, 0.0, 1.0) * size) / extent;
+}
+
 // Each packed cube level lives in the base texture. Explicit sampling avoids implicit
 // derivatives across atlas tiles when neighboring fragments reflect different cube faces.
 float3 NxrEnvironmentSample(texture2d<float> environmentMap, sampler environmentMapSampler,
-                            float3 location, float mip) {
+                            float3 location, float mip, bool linearAtlas) {
+    if (linearAtlas) {
+        const float2 extent(environmentMap.get_width(), environmentMap.get_height());
+        return environmentMap.sample(
+            environmentMapSampler, NxrLinearEnvironmentUV(location, int(mip), extent),
+            level(0.0)).rgb;
+    }
     float2 uv = NxrEnvironmentUV(location, mip);
     return NxrDecodeHDR(environmentMap.sample(environmentMapSampler, uv, level(0.0)));
 }
 
 // Filter spatially within both cube levels before blending their decoded linear radiance.
 float3 NxrEnvironmentRadiance(texture2d<float> environmentMap, sampler environmentMapSampler,
-                              float3 ray, float roughness, float2 rotation) {
+                              float3 ray, float roughness, float4 environment) {
     float level = roughness * (2.0 - roughness) * nxrEnvironmentMaxLevel;
     float band = floor(level);
-    float3 location = NxrEnvironmentFace(ray, rotation);
-    float3 sharp = NxrEnvironmentSample(environmentMap, environmentMapSampler, location, band);
+    float3 location = NxrEnvironmentFace(ray, environment.yz);
+    bool linearAtlas = environment.w < 0.0;
+    float3 sharp = NxrEnvironmentSample(
+        environmentMap, environmentMapSampler, location, band, linearAtlas);
     float3 soft = NxrEnvironmentSample(
-        environmentMap, environmentMapSampler, location, min(band + 1.0, nxrEnvironmentMaxLevel));
+        environmentMap, environmentMapSampler, location,
+        min(band + 1.0, nxrEnvironmentMaxLevel), linearAtlas);
     return mix(sharp, soft, level - band);
 }
 
@@ -512,7 +537,7 @@ inline constexpr auto litShadingBody = R"shader(
         // The final atlas band is the cosine integral divided by pi, matching Lambert response.
         float3 location = NxrEnvironmentFace(normal, lighting.environment.yz);
         indirect += base.rgb * lighting.environment.x * NxrEnvironmentSample(
-            environmentMap, radianceSampler, location, nxrEnvironmentMaxLevel);
+            environmentMap, radianceSampler, location, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
     }
     float classicOcclusion = 1.0;
     if (!standard) {
@@ -597,9 +622,11 @@ inline constexpr auto litShadingBody = R"shader(
             if (lighting.environment.x > 0.0) {
                 float alpha = coatRoughness * coatRoughness;
                 float3 ray = NxrUnit(mix(reflect(-view, coatNormal), coatNormal, alpha * alpha));
+                ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                    lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
                 float2 dfgCoat = NXR_DFG(float2(coatRoughness, coatNv));
                 coatRadiance = lighting.environment.x * (0.04 * dfgCoat.x + dfgCoat.y) *
-                    NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, coatRoughness, lighting.environment.yz);
+                    NxrEnvironmentRadiance(environmentMap, radianceSampler, ray, coatRoughness, lighting.environment);
             }
         }
 #endif
@@ -726,7 +753,7 @@ inline constexpr auto litShadingBody = R"shader(
             float2 rotation = lighting.environment.yz;
             float3 normalFace = NxrEnvironmentFace(normal, rotation);
             float3 irradiance = NxrEnvironmentSample(
-                environmentMap, radianceSampler, normalFace, nxrEnvironmentMaxLevel);
+                environmentMap, radianceSampler, normalFace, nxrEnvironmentMaxLevel, lighting.environment.w < 0.0);
             // Keep a broad lobe pointed into the receiver's visible hemisphere.
             float squaredRoughness = roughness * roughness;
             float3 reflectionNormal = normal;
@@ -739,8 +766,10 @@ inline constexpr auto litShadingBody = R"shader(
             }
             float3 ray = NxrUnit(mix(reflect(-view, reflectionNormal), reflectionNormal,
                                      squaredRoughness * squaredRoughness));
+            ray = NxrEnvironmentBoxDirection(ray, worldPosition, lighting.environmentBoxOrigin,
+                lighting.environmentBoxMinimum.xyz, lighting.environmentBoxMaximum.xyz);
             float3 radiance = NxrEnvironmentRadiance(
-                environmentMap, radianceSampler, ray, roughness, rotation);
+                environmentMap, radianceSampler, ray, roughness, lighting.environment);
             float3 multiScatter = filmCoverage > 0.0 ? filmMultiple : NxrAlbedo(f0, f90, dfg, ess) - singleScatter;
             float3 reflectedDiffuse = diffuseEnergy * indirectDiffuse / nxrInvPi;
             float skyGain = lighting.environment.x;
@@ -919,12 +948,13 @@ inline constexpr auto litShadingBody = R"shader(
     float3 outgoing = reflected + emission;
     float3 classicResponse = diffuse * (classicOcclusion / nxrInvPi);
     if (cubeBlend > 0.0 && material[10].x != 0.0) {
-        // Invert the authored XYZ rotation, then apply the loaded cube's X-axis convention.
-        float3 ray = material[10].w > 0.0
+        // Captured cubes stay in world axes. Uploaded cube faces use the loader's X flip.
+        bool captured = material[10].w >= 2.0;
+        float3 ray = fmod(material[10].w, 2.0) > 0.0
             ? refract(-view, normal, material[10].y) : reflect(-view, normal);
-        ray = float3(-dot(material[6].xyz, ray), dot(material[7].xyz, ray),
+        ray = float3((captured ? 1.0 : -1.0) * dot(material[6].xyz, ray), dot(material[7].xyz, ray),
                      dot(material[8].xyz, ray));
-        float3 cubeColor = NxrMaterialCube(environmentMap, environmentMapSampler, ray);
+        float3 cubeColor = NxrMaterialCube(environmentMap, environmentMapSampler, ray, captured);
         float strength = lambert ? 1.0 : channels.r;
         if (lambert && (materialMaps & 128) != 0) {
             strength = NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).r;

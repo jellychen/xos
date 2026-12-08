@@ -7,7 +7,8 @@
 
 #include "abi/file.h"
 #include "abi/syscall.h"
-#include "process/process.h"
+#include "process/io-wait.h"
+#include "process/pipe.h"
 #include "process/task.h"
 
 namespace XOS::MiniOS::Detail {
@@ -16,6 +17,22 @@ namespace {
 // The console resources live for the boot session, regardless of their reference counts.
 constinit OpenDescription g_input{DescriptorKind::CONSOLE_IN, 0, nullptr, Abi::kReadOnly};
 constinit OpenDescription g_output{DescriptorKind::CONSOLE_OUT, 0, nullptr, Abi::kWriteOnly};
+
+/**
+ * @brief Releases a slot and wakes direct pipe callers using that specific descriptor.
+ * @param process Owner of the descriptor slot.
+ * @param fd Slot index within the descriptor table.
+ * @return True if a generic resource lost its last descriptor.
+ */
+bool ReleaseDescriptor(Process& process, unsigned fd) noexcept {
+    Descriptor&      slot        = process.descriptors_[fd];
+    OpenDescription* description = slot.Get();
+    WaitQueue*     pipe        = description == nullptr ? nullptr : PipeWaitQueue(*description);
+    if (pipe != nullptr) {
+        WakeIoWaiters(*pipe, &process, fd);
+    }
+    return slot.Reset() && pipe == nullptr;
+}
 
 }  // namespace
 
@@ -54,17 +71,20 @@ void Descriptor::Attach(OpenDescription& description, unsigned flags) noexcept {
 
 /**
  * @brief Releases the stored reference when present.
+ * @return True when the description lost its final reference.
  */
-void Descriptor::Reset() noexcept {
+bool Descriptor::Reset() noexcept {
     if (description_ == nullptr) {
-        return;
+        return false;
     }
     OpenDescription& description = *description_;
     description_                 = nullptr;
     flags_                       = 0;
-    if (--description.references_ == 0 && description.release_ != nullptr) {
+    const bool last = --description.references_ == 0;
+    if (last && description.release_ != nullptr) {
         description.release_(description);
     }
+    return last;
 }
 
 /**
@@ -122,12 +142,14 @@ int ClaimDescriptor(
  * @return Zero on close, or EBADF for an invalid descriptor.
  */
 int CloseDescriptor(Process& process, uint64_t fd) noexcept {
-    Descriptor* slot = ResolveDescriptor(process, fd);
-    if (slot == nullptr) {
+    if (ResolveDescriptor(process, fd) == nullptr) {
         return -Abi::kBadDescriptor;
     }
-    slot->Reset();
-    WakeIo();
+    if (ReleaseDescriptor(process, fd)) {
+        WakeIo();
+    } else {
+        WakeIo(&process);
+    }
     return 0;
 }
 
@@ -146,9 +168,13 @@ int CopyDescriptor(Process& process, uint64_t source, uint64_t target) noexcept 
     if (source != target) {
         OpenDescription& description = *existing->Get();
         Descriptor&      slot        = process.descriptors_[target];
-        slot.Reset();
+        const bool       last        = ReleaseDescriptor(process, target);
         slot.Attach(description, 0);
-        WakeIo();
+        if (last) {
+            WakeIo();
+        } else {
+            WakeIo(&process);
+        }
     }
     return static_cast<int>(target);
 }
@@ -185,12 +211,20 @@ void InitializeDescriptors(Process& process, const Process* parent) noexcept {
  * @param onlyExec True to preserve descriptors without FD_CLOEXEC.
  */
 void CloseDescriptors(Process& process, bool onlyExec) noexcept {
-    for (Descriptor& slot : process.descriptors_) {
-        if (!onlyExec || (slot.Flags() & Abi::kCloseOnExec) != 0) {
-            slot.Reset();
+    bool closed = false;
+    bool last   = false;
+    for (unsigned fd = 0; fd < kDescriptorCount; ++fd) {
+        Descriptor& slot = process.descriptors_[fd];
+        if (slot.Get() != nullptr && (!onlyExec || (slot.Flags() & Abi::kCloseOnExec) != 0)) {
+            closed = true;
+            last |= ReleaseDescriptor(process, fd);
         }
     }
-    WakeIo();
+    if (last) {
+        WakeIo();
+    } else if (closed) {
+        WakeIo(&process);
+    }
 }
 
 }  // namespace XOS::MiniOS::Detail

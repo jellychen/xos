@@ -11,6 +11,23 @@
 namespace XOS::Common::Subprocess {
 
 /**
+ * @brief Errors specific to the subprocess convenience API.
+ */
+enum class Errc {
+    /**
+     * @brief A checked command exited nonzero or was terminated by a signal.
+     */
+    CHILD_FAILED = 1,
+};
+
+/**
+ * @brief Construct a typed error for a subprocess-specific condition.
+ * @param error Subprocess error selector.
+ * @return Error code in the subprocess category.
+ */
+[[nodiscard]] std::error_code MakeError(Errc error) noexcept;
+
+/**
  * @brief Failure returned by the synchronous subprocess helpers.
  */
 struct RunError {

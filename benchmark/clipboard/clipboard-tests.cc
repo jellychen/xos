@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <latch>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -96,8 +97,10 @@ bool TestHost() {
     }
     const auto written = WriteText("host clipboard");
     const auto read    = ReadText();
+    const auto invalid = Read("text/plain;charset=utf-8");
     const auto reset   = SetHost(nullptr);
-    return !written && read && read.GetValue() == "host clipboard" && singleFormat && !reset;
+    return !written && read && read.GetValue() == "host clipboard" && !invalid &&
+           invalid.GetError() == std::errc::invalid_argument && singleFormat && !reset;
 }
 
 /**
@@ -255,8 +258,190 @@ bool TestAsyncRejected() {
             ++completed;
         }
     });
+    ReadAsync(
+        [&](ReadResult result) {
+            if (!result && result.GetError() == std::errc::invalid_argument) {
+                ++completed;
+            }
+        },
+        "text/plain;charset=utf-8");
     const auto reset = SetHost(nullptr);
-    return !reset && invoked == 0 && completed == 2;
+    return !reset && invoked == 0 && completed == 3;
+}
+
+/**
+ * @brief Verify that an active synchronous read defers a burst of asynchronous writes.
+ * @return True when every write and completion is delivered once and in submission order.
+ */
+bool TestAsyncQueue() {
+    constexpr int    count = 512;
+    std::latch       entered(1);
+    std::latch       resume(1);
+    std::vector<int> writes;
+    std::vector<int> completed;
+    writes.reserve(count);
+    completed.reserve(count);
+    auto host   = std::make_shared<Host>();
+    host->read_ = [&](std::string_view) {
+        entered.count_down();
+        resume.wait();
+        return ReadResult::Success(Data{});
+    };
+    host->write_ = [&](const Data& item) {
+        writes.push_back(std::stoi(std::string(item.GetText().value_or("-1"))));
+        return std::error_code{};
+    };
+    if (SetHost(host)) {
+        return false;
+    }
+    // The installed snapshot must not observe changes that the caller makes to its Host.
+    host->write_ = [](const Data&) { return std::make_error_code(std::errc::io_error); };
+    std::jthread worker([] { static_cast<void>(ReadText()); });
+    entered.wait();
+    for (int index = 0; index < count; ++index) {
+        WriteTextAsync(std::to_string(index), [&, index](std::error_code error) {
+            completed.push_back(error ? -1 : index);
+        });
+    }
+    const bool deferred = writes.empty() && completed.empty();
+    resume.count_down();
+    worker.join();
+    const auto reset = SetHost(nullptr);
+    if (!deferred || reset || writes != completed || writes.size() != count) {
+        return false;
+    }
+    for (int index = 0; index < count; ++index) {
+        if (writes[index] != index) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Check that competing submissions all run and no callback overlaps the next operation.
+ * @return True when every operation completes exactly once under concurrent load.
+ */
+bool TestParallelSubmissions() {
+    constexpr int threads   = 6;
+    constexpr int perThread = 80;
+    std::latch    start(1);
+    // These counters are confined to the serialized queue until all workers join.
+    int  written   = 0;
+    int  completed = 0;
+    bool correct   = true;
+    auto host      = std::make_shared<Host>();
+    host->read_    = [](std::string_view) { return ReadResult::Success(Data{}); };
+    host->write_   = [&](const Data&) {
+        correct = correct && written == completed;
+        ++written;
+        return std::error_code{};
+    };
+    if (SetHost(host)) {
+        return false;
+    }
+    std::vector<std::jthread> workers;
+    for (int index = 0; index < threads; ++index) {
+        workers.emplace_back([&]() {
+            start.wait();
+            for (int item = 0; item < perThread; ++item) {
+                WriteAsync(Data{}, [&](std::error_code error) {
+                    correct = correct && !error && written == completed + 1;
+                    ++completed;
+                });
+            }
+        });
+    }
+    start.count_down();
+    workers.clear();
+    const auto reset = SetHost(nullptr);
+    return !reset && correct && written == threads * perThread && written == completed;
+}
+
+/**
+ * @brief Check that a callback already delivered by the host cannot complete again.
+ * @return True when a late dispatch error and repeated task invocation are ignored.
+ */
+bool TestAsyncCompletionOnce() {
+    int  calls     = 0;
+    int  completed = 0;
+    auto host      = std::make_shared<Host>();
+    host->read_    = [&](std::string_view) {
+        ++calls;
+        return ReadResult::Success(Data{});
+    };
+    host->write_    = [](const Data&) { return std::error_code{}; };
+    host->dispatch_ = [](std::function<void()> task) {
+        task();
+        task();
+        return std::make_error_code(std::errc::io_error);
+    };
+    if (SetHost(host)) {
+        return false;
+    }
+    ReadAsync([&](ReadResult result) { completed += result ? 1 : 100; });
+    const auto reset = SetHost(nullptr);
+    return !reset && calls == 1 && completed == 1;
+}
+
+/**
+ * @brief Verify that abandoning a posted task cancels it and unblocks subsequent operations.
+ * @return True when the abandoned request completes once and the queue advances.
+ */
+bool TestAbandonedDispatch() {
+    std::function<void()> pending;
+    int                   dispatched = 0;
+    int                   writes     = 0;
+    int                   canceled   = 0;
+    bool                  completed  = false;
+    auto                  host       = std::make_shared<Host>();
+    host->read_                      = [](std::string_view) { return ReadResult::Success(Data{}); };
+    host->write_                     = [&](const Data&) {
+        ++writes;
+        return std::error_code{};
+    };
+    host->dispatch_ = [&](std::function<void()> task) {
+        if (dispatched++ == 0) {
+            pending = std::move(task);
+        } else {
+            task();
+        }
+        return std::error_code{};
+    };
+    if (SetHost(host)) {
+        return false;
+    }
+    WriteTextAsync("abandoned", [&](std::error_code error) {
+        canceled += error == std::errc::operation_canceled ? 1 : 100;
+    });
+    WriteTextAsync("next", [&](std::error_code error) { completed = !error; });
+    const bool   deferred = pending && !completed && writes == 0;
+    std::jthread shutdown([task = std::exchange(pending, {})]() mutable { task = {}; });
+    shutdown.join();
+    const auto reset = SetHost(nullptr);
+    return deferred && !reset && completed && canceled == 1 && writes == 1 && dispatched == 2;
+}
+
+/**
+ * @brief Check the same error mapping for synchronous and asynchronous provider failures.
+ * @return True when neither provider exception escapes and both calls report an error.
+ */
+bool TestProviderException() {
+    auto host    = std::make_shared<Host>();
+    host->read_  = [](std::string_view) -> ReadResult { throw std::bad_alloc(); };
+    host->write_ = [](const Data&) -> std::error_code {
+        throw std::invalid_argument("host error");
+    };
+    if (SetHost(host)) {
+        return false;
+    }
+    const auto      read  = ReadText();
+    const auto      write = WriteText("text");
+    std::error_code completion;
+    WriteTextAsync("text", [&](std::error_code error) { completion = error; });
+    const auto reset = SetHost(nullptr);
+    return !reset && !read && read.GetError() == std::errc::not_enough_memory &&
+           write == std::errc::io_error && completion == write;
 }
 
 /**
@@ -283,7 +468,8 @@ bool TestOwnedBuffer() {
 int main() {
     if (!TestRepresentations() || !TestValidation() || !TestUnavailableBackend() || !TestHost() ||
         !TestConcurrentHostOperations() || !TestAsyncHost() || !TestAsyncRejected() ||
-        !TestOwnedBuffer()) {
+        !TestAsyncQueue() || !TestParallelSubmissions() || !TestAsyncCompletionOnce() ||
+        !TestAbandonedDispatch() || !TestProviderException() || !TestOwnedBuffer()) {
         std::fputs("clipboard tests failed\n", stderr);
         return 1;
     }

@@ -18,8 +18,8 @@ local function targets(...)
 end
 
 local backend = get_config("clipboard_backend") or "auto"
-local linux = backend == "auto" and targets("linux", "bsd", "freebsd", "netbsd", "openbsd",
-    "dragonfly")
+local unix = targets("linux", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris",
+    "illumos", "haiku", "aix", "hurd")
 local wasi = targets("wasi") or table.contains(table.wrap(get_config("toolchain")), "wasi")
 
 target("clipboard")
@@ -28,11 +28,15 @@ target("clipboard")
     set_languages("cxx20")
     set_exceptions(wasi and "no-cxx" or "cxx")
     add_includedirs("../..", {public = true})
-    add_files("clipboard.cc", "data.cc", "system-support.cc", "../../common/strings/utf8.cc")
+    add_files("async-queue.cc", "clipboard.cc", "data.cc", "system-support.cc",
+        "../../common/strings/utf8.cc")
     add_headerfiles("(clipboard.h)", "(data.h)", "(host.h)", "(system-support.h)",
         {prefixdir = "components/clipboard"})
     add_headerfiles("../../common/types/(result.h)", "../../common/types/(system-support.h)",
         {prefixdir = "common/types"})
+    if unix then
+        add_syslinks("pthread", {public = true})
+    end
 
     if backend == "auto" and targets("macosx", "macos", "iphoneos", "ios", "applexros", "xros", "visionos") then
         add_defines("XOS_CLIPBOARD_SYSTEM", "XOS_CLIPBOARD_NATIVE_DISPATCH")
@@ -68,7 +72,7 @@ target("clipboard")
         add_headerfiles("(harmony-drag.h)", {prefixdir = "components/clipboard"})
         add_defines("XOS_CLIPBOARD_HARMONY")
         add_syslinks("dl", {public = true})
-    elseif linux then
+    elseif backend == "auto" and unix then
         on_load(function (target)
             local gtk
             if not target:is_cross() or os.getenv("PKG_CONFIG_SYSROOT_DIR") then
@@ -85,7 +89,6 @@ target("clipboard")
                 target:add("sysincludedirs", gtk.sysincludedirs or gtk.includedirs or {}, {public = true})
                 target:add("linkdirs", gtk.linkdirs or {}, {public = true})
                 target:add("links", gtk.links or {}, {public = true})
-                target:add("syslinks", "pthread", {public = true})
             else
                 target:add("files", path.join(target:scriptdir(), "backend/unsupported.cc"))
             end

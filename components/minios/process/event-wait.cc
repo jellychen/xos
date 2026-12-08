@@ -139,27 +139,6 @@ int ScanPoll(Thread& thread, uintptr_t address, uint64_t count) noexcept {
 }  // namespace
 
 /**
- * @brief Reads a clock without exposing raw user addresses to the MMIO path.
- * @param thread Calling thread and its buffer owner.
- * @param clock Requested clock ID.
- * @param output Writable user pointer, optionally null for clock_getres.
- * @param resolution True for clock_getres.
- * @return Zero or a negated ABI error.
- */
-int GetUserClock(Thread& thread, int clock, uintptr_t output, bool resolution) noexcept {
-    using namespace Abi;
-
-    TimeValue value;
-    if (!ReadClock(clock, resolution, value)) {
-        return -kInvalid;
-    }
-    if (resolution && output == 0) {
-        return 0;
-    }
-    return thread.process_->space_.Write(output, &value, sizeof(value)) ? 0 : -kFault;
-}
-
-/**
  * @brief Maintains a single counter deadline when a thread retries its sleep syscall.
  * @param thread Calling thread.
  * @param args Clock ID, flags, user request address and optional remainder pointer.
@@ -301,10 +280,14 @@ int SelectDescriptors(
         return kWaitForIo;
     }
     for (unsigned set = 0; set < sets; ++set) {
-        // All destinations were validated before any result was published.
+        if (args[set + 1] != 0 && !space.PrepareWrite(args[set + 1], bytes)) {
+            return -kFault;
+        }
+    }
+    for (unsigned set = 0; set < sets; ++set) {
         const uintptr_t address = args[set + 1];
         if (address != 0) {
-            static_cast<void>(space.Write(address, selected[set], bytes));
+            static_cast<void>(space.WriteDirect(address, selected[set], bytes));
         }
     }
     return ready;

@@ -6,6 +6,7 @@
 #ifndef NXR_ADAPTER_GLES_SCREEN_REFLECTIONS_SHADER_H
 #define NXR_ADAPTER_GLES_SCREEN_REFLECTIONS_SHADER_H
 
+#include "../../../../environment-box-shading.h"
 #include "../../../../glsl-environment-radiance.h"
 #include "../../../../glsl-screen-reflections.h"
 #include "../../../../glsl-screen-response.h"
@@ -37,11 +38,13 @@ uniform vec4 camera;
 uniform vec4 environment;
 uniform vec4 trace;
 uniform vec4 weights;
+uniform vec4 environmentBox[3];
 layout(location=0) out vec4 outputColor;
 )glsl";
     return std::string{inputs}
         .append(glslScreenResponse)
         .append(glslEnvironmentRadiance)
+        .append(environmentBoxShading)
         .append(glslScreenReflections);
 }
 

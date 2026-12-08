@@ -31,6 +31,14 @@ class WaylandWindow final : public Window {
 public:
 
     /**
+     * @brief Open a WPE browser composited in the Wayland window's Skia scene.
+     * @param ready Browser initialization callback.
+     * @return New browser, or null when unavailable.
+     */
+    [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
+        NativeWebView::ReadyCallback ready) override;
+
+    /**
      * @brief Create a Wayland surface and request its initial size configuration.
      * @param backend Borrowed live Wayland connection.
      * @param options Initial title, size and behavior.
@@ -72,6 +80,13 @@ public:
      * @return True if the window client handled it.
      */
     bool ForwardTextInput(const TextInputEvent& event);
+
+    /**
+     * @brief Offer a physical Wayland key to the focused scene component.
+     * @param event Native key event before desktop command translation.
+     * @return True when the component consumed it.
+     */
+    bool ForwardKeyInput(const KeyEvent& event);
 
     /**
      * @brief Reflect keyboard focus received from the compositor.

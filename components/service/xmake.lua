@@ -13,12 +13,14 @@ local protocols = {"http", "websocket", "dns", "smtp", "ntp", "mqtt", "imap", "p
 local selection = get_config("service_protocols") or ""
 local selected = {}
 local invalid_protocol
-for part in selection:gmatch("[^,]+") do
-    local name = part:match("^%s*(.-)%s*$"):lower()
-    if table.contains(protocols, name) then
+if selection ~= "" then
+    for part in (selection .. ","):gmatch("(.-),") do
+        local name = part:match("^%s*(.-)%s*$"):lower()
+        if not table.contains(protocols, name) then
+            invalid_protocol = name
+            break
+        end
         selected[name] = true
-    else
-        invalid_protocol = name
     end
 end
 
@@ -34,7 +36,9 @@ local ssh = (apple_security or windows) and (enabled("ssh") or enabled("sftp"))
 
 target("service")
     on_load(function ()
-        if invalid_protocol then
+        if invalid_protocol == "" then
+            raise("Empty entry in --service_protocols")
+        elseif invalid_protocol then
             raise("Unknown service protocol: %s", invalid_protocol)
         end
     end)

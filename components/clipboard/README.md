@@ -59,10 +59,10 @@ void CopyThenReadText() {
 }
 ```
 
-- Apple、GTK 和 Android 会把工作线程提交的异步请求交给 UI 事件循环。回调可能在调用中直接执行，也可能在目标线程执行。调度失败时，回调在提交线程接收错误。
-- 剪贴板同一时刻只执行一项读写。重叠或重入会返回 `device_or_resource_busy`，可以像上例一样在完成回调中发起下一项操作。
-- 同步调用要遵守平台的线程约定，后端会拒绝错误线程上的访问。浏览器的读写须从主线程的复制或粘贴手势发起。
-- 同一个 `Data` 对象可以并发读取，修改须由调用方同步。自定义宿主可通过 `Host::dispatch_` 提供调度，已提交的异步请求保留提交时的宿主。
+- 原生异步读写可以从多个线程提交，按入队顺序执行。Apple、GTK 和 Android 会把操作交给 UI 事件循环。完成回调可能立即执行，也可能在执行调度的线程运行。可以在回调中发起下一项异步操作，避免在回调或 UI 线程上阻塞等待它。
+- 剪贴板同一时刻只执行一项读写。同步读写在剪贴板忙时返回 `device_or_resource_busy`，还需遵守各平台的 UI 线程约定。浏览器调用须由主线程的复制或粘贴手势触发，重叠操作会返回忙。
+- 同一个 `Data` 对象可以并发读取，修改须由调用方同步。`SetHost()` 发布回调的快照，异步请求保留提交时的宿主。宿主需要在指定线程执行时，可提供 `Host::dispatch_`。
+- 宿主关闭时，释放尚未执行的调度任务即可取消对应操作。回调收到 `operation_canceled`，其他已排队请求仍可继续。宿主应在释放调度锁后再执行或销毁任务。
 
 ## 富内容
 
@@ -95,7 +95,7 @@ Clipboard::ReadResult OnPastePng() {
 
 - **macOS** 使用 AppKit。拖出用 `appkit-drag.h` 的 `BeginDrag()`，拖入时让 AppKit 视图注册类型并在 `performDragOperation` 里调用 `ReadDrop()`。
 - **Windows** 使用 Win32 剪贴板和 OLE。`win32-drag.h` 提供 `BeginDrag()` 与 `RegisterDropTarget()`。在窗口线程注册，句柄可以从任意线程释放，OLE 注销由窗口线程执行。
-- **Linux 和 BSD** 在构建时通过 `pkg-config` 发现 GTK 4。应用在 GTK 主线程访问 GDK 剪贴板。Wayland 下从有焦点的窗口响应复制或粘贴，GTK 窗口可通过 `linux-drag.h` 注册拖出和拖入。读取一整份数据共用 5 秒超时。
+- **Linux、BSD 和其他提供 GTK 4 的 Unix 桌面**在构建时通过 `pkg-config` 查找 GTK 4。应用在 GTK 主线程访问 GDK 剪贴板。主线程的首次读写会绑定显示会话。若首个异步请求来自工作线程，可在 GTK 启动后先调用 `linux-drag.h` 中的 `InitializeGtkClipboard()`，并保持 GLib 主循环运行。Wayland 下从有焦点的窗口响应复制或粘贴。读取一整份数据共用 5 秒超时。
 - **iOS 和 visionOS** 使用前台应用主线程的 UIKit 剪贴板。`uikit-drag.h` 可在视图上注册纯文本、HTML 和 PNG 的拖入及拖出。**Android** 应用在主线程把 `ClipboardManager` 传给 `SetAndroidClipboard()`，然后可用统一读写接口处理纯文本和 HTML。`android.h` 的 `BeginDrag()` 和 `ReadDrop()` 可接入 `View` 的拖放手势与 `ACTION_DROP` 回调。
 - **浏览器 WebAssembly** 使用浏览器原生 Clipboard API。页面需要 HTTPS 或 localhost，读写应从用户动作触发。`web-drag.h` 在 DOM 拖放事件中读写 `DataTransfer`，文件通过浏览器提供的内容对象读取。浏览器决定可用格式和权限。
 - **HarmonyOS** 使用系统 Pasteboard 和 UDMF。原生端提供纯文本，并在运行库具备相应接口时提供 HTML。`harmony-drag.h` 在 ArkUI 拖放事件里读写同样的文本和 HTML。**其他宿主** 可通过 `host.h` 的 `SetHost()` 提供读写回调。没有系统服务或宿主回调的目标仍可使用 `Data`，读写返回 `operation_not_supported`。
@@ -113,3 +113,5 @@ cmake --build build/clipboard
 macOS 上可运行 `clipboard_apple_tests/pasteboard` 验证独立 AppKit 剪贴板的多格式往返，测试需访问当前登录会话的 pasteboard 服务。
 
 Windows 上可运行 `clipboard_windows_tests/formats` 验证 Win32 和 OLE 的文本、HTML、文件及自定义格式转换。该测试在进程内构造原生数据，不读写系统剪贴板。
+
+在安装 GTK 4 和 `xvfb-run` 的原生构建上，CMake 测试 `clipboard_gtk` 使用独立 X11 显示验证多格式读写、工作线程调度与显示关闭后的行为。

@@ -7,6 +7,9 @@
 #define NXR_PLATFORM_BACKEND_H
 
 #include "api.h"
+#include "desktop/desktop-shortcut-options.h"
+#include "desktop/desktop-shortcut-presence-callback.h"
+#include "desktop/desktop-shortcut-result.h"
 #include "desktop/global-input-subscription.h"
 #include "desktop/global-shortcut.h"
 #include "desktop/global-shortcut-subscription.h"
@@ -544,6 +547,30 @@ public:
      * @return Success if the request was accepted, or an error.
      */
     [[nodiscard]] virtual ActionResult OpenSettings(SettingsPage page) const;
+
+    /**
+     * @brief Creates a launch shortcut on the user's desktop or requests a home screen shortcut.
+     * @param options Display name and optional absolute local target.
+     * @return Created file, accepted launcher request, or a portable error.
+     * @details Existing desktop entries are preserved. A launcher request can require user
+     * confirmation. Query Capability::DESKTOP_SHORTCUT to check runtime support.
+     */
+    [[nodiscard]] Result<DesktopShortcutResult> CreateDesktopShortcut(
+        const DesktopShortcutOptions& options) const;
+
+    /**
+     * @brief Checks for a named shortcut in the desktop directory or on the app's launcher.
+     * @param name Same UTF-8 name that is passed to CreateDesktopShortcut.
+     * @param completion Receives the stored shortcut's presence or a query error.
+     * @return Success when the query was accepted, or an error with no callback.
+     * @details Completion may run before return or on the host thread. A pending pin request
+     * does not count as an existing shortcut. Use Capability::DESKTOP_SHORTCUT_QUERY to
+     * probe read support independently of creation support.
+     */
+    [[nodiscard]] ActionResult HasDesktopShortcut(
+        std::string_view                name,
+        DesktopShortcutPresenceCallback completion) const;
+
     /**
      * @brief Submits a system power or session action.
      * @param action Action to request from the operating system.

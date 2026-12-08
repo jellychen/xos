@@ -5,6 +5,7 @@
 
 #include "../../proc-memory.h"
 #include "../generic/posix-directories.h"
+#include "../generic/xdg-desktop-entry.h"
 #include "command-output.h"
 #include "commands.h"
 #include "power-method.h"
@@ -450,31 +451,6 @@ std::optional<std::string> CpuModel() {
 }
 
 /**
- * @brief Encodes a startup executable for the desktop-entry Exec field.
- * @param executable Absolute path of the executable used for startup or process matching.
- * @return The escaped desktop-entry executable field.
- */
-std::string DesktopExec(const Path& executable) {
-    // Exec quoting is applied after the desktop-entry string escapes are decoded.
-    std::string quoted = "\"";
-    for (const char c : executable.native()) {
-        if (c == '%' || c == '\\' || c == '"' || c == '$' || c == '`') {
-            quoted += c == '%' ? '%' : '\\';
-        }
-        quoted += c;
-    }
-    quoted += '"';
-    std::string escaped;
-    for (const char c : quoted) {
-        if (c == '\\') {
-            escaped += '\\';
-        }
-        escaped += c;
-    }
-    return escaped;
-}
-
-/**
  * @brief Parses this application's Desktop Entry group with whitespace around assignments.
  * @param body Contents read from the registered login entry.
  * @return Disabled or registered state for the current user entry.
@@ -603,11 +579,15 @@ public:
         }
         const auto result = CallLogind(method, false);
         if (const auto* reply = std::get_if<std::string>(&result)) {
-            if (reply->starts_with("s \"yes\"")) {
+            const auto value = XOS::Common::TrimAsciiWhitespace(*reply);
+            if (value == "s \"yes\"") {
                 return Availability::AVAILABLE;
             }
-            if (reply->starts_with("s \"no\"") || reply->starts_with("s \"challenge\"")) {
+            if (value == "s \"challenge\"") {
                 return Availability::AUTHORIZATION_REQUIRED;
+            }
+            if (value == "s \"na\"") {
+                return Availability::UNSUPPORTED;
             }
         }
         return Availability::UNAVAILABLE;
@@ -619,7 +599,7 @@ public:
      * @return Current service availability, including permission or support limits.
      */
     Availability Query(ProcessMatch match) const override {
-        if (match == ProcessMatch::APPLICATION_ID) {
+        if (match != ProcessMatch::PROCESS_NAME && match != ProcessMatch::EXECUTABLE_PATH) {
             return Availability::UNSUPPORTED;
         }
         return access("/proc/self/status", R_OK) == 0 ? Availability::AVAILABLE
@@ -889,7 +869,7 @@ private:
         std::filesystem::directory_iterator processes("/proc", error), end;
         bool                                incomplete = false;
         while (!error && processes != end) {
-            const auto process = processes->path();
+            const auto& process = processes->path();
             if (process.filename().native().find_first_not_of("0123456789") == std::string::npos) {
                 if (by_path) {
                     std::error_code link_error;

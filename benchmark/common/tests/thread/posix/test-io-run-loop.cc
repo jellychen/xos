@@ -25,6 +25,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 namespace XOS::Common::Tests {
 namespace {
 
@@ -83,8 +87,8 @@ void TestRegistrationLifetime() {
     firstId = first.GetValue();
     CHECK(close(firstPipe[0]) == 0);
 
-    const auto second = loop.Watch(
-        secondPipe[0], PosixIoRunLoop::Interest::READ, [](int, auto) { CHECK(false); });
+    const auto second =
+        loop.Watch(secondPipe[0], PosixIoRunLoop::Interest::READ, [](int, auto) { CHECK(false); });
     CHECK(second);
     secondId                               = second.GetValue();
     PosixIoRunLoop::WatchCallback overflow = [](int, auto) {};
@@ -92,8 +96,7 @@ void TestRegistrationLifetime() {
         loop.Watch(firstPipe[1], PosixIoRunLoop::Interest::WRITE, std::move(overflow));
     CHECK(!full && full.GetError() == std::errc::no_buffer_space && overflow);
     CHECK(write(firstPipe[1], "a", 1) == 1);
-    CHECK(loop.TryPostAt(
-        PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
+    CHECK(loop.TryPostAt(PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
 
     loop.Run();
     CHECK(markerRan);
@@ -228,6 +231,8 @@ void TestCrossThreadWake() {
         Deadline::TimePoint::max()));
     const auto canceled = loop.TryPostCancelableAt(
         PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::TimePoint::max());
+    const auto immediate = loop.TryPostCancelable(PosixIoRunLoop::Task([] { CHECK(false); }));
+    CHECK(immediate.IsPending() && immediate.Cancel() && !immediate.IsPending());
     CHECK(loop.TryPost(PosixIoRunLoop::Task([&] { entered.set_value(); })));
 
     std::thread producer([&] {
@@ -346,8 +351,7 @@ void TestNativeOneShot() {
         });
     CHECK(first);
     firstId = first.GetValue();
-    CHECK(loop.TryPostAt(
-        PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
+    CHECK(loop.TryPostAt(PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
     try {
         loop.Run();
         CHECK(false);
@@ -366,8 +370,7 @@ void TestConcurrentNativeWake() {
     constexpr std::size_t kTasksPerProducer = 512;
     PosixIoRunLoop        loop(65, 1);
     std::size_t           executed = 0;
-    CHECK(loop.TryPostAt(
-        PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 5s));
+    CHECK(loop.TryPostAt(PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 5s));
     std::array<std::thread, kProducers> producers;
     for (auto& producer : producers) {
         producer = std::thread([&] {
@@ -424,11 +427,37 @@ void TestNativeBatchFairness() {
                 }
             }));
     }
-    CHECK(loop.TryPostAt(
-        PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
+    CHECK(loop.TryPostAt(PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
     loop.Run();
     CHECK(seen == kWatches);
 }
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+/**
+ * @brief Verify fallback readiness and removal for a descriptor kqueue may reject.
+ */
+void TestMacPollFallback() {
+    const int device = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    CHECK(device >= 0);
+    const ScopeExit closeDevice([&]() noexcept { close(device); });
+
+    Detail::IoPoller poller;
+    const auto       watch = poller.Register(1, device, POLLIN);
+    CHECK(watch);
+    if (watch.GetValue()) {
+        // Compare the fallback event with the kernel's own result. Darwin can report
+        // POLLNVAL for devices that are open but do not support descriptor polling.
+        pollfd expected{device, POLLIN, 0};
+        CHECK(poll(&expected, 1, 0) == 1 && expected.revents != 0);
+        poller.Wake();
+        const auto ready = poller.Wait(0);
+        CHECK(ready.size() == 1 && ready.front().id_ == 1);
+        CHECK(ready.front().mask_ == expected.revents);
+    }
+    poller.Remove(device, POLLIN, watch.GetValue());
+    CHECK(poller.Wait(0).empty());
+}
+#endif
 
 #ifdef __linux__
 /**
@@ -491,8 +520,7 @@ void TestLinuxPollFallback() {
                 loop.Quit();
             }
         }));
-    CHECK(loop.TryPostAt(
-        PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
+    CHECK(loop.TryPostAt(PosixIoRunLoop::Task([] { CHECK(false); }), Deadline::Clock::now() + 3s));
     loop.Run();
     CHECK(seenCount == kFiles && pipeSeen);
 }
@@ -514,6 +542,9 @@ void TestPosixIoRunLoop() {
     TestNativeOneShot();
     TestConcurrentNativeWake();
     TestNativeBatchFairness();
+#if defined(__APPLE__) && TARGET_OS_OSX
+    TestMacPollFallback();
+#endif
 #ifdef __linux__
     TestLinuxPollFallback();
 #endif

@@ -7,19 +7,27 @@
 #define MINIOS_USER_SPAWN_H
 
 #include "abi/spawn-actions.h"
+#include "abi/spawn-attributes.h"
 #include "user/include/features.h"
+#include "user/include/signal.h"
 
 #include "user/include/sys/types.h"
 
 typedef struct MiniOSSpawnActions    posix_spawn_file_actions_t;
 typedef struct MiniOSSpawnAttributes posix_spawnattr_t;
 
+#define POSIX_SPAWN_RESETIDS MINIOS_SPAWN_RESET_IDS
+#define POSIX_SPAWN_SETPGROUP MINIOS_SPAWN_SET_GROUP
+#define POSIX_SPAWN_SETSIGDEF MINIOS_SPAWN_SET_DEFAULT
+#define POSIX_SPAWN_SETSIGMASK MINIOS_SPAWN_SET_MASK
+#define POSIX_SPAWN_SETSID MINIOS_SPAWN_SET_SESSION
+
 /**
  * @brief Runs a registered executable as a child process.
  * @param pid Writable process ID result.
  * @param path NUL-terminated executable path in the mounted filesystem.
  * @param actions Optional ordered child descriptor actions.
- * @param attributes Null to use the default process attributes.
+ * @param attributes Optional initialized process attributes.
  * @param argv Null-terminated vector of argument strings.
  * @param envp Null or a terminated array of environment strings.
  * @return Zero or an error number returned directly.
@@ -82,6 +90,90 @@ int posix_spawn_file_actions_addopen(
     const char*                 path,
     int                         flags,
     mode_t                      mode) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Initializes the default spawn attributes.
+ * @param attributes Writable attribute storage.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_init(posix_spawnattr_t* attributes) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Destroys the spawn attributes.
+ * @param attributes Initialized spawn attributes.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_destroy(posix_spawnattr_t* attributes) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the spawn flags.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_getflags(const posix_spawnattr_t* attributes, short* value)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the spawn flags.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_setflags(posix_spawnattr_t* attributes, short value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the spawn process group.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_getpgroup(const posix_spawnattr_t* attributes, pid_t* value)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the spawn process group.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_setpgroup(posix_spawnattr_t* attributes, pid_t value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the signals reset to their default disposition.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_getsigdefault(const posix_spawnattr_t* attributes, sigset_t* value)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the signals reset to their default disposition.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_setsigdefault(posix_spawnattr_t* attributes, const sigset_t* value)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the initial blocked signal set.
+ * @param attributes Initialized spawn attributes.
+ * @param value Receives the stored value.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_getsigmask(const posix_spawnattr_t* attributes, sigset_t* value)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the initial blocked signal set.
+ * @param attributes Initialized spawn attributes.
+ * @param value Value to store, applied when its flag is set.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_setsigmask(posix_spawnattr_t* attributes, const sigset_t* value)
+    MINIOS_POSIX_NOEXCEPT;
 
 MINIOS_POSIX_END
 

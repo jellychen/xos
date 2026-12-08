@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace XOS::Nerion {
@@ -78,8 +79,12 @@ void AccumulateSample(ProbeProjection& projection, const glm::dvec3& ray, const 
  * @param cube Cube texture whose original face interiors are retained in the atlas.
  * @param intensity Gain applied in the scene after the bake.
  * @return Diffuse scene probe with no pending renderer work.
+ * @throws std::invalid_argument If the cube only has renderer-local GPU faces.
  */
 std::shared_ptr<LightProbe> LightProbe::FromCubeTexture(const CubeTexture& cube, float intensity) {
+    if (!cube.Atlas()) {
+        throw std::invalid_argument("LightProbe requires CPU-accessible cube faces");
+    }
     const auto& source = *cube.Atlas();
     const auto& atlas  = source.GetImage();
     const int   stride = atlas.size_.width_ / Detail::kCubeColumns;

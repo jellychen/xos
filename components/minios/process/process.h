@@ -8,6 +8,8 @@
 
 namespace XOS::MiniOS::Detail {
 
+struct Process;
+
 /**
  * @brief Configures the EL0 MMU and its scheduler interrupt.
  */
@@ -26,11 +28,6 @@ void RunPosixProgram(const char* path, const char* argument = nullptr) noexcept;
  * @return True if the directory is held by a live process.
  */
 [[nodiscard]] bool IsWorkingDirectory(unsigned inode) noexcept;
-
-/**
- * @brief Makes threads waiting for a descriptor operation runnable again.
- */
-void WakeIo() noexcept;
 
 /**
  * @brief Deasserts an interrupt used by the AArch64 process runtime.

@@ -3,6 +3,8 @@
  * @brief Connects the system clipboard to GDK's native X11 and Wayland backends.
  */
 
+#include "../linux-drag.h"
+#include "../mime-name.h"
 #include "linux-content.h"
 #include "native.h"
 
@@ -11,9 +13,38 @@
 #include <gtk/gtk.h>
 
 #include <memory>
+#include <mutex>
 
 namespace XOS::Clipboard {
 namespace {
+
+/**
+ * @brief Protects the active display identity and reference to the posted clipboard task.
+ * @details Workers compare display identity without dereferencing GTK objects.
+ */
+std::mutex  dispatchMutex;
+GdkDisplay* currentDisplay = nullptr;
+GSource*    postedTask     = nullptr;
+
+/**
+ * @brief Stop accepting work for a closed display and cancel any task still awaiting dispatch.
+ * @param display The closing display, or null when the default display has gone away.
+ */
+void ReleaseDisplay(GdkDisplay* display) noexcept {
+    GSource* abandoned = nullptr;
+    {
+        std::lock_guard lock(dispatchMutex);
+        if (!display || currentDisplay == display) {
+            currentDisplay = nullptr;
+            abandoned      = std::exchange(postedTask, nullptr);
+        }
+    }
+    if (abandoned) {
+        // The destroy notifier can complete a request and immediately dispatch the next one.
+        g_source_destroy(abandoned);
+        g_source_unref(abandoned);
+    }
+}
 
 /**
  * @brief Return the clipboard of an active host display.
@@ -21,7 +52,22 @@ namespace {
  */
 GdkClipboard* CurrentClipboard() noexcept {
     GdkDisplay* display = gdk_display_get_default();
-    return display ? gdk_display_get_clipboard(display) : nullptr;
+    if (!display || gdk_display_is_closed(display)) {
+        ReleaseDisplay(nullptr);
+        return nullptr;
+    }
+    constexpr char kTrackedDisplay[] = "xos-clipboard-tracked-display";
+    if (!g_object_get_data(G_OBJECT(display), kTrackedDisplay)) {
+        const auto closed =
+            +[](GdkDisplay* closing, gboolean, gpointer) { ReleaseDisplay(closing); };
+        g_signal_connect(display, "closed", G_CALLBACK(closed), nullptr);
+        g_object_set_data(G_OBJECT(display), kTrackedDisplay, display);
+    }
+    {
+        std::lock_guard lock(dispatchMutex);
+        currentDisplay = display;
+    }
+    return gdk_display_get_clipboard(display);
 }
 
 /**
@@ -104,6 +150,17 @@ std::error_code ReadFormat(
 }  // namespace
 
 /**
+ * @brief Record the active display before accepting clipboard work from workers.
+ * @return Success, a missing display, or a wrong-thread error.
+ */
+std::error_code InitializeGtkClipboard() noexcept {
+    if (!Detail::IsGtkThread()) {
+        return std::make_error_code(std::errc::operation_not_permitted);
+    }
+    return CurrentClipboard() ? std::error_code{} : std::make_error_code(std::errc::not_connected);
+}
+
+/**
  * @brief Run a GTK clipboard task on the main UI event loop.
  * @param task Clipboard operation with owned inputs and completion.
  * @return Success when the main loop owns the task, or a scheduling error.
@@ -113,7 +170,6 @@ std::error_code Detail::DispatchNative(std::function<void()> task) {
         task();
         return {};
     }
-
     // A source runs on the event loop. g_main_context_invoke() can run inline on a worker.
     auto     work   = std::make_unique<std::function<void()>>(std::move(task));
     GSource* source = g_idle_source_new();
@@ -121,12 +177,29 @@ std::error_code Detail::DispatchNative(std::function<void()> task) {
     g_source_set_callback(
         source,
         +[](gpointer opaque) -> gboolean {
+            GSource* executing = nullptr;
+            {
+                std::lock_guard lock(dispatchMutex);
+                executing = std::exchange(postedTask, nullptr);
+            }
+            if (executing) {
+                g_source_unref(executing);
+            }
             (*static_cast<std::function<void()>*>(opaque))();
             return G_SOURCE_REMOVE;
         },
         work.release(),
         +[](gpointer opaque) { delete static_cast<std::function<void()>*>(opaque); });
-    const auto id = g_source_attach(source, g_main_context_default());
+    guint id = 0;
+    {
+        std::lock_guard lock(dispatchMutex);
+        if (currentDisplay) {
+            id = g_source_attach(source, g_main_context_default());
+            if (id != 0) {
+                postedTask = g_source_ref(source);
+            }
+        }
+    }
     g_source_unref(source);
     return id == 0 ? std::make_error_code(std::errc::not_connected) : std::error_code{};
 }
@@ -170,8 +243,7 @@ ReadResult Detail::ReadNative(std::string_view requested) {
     for (gsize i = 0; i < count; ++i) {
         const std::string_view native(nativeTypes[i]);
         const auto             mime = native == "text/plain;charset=utf-8" ? kText : native;
-        if (native.find('/') == std::string_view::npos ||
-            (!requested.empty() && mime != requested) || data.Get(mime)) {
+        if ((!requested.empty() && mime != requested) || !IsMimeName(mime) || data.Get(mime)) {
             continue;
         }
         const auto error = ReadFormat(clipboard, nativeTypes[i], data, deadline);

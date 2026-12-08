@@ -92,6 +92,11 @@ void TestCancelableCallback();
  */
 void TestBarrierCallback();
 /**
+ * @brief Invoke the rejected arrival of an already-completed empty barrier.
+ * @param closure Use the argument-free barrier when true.
+ */
+void RunEmptyBarrierFailure(bool closure);
+/**
  * @brief Run the Observers regression group.
  */
 void TestObservers();
@@ -432,6 +437,14 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && std::string_view(argv[1]) == "--fail-check") {
         CHECK(false);
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--fail-empty-barrier") {
+        XOS::Common::Tests::RunEmptyBarrierFailure(false);
+        return 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--fail-empty-barrier-closure") {
+        XOS::Common::Tests::RunEmptyBarrierFailure(true);
+        return 1;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--verify-shared-memory") {
         return XOS::Common::Tests::VerifySharedMemoryChild(argv[2]);

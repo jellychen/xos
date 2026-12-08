@@ -187,6 +187,15 @@ enum class Capability {
     STORAGE_VOLUMES,
 
     /**
+     * @brief Create a launch shortcut on the desktop or home screen.
+     */
+    DESKTOP_SHORTCUT,
+    /**
+     * @brief Check whether a named desktop or home screen shortcut exists.
+     */
+    DESKTOP_SHORTCUT_QUERY,
+
+    /**
      * @name Source compatibility with earlier enum spellings
      */
     /// @{

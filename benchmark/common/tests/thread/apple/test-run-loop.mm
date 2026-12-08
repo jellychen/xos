@@ -60,6 +60,8 @@ void CheckNativeScheduling() {
     const auto   later  = loop.TryPostCancelableAt(
         AppleRunLoop::Task([] { CHECK(false); }), Deadline::After(30s).GetTimePoint());
     CHECK(later.IsPending());
+    const auto discarded = loop.TryPostCancelable(AppleRunLoop::Task([] { CHECK(false); }));
+    CHECK(discarded.IsPending() && discarded.Cancel() && !discarded.IsPending());
 
     // Process the first source signal so the native timer initially points at the later task.
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, true);

@@ -15,7 +15,11 @@ inline constexpr auto vulkanIndirectLight = R"glsl(#version 450
 layout(set=0, binding=0) uniform sampler2D inputImage;
 layout(set=0, binding=1) uniform sampler2D depthImage;
 layout(set=0, binding=2) uniform sampler2D normalImage;
+#ifdef NXR_GI_TEMPORAL
+layout(set=0, binding=3) uniform sampler2D previousImage;
+#else
 layout(set=0, binding=3) uniform usampler2D responseImage;
+#endif
 layout(std430, set=0, binding=4) readonly buffer IndirectData {
     mat4 worldToClip;
     mat4 clipToWorld;

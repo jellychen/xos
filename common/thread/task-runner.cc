@@ -244,7 +244,10 @@ TaskRunner::TryPostCancelableAt(Task&& task, Deadline::TimePoint due, TaskTraits
  */
 Result<const TaskQueue*, std::errc> TaskRunner::QueueFor(TaskTraits traits) const noexcept {
     using QueueResult = Result<const TaskQueue*, std::errc>;
-    if (!Detail::TaskQueueState::IsValid(traits)) {
+    // Reject invalid traits before the queue uses the values as bucket indexes.
+    if (static_cast<std::size_t>(traits.priority_) >=
+            Detail::TaskQueueState::dispatch_weights_.size() ||
+        traits.shutdown_behavior_ > TaskShutdownBehavior::BLOCK_SHUTDOWN) {
         return QueueResult::Failure(std::errc::invalid_argument);
     }
     if (traits.may_block_ && !blocking_queue_) {

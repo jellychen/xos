@@ -34,15 +34,16 @@ void Element::Paint(SkCanvas& canvas) {
  */
 bool Element::IsPlainFill() const noexcept {
     return !children_ && !decoration_ && !tile_cache_ && !state_styles_ && corner_radius_ == 0 &&
-           !HasTransform() && typeid(*this) == typeid(Element);
+           typeid(*this) == typeid(Element) && !HasTransform();
 }
 
 /**
  * @brief Cull the subtree in parent coordinates and paint it in a single local transform.
  * @param canvas Borrowed canvas in parent coordinates.
  * @param offset Additional child translation, in logical pixels.
+ * @param parentClip Optional conservative clip already resolved for this traversal.
  */
-void Element::PaintAt(SkCanvas& canvas, SkPoint offset) {
+void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip) {
     const auto opacity = GetOpacity();
     if (!IsPresented() || bounds_.isEmpty() || opacity <= 0) {
         return;
@@ -64,8 +65,11 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset) {
         }
         return;
     }
-    if (canvas.quickReject(positioned) &&
-        (!decoration_ || (!transformed && !CanPaintShadow(canvas, positioned)))) {
+    const bool outside =
+        parentClip && !transformed && !decoration_
+            ? !positioned.isFinite() || !SkRect::Intersects(*parentClip, positioned)
+            : canvas.quickReject(positioned);
+    if (outside && (!decoration_ || (!transformed && !CanPaintShadow(canvas, positioned)))) {
         return;
     }
 
@@ -98,6 +102,7 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset) {
  * @param canvas Borrowed destination or tile recorder.
  * @param local Content bounds in logical pixels.
  * @param tiles Areas of the physical tiles that need content, in logical pixels.
+ * @pre The caller owns a canvas save scope or is recording a standalone picture.
  */
 void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles) {
     const bool rounded = clip_to_outline_ && corner_radius_ > 0;
@@ -112,6 +117,16 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
     if (!framed && (SkColorGetA(background_) != 0 || decoration_ || state_styles_)) {
         PaintBackground(canvas, local);
     }
+    const bool paintBorder = !framed && border.width_ > 0;
+    if (!children_ && !paintBorder) {
+        // The caller already restores the canvas after this leaf's final draw.
+        if (rounded) {
+            canvas.clipRRect(SkRRect::MakeRectXY(local, corner_radius_, corner_radius_), true);
+        }
+        OnDraw(canvas, local);
+        return;
+    }
+
     const auto children = ReadStackedChildren();
     {
         SkAutoCanvasRestore restoreClip(&canvas, rounded);
@@ -126,7 +141,7 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
             PaintChildren(canvas, *children);
         }
     }
-    if (!framed && border.width_ > 0) {
+    if (paintBorder) {
         PaintBorder(canvas, local, border);
     }
 }
@@ -157,7 +172,10 @@ void Element::PaintChildren(SkCanvas& canvas, const Children& children) {
         return;
     }
 
-    const auto                     clip = canvas.getLocalClipBounds();
+    // The conservative logical clip can reject simple siblings without mapping each child
+    // into device space. Their exact clips still belong to Skia.
+    const auto  clip       = canvas.getLocalClipBounds();
+    const auto* parentClip = !clip.isEmpty() && clip.isFinite() ? &clip : nullptr;
     std::vector<Detail::SolidRect> fills;
     for (const auto& child : children) {
         if (child->parent_ != this) {
@@ -184,7 +202,7 @@ void Element::PaintChildren(SkCanvas& canvas, const Children& children) {
             Detail::DrawSolidRects(canvas, fills);
             fills.clear();
         }
-        child->PaintAt(canvas, offset);
+        child->PaintAt(canvas, offset, parentClip);
     }
     if (!fills.empty()) {
         Detail::DrawSolidRects(canvas, fills);

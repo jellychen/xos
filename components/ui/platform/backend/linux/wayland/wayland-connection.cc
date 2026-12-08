@@ -5,6 +5,8 @@
 
 #include "wayland-connection.h"
 
+#include "../event-poll.h"
+
 #include "wayland-clipboard.h"
 
 #include "wayland-window.h"
@@ -736,6 +738,9 @@ void WaylandConnection::SetPointerCursor(WaylandWindow* window, const Cursor& cu
  */
 bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
     using XOS::Common::EventLooper;
+    if (LinuxEventPoll::DispatchPending()) {
+        timeout = std::chrono::milliseconds::zero();
+    }
     if (auto* looper = EventLooper::Current(); looper && looper->DispatchHostEvents()) {
         timeout = std::chrono::milliseconds::zero();
     }
@@ -755,27 +760,27 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
     if (delivered > 0) {
         timeout = std::chrono::milliseconds::zero();
     }
+    const auto*         host = EventLooper::Current();
+    std::vector<pollfd> descriptors{
+        {          wl_display_get_fd(display_), POLLIN, 0},
+        {host ? host->GetHostDescriptor() : -1, POLLIN, 0},
+    };
+    clipboard_->Prepare(descriptors, timeout);
+    timeout = input_->LimitRepeatWait(timeout);
+    LinuxEventPoll wait(descriptors);
     if (wl_display_prepare_read(display_) != 0) {
+        wait.Dispatch();
         return dispatchReady();
     }
 
-    short events = POLLIN;
     if (wl_display_flush(display_) < 0) {
         if (errno != EAGAIN) {
             wl_display_cancel_read(display_);
             return false;
         }
-        events |= POLLOUT;
+        descriptors.front().events |= POLLOUT;
     }
-    const auto*         host = EventLooper::Current();
-    std::vector<pollfd> descriptors{
-        {          wl_display_get_fd(display_), events, 0},
-        {host ? host->GetHostDescriptor() : -1, POLLIN, 0},
-    };
-    clipboard_->Prepare(descriptors, timeout);
-    timeout = input_->LimitRepeatWait(timeout);
-    const int result =
-        poll(descriptors.data(), descriptors.size(), static_cast<int>(timeout.count()));
+    const int  result    = wait.Wait(timeout);
     const int  pollError = errno;
     const auto ready     = descriptors.front().revents;
     if (result > 0 && (ready & POLLIN)) {
@@ -788,6 +793,7 @@ bool WaylandConnection::Pump(std::chrono::milliseconds timeout) {
     if ((result < 0 && pollError != EINTR) || (ready & (POLLERR | POLLHUP | POLLNVAL))) {
         return false;
     }
+    wait.Dispatch();
     clipboard_->Process(std::span<const pollfd>(descriptors).subspan(2));
     // Common callbacks may use Wayland, so deliver them only after read or cancel.
     if (descriptors[1].revents & POLLIN) {

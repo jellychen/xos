@@ -5,6 +5,7 @@
 
 #include "backend-internal.h"
 #include "desktop-internal.h"
+#include "desktop-shortcut-internal.h"
 #include "environment-native.h"
 #include "process-native.h"
 #include "../../../common/files/util.h"
@@ -142,6 +143,11 @@ Availability Backend::Query(Capability capability) const {
     case Capability::ENVIRONMENT_VARIABLES: return Internal::kEnvironmentAvailability;
     case Capability::GLOBAL_SHORTCUT:       return Internal::QueryNativeGlobalShortcut();
     case Capability::GLOBAL_INPUT:          return Internal::QueryNativeGlobalInput();
+#if defined(NXR_PLATFORM_HAS_DESKTOP_SHORTCUT)
+    case Capability::DESKTOP_SHORTCUT: return Internal::QueryNativeDesktopShortcut(*this);
+    case Capability::DESKTOP_SHORTCUT_QUERY:
+        return Internal::QueryNativeDesktopShortcutPresence(*this);
+#endif
 #if defined(NXR_PLATFORM_HAS_STORAGE_VOLUMES)
     case Capability::STORAGE_VOLUMES: return Availability::AVAILABLE;
 #endif

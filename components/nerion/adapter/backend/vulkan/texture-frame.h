@@ -24,6 +24,7 @@ class ColorLut;
 namespace XOS::Nerion::Detail {
 
 class VulkanTextureCache;
+class VulkanSceneTarget;
 
 /**
  * @brief Retain uploads and image bindings until the owning frame slot can be reused.
@@ -160,6 +161,16 @@ private:
      */
     std::vector<std::array<std::size_t, vulkanLitMapCount>> lit_maps_;
     std::vector<std::array<std::size_t, vulkanLitMapCount>> next_lit_maps_;
+
+    /**
+     * @brief Own sampled cube images for as long as cached descriptors refer to them.
+     */
+    std::unordered_map<unsigned, std::shared_ptr<VulkanSceneTarget>> cube_images_;
+
+    /**
+     * @brief Linear clamp sampler shared by resident cube targets.
+     */
+    VkSampler cube_sampler_{};
 
     /**
      * @brief Scratch lookup for unique source textures in the current frame.

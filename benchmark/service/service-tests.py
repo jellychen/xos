@@ -143,7 +143,8 @@ def ws_frame(opcode: int, data: bytes, final: bool = True) -> bytes:
     )
 
 
-def check_ws(port: int, context: ssl.SSLContext | None = None, push_port: int = 0) -> None:
+def check_ws(port: int, context: ssl.SSLContext | None = None, push_port: int = 0,
+             handler_failure: bool = False) -> None:
     """Check HTTP upgrade, fragmented messages, ping, binary echo and orderly close."""
     with socket.create_connection(("127.0.0.1", port), timeout=4) as raw:
         stream = context.wrap_socket(raw, server_hostname="localhost") if context else raw
@@ -171,9 +172,23 @@ def check_ws(port: int, context: ssl.SSLContext | None = None, push_port: int = 
                     assert exact(stream, 6) == b"\x81\x04push"
                 finally:
                     other.close()
-            stream.sendall(ws_frame(8, b"\x03\xe8"))
-            assert exact(stream, 4) == b"\x88\x02\x03\xe8"
+            if handler_failure:
+                stream.sendall(ws_frame(1, b"throw"))
+            else:
+                stream.sendall(ws_frame(8, b"\x03\xe8"))
+                assert exact(stream, 4) == b"\x88\x02\x03\xe8"
             assert stream.recv(1) == b""
+
+
+def check_status(port: int, path: str, expected: bytes) -> None:
+    """Read the fixture's recorded callback state."""
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    try:
+        client.request("GET", path)
+        response = client.getresponse()
+        assert response.status == 200 and response.read() == expected
+    finally:
+        client.close()
 
 
 def dns_query(name: str, record: int = 1, edns: bool = False) -> bytes:
@@ -186,7 +201,7 @@ def dns_query(name: str, record: int = 1, edns: bool = False) -> bytes:
     return packet
 
 
-def check_dns(port: int) -> None:
+def check_dns(port: int, http_port: int) -> None:
     """Check UDP truncation, EDNS, and pipelined TCP and IPv6 address records."""
     address = ("127.0.0.1", port)
     regular = dns_query("EXAMPLE.test")
@@ -205,6 +220,10 @@ def check_dns(port: int) -> None:
         stream.send(large_edns)
         response = stream.recv(65535)
         assert struct.unpack("!6H", response[:12]) == (300, 0x8500, 1, 40, 0, 1)
+        stream.send(dns_query("failure.test"))
+        stream.send(regular)
+        assert stream.recv(65535).endswith(b"\x7f\x00\x00\x01")
+        check_status(http_port, "/dns-error", b"matched")
 
     with socket.create_connection(address, timeout=4) as stream:
         ipv6 = dns_query("example.test", record=28)
@@ -216,21 +235,40 @@ def check_dns(port: int) -> None:
         assert response.endswith(bytes(15) + b"\x01")
 
 
-def check_mail(smtp: int, imap: int, pop3: int, smtps: int, context: ssl.SSLContext | None) -> None:
+def check_mail(smtp: int, imap: int, pop3: int, smtps: int, imaps: int, pop3s: int,
+               context: ssl.SSLContext | None) -> None:
     """Deliver a message and read the same bytes through both mailbox protocols."""
     message = "Subject: Delivery test\r\n\r\nHello!\r\n.dot line\r\n"
     with smtplib.SMTP("127.0.0.1", smtp, timeout=4) as client:
+        assert client.noop()[0] == 250
+        assert client.rset()[0] == 250
+        assert client.ehlo()[0] == 250 and "size" in client.esmtp_features
         assert client.sendmail("src@example.test", ["me@example.test"], message) == {}
     client = poplib.POP3("127.0.0.1", pop3, timeout=4)
     try:
+        assert "UIDL" in client.capa()
         client.user("me")
+        try:
+            client.pass_("incorrect")
+        except poplib.error_proto:
+            client.user("me")
+        else:
+            raise AssertionError("POP3 accepted an incorrect password")
         client.pass_("secret")
         assert client.stat()[0] == 1
+        assert client.noop().startswith(b"+OK")
+        assert client.rset().startswith(b"+OK")
+        assert client.list()[1][0].startswith(b"1 ")
+        assert client.uidl()[1] == [b"1 1"]
+        assert client.top(1, 1)[1] == message.encode().splitlines()[:3]
         assert client.retr(1)[1] == message.encode().splitlines()
     finally:
         client.quit()
     with imaplib.IMAP4("127.0.0.1", imap, timeout=4) as client:
         assert client.login("me", "secret")[0] == "OK"
+        assert client.noop()[0] == "OK"
+        assert b"INBOX" in client.list()[1][0]
+        assert b"MESSAGES 1" in client.status("INBOX", "(MESSAGES)")[1][0]
         assert client.select("INBOX", readonly=True) == ("OK", [b"1"])
         assert client.search(None, "ALL") == ("OK", [b"1"])
         status, result = client.uid("FETCH", "1", "(BODY.PEEK[])")
@@ -238,6 +276,19 @@ def check_mail(smtp: int, imap: int, pop3: int, smtps: int, context: ssl.SSLCont
     if context:
         with smtplib.SMTP_SSL("127.0.0.1", smtps, timeout=4, context=context) as client:
             assert client.sendmail("src@example.test", ["me@example.test"], message) == {}
+        with imaplib.IMAP4_SSL("127.0.0.1", imaps, ssl_context=context, timeout=4) as client:
+            assert client.login("me", "secret")[0] == "OK"
+            assert client.select("INBOX", readonly=True) == ("OK", [b"2"])
+            status, result = client.uid("FETCH", "2", "(BODY.PEEK[])")
+            assert status == "OK" and result[0][1] == message.encode()
+        client = poplib.POP3_SSL("127.0.0.1", pop3s, context=context, timeout=4)
+        try:
+            client.user("me")
+            client.pass_("secret")
+            assert client.stat()[0] == 2
+            assert client.retr(2)[1] == message.encode().splitlines()
+        finally:
+            client.quit()
 
 
 def check_ntp(port: int) -> None:
@@ -246,13 +297,17 @@ def check_ntp(port: int) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
         stream.settimeout(4)
         stream.connect(("127.0.0.1", port))
-        stream.send(bytes([0x23]) + bytes(39) + token)
-        response = stream.recv(1024)
-    assert len(response) == 48 and response[0] == 0x24 and response[1] == 10
-    assert response[24:32] == token
-    seconds, fraction = struct.unpack("!II", response[40:48])
-    utc = seconds - 2208988800 + fraction / (2**32)
-    assert abs(time.time() - utc) < 5
+        stream.send(b"\x23")
+        stream.send(bytes([0x24]) + bytes(47))
+        stream.send(bytes([0x13]) + bytes(47))
+        for version in (3, 4):
+            stream.send(bytes([version << 3 | 3]) + bytes(39) + token)
+            response = stream.recv(1024)
+            assert len(response) == 48 and response[0] == (version << 3 | 4)
+            assert response[1] == 10 and response[24:32] == token
+            seconds, fraction = struct.unpack("!II", response[40:48])
+            utc = seconds - 2208988800 + fraction / (2**32)
+            assert abs(time.time() - utc) < 5
 
 
 def mqtt_packet(kind: int, payload: bytes) -> bytes:
@@ -268,6 +323,11 @@ def mqtt_packet(kind: int, payload: bytes) -> bytes:
 
 def check_mqtt(port: int) -> None:
     """Exchange a publication and verify that subscription memory is reclaimed."""
+    with socket.create_connection(("127.0.0.1", port), timeout=4) as rejected:
+        rejected.sendall(mqtt_packet(0x10, b"\x00\x04MQTT\x04\x82\x00\x3c"
+                                          b"\x00\x06client\x00\x06denied"))
+        assert exact(rejected, 4) == b"\x20\x02\x00\x04"
+        assert rejected.recv(1) == b""
     with socket.create_connection(("127.0.0.1", port), timeout=4) as sub, \
          socket.create_connection(("127.0.0.1", port), timeout=4) as pub:
         for stream, name in [(sub, b"sub"), (pub, b"pub")]:
@@ -322,11 +382,24 @@ def check_ssh(ssh_port: int, sftp_port: int, temporary: Path) -> None:
         "-o", "NumberOfPasswordPrompts=1",
         "-o", "ConnectTimeout=4",
     ]
+    incorrect = temporary / "askpass-incorrect"
+    incorrect.write_text("#!/bin/sh\nprintf '%s\n' incorrect\n", encoding="ascii")
+    incorrect.chmod(0o700)
+    result = subprocess.run(
+        ["ssh", *options, "-p", str(ssh_port), "me@127.0.0.1", "hello"],
+        capture_output=True, timeout=8, env={**env, "SSH_ASKPASS": str(incorrect)},
+    )
+    assert result.returncode == 255 and not result.stdout, result.stderr
     result = subprocess.run(
         ["ssh", *options, "-p", str(ssh_port), "me@127.0.0.1", "hello"],
         capture_output=True, timeout=8, env=env,
     )
     assert result.returncode == 7 and result.stdout == b"me: hello\n", result.stderr
+    result = subprocess.run(
+        ["ssh", *options, "-T", "-p", str(ssh_port), "me@127.0.0.1"],
+        input=b"", capture_output=True, timeout=8, env=env,
+    )
+    assert result.returncode == 255 and not result.stdout, result.stderr
     result = subprocess.run(
         ["ssh", *options, "-p", str(ssh_port), "me@127.0.0.1", "large"],
         capture_output=True, timeout=8, env=env,
@@ -373,9 +446,8 @@ def run(binary: str, mode: str, temporary: Path) -> None:
             assert server.stdout is not None
             ports = server.stdout.readline()
             assert ports, f"service fixture failed to start (status {server.poll()})"
-            http, ws, dns, ipv6, https, wss, smtp, imap, pop3, ntp, mqtt, smtps, ssh, sftp = map(
-                int, ports.split()
-            )
+            (http, ws, dns, ipv6, https, wss, smtp, imap, pop3, ntp, mqtt,
+             smtps, imaps, pop3s, ssh, sftp) = map(int, ports.split())
             with socket.create_connection(("127.0.0.1", http), timeout=4) as slow:
                 slow.sendall(b"GET / HTTP/1.1\r\nHost:")
                 check_http(http)
@@ -383,8 +455,10 @@ def run(binary: str, mode: str, temporary: Path) -> None:
                 check_recovery(http)
                 check_ws(http)
                 check_ws(ws, push_port=http)
-                check_dns(dns)
-                check_mail(smtp, imap, pop3, smtps, context)
+                check_ws(ws, handler_failure=True)
+                check_status(http, "/websocket-state", b"closed")
+                check_dns(dns, http)
+                check_mail(smtp, imap, pop3, smtps, imaps, pop3s, context)
                 check_ntp(ntp)
                 check_mqtt(mqtt)
                 if ipv6:

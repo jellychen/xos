@@ -72,16 +72,6 @@ struct TaskQueueState {
     }
 
     /**
-     * @brief Validate incoming priority and shutdown policy before indexing.
-     * @param traits Scheduling values supplied by the caller.
-     * @return True if both enum values are supported.
-     */
-    [[nodiscard]] static constexpr bool IsValid(TaskTraits traits) noexcept {
-        return static_cast<std::size_t>(traits.priority_) < dispatch_weights_.size() &&
-               traits.shutdown_behavior_ <= TaskShutdownBehavior::BLOCK_SHUTDOWN;
-    }
-
-    /**
      * @brief Check whether an indexed task is still permitted to run after shutdown.
      * @param bucket Index obtained from BucketFor().
      * @param due Deadline to check.

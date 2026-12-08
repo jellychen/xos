@@ -49,6 +49,12 @@ public:
     [[nodiscard]] bool IsValid() const noexcept;
 
     /**
+     * @brief Identify this window's EGL display while its context is bound on the UI thread.
+     * @return Borrowed EGL display, or EGL_NO_DISPLAY when drawing with another renderer.
+     */
+    [[nodiscard]] EGLDisplay GetActiveDisplay() const noexcept;
+
+    /**
      * @brief Acquire the GPU surface sized for the native window.
      * @param metrics Physical drawable size.
      * @param allowPacedSwap True if the current frame can use the driver's one-tick swap interval.

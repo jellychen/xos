@@ -1880,7 +1880,8 @@ void MetalDevice::ResolveScreenReflections(
     color.loadAction                        = MTLLoadActionLoad;
     color.storeAction                       = MTLStoreActionStore;
     const auto                  depth       = DepthTexture(pass.target_, frame);
-    const auto                  environment = MaterialTexture(pass.environment_);
+    const auto                  environment = pass.environment_target_
+        ? ColorTexture(*pass.environment_target_, frame, output) : MaterialTexture(pass.environment_);
     const auto                  sampler     = MaterialSampler(pass.environment_);
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
     [encoder setRenderPipelineState:pipeline];
@@ -2467,6 +2468,8 @@ void MetalDevice::DrawSceneRange(
     std::array<std::optional<const Texture*>, 17> fragmentMaps;
     std::optional<const Texture*>                 displacement;
     std::optional<unsigned> boundReflection;
+    // Keep renderer-local render targets separate from uploaded Texture cache identities.
+    std::optional<unsigned> boundCube;
     const auto bindMap = [&](unsigned index, const std::shared_ptr<const Texture>& binding) {
         if (index == 0) {
             boundReflection.reset();
@@ -2930,8 +2933,22 @@ void MetalDevice::DrawSceneRange(
                     bindMap(slot, settings.Map(slot));
                 }
                 // Keep the authored cube's filter when it borrows the view irradiance slot.
-                const auto& cube = standard ? pass.environment_ : item.Material().EnvironmentAtlas();
-                bindMap(6, cube ? cube : pass.environment_);
+                const auto captured = pass.SampledEnvironment(
+                    item.cube_target_, bool(item.Material().EnvironmentAtlas()));
+                if (captured) {
+                    if (boundCube != captured) {
+                        [encoder setFragmentTexture:ColorTexture(*captured, frame, output)
+                                           atIndex:6];
+                        [encoder setFragmentSamplerState:MaterialSampler(nullptr) atIndex:6];
+                        fragmentMaps[6].reset();
+                        boundCube = captured;
+                    }
+                } else {
+                    const auto& cube =
+                        standard ? pass.environment_ : item.Material().EnvironmentAtlas();
+                    bindMap(6, cube ? cube : pass.environment_);
+                    boundCube.reset();
+                }
                 bindMap(7, standard ? standard->transmission_map_ : nullptr);
                 bindMap(8, standard ? standard->thickness_map_ : nullptr);
                 bindMap(11, settings.SpecularOrLightMap());

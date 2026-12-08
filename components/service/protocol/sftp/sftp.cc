@@ -83,10 +83,13 @@ void Attributes(std::string& output, bool directory, std::uint64_t size = 0) {
  */
 bool SftpSession::Process(std::string& input, std::string& output) {
     std::size_t offset = 0;
-    while (input.size() - offset >= 4) {
+    while (true) {
         auto          bytes = std::string_view(input).substr(offset);
         std::uint32_t size  = 0;
-        if (!ReadSsh32(bytes, size) || size == 0 || size > 65536 || output.size() > 1024 * 1024) {
+        if (!ReadSsh32(bytes, size)) {
+            break;
+        }
+        if (size == 0 || size > 65536 || output.size() > 1024 * 1024) {
             return false;
         }
         if (bytes.size() < size) {

@@ -604,6 +604,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         SetNativeKeyboardFocus(false);
         CancelTextComposition();
         UpdateTextInput();
+        // Moving focus into a browser child keeps the window's active mouse gesture.
+        if (IsChild(handle_, reinterpret_cast<HWND>(wParam))) {
+            break;
+        }
         [[fallthrough]];
     case WM_CAPTURECHANGED:
     case WM_CANCELMODE:
@@ -1181,6 +1185,7 @@ bool Win32Window::Present(const SkPixmap& pixels) {
 void Win32Window::DestroyNative() noexcept {
     accessibility_.reset();
     gpu_.reset();
+    composition_.reset();
     ReleaseNativeCursor();
     layered_surface_.reset();
     vertical_blank_.reset();

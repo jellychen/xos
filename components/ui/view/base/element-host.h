@@ -88,6 +88,13 @@ public:
     bool OnTextInput(const TextInputEvent& event) override;
 
     /**
+     * @brief Route a native key to the valid focused component.
+     * @param event Key before desktop editing-command translation.
+     * @return True if consumed.
+     */
+    bool OnKeyInput(const KeyEvent& event) override;
+
+    /**
      * @brief Clear native composition in the focused view without dispatching a user edit.
      */
     void CancelTextComposition() noexcept override;
@@ -266,9 +273,10 @@ private:
 
     /**
      * @brief Move native browser children after the final layout for this frame.
+     * @param canvas Bound window canvas, before recording scene tiles.
      * @param scale Window device scale.
      */
-    void SynchronizeWebViews(float scale);
+    void SynchronizeWebViews(SkCanvas& canvas, float scale);
 
     /**
      * @brief Remove native browsers before the native parent disappears.

@@ -6,9 +6,8 @@
 #ifndef COMMON_THREAD_STOP_STATE_H
 #define COMMON_THREAD_STOP_STATE_H
 
-#include "../synchronization/mutex.h"
-
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <list>
 #include <memory>
@@ -56,9 +55,14 @@ public:
  */
 struct StopState {
     /**
-     * @brief Protects registration state and wakes predicate waiters after callback completion.
+     * @brief Protects the pending registrations and each running callback's thread identity.
      */
-    Mutex mutex_;
+    std::mutex mutex_;
+
+    /**
+     * @brief Wakes owners waiting for a callback to return on another thread.
+     */
+    std::condition_variable callback_finished_;
 
     /**
      * @brief Registrations still eligible for invocation when stop is requested.

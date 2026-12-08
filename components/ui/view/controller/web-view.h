@@ -164,11 +164,20 @@ private:
     /**
      * @brief Update the native browser after Yoga and scroll positions have settled.
      * @param window Owning desktop window.
+     * @param canvas Bound Skia window destination used to prepare browser images.
      * @param bounds Complete browser viewport in logical window coordinates.
      * @param clip Visible browser rectangle in logical window coordinates.
      * @param scale Window pixel scale.
      */
-    void Synchronize(Window& window, const SkRect& bounds, const SkRect& clip, float scale);
+    void Synchronize(Window& window, SkCanvas& canvas, const SkRect& bounds, const SkRect& clip,
+                     float scale);
+
+    /**
+     * @brief Draw a browser frame and foreground in the element's local paint order.
+     * @param canvas Destination, which may be a tile recorder.
+     * @param bounds Local content bounds.
+     */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
 
     /**
      * @brief Install generation-checked navigation callbacks for the current browser instance.
@@ -201,6 +210,50 @@ private:
     void OnFocusChanged(bool focused) override;
 
     /**
+     * @brief Offer the native key to the current page.
+     * @param event Key event before toolkit translation.
+     * @return True when the browser handled it.
+     */
+    bool OnKeyInput(const KeyEvent& event) override;
+
+    /**
+     * @brief Deliver a platform composition or edit event to the active page.
+     * @param event Native editing event.
+     * @return True if accepted by the browser's focused editor.
+     */
+    bool OnTextInput(const TextInputEvent& event) override;
+
+    /**
+     * @brief Cancel browser preedit without changing the logical focus target.
+     */
+    void CancelTextComposition() noexcept override;
+
+    /**
+     * @brief Read the page editor's full native context in browser-local coordinates.
+     * @return Current page editor state or a disabled context.
+     */
+    [[nodiscard]] TextInputState GetTextInputState() const override;
+
+    /**
+     * @brief Read just the requested parts of the page editor context.
+     * @param query Information required by the platform adapter.
+     * @return Current page editor state or a disabled context.
+     */
+    [[nodiscard]] TextInputState QueryTextInputState(TextInputQuery query) const override;
+
+    /**
+     * @brief Deliver scene pointer input to the active browser.
+     * @param event Pointer event localized to this element.
+     * @return True when the browser consumed the input.
+     */
+    bool OnPointer(const PointerEvent& event) override;
+
+    /**
+     * @brief Clear hover in the native browser after the pointer leaves this element.
+     */
+    void OnPointerLeave() noexcept override;
+
+    /**
      * @brief Host whose registry tracks this browser, valid until its detach notification.
      */
     ElementHost* registered_host_ = nullptr;
@@ -209,6 +262,11 @@ private:
      * @brief Attached native browser instance.
      */
     std::shared_ptr<Detail::NativeWebView> native_;
+
+    /**
+     * @brief Latest image prepared on the window's bound rendering context.
+     */
+    sk_sp<SkImage> scene_image_;
 
     /**
      * @brief Optional passive Skia overlay composited over the browser by the platform.

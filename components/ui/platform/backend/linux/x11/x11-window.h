@@ -38,6 +38,14 @@ public:
     ~X11Window() override;
 
     /**
+     * @brief Open a WPE browser composited in the X11 window's Skia scene.
+     * @param ready Browser initialization callback.
+     * @return New browser, or null when unavailable.
+     */
+    [[nodiscard]] std::shared_ptr<NativeWebView> CreateNativeWebView(
+        NativeWebView::ReadyCallback ready) override;
+
+    /**
      * @brief Dispatch one native X11 event.
      * @param event Borrowed event routed by XID.
      */

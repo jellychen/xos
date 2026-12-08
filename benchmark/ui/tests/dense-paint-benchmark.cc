@@ -652,7 +652,11 @@ bool CheckNativeSolidRects(SkCanvas& canvas) {
     overlay->SetDrawHandler([](SkCanvas& destination, const SkRect& bounds) {
         SkPaint paint;
         paint.setColor(SK_ColorGREEN);
-        destination.drawRect(bounds, paint);
+        destination.drawRect(bounds.makeOutset(7, 7), paint);
+        // Leave an extra save and changed state for the component's enclosing scope to restore.
+        destination.save();
+        destination.translate(7, -9);
+        destination.clipRect(SkRect::MakeEmpty());
     });
     if (!draw(std::move(overlay), SkRect::MakeXYWH(3, 3, 20, 20), SK_ColorGREEN)) {
         return false;
@@ -666,12 +670,19 @@ bool CheckNativeSolidRects(SkCanvas& canvas) {
         !fill(SkRect::MakeXYWH(2, 2, 15, 12), 0x800060c0)) {
         return false;
     }
+    bool paintedOffscreen = false;
+    auto offscreen        = std::make_shared<CanvasView>();
+    offscreen->SetDrawHandler([&](SkCanvas&, const SkRect&) { paintedOffscreen = true; });
+    if (!draw(std::move(offscreen), SkRect::MakeXYWH(100, 100, 3, 3), SK_ColorYELLOW)) {
+        return false;
+    }
     root.Layout(SkSize::Make(80, 56));
     root.Paint(actual);
 
     std::array<SkColor, kWidth * kHeight> actualPixels{};
     std::array<SkColor, kWidth * kHeight> expectedPixels{};
-    return target->readPixels(info, actualPixels.data(), info.minRowBytes(), 0, 0) &&
+    return !paintedOffscreen &&
+           target->readPixels(info, actualPixels.data(), info.minRowBytes(), 0, 0) &&
            reference->readPixels(info, expectedPixels.data(), info.minRowBytes(), 0, 0) &&
            actualPixels == expectedPixels;
 }

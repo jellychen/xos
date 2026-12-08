@@ -4,6 +4,7 @@
  */
 
 #include "native-child.h"
+#include "pipe-descriptors.h"
 #include "../../launch-settings.h"
 #include "../../process-state.h"
 
@@ -195,7 +196,7 @@ std::error_code LaunchNative(
     ProcessState&                     state,
     const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments,
-    const ProcessLaunchSettings* settings) {
+    const ProcessLaunchSettings*      settings) {
     struct sigaction disposition{};
     if (sigaction(SIGCHLD, nullptr, &disposition) != 0) {
         return {errno, std::generic_category()};
@@ -205,6 +206,12 @@ std::error_code LaunchNative(
         return std::make_error_code(std::errc::operation_not_supported);
     }
 
+    const std::array shellArguments{
+        std::string_view("-c"),
+        settings ? settings->shell_command_.value_or(std::string_view{}) : std::string_view{}};
+    if (settings && settings->shell_command_) {
+        arguments = shellArguments;
+    }
     std::string bytes;
     const auto& program = executable.native();
     if (program.size() >= bytes.max_size()) {
@@ -245,10 +252,10 @@ std::error_code LaunchNative(
         return error.code();
     }
 
-    char*       emptyEnvironment[]{nullptr};
-    auto* environment = GetNativeProcessEnvironment();
+    char*                    emptyEnvironment[]{nullptr};
+    auto*                    environment = GetNativeProcessEnvironment();
     std::vector<std::string> entries;
-    std::vector<char*> environmentPointers;
+    std::vector<char*>       environmentPointers;
     if (settings && settings->environment_) {
         entries.reserve(settings->environment_->size());
         for (const auto& [key, value] : *settings->environment_) {
@@ -261,9 +268,17 @@ std::error_code LaunchNative(
         environmentPointers.push_back(nullptr);
         environment = environmentPointers.data();
     }
-    pid_t       child       = -1;
-    const auto  error       = SpawnNativeChild(
-        child, program.c_str(), argv.data(), environment ? environment : emptyEnvironment, settings);
+    pid_t                                      child = -1;
+    std::optional<std::lock_guard<std::mutex>> launchLock;
+    if constexpr (!kAtomicProcessPipe) {
+        launchLock.emplace(ProcessLaunchMutex());
+    }
+    const auto error = SpawnNativeChild(
+        child,
+        program.c_str(),
+        argv.data(),
+        environment ? environment : emptyEnvironment,
+        settings);
     if (error != 0 && child > 0) {
         // A setup failure after fork still leaves an owned child to reap.
         state.id_         = static_cast<Process::Id>(child);

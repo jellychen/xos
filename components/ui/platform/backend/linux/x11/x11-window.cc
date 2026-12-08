@@ -5,6 +5,9 @@
 
 #include "x11-window.h"
 
+#include "../wpe-web-view.h"
+#include "../../../key-event.h"
+
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
@@ -21,6 +24,7 @@
 #include <X11/extensions/XInput2.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
+#include <xkbcommon/xkbcommon.h>
 #include <X11/Xutil.h>
 
 #include <algorithm>
@@ -34,6 +38,16 @@
 #include <vector>
 
 namespace XOS::UI::Detail {
+
+/**
+ * @brief Create a WPE browser in this window's client scene.
+ * @param ready Callback on the UI thread once creation completes.
+ * @return Owned browser, or null if the window closed or WPE is unavailable.
+ */
+std::shared_ptr<NativeWebView> X11Window::CreateNativeWebView(NativeWebView::ReadyCallback ready) {
+    return IsClosed() ? nullptr : CreateWpeWebView(
+        std::move(ready), egl_ ? egl_->GetActiveDisplay() : EGL_NO_DISPLAY);
+}
 
 /**
  * @brief Create a true-color native drawable, register it with Present and map it.
@@ -302,7 +316,8 @@ void X11Window::Dispatch(XEvent& event) {
         UpdateTextInput();
         DispatchPointer({PointerEvent::Type::CANCEL});
         break;
-    case KeyPress: HandleKey(event.xkey); break;
+    case KeyPress:
+    case KeyRelease: HandleKey(event.xkey); break;
     case DestroyNotify:
         destroyed_ = true;
         Close();
@@ -479,13 +494,28 @@ bool X11Window::PositionNativeToolPopup(Window& owner, const ToolPopupPlacement&
 }
 
 /**
- * @brief Use the system layout and input method to normalize a key press.
+ * @brief Deliver a physical key or normalize its text through the native input method.
  * @param event X11 key event after native filtering.
  */
 void X11Window::HandleKey(XKeyEvent& event) {
     KeySym       symbol    = NoSymbol;
     unsigned int modifiers = 0;
     XkbLookupKeySym(backend_.display_, event.keycode, event.state, &modifiers, &symbol);
+    const KeyEvent key{
+        .code_ = event.keycode,
+        .symbol_ = static_cast<std::uint32_t>(symbol),
+        .time_ms_ = static_cast<std::uint32_t>(event.time),
+        .pressed_ = event.type == KeyPress,
+        .shift_ = (event.state & ShiftMask) != 0,
+        .control_ = (event.state & ControlMask) != 0,
+        .alt_ = (event.state & Mod1Mask) != 0,
+        .super_ = (event.state & Mod4Mask) != 0,
+        .caps_lock_ = (event.state & LockMask) != 0,
+    };
+    if (!key.pressed_) {
+        DispatchKeyInput(key);
+        return;
+    }
     std::optional<TextCommand> command;
     const bool                 word = editor_enabled_ && (event.state & ControlMask);
     if (event.state & ControlMask) {
@@ -537,21 +567,30 @@ void X11Window::HandleKey(XKeyEvent& event) {
         }
     }
     std::string text;
+    Status lookup = XLookupNone;
     if (editor_enabled_ && input_context_ && !(event.state & ControlMask)) {
-        Status status = XLookupNone;
         text.resize(64);
         int size =
-            Xutf8LookupString(input_context_, &event, text.data(), text.size(), &symbol, &status);
-        if (status == XBufferOverflow && size > 0 && size < 1048576) {
+            Xutf8LookupString(input_context_, &event, text.data(), text.size(), &symbol, &lookup);
+        if (lookup == XBufferOverflow && size > 0 && size < 1048576) {
             text.resize(size);
             size = Xutf8LookupString(
-                input_context_, &event, text.data(), text.size(), &symbol, &status);
+                input_context_, &event, text.data(), text.size(), &symbol, &lookup);
         }
-        if (size > 0 && (status == XLookupBoth || status == XLookupChars)) {
+        if (size > 0 && (lookup == XLookupBoth || lookup == XLookupChars)) {
             text.resize(size);
         } else {
             text.clear();
         }
+    }
+    // XIM can replace the key's normal text or deliver a commit with no physical key at all.
+    char plain[8]{};
+    if (!text.empty()) {
+        xkb_keysym_to_utf8(key.symbol_, plain, sizeof(plain));
+    }
+    const bool composition = !text.empty() && (lookup == XLookupChars || text != plain);
+    if (!composition && key.code_ && DispatchKeyInput(key)) {
+        return;
     }
     // A lookup containing committed text is authoritative even when Return triggered it.
     if (!text.empty() && static_cast<unsigned char>(text.front()) >= 32 && text.front() != 127) {

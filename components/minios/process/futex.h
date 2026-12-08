@@ -16,28 +16,31 @@ namespace XOS::MiniOS::Detail {
 constexpr int kParkOnFutex = -4097;
 
 /**
+ * @brief Sizes the private futex wait table in proportion to the thread table.
+ * @param capacity Maximum boot-configured thread count.
+ */
+void InitializeFutexQueues(unsigned capacity) noexcept;
+
+/**
+ * @brief Unlinks a pending futex wait before a timeout, interruption or thread teardown.
+ * @param thread Thread whose wait is ending, possibly unqueued.
+ */
+void RemoveFutexWait(Thread& thread) noexcept;
+
+/**
  * @brief Runs a private-address-space futex wait, wake or requeue operation.
  * @param thread Calling thread.
- * @param threads Scheduler thread slots.
- * @param count Number of slots.
  * @param args Futex arguments.
  * @return Result or kParkOnFutex if the caller has been parked.
  */
-[[nodiscard]] int
-WaitOnFutex(Thread& thread, Thread* threads, unsigned count, const uint64_t* args) noexcept;
+[[nodiscard]] int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept;
 
 /**
  * @brief Wakes one waiter after the thread exit path clears its TID.
  * @param process Address space containing the word.
- * @param threads Scheduler slots.
- * @param count Number of slots.
  * @param address Cleared user word.
  */
-void WakeFutexJoiner(
-    const Process& process,
-    Thread*        threads,
-    unsigned       count,
-    uintptr_t      address) noexcept;
+void WakeFutexJoiner(const Process& process, uintptr_t address) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

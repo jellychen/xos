@@ -26,8 +26,7 @@ public:
      * @param deadline Absolute deadline for the attempt.
      * @return Owned connection or an error.
      */
-    [[nodiscard]] virtual Result<std::unique_ptr<NativeChannel>> Accept(
-        Common::Deadline deadline) = 0;
+    [[nodiscard]] virtual Result<std::unique_ptr<NativeChannel>> Accept(IoDeadline deadline) = 0;
 };
 
 /**

@@ -4,6 +4,7 @@
  */
 
 #include "data.h"
+#include "mime-name.h"
 
 #include <common/strings/utf8.h>
 
@@ -24,21 +25,6 @@ bool IsNameCharacter(char character) noexcept {
 }
 
 /**
- * @brief Validate a lowercase MIME type and subtype.
- * @param mime Borrowed MIME name.
- * @return True if the name can identify a portable representation.
- */
-bool IsMimeName(std::string_view mime) noexcept {
-    const auto slash = mime.find('/');
-    if (slash == std::string_view::npos || slash == 0 || slash > 127 || mime.size() - slash <= 1 ||
-        mime.size() - slash > 128) {
-        return false;
-    }
-    return std::ranges::all_of(mime.substr(0, slash), IsNameCharacter) &&
-           std::ranges::all_of(mime.substr(slash + 1), IsNameCharacter);
-}
-
-/**
  * @brief Interpret valid UTF-8 representation storage as text bytes.
  * @param bytes Borrowed representation storage.
  * @return Text view borrowing from the given bytes.
@@ -53,13 +39,29 @@ std::string_view AsText(std::span<const std::byte> bytes) noexcept {
 }  // namespace
 
 /**
+ * @brief Validate a lowercase MIME type and subtype.
+ * @param mime Borrowed MIME name.
+ * @return True if the name can identify a portable representation.
+ */
+bool Detail::IsMimeName(std::string_view mime) noexcept {
+    const auto slash = mime.find('/');
+    if (slash == std::string_view::npos || slash == 0 || slash > 127 || mime.size() - slash <= 1 ||
+        mime.size() - slash > 128) {
+        return false;
+    }
+    const auto typeEnd = mime.begin() + slash;
+    return std::all_of(mime.begin(), typeEnd, IsNameCharacter) &&
+           std::all_of(typeEnd + 1, mime.end(), IsNameCharacter);
+}
+
+/**
  * @brief Validate a replacement against the current item's limits.
  * @param mime Lowercase MIME name.
  * @param bytes Borrowed payload, which may alias the current representation.
  * @return Success, invalid_argument, or message_size.
  */
 std::error_code Data::Validate(std::string_view mime, std::span<const std::byte> bytes) const {
-    if (!IsMimeName(mime)) {
+    if (!Detail::IsMimeName(mime)) {
         return std::make_error_code(std::errc::invalid_argument);
     }
     if (bytes.size() > kMaxBytes) {
@@ -141,7 +143,7 @@ std::error_code Data::SetOwned(std::string_view mime, std::vector<std::byte>&& b
  * @return Success or the validation error.
  */
 std::error_code Data::SetText(std::string_view text) {
-    return Set(kText, std::as_bytes(std::span(text)));
+    return Set(kText, std::as_bytes(std::span(text.data(), text.size())));
 }
 
 /**
@@ -150,7 +152,7 @@ std::error_code Data::SetText(std::string_view text) {
  * @return Success or the validation error.
  */
 std::error_code Data::SetHtml(std::string_view html) {
-    return Set(kHtml, std::as_bytes(std::span(html)));
+    return Set(kHtml, std::as_bytes(std::span(html.data(), html.size())));
 }
 
 /**
@@ -159,7 +161,7 @@ std::error_code Data::SetHtml(std::string_view html) {
  * @return Success or the validation error.
  */
 std::error_code Data::SetUriList(std::string_view uris) {
-    return Set(kUriList, std::as_bytes(std::span(uris)));
+    return Set(kUriList, std::as_bytes(std::span(uris.data(), uris.size())));
 }
 
 /**

@@ -27,6 +27,7 @@ layout(std430, set=0, binding=5) readonly buffer ReflectionData {
     vec4 environment;
     vec4 trace;
     vec4 weights;
+    vec4 environmentBox[3];
 };
 layout(location=0) out vec4 outputColor;
 )glsl";

@@ -659,6 +659,11 @@ protected:
     virtual bool OnPointer(const PointerEvent& event);
 
     /**
+     * @brief Notify a component after hover moves to another pointer path.
+     */
+    virtual void OnPointerLeave() noexcept {}
+
+    /**
      * @brief Discard sampled touchpad velocity and queued scroll motion without dispatching input.
      * @details Only clear gesture state. The parent may be changing the tree during cancellation.
      */
@@ -710,6 +715,16 @@ protected:
      * @return True when the control consumed it.
      */
     virtual bool OnTextInput(const TextInputEvent& event);
+
+    /**
+     * @brief Handle a physical key before the toolkit applies editing commands.
+     * @param event Native key identity.
+     * @return True if consumed.
+     */
+    virtual bool OnKeyInput(const KeyEvent& event) {
+        static_cast<void>(event);
+        return false;
+    }
 
     /**
      * @brief Let a focused editor handle Tab as text input.
@@ -939,6 +954,10 @@ private:
     template <typename Value>
     [[nodiscard]] std::optional<Value> GetPaintStateValue(
         std::optional<Value> ElementStateStyle::* field) const noexcept {
+        // Transitions only sample installed state styles.
+        if (!state_styles_) {
+            return {};
+        }
         if (const auto* sample = GetStateTransitionSample(); sample && sample->*field) {
             return sample->*field;
         }
@@ -1123,8 +1142,9 @@ private:
      * @brief Clip and draw a subtree at its bounds plus the parent's content translation.
      * @param canvas Borrowed canvas in parent coordinates.
      * @param offset Additional child translation, in logical pixels.
+     * @param parentClip Optional conservative clip in parent coordinates.
      */
-    void PaintAt(SkCanvas& canvas, SkPoint offset);
+    void PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip = nullptr);
 
     /**
      * @brief Determine whether to apply a nonidentity transform beyond the Yoga position.
@@ -1186,6 +1206,7 @@ private:
      * @param canvas Borrowed view-local destination.
      * @param local Content bounds in logical pixels.
      * @param tiles Physical tile areas expressed in logical pixels for a localized recording.
+     * @pre The caller owns a canvas save scope or is recording a standalone picture.
      */
     void PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles = {});
 

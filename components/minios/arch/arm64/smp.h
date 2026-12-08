@@ -8,10 +8,17 @@
 
 #include "arch/arm64/user-context.h"
 #include "arch/arm64/fpsimd.h"
+#include "arch/arm64/user-query.h"
 
 namespace XOS::MiniOS::Detail {
 
 class AddressSpace;
+
+/**
+ * @brief Returns the first byte after the CPU records and fixed boot layout.
+ * @return Beginning of potential general-purpose RAM.
+ */
+[[nodiscard]] uintptr_t CpuStorageEnd() noexcept;
 
 constexpr unsigned kVirtualTimerIrq = 27;
 constexpr unsigned kWorkerInterrupt = 1;
@@ -24,6 +31,10 @@ struct CpuWork {
      * @brief Borrowed address space, immutable and live until completion.
      */
     const AddressSpace* space_;
+    /**
+     * @brief Stable ID and ABI information for syscalls completed on this worker.
+     */
+    UserQueryIdentity identity_;
     /**
      * @brief User integers, PC, stack and thread pointer.
      */
@@ -120,12 +131,14 @@ void NotifyCpu(unsigned cpu) noexcept;
  * @param space User page tables retained by the boot scheduler until collection.
  * @param frame Initial user registers.
  * @param fpsimd Initial user FP/SIMD registers.
+ * @param identity Stable ID and ABI information for local queries.
  */
 void QueueCpuWork(
-    unsigned             cpu,
-    const AddressSpace&  space,
-    const UserContext&   frame,
-    const FpsimdContext& fpsimd) noexcept;
+    unsigned                 cpu,
+    const AddressSpace&      space,
+    const UserContext&       frame,
+    const FpsimdContext&     fpsimd,
+    const UserQueryIdentity& identity) noexcept;
 
 /**
  * @brief Acquires a completed slice, including ordered register and user-memory writes.
@@ -141,12 +154,12 @@ void QueueCpuWork(
 void ReleaseCpuWork(unsigned cpu) noexcept;
 
 /**
- * @brief Handles a worker wakeup IRQ or records the result of a user slice.
+ * @brief Handles a local worker syscall or IRQ, or records the outcome of a slice.
  * @param frame Saved EL0 register state.
  * @param irq True for an interrupt.
  * @return True when the worker should leave user mode and publish the saved result.
  */
-[[nodiscard]] bool RecordWorkerTrap(const UserContext& frame, bool irq) noexcept;
+[[nodiscard]] bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

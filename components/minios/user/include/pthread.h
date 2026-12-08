@@ -9,10 +9,14 @@
 #include "user/include/features.h"
 #include "user/include/pthread-cond.h"
 #include "user/include/pthread-mutex.h"
+#include "user/include/sched.h"
 
 #include "user/include/sys/types.h"
 
-typedef struct MiniOSPthreadAttr pthread_attr_t;
+typedef int pthread_attr_t;
+
+#define PTHREAD_CREATE_JOINABLE 0
+#define PTHREAD_CREATE_DETACHED 1
 
 MINIOS_POSIX_BEGIN
 
@@ -22,7 +26,65 @@ MINIOS_POSIX_BEGIN
 pthread_t pthread_self(void) MINIOS_POSIX_NOEXCEPT;
 
 /**
- * @brief Creates a joinable thread in the current address space.
+ * @brief Compares two native thread IDs.
+ * @param first First thread ID.
+ * @param second Second thread ID.
+ * @return Nonzero when the IDs are equal.
+ */
+int pthread_equal(pthread_t first, pthread_t second) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the policy and priority of a thread in the current process.
+ * @param thread Target thread.
+ * @param policy Destination for the current scheduling policy.
+ * @param parameters Destination for priority.
+ * @return Zero or an error number returned directly.
+ */
+int pthread_getschedparam(pthread_t thread, int* policy, struct sched_param* parameters)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Changes the policy and priority of a thread in the current process.
+ * @param thread Target thread.
+ * @param policy Requested scheduling policy.
+ * @param parameters Priority in the requested policy.
+ * @return Zero or an error number returned directly.
+ */
+int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param* parameters)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Initializes thread attributes for a joinable thread.
+ * @param attributes Writable attributes.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_init(pthread_attr_t* attributes) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Destroys a thread attribute object.
+ * @param attributes Initialized attributes.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_destroy(pthread_attr_t* attributes) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads a thread attribute object's detach state.
+ * @param attributes Initialized attributes.
+ * @param state Receives the joinable or detached state.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Makes subsequently created threads joinable or detached.
+ * @param attributes Initialized attributes.
+ * @param state New detach state.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_setdetachstate(pthread_attr_t* attributes, int state) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Creates a thread in the current address space.
  * @param thread Destination for the new thread ID.
  * @param attributes Null to use the default attributes.
  * @param start User thread entry function.
@@ -42,6 +104,13 @@ int pthread_create(
  * @return Zero or an error number returned directly.
  */
 int pthread_join(pthread_t thread, void** result) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Arranges for a thread's slot and stack to be reclaimed without joining.
+ * @param thread Joinable thread in the current process.
+ * @return Zero or a positive error number.
+ */
+int pthread_detach(pthread_t thread) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Ends the calling thread.

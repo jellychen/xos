@@ -187,7 +187,15 @@ inline void TestHttpDownloads(const ClientOptions& options, bool testLargeFile =
     checkFailure("/download-binary", ErrorKind::CANCELLED, {.stop_token_ = stop.get_token()});
 
     auto noParent = downloader.DownloadToFileAsync("/download-binary", root / "absent" / "data");
-    ExpectError([&] { Take(noParent, "missing-parent download stalled"); }, ErrorKind::FILE_STORAGE);
+    try {
+        Take(noParent, "missing-parent download stalled");
+        throw std::runtime_error("download unexpectedly created the missing parent directory");
+    } catch (const Error& error) {
+        Expect(error.Kind() == ErrorKind::FILE_STORAGE &&
+                   error.SystemCode() == std::errc::no_such_file_or_directory &&
+                   error.CurlCode() == 0 && !error.Status(),
+               "missing-parent download lost the underlying filesystem error");
+    }
     const auto existingDirectory = root / "existing";
     std::filesystem::create_directory(existingDirectory);
     auto directoryTarget = downloader.DownloadToFileAsync("/download-binary", existingDirectory);

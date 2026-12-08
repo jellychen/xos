@@ -24,10 +24,9 @@ CloneCompatThread(const Thread& parent, Thread& child, unsigned tid, const uint6
 /**
  * @brief Wakes one joiner when Linux exit clears a thread ID in user memory.
  * @param thread Exiting Linux thread.
- * @param threads Scheduler slots with potential joiners.
- * @param count Number of slots.
+ * @return False if a writable TID cannot be cleared because a private frame is unavailable.
  */
-void ClearChildThreadId(Thread& thread, Thread* threads, unsigned count) noexcept;
+[[nodiscard]] bool ClearChildThreadId(Thread& thread) noexcept;
 
 }  // namespace XOS::MiniOS::Detail
 

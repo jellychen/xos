@@ -13,6 +13,7 @@ namespace {
  */
 class SubprocessCategory final : public std::error_category {
 public:
+
     /**
      * @brief Identify this category across calls.
      * @return Static category name.

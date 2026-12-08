@@ -7,6 +7,7 @@
 
 #include "arch/arm64/boot-info.h"
 #include "arch/arm64/device-tree.h"
+#include "kernel/text.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -25,6 +26,7 @@ constinit bool             g_uefiBoot      = false;
 constinit DeviceTree::Node g_cpus{};
 constinit DeviceTree::Node g_psci{};
 constinit DeviceTree::Node g_gic{};
+constinit DeviceTree::Node g_reservedMemory{};
 constinit uintptr_t        g_ramEnd{};
 constinit unsigned         g_addressCells{};
 constinit unsigned         g_sizeCells{};
@@ -47,6 +49,16 @@ enum class PsciMethod {
 };
 
 constinit PsciMethod g_method{};
+
+/**
+ * @brief Contiguous candidate allocation range and the reserved-memory bus widths.
+ */
+struct AllocationRange {
+    uintptr_t first_;
+    uintptr_t end_;
+    unsigned  address_cells_;
+    unsigned  size_cells_;
+};
 
 /**
  * @brief Reads the count of four-byte cells selected by a bus.
@@ -99,12 +111,60 @@ void ReadRootChild(const char* name, DeviceTree::Node node, void* context) noexc
         g_psci = node;
     } else if (g_tree.HasString(node, "compatible", "arm,gic-v3")) {
         g_gic = node;
+    } else if (MatchesText(name, "reserved-memory")) {
+        g_reservedMemory = node;
     } else if (g_tree.HasString(node, "device_type", "memory")) {
         uintptr_t base;
         size_t    size;
         if (ReadRegion(node, 0, base, size) && base == kVirtRam) {
             g_ramEnd = base + size;
         }
+    }
+}
+
+/**
+ * @brief Caps the candidate range at a firmware reservation when they overlap.
+ * @param range Candidate physical interval.
+ * @param base First reserved byte.
+ * @param size Number of reserved bytes.
+ */
+void BoundByReservation(AllocationRange& range, uint64_t base, uint64_t size) noexcept {
+    if (size != 0 && base < range.end_) {
+        if (base >= range.first_) {
+            range.end_ = base;
+        } else if (size > range.first_ - base) {
+            range.end_ = range.first_;
+        }
+    }
+}
+
+/**
+ * @brief Reads fixed reservations from a reserved-memory child node.
+ * @param name Node name, unused.
+ * @param node Reserved-memory node.
+ * @param context Allocation range and inherited cell widths.
+ */
+void VisitReservedMemory(const char* name, DeviceTree::Node node, void* context) noexcept {
+    static_cast<void>(name);
+    if (g_tree.HasString(node, "status", "disabled")) {
+        return;
+    }
+    auto&          range = *static_cast<AllocationRange*>(context);
+    size_t         bytes;
+    const uint8_t* data   = g_tree.Property(node, "reg", bytes);
+    const size_t   stride = 4 * (range.address_cells_ + range.size_cells_);
+    if (data == nullptr) {
+        return;
+    }
+    if (bytes % stride != 0) {
+        range.end_ = range.first_;
+        return;
+    }
+    for (size_t offset = 0; offset < bytes; offset += stride) {
+        const uint64_t base = DeviceTree::ReadCells(data + offset, range.address_cells_);
+        const uint64_t size =
+            DeviceTree::ReadCells(data + offset + 4 * range.address_cells_, range.size_cells_);
+        BoundByReservation(range, base, size);
     }
 }
 
@@ -179,6 +239,50 @@ uint64_t HardwareCpuAffinity() noexcept {
  */
 uintptr_t VirtRamEnd() noexcept {
     return g_ramEnd;
+}
+
+/**
+ * @brief Finds contiguous mapped memory below any preserved firmware regions.
+ * @param first First free byte after the kernel's own boot reservations.
+ * @return Exclusive physical bound.
+ */
+uintptr_t VirtAllocationEnd(uintptr_t first) noexcept {
+    const uintptr_t mapped = g_ramEnd < kMappedRamEnd ? g_ramEnd : kMappedRamEnd;
+    AllocationRange range{
+        first,
+        g_uefiBoot && g_bootTree < mapped ? g_bootTree : mapped,
+        g_addressCells,
+        g_sizeCells};
+    if (first >= range.end_) {
+        return first;
+    }
+
+    // The firmware reader validated the structure offset. The packed reservation list
+    // precedes it, contains 64-bit address/size pairs, and ends with an all-zero pair.
+    const auto*  tree      = reinterpret_cast<const uint8_t*>(g_bootTree);
+    const size_t offset    = DeviceTree::ReadCells(tree + 16, 1);
+    const size_t structure = DeviceTree::ReadCells(tree + 8, 1);
+    if (offset < 40 || offset % 8 != 0 || offset > structure) {
+        return first;
+    }
+    for (size_t cursor = offset; structure - cursor >= 16; cursor += 16) {
+        const uint64_t base = DeviceTree::ReadCells(tree + cursor, 2);
+        const uint64_t size = DeviceTree::ReadCells(tree + cursor + 8, 2);
+        if (base == 0 && size == 0) {
+            if (g_reservedMemory != nullptr) {
+                range.address_cells_ =
+                    CellCount(g_reservedMemory, "#address-cells", g_addressCells);
+                range.size_cells_ = CellCount(g_reservedMemory, "#size-cells", g_sizeCells);
+                if (range.address_cells_ == 0 || range.size_cells_ == 0) {
+                    return first;
+                }
+                g_tree.VisitChildren(g_reservedMemory, VisitReservedMemory, &range);
+            }
+            return range.end_;
+        }
+        BoundByReservation(range, base, size);
+    }
+    return first;
 }
 
 /**
