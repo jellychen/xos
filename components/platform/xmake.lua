@@ -1,8 +1,10 @@
+local version = "0.1.0"
 local platform_wasi = get_config("target_os") == "wasi" or
     (is_plat("wasm", "cross") and table.contains(table.wrap(get_config("toolchain")), "wasi"))
 
 if os.projectdir() == os.scriptdir() then
     set_project("nxr_platform")
+    set_version(version)
     set_xmakever("3.0.0")
     set_languages("cxx20")
     add_rules("mode.debug", "mode.release")
@@ -88,7 +90,11 @@ rule("nxr.platform.sdk")
             end
         end
         local cmakedir = path.join(libdir, "cmake", "NXRPlatform")
+        local version_parts = target:get("version"):split("%.")
         local fields = {
+            VERSION = target:get("version"),
+            VERSION_MAJOR = version_parts[1],
+            VERSION_MINOR = version_parts[2],
             INCLUDE_DIR = path.unix(path.relative(target:includedir(), cmakedir)),
             PLATFORM_LIBRARY = path.filename(target:targetfile()),
             COMMON_LIBRARY = common_library,
@@ -98,19 +104,24 @@ rule("nxr.platform.sdk")
             LIBRARY_KIND = target:is_shared() and "SHARED" or "STATIC",
             WASI_NO_EXCEPTIONS = platform_wasi and "TRUE" or "FALSE"
         }
-        local template = path.join(target:scriptdir(), "cmake", "NXRPlatformConfig.cmake.in")
-        local content = io.readfile(template):gsub("@([A-Z_]+)@", fields)
         os.mkdir(cmakedir)
-        io.writefile(path.join(cmakedir, "NXRPlatformConfig.cmake"), content)
+        for _, name in ipairs({"NXRPlatformConfig.cmake", "NXRPlatformConfigVersion.cmake"}) do
+            local template = path.join(target:scriptdir(), "cmake", name .. ".in")
+            local content = io.readfile(template):gsub("@([A-Z_]+)@", fields)
+            io.writefile(path.join(cmakedir, name), content)
+        end
     end)
     after_uninstall(function (target)
         if target:installdir() then
-            os.tryrm(path.join(target:libdir(), "cmake", "NXRPlatform", "NXRPlatformConfig.cmake"))
+            local cmakedir = path.join(target:libdir(), "cmake", "NXRPlatform")
+            os.tryrm(path.join(cmakedir, "NXRPlatformConfig.cmake"))
+            os.tryrm(path.join(cmakedir, "NXRPlatformConfigVersion.cmake"))
         end
     end)
 rule_end()
 
 target("platform_backend")
+    set_version(version)
     add_files("system-support.cc")
     add_headerfiles("(system-support.h)", {prefixdir = "platform"})
     add_includedirs("../..", {public = true})
@@ -200,8 +211,10 @@ target("platform_backend")
         add_files("backend/impls/harmonyos/*.cc")
         add_defines("NXR_PLATFORM_HAS_ASYNC_DESKTOP_SHORTCUT_QUERY")
         add_syslinks("dl", "ace_napi.z", {public = true})
-        add_headerfiles("(backend/impls/harmonyos/host/desktop-shortcut-binding.h)", {prefixdir = "platform"})
+        add_headerfiles("(backend/impls/harmonyos/host/desktop-shortcut-binding.h)",
+            "(backend/impls/harmonyos/host/bluetooth-binding.h)", {prefixdir = "platform"})
         add_installfiles("backend/impls/harmonyos/host/(desktop-shortcuts.ets)",
+            "backend/impls/harmonyos/host/(bluetooth.ets)",
             {prefixdir = "share/nxr/platform/harmonyos-host"})
     elseif is_plat("android") then
         set_runtimes("c++_shared")

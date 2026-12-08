@@ -10,6 +10,7 @@
 #include "../../../../glsl-environment-radiance.h"
 #include "../../../../glsl-screen-reflections.h"
 #include "../../../../glsl-screen-response.h"
+#include "../../../../reflection-history-shading.h"
 
 #include <string>
 
@@ -17,10 +18,11 @@ namespace XOS::Nerion::Detail {
 
 /**
  * @brief Assemble the GLSL ES 3.0 reflection program for native texture orientation.
+ * @param composite Whether to reconstruct an atlas over the full-resolution scene.
  * @return Fragment source with camera uniforms and sampled texture inputs.
  */
-[[nodiscard]] inline std::string GlesReflectionSource() {
-    constexpr auto inputs = R"glsl(#version 300 es
+[[nodiscard]] inline std::string GlesReflectionSource(bool composite = false) {
+    constexpr auto inputs = R"glsl(
 precision highp float;
 precision highp int;
 #define NXR_GLES
@@ -32,6 +34,7 @@ uniform highp sampler2D depthImage;
 uniform highp sampler2D normalImage;
 uniform highp usampler2D responseImage;
 uniform highp sampler2D environmentImage;
+uniform highp sampler2D previousImage;
 uniform mat4 worldToClip;
 uniform mat4 clipToWorld;
 uniform vec4 camera;
@@ -39,12 +42,20 @@ uniform vec4 environment;
 uniform vec4 trace;
 uniform vec4 weights;
 uniform vec4 environmentBox[3];
+uniform mat4 previousProjection;
+uniform vec4 previousEyeWeight;
+uniform vec4 eye;
 layout(location=0) out vec4 outputColor;
 )glsl";
-    return std::string{inputs}
+    return std::string{"#version 300 es\n"}
+        .append(composite ? "#define NXR_SSR_COMPOSITE\n" : "")
+        .append(inputs)
         .append(glslScreenResponse)
         .append(glslEnvironmentRadiance)
         .append(environmentBoxShading)
+        .append(glslScreenReflectionTools)
+        .append(glslReflectionHistoryInputs)
+        .append(reflectionHistoryShading)
         .append(glslScreenReflections);
 }
 

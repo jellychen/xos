@@ -222,4 +222,20 @@ SsdpClient::DiscoverAsync(Callback callback, SsdpOptions options, StopToken stop
     return completed;
 }
 
+/**
+ * @brief Dispatch an SSDP result through the common operation completion endpoint.
+ * @param callback Owned completion handler.
+ * @param options Destination and search limits.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> SsdpClient::DiscoverWithCallback(
+    AsyncCallback<Devices> callback, SsdpOptions options, StopToken stop) {
+    return Detail::SubmitCallback<Devices>(std::move(callback), [&](auto completion) {
+        const auto deadline = CheckOptions(options);
+        Search(std::move(options), deadline)
+            .Start(std::move(completion), Clock::time_point::max(), std::move(stop));
+    });
+}
+
 }  // namespace Net

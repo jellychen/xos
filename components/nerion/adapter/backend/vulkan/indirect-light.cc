@@ -7,6 +7,7 @@
 #include "screen-scratch.h"
 #include "../../frame.h"
 #include "../../screen-diffuse-uniforms.h"
+#include "../../indirect-history-uniforms.h"
 #include "../../../postprocess/pass/emissive-lighting.h"
 
 #include <algorithm>
@@ -69,10 +70,15 @@ void VulkanIndirectLight::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
     };
     unsigned    count = 0;
     std::size_t total = 0;
+    bool temporal = false;
     for (std::size_t op = 0; op < frame.passes_.size(); ++op) {
         if (const auto* draw = IndirectScene(frame, op)) {
             ++count;
             total += align(sizeof(ScreenDiffuseUniforms) + EmitterRecords(*draw).size_bytes());
+            if (draw->screen_lighting_->history_) {
+                total += align(sizeof(IndirectHistoryUniforms));
+                temporal = true;
+            }
         }
     }
     if (count == 0) {
@@ -86,6 +92,14 @@ void VulkanIndirectLight::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
         auto& sets = slot.indirect_sets_[stage];
         sets.resize(stage == 1 ? count * 2u : count);
         stages_[stage].Prepare(slot.indirect_pools_[stage], slot.indirect_capacity_[stage], sets);
+    }
+    if (temporal) {
+        if (!history_) {
+            history_.emplace(context_.device_, VulkanCompositePipeline::Mode::INDIRECT_TEMPORAL);
+        }
+        auto& sets = slot.indirect_sets_[3];
+        sets.resize(count);
+        history_->Prepare(slot.indirect_pools_[3], slot.indirect_capacity_[3], sets);
     }
 
     std::size_t offset = 0;
@@ -102,7 +116,8 @@ void VulkanIndirectLight::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
             continue;
         }
         const auto                  records = EmitterRecords(*draw);
-        const ScreenDiffuseUniforms controls{*draw, frame.lighting_[draw->lighting_]};
+        const auto& lighting = frame.lighting_[draw->lighting_];
+        const ScreenDiffuseUniforms controls{*draw, lighting};
         std::memcpy(mapped.data() + offset, &controls, sizeof(controls));
         std::memcpy(
             mapped.data() + offset + sizeof(controls), records.data(), records.size_bytes());
@@ -131,7 +146,24 @@ void VulkanIndirectLight::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
         bind(0, index, opaque ? opaque : target.color_.view_);
         bind(1, index * 2, targets[0]->color_.view_);
         bind(1, index * 2 + 1, targets[1]->color_.view_);
-        bind(2, index, targets[0]->color_.view_);
+        auto filtered = targets[0]->color_.view_;
+        if (const auto& history = draw->screen_lighting_->history_) {
+            const IndirectHistoryUniforms uniforms{
+                history->previous_projection_, controls.clip_to_world_, history->previous_eye_weight_,
+                {glm::vec3{lighting.camera_}, float(stride)}};
+            std::memcpy(mapped.data() + offset, &uniforms, sizeof(uniforms));
+            const VkDescriptorBufferInfo historyData{
+                slot.indirect_data_->buffer_, offset, sizeof(uniforms)};
+            offset += align(sizeof(uniforms));
+            const auto previous = history->previous_ ? slot.targets_[*history->previous_]->color_.view_
+                                                     : filtered;
+            history_->BindIndirect(
+                slot.indirect_sets_[3][index], {filtered, depth, normal, previous}, historyData);
+            auto& next = *slot.targets_[history->target_];
+            next.PrepareColor(history_->PrepareRaster(true));
+            filtered = next.color_.view_;
+        }
+        bind(2, index, filtered);
     }
 }
 
@@ -166,6 +198,19 @@ void VulkanIndirectLight::Gather(
 }
 
 /**
+ * @brief Write the filtered irradiance and its guides without touching the previous View atlas.
+ * @param target Alternate attachment already transitioned to color-output layout.
+ * @param slot Recording command buffer and its per-view descriptor sets.
+ * @param index Index of this diffuse lighting operation.
+ */
+void VulkanIndirectLight::Reproject(
+    const VulkanSceneTarget& target, VulkanFrameSlot& slot, std::size_t index) {
+    constexpr std::array<float, 2> controls{};
+    history_->DrawWithControls(
+        slot.commands_, target, controls, slot.indirect_sets_[3][index]);
+}
+
+/**
  * @brief Use additive RGB blending so the diffuse term leaves scene coverage unchanged.
  * @param target Scene color attachment in writable color layout.
  * @param slot Current Vulkan frame resources.
@@ -176,8 +221,9 @@ void VulkanIndirectLight::Resolve(
     VulkanFrameSlot&         slot,
     std::size_t              index) {
     constexpr std::array<float, 2> axis{};
+    // The additive resolve has its own descriptor family, independent of temporal reprojection.
     stages_.back().DrawWithControls(
-        slot.commands_, target, axis, slot.indirect_sets_.back()[index]);
+        slot.commands_, target, axis, slot.indirect_sets_[stages_.size() - 1][index]);
 }
 
 }  // namespace XOS::Nerion::Detail

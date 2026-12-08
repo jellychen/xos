@@ -3,7 +3,7 @@
 .set noat
 .section .text.boot, "ax"
 .Lvector_table:
-    b .Lfault
+    b MiniOSMipsForegroundException
     nop
 
 /* All CPU exceptions in this build use this 4 KiB EBase page. */
@@ -61,6 +61,10 @@ MiniOSWaitForInterrupt:
     nop
 
 .Lexception:
+    mfc0 $k0, $12
+    andi $k0, $k0, 0x18
+    bnez $k0, MiniOSMipsForegroundException
+    nop
     /* A nonzero ExcCode is a synchronous exception. */
     mfc0 $t0, $13
     andi $t0, $t0, 0x7c
@@ -84,7 +88,9 @@ MiniOSWaitForInterrupt:
     addiu $sp, $sp, 24
     eret
 
+.global MiniOSMipsKernelFault
 .Lfault:
+MiniOSMipsKernelFault:
     di
     ehb
     lui $sp, %hi(__stack_top)

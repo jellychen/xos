@@ -7,6 +7,7 @@
 
 #include "arch/alarm.h"
 #include "arch/entry.h"
+#include "arch/foreground.h"
 #include "drivers/mmio.h"
 #include "drivers/uart16550.h"
 #include "kernel/alarm.h"
@@ -96,6 +97,15 @@ unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
 }
 
 /**
+ * @brief Masks and clears the CP0 watchdog interrupt.
+ */
+void DisarmForegroundTimer() noexcept {
+    uint32_t status;
+    asm volatile("mfc0 %0, $12" : "=r"(status));
+    asm volatile("mtc0 %0, $12; mtc0 $zero, $11; ehb" : : "r"(status & ~kTimerMask) : "memory");
+}
+
+/**
  * @brief Masks CPU interrupts and leaves the CPU in its idle state.
  */
 [[noreturn]] void HaltCpu() noexcept {
@@ -109,8 +119,9 @@ unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
 
 /**
  * @brief Acknowledges the timer and console interrupt sources.
+ * @return True when the timer expired.
  */
-extern "C" void MiniOSPlatformInterrupt() noexcept {
+extern "C" bool MiniOSMipsForegroundInterrupt() noexcept {
     using namespace XOS::MiniOS::Detail;
 
     uint32_t pending;
@@ -118,10 +129,18 @@ extern "C" void MiniOSPlatformInterrupt() noexcept {
     if ((pending & kConsolePending) != 0) {
         SetUart16550ReceiveInterrupt(false);
     }
-    if ((pending & kTimerPending) != 0) {
-        uint32_t status;
-        asm volatile("mfc0 %0, $12" : "=r"(status));
-        asm volatile("mtc0 %0, $12; mtc0 $zero, $11; ehb" : : "r"(status & ~kTimerMask) : "memory");
-        CompleteKernelAlarm();
+    const bool expired = (pending & kTimerPending) != 0;
+    if (expired) {
+        DisarmForegroundTimer();
+    }
+    return expired;
+}
+
+/**
+ * @brief Completes the kernel's alarm after servicing the Malta interrupt sources.
+ */
+extern "C" void MiniOSPlatformInterrupt() noexcept {
+    if (MiniOSMipsForegroundInterrupt()) {
+        XOS::MiniOS::Detail::CompleteKernelAlarm();
     }
 }

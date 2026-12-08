@@ -159,9 +159,10 @@ bool CheckNativeScroll(Application& app, Window& window, ListView& list) {
 /**
  * @brief Verify burst coalescing, held-buffer recovery and 80 resizes of a 50,000-row list.
  * @param renderer Requested renderer. The v3 protocol fixture supports only CPU submission.
+ * @param layered True to exercise premultiplied alpha through the Wayland shared buffer.
  * @return True when the server sequence and native frame callback complete.
  */
-bool CheckWaylandConfigure(RenderMode renderer) {
+bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
     using namespace std::chrono_literals;
     using namespace Test;
     auto app = Application::Create(BackendKind::WAYLAND);
@@ -169,7 +170,10 @@ bool CheckWaylandConfigure(RenderMode renderer) {
         return false;
     }
     auto window = app->OpenWindow(
-        {.title_ = "NXR Wayland resize test", .vsync_ = false, .render_mode_ = renderer});
+        {.title_       = "NXR Wayland resize test",
+         .vsync_       = false,
+         .layered_     = layered,
+         .render_mode_ = renderer});
     auto root   = std::make_shared<ElementGroup>();
     auto marker = std::make_shared<CanvasView>();
     auto list   = std::make_shared<ListView>();
@@ -213,7 +217,7 @@ bool CheckWaylandConfigure(RenderMode renderer) {
     bool                                      valid      = true;
     marker->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
         SkPaint paint;
-        paint.setColor(GetConfigureMarker(draws++));
+        paint.setColor(GetConfigureMarker(draws++, layered));
         canvas.drawRect(bounds, paint);
     });
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
@@ -286,5 +290,4 @@ bool CheckWaylandConfigure(RenderMode renderer) {
     window->Close();
     return scrolled;
 }
-
 }

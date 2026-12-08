@@ -11,6 +11,12 @@
 #include "kernel/ram-fs.h"
 #include "kernel/text.h"
 #include "arch/platform.h"
+#if defined(MINIOS_EMBEDDED_SYSTEM)
+#include "fs/rom.h"
+#endif
+#if defined(MINIOS_FOREGROUND_USER)
+#include "arch/foreground.h"
+#endif
 #if defined(MINIOS_HAS_POSIX)
 #include "graphics/session.h"
 #include "process/process.h"
@@ -132,6 +138,12 @@ void RunCommand(char* line) noexcept {
         WriteText(
             "help, info, mem, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat NAME, "
             "rm NAME, halt\n");
+#if defined(MINIOS_EMBEDDED_SYSTEM)
+        WriteText("romls, romcat NAME\n");
+#endif
+#if defined(MINIOS_FOREGROUND_USER)
+        WriteText("run NAME\n");
+#endif
 #if defined(MINIOS_HAS_POSIX)
         WriteText(
             "posix, sh, desktop, cpus, net, tcp, tcp-connect PORT, disk-save, disk-update, "
@@ -166,6 +178,33 @@ void RunCommand(char* line) noexcept {
         RunPosixProgram("/bin/disk-update");
     } else if (MatchesText(command, "disk-read") && *line == '\0') {
         RunPosixProgram("/bin/disk-read");
+#endif
+#if defined(MINIOS_EMBEDDED_SYSTEM)
+    } else if (MatchesText(command, "romls") && *line == '\0') {
+        for (unsigned index = 0; const RomFile* file = GetRomFile(index); ++index) {
+            WriteText(file->name_);
+            WriteCharacter('\n');
+        }
+    } else if (MatchesText(command, "romcat")) {
+        const char* name = TakeWord(line);
+        const int index = FindRomFile(name);
+        if (index < 0 || *line != '\0') {
+            WriteText("file not found\n");
+        } else {
+            const RomFile& file = *GetRomFile(static_cast<unsigned>(index));
+            for (const unsigned char* byte = file.bytes_; byte != file.end_; ++byte) {
+                WriteCharacter(static_cast<char>(*byte));
+            }
+        }
+#endif
+#if defined(MINIOS_FOREGROUND_USER)
+    } else if (MatchesText(command, "run")) {
+        const char* name = TakeWord(line);
+        if (*name == '\0' || *line != '\0') {
+            WriteText("usage: run NAME\n");
+        } else {
+            RunForegroundProgram(name);
+        }
 #endif
     } else if (MatchesText(command, "info")) {
         WriteText("arch " MINIOS_ARCH_NAME "\n");

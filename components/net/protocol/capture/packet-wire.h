@@ -6,7 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_CAPTURE_PACKET_WIRE_H
 #define NXR_NET_PROTOCOL_CAPTURE_PACKET_WIRE_H
 
-#include <common/memory/endian.h>
+#include "common/memory/endian.h"
 
 #include <span>
 

@@ -10,8 +10,8 @@
     !defined(__ANDROID__) && !defined(__OHOS__) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)
 #define NXR_PLATFORM_HAS_POSIX_DIRECTORIES
 
-#include "../../../../../common/files/util.h"
-#include "../../../../../common/thread/scoped-blocking-call.h"
+#include "common/files/util.h"
+#include "common/thread/scoped-blocking-call.h"
 
 #include <array>
 #include <cerrno>

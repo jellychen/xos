@@ -5,7 +5,7 @@
 
 #include "proxy-backend.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <memory>
 #include <type_traits>

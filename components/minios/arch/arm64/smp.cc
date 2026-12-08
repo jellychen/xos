@@ -331,6 +331,7 @@ void QueueCpuWork(
     work.identity_    = identity;
     work.frame_       = frame;
     work.fpsimd_      = fpsimd;
+    work.run_ticks_   = 0;
     work.synchronous_ = false;
     work.expired_     = false;
     __atomic_store_n(&g_cpus[cpu].phase_, static_cast<unsigned>(Phase::QUEUED), __ATOMIC_RELEASE);
@@ -387,7 +388,8 @@ bool RecordWorkerTrap(UserContext& frame, bool irq) noexcept {
         asm volatile("mrs %0, far_el1" : "=r"(work.fault_));
         work.synchronous_ = true;
     }
-    work.frame_ = frame;
+    work.run_ticks_ = CounterNow() - work.run_ticks_;
+    work.frame_     = frame;
     CaptureFpsimd(work.fpsimd_);
     return true;
 }
@@ -420,6 +422,7 @@ extern "C" [[noreturn]] void MiniOSSecondaryMain() noexcept {
             work.space_->Activate();
             InstallFpsimd(work.fpsimd_);
             ArmWorkerTimer();
+            work.run_ticks_ = CounterNow();
             MiniOSEnterUser(&work.frame_);
             ActivateKernelMemory();
         }

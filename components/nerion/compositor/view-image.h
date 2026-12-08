@@ -9,6 +9,7 @@
 #include "../adapter/frame-target.h"
 #include "../postprocess/pass/depth-projection.h"
 #include "../postprocess/pass/indirect-history.h"
+#include "../postprocess/pass/reflection-history.h"
 #include "../postprocess/pass/outline-mask.h"
 #include "../postprocess/pass/occlusion-guide.h"
 #include "../postprocess/pass/taa-history.h"
@@ -61,6 +62,11 @@ struct ViewImage {
      * @brief Diffuse irradiance history committed with the last accepted View update.
      */
     std::optional<IndirectHistory> indirect_;
+
+    /**
+     * @brief Last accepted reprojectable specular correction atlas.
+     */
+    std::optional<ReflectionHistory> reflection_;
 
     /**
      * @brief Geometry masks retained with the camera and scene snapshot that produced this image.

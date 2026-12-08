@@ -343,8 +343,8 @@ def main():
                          str(directory / "ca.pem"), str(ftp_upgrade.server_address[1])])
         env = dict(os.environ, NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
         result = subprocess.run(args, env=env, timeout=35).returncode
-        if result == 0 and any(service.publishes != 2 for service in mqtt_servers):
-            print("MQTT fixture did not receive both publications", file=sys.stderr)
+        if result == 0 and any(service.publishes != 3 for service in mqtt_servers):
+            print("MQTT fixture did not receive all three mode-specific publications", file=sys.stderr)
             return 1
         return result
 

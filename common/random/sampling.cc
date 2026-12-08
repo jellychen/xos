@@ -54,18 +54,27 @@ SampleResult<std::vector<std::size_t>> Generator::Choices(
         }
     }
     std::vector<std::size_t> result;
+    // Invalid weights were already rejected. An empty sample does not consume the generator.
+    if (count == 0) {
+        return Return::Success(std::move(result));
+    }
     result.reserve(count);
-    while (count--) {
-        if (weights.empty()) {
-            const auto edge  = static_cast<double>(populationSize);
-            const auto point = std::min(Random() * edge, std::nextafter(edge, 0.0));
+    if (weights.empty()) {
+        const auto edge  = static_cast<double>(populationSize);
+        const auto upper = std::nextafter(edge, 0.0);
+        while (count--) {
+            const auto point = std::min(Random() * edge, upper);
             result.push_back(static_cast<std::size_t>(point));
-        } else {
-            const auto point =
-                std::min(Random() * weights.back(), std::nextafter(weights.back(), 0.0));
-            const auto selected = std::upper_bound(weights.begin(), weights.end(), point);
-            result.push_back(static_cast<std::size_t>(selected - weights.begin()));
         }
+        return Return::Success(std::move(result));
+    }
+    // The rounding bound depends only on the cumulative weights, not on the draw.
+    const auto total = weights.back();
+    const auto upper = std::nextafter(total, 0.0);
+    while (count--) {
+        const auto point    = std::min(Random() * total, upper);
+        const auto selected = std::upper_bound(weights.begin(), weights.end(), point);
+        result.push_back(static_cast<std::size_t>(selected - weights.begin()));
     }
     return Return::Success(std::move(result));
 }

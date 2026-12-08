@@ -8,7 +8,7 @@
 #include "backend/desktop-backend.h"
 #include "window-options.h"
 
-#include "../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <cmath>

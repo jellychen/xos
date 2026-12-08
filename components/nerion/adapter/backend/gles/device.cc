@@ -2841,8 +2841,20 @@ void GlesDevice::Draw(
         if (lighting->reflections_ && !ambient_.ReflectionProgram()) {
             ambient_.SetReflectionProgram(Program(glesCompositeVertex, GlesReflectionSource().c_str()));
         }
+        if (lighting->reflection_history_ && !ambient_.ReflectionProgram(true)) {
+            ambient_.SetReflectionProgram(
+                Program(glesCompositeVertex, GlesReflectionSource(true).c_str()), true);
+        }
+        if (lighting->history_ && !ambient_.IndirectProgram(3)) {
+            ambient_.SetIndirectProgram(3, Program(
+                glesCompositeVertex, GlesIndirectSource("#define NXR_GI_TEMPORAL\n").c_str()));
+        }
         // Sampled View depth is single-sampled. The suffix retains it for glass and blending.
         api_.gl_active_texture_(GL_TEXTURE0);
+        const auto* history = lighting->history_
+            ? &Target(lighting->history_->target_, frame, false) : nullptr;
+        const auto* reflectionAtlas = lighting->reflection_history_
+            ? &Target(lighting->reflection_history_->target_, frame, false) : nullptr;
         const auto& target = Target(pass.target_, frame, true);
         ambient_.BeginGuides(target, lighting->indirect_ || lighting->reflections_);
         try {
@@ -2861,10 +2873,15 @@ void GlesDevice::Draw(
             const auto environment = pass.environment_target_
                 ? attachments_[*pass.environment_target_]->color_
                 : pass.environment_ ? GetTexture(pass.environment_) : white_;
-            ambient_.ResolveReflections(target, pass, scene, opaque, environment, vao_);
+            const auto prior = lighting->reflection_history_ && lighting->reflection_history_->previous_
+                ? attachments_[*lighting->reflection_history_->previous_]->color_ : 0;
+            ambient_.ResolveReflections(
+                target, pass, scene, opaque, environment, vao_, reflectionAtlas, prior);
         }
         if (lighting->indirect_) {
-            ambient_.ResolveIndirect(target, pass, scene, opaque, vao_);
+            const auto previousHistory = lighting->history_ && lighting->history_->previous_
+                ? attachments_[*lighting->history_->previous_]->color_ : 0;
+            ambient_.ResolveIndirect(target, pass, scene, opaque, vao_, history, previousHistory);
         }
         if (lighting->occlusion_) {
             ambient_.Resolve(target, pass, scene, vao_);

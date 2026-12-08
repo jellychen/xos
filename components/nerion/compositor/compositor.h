@@ -151,13 +151,15 @@ private:
 
     /**
      * @brief Resolve layout, optionally paint content, and optionally blend into the parent.
+     * @param directSource Receives the completed image of a verified full-size root SceneView.
      */
     void Visit(
         const View&                      view,
         Rect                             parent,
         PixelRect                        parentClip,
         std::optional<CompositionTarget> parentTarget,
-        bool                             screenRoot = false);
+        bool                             screenRoot = false,
+        std::optional<unsigned>*         directSource = nullptr);
 
     /**
      * @brief Prepare this drawable View's 3D or canvas commands in local coordinates.

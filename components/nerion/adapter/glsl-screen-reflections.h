@@ -11,7 +11,7 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Follow a reflected ray through the opaque depth buffer and replace valid IBL hits.
  */
-inline constexpr auto glslScreenReflections = R"glsl(
+inline constexpr auto glslScreenReflectionTools = R"glsl(
 ivec2 NativePixel(ivec2 pixel, ivec2 size) {
 #ifdef NXR_GLES
     return ivec2(pixel.x, size.y - 1 - pixel.y);
@@ -52,20 +52,46 @@ float TraceLength(vec4 start, vec4 delta, bool orthographic) {
 vec3 Project(vec4 clip) {
     return clip.xyz / clip.w * vec3(0.5, -0.5, 1.0) + vec3(0.5, 0.5, 0.0);
 }
+)glsl";
+
+/**
+ * @brief Trace and optionally store signed specular correction beside receiver guides.
+ */
+inline constexpr auto glslScreenReflections = R"glsl(
+#ifndef NXR_SSR_COMPOSITE
+vec4 ReflectionMiss(bool atlas) {
+    if (!atlas) {
+        discard;
+    }
+    return vec4(0.0);
+}
 
 void main() {
     ivec2 size = textureSize(normalImage, 0);
-    ivec2 native = ivec2(gl_FragCoord.xy);
-    ivec2 pixel = NativePixel(native, size);
+    bool atlas = weights.w > 0.0;
+    int sampleStride = max(1, int(weights.w));
+    ivec2 grid = NxrReflectionGrid(size, sampleStride);
+    ivec2 cell = NativePixel(ivec2(gl_FragCoord.xy), grid);
+    bool guide = atlas && cell.x >= grid.x;
+    ivec2 pixel = NxrReflectionGuidePixel(cell - ivec2(guide ? grid.x : 0, 0), size, sampleStride);
+    ivec2 native = NativePixel(pixel, size);
     vec4 surface = texelFetch(normalImage, native, 0);
+    if (guide) {
+        float depth = texelFetch(depthImage, native, 0).r;
+        vec3 position = NxrReflectionPosition(pixel, size, depth, clipToWorld);
+        outputColor = NxrReflectionReceiver(position, NxrReflectionUnit(surface.xyz), eye.xyz, depth);
+        return;
+    }
     float roughness = abs(surface.w);
     float roughnessFade = 1.0 - smoothstep(0.28, 0.72, roughness);
     if (roughnessFade <= 0.0) {
-        discard;
+        outputColor = ReflectionMiss(atlas);
+        return;
     }
     vec3 response = NxrScreenSpecular(texelFetch(responseImage, native, 0));
     if (max(response.x, max(response.y, response.z)) < 0.002) {
-        discard;
+        outputColor = ReflectionMiss(atlas);
+        return;
     }
 
     // Recover the shaded world position and the material's perturbed normal.
@@ -83,7 +109,8 @@ void main() {
     vec4 delta = worldToClip * vec4(ray, 0.0);
     float distance = TraceLength(start, delta, orthographic);
     if (distance <= bias) {
-        discard;
+        outputColor = ReflectionMiss(atlas);
+        return;
     }
 
     // Clip the projected segment to the View before reading its depth pixels.
@@ -96,7 +123,8 @@ void main() {
     float end = clamp(min(limits.x, limits.y), 0.0, 1.0);
     float span = max(abs(projected.x) * float(size.x), abs(projected.y) * float(size.y));
     if (span * end <= 3.0) {
-        discard;
+        outputColor = ReflectionMiss(atlas);
+        return;
     }
 
     // Skip the source footprint and refine the first plausible front-to-back depth crossing.
@@ -156,6 +184,13 @@ void main() {
                 vec4 original = texelFetch(sceneImage, native, 0);
                 vec3 correction = (incoming.rgb / max(incoming.a, 1e-4) - fallback) *
                     response * (weights.x * confidence * original.a);
+                if (atlas) {
+                    float length = distance * travel;
+                    vec3 stable = NxrStableReflection(correction, length, trace.z, origin, normal,
+                        previousProjection, previousEyeWeight, size, sampleStride);
+                    outputColor = vec4(stable, 1.0 + length / trace.z);
+                    return;
+                }
                 outputColor = vec4(max(original.rgb + correction, vec3(0.0)), original.a);
                 return;
             }
@@ -163,8 +198,27 @@ void main() {
         inFront = point.z < hitDepth;
         previous = t;
     }
-    discard;
+    outputColor = ReflectionMiss(atlas);
 }
+#else
+void main() {
+    ivec2 size = textureSize(normalImage, 0);
+    ivec2 native = ivec2(gl_FragCoord.xy);
+    ivec2 pixel = NativePixel(native, size);
+    vec4 original = texelFetch(sceneImage, native, 0);
+    vec4 surface = texelFetch(normalImage, native, 0);
+    vec3 response = NxrScreenSpecular(texelFetch(responseImage, native, 0));
+    float depth = texelFetch(depthImage, native, 0).r;
+    if (depth >= 1.0 || abs(surface.w) >= 0.72 || NxrReflectionPeak(response) < 0.002) {
+        outputColor = original;
+        return;
+    }
+    vec3 position = NxrReflectionPosition(pixel, size, depth, clipToWorld);
+    vec3 correction = NxrReconstructReflection(pixel, size, int(weights.w), position,
+        NxrReflectionUnit(surface.xyz), eye.xyz, abs(surface.w), response);
+    outputColor = vec4(max(original.rgb + correction, vec3(0.0)), original.a);
+}
+#endif
 )glsl";
 
 }  // namespace XOS::Nerion::Detail

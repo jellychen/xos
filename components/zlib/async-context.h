@@ -6,8 +6,8 @@
 #ifndef NXR_COMPONENTS_ZLIB_ASYNC_CONTEXT_H
 #define NXR_COMPONENTS_ZLIB_ASYNC_CONTEXT_H
 
-#include "../../common/thread/run-loop.h"
-#include "../../common/thread/task-runner.h"
+#include "common/thread/run-loop.h"
+#include "common/thread/task-runner.h"
 
 namespace XOS::Zlib {
 

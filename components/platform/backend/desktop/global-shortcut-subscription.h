@@ -9,6 +9,7 @@
 #include "../api.h"
 
 #include <functional>
+#include <chrono>
 #include <memory>
 
 namespace XOS::Platform {
@@ -56,6 +57,16 @@ public:
      * On macOS, unregistering from another thread is queued on the main run loop.
      */
     NXR_PLATFORM_API void Cancel() noexcept;
+
+    /**
+     * @brief Requests cancellation and checks whether backend resources have been released.
+     * @param timeout Maximum time to wait externally. Nonpositive values check immediately.
+     * Use milliseconds::max() to wait without a deadline.
+     * @return True after backend cleanup or for an empty handle. False means cleanup is pending.
+     * @details Backend callbacks and capture destructors request cancellation without waiting.
+     * macOS applies queued native removals when its main run loop runs.
+     */
+    [[nodiscard]] NXR_PLATFORM_API bool CancelAndWait(std::chrono::milliseconds timeout) noexcept;
 
 private:
 

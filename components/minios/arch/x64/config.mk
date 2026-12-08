@@ -1,4 +1,5 @@
 board := pc
+user_machine := 62
 platform := pc-common
 triple := x86_64-none-elf
 cpu := -march=x86-64 -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -msoft-float

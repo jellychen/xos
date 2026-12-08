@@ -8,8 +8,8 @@
 #include "desktop-shortcut-internal.h"
 #include "environment-native.h"
 #include "process-native.h"
-#include "../../../common/files/util.h"
-#include "../../../common/strings/ascii.h"
+#include "common/files/util.h"
+#include "common/strings/ascii.h"
 
 #include <algorithm>
 #include <charconv>
@@ -81,15 +81,25 @@ bool ValidWebAuthority(std::string_view authority) {
  * @return A portable error with the relevant category and diagnostic.
  */
 Error Internal::FileError(const std::error_code& code) {
-    if (code == std::errc::permission_denied || code == std::errc::operation_not_permitted) {
+    if (code == std::errc::permission_denied || code == std::errc::operation_not_permitted ||
+        code == std::errc::read_only_file_system) {
         return {ErrorCode::PERMISSION_DENIED, code.message()};
     }
     if (code == std::errc::function_not_supported || code == std::errc::not_supported ||
         code == std::errc::operation_not_supported) {
         return {ErrorCode::UNSUPPORTED, code.message()};
     }
-    if (code == std::errc::no_such_file_or_directory || code == std::errc::not_a_directory) {
+    if (code == std::errc::no_such_file_or_directory || code == std::errc::not_a_directory ||
+        code == std::errc::no_such_process) {
         return {ErrorCode::UNAVAILABLE, code.message()};
+    }
+    if (code == std::errc::file_exists) {
+        return {ErrorCode::CONFLICT, code.message()};
+    }
+    if (code == std::errc::not_enough_memory || code == std::errc::no_space_on_device ||
+        code == std::errc::too_many_files_open ||
+        code == std::errc::too_many_files_open_in_system) {
+        return {ErrorCode::RESOURCE_EXHAUSTED, code.message()};
     }
     return {ErrorCode::SYSTEM_ERROR, code.message()};
 }
@@ -138,7 +148,7 @@ OperatingSystem Backend::System() const noexcept {
 Availability Backend::Query(Capability capability) const {
     switch (capability) {
 #if !defined(__wasi__)
-    case Capability::STORAGE_INFO:          return Availability::AVAILABLE;
+    case Capability::STORAGE_INFO: return Availability::AVAILABLE;
 #endif
     case Capability::ENVIRONMENT_VARIABLES: return Internal::kEnvironmentAvailability;
     case Capability::GLOBAL_SHORTCUT:       return Internal::QueryNativeGlobalShortcut();
@@ -411,7 +421,7 @@ Result<RunningState> Backend::FindProcess(ProcessMatch match, std::string_view v
  */
 Result<std::vector<ProcessInfo>> Backend::GetProcesses() const {
 #ifdef NXR_PLATFORM_HAS_PROCESS_LIST
-    auto result = Internal::ReadNativeProcesses();
+    auto result = Internal::InvokeNative(Internal::ReadNativeProcesses);
     if (auto* processes = std::get_if<std::vector<ProcessInfo>>(&result)) {
         std::ranges::sort(*processes, {}, &ProcessInfo::pid_);
     }
@@ -431,7 +441,7 @@ Result<ProcessInfo> Backend::GetProcessInfo(std::uint32_t pid) const {
         return Error{ErrorCode::INVALID_ARGUMENT, "A positive process identifier is required"};
     }
 #ifdef NXR_PLATFORM_HAS_PROCESS_LIST
-    return Internal::ReadNativeProcess(pid);
+    return Internal::InvokeNative(Internal::ReadNativeProcess, pid);
 #else
     return Internal::Unsupported();
 #endif
@@ -451,16 +461,17 @@ Result<SingleInstanceLock> Backend::AcquireSingleInstance(
         return *error;
     }
     const auto& path = std::get<std::filesystem::path>(directory);
-    if (!path.is_absolute()) {
+    if (!path.is_absolute() || !XOS::Common::IsValidFilePath(path)) {
         return Error{
-            ErrorCode::INVALID_ARGUMENT, "The application data directory must be absolute"};
+            ErrorCode::INVALID_ARGUMENT, "A valid absolute application data directory is required"};
     }
     std::error_code error;
     std::filesystem::create_directories(path, error);
     if (error) {
         return Internal::FileError(error);
     }
-    auto result = Internal::LockNativeApplication(path / ".nxr-instance.lock");
+    auto result = Internal::GuardNativeResult(
+        [&] { return Internal::LockNativeApplication(path / ".nxr-instance.lock"); });
     if (auto* owner = std::get_if<std::shared_ptr<void>>(&result)) {
         return SingleInstanceLock(std::move(*owner));
     }

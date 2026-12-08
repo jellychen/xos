@@ -7,7 +7,7 @@
 #define NXR_COMPONENTS_CAPTURE_CAPTURE_H
 
 #include "system-support.h"
-#include <common/types/result.h>
+#include "common/types/result.h"
 
 #include <atomic>
 #include <chrono>

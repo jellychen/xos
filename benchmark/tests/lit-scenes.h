@@ -54,9 +54,11 @@ void TestLitAlphaShadows(XOS::Nerion::Isolated& renderer);
 /**
  * @brief Render the classic-material cube blends and scene irradiance beside their controls.
  * @param renderer Renderer initialized for the backend under test.
+ * @param basic Whether to capture the Basic cube cases on coarser geometry.
  * @return Linear framebuffer pixels for comparison with the stock Three.js fixture.
  */
-[[nodiscard]] XOS::Nerion::Image RenderThreeClassicEnvironment(XOS::Nerion::Isolated& renderer);
+[[nodiscard]] XOS::Nerion::Image RenderThreeClassicEnvironment(
+    XOS::Nerion::Isolated& renderer, bool basic = false);
 
 /**
  * @brief Capture matching hemisphere lights and Phong light maps in linear color.

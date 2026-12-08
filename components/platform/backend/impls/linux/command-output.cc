@@ -6,9 +6,11 @@
 #include "command-output.h"
 #include "../../backend-internal.h"
 #include "commands.h"
+#include "../../../../../common/functional/scope-exit.h"
 
 #include <poll.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -107,7 +109,7 @@ public:
     Result<std::string> Read(Clock::time_point deadline) const {
         std::string output;
         pollfd      pipe{fd_, POLLIN, 0};
-        char        buffer[1024];
+        char        buffer[4096];
         for (auto remaining = Remaining(deadline); remaining > 0ms;
              remaining      = Remaining(deadline)) {
             const auto delay =
@@ -135,7 +137,9 @@ public:
                 return FileError({errno, std::generic_category()});
             }
             if (static_cast<std::size_t>(count) > kOutputLimit - output.size()) {
-                return Unavailable("The system helper exceeded the 64 KiB output limit");
+                return Error{
+                    ErrorCode::RESOURCE_EXHAUSTED,
+                    "The system helper exceeded the 64 KiB output limit"};
             }
             output.append(buffer, static_cast<std::size_t>(count));
         }
@@ -149,6 +153,13 @@ public:
      * @return Success for a normal zero exit, or a portable failure.
      */
     ActionResult Wait(Clock::time_point deadline, std::string_view output) {
+        int                          childExit               = -1;
+        bool                         attemptedExitDescriptor = false;
+        const XOS::Common::ScopeExit closeExitDescriptor([&]() noexcept {
+            if (childExit >= 0) {
+                close(childExit);
+            }
+        });
         for (;;) {
             int        status = 0;
             const auto waited = waitpid(child_, &status, WNOHANG);
@@ -173,6 +184,25 @@ public:
             if (remaining == 0ms) {
                 return CommandTimedOut();
             }
+            if (!attemptedExitDescriptor) {
+                attemptedExitDescriptor = true;
+#ifdef SYS_pidfd_open
+                // Request a wakeup on child exit instead of polling waitpid in fixed intervals.
+                childExit = static_cast<int>(syscall(SYS_pidfd_open, child_, 0));
+#endif
+            }
+            if (childExit >= 0) {
+                pollfd     exit{childExit, POLLIN, 0};
+                const auto delay =
+                    std::min<std::intmax_t>(remaining.count(), std::numeric_limits<int>::max());
+                const int ready = poll(&exit, 1, static_cast<int>(delay));
+                if (ready == 0 || (ready < 0 && errno == EINTR) ||
+                    (ready > 0 && (exit.revents & (POLLIN | POLLHUP)))) {
+                    continue;
+                }
+                close(std::exchange(childExit, -1));
+            }
+            // Older kernels and restricted hosts can continue using the portable wait path.
             std::this_thread::sleep_for(std::min(10ms, remaining));
         }
     }

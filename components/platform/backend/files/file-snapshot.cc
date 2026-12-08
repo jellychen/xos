@@ -52,11 +52,16 @@ Result<std::optional<FileEntry>> ReadEntry(const fs::path& path) {
  * @tparam Iterator Flat or recursive filesystem directory iterator.
  * @param current Iterator positioned at the first accessible entry.
  * @param snapshot Snapshot being populated.
+ * @param maxEntries Maximum entries to retain including the root, or zero for unlimited.
  * @param stop Cancellation checked before reading each entry.
  * @return Success after traversal or the first filesystem error encountered.
  */
 template <class Iterator>
-ActionResult ReadChildren(Iterator current, FileSnapshot& snapshot, std::stop_token stop) {
+ActionResult ReadChildren(
+    Iterator        current,
+    FileSnapshot&   snapshot,
+    std::size_t     maxEntries,
+    std::stop_token stop) {
     for (Iterator end; current != end;) {
         if (stop.stop_requested()) {
             return Error{ErrorCode::CANCELLED, "The filesystem scan was cancelled"};
@@ -74,6 +79,11 @@ ActionResult ReadChildren(Iterator current, FileSnapshot& snapshot, std::stop_to
             }
         }
         if (item) {
+            if (maxEntries != 0 && snapshot.size() >= maxEntries) {
+                return Error{
+                    ErrorCode::RESOURCE_EXHAUSTED,
+                    "The file watch snapshot entry limit was exceeded"};
+            }
             snapshot.emplace_back(path, std::move(*item));
         }
 
@@ -114,6 +124,7 @@ bool FileEntry::WasReplaced(const FileEntry& other) const {
  * @param root File or directory path to inspect.
  * @param recursive Whether to inspect nested directories below the root.
  * @param snapshot Reusable output, valid when the scan succeeds.
+ * @param maxEntries Maximum entries to retain including the root, or zero for unlimited.
  * @param stop Cancellation checked between filesystem operations.
  * @return Success or a portable error for a partial read.
  */
@@ -121,6 +132,7 @@ ActionResult ReadFileSnapshot(
     const fs::path& root,
     bool            recursive,
     FileSnapshot&   snapshot,
+    std::size_t     maxEntries,
     std::stop_token stop) {
     if (stop.stop_requested()) {
         return Error{ErrorCode::CANCELLED, "The filesystem scan was cancelled"};
@@ -146,12 +158,12 @@ ActionResult ReadFileSnapshot(
     if (recursive) {
         fs::recursive_directory_iterator children(root, error);
         if (!error) {
-            result = ReadChildren(std::move(children), snapshot, stop);
+            result = ReadChildren(std::move(children), snapshot, maxEntries, stop);
         }
     } else {
         fs::directory_iterator children(root, error);
         if (!error) {
-            result = ReadChildren(std::move(children), snapshot, stop);
+            result = ReadChildren(std::move(children), snapshot, maxEntries, stop);
         }
     }
     if (error) {

@@ -11,7 +11,7 @@
 #include "address.h"
 
 #include <chrono>
-#include <common/thread/stop-token.h>
+#include "common/thread/stop-token.h"
 
 namespace XOS::LinkProbe::Detail {
 

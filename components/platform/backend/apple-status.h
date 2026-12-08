@@ -117,7 +117,7 @@ Result<BluetoothStatus> AppleBluetoothStatus() {
     switch (bluetooth_state.load()) {
     case CBManagerStatePoweredOff:  return BluetoothStatus{BluetoothState::OFF, {}};
     case CBManagerStatePoweredOn:   return BluetoothStatus{BluetoothState::ON, {}};
-    case CBManagerStateUnsupported: return BluetoothStatus{BluetoothState::UNAVAILABLE, {}};
+    case CBManagerStateUnsupported: return BluetoothStatus{BluetoothState::NOT_PRESENT, {}};
     case CBManagerStateUnauthorized:
         return Error{ErrorCode::PERMISSION_DENIED, "Bluetooth access is required"};
     default: return BluetoothStatus{};

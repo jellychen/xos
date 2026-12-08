@@ -22,9 +22,11 @@ from desktop import check_desktop
 MINIOS = Path(__file__).resolve().parents[2] / "components" / "minios"
 PROMPT = b"mini> "
 PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
-POSIX_READY_REPORT = b"posix-ready: mutexes, condition variables, detach and spawn attributes OK\r\n"
+POSIX_READY_REPORT = (b"posix-ready: mutexes, condition variables, semaphores, "
+                      b"detach and spawn attributes OK\r\n")
 TASK_CAPACITY_REPORT = b"task-capacity: concurrent tasks and resource recovery OK\r\n"
 SCHEDULE_REPORT = b"schedule: inherited priority, preemption and round robin OK\r\n"
+SCHEDULE_CLOCK = ("-icount", "shift=0,align=off,sleep=off")
 
 
 def make(*arguments, capture=False):
@@ -156,6 +158,9 @@ def check_console(console, arch, build):
             console.expect(PROMPT)
     if arch == "arm64":
         check_shell(console, build)
+    else:
+        console.command(b"romls", b"hello\r\n")
+        console.command(b"run hello", f"hello from {arch} user mode\r\nuser: status 0\r\n".encode())
     console.send(b"halt\r")
     console.expect(b"halt\r\nhalted\r\n")
 
@@ -255,9 +260,9 @@ def check_shell(console, build):
     console.expect(PROMPT)
 
 
-def boot(settings, run_target, timeout, check):
+def boot(settings, run_target, timeout, check, extra_options=()):
     """Run a guest check against one QEMU invocation and always clean it up."""
-    launch = shlex.split(make(*settings, run_target, capture=True))
+    launch = [*shlex.split(make(*settings, run_target, capture=True)), *extra_options]
     with tempfile.TemporaryFile() as diagnostics:
         process = subprocess.Popen(
             launch, cwd=MINIOS, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics
@@ -426,7 +431,7 @@ def check_external_image(settings, timeout, build):
         check_terminal(console, b"exec terminal")
 
     boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", timeout, check)
-    print("arm64 native POSIX mutexes, condition deadlines, thread detach and spawn: PASS",
+    print("arm64 native POSIX mutexes, condition deadlines, semaphores, thread detach and spawn: PASS",
           flush=True)
 
     def check_timers(console):
@@ -457,8 +462,8 @@ def check_external_image(settings, timeout, build):
     boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1"), "run-command", timeout, check_pipe_waits)
     print("arm64 direct pipe waits, descriptor replacement, EOF and EPIPE: PASS", flush=True)
     boot((*settings, f"SYSTEM_IMAGE={image}", "SMP=1"), "run-command", timeout,
-         lambda console: check_priority(console, b"schedule"))
-    print("arm64 native POSIX priority scheduling: PASS", flush=True)
+         lambda console: check_priority(console, b"schedule"), SCHEDULE_CLOCK)
+    print("arm64 native POSIX priority scheduling and fair wakeup: PASS", flush=True)
     boot((*settings, f"SYSTEM_IMAGE={image}", "MEMORY=16M", "SMP=2"), "run-command", timeout,
          lambda console: check_fork_memory(console, b"fork-memory"))
     print("arm64 native fork: four 4 MiB snapshots in 16 MiB RAM: PASS", flush=True)
@@ -879,12 +884,16 @@ def check_network(settings, timeout, uefi):
 
 
 def check_priority(console, command):
-    """Run the isolated single-CPU priority and round-robin probe."""
+    """Run single-CPU fixed-priority and ordinary wakeup probes against virtual time."""
     console.expect(b"MiniOS arm64\r\n" + PROMPT)
     console.send(b"sh\r")
     console.expect(b"sh\r\nsh$ ")
     console.send(command + b"\r")
-    console.expect(command + b"\r\n" + SCHEDULE_REPORT + b"sh$ ")
+    console.expect(command + b"\r\nschedule: creation attributes OK\r\n" +
+                   SCHEDULE_REPORT + b"schedule: wake lag ns ")
+    lag = int(console.line())
+    console.expect(b"schedule: fair wakeup under ten CPU-bound peers OK\r\nsh$ ")
+    print(f"arm64 {command.decode()}: fair wake lag {lag} ns under ten CPU-bound peers", flush=True)
 
 
 def check_fork_memory(console, command):
@@ -1013,7 +1022,7 @@ def check_musl_image(settings, timeout, build, sysroot):
             raise AssertionError("Expected the futex wait queue probe to exit cleanly")
         console.expect(PROMPT)
 
-    boot((*custom, "SMP=1"), "run-command", timeout, check_scheduling_and_futex)
+    boot((*custom, "SMP=1"), "run-command", timeout, check_scheduling_and_futex, SCHEDULE_CLOCK)
     print("arm64 unmodified musl: POSIX priority scheduling and futex queues: PASS", flush=True)
     boot((*custom, "MEMORY=16M", "SMP=2"), "run-command", timeout,
          lambda console: check_fork_memory(console, b"musl-fork-memory"))
@@ -1081,11 +1090,71 @@ def check_uefi(settings, timeout, build):
     print("arm64 UEFI: GICv2/v3, userland, persistent storage and CRC rejection: PASS", flush=True)
 
 
+def check_foreground(settings, timeout, build, arch):
+    """Validate user paging and fault recovery using external machine-specific ELF files."""
+    directory = Path(build) / arch
+    source = Path(__file__).with_name("foreground.cc")
+    make(*settings, f"FOREGROUND_TEST_SOURCE={source}", "foreground-probes")
+    asset = directory / "shared-data"
+    asset.write_bytes(b"readonly system data\n")
+
+    wrong = directory / "wrong-machine.elf"
+    content = bytearray((directory / "user" / "hello.elf").read_bytes())
+    content[18:20] = b"\0\0"
+    wrong.write_bytes(content)
+    image = directory / "foreground-system.img"
+    items = ["--file", "shared-data", str(asset), "--elf", "wrong-machine", str(wrong)]
+    probes = ("checks", "fault", "code", "guard", "spin")
+    if arch not in ("mips", "mipsel"):
+        probes += ("noexec",)
+    for name in probes:
+        items.extend(("--elf", name, str(directory / "user" / f"probe-{name.upper()}.elf")))
+    subprocess.run([
+        sys.executable, str(MINIOS / "tools" / "pack-system.py"), str(image),
+        "--base", str(directory / "system.img"), *items,
+    ], check=True)
+
+    def check(console):
+        console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
+        console.command(b"romcat shared-data", b"readonly system data\r\n")
+        console.command(b"run shared-data", b"user: unsupported executable\r\n")
+        console.command(b"run wrong-machine", b"user: invalid ELF\r\n")
+        console.command(b"run checks", b"foreground: data, zero fill and syscall validation OK\r\n"
+                                        b"user: status 0\r\n")
+        for name, status in ((b"fault", 139), (b"code", 139), (b"guard", 139), (b"spin", 124)):
+            console.command(b"run " + name, f"user: status {status}\r\n".encode())
+        if "noexec" in probes:
+            console.command(b"run noexec", b"user: status 139\r\n")
+        console.command(b"run checks", b"foreground: data, zero fill and syscall validation OK\r\n"
+                                        b"user: status 0\r\n")
+        console.command(b"sleep 15", b"slept\r\n")
+
+    custom = (*settings, f"SYSTEM_IMAGE={image}")
+    make(*custom, "all")
+    boot(custom, "run-command", timeout, check)
+
+    corrupt = directory / "foreground-corrupt.img"
+    contents = bytearray(image.read_bytes())
+    contents[-1] ^= 1
+    corrupt.write_bytes(contents)
+    custom = (*settings, f"SYSTEM_IMAGE={corrupt}")
+
+    def reject(console):
+        console.expect(f"MiniOS {arch}\r\nMiniOS: invalid /bin system image\r\n".encode() + PROMPT)
+        console.command(b"run hello", b"user: executable not found\r\n")
+
+    make(*custom, "all")
+    boot(custom, "run-command", timeout, reject)
+    print(f"{arch} native ELF, protected memory, watchdog and image CRC: PASS", flush=True)
+
+
 def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf, uefi):
     """Build one target and exercise its available kernel and user interfaces."""
     settings = (f"ARCH={arch}", f"BUILD={build}")
     make(*settings, "all")
     boot((*settings, "SMP=1"), "run-command", timeout, lambda console: check_console(console, arch, build))
+    if arch != "arm64":
+        check_foreground(settings, timeout, build, arch)
     if arch == "arm64":
         pty_program = check_external_image(settings, timeout, build)
         check_disk(settings, timeout, build)

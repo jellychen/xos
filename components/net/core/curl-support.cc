@@ -5,8 +5,8 @@
 
 #include "curl-support.h"
 #include "error.h"
-#include <common/files/util.h>
-#include <common/time/deadline.h>
+#include "common/files/util.h"
+#include "common/time/deadline.h"
 
 #include <algorithm>
 #include <cstdlib>

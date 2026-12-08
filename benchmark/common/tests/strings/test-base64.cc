@@ -46,6 +46,31 @@ void TestBase64() {
         CHECK(XOS::Common::DecodeBase64(text, 10).GetError() == Base64Error::INVALID_ENCODING);
     }
     CHECK(!XOS::Common::DecodeBase64("-_8=", 10, Base64Alphabet::URL_SAFE));
+    CHECK(
+        XOS::Common::DecodeBase64("Z", 10, Base64Alphabet::URL_SAFE).GetError() ==
+        Base64Error::INVALID_ENCODING);
+    CHECK(!XOS::Common::DecodeBase64("Zm9=", 10));
+    CHECK(!XOS::Common::DecodeBase64("-_9", 10, Base64Alphabet::URL_SAFE));
+    CHECK(!XOS::Common::DecodeBase64("+/8", 10, Base64Alphabet::URL_SAFE));
+    CHECK(!XOS::Common::DecodeBase64("-_8=", 10, Base64Alphabet::STANDARD));
+    CHECK(!XOS::Common::DecodeBase64("Zg\0="sv, 10));
+    CHECK(!XOS::Common::DecodeBase64("Zg\xff="sv, 10));
+
+    // Cover every byte, complete groups, and both tails on a mixed-alphabet payload.
+    std::array<std::uint8_t, 259> payload{};
+    for (std::size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<std::uint8_t>(i);
+    }
+    for (const auto alphabet : {Base64Alphabet::STANDARD, Base64Alphabet::URL_SAFE}) {
+        for (const std::size_t length : {256u, 257u, 258u, 259u}) {
+            const auto input   = std::span(payload).first(length);
+            const auto encoded = XOS::Common::EncodeBase64(input, alphabet);
+            const auto decoded = XOS::Common::DecodeBase64(encoded, length, alphabet);
+            CHECK(decoded && EqualBytes(decoded.GetValue(), input));
+            const auto bounded = XOS::Common::DecodeBase64(encoded, length - 1, alphabet);
+            CHECK(!bounded && bounded.GetError() == Base64Error::OUTPUT_TOO_LARGE);
+        }
+    }
 }
 
 }  // namespace XOS::Common::Tests

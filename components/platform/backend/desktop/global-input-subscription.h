@@ -9,6 +9,7 @@
 #include "global-input-event.h"
 #include "../api.h"
 
+#include <chrono>
 #include <memory>
 
 namespace XOS::Platform {
@@ -48,6 +49,16 @@ public:
      * defer cleanup. Cancellation may be concurrent. Moving or destroying requires exclusive use.
      */
     NXR_PLATFORM_API void Cancel() noexcept;
+
+    /**
+     * @brief Requests cancellation and checks whether backend resources have been released.
+     * @param timeout Maximum time to wait externally. Nonpositive values check immediately.
+     * Use milliseconds::max() to wait without a deadline.
+     * @return True after cleanup or for an empty handle. False means cleanup is pending.
+     * @details Backend callbacks and capture destructors request cancellation without waiting.
+     * Concurrent cancellation is allowed. Moving or destroying still requires exclusive access.
+     */
+    [[nodiscard]] NXR_PLATFORM_API bool CancelAndWait(std::chrono::milliseconds timeout) noexcept;
 
 private:
 

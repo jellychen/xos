@@ -46,9 +46,10 @@ AppKitSharedRaster::~AppKitSharedRaster() {
 /**
  * @brief Acquire storage for CPU writes that no native or Skia consumer can still read.
  * @param metrics Current drawable dimensions in backing pixels.
+ * @param opaque True when Skia can treat the frame as opaque.
  * @return Writable CPU drawable, or empty on the bitmap path or allocation failure.
  */
-sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics) {
+sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque) {
     constexpr std::size_t kSharedThreshold = 16 * 1024 * 1024;
     if (HasFrame()) {
         return {};
@@ -57,7 +58,7 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics) {
         metrics.pixel_width_,
         metrics.pixel_height_,
         kBGRA_8888_SkColorType,
-        kOpaque_SkAlphaType,
+        opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType,
         SkColorSpace::MakeSRGB());
     const auto bytes = info.computeMinByteSize();
     if (presentation_failed_ || info.isEmpty() || bytes < kSharedThreshold ||

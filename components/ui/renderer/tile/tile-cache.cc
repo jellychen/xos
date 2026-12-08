@@ -5,6 +5,8 @@
 
 #include "tile-cache.h"
 
+#include "../../../../common/container/inlined-vector.h"
+
 #include "include/core/SkBBHFactory.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -54,9 +56,14 @@ struct VisibleTile {
     SkRect destination_;
 
     /**
-     * @brief Subregion still to refresh on a resident tile, in physical grid coordinates.
+     * @brief First partial update rectangle in the frame's physical damage list.
      */
-    SkIRect patch_;
+    std::size_t patch_begin_;
+
+    /**
+     * @brief Number of rectangles to clear and replay within this resident tile.
+     */
+    std::size_t patch_count_;
 };
 
 /**
@@ -94,8 +101,8 @@ SkIRect GetTileRect(int index, int cols, int edge, SkISize size) noexcept {
 void TileCache::InvalidateRegion(const SkRect& damage, std::uint64_t revision) noexcept {
     if (tiles_.empty() || !damage.isFinite() ||
         damage_revision_.value_or(revision_) + 1 != revision) {
+        // A revision with unknown damage will discard the grid on the next paint.
         damage_revision_.reset();
-        std::ranges::fill(dirty_tiles_, SkIRect::MakeEmpty());
         return;
     }
     damage_revision_ = revision;
@@ -119,7 +126,7 @@ void TileCache::InvalidateRegion(const SkRect& damage, std::uint64_t revision) n
             const int index   = row * cols + col;
             auto      changed = GetTileRect(index, cols, edge_, size_);
             if (changed.intersect(pixels)) {
-                dirty_tiles_[index].join(changed);
+                dirty_tiles_[index].Add(changed);
             }
         }
     }
@@ -167,9 +174,18 @@ bool TileCache::Draw(
     if (!fine && coarseCount > max_tiles_) {
         return false;
     }
-    const auto  color   = canvas.imageInfo().refColorSpace();
+    const auto  info    = canvas.imageInfo();
+    const auto  color   = info.refColorSpace();
     const auto* context = GrAsDirectContext(canvas.recordingContext());
     const auto  device  = context ? context->directContextID() : GrDirectContext::DirectContextID{};
+    // Match native 32-bit targets to avoid channel conversion when composing tiles.
+    // Ganesh's D3D12 backend requires RGBA8 even when the native swap chain is BGRA.
+    auto tileColorType = info.colorType();
+    if (context && context->backend() == GrBackendApi::kDirect3D) {
+        tileColorType = kRGBA_8888_SkColorType;
+    } else if (tileColorType != kBGRA_8888_SkColorType && tileColorType != kRGBA_8888_SkColorType) {
+        tileColorType = kN32_SkColorType;
+    }
     SkAutoCanvasRestore restore(&canvas, true);
     if (device.isValid()) {
         // Ganesh GL breaks vertical ties from the bottom-left framebuffer origin.
@@ -215,19 +231,20 @@ bool TileCache::Draw(
             CountTiles(clipPixels.bottom(), edge));
     }
     const auto visibleCapacity = tileRange.width() * tileRange.height();
-    const bool clipped = coarseCount > kSmallGridLimit && visibleCapacity * 2 < rows * cols;
-    const auto count       = static_cast<std::size_t>(rows * cols);
-    const bool matchesGrid = tiles_.size() == count && size_ == size && bounds_ == bounds &&
+    const bool clipped         = coarseCount > kSmallGridLimit && visibleCapacity * 2 < rows * cols;
+    const auto count           = static_cast<std::size_t>(rows * cols);
+    const bool matchesGrid     = tiles_.size() == count && size_ == size && bounds_ == bounds &&
                              scale_x_ == scaleX && scale_y_ == scaleY && phase_x_ == phaseX &&
-                             phase_y_ == phaseY &&
+                             phase_y_ == phaseY && color_type_ == tileColorType &&
                              SkColorSpace::Equals(color_space_.get(), color.get());
     const bool partial = matchesGrid && revision_ != revision && damage_revision_ == revision;
     if (matchesGrid && !partial && (picture_ || clipped) && revision_ != revision &&
         !reused_recording_ && deferred_revision_ != revision) {
         // Updating content before it can reuse a recording makes immediate drawing cheaper.
         deferred_revision_ = revision;
-        std::ranges::fill(tiles_, nullptr);
-        paint(canvas, clipped ? std::span<const SkRect>(&logicalClip, 1) : std::span<const SkRect>());
+        std::ranges::fill(tiles_, Tile{});
+        paint(
+            canvas, clipped ? std::span<const SkRect>(&logicalClip, 1) : std::span<const SkRect>());
         return true;
     }
     if (!matchesGrid || (revision_ != revision && !partial)) {
@@ -244,7 +261,7 @@ bool TileCache::Draw(
             }
         }
         tiles_.assign(count, {});
-        dirty_tiles_.assign(count, SkIRect::MakeEmpty());
+        dirty_tiles_.assign(count, {});
         size_        = size;
         edge_        = edge;
         bounds_      = bounds;
@@ -254,6 +271,7 @@ bool TileCache::Draw(
         phase_y_     = phaseY;
         revision_    = revision;
         color_space_ = color;
+        color_type_  = tileColorType;
         device_      = device;
         deferred_revision_.reset();
         damage_revision_.reset();
@@ -263,34 +281,26 @@ bool TileCache::Draw(
     }
     if (device_ != device) {
         // The command recording can be reused to produce images for another device.
-        std::ranges::fill(tiles_, nullptr);
+        std::ranges::fill(tiles_, Tile{});
         device_ = device;
     }
 
-    std::array<SkIRect, max_tiles_> patches;
     if (partial) {
         // The recording represented the whole old scene. Hold on to only its current pixels.
-        std::ranges::copy(dirty_tiles_, patches.begin());
-        std::ranges::fill(dirty_tiles_, SkIRect::MakeEmpty());
         picture_.reset();
         revision_ = revision;
         damage_revision_.reset();
         deferred_revision_.reset();
-        for (int index = 0; index < rows * cols; ++index) {
-            if (!patches[index].isEmpty() && !tileRange.contains(index % cols, index / cols)) {
-                tiles_[index].reset();
-            }
-        }
     }
 
     // Determine missing visible tiles first. Record their shared clipped scene once so
     // descendants crossing a tile boundary are visited by at most one recording pass.
     std::array<VisibleTile, max_tiles_> visible;
-    std::array<SkRect, max_tiles_> missingTiles;
-    std::size_t                    missingCount = 0;
-    std::size_t                    visibleCount = 0;
-    auto                           missing      = SkRect::MakeEmpty();
-    const auto                     toLogical    = [&](const SkIRect& rect) {
+    Common::InlinedVector<SkRect, 16>    missingTiles;
+    Common::InlinedVector<SkIRect, 16>   patches;
+    std::size_t                         visibleCount = 0;
+    auto                                missing      = SkRect::MakeEmpty();
+    const auto                          toLogical    = [&](const SkIRect& rect) {
         return SkRect::MakeLTRB(
                    (rect.left() - phaseX) / scaleX,
                    (rect.top() - phaseY) / scaleY,
@@ -300,34 +310,36 @@ bool TileCache::Draw(
     };
     for (int row = tileRange.top(); row < tileRange.bottom(); ++row) {
         for (int col = tileRange.left(); col < tileRange.right(); ++col) {
-            const int  index     = row * cols + col;
-            const auto tileRect  = GetTileRect(index, cols, edge, size);
-            const auto dst       = toLogical(tileRect);
-            const bool isVisible = !canvas.quickReject(dst);
-            auto&      image     = tiles_[index];
-            auto       patch     = partial ? patches[index] : SkIRect::MakeEmpty();
-            if (!patch.isEmpty() && (!isVisible || patch == tileRect)) {
-                image.reset();
-            }
-            if (!isVisible) {
+            const int  index    = row * cols + col;
+            const auto tileRect = GetTileRect(index, cols, edge, size);
+            const auto dst      = toLogical(tileRect);
+            if (canvas.quickReject(dst)) {
                 continue;
             }
-            if (!image) {
-                patch                        = SkIRect::MakeEmpty();
-                missingTiles[missingCount++] = dst;
+            const auto& tile    = tiles_[index];
+            auto&       pending = dirty_tiles_[index];
+            const auto  begin   = patches.size();
+            if (!tile.image_) {
+                missingTiles.push_back(dst);
                 missing.join(dst);
-            } else if (!patch.isEmpty()) {
-                const auto region            = toLogical(patch);
-                missingTiles[missingCount++] = region;
-                missing.join(region);
+            } else {
+                for (const auto& patch : pending.GetRectangles()) {
+                    const auto logical = toLogical(patch);
+                    patches.push_back(patch);
+                    missingTiles.push_back(logical);
+                    missing.join(logical);
+                }
             }
-            visible[visibleCount++] = {index, dst, patch};
+            // Keep offscreen damage pending across frames. Consume visible damage before
+            // recording callbacks can invalidate more content for the next frame.
+            pending.Clear();
+            visible[visibleCount++] = {index, dst, begin, patches.size() - begin};
         }
     }
 
     const auto drawFallback = [&] {
         // No dirty pixels were written to the destination. Drop all possibly stale images.
-        std::ranges::fill(tiles_, nullptr);
+        std::ranges::fill(tiles_, Tile{});
         if (!picture_) {
             return false;
         }
@@ -339,9 +351,9 @@ bool TileCache::Draw(
         SkPictureRecorder recorder;
         SkRTreeFactory    hierarchy;
         auto& drawing =
-            *recorder.beginRecording(missing, missingCount >= 4 ? &hierarchy : nullptr);
+            *recorder.beginRecording(missing, missingTiles.size() >= 4 ? &hierarchy : nullptr);
         drawing.clipRect(missing);
-        paint(drawing, std::span(missingTiles).first(missingCount));
+        paint(drawing, std::span(missingTiles));
         recording = recorder.finishRecordingAsPicture();
         if (!recording) {
             return drawFallback();
@@ -350,33 +362,50 @@ bool TileCache::Draw(
     // Populate missing tiles before writing to the destination so failure can draw directly.
     const auto work = std::span(visible).first(visibleCount);
     for (const auto& item : work) {
-        auto&       tile  = tiles_[item.index_];
-        const auto& patch = item.patch_;
-        if (tile && patch.isEmpty()) {
+        auto& tile = tiles_[item.index_];
+        if (tile.image_ && !item.patch_count_) {
             continue;
         }
         const auto tileRect = GetTileRect(item.index_, cols, edge, size);
-        const auto surface  = canvas.makeSurface(
-            SkImageInfo::MakeN32Premul(tileRect.width(), tileRect.height(), color_space_));
-        // Reuse a cached texture only on a surface from its own GPU context.
-        if (!surface || (context && surface->recordingContext() != context)) {
-            return drawFallback();
+        if (!tile.surface_) {
+            tile.surface_ = canvas.makeSurface(
+                SkImageInfo::Make(
+                    tileRect.width(),
+                    tileRect.height(),
+                    tileColorType,
+                    kPremul_SkAlphaType,
+                    color_space_));
+            // Reuse a cached texture only on a surface from its own GPU context.
+            if (!tile.surface_ || (context && tile.surface_->recordingContext() != context)) {
+                return drawFallback();
+            }
         }
-        auto& raster = *surface->getCanvas();
-        raster.clear(SK_ColorTRANSPARENT);
-        if (tile) {
-            // Copy unchanged pixels and replace only the scissored physical rectangle.
-            raster.drawImage(tile, 0, 0);
-            raster.clipIRect(patch.makeOffset(-tileRect.left(), -tileRect.top()));
+        // Release this cache's snapshot before writing. Skia preserves an older image if a
+        // recorded draw still retains it and otherwise updates the same backing storage.
+        tile.image_.reset();
+        auto& raster = *tile.surface_->getCanvas();
+        const auto repaint = [&](const SkIRect& rect) {
+            SkAutoCanvasRestore restoreTile(&raster, true);
+            if (rect != tileRect) {
+                raster.clipIRect(rect.makeOffset(-tileRect.left(), -tileRect.top()));
+            }
             raster.clear(SK_ColorTRANSPARENT);
+            raster.translate(phaseX - tileRect.left(), phaseY - tileRect.top());
+            raster.scale(scaleX, scaleY);
+            raster.translate(-bounds.left(), -bounds.top());
+            raster.drawPicture(recording);
+        };
+        if (!item.patch_count_) {
+            repaint(tileRect);
+        } else {
+            // Replay the shared recording under a rectangular scissor for each disjoint patch.
+            for (const auto& patch : std::span(patches).subspan(
+                     item.patch_begin_, item.patch_count_)) {
+                repaint(patch);
+            }
         }
-        raster.translate(phaseX - tileRect.left(), phaseY - tileRect.top());
-        raster.scale(scaleX, scaleY);
-        raster.translate(-bounds.left(), -bounds.top());
-        raster.drawPicture(recording);
-        tile = surface->makeImageSnapshot();
-        if (!tile || (device.isValid() && !tile->isTextureBacked())) {
-            tile.reset();
+        tile.image_ = tile.surface_->makeImageSnapshot();
+        if (!tile.image_ || (device.isValid() && !tile.image_->isTextureBacked())) {
             return drawFallback();
         }
     }
@@ -385,7 +414,7 @@ bool TileCache::Draw(
         std::vector<SkCanvas::ImageSetEntry> entries;
         entries.reserve(visibleCount);
         for (const auto& item : work) {
-            const auto& tile = tiles_[item.index_];
+            const auto& tile = tiles_[item.index_].image_;
             entries.emplace_back(
                 tile,
                 SkRect::MakeIWH(tile->width(), tile->height()),
@@ -394,10 +423,15 @@ bool TileCache::Draw(
                 SkCanvas::kNone_QuadAAFlags);
         }
         canvas.experimental_DrawEdgeAAImageSet(
-            entries.data(), static_cast<int>(entries.size()), nullptr, nullptr, SkSamplingOptions{});
+            entries.data(),
+            static_cast<int>(entries.size()),
+            nullptr,
+            nullptr,
+            SkSamplingOptions{});
     } else {
         for (const auto& item : work) {
-            canvas.drawImageRect(tiles_[item.index_], item.destination_, SkSamplingOptions{}, nullptr);
+            canvas.drawImageRect(
+                tiles_[item.index_].image_, item.destination_, SkSamplingOptions{}, nullptr);
         }
     }
     return true;
@@ -409,7 +443,7 @@ bool TileCache::Draw(
  */
 std::size_t TileCache::GetResidentTextureCount() const noexcept {
     return std::ranges::count_if(
-        tiles_, [](const auto& tile) { return tile && tile->isTextureBacked(); });
+        tiles_, [](const Tile& tile) { return tile.image_ && tile.image_->isTextureBacked(); });
 }
 
 }

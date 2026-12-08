@@ -24,9 +24,12 @@ inline void Validate(const std::optional<ScreenSpaceReflectionOptions>& options)
         (!std::isfinite(options->max_distance_) || options->max_distance_ <= 0 ||
          !std::isfinite(options->thickness_) || options->thickness_ <= 0 ||
          !std::isfinite(options->strength_) || options->strength_ < 0 || options->strength_ > 1 ||
-         options->max_steps_ < 8 || options->max_steps_ > 64)) {
+         options->max_steps_ < 8 || options->max_steps_ > 64 ||
+         (options->downsample_ != 1 && options->downsample_ != 2) ||
+         !std::isfinite(options->history_weight_) || options->history_weight_ < 0 ||
+         options->history_weight_ > 0.95f)) {
         throw std::invalid_argument(
-            "Invalid screen-space reflection distance, thickness, strength, or sample cap");
+            "Invalid screen-space reflection distance, thickness, strength, samples or history");
     }
 }
 

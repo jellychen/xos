@@ -4,11 +4,12 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-transfer.h"
 #include "core/io-payload.h"
 #include "core/io-task.h"
 #include "core/io-wait.h"
-#include <common/memory/endian.h>
+#include "common/memory/endian.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -690,8 +691,39 @@ std::string SmbClient::Download(std::string_view path, Net::StopToken stop) cons
  */
 std::future<std::string> SmbClient::DownloadAsync(std::string_view path, Net::StopToken stop)
     const {
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartDownload(path, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param path Relative path copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> SmbClient::DownloadWithCallback(
+    std::string_view path,
+    AsyncCallback<std::string> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartDownload(path, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param path Relative path copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void SmbClient::StartDownload(
+    std::string_view path,
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
     const auto deadline = Detail::Deadline(impl_->options_.timeout_);
-    return Impl::Download(impl_, Path(path), deadline, stop).Start(deadline, stop, kSmbAffinity);
+    Impl::Download(impl_, Path(path), deadline, stop).Start(std::move(completion), deadline, stop, kSmbAffinity);
 }
 
 /**
@@ -719,12 +751,47 @@ void SmbClient::Upload(std::string_view path, std::string_view bytes, Net::StopT
  */
 std::future<void>
 SmbClient::UploadAsync(std::string_view path, std::string_view bytes, Net::StopToken stop) const {
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        StartUpload(path, bytes, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param path Relative path copied before returning.
+ * @param bytes File content copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> SmbClient::UploadWithCallback(
+    std::string_view path,
+    std::string_view bytes,
+    AsyncCallback<void> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<void>(std::move(onComplete), [&](auto completion) {
+        StartUpload(path, bytes, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param path Relative path copied before returning.
+ * @param bytes File content copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void SmbClient::StartUpload(
+    std::string_view path,
+    std::string_view bytes,
+    Net::StopToken stop,
+    Detail::Completion<void> completion) const {
     if (bytes.size() > impl_->options_.max_bytes_) {
         throw std::invalid_argument("SMB upload exceeds the byte limit");
     }
     const auto deadline = Detail::Deadline(impl_->options_.timeout_);
-    return Impl::Upload(impl_, Path(path), Detail::IoPayload::Copy(bytes), deadline, stop)
-        .Start(deadline, stop, kSmbAffinity);
+    Impl::Upload(impl_, Path(path), Detail::IoPayload::Copy(bytes), deadline, stop)
+        .Start(std::move(completion), deadline, stop, kSmbAffinity);
 }
 
 /**
@@ -746,8 +813,39 @@ std::vector<std::string> SmbClient::List(std::string_view path, Net::StopToken s
 std::future<std::vector<std::string>> SmbClient::ListAsync(
     std::string_view path,
     Net::StopToken  stop) const {
+    return Detail::SubmitFuture<std::vector<std::string>>([&](auto completion) {
+        StartList(path, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param path Directory path copied before returning.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> SmbClient::ListWithCallback(
+    AsyncCallback<std::vector<std::string>> onComplete,
+    std::string_view path,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::vector<std::string>>(std::move(onComplete), [&](auto completion) {
+        StartList(path, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param path Directory path copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void SmbClient::StartList(
+    std::string_view path,
+    Net::StopToken stop,
+    Detail::Completion<std::vector<std::string>> completion) const {
     const auto deadline = Detail::Deadline(impl_->options_.timeout_);
-    return Impl::List(impl_, Path(path), deadline, stop).Start(deadline, stop, kSmbAffinity);
+    Impl::List(impl_, Path(path), deadline, stop).Start(std::move(completion), deadline, stop, kSmbAffinity);
 }
 
 }  // namespace Net

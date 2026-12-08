@@ -49,7 +49,8 @@ SteadyClock::time_point SampleDeadline(
 bool CanRetryRead(const Result<StatusValue>& snapshot) {
     const auto* error = std::get_if<Error>(&snapshot);
     return error &&
-           (error->code_ == ErrorCode::UNAVAILABLE || error->code_ == ErrorCode::SYSTEM_ERROR);
+           (error->code_ == ErrorCode::UNAVAILABLE || error->code_ == ErrorCode::SYSTEM_ERROR ||
+            error->code_ == ErrorCode::RESOURCE_EXHAUSTED);
 }
 
 /**
@@ -328,10 +329,10 @@ struct StatusSubscription::State {
                 continue;
             }
             lock.unlock();
-            auto       current   = ReadStatusTopic(topic);
-            const bool retryRead = CanRetryRead(current);
+            auto        current   = ReadStatusTopic(topic);
+            const bool  retryRead = CanRetryRead(current);
             const auto& previous  = undeliveredClock ? undeliveredClock : lastDelivered;
-            const bool changed =
+            const bool  changed =
                 !previous || sourceChanged || invalidated ||
                 (clockAdjusted && topic == StatusTopic::CLOCK) ||
                 Changed(*previous, current, observed - previousTime, options.clock_jump_threshold_);
@@ -572,8 +573,9 @@ Result<StatusSubscription> Backend::SubscribeInputDevices(
  * @param options Controls periodic reads when native notification coverage is incomplete.
  * @return Owning subscription or a setup error.
  */
-Result<StatusSubscription>
-Backend::SubscribeInputMethod(StatusCallback callback, SubscribeOptions options) const {
+Result<StatusSubscription> Backend::SubscribeInputMethod(
+    StatusCallback   callback,
+    SubscribeOptions options) const {
     return Subscribe(StatusTopic::INPUT_METHOD, std::move(callback), options);
 }
 
@@ -583,9 +585,22 @@ Backend::SubscribeInputMethod(StatusCallback callback, SubscribeOptions options)
  * @param options Controls periodic reads when native notification coverage is incomplete.
  * @return Owning subscription or a setup error.
  */
-Result<StatusSubscription>
-Backend::SubscribeNetworkInterfaces(StatusCallback callback, SubscribeOptions options) const {
+Result<StatusSubscription> Backend::SubscribeNetworkInterfaces(
+    StatusCallback   callback,
+    SubscribeOptions options) const {
     return Subscribe(StatusTopic::NETWORK_INTERFACES, std::move(callback), options);
+}
+
+/**
+ * @brief Observes Bluetooth adapter snapshots through the shared status worker.
+ * @param callback Receives the initial state, changes and observation errors.
+ * @param options Controls fallback sampling.
+ * @return Owning subscription or a capability error.
+ */
+Result<StatusSubscription> Backend::SubscribeBluetoothStatus(
+    StatusCallback   callback,
+    SubscribeOptions options) const {
+    return Subscribe(StatusTopic::BLUETOOTH, std::move(callback), options);
 }
 
 /**

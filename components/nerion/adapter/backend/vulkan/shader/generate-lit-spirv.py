@@ -96,6 +96,8 @@ def main():
         (backend.parents[2] / "glsl-screen-response.h").read_text(), "glslScreenResponse")
     environment = literal(
         (backend.parents[2] / "glsl-environment-radiance.h").read_text(), "glslEnvironmentRadiance")
+    basic_cube = literal(
+        (backend.parents[2] / "basic-cube-shading.h").read_text(), "basicCubeShading")
     environment_box = literal(
         (backend.parents[2] / "environment-box-shading.h").read_text(), "environmentBoxShading")
     lighting = (backend.parents[2] / "scene-lighting.h").read_text()
@@ -111,7 +113,14 @@ def main():
     capacity = re.search(r"capacity_ = (\d+);", lighting).group(1)
     shadow_capacity = re.search(r"capacity_ = (\d+);", shadow_uniforms).group(1)
     material = literal(vulkan, "vulkanLitMaterial")
-    vertex = uv + material + literal(vulkan, "vulkanLitVertex")
+    # Declare the same view block in either stage. Vertex shaders only need the camera layout.
+    lighting_type = literal(lighting, "litLightingType")
+    vertex_lighting = (
+        f"#define NXR_MAX_LIGHTS {capacity}\n"
+        "#define float3 vec3\n#define float4 vec4\n#define float4x4 mat4\n"
+        "#define NXR_RASTER_TYPES_ONLY\n" + fog + scene_raster + lighting_type
+    )
+    vertex = vertex_lighting + basic_cube + uv + material + literal(vulkan, "vulkanLitVertex")
     prefix = "#version 450\n"
     local_clipping = ("layout(std140,set=2,binding=3) uniform RasterMaterialBlock "
                       "{ NxrRasterMaterial rasterMaterial; };\n")
@@ -151,6 +160,7 @@ def main():
         + literal(area_light, "rectAreaShading")
         + literal(area_light, "rectAreaContribution")
         + environment
+        + basic_cube
         + environment_box
         + packed_response
         + "#ifdef NXR_SHADOWS\n"
@@ -405,10 +415,18 @@ void main() {
         for name in ("gather", "filter", "resolve", "temporal"))
     reflection_shader = literal(
         (backend / "postprocess/screen-reflections.h").read_text(), "vulkanScreenReflections")
-    reflection_shader += packed_response + environment + environment_box + literal(
-        (backend.parents[2] / "glsl-screen-reflections.h").read_text(), "glslScreenReflections")
+    reflection_source = (backend.parents[2] / "glsl-screen-reflections.h").read_text()
+    reflection_history = (backend.parents[2] / "reflection-history-shading.h").read_text()
+    reflection_shader += (packed_response + environment + environment_box
+                          + literal(reflection_source, "glslScreenReflectionTools")
+                          + literal(reflection_history, "glslReflectionHistoryInputs")
+                          + literal(reflection_history, "reflectionHistoryShading")
+                          + literal(reflection_source, "glslScreenReflections"))
     reflection_variants = (("screenReflectionFragment", "frag", reflection_shader,
-                           "postprocess/screen-reflection-fragment-spirv.h"),)
+                            "postprocess/screen-reflection-fragment-spirv.h"),
+                           ("screenReflectionResolveFragment", "frag",
+                            reflection_shader.replace("\n", "\n#define NXR_SSR_COMPOSITE\n", 1),
+                            "postprocess/screen-reflection-resolve-fragment-spirv.h"))
     mirror_shader = (backend / "depth-mirror.h").read_text()
     mirror_variants = (
         ("depthMirrorVertex", "vert", literal(mirror_shader, "depthMirrorVertex"),

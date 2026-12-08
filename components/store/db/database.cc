@@ -6,7 +6,7 @@
 #include "database.h"
 #include "sqlite-connection.h"
 #include "sqlite-status.h"
-#include "../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <limits>

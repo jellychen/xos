@@ -7,7 +7,7 @@
 
 #include "x11-connection.h"
 #include "x11-window.h"
-#include "../../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <X11/extensions/XInput.h>
 

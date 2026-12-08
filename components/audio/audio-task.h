@@ -6,7 +6,7 @@
 #ifndef NXR_COMPONENTS_AUDIO_AUDIO_TASK_H
 #define NXR_COMPONENTS_AUDIO_AUDIO_TASK_H
 
-#include "../../common/thread/task-runner.h"
+#include "common/thread/task-runner.h"
 
 #include <future>
 #include <stdexcept>

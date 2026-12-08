@@ -277,6 +277,16 @@ private:
     xcb_gcontext_t gc_ = XCB_NONE;
 
     /**
+     * @brief Colormap owned by a transparent drawable whose visual differs from the root.
+     */
+    xcb_colormap_t colormap_ = XCB_NONE;
+
+    /**
+     * @brief Native depth used by XCB bitmap uploads for this drawable.
+     */
+    std::uint8_t depth_ = 0;
+
+    /**
      * @brief Optional queue for events belonging to this Present subscription.
      */
     xcb_special_event_t* present_events_ = nullptr;

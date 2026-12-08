@@ -6,15 +6,20 @@
 #include "ui/platform/application.h"
 #include "ui/platform/backend/windows/vertical-blank.h"
 #include "ui/platform/window-options.h"
+#include "ui/renderer/tile/tile-cache.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
+#include "ui/view/controller/canvas-view.h"
 
 #include "../../../common/functional/scope-exit.h"
+
+#include "include/core/SkCanvas.h"
 
 #include <windows.h>
 
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace XOS::UI {
@@ -89,21 +94,30 @@ LRESULT CALLBACK ObservePaint(HWND window, UINT message, WPARAM wParam, LPARAM l
 /**
  * @brief Exercise normal invalidation and synchronous native geometry painting.
  * @param app Current Win32 application.
- * @param layered True to test the per-pixel-alpha presentation path.
+ * @param layeredMode Required renderer for a transparent window, or empty for opaque recovery
+ * tests.
  * @return True when Common wakes native dispatch and each frame uses the paint procedure.
  */
-bool CheckWindowPaint(Application& app, bool layered) {
+bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = {}) {
     using namespace std::chrono_literals;
+    const bool  layered     = layeredMode.has_value();
+    const bool  layeredGpu  = layeredMode == RenderMode::GPU;
     const auto* title       = layered ? "NXR layered paint check" : "NXR opaque paint check";
     const auto* nativeTitle = layered ? L"NXR layered paint check" : L"NXR opaque paint check";
-    auto        window      = app.OpenWindow(
-        {.title_ = title, .width_ = 320, .height_ = 240, .borderless_ = true, .layered_ = layered});
+    auto        window      = app.OpenWindow({
+                    .title_       = title,
+                    .width_       = 320,
+                    .height_      = 240,
+                    .borderless_  = true,
+                    .layered_     = layered,
+                    .render_mode_ = layeredMode.value_or(RenderMode::GPU),
+    });
     if (!window) {
         return false;
     }
     const XOS::Common::ScopeExit closeWindow([&]() noexcept { window->Close(); });
     const auto                   native = FindWindowW(nullptr, nativeTitle);
-    if (!native) {
+    if (!native || GetWindowThreadProcessId(native, nullptr) != GetCurrentThreadId()) {
         return false;
     }
     PaintObserver observer;
@@ -119,29 +133,44 @@ bool CheckWindowPaint(Application& app, bool layered) {
         return false;
     }
 
-    auto root  = std::make_shared<ElementGroup>();
-    auto child = std::make_shared<Element>();
-    child->SetBackground(SK_ColorRED);
+    Detail::TileCache cache;
+    std::size_t       recordings = 0;
+    bool              gpuTiles   = false;
+    auto              root       = std::make_shared<ElementGroup>();
+    auto              child      = std::make_shared<CanvasView>();
+    if (layeredGpu) {
+        child->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
+            const auto paint = [&](SkCanvas& recording, std::span<const SkRect>) {
+                ++recordings;
+                recording.drawColor(SK_ColorRED);
+            };
+            gpuTiles = cache.Draw(canvas, bounds, 1, paint) && cache.GetResidentTextureCount() != 0;
+        });
+    } else {
+        child->SetBackground(SK_ColorRED);
+    }
     if (!child->SetAttribute("width", "50%") || !child->SetAttribute("height", "100%") ||
         !root->AddChild(child)) {
         return false;
     }
     const auto host = ElementHost::Attach(window, root);
     window->SetVSyncEnabled(false);
-    std::size_t submissions = 0;
-    std::size_t pacedFrames = 0;
-    bool        paintValid  = true;
-    RenderMode  lastMode    = RenderMode::CPU;
-    bool        lastPaced   = false;
+    std::size_t   submissions = 0;
+    std::size_t   pacedFrames = 0;
+    bool          paintValid  = true;
+    RenderMode    lastMode    = RenderMode::CPU;
+    bool          lastPaced   = false;
+    WindowMetrics submitted;
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         ++submissions;
         pacedFrames += frame.display_paced_;
         lastMode          = frame.render_mode_;
         lastPaced         = frame.display_paced_;
+        submitted         = frame.metrics_;
         const auto bounds = child->GetBounds();
         paintValid &=
             observer.painting_ && frame.gpu_readback_ == Window::Clock::duration::zero() &&
-            (!layered || lastMode == RenderMode::CPU) &&
+            (!layeredMode || lastMode == *layeredMode) && (!layeredGpu || gpuTiles) &&
             std::abs(bounds.width() * frame.metrics_.scale_ * 2 - frame.metrics_.pixel_width_) <=
                 2 &&
             std::abs(bounds.height() * frame.metrics_.scale_ - frame.metrics_.pixel_height_) <= 2;
@@ -178,9 +207,28 @@ bool CheckWindowPaint(Application& app, bool layered) {
         return false;
     }
 
+    if (layered) {
+        const auto style    = GetWindowLongPtrW(native, GWL_EXSTYLE);
+        const auto expected = layeredGpu ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
+        if ((style & (WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED)) != expected) {
+            return false;
+        }
+    }
+    if (layeredGpu) {
+        const auto before = submissions;
+        const auto cached = recordings;
+        window->RequestFrame();
+        if (!cached || !pumpNativeUntil([&] { return submissions > before; }) || !paintValid ||
+            recordings != cached) {
+            return false;
+        }
+    }
+
     for (const auto size : {
              SIZE{470, 315},
-             SIZE{380, 270}
+             SIZE{380, 270},
+             SIZE{520, 340},
+             SIZE{320, 240}
     }) {
         const auto before = submissions;
         if (!SetWindowPos(
@@ -195,9 +243,8 @@ bool CheckWindowPaint(Application& app, bool layered) {
         }
         // UpdateWindow dispatches WM_PAINT synchronously if geometry invalidated the client.
         UpdateWindow(native);
-        const auto metrics = window->GetMetrics();
-        if (submissions != before + 1 || !paintValid || metrics.pixel_width_ != size.cx ||
-            metrics.pixel_height_ != size.cy) {
+        if (submissions != before + 1 || !paintValid || submitted.pixel_width_ != size.cx ||
+            submitted.pixel_height_ != size.cy) {
             return false;
         }
     }
@@ -221,14 +268,23 @@ bool CheckWindowPaint(Application& app, bool layered) {
             return false;
         }
     }
+    if (layeredGpu) {
+        const auto before = pacedFrames;
+        window->SetVSyncEnabled(true);
+        window->RequestFrame();
+        if (!window->HasVSync() || !pumpNativeUntil([&] { return pacedFrames > before; }) ||
+            !paintValid) {
+            return false;
+        }
+    }
     if (!layered && window->HasVSync()) {
         auto                     lease = std::make_shared<int>(1);
         const std::weak_ptr<int> pending(lease);
         int                      ticks = 0;
-        observer.fail_display_tick_ = true;
-        if (!window->RequestDisplayTick([lease = std::move(lease), &ticks](Window::Clock::time_point) {
-                ticks += *lease;
-            }) || !window->RequestVSync([&](Window::Clock::time_point) { ++ticks; })) {
+        observer.fail_display_tick_    = true;
+        if (!window->RequestDisplayTick([lease = std::move(lease),
+                                         &ticks](Window::Clock::time_point) { ticks += *lease; }) ||
+            !window->RequestVSync([&](Window::Clock::time_point) { ++ticks; })) {
             return false;
         }
         const auto before = submissions;
@@ -261,7 +317,17 @@ bool CheckWindowPaint(Application& app, bool layered) {
  * @return True when both windows lay out and submit from WM_PAINT.
  */
 bool CheckWin32Paint(Application& app) {
-    return CheckWindowPaint(app, false) && CheckWindowPaint(app, true);
+    return CheckWindowPaint(app) && CheckWindowPaint(app, RenderMode::CPU);
+}
+
+/**
+ * @brief Validate a transparent window in its explicitly requested renderer.
+ * @param app Application driving the native desktop.
+ * @param mode Required CPU or GPU frame submission mode.
+ * @return True when Win32 paints, resizes and submits using that renderer.
+ */
+bool CheckWin32LayeredPaint(Application& app, RenderMode mode) {
+    return CheckWindowPaint(app, mode);
 }
 
 }

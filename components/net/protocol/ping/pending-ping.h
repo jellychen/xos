@@ -7,6 +7,7 @@
 #define NXR_NET_PROTOCOL_PING_PENDING_PING_H
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/payload-reservation.h"
 #include "core/stop-token.h"
 
@@ -76,6 +77,13 @@ public:
     explicit PendingPing(const StopToken& stop, const std::shared_ptr<Delivery>& delivery = {});
 
     /**
+     * @brief Prepare a probe with a typed completion endpoint.
+     * @param stop Cancellation token shared by the client's probes.
+     * @param completion Owned result endpoint.
+     */
+    PendingPing(const StopToken& stop, Completion<PingResult> completion);
+
+    /**
      * @brief Retrieve the result-only future once before submitting the operation.
      * @return Future for the probe result or a transport exception.
      * @pre The state was created without callback delivery.
@@ -117,7 +125,7 @@ private:
     /**
      * @brief Only one of the result promise and callback delivery is present for an operation.
      */
-    std::optional<std::promise<PingResult>> result_;
+    std::optional<Completion<PingResult>> result_;
     const std::shared_ptr<Delivery>         delivery_;
 
     /**

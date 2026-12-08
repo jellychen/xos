@@ -7,7 +7,7 @@
 #include "tls-session.h"
 #include "identity.h"
 
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <Security/Security.h>
 

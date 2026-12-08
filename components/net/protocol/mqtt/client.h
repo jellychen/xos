@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_MQTT_CLIENT_H
 #define NXR_NET_PROTOCOL_MQTT_CLIENT_H
 
+#include "core/async-callback.h"
 #include "core/stop-token.h"
 #include "message.h"
 #include "core/transfer-options.h"
@@ -47,6 +48,20 @@ public:
     PublishAsync(std::string_view url, std::string_view payload, Net::StopToken stop = {}) const;
 
     /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param url Absolute URL copied into the operation.
+     * @param payload Binary data copied into the operation.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> PublishWithCallback(
+        std::string_view url,
+        std::string_view payload,
+        AsyncCallback<void> onComplete,
+        Net::StopToken stop = {}) const;
+
+    /**
      * @brief Subscribe at QoS 0, receive one publication and close the transfer.
      * @param url Absolute URL with an encoded topic or filter in its path.
      * @param stop Optional cancellation token.
@@ -64,7 +79,44 @@ public:
         std::string_view url,
         Net::StopToken  stop = {}) const;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param url Absolute subscription URL copied into the operation.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> ReceiveWithCallback(
+        std::string_view url,
+        AsyncCallback<MqttMessage> onComplete,
+        Net::StopToken stop = {}) const;
+
 private:
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param url Absolute URL copied into the operation.
+     * @param payload Binary data copied into the operation.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartPublish(
+        std::string_view url,
+        std::string_view payload,
+        Net::StopToken stop,
+        Detail::Completion<void> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param url Absolute subscription URL copied into the operation.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartReceive(
+        std::string_view url,
+        Net::StopToken stop,
+        Detail::Completion<MqttMessage> completion) const;
+
 
     /**
      * @brief Shares immutable settings with outstanding transfers.

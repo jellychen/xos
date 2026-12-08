@@ -6,7 +6,7 @@
 #include "../system-preferences.h"
 #include "../detail/result.h"
 
-#include <common/path/detail.h>
+#include "common/path/detail.h"
 
 #include <algorithm>
 #include <vector>

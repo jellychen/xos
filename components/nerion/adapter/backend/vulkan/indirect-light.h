@@ -44,6 +44,14 @@ public:
                 bool guidesSampled);
 
     /**
+     * @brief Merge old diffuse samples in an alternate atlas whose color layout is writable.
+     * @param target Staged atlas at reduced resolution, with its receiver guides in the right half.
+     * @param slot Local recording context and descriptors for this submission.
+     * @param index Index of the diffuse-enabled scene.
+     */
+    void Reproject(const VulkanSceneTarget& target, VulkanFrameSlot& slot, std::size_t index);
+
+    /**
      * @brief Add the filtered diffuse result to the original scene color.
      * @param target Scene color returned to color-attachment layout by the caller.
      * @param slot Frame-slot descriptor and command buffer owner.
@@ -63,6 +71,11 @@ private:
      * @brief Gather, separable filter and additive resolve pipeline caches.
      */
     std::array<VulkanCompositePipeline, 3> stages_;
+
+    /**
+     * @brief Temporal reprojection is created on the first View that requests history.
+     */
+    std::optional<VulkanCompositePipeline> history_;
 };
 
 }  // namespace XOS::Nerion::Detail

@@ -31,8 +31,9 @@ public:
 
     /**
      * @brief Create a Metal backing layer when a GPU and Ganesh context are available.
+     * @param opaque True when the layer may discard the drawable alpha during composition.
      */
-    MetalRenderer();
+    explicit MetalRenderer(bool opaque);
 
     /**
      * @brief Retire the Skia device and any drawable held by the window.

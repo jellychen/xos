@@ -17,7 +17,7 @@ struct IndirectLightUniforms {
     float4x4 clipToWorld;
     float4 trace;   // Near plane, far plane, radius, thickness.
     float4 resolve; // Strength, projected pixel scale, gather downsampling, denoise axis.
-    float4 projection; // Nonzero X selects orthographic projection, Y rotates the samples.
+    float4 projection; // Nonzero X selects orthographic projection.
 };
 
 // Use the same full-resolution pixel for the gather and its upsampling guides.
@@ -130,7 +130,7 @@ fragment float4 IndirectLightGatherFragment(Varying in [[stage_in]],
 
     // Cosine-weighted strata integrate outgoing Lambertian radiance by averaging.
     constexpr uint rays = 6;
-    const float phase = DiffusePhase(cell) + view.projection.y;
+    const float phase = DiffusePhase(cell);
     float3 incoming(0.0);
     for (uint ray = 0; ray < rays; ++ray) {
         const float r2 = (float(ray) + 0.5) / float(rays);
@@ -188,7 +188,8 @@ float3 FilterScreenDiffuse(uint2 pixel, constant IndirectLightUniforms& view,
     const uint2 extent = uint2(surface.get_width(), surface.get_height());
     const uint stride = uint(view.resolve.z);
     // The temporal atlas places receiver data beyond the diffuse portion of the image.
-    const int2 last = int2((extent + stride - 1u) / stride) - 1;
+    const uint2 stored = uint2(bounce.get_width(), bounce.get_height());
+    const int2 last = int2(min((extent + stride - 1u) / stride, stored)) - 1;
     const float2 coordinate = (float2(pixel) - float(stride / 2u)) / float(stride);
     const int2 first = int2(floor(coordinate));
     const float2 fraction = fract(coordinate);

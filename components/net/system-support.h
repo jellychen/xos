@@ -6,7 +6,7 @@
 #ifndef XOS_NET_SYSTEM_SUPPORT_H
 #define XOS_NET_SYSTEM_SUPPORT_H
 
-#include <common/types/system-support.h>
+#include "common/types/system-support.h"
 
 namespace Net {
 

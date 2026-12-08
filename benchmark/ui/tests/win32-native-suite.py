@@ -29,6 +29,11 @@ def main() -> int:
         "--verify-performance", action="store_true", help="Enforce the display-relative budgets"
     )
     parser.add_argument("--200k", dest="extended", action="store_true", help="Use 200,000 rows per list")
+    parser.add_argument(
+        "--layered-gpu",
+        action="store_true",
+        help="Require Direct3D transparent windows and benchmark both transparent renderers",
+    )
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("the suite requires a Windows desktop session")
@@ -46,14 +51,26 @@ def main() -> int:
         ("Native frame coalescing", ["run", "ui_tests", "--native-frame-coalescing"]),
         ("Native GPU tiles and teardown", ["run", "ui_tests", "--native-gpu"]),
     ]
-    for renderer in ("cpu", "gpu"):
-        arguments = ["run", "ui_chat_demo", "--renderer", renderer, "--benchmark-native-input"]
-        if options.extended:
-            arguments.append("--200k")
-        arguments.append("--rolling")
-        if options.verify_performance:
-            arguments.append("--verify-performance")
-        checks.append((f"Win32 rolling chat ({renderer})", arguments))
+    if options.layered_gpu:
+        checks.append(
+            (
+                "Win32 transparent GPU paint, resize and tiles",
+                ["run", "ui_tests", "--native-win32-layered", "gpu"],
+            )
+        )
+    for layered in (False, True) if options.layered_gpu else (False,):
+        for renderer in ("cpu", "gpu"):
+            arguments = ["run", "ui_chat_demo", "--renderer", renderer]
+            if layered:
+                arguments.append("--layered")
+            arguments.append("--benchmark-native-input")
+            if options.extended:
+                arguments.append("--200k")
+            arguments.append("--rolling")
+            if options.verify_performance:
+                arguments.append("--verify-performance")
+            label = "Win32 transparent rolling chat" if layered else "Win32 rolling chat"
+            checks.append((f"{label} ({renderer})", arguments))
 
     passed = True
     for label, arguments in checks:

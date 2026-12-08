@@ -12,7 +12,7 @@
 #include "window-client.h"
 #include "window-options.h"
 
-#include "../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -1223,14 +1223,18 @@ void Window::FinishFrameSurface() noexcept {
 }
 
 /**
- * @brief Allocate the default opaque BGRA backing.
+ * @brief Allocate a BGRA backing matching the window's alpha requirements.
  * @param width Physical width of the client.
  * @param height Physical height of the client.
  * @return Raster surface, or empty on allocation failure.
  */
 sk_sp<SkSurface> Window::CreateSurface(int width, int height) {
     return SkSurfaces::Raster(SkImageInfo::Make(
-        width, height, kBGRA_8888_SkColorType, kOpaque_SkAlphaType, SkColorSpace::MakeSRGB()));
+        width,
+        height,
+        kBGRA_8888_SkColorType,
+        transparent_ ? kPremul_SkAlphaType : kOpaque_SkAlphaType,
+        SkColorSpace::MakeSRGB()));
 }
 
 /**

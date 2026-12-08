@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <map>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -36,6 +37,19 @@ public:
     Accept(std::string_view packet, unsigned scope, std::string_view source, Clock::time_point now);
 
     /**
+     * @brief Apply an already decoded datagram to this scan's cache.
+     * @param records Resource records decoded once by the I/O loop.
+     * @param scope Receiver-local IPv6 zone, or zero when unknown.
+     * @param source Sender address in network byte order, valid for this call.
+     * @param now Packet reception time on the monotonic clock.
+     */
+    void AcceptRecords(
+        std::span<const DnsRecord> records,
+        unsigned                   scope,
+        std::string_view           source,
+        Clock::time_point          now);
+
+    /**
      * @brief Collect currently resolvable service endpoints, ordered by instance identifier.
      * @param now Snapshot time on the monotonic clock.
      * @param excludedId Local instance to omit, or empty to include all instances.
@@ -56,20 +70,24 @@ public:
 
 private:
 
-    using Origin  = std::pair<unsigned, std::string>;
-    using Key     = std::tuple<DnsType, Origin, std::string, std::string, std::uint16_t>;
+    using Origin  = std::tuple<unsigned, std::string_view>;
+    using KeyView = std::tuple<DnsType, Origin, std::string_view, std::string_view, std::uint16_t>;
+    using Key     = std::
+        tuple<DnsType, std::tuple<unsigned, std::string>, std::string, std::string, std::uint16_t>;
     using Times   = std::pair<Clock::time_point, Clock::time_point>;
-    using Records = std::map<Key, Times>;
+    using Records = std::map<Key, Times, std::less<>>;
 
     /**
      * @brief Find the range for a type, sender and owner, including entries pending expiry.
+     * @param records Read-only cache or writable cache for a cache-flush update.
      * @param type Resource record type.
      * @param origin Sender and local link scope.
      * @param owner Normalized owner name.
      * @return Iterators delimiting the record set.
      */
-    [[nodiscard]] std::pair<Records::const_iterator, Records::const_iterator>
-    Find(DnsType type, const Origin& origin, const std::string& owner) const;
+    template <typename RecordMap>
+    [[nodiscard]] static auto
+    Find(RecordMap& records, DnsType type, const Origin& origin, std::string_view owner);
 
     /**
      * @brief Find the most recently received live record for one owner.
@@ -79,11 +97,8 @@ private:
      * @param now Snapshot time.
      * @return Newest live record, or the map end when none are available.
      */
-    [[nodiscard]] Records::const_iterator Newest(
-        DnsType            type,
-        const Origin&      origin,
-        const std::string& owner,
-        Clock::time_point  now) const;
+    [[nodiscard]] Records::const_iterator
+    Newest(DnsType type, const Origin& origin, std::string_view owner, Clock::time_point now) const;
 
     /**
      * @brief Records indexed by type, sender, owner, data and port, with received and expiry times.

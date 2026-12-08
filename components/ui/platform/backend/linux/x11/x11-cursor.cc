@@ -6,6 +6,7 @@
 #include "x11-window.h"
 
 #include "x11-connection.h"
+#include "x11-visual.h"
 
 #include "include/core/SkBitmap.h"
 
@@ -72,19 +73,7 @@ xcb_render_pictformat_t GetArgbFormat(xcb_connection_t* connection) {
     if (!reply) {
         return XCB_NONE;
     }
-    xcb_render_pictformat_t result = XCB_NONE;
-    for (auto it = xcb_render_query_pict_formats_formats_iterator(reply); it.rem;
-         xcb_render_pictforminfo_next(&it)) {
-        const auto& format = *it.data;
-        const auto& direct = format.direct;
-        if (format.type == XCB_RENDER_PICT_TYPE_DIRECT && format.depth == 32 &&
-            direct.alpha_shift == 24 && direct.alpha_mask == 255 && direct.red_shift == 16 &&
-            direct.red_mask == 255 && direct.green_shift == 8 && direct.green_mask == 255 &&
-            direct.blue_shift == 0 && direct.blue_mask == 255) {
-            result = format.id;
-            break;
-        }
-    }
+    const auto result = FindArgbPictureFormat(*reply);
     std::free(reply);
     return result;
 }

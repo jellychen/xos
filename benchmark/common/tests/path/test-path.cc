@@ -17,6 +17,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace XOS::Common::Tests {
@@ -163,6 +166,8 @@ void CheckNativePaths() {
     const auto info = Stat(file);
     CHECK(info && SameStat(info.GetValue(), Stat(file).GetValue()));
     CHECK(SameFile(file, file).GetValue() && !SameFile(file, root).GetValue());
+    CHECK(SameFile(absent, file).GetError() == std::errc::no_such_file_or_directory);
+    CHECK(SameFile(file, absent).GetError() == std::errc::no_such_file_or_directory);
     CHECK(RelPath(root, root).GetValue() == ".");
     const auto up = std::filesystem::path("..") / "..";
     CHECK(RelPath(root, root / "outer" / "inner").GetValue() == up.string());
@@ -179,6 +184,16 @@ void CheckNativePaths() {
     CHECK(RealPath(absent, RealPathMode::ALLOW_MISSING));
 #ifndef _WIN32
     CHECK(IsMount("/") && !IsDevDrive(root) && !IsJunction(root));
+    CHECK(!IsMount(file) && !IsMount(std::string_view("x\0suffix", 8)));
+
+    std::array<int, 2> sockets{};
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets.data()) == 0);
+    const ScopeExit closeSockets([&]() noexcept {
+        ::close(sockets[0]);
+        ::close(sockets[1]);
+    });
+    const auto      socket = Stat(static_cast<std::intptr_t>(sockets[0]));
+    CHECK(socket && socket.GetValue().type_ == std::filesystem::file_type::socket);
     std::filesystem::create_directories(root / "outer" / "inner");
     const auto link   = root / "link";
     const auto broken = root / "broken";

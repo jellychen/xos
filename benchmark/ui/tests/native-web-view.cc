@@ -120,9 +120,14 @@ bool CheckScript(Application& app, WebView& browser, std::string_view script) {
  * @param app Native event loop owning the fixture.
  * @param window Layered window presenting the Skia background.
  * @param browser Attached visual browser displaying the offline fixture.
- * @return True when both composited pixels and the DOM click are observed.
+ * @param submitted Latest geometry submitted in the requested Skia mode.
+ * @return True when the resized window presents composited pixels and delivers the DOM click.
  */
-bool CheckLayeredBrowser(Application& app, Window& window, WebView& browser) {
+bool CheckLayeredBrowser(
+    Application&         app,
+    Window&              window,
+    WebView&             browser,
+    const WindowMetrics& submitted) {
     const auto native = FindWindowW(nullptr, L"UI WebView release check");
     if (!native || GetWindowThreadProcessId(native, nullptr) != GetCurrentThreadId()) {
         return false;
@@ -162,8 +167,20 @@ bool CheckLayeredBrowser(Application& app, Window& window, WebView& browser) {
                close(GetGValue(actual), GetGValue(expected)) &&
                close(GetBValue(actual), GetBValue(expected));
     };
-    if (!PumpUntil(
-            app, [&] { return match(click, RGB(224, 48, 32)) && match(clear, RGB(32, 64, 96)); })) {
+    const auto paintsExpectedPixels = [&] {
+        return match(click, RGB(224, 48, 32)) && match(clear, RGB(32, 64, 96));
+    };
+    if (!PumpUntil(app, paintsExpectedPixels)) {
+        return false;
+    }
+    const auto width  = window.GetMetrics().pixel_width_ + 36;
+    const auto height = window.GetMetrics().pixel_height_ + 20;
+    if (!SetWindowPos(
+            native, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
+        !PumpUntil(app, [&] {
+            return submitted.pixel_width_ == width && submitted.pixel_height_ == height &&
+                   paintsExpectedPixels();
+        })) {
         return false;
     }
     const auto location = MAKELPARAM(click.x, click.y);
@@ -179,16 +196,16 @@ bool CheckLayeredBrowser(Application& app, Window& window, WebView& browser) {
  * @brief Check XML attachment, GPU composition, browser APIs and native teardown.
  * @param kind Selected native backend, or automatic desktop selection.
  * @param layered True for the Win32 per-pixel-alpha window and its visual browser.
+ * @param mode Expected Skia submission mode.
  * @return True when the offline release fixture passes on the chosen backend.
  */
-bool CheckNativeWebView(BackendKind kind, bool layered) {
+bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode) {
     const auto app = Application::Create(kind);
     if (!app) {
         std::cerr << "Could not open the requested desktop backend.\n";
         return false;
     }
     constexpr char kWindowTitle[] = "UI WebView release check";
-    const auto     mode           = layered ? RenderMode::CPU : RenderMode::GPU;
     WindowOptions  options;
     options.title_         = kWindowTitle;
     options.width_         = 360;
@@ -216,11 +233,15 @@ bool CheckNativeWebView(BackendKind kind, bool layered) {
 
     const auto delegate = std::make_shared<NavigationProbe>();
     browser->SetNavigationDelegate(delegate);
-    bool painted = false;
+    WindowMetrics submitted;
+    bool          painted = false;
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
-        painted |= frame.render_mode_ == mode &&
-                   frame.gpu_readback_ == Window::Clock::duration::zero() &&
-                   !button->GetBounds().isEmpty();
+        painted = frame.render_mode_ == mode &&
+                  frame.gpu_readback_ == Window::Clock::duration::zero() &&
+                  !button->GetBounds().isEmpty();
+        if (painted) {
+            submitted = frame.metrics_;
+        }
     });
     const auto host   = ElementHost::Attach(window, root);
     const auto loaded = [&] {
@@ -289,7 +310,7 @@ bool CheckNativeWebView(BackendKind kind, bool layered) {
 #if defined(_WIN32)
         if (layered) {
             phase = "blend the webpage over Skia and deliver an HWND mouse click";
-            if (!CheckLayeredBrowser(*app, *window, *browser)) {
+            if (!CheckLayeredBrowser(*app, *window, *browser, submitted)) {
                 return false;
             }
         }

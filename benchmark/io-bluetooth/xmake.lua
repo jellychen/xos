@@ -1,0 +1,6 @@
+target("io_bluetooth_tests")
+    set_kind("binary")
+    add_deps("io-bluetooth")
+    add_files("client-tests.cc")
+    add_tests("client")
+target_end()

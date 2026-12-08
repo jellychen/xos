@@ -13,14 +13,18 @@
 #include <string_view>
 #include <system_error>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 #ifdef _WIN32
 #include <iphlpapi.h>
 #else
 #include <arpa/inet.h>
-#include <ifaddrs.h>
 #include <net/if.h>
+#if __has_include(<ifaddrs.h>)
+#include <ifaddrs.h>
+#define XOS_LANHELLO_HAS_IFADDRS
+#endif
 #endif
 
 #if defined(__ANDROID__) && __ANDROID_API__ < 24
@@ -30,7 +34,7 @@
 namespace XOS::LanHello::Detail {
 namespace {
 
-#ifndef _WIN32
+#if defined(XOS_LANHELLO_HAS_IFADDRS)
 /**
  * @brief Resolve the POSIX interface enumeration functions for this runtime.
  * @return Enumeration and release functions, possibly null on older Android releases.
@@ -48,8 +52,23 @@ auto AddressListFunctions() noexcept {
     return std::pair{&getifaddrs, &freeifaddrs};
 #endif
 }
+
+/**
+ * @brief Read interface flags from either an inline field or a platform-owned pointer.
+ * @param flags Field supplied by the platform's interface inventory.
+ * @return Available flags, or zero when the inventory has no flags for the link.
+ */
+template <typename Flags>
+auto InterfaceFlags(Flags flags) noexcept {
+    if constexpr (std::is_pointer_v<Flags>) {
+        return flags ? *flags : 0u;
+    } else {
+        return flags;
+    }
+}
 #endif
 
+#if defined(_WIN32) || defined(XOS_LANHELLO_HAS_IFADDRS)
 /**
  * @brief Copy an address into an interface snapshot.
  * @param interfaces Snapshot to append to.
@@ -101,6 +120,7 @@ auto InterfaceKey(const Interface& entry) noexcept {
         IN6_IS_ADDR_LINKLOCAL(&ipv6.sin6_addr) ? 0 : 1,
         std::string_view(reinterpret_cast<const char*>(&ipv6.sin6_addr), 16)};
 }
+#endif
 
 }  // namespace
 
@@ -109,7 +129,11 @@ auto InterfaceKey(const Interface& entry) noexcept {
  * @return False only when the required runtime functions are missing.
  */
 bool HasInterfaceEnumeration() noexcept {
-#if defined(__ANDROID__) && __ANDROID_API__ < 24
+#if defined(_WIN32)
+    return true;
+#elif !defined(XOS_LANHELLO_HAS_IFADDRS)
+    return false;
+#elif defined(__ANDROID__) && __ANDROID_API__ < 24
     const auto [list, release] = AddressListFunctions();
     return list != nullptr && release != nullptr;
 #else
@@ -123,6 +147,11 @@ bool HasInterfaceEnumeration() noexcept {
  * @throws std::system_error If the operating system cannot list interfaces.
  */
 std::vector<Interface> GetInterfaces() {
+#if !defined(_WIN32) && !defined(XOS_LANHELLO_HAS_IFADDRS)
+    throw std::system_error(
+        std::make_error_code(std::errc::operation_not_supported),
+        "LanHello: interface enumeration unavailable");
+#else
     std::vector<Interface> interfaces;
 #ifdef _WIN32
     // Retry if the adapter inventory changes while IP Helper sizes the buffer.
@@ -177,8 +206,8 @@ std::vector<Interface> GetInterfaces() {
             "LanHello: interface enumeration unavailable");
     }
     ifaddrs* addresses = nullptr;
-    if (listAddresses(&addresses) != 0) {
-        const std::error_code error(errno, std::generic_category());
+    if (const auto status = listAddresses(&addresses); status != 0) {
+        const std::error_code error(status > 0 ? status : errno, std::generic_category());
         throw std::system_error(
             error == std::errc::function_not_supported
                 ? std::make_error_code(std::errc::operation_not_supported)
@@ -188,7 +217,7 @@ std::vector<Interface> GetInterfaces() {
     const std::unique_ptr<ifaddrs, decltype(releaseAddresses)> list(addresses, releaseAddresses);
     for (const auto* entry = list.get(); entry; entry = entry->ifa_next) {
         constexpr unsigned kRequired = IFF_UP | IFF_RUNNING | IFF_MULTICAST;
-        if ((entry->ifa_flags & (kRequired | IFF_LOOPBACK)) == kRequired) {
+        if ((InterfaceFlags(entry->ifa_flags) & (kRequired | IFF_LOOPBACK)) == kRequired) {
             AddInterface(interfaces, if_nametoindex(entry->ifa_name), entry->ifa_addr);
         }
     }
@@ -207,6 +236,24 @@ std::vector<Interface> GetInterfaces() {
             }),
         interfaces.end());
     return interfaces;
+#endif
+}
+
+/**
+ * @brief Keep active memberships if an interface inventory refresh fails.
+ * @param hasTransport Whether a multicast socket can continue serving requests.
+ * @return Fresh interface inventory, or no update.
+ * @throws std::system_error If enumeration fails before a transport is available.
+ */
+std::optional<std::vector<Interface>> ReadInterfaceUpdate(bool hasTransport) {
+    try {
+        return GetInterfaces();
+    } catch (const std::system_error&) {
+        if (!hasTransport) {
+            throw;
+        }
+        return std::nullopt;
+    }
 }
 
 /**

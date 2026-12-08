@@ -322,6 +322,13 @@ const auto line = XOS::Common::Replace(text, value, "debug");
 python3 benchmark/run-clean.py --common_only=y -m release -- xmake test common_tests/common
 ```
 
+可逐个运行模块，以便定位失败。用 `--list-modules` 查看当前构建可运行的模块，用 `--module` 选择其中一个。
+
+```sh
+python3 benchmark/run-clean.py --common_only=y -m release -- sh -c 'xmake build common_tests && xmake run common_tests --list-modules'
+python3 benchmark/run-clean.py --common_only=y -m release -- sh -c 'xmake build common_tests && xmake run common_tests --module strings'
+```
+
 发行验收可用 `python3 benchmark/common/release-check.py`。它运行 Release 回归，安装并移动 SDK，再单独编译每个公开头文件，最后从独立 CMake 工程运行链接测试。
 
 使用 Clang 和同版本的 LLVM 工具可运行覆盖率验收。`coverage.txt` 和 `coverage.json` 汇总当前构建配置中有覆盖数据的 Common 自维护源码。`coverage-detail.txt` 包含执行次数及分支的两个结果，可用于定位具体缺口。`coverage-inventory.json` 列出有覆盖记录和未测量的文件，包括当前平台未编入的后端及没有独立运行记录的头文件。行、函数或分支未达到 100% 时命令以失败退出。各平台应在自己的构建配置与运行环境中采集数据。
@@ -800,9 +807,35 @@ GI 对可见表面的一次漫反射去噪，并在世界空间对均匀发光�
 
 SSR 命中时按粗糙度、射线距离和深度置信度混合反射，未命中时保留 IBL。GLES 和 Vulkan 将材质响应打包到一张可复用的颜色附件，SSR 与 GI 共享反射写入前的场景快照。光照效果处理完成后，再捕获供玻璃采样的场景颜色。全部不透明材质都达不到反射条件时，可以跳过 SSR。
 
+屏幕空间反射可用 `history_weight_` 开启时域稳定，并用 `downsample_` 选择全分辨率（1）或半分辨率（2）追踪。当前射线命中后，才按接收面的深度、法线和命中距离复用上一帧的反射。射线失效时立即回到环境反射。半分辨率结果按完整分辨率的深度、法线、粗糙度和高光响应恢复边缘。
+
+```cpp
+scene.SetScreenSpaceReflections(XOS::Nerion::ScreenSpaceReflectionOptions{
+    .downsample_ = 2,
+    .history_weight_ = 0.86f,
+});
+```
+
+这两个设置默认保留直接的全分辨率追踪。每个普通单样本 View 独立保留时域历史，调用 `renderer.ResetPostProcessingHistory()` 可在切镜头时清除。使用 SSAA、TAA 或像素化的 View 继续执行直接追踪。
+
+用 `render_tests --backend=metal --temporal-ssr --output=FILE.ppm` 复现横移轨迹、移除倒影来源、重置历史及全分辨率首帧检查，也可选择 GLES 或 Vulkan。在固定 257 × 161 测试场景上，对齐镜面上的同一世界区域后，三个后端的平均帧间 RGB 通道差由约 `9.58/255` 降至 `4.41/255`。导出的同一帧对照图在三个后端之间的最大通道误差为 `1/255`。
+
 当环境来自室内探针时，可以通过 `Scene::SetEnvironmentBox()` 指定房间边界。SSR 用同一套局部探针采样计算替换前的反射，镜头移动或射线离开屏幕时仍可读取已捕获的环境。用法见[室内局部反射](#室内局部反射)。
 
-传入 `std::nullopt` 可以逐项关闭，传入空列表可以关闭图像后处理。GI 和 AO 可通过 `downsample_` 选择半分辨率或四分之一分辨率采样，SSR 可通过 `max_steps_` 调节追踪预算。一般离屏表面的间接光和时域累积仍待实现。 [Lumen 技术说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine)
+GI 可用 `history_weight_` 开启时域累积。每个 View 保留降采样后的线性辐照度和接收面深度、法线。相机移动后，当前接收点会投影到上一帧，只有通过深度和法线检查的历史参与混合。当前邻域的亮度限制历史的贡献，避免遮挡变化时留下明显拖影。历史随成功提交推进，`Compose()` 只使用已经发布的图层。
+
+```cpp
+if (renderer.SupportsScreenSpaceIndirectLight()) {
+    scene.SetScreenSpaceIndirectLight(
+        XOS::Nerion::ScreenSpaceIndirectLightOptions{.history_weight_ = 0.85f});
+}
+```
+
+`history_weight_` 默认为 0。发生镜头切换时可调用 `renderer.ResetPostProcessingHistory()`。GI 的时间历史在普通单样本 View 上生效，SSAA、TAA 和像素化 View 继续对各自的采样执行空间去噪。GI 和 AO 可通过 `downsample_` 选择半分辨率或四分之一分辨率，SSR 可通过 `max_steps_` 调节追踪预算。通用离屏几何的多次反弹与逐物体运动向量仍待实现。 [Lumen 技术说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine)
+
+用 `render_tests --backend=metal --temporal-gi --output=FILE.ppm` 复现固定横移轨迹，也可选择 GLES 或 Vulkan。按镜头偏移对齐墙面上的同一世界区域后，三个后端测得平均帧间红通道差从 `1.63831/255` 降到 `0.710333/255`。两种模式的对照图集在三个后端逐字节一致。
+
+传入 `std::nullopt` 可以逐项关闭，传入空列表可以关闭图像后处理。
 
 ```sh
 xmake run viewer --backend=metal --indirect-light --fxaa
@@ -1499,6 +1532,19 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
 ```
 
 Apple M4 上，Metal、GLES（ANGLE）和 Vulkan 的六组对照画面逐字节一致。与 Three.js r187 的 ANGLE Metal 参考相比，三种立方贴图混合的区域逐字节一致，整帧最大通道差为 `1/255`。与 SwiftShader 参考相比，整帧平均 RGB 差为 `0.0129/255`，超过 `8/255` 的像素占 `0.0208%`。
+
+### Basic 材质的环境反射与折射
+
+`MeshBasicMaterial` 可以用上传的立方贴图或 `CubeCamera` 捕获结果。设置 `unlit_.environment_` 的反射／折射模式、旋转、混合方式与强度。可用 `unlit_.specular_map_` 的红通道调节混合强度。三个后端在顶点上计算环境方向，再用透视校正插值采样立方贴图。 [Three.js r187 基础材质着色器](https://github.com/mrdoob/three.js/blob/r187/src/renderers/shaders/ShaderLib/meshbasic.glsl.js)
+
+```cpp
+XOS::Nerion::MeshBasicMaterial material;
+material.unlit_.environment_.env_map_ = cube;
+material.unlit_.environment_.combine_ = XOS::Nerion::MeshEnvironmentParameters::Combine::MIX;
+material.unlit_.environment_.reflectivity_ = 0.6f;
+```
+
+用 `render_tests --three-reference-basic-environment --output=basic.ppm` 采集，再用 `three-reference.mjs /path/to/three-r187 --basic-environment basic.ppm` 对照。场景覆盖三种混合、旋转、sRGB 贴图、背面折射、双面透明和零强度。Apple M4 的三个原生后端与 Chrome ANGLE Metal 的最大通道差均为 `1/255`。
 
 ### 实时立方体反射
 
@@ -2587,6 +2633,26 @@ xmake run render_tests --backend=metal --dragon=/path/to/DragonAttenuation.glb -
 ```
 
 另有固定条纹背景的磨砂玻璃基准，覆盖粗糙度 0.02、0.35、0.65、0.80，以及低 IOR、倾斜表面和有色吸收。用 `xmake run viewer --frosted-glass` 查看，或用 `render_tests --frosted-glass --output=/tmp/NXR-Frosted.ppm` 采集，再用 `node benchmark/tests/three-reference.mjs /path/to/three-r187 --frosted-glass /tmp/NXR-Frosted.ppm` 做整图和逐块玻璃对照。
+
+`--frosted-glass-bench` 固定同机 1280 × 960 视图，分别采样不透明 PBR、Alpha 混合 PBR、清玻璃与磨砂玻璃。编译后运行 `render_tests --backend=metal --frosted-glass-bench`，并用 `NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 --frosted-glass-bench` 测量浏览器端。可换为 `gles` 或 `vulkan`。原生数据区分场景计划、命令编码、GPU 绘制和等待加像素传输。GPU 时间戳在读回前结束。
+
+符合条件的全尺寸独立 HDR 场景保留自己的 View 图像，色调映射直接读取该图像。基准逐字节核对两条合成路径的输出，再交错采样各 21 帧。Vulkan 另在单独的帧中分别记录第一次透射背板复制、mip 构建和随后玻璃绘制的 GPU 耗时。
+
+Apple M4 上三轮磨砂玻璃的 GPU p50 中位数，Metal 由 `0.786 ms` 降到 `0.700 ms`，GLES/ANGLE 由 `1.644 ms` 降到 `1.218 ms`，Vulkan/MoltenVK 由 `2.093 ms` 降到 `2.051 ms`。同机 Chrome ANGLE Metal 上的 Three.js r187 为 `1.677 ms`。Vulkan 的背板复制约 `0.104 ms`，mip 构建约 `0.037 ms`，透射绘制区间约 `1.678 ms`，包含该区间的附件操作。各阶段在单独帧采样。
+
+Vulkan 现在为基础 PBR 使用特化后的片元管线。清漆、各向异性、粗糙漫反射、薄膜虹彩、织物光泽和色散有贡献时启用完整路径。两组共用纹理和 View 的绑定布局，材质跨组切换时会选用各自缓存的管线。 [Vulkan 管线特化](https://docs.vulkan.org/refpages/latest/refpages/source/VkSpecializationInfo.html)
+
+同机三轮交替运行的新旧 Vulkan 对照中，整帧 GPU p50 的中位数分别为 `0.943 → 0.424 ms`（不透明 PBR）、`0.995 → 0.448 ms`（Alpha 混合）、`1.972 → 1.178 ms`（清玻璃）和 `1.930 → 1.189 ms`（磨砂玻璃）。同轮 Chrome ANGLE Metal 的 Three.js r187 磨砂玻璃为 `1.616 ms`，不透明 PBR 和 Alpha 混合分别为 `0.081 ms` 和 `0.080 ms`。
+
+磨砂玻璃的透射绘制区间从 `1.688 ms` 降到 `0.902 ms`。保留透射 Pass、附件和绘制命令并将 scissor 缩到一个像素后，两组的同一区间分别为 `0.377 ms` 和 `0.406 ms`。该帧只用于诊断，正常画面对照使用完整覆盖。
+
+特化前后的 23 张原生对照帧逐字节一致，包含玻璃龙、四倍 MSAA 毛玻璃、双面透明，以及六种高级材质的正例和各自的光照或参数对照。
+
+全尺寸独立 HDR SceneView 的输出会覆盖目标的每个像素，因而可同时省掉合成混合和合成目标的初始清屏。尺寸和背景条件相符的保留图像也能直接输出。基准对三条路径逐字节核对，并检查直接路径的 Pass 数。Vulkan 在独立帧中输出清屏、普通场景绘制和输出转换的时间戳区间。相邻命令可在 GPU 上重叠，整帧以独立 GPU 时间戳为准。
+
+Apple M4 上比较省掉初始清屏前后的 GPU p50。Vulkan 采样五轮，Metal 和 GLES/ANGLE 各三轮，各轮交换测试顺序。磨砂玻璃的各轮 p50 中位数为 Metal `0.415 → 0.382 ms`、GLES/ANGLE `1.086 → 1.049 ms`、Vulkan/MoltenVK `1.514 → 1.399 ms`。同期 Chrome ANGLE Metal 上的 Three.js r187 为 `1.691 ms`。普通 PBR 分别为 `0.358 → 0.209 ms`、`0.685 → 0.629 ms` 和 `0.482 → 0.483 ms`，同期 Three.js r187 为 `0.081 ms`。三后端 12 张回归帧及 Vulkan 玻璃龙两张回归帧在改动前后逐字节一致。
+
+全局性能验收比较同机同画质的完整帧。固定资产、动画帧序列、相机、物理分辨率和效果设置，记录场景更新到 GPU 完成的 p50 和 p95，并记录实际呈现吞吐。截图读回和显示刷新等待各自计量。上述 GPU 微基准用于定位阶段耗时。
 
 采集与对照都可换用 `--frosted-glass-msaa`，在同一场景验证四倍采样下的透射和边缘覆盖。Android Emulator 附带的 ANGLE Metal `fbf66f49c7cc` 会在中途解析多采样目标时丢失部分颜色或深度。NXR 在该构建上先生成透射背景，再连续提交正式的多采样场景。两次绘制复用 View 的多采样附件和原有透射贴图。没有不透明几何时直接用清屏色生成透射背景。
 

@@ -9,8 +9,12 @@
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
 #include "ui/view/container/list-view.h"
+#include "ui/view/controller/canvas-view.h"
 #include "ui/view/controller/label.h"
 #include "ui/view/controller/text-field.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
 
 #include <X11/extensions/XTest.h>
 #include <X11/Xatom.h>
@@ -657,6 +661,82 @@ bool CheckX11PresentedPixels() {
     window->SetVSyncEnabled(true);
     root->SetBackground(SK_ColorBLUE);
     return verify(resizedWidth, resizedHeight);
+}
+
+/**
+ * @brief Verify transparent CPU and GPU X11 drawables after a client resize.
+ * @return True when CPU selection and the GPU default preserve premultiplied ARGB pixels.
+ */
+bool CheckX11LayeredPixels() {
+    const auto app = Application::Create(BackendKind::X11);
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!app || !connection) {
+        return false;
+    }
+    auto* display = connection.get();
+    for (const auto mode : {RenderMode::CPU, RenderMode::GPU}) {
+        WindowOptions options{
+            .title_   = mode == RenderMode::CPU ? "NXR X11 alpha CPU" : "NXR X11 alpha GPU",
+            .width_   = 200,
+            .height_  = 160,
+            .layered_ = true};
+        if (mode == RenderMode::CPU) {
+            options.render_mode_ = mode;
+        }
+        auto window = app->OpenWindow(options);
+        auto root   = std::make_shared<CanvasView>();
+        auto host   = ElementHost::Attach(window, root);
+        if (!host) {
+            return false;
+        }
+        root->SetDrawHandler([](SkCanvas& canvas, const SkRect& bounds) {
+            SkPaint paint;
+            paint.setColor(SkColorSetARGB(128, 255, 0, 0));
+            canvas.drawRect(SkRect::MakeXYWH(0, 0, bounds.width(), bounds.height() / 2), paint);
+        });
+        FrameSubmission frame{};
+        window->SetFrameSubmissionCallback(
+            [&](const FrameSubmission& submitted) { frame = submitted; });
+        const auto native = FindWindow(display, DefaultRootWindow(display), options.title_);
+        if (!native) {
+            return false;
+        }
+        const auto verify = [&](int width, int height) {
+            return PumpUntil(*app, [&] {
+                if (frame.metrics_.pixel_width_ != width ||
+                    frame.metrics_.pixel_height_ != height || frame.render_mode_ != mode ||
+                    frame.gpu_readback_ != Window::Clock::duration::zero()) {
+                    return false;
+                }
+                const auto destroy = [](XImage* image) { XDestroyImage(image); };
+                const std::unique_ptr<XImage, decltype(destroy)> image(
+                    XGetImage(display, native, width / 2, 0, 1, height, AllPlanes, ZPixmap),
+                    destroy);
+                return image && image->depth == 32 &&
+                       XGetPixel(image.get(), 0, height / 4) == 0x80800000u &&
+                       XGetPixel(image.get(), 0, height * 3 / 4) == 0u;
+            });
+        };
+        if (!PumpUntil(*app, [&] { return window->GetMetrics().pixel_width_ > 0; })) {
+            window->SetFrameSubmissionCallback({});
+            return false;
+        }
+        const auto initial = window->GetMetrics();
+        const bool first   = verify(initial.pixel_width_, initial.pixel_height_);
+        const auto width   = initial.pixel_width_ + 64;
+        const auto height  = initial.pixel_height_ + 32;
+        XResizeWindow(display, native, width, height);
+        XSync(display, False);
+        const bool resized = verify(width, height);
+        window->SetFrameSubmissionCallback({});
+        window->Close();
+        if (!first || !resized) {
+            std::cerr << options.title_ << ": initial=" << first << ", resized=" << resized << '\n';
+            return false;
+        }
+    }
+    return true;
 }
 
 /**

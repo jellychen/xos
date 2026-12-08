@@ -91,6 +91,9 @@ void CheckBackgroundShortcut() {
     Require(
         std::holds_alternative<GlobalShortcutSubscription>(replacement),
         "The windowless shortcut still held its native registration after cancellation");
+    Require(
+        std::get<GlobalShortcutSubscription>(replacement).CancelAndWait(1s),
+        "The replacement shortcut did not complete backend cleanup within the deadline");
 }
 
 /**

@@ -27,9 +27,10 @@ public:
     /**
      * @brief Wrap a writable buffer in a Skia surface for this frame.
      * @param metrics Current client size in physical pixels.
+     * @param opaque True when the native window does not need per-pixel alpha.
      * @return Surface with exclusive write access to its pixels, or empty on failure.
      */
-    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics);
+    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, bool opaque);
 
     /**
      * @brief Provide Core Animation with an immutable reference to the completed pixels.

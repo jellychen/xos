@@ -60,6 +60,10 @@ target("ui")
     elseif is_plat("windows") then
         add_files("platform/backend/windows/*.cc")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0A00", "SK_GL")
+        if has_config("ui_windows_d3d") then
+            add_defines("SK_GANESH", "SK_DIRECT3D", "NXR_UI_WINDOWS_D3D", {public = true})
+            add_syslinks("d3d12", "d3dcompiler", {public = true})
+        end
         add_rules("xos.ui.webview2-runtime")
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
             "oleaut32", "uiautomationcore", "opengl32", "dcomp", {public = true})

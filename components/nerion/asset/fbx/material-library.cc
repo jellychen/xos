@@ -5,7 +5,7 @@
 
 #include "material-library.h"
 #include "transform.h"
-#include "../../../../common/strings/ascii.h"
+#include "common/strings/ascii.h"
 
 #include <algorithm>
 #include <cmath>

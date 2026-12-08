@@ -123,7 +123,15 @@ void Internal::NotifyScheduleCompletion(
  */
 Availability Backend::Query(ScheduleCapability capability) const {
     const auto query = Internal::NativeScheduleAdapter().query_;
-    return query ? query(capability) : Availability::UNSUPPORTED;
+    if (!query) {
+        return Availability::UNSUPPORTED;
+    }
+    const auto result =
+        Internal::GuardNativeResult([&]() -> Result<Availability> { return query(capability); });
+    if (const auto* error = std::get_if<Error>(&result)) {
+        return Internal::ErrorAvailability(*error);
+    }
+    return std::get<Availability>(result);
 }
 
 /**
@@ -140,8 +148,11 @@ ActionResult Backend::RequestScheduleAccess(
         return InvalidSchedule("A permission completion callback is required");
     }
     const auto access = Internal::NativeScheduleAdapter().access_;
-    return access ? access(capability, RetainScheduleCompletion(std::move(completion)))
-                  : ActionResult(Internal::Unsupported());
+    if (!access) {
+        return Internal::Unsupported();
+    }
+    return Internal::GuardNativeResult(
+        [&] { return access(capability, RetainScheduleCompletion(std::move(completion))); });
 }
 
 /**
@@ -150,7 +161,7 @@ ActionResult Backend::RequestScheduleAccess(
  */
 Result<std::vector<CalendarInfo>> Backend::ListCalendars() const {
     const auto list = Internal::NativeScheduleAdapter().calendars_;
-    return list ? list() : Result<std::vector<CalendarInfo>>(Internal::Unsupported());
+    return Internal::InvokeNative(list);
 }
 
 /**
@@ -165,8 +176,7 @@ Result<std::vector<CalendarEvent>> Backend::GetCalendarEvents(ScheduleTime start
         return InvalidSchedule("The calendar interval must end after it starts");
     }
     const auto events = Internal::NativeScheduleAdapter().events_;
-    return events ? events(start, end)
-                  : Result<std::vector<CalendarEvent>>(Internal::Unsupported());
+    return Internal::InvokeNative(events, start, end);
 }
 
 /**
@@ -183,7 +193,7 @@ Result<std::string> Backend::AddCalendarEvent(const CalendarEvent& event) const 
             "alarm offset");
     }
     const auto add = Internal::NativeScheduleAdapter().add_event_;
-    return add ? add(event) : Result<std::string>(Internal::Unsupported());
+    return Internal::InvokeNative(add, event);
 }
 
 /**
@@ -197,7 +207,7 @@ Result<std::string> Backend::AddSystemReminder(const SystemReminder& reminder) c
         return InvalidSchedule("The reminder requires valid text and an optional list ID");
     }
     const auto add = Internal::NativeScheduleAdapter().add_reminder_;
-    return add ? add(reminder) : Result<std::string>(Internal::Unsupported());
+    return Internal::InvokeNative(add, reminder);
 }
 
 /**
@@ -218,8 +228,11 @@ ActionResult Backend::ScheduleLocalReminder(
             "A notification requires a valid ID, UTF-8 text, future time and completion callback");
     }
     const auto schedule = Internal::NativeScheduleAdapter().schedule_;
-    return schedule ? schedule(reminder, RetainScheduleCompletion(std::move(completion)))
-                    : ActionResult(Internal::Unsupported());
+    if (!schedule) {
+        return Internal::Unsupported();
+    }
+    return Internal::GuardNativeResult(
+        [&] { return schedule(reminder, RetainScheduleCompletion(std::move(completion))); });
 }
 
 /**
@@ -232,7 +245,7 @@ ActionResult Backend::CancelLocalReminder(std::string_view id) const {
         return InvalidSchedule("A valid notification ID is required");
     }
     const auto cancel = Internal::NativeScheduleAdapter().cancel_;
-    return cancel ? cancel(id) : ActionResult(Internal::Unsupported());
+    return Internal::InvokeNative(cancel, id);
 }
 
 }  // namespace XOS::Platform

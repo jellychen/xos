@@ -5,7 +5,7 @@
 
 #include "digest.h"
 
-#include "../../common/numerics/sha1-block.h"
+#include "common/numerics/sha1-block.h"
 
 #include <cstring>
 

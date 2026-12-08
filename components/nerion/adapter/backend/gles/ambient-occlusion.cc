@@ -324,7 +324,9 @@ void GlesAmbientOcclusion::ResolveIndirect(
             api_.gl_blend_func_(GL_ONE, GL_ONE);
         } else {
             api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, destination.framebuffer_);
-            api_.gl_viewport_(0, 0, destination.size_.width_, destination.size_.height_);
+            // Extent-keyed diffuse scratch does not store the size in its framebuffer record.
+            const auto size = temporal ? destination.size_ : reduced;
+            api_.gl_viewport_(0, 0, size.width_, size.height_);
         }
         api_.gl_use_program_(indirect_programs_[pipeline]);
         api_.gl_bind_texture_(GL_TEXTURE_2D, source);
@@ -366,18 +368,21 @@ void GlesAmbientOcclusion::ResolveIndirect(
 /**
  * @brief Bind native reflection textures and cache its uniform locations.
  * @param program Linked GLES SSR shader.
+ * @param composite True for the reconstruction shader.
  */
-void GlesAmbientOcclusion::SetReflectionProgram(GLuint program) {
-    reflection_program_ = program;
-    constexpr std::array images{"sceneImage", "depthImage", "normalImage", "responseImage", "environmentImage"};
+void GlesAmbientOcclusion::SetReflectionProgram(GLuint program, bool composite) {
+    reflection_programs_[composite] = program;
+    constexpr std::array images{
+        "sceneImage", "depthImage", "normalImage", "responseImage", "environmentImage", "previousImage"};
     constexpr std::array controls{
-        "worldToClip", "clipToWorld", "camera", "environment", "trace", "weights", "environmentBox[0]"};
+        "worldToClip", "clipToWorld", "camera", "environment", "trace", "weights",
+        "environmentBox[0]", "previousProjection", "previousEyeWeight", "eye"};
     api_.gl_use_program_(program);
     for (unsigned index = 0; index < images.size(); ++index) {
         api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, images[index]), index);
     }
     for (unsigned index = 0; index < controls.size(); ++index) {
-        reflection_uniforms_[index] = api_.gl_get_uniform_location_(program, controls[index]);
+        reflection_uniforms_[composite][index] = api_.gl_get_uniform_location_(program, controls[index]);
     }
 }
 
@@ -389,6 +394,8 @@ void GlesAmbientOcclusion::SetReflectionProgram(GLuint program) {
  * @param opaque Mipmapped color before adding screen-space light.
  * @param environment Sampled environment texture.
  * @param vao Native fullscreen triangle.
+ * @param atlas Alternate reflection target, or null for the direct path.
+ * @param history Published correction and receiver guides, or zero.
  */
 void GlesAmbientOcclusion::ResolveReflections(
     const GlesRenderTarget& target,
@@ -396,22 +403,18 @@ void GlesAmbientOcclusion::ResolveReflections(
     const SceneLighting&    lighting,
     GLuint                  opaque,
     GLuint                  environment,
-    GLuint                  vao) {
+    GLuint                  vao,
+    const GlesRenderTarget* atlas,
+    GLuint                  history) {
     const auto  size   = target.size_;
     const auto& guides = attachments_.at({size.width_, size.height_});
     if (!resolve_framebuffer_) {
         api_.gl_gen_framebuffers_(1, &resolve_framebuffer_);
     }
-    // Keep native depth detached from the destination to avoid a framebuffer feedback loop.
-    api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, resolve_framebuffer_);
-    api_.gl_framebuffer_texture2_d_(
-        GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.color_, 0);
-    api_.gl_viewport_(0, 0, size.width_, size.height_);
     api_.gl_disable_(GL_SCISSOR_TEST);
     api_.gl_disable_(GL_DEPTH_TEST);
     api_.gl_disable_(GL_BLEND);
     api_.gl_bind_vertex_array_(vao);
-    api_.gl_use_program_(reflection_program_);
     const std::array images{
         opaque, target.depth_texture_, guides.normal_, guides.responses_[true], environment};
     for (unsigned index = 0; index < images.size(); ++index) {
@@ -420,15 +423,33 @@ void GlesAmbientOcclusion::ResolveReflections(
         api_.gl_bind_texture_(GL_TEXTURE_2D, images[index]);
     }
     const ScreenReflectionUniforms data{pass, lighting};
-    const auto&                    u = reflection_uniforms_;
-    api_.gl_uniform_matrix4fv_(u[0], 1, GL_FALSE, glm::value_ptr(data.world_to_clip_));
-    api_.gl_uniform_matrix4fv_(u[1], 1, GL_FALSE, glm::value_ptr(data.clip_to_world_));
-    api_.gl_uniform4fv_(u[2], 1, glm::value_ptr(data.camera_));
-    api_.gl_uniform4fv_(u[3], 1, glm::value_ptr(data.environment_));
-    api_.gl_uniform4fv_(u[4], 1, glm::value_ptr(data.trace_));
-    api_.gl_uniform4fv_(u[5], 1, glm::value_ptr(data.weights_));
-    api_.gl_uniform4fv_(u[6], 3, glm::value_ptr(data.environment_box_.front()));
-    api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+    const auto draw = [&](const GlesRenderTarget& destination, GLuint input, bool composite) {
+        // Keep native depth detached from the destination to avoid a framebuffer feedback loop.
+        api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, resolve_framebuffer_);
+        api_.gl_framebuffer_texture2_d_(
+            GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, destination.color_, 0);
+        api_.gl_viewport_(0, 0, destination.size_.width_, destination.size_.height_);
+        api_.gl_active_texture_(GL_TEXTURE5);
+        api_.gl_bind_sampler_(5, 0);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, input);
+        api_.gl_use_program_(reflection_programs_[composite]);
+        const auto& u = reflection_uniforms_[composite];
+        api_.gl_uniform_matrix4fv_(u[0], 1, GL_FALSE, glm::value_ptr(data.world_to_clip_));
+        api_.gl_uniform_matrix4fv_(u[1], 1, GL_FALSE, glm::value_ptr(data.clip_to_world_));
+        api_.gl_uniform4fv_(u[2], 1, glm::value_ptr(data.camera_));
+        api_.gl_uniform4fv_(u[3], 1, glm::value_ptr(data.environment_));
+        api_.gl_uniform4fv_(u[4], 1, glm::value_ptr(data.trace_));
+        api_.gl_uniform4fv_(u[5], 1, glm::value_ptr(data.weights_));
+        api_.gl_uniform4fv_(u[6], 3, glm::value_ptr(data.environment_box_.front()));
+        api_.gl_uniform_matrix4fv_(u[7], 1, GL_FALSE, glm::value_ptr(data.previous_projection_));
+        api_.gl_uniform4fv_(u[8], 1, glm::value_ptr(data.previous_eye_weight_));
+        api_.gl_uniform4fv_(u[9], 1, glm::value_ptr(data.eye_));
+        api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+    };
+    draw(atlas ? *atlas : target, history ? history : opaque, false);
+    if (atlas) {
+        draw(target, atlas->color_, true);
+    }
     api_.gl_framebuffer_texture2_d_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
     api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, target.framebuffer_);
 }
@@ -530,8 +551,10 @@ void GlesAmbientOcclusion::Reset() noexcept {
         api_.gl_delete_program_(program);
     }
     indirect_programs_ = {};
-    api_.gl_delete_program_(reflection_program_);
-    reflection_program_ = 0;
+    for (const auto program : reflection_programs_) {
+        api_.gl_delete_program_(program);
+    }
+    reflection_programs_ = {};
     api_.gl_delete_textures_(1, &emitter_texture_);
     emitter_texture_ = 0;
     emitter_rows_    = 0;

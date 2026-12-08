@@ -63,7 +63,8 @@ if is_plat("macosx", "windows", "linux") then
                   "tests/material-variants-fixture.cc", "tests/animation-blend-fixture.cc",
                   "tests/world-line-benchmark.cc", "tests/rect-area-fixture.cc",
                   "tests/asset-lifetime-fixture.cc", "tests/skin-state-fixture.cc",
-                  "tests/cube-camera-fixture.cc")
+                  "tests/cube-camera-fixture.cc", "tests/indirect-history-fixture.cc",
+                  "tests/reflection-history-fixture.cc", "tests/glass-benchmark.cc")
         if glm_root and glm_root ~= "" then
             add_includedirs(path.join(glm_root, "include"))
         else

@@ -8,7 +8,7 @@
 #include "linux-content.h"
 #include "native.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <gtk/gtk.h>
 

@@ -4,12 +4,13 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-transfer.h"
 #include "core/io-payload.h"
 #include "core/io-task.h"
 #include "core/io-wait.h"
-#include <common/files/util.h>
-#include <common/functional/scope-exit.h>
+#include "common/files/util.h"
+#include "common/functional/scope-exit.h"
 
 #include <libssh2.h>
 
@@ -432,13 +433,52 @@ std::future<SshResult> SshClient::ExecuteAsync(
     std::string_view command,
     std::uint16_t    port,
     Net::StopToken  stop) const {
+    return Detail::SubmitFuture<SshResult>([&](auto completion) {
+        StartExecute(host, command, port, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param host SSH hostname or numeric address copied before return.
+ * @param command Command line copied before return.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param port SSH server TCP port.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> SshClient::ExecuteWithCallback(
+    std::string_view host,
+    std::string_view command,
+    AsyncCallback<SshResult> onComplete,
+    std::uint16_t port,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<SshResult>(std::move(onComplete), [&](auto completion) {
+        StartExecute(host, command, port, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param host SSH hostname or numeric address copied before return.
+ * @param command Command line copied before return.
+ * @param port SSH server TCP port.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void SshClient::StartExecute(
+    std::string_view host,
+    std::string_view command,
+    std::uint16_t port,
+    Net::StopToken stop,
+    Detail::Completion<SshResult> completion) const {
     if (host.empty() || port == 0 ||
         host.find_first_of("/?#@\\[] \r\n") != std::string_view::npos ||
         host.find('\0') != std::string_view::npos || command.empty() || command.size() > 65535 ||
         command.find('\0') != std::string_view::npos) {
         throw std::invalid_argument("Invalid SSH host or command");
     }
-    return RunCommand(
+    RunCommand(
                options_,
                known_hosts_,
                private_key_,
@@ -446,7 +486,7 @@ std::future<SshResult> SshClient::ExecuteAsync(
                std::string(command),
                port,
                stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 }  // namespace Net

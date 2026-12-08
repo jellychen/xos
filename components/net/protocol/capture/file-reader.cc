@@ -7,8 +7,8 @@
 #include "link.h"
 #include "core/error.h"
 
-#include <common/files/file.h>
-#include <common/memory/endian.h>
+#include "common/files/file.h"
+#include "common/memory/endian.h"
 #include <algorithm>
 #include <array>
 #include <bit>

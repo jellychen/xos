@@ -17,7 +17,7 @@
 #include "xdg-shell.h"
 #include "../egl-renderer.h"
 #include "../../../pointer-event.h"
-#include "../../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 #include "../../../window-options.h"
 
 #include "include/core/SkPixmap.h"
@@ -48,7 +48,7 @@ std::shared_ptr<NativeWebView> WaylandWindow::CreateNativeWebView(
 WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& options)
     : Window(options),
       backend_(backend),
-      try_egl_(options.render_mode_ == RenderMode::GPU),
+      try_egl_(GetRequestedRenderMode() == RenderMode::GPU),
       width_(options.width_),
       height_(options.height_),
       normal_width_(options.width_),
@@ -111,7 +111,11 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
         reinterpret_cast<void (*)(void)>(OnDecoration),
     };
     decoration_ = XdgShell::RequestDecoration(
-        backend_.GetDecorationManager(), toplevel_, options.borderless_, kDecorationListener, this);
+        backend_.GetDecorationManager(),
+        toplevel_,
+        options.borderless_ || options.layered_,
+        kDecorationListener,
+        this);
     XdgShell::SetSizeLimits(
         toplevel_,
         options.resizable_ ? options.min_width_ : width_,
@@ -491,6 +495,10 @@ void WaylandWindow::OnConfigure(void* data, wl_proxy* surface, std::uint32_t ser
  */
 void WaylandWindow::OnEnter(void* data, wl_surface* surface, wl_output* output) {
     static_cast<void>(surface);
+    // A queued enter may reference an output removed by an earlier registry event.
+    if (!output) {
+        return;
+    }
     auto& self = *static_cast<WaylandWindow*>(data);
     self.outputs_.insert(output);
     self.UpdateOutputs();
@@ -596,7 +604,8 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
             egl_window_ =
                 wl_egl_window_create(surface_, metrics.pixel_width_, metrics.pixel_height_);
             if (egl_window_) {
-                egl_ = std::make_unique<EglRenderer>(display, egl_window_, std::nullopt, false);
+                egl_ = std::make_unique<EglRenderer>(
+                    display, egl_window_, std::nullopt, IsPerPixelTransparent(), false);
             }
         }
     }
@@ -680,15 +689,20 @@ ShmBuffer* WaylandWindow::PrepareBuffer(int width, int height) {
         return nullptr;
     }
     if (!*slot) {
-        *slot = std::make_unique<ShmBuffer>(backend_.GetShm(), width, height, [this] {
-            if (std::exchange(frame_stalled_, false)) {
-                if (needs_geometry_frame_) {
-                    RetryGeometryFrame();
-                } else {
-                    RequestFrame();
+        *slot = std::make_unique<ShmBuffer>(
+            backend_.GetShm(),
+            width,
+            height,
+            [this] {
+                if (std::exchange(frame_stalled_, false)) {
+                    if (needs_geometry_frame_) {
+                        RetryGeometryFrame();
+                    } else {
+                        RequestFrame();
+                    }
                 }
-            }
-        });
+            },
+            IsPerPixelTransparent() ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
         return (*slot)->CanReuse(width, height) ? slot->get() : nullptr;
     }
     return (*slot)->Resize(width, height) ? slot->get() : nullptr;

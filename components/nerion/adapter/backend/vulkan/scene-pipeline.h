@@ -35,7 +35,11 @@ public:
     enum class Phase {
         ALL,
         OPAQUE_DRAW,
-        TRANSMISSION
+        TRANSMISSION,
+        /**
+         * @brief Keep the resumed pass and draw calls, restricting raster coverage for timing.
+         */
+        TRANSMISSION_SINGLE_PIXEL
     };
 
     /**
@@ -171,6 +175,7 @@ private:
      * @param custom Borrowed blend factors and equations for CUSTOM mode.
      * @param alphaCoverage Whether fragment alpha controls multisample coverage.
      * @param normalOutput Whether the shader only evaluates the untextured normal material.
+     * @param extendedPbr Whether this draw requires optional PBR lobes or dispersion.
      */
     void CreateRaster(
         VkRenderPass               renderPass,
@@ -195,7 +200,8 @@ private:
         bool                       biased        = false,
         const MaterialCustomBlend* custom        = nullptr,
         bool                       alphaCoverage = false,
-        bool                       normalOutput  = false);
+        bool                       normalOutput  = false,
+        bool                       extendedPbr   = false);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.

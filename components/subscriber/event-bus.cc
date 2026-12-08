@@ -13,7 +13,6 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 
 namespace XOS::Subscriber {
@@ -21,10 +20,61 @@ namespace XOS::Subscriber {
 namespace {
 
 /**
- * @brief A queued dispatch carrying its registry, event type, and owned payload.
+ * @brief A queued dispatch with storage for a trivial payload or an external owner.
  */
-using PostedEvent =
-    std::tuple<std::shared_ptr<Detail::BusState>, std::type_index, std::shared_ptr<const void>>;
+class PostedEvent final {
+public:
+
+    /**
+     * @brief Retain an externally owned event.
+     * @param state Registry that receives the event.
+     * @param type Exact type of the payload.
+     * @param owned Payload ownership transferred from the posting call.
+     */
+    PostedEvent(
+        std::shared_ptr<Detail::BusState> state,
+        std::type_index                   type,
+        std::shared_ptr<const void>       owned) noexcept
+        : state_(std::move(state)), type_(type), owned_(std::move(owned)), payload_(owned_.get()) {
+    }
+
+    /**
+     * @brief Copy a trivial event into the queue item.
+     * @param state Registry that receives the event.
+     * @param type Exact type of the payload.
+     * @param payload Source event to copy immediately.
+     * @param copy Trivial placement copy for the event's type.
+     */
+    PostedEvent(
+        std::shared_ptr<Detail::BusState> state,
+        std::type_index                   type,
+        const void*                       payload,
+        Detail::InlinePostCopy            copy) noexcept
+        : state_(std::move(state)), type_(type), copy_(copy), payload_(copy_(storage_, payload)) {
+    }
+
+    /**
+     * @brief Move the owner or reconstruct the inline event in its destination storage.
+     * @param other Queue item being removed or relocated.
+     */
+    PostedEvent(PostedEvent&& other) noexcept
+        : state_(std::move(other.state_)),
+          type_(other.type_),
+          owned_(std::move(other.owned_)),
+          copy_(other.copy_),
+          payload_(copy_ ? copy_(storage_, other.payload_) : owned_.get()) {
+    }
+
+    // Keep the registry pinned, the event type available, and any external payload owned.
+    std::shared_ptr<Detail::BusState> state_;
+    std::type_index                   type_;
+    std::shared_ptr<const void>       owned_;
+
+    // Reconstruct inline payloads with their concrete type whenever a queue item moves.
+    Detail::InlinePostCopy copy_ = nullptr;
+    alignas(std::max_align_t) std::byte storage_[Detail::kInlinePostBytes];
+    const void* payload_;
+};
 
 /**
  * @brief Thread-local FIFO with one inline slot for the common single-successor case.
@@ -42,18 +92,20 @@ struct PendingPosts {
 
     /**
      * @brief Append an event behind the current pending work.
-     * @param item Owned event to move into the queue.
+     * @tparam Args Parameters of a queued event constructor.
+     * @param args Registry, type, and payload ownership or inline copy arguments.
      * @throws std::bad_alloc If a burst needs additional storage.
      */
-    void Push(PostedEvent&& item) {
+    template <class... Args>
+    void Push(Args&&... args) {
         if (!next_) {
-            next_.emplace(std::move(item));
+            next_.emplace(std::forward<Args>(args)...);
             return;
         }
         if (!overflow_) {
             overflow_.emplace();
         }
-        overflow_->push_back(std::move(item));
+        overflow_->emplace_back(std::forward<Args>(args)...);
     }
 
     /**
@@ -72,6 +124,15 @@ struct PendingPosts {
         return item;
     }
 };
+
+/**
+ * @brief Access the active drain pointer for the current thread.
+ * @return Thread-local pointer slot, null outside a drain.
+ */
+PendingPosts*& CurrentPosts() noexcept {
+    thread_local PendingPosts* queue = nullptr;
+    return queue;
+}
 
 }  // namespace
 
@@ -145,17 +206,17 @@ Subscription EventBus::Register(
         return {};
     }
 
-    auto&      registry = *state->registry_;
-    const auto found    = registry.find(listener->type_);
-    if (found == registry.end()) {
-        registry.emplace(listener->type_, Detail::ListenerList{{listener}});
+    auto& registry         = *state->registry_;
+    auto [entry, inserted] = registry.try_emplace(listener->type_);
+    auto& list             = entry->second;
+    list.Append(listener);
+    if (inserted) {
         if (registry.size() == 1) {
             state->has_listeners_.store(true);
         }
     } else {
-        found->second.entries_.push_back(listener);
-        retired                 = std::move(found->second.snapshot_);
-        found->second.observed_ = false;
+        retired        = std::move(list.snapshot_);
+        list.observed_ = false;
     }
     return Subscription(listener);
 }
@@ -165,36 +226,39 @@ Subscription EventBus::Register(
  * @param owner Registry borrowed until the event can be dispatched.
  * @param type Type used to select the registrations.
  * @param event Address of the original event payload.
+ * @param alreadyPinned Whether the caller keeps the registry alive through delivery.
  * @throws std::bad_alloc If a changed listener list cannot be snapshotted.
  * @throws The first exception thrown by an invoked callback.
  */
 void EventBus::Dispatch(
     const std::shared_ptr<Detail::BusState>& owner,
     std::type_index                          type,
-    const void*                              event) {
+    const void*                              event,
+    bool                                     alreadyPinned) {
     if (!owner->has_listeners_.load()) {
         return;
     }
 
     // Retain the registry before callbacks can destroy the public bus handle.
-    const auto state = owner;
+    const auto pin   = alreadyPinned ? std::shared_ptr<Detail::BusState>{} : owner;
+    auto&      state = *owner;
     // Pin a single listener directly and share immutable snapshots for larger lists.
     std::shared_ptr<Detail::Listener>                    single;
     std::shared_ptr<const Detail::ListenerList::Entries> snapshot;
     Detail::ListenerList::Entries                        transient;
     {
-        const std::lock_guard lock(state->mutex_);
-        if (!state->registry_) {
+        const std::lock_guard lock(state.mutex_);
+        if (!state.registry_) {
             return;
         }
-        auto&      registry = *state->registry_;
+        auto&      registry = *state.registry_;
         const auto found    = registry.find(type);
         if (found == registry.end()) {
             return;
         }
         auto& list = found->second;
-        if (list.entries_.size() == 1) {
-            single = list.entries_.front();
+        if (list.single_) {
+            single = list.single_;
         } else if (!list.observed_) {
             // A list that changes for every publish only needs a temporary copy.
             transient      = list.entries_;
@@ -215,10 +279,11 @@ void EventBus::Dispatch(
     const auto listeners = single ? std::span(&std::as_const(single), 1)
                                   : std::span(snapshot ? *snapshot : std::as_const(transient));
     for (const auto& listener : listeners) {
-        if (state->closed_.load()) {
+        // The mutex publishes the snapshot. The flags only invalidate selected entries.
+        if (state.closed_.load(std::memory_order_relaxed)) {
             break;
         }
-        if (!listener->active_.load()) {
+        if (!listener->active_.load(std::memory_order_relaxed)) {
             continue;
         }
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
@@ -241,6 +306,27 @@ void EventBus::Dispatch(
 }
 
 /**
+ * @brief Use the caller's trivial payload now or construct it directly in the active queue.
+ * @param state Registry pinned until the event is dispatched.
+ * @param type Exact type of the event.
+ * @param event Address of the trivial value.
+ * @param copy Placement constructor for deferred values.
+ * @throws std::bad_alloc If the queue or a dispatch snapshot cannot be allocated.
+ * @throws The first dispatch failure after the queue has drained.
+ */
+void EventBus::EnqueueInline(
+    std::shared_ptr<Detail::BusState> state,
+    std::type_index                   type,
+    const void*                       event,
+    Detail::InlinePostCopy            copy) {
+    if (auto* pending = CurrentPosts()) {
+        pending->Push(std::move(state), type, event, copy);
+        return;
+    }
+    DrainPosts(state, type, event, {});
+}
+
+/**
  * @brief Drain owned deliveries iteratively across buses on the current posting thread.
  * @param state Target bus registry for this delivery.
  * @param type Exact type stored by the owned payload.
@@ -249,38 +335,62 @@ void EventBus::Dispatch(
  * @throws The first dispatch failure after the queue has drained.
  */
 void EventBus::Enqueue(
-    const std::shared_ptr<Detail::BusState>& state,
-    std::type_index                          type,
-    std::shared_ptr<const void>              event) {
+    std::shared_ptr<Detail::BusState> state,
+    std::type_index                   type,
+    std::shared_ptr<const void>       event) {
     // Each item pins its registry and payload until delivery or discard.
-    thread_local PendingPosts* pending = nullptr;
-    if (pending) {
-        pending->Push({state, type, std::move(event)});
+    if (auto* pending = CurrentPosts()) {
+        pending->Push(std::move(state), type, std::move(event));
         return;
     }
+    const void* payload = event.get();
+    DrainPosts(state, type, payload, std::move(event));
+}
 
-    // Install the stack-owned queue before invoking the first event's callbacks.
-    PendingPosts queue;
-    queue.Push({state, type, std::move(event)});
-    pending = &queue;
+/**
+ * @brief Dispatch the initial event directly, followed by any deferred events in FIFO order.
+ * @param state Registry pinned by the caller for the initial dispatch.
+ * @param type Exact type of the initial event.
+ * @param event Initial payload valid through its dispatch.
+ * @param owned Optional owner for the initial payload.
+ * @throws The first dispatch failure after draining all queued work.
+ */
+void EventBus::DrainPosts(
+    const std::shared_ptr<Detail::BusState>& state,
+    std::type_index                          type,
+    const void*                              event,
+    std::shared_ptr<const void>              owned) {
+    // The stack queue only needs a slot when user code actually defers an event.
+    PendingPosts   queue;
+    PendingPosts*& pending = CurrentPosts();
+    pending                = &queue;
 
-    // Removing each item before dispatch lets callbacks append safely to the same queue.
+    // Save the first failure in this drain while allowing all later events to run.
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     std::exception_ptr firstFailure;
 #endif
-    while (queue.next_) {
-        auto [target, eventType, payload] = queue.Pop();
+    const auto dispatch = [&](const std::shared_ptr<Detail::BusState>& registry,
+                              std::type_index                          key,
+                              const void*                              payload) {
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
         try {
-            Dispatch(target, eventType, payload.get());
+            Dispatch(registry, key, payload, true);
         } catch (...) {
             if (!firstFailure) {
                 firstFailure = std::current_exception();
             }
         }
 #else
-        Dispatch(target, eventType, payload.get());
+        Dispatch(registry, key, payload, true);
 #endif
+    };
+    dispatch(state, type, event);
+
+    // A payload destructor may post too. Keep the queue active while destroying each payload.
+    owned.reset();
+    while (queue.next_) {
+        const auto item = queue.Pop();
+        dispatch(item.state_, item.type_, item.payload_);
     }
     pending = nullptr;
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)

@@ -1,4 +1,5 @@
 board := virt
+user_machine := 40
 platform := arm-common
 triple := armv7a-none-eabi
 cpu := -mcpu=cortex-a15 -mfloat-abi=soft -marm

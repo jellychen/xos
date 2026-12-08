@@ -10,7 +10,7 @@
 #include "../../backend-internal.h"
 
 #if defined(NXR_PLATFORM_HAS_TRAY_PIXBUF)
-#include "../../../../../common/files/util.h"
+#include "common/files/util.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 

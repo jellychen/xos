@@ -22,8 +22,9 @@ namespace XOS::UI::Detail {
 
 /**
  * @brief Create the native layer and share its device and queue with Skia.
+ * @param opaque True when Core Animation can composite the drawable as opaque.
  */
-MetalRenderer::MetalRenderer() {
+MetalRenderer::MetalRenderer(bool opaque) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     queue_ = [device newCommandQueue];
     if (!queue_) {
@@ -40,7 +41,7 @@ MetalRenderer::MetalRenderer() {
     layer_ = [CAMetalLayer layer];
     layer_.device = device;
     layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
-    layer_.opaque = YES;
+    layer_.opaque = opaque;
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (color) {
         layer_.colorspace = color;

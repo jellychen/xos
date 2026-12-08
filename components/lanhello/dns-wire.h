@@ -18,6 +18,31 @@
 namespace XOS::LanHello::Detail {
 
 /**
+ * @brief Publications requested by one validated multicast DNS query.
+ */
+struct PublicationQuestions {
+    /** @brief Whether the query requests every LanHello instance. */
+    bool browse_all_ = false;
+
+    /** @brief Targets of direct service or host questions. */
+    std::vector<std::string> ids_;
+
+    /**
+     * @brief Check whether a publication should reply.
+     * @param id Instance identifier.
+     * @return True for a service browse or a direct question for this device.
+     */
+    [[nodiscard]] bool Matches(std::string_view id) const noexcept;
+};
+
+/**
+ * @brief Parse questions once for all publications sharing the multicast socket.
+ * @param packet Complete DNS datagram.
+ * @return Matching targets, empty for unrelated or malformed packets.
+ */
+[[nodiscard]] PublicationQuestions ReadPublicationQuestions(std::string_view packet);
+
+/**
  * @brief Encode a multicast PTR question for the LanHello service.
  * @return DNS wire packet with a zero transaction identifier.
  */

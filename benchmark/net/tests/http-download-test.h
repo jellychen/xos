@@ -1,6 +1,7 @@
 #ifndef NXR_NET_TEST_HTTP_DOWNLOAD_TEST_H
 #define NXR_NET_TEST_HTTP_DOWNLOAD_TEST_H
 
+#include "async-callback-test.h"
 #include "../../../components/net/protocol/http/downloader.h"
 #include <common/diagnostics/source-location.h>
 #include <common/files/temporary-directory.h>
@@ -101,6 +102,15 @@ inline void TestHttpDownloads(const ClientOptions& options, bool testLargeFile =
     serial.max_concurrent_requests_ = 1;
     serial.max_pending_operations_ = 1;
     HttpDownloader downloader(serial);
+    Expect(CallbackResult<Response>([&](auto callback) {
+               return downloader.DownloadToMemoryWithCallback("/download-binary", std::move(callback));
+           }).body_ == binary, "Memory download callback changed binary data");
+    CallbackResult<void>([&](auto callback) {
+        return downloader.DownloadToFileWithCallback("/download-binary", destination, std::move(callback));
+    });
+    CallbackError<Response>([&](auto callback) {
+        return downloader.DownloadToMemoryWithCallback("/missing", std::move(callback));
+    }, ErrorKind::HTTP);
     const auto readFile = [](const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);
         Expect(static_cast<bool>(file), "download destination could not be opened");

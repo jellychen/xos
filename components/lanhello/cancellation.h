@@ -6,10 +6,14 @@
 #ifndef XOS_LANHELLO_CANCELLATION_H
 #define XOS_LANHELLO_CANCELLATION_H
 
-#include <atomic>
 #include <memory>
 
 namespace XOS::LanHello {
+
+namespace Detail {
+class IoWakeup;
+class ScanReactor;
+}
 
 /**
  * @brief Cancels a scan from any thread. Copies share the same cancellation state.
@@ -18,26 +22,36 @@ class Cancellation final {
 public:
 
     /**
-     * @brief Request early completion of scans using this cancellation object.
+     * @brief Create a fresh cancellation handle.
      */
-    void Cancel() const noexcept {
-        canceled_->store(true, std::memory_order_relaxed);
-    }
+    Cancellation();
 
     /**
-     * @brief Check whether cancellation was requested.
+     * @brief Request early completion of every scan using this handle.
+     */
+    void Cancel() const noexcept;
+
+    /**
+     * @brief Check whether cancellation has been requested.
      * @return True after Cancel has been called on any copy.
      */
-    [[nodiscard]] bool IsCanceled() const noexcept {
-        return canceled_->load(std::memory_order_relaxed);
-    }
+    [[nodiscard]] bool IsCanceled() const noexcept;
 
 private:
 
+    friend class Detail::ScanReactor;
+    struct State;
+
     /**
-     * @brief Shared flag whose lifetime extends to any worker holding a copy.
+     * @brief Attach the shared I/O loop that must wake on cancellation.
+     * @param wake Reactor notification channel.
      */
-    const std::shared_ptr<std::atomic<bool>> canceled_ = std::make_shared<std::atomic<bool>>(false);
+    void Bind(const std::shared_ptr<Detail::IoWakeup>& wake) const;
+
+    /**
+     * @brief Shared state kept alive by both the caller and accepted scans.
+     */
+    const std::shared_ptr<State> state_;
 };
 
 }  // namespace XOS::LanHello

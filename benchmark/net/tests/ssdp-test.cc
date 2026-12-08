@@ -3,6 +3,7 @@
  * @brief Checks discovery routing, bounded parsing, deadlines and callback delivery.
  */
 
+#include "async-callback-test.h"
 #include <net/core/error.h>
 #include <net/net.h>
 
@@ -59,6 +60,9 @@ void CheckDiscovery(std::uint16_t port) {
         .max_results_   = 2};
     CheckDevices(SsdpClient::Discover(options));
     CheckDevices(SsdpClient::DiscoverAsync(options).get());
+    CheckDevices(TestSupport::CallbackResult<SsdpClient::Devices>([&](auto callback) {
+        return SsdpClient::DiscoverWithCallback(std::move(callback), options);
+    }));
 
     const auto      caller = std::this_thread::get_id();
     std::thread::id callbackThread;

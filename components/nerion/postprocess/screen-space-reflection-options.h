@@ -31,6 +31,18 @@ struct ScreenSpaceReflectionOptions {
      * @brief Cap full-resolution depth samples along each reflected ray, from 8 to 64.
      */
     unsigned max_steps_{32};
+
+    /**
+     * @brief Trace at full (1) or half (2) of each View dimension.
+     * @details Half resolution uses depth and normal guidance when reconstructing the result.
+     */
+    unsigned downsample_{1};
+
+    /**
+     * @brief Blend compatible reflected light from the previous update, from 0 to 0.95.
+     * @details Zero disables history. A current ray must still hit before history can contribute.
+     */
+    float history_weight_{};
 };
 
 }  // namespace XOS::Nerion

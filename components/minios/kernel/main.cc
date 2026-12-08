@@ -8,6 +8,12 @@
 #include "arch/platform.h"
 #include "kernel/console.h"
 #include "kernel/shell.h"
+#if defined(MINIOS_EMBEDDED_SYSTEM)
+#include "fs/rom.h"
+
+extern "C" const unsigned char MiniOSEmbeddedRom[];
+extern "C" const unsigned char MiniOSEmbeddedRomEnd[];
+#endif
 #if defined(MINIOS_HAS_POSIX)
 #include "arch/arm64/boot-info.h"
 #include "process/process.h"
@@ -33,6 +39,13 @@ extern "C" [[noreturn]] void MiniOSMain() noexcept {
     InitializeProcesses();
 #endif
     WriteText("MiniOS " MINIOS_ARCH_NAME "\n");
+#if defined(MINIOS_EMBEDDED_SYSTEM)
+    const size_t bytes = reinterpret_cast<uintptr_t>(MiniOSEmbeddedRomEnd) -
+                         reinterpret_cast<uintptr_t>(MiniOSEmbeddedRom);
+    if (!MountRomFiles(MiniOSEmbeddedRom, bytes)) {
+        WriteText("MiniOS: invalid /bin system image\n");
+    }
+#endif
 #if defined(MINIOS_HAS_POSIX)
     if (IsUefiBoot()) {
         WriteText("boot: UEFI\n");

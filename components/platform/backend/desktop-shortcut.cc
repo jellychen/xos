@@ -5,7 +5,7 @@
 
 #include "desktop-shortcut-internal.h"
 #include "backend-internal.h"
-#include "../../../common/files/util.h"
+#include "common/files/util.h"
 
 #include <algorithm>
 
@@ -60,7 +60,7 @@ Result<DesktopShortcutResult> Backend::CreateDesktopShortcut(
         return Error{ErrorCode::INVALID_ARGUMENT, "The shortcut target must be an absolute path"};
     }
 #if defined(NXR_PLATFORM_HAS_DESKTOP_SHORTCUT)
-    return Internal::CreateNativeDesktopShortcut(*this, options);
+    return Internal::InvokeNative(Internal::CreateNativeDesktopShortcut, *this, options);
 #else
     return Internal::Unsupported();
 #endif
@@ -80,9 +80,10 @@ ActionResult Backend::HasDesktopShortcut(
             ErrorCode::INVALID_ARGUMENT, "A valid shortcut name and completion are required"};
     }
 #if defined(NXR_PLATFORM_HAS_ASYNC_DESKTOP_SHORTCUT_QUERY)
-    return Internal::RequestNativeDesktopShortcutPresence(name, std::move(completion));
+    return Internal::InvokeNative(
+        Internal::RequestNativeDesktopShortcutPresence, name, std::move(completion));
 #elif defined(NXR_PLATFORM_HAS_DESKTOP_SHORTCUT)
-    auto result = Internal::ReadNativeDesktopShortcut(*this, name);
+    auto result = Internal::InvokeNative(Internal::ReadNativeDesktopShortcut, *this, name);
     if (const auto* error = std::get_if<Error>(&result)) {
         return *error;
     }

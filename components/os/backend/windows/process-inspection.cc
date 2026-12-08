@@ -5,7 +5,7 @@
 
 #include "../process-inspection.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <array>
 #include <limits>

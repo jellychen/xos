@@ -4,6 +4,7 @@
  */
 
 #include "abi/syscall.h"
+#include "abi/scheduler.h"
 #include "abi/futex.h"
 #include "user/display.h"
 #include "user/thread-word.h"
@@ -38,6 +39,35 @@
 namespace {
 
 using XOS::MiniOS::Abi::Syscall;
+using XOS::MiniOS::Abi::IsSchedulingPolicy;
+using XOS::MiniOS::Abi::IsSchedulingPriority;
+using XOS::MiniOS::Abi::kSchedMaximumPriority;
+
+// Keep the original integer attribute representation and the detach state in bit zero.
+constexpr int kAttrDetached      = PTHREAD_CREATE_DETACHED;
+constexpr int kAttrExplicit      = 1 << 1;
+constexpr int kAttrRoundRobin    = 1 << 2;
+constexpr int kAttrPriorityShift = 3;
+constexpr int kAttrPriorityMask  = 0x7f << kAttrPriorityShift;
+constexpr int kAttrMask = kAttrDetached | kAttrExplicit | kAttrRoundRobin | kAttrPriorityMask;
+
+/**
+ * @brief Checks an initialized, non-destroyed thread attribute object.
+ * @param attributes Thread attributes to validate.
+ * @return True when the object carries only supported flags and priority bits.
+ */
+bool HasThreadAttributes(const pthread_attr_t* attributes) noexcept {
+    return attributes != nullptr && (*attributes & ~kAttrMask) == 0;
+}
+
+/**
+ * @brief Reads the policy stored in a thread attribute value.
+ * @param attributes Encoded thread attributes.
+ * @return Ordinary or round-robin scheduling policy.
+ */
+int ThreadAttributePolicy(pthread_attr_t attributes) noexcept {
+    return (attributes & kAttrRoundRobin) != 0 ? SCHED_RR : SCHED_OTHER;
+}
 
 /**
  * @brief Calls the MiniOS SVC entry with up to six arguments.
@@ -302,10 +332,10 @@ extern "C" int pthread_attr_destroy(pthread_attr_t* attributes) noexcept {
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state) noexcept {
-    if (attributes == nullptr || state == nullptr) {
+    if (!HasThreadAttributes(attributes) || state == nullptr) {
         return EINVAL;
     }
-    *state = *attributes;
+    *state = *attributes & kAttrDetached;
     return 0;
 }
 
@@ -316,11 +346,103 @@ extern "C" int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int
  * @return Zero or a positive error number.
  */
 extern "C" int pthread_attr_setdetachstate(pthread_attr_t* attributes, int state) noexcept {
-    if (attributes == nullptr ||
+    if (!HasThreadAttributes(attributes) ||
         (state != PTHREAD_CREATE_JOINABLE && state != PTHREAD_CREATE_DETACHED)) {
         return EINVAL;
     }
-    *attributes = state;
+    *attributes = (*attributes & ~kAttrDetached) | state;
+    return 0;
+}
+
+/**
+ * @brief Reads the scheduling inheritance mode.
+ * @param attributes Initialized thread attributes.
+ * @param mode Receives the stored mode.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_getinheritsched(const pthread_attr_t* attributes, int* mode) noexcept {
+    if (!HasThreadAttributes(attributes) || mode == nullptr) {
+        return EINVAL;
+    }
+    *mode = (*attributes & kAttrExplicit) != 0 ? PTHREAD_EXPLICIT_SCHED : PTHREAD_INHERIT_SCHED;
+    return 0;
+}
+
+/**
+ * @brief Selects the scheduling inheritance mode.
+ * @param attributes Initialized thread attributes.
+ * @param mode Requested inheritance mode.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_setinheritsched(pthread_attr_t* attributes, int mode) noexcept {
+    if (!HasThreadAttributes(attributes) ||
+        (mode != PTHREAD_INHERIT_SCHED && mode != PTHREAD_EXPLICIT_SCHED)) {
+        return EINVAL;
+    }
+    *attributes =
+        (*attributes & ~kAttrExplicit) | (mode == PTHREAD_EXPLICIT_SCHED ? kAttrExplicit : 0);
+    return 0;
+}
+
+/**
+ * @brief Returns the policy stored for explicit scheduling.
+ * @param attributes Initialized thread attributes.
+ * @param policy Receives the stored policy.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_getschedpolicy(const pthread_attr_t* attributes, int* policy) noexcept {
+    if (!HasThreadAttributes(attributes) || policy == nullptr) {
+        return EINVAL;
+    }
+    *policy = ThreadAttributePolicy(*attributes);
+    return 0;
+}
+
+/**
+ * @brief Stores a supported scheduling policy.
+ * @param attributes Initialized thread attributes.
+ * @param policy Requested scheduling policy.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_setschedpolicy(pthread_attr_t* attributes, int policy) noexcept {
+    if (!HasThreadAttributes(attributes) || !IsSchedulingPolicy(policy)) {
+        return EINVAL;
+    }
+    *attributes = (*attributes & ~kAttrRoundRobin) | (policy == SCHED_RR ? kAttrRoundRobin : 0);
+    return 0;
+}
+
+/**
+ * @brief Returns the stored priority for explicit scheduling.
+ * @param attributes Initialized thread attributes.
+ * @param parameters Receives the stored priority.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_getschedparam(
+    const pthread_attr_t* attributes,
+    sched_param*          parameters) noexcept {
+    if (!HasThreadAttributes(attributes) || parameters == nullptr) {
+        return EINVAL;
+    }
+    parameters->sched_priority = (*attributes & kAttrPriorityMask) >> kAttrPriorityShift;
+    return 0;
+}
+
+/**
+ * @brief Stores a priority in the range of the attribute object's policy.
+ * @param attributes Initialized thread attributes.
+ * @param parameters Requested priority.
+ * @return Zero or a positive error number.
+ */
+extern "C" int pthread_attr_setschedparam(
+    pthread_attr_t*    attributes,
+    const sched_param* parameters) noexcept {
+    if (!HasThreadAttributes(attributes) || parameters == nullptr ||
+        !IsSchedulingPriority(ThreadAttributePolicy(*attributes), parameters->sched_priority)) {
+        return EINVAL;
+    }
+    *attributes =
+        (*attributes & ~kAttrPriorityMask) | (parameters->sched_priority << kAttrPriorityShift);
     return 0;
 }
 
@@ -337,16 +459,27 @@ extern "C" int pthread_create(
     const pthread_attr_t* attributes,
     void* (*start)(void*),
     void* argument) noexcept {
-    const int state = attributes == nullptr ? PTHREAD_CREATE_JOINABLE : *attributes;
-    if (state != PTHREAD_CREATE_JOINABLE && state != PTHREAD_CREATE_DETACHED) {
+    if (attributes != nullptr && !HasThreadAttributes(attributes)) {
         return EINVAL;
     }
+    const int  value    = attributes == nullptr ? PTHREAD_CREATE_JOINABLE : *attributes;
+    const bool detached = (value & kAttrDetached) != 0;
+    Syscall    call     = detached ? Syscall::CREATE_DETACHED_THREAD : Syscall::CREATE_THREAD;
+    const int  priority = (value & kAttrPriorityMask) >> kAttrPriorityShift;
+    if ((value & kAttrExplicit) != 0) {
+        if (!IsSchedulingPriority(ThreadAttributePolicy(value), priority)) {
+            return EINVAL;
+        }
+        call = Syscall::CREATE_THREAD_SCHEDULED;
+    }
     return static_cast<int>(-Invoke(
-        state == PTHREAD_CREATE_DETACHED ? Syscall::CREATE_DETACHED_THREAD : Syscall::CREATE_THREAD,
+        call,
         reinterpret_cast<uintptr_t>(thread),
         reinterpret_cast<uintptr_t>(EnterThread),
         reinterpret_cast<uintptr_t>(start),
-        reinterpret_cast<uintptr_t>(argument)));
+        reinterpret_cast<uintptr_t>(argument),
+        priority,
+        detached));
 }
 
 /**
@@ -396,7 +529,7 @@ extern "C" int posix_spawn(
     char* const                       argv[],
     char* const                       envp[]) noexcept {
     return static_cast<int>(-Invoke(
-        attributes == nullptr ? Syscall::SPAWN : Syscall::SPAWN_WITH_ATTRIBUTES,
+        attributes == nullptr ? Syscall::SPAWN : Syscall::SPAWN_WITH_SCHEDULING,
         reinterpret_cast<uintptr_t>(pid),
         reinterpret_cast<uintptr_t>(path),
         reinterpret_cast<uintptr_t>(argv),
@@ -454,6 +587,69 @@ extern "C" int posix_spawnattr_setflags(posix_spawnattr_t* attributes, short val
         return EINVAL;
     }
     attributes->flags_ = value;
+    return 0;
+}
+
+/**
+ * @brief Reads the stored spawn scheduling policy.
+ * @param attributes Initialized spawn attributes.
+ * @param policy Receives the stored policy.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_getschedpolicy(
+    const posix_spawnattr_t* attributes,
+    int*                     policy) noexcept {
+    if (attributes == nullptr || policy == nullptr) {
+        return EINVAL;
+    }
+    *policy = attributes->sched_policy_;
+    return 0;
+}
+
+/**
+ * @brief Stores a supported spawn scheduling policy.
+ * @param attributes Initialized spawn attributes.
+ * @param policy Requested scheduling policy.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_setschedpolicy(posix_spawnattr_t* attributes, int policy) noexcept {
+    if (attributes == nullptr || !IsSchedulingPolicy(policy)) {
+        return EINVAL;
+    }
+    attributes->sched_policy_ = policy;
+    return 0;
+}
+
+/**
+ * @brief Reads the stored spawn scheduling priority.
+ * @param attributes Initialized spawn attributes.
+ * @param parameters Receives the stored priority.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_getschedparam(
+    const posix_spawnattr_t* attributes,
+    sched_param*             parameters) noexcept {
+    if (attributes == nullptr || parameters == nullptr) {
+        return EINVAL;
+    }
+    parameters->sched_priority = attributes->sched_priority_;
+    return 0;
+}
+
+/**
+ * @brief Stores a priority for the policy selected when spawning.
+ * @param attributes Initialized spawn attributes.
+ * @param parameters Requested priority.
+ * @return Zero or a positive error number.
+ */
+extern "C" int posix_spawnattr_setschedparam(
+    posix_spawnattr_t* attributes,
+    const sched_param* parameters) noexcept {
+    if (attributes == nullptr || parameters == nullptr || parameters->sched_priority < 0 ||
+        parameters->sched_priority > kSchedMaximumPriority) {
+        return EINVAL;
+    }
+    attributes->sched_priority_ = parameters->sched_priority;
     return 0;
 }
 

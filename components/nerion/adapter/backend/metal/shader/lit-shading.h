@@ -299,9 +299,20 @@ inline constexpr auto litShadingBody = R"shader(
                 float ao = NXR_SAMPLE(propertyMap, NXR_MAP_UV(1)).r;
                 irradiance *= 1.0 + (ao - 1.0) * material[3].w;
             }
+            float3 outgoing = base.rgb * irradiance;
+            if (NxrBasicCubeEnabled(material[5].y, material[10])) {
+                int flags = int(material[10].w);
+                bool captured = (flags & 2) != 0;
+                float3 ray = NxrBasicCubeLookup(worldTangent.xyz, worldBitangent, face, flags,
+                    material[6].xyz, material[7].xyz, material[8].xyz);
+                float3 cube = NxrMaterialCube(environmentMap, environmentMapSampler, ray, captured);
+                float strength = (materialMaps & 128) != 0
+                    ? NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).r : 1.0;
+                outgoing = NxrBasicCubeBlend(outgoing, cube, material[10].z, strength * material[10].x);
+            }
             float visibility = NxrFogVisibility(input.position, lighting.raster.fog,
                                                 (materialMaps & 524288) != 0);
-            color = NxrCoverageColor(float4(base.rgb * irradiance, alpha), lighting.raster.fog,
+            color = NxrCoverageColor(float4(outgoing, alpha), lighting.raster.fog,
                                      visibility, blend || !alphaToCoverage);
         } else {
             float opacity = outputMode == 1 ? material[7].w : 1.0;

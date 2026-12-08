@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_WEBSOCKET_CLIENT_H
 #define NXR_NET_PROTOCOL_WEBSOCKET_CLIENT_H
 
+#include "core/async-callback.h"
 #include "core/stop-token.h"
 #include "core/error.h"
 #include "events.h"
@@ -156,7 +157,49 @@ public:
      */
     void Disconnect();
 
+    /**
+     * @brief Submit an asynchronous WebSocket connect and dispatch its result.
+     * @return Future for callback completion.
+     */
+    std::future<void> ConnectWithCallback(std::string_view url, AsyncCallback<void> callback, WebSocketEvents events = {});
+
+    /**
+     * @brief Submit an asynchronous WebSocket sendtext and dispatch its result.
+     * @return Future for callback completion.
+     */
+    std::future<void> SendTextWithCallback(std::string_view text, AsyncCallback<void> callback);
+
+    /**
+     * @brief Submit an asynchronous WebSocket sendbinary and dispatch its result.
+     * @return Future for callback completion.
+     */
+    std::future<void> SendBinaryWithCallback(std::string_view bytes, AsyncCallback<void> callback);
+
+    /**
+     * @brief Submit an asynchronous WebSocket ping and dispatch its result.
+     * @return Future for callback completion.
+     */
+    std::future<void> PingWithCallback(AsyncCallback<void> callback, std::string_view payload = {});
+
+    /**
+     * @brief Submit an asynchronous WebSocket close and dispatch its result.
+     * @return Future for callback completion.
+     */
+    std::future<void> CloseWithCallback(AsyncCallback<void> callback, std::uint16_t code = 1000, std::string_view reason = {});
+
+    /**
+     * @brief Submit an asynchronous WebSocket receive and dispatch its result.
+     * @return Future for callback completion.
+     */
+    std::future<void> ReceiveWithCallback(AsyncCallback<WebSocketMessage> callback, std::optional<std::chrono::milliseconds> timeout = {});
+
 private:
+
+    /**
+     * @brief Start the upgraded connection with the selected completion endpoint.
+     */
+    void StartConnect(std::string_view url, WebSocketEvents events, Detail::Completion<void> completion);
+
 
     /**
      * @brief Retain the synchronous session for an operation.

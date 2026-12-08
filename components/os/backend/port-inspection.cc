@@ -12,7 +12,7 @@
 #endif
 
 #ifdef NXR_OS_HAS_POSIX
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <netinet/in.h>
 #include <sys/socket.h>

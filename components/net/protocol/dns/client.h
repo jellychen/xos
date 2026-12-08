@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_DNS_CLIENT_H
 #define NXR_NET_PROTOCOL_DNS_CLIENT_H
 
+#include "core/async-callback.h"
 #include "protocol/http/client-options.h"
 #include "response.h"
 #include "protocol/http/request-options.h"
@@ -54,7 +55,35 @@ public:
         DnsType          type    = DnsType::A,
         RequestOptions   options = {}) const;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param name ASCII domain name encoded before returning.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param type Requested record type.
+     * @param options Per-query HTTP deadline, cancellation and headers.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> ResolveWithCallback(
+        std::string_view name,
+        AsyncCallback<DnsResponse> onComplete,
+        DnsType type = DnsType::A,
+        RequestOptions options = {}) const;
+
 private:
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param name ASCII domain name encoded before returning.
+     * @param type Requested record type.
+     * @param options Per-query HTTP deadline, cancellation and headers.
+     * @param completion Owned result endpoint.
+     */
+    void StartResolve(
+        std::string_view name,
+        DnsType type,
+        RequestOptions options,
+        Detail::Completion<DnsResponse> completion) const;
+
 
     struct Impl;
 

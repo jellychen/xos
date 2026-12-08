@@ -15,7 +15,7 @@
 
 #include <EGL/eglext.h>
 
-#include <vector>
+#include <algorithm>
 
 namespace XOS::UI::Detail {
 namespace {
@@ -30,21 +30,25 @@ constexpr GrGLenum kRgb8 = 0x8051;
  */
 constexpr GrGLenum kRgba8 = 0x8058;
 
+/**
+ * @brief Query a configuration attribute, using a negative result for an EGL failure.
+ * @param display EGL display that owns the configuration.
+ * @param config Candidate window configuration.
+ * @param key EGL configuration attribute.
+ * @return Attribute value or -1 when EGL cannot report it.
+ */
+EGLint GetAttribute(EGLDisplay display, EGLConfig config, EGLint key) {
+    EGLint value = -1;
+    return eglGetConfigAttrib(display, config, key, &value) ? value : -1;
 }
 
 /**
- * @brief Match the window visual and create an EGL window framebuffer.
- * @param display Initialized EGL platform display.
- * @param nativeWindow Native window handle consumed by EGL.
- * @param visual Required native visual, or empty for Wayland.
- * @param allowPacedSwap True when the platform can use a one-tick EGL swap interval.
+ * @brief Enumerate window configurations that Skia can wrap as RGB8 or RGBA8.
+ * @param display Initialized EGL display.
+ * @param requireAlpha True to require eight-bit alpha.
+ * @return Configurations in EGL preference order.
  */
-EglRenderer::EglRenderer(
-    EGLDisplay display,
-    void* nativeWindow,
-    std::optional<EGLint> visual,
-    bool allowPacedSwap)
-    : display_(display) {
+std::vector<EGLConfig> GetWindowConfigs(EGLDisplay display, bool requireAlpha) {
     const EGLint attributes[]{
         EGL_SURFACE_TYPE,
         EGL_WINDOW_BIT,
@@ -56,36 +60,59 @@ EglRenderer::EglRenderer(
         8,
         EGL_BLUE_SIZE,
         8,
+        EGL_ALPHA_SIZE,
+        requireAlpha ? 8 : 0,
+        EGL_SAMPLES,
+        0,
         EGL_NONE};
     EGLint count = 0;
-    if (display_ == EGL_NO_DISPLAY || !eglChooseConfig(display_, attributes, nullptr, 0, &count) ||
+    if (display == EGL_NO_DISPLAY || !eglChooseConfig(display, attributes, nullptr, 0, &count) ||
         count <= 0) {
-        return;
+        return {};
     }
     std::vector<EGLConfig> configs(count);
-    if (!eglChooseConfig(display_, attributes, configs.data(), count, &count)) {
-        return;
+    if (!eglChooseConfig(display, attributes, configs.data(), count, &count)) {
+        return {};
     }
+    configs.resize(count);
+    std::erase_if(configs, [&](EGLConfig config) {
+        const auto get   = [&](EGLint key) { return GetAttribute(display, config, key); };
+        const auto alpha = get(EGL_ALPHA_SIZE);
+        return (alpha != 8 && (requireAlpha || alpha != 0)) || get(EGL_SAMPLES) != 0 ||
+               get(EGL_RED_SIZE) != 8 || get(EGL_GREEN_SIZE) != 8 || get(EGL_BLUE_SIZE) != 8 ||
+               get(EGL_STENCIL_SIZE) < 0;
+    });
+    return configs;
+}
+}
+
+/**
+ * @brief Match the window visual and create an EGL window framebuffer.
+ * @param display Initialized EGL platform display.
+ * @param nativeWindow Native window handle consumed by EGL.
+ * @param visual Required native visual, or empty for Wayland.
+ * @param requireAlpha True to preserve the framebuffer's per-pixel alpha.
+ * @param allowPacedSwap True when the platform can use a one-tick EGL swap interval.
+ */
+EglRenderer::EglRenderer(
+    EGLDisplay            display,
+    void*                 nativeWindow,
+    std::optional<EGLint> visual,
+    bool                  requireAlpha,
+    bool                  allowPacedSwap)
+    : display_(display) {
+    const auto configs = GetWindowConfigs(display_, requireAlpha);
     // Prefer immediate swaps so the window's native frame clock controls pacing.
     for (EGLint swapInterval = 0; swapInterval <= static_cast<EGLint>(allowPacedSwap);
          ++swapInterval) {
-        for (int index = 0; index < count; ++index) {
-            const auto config = configs[index];
-            const auto get    = [&](EGLint key) {
-                EGLint value = -1;
-                return eglGetConfigAttrib(display_, config, key, &value) ? value : -1;
-            };
+        for (const auto config : configs) {
+            const auto get = [&](EGLint key) { return GetAttribute(display_, config, key); };
             if ((visual && get(EGL_NATIVE_VISUAL_ID) != *visual) ||
-                get(EGL_MIN_SWAP_INTERVAL) != swapInterval ||
-                get(EGL_SAMPLES) != 0 || get(EGL_RED_SIZE) != 8 || get(EGL_GREEN_SIZE) != 8 ||
-                get(EGL_BLUE_SIZE) != 8) {
+                get(EGL_MIN_SWAP_INTERVAL) != swapInterval) {
                 continue;
             }
             const auto alpha   = get(EGL_ALPHA_SIZE);
             const auto stencil = get(EGL_STENCIL_SIZE);
-            if ((alpha != 0 && alpha != 8) || stencil < 0) {
-                continue;
-            }
             drawable_ = eglCreatePlatformWindowSurface(display_, config, nativeWindow, nullptr);
             if (drawable_ != EGL_NO_SURFACE) {
                 window_format_        = alpha ? kRgba8 : kRgb8;
@@ -96,6 +123,23 @@ EglRenderer::EglRenderer(
             }
         }
     }
+}
+
+/**
+ * @brief Find X11 visual IDs that can use a Skia-compatible RGBA8 window configuration.
+ * @param display Initialized EGL display, potentially unavailable.
+ * @return Visual IDs suitable for matching against XRender's ARGB32 format.
+ */
+std::vector<EGLint> EglRenderer::GetAlphaVisuals(EGLDisplay display) {
+    std::vector<EGLint> visuals;
+    for (const auto config : GetWindowConfigs(display, true)) {
+        const auto visual   = GetAttribute(display, config, EGL_NATIVE_VISUAL_ID);
+        const auto interval = GetAttribute(display, config, EGL_MIN_SWAP_INTERVAL);
+        if (visual > 0 && interval >= 0 && interval <= 1) {
+            visuals.push_back(visual);
+        }
+    }
+    return visuals;
 }
 
 /**

@@ -99,6 +99,27 @@ void TestEmptyBusTransitions() {
 }
 
 /**
+ * @brief Verify that shrinking and regrowing a listener list preserves registration order.
+ */
+void TestListenerListTransitions() {
+    EventBus         bus;
+    std::vector<int> calls;
+    auto             first = bus.Subscribe<int>([&](int) { calls.push_back(1); });
+    auto             last  = bus.Subscribe<int>([&](int) { calls.push_back(2); });
+
+    // Publish twice to establish a cached snapshot before shrinking its authoritative list.
+    bus.Publish(0);
+    bus.Publish(0);
+    first.Unsubscribe();
+    bus.Publish(0);
+    first = bus.Subscribe<int>([&](int) { calls.push_back(3); });
+    bus.Publish(0);
+    first.Unsubscribe();
+    bus.Publish(0);
+    Require(calls == std::vector{1, 2, 1, 2, 2, 2, 3, 2}, "Listener-list order changed");
+}
+
+/**
  * @brief Verify self-removal, removal of a pending listener, and nested same-type publishes.
  */
 void TestReentrantDelivery() {
@@ -428,6 +449,38 @@ void TestPostedOwnershipAndFailure() {
     Require(calls == std::vector{1, 2, 3}, "Posts were lost or reordered");
 }
 
+/**
+ * @brief Verify stack-backed post ownership and reentry from an owned payload's destructor.
+ */
+void TestPostedLifetimeAndOrder() {
+    EventBus         bus;
+    std::vector<int> calls;
+    int              original = 1;
+    auto             listener = bus.Subscribe<int>([&](const int& value) {
+        original = 0;
+        calls.push_back(value);
+        if (value == 1) {
+            int successor = 3;
+            bus.Post(successor);
+            successor = 0;
+        }
+    });
+    bus.Post(original);
+    Require(calls == std::vector{1, 3}, "Post borrowed the caller's data");
+    calls.clear();
+    original = 1;
+
+    // The root payload's destructor posts after event 1 was queued, but before it runs.
+    auto deleter = [&](int* value) {
+        bus.Post(*value);
+        delete value;
+    };
+    using Owned  = std::unique_ptr<int, decltype(deleter)>;
+    auto posting = bus.Subscribe<Owned>([&](const Owned&) { bus.Post(original); });
+    bus.Post(Owned(new int(2), deleter));
+    Require(calls == std::vector{1, 2, 3}, "Payload destruction changed the post order");
+}
+
 }  // namespace
 
 /**
@@ -437,6 +490,7 @@ void TestPostedOwnershipAndFailure() {
 int main() {
     TestRoutingAndLifetime();
     TestEmptyBusTransitions();
+    TestListenerListTransitions();
     TestReentrantDelivery();
     TestCaptureDestruction();
     TestNullCallback();
@@ -452,6 +506,7 @@ int main() {
     TestDestroyDuringAdaptation();
     TestDeepPostedDelivery();
     TestPostedOwnershipAndFailure();
+    TestPostedLifetimeAndOrder();
     std::puts("subscriber tests passed");
     return 0;
 }

@@ -4,6 +4,7 @@
  */
 
 #include "protocol/mail/client.h"
+#include "core/completion.h"
 #include "protocol/mail/transport.h"
 
 namespace Net {
@@ -43,8 +44,35 @@ std::string MailClient::ListImap(Net::StopToken stop) const {
  * @return Future for raw server LIST response lines.
  */
 std::future<std::string> MailClient::ListImapAsync(Net::StopToken stop) const {
-    return Detail::ReceiveMail(options_, options_->imap_url_, "imap,imaps", {}, stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartListImap(stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MailClient::ListImapWithCallback(
+    AsyncCallback<std::string> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartListImap(stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MailClient::StartListImap(
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
+    Detail::ReceiveMail(options_, options_->imap_url_, "imap,imaps", {}, stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 /**
@@ -70,6 +98,41 @@ std::future<std::string> MailClient::FetchImapAsync(
     std::uint32_t    uid,
     std::string_view mailbox,
     Net::StopToken  stop) const {
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartFetchImap(uid, mailbox, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param uid Nonzero message UID within the chosen mailbox.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param mailbox Server mailbox name, copied before returning.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MailClient::FetchImapWithCallback(
+    std::uint32_t uid,
+    AsyncCallback<std::string> onComplete,
+    std::string_view mailbox,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartFetchImap(uid, mailbox, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param uid Nonzero message UID within the chosen mailbox.
+ * @param mailbox Server mailbox name, copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MailClient::StartFetchImap(
+    std::uint32_t uid,
+    std::string_view mailbox,
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
     if (uid == 0) {
         throw std::invalid_argument("IMAP UID must be nonzero");
     }
@@ -81,14 +144,12 @@ std::future<std::string> MailClient::FetchImapAsync(
         try {
             path = EncodeMailbox(mailbox) + "/;UID=" + std::to_string(uid);
         } catch (...) {
-            std::promise<std::string> rejected;
-            auto                      result = rejected.get_future();
-            rejected.set_exception(std::current_exception());
-            return result;
+            completion.set_exception(std::current_exception());
+            return;
         }
     }
-    return Detail::ReceiveMail(options_, options_->imap_url_, "imap,imaps", std::move(path), stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    Detail::ReceiveMail(options_, options_->imap_url_, "imap,imaps", std::move(path), stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 }  // namespace Net

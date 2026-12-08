@@ -7,6 +7,7 @@
 
 #include "arch/alarm.h"
 #include "arch/entry.h"
+#include "arch/foreground.h"
 #include "drivers/uart16550.h"
 #include "kernel/alarm.h"
 
@@ -26,6 +27,21 @@ void MiniOSX86TimerVector();
  * @brief Enters the fatal exception path for every other vector.
  */
 void MiniOSX86FaultVector();
+
+/**
+ * @brief Handles a processor fault with a hardware error code pushed on the frame.
+ */
+void MiniOSPcFaultError();
+
+/**
+ * @brief Handles a processor fault without a hardware error code.
+ */
+void MiniOSPcFaultNoError();
+
+/**
+ * @brief Enters the native syscall gate from user mode.
+ */
+void MiniOSPcUserVector();
 }
 
 namespace XOS::MiniOS::Detail {
@@ -107,17 +123,18 @@ void WritePic(uint16_t port, uint8_t value) noexcept {
 }
 
 /**
- * @brief Encodes a present ring-0 interrupt gate.
+ * @brief Encodes a present interrupt gate.
  * @param vector IDT entry number.
  * @param entry Address of the assembly interrupt or fault entry.
+ * @param attributes Present interrupt gate with the required caller privilege.
  */
-void SetGate(unsigned vector, uintptr_t entry) noexcept {
+void SetGate(unsigned vector, uintptr_t entry, uint8_t attributes = 0x8e) noexcept {
     // Reserved fields and the high byte of the code selector stay zero.
     auto& gate = g_idt[vector];
     gate[0]    = static_cast<uint8_t>(entry);
     gate[1]    = static_cast<uint8_t>(entry >> 8);
     gate[2]    = kCodeSelector;
-    gate[5]    = 0x8e;
+    gate[5]    = attributes;
     gate[6]    = static_cast<uint8_t>(entry >> 16);
     gate[7]    = static_cast<uint8_t>(entry >> 24);
 #if defined(__x86_64__)
@@ -156,6 +173,15 @@ void InitializePlatform() noexcept {
     for (unsigned vector = 0; vector < kVectorCount; ++vector) {
         SetGate(vector, reinterpret_cast<uintptr_t>(MiniOSX86FaultVector));
     }
+    for (unsigned vector = 0; vector < 32; ++vector) {
+        // These architectural exceptions push an error code before the saved IP and CS.
+        constexpr uint32_t errors = (1u << 8) | (0x1fu << 10) | (1u << 17) | (1u << 21) |
+                                    (1u << 29) | (1u << 30);
+        SetGate(vector, reinterpret_cast<uintptr_t>(
+                            (errors & (1u << vector)) != 0 ? MiniOSPcFaultError
+                                                           : MiniOSPcFaultNoError));
+    }
+    SetGate(0x80, reinterpret_cast<uintptr_t>(MiniOSPcUserVector), 0xee);
     SetGate(kSerialVector, reinterpret_cast<uintptr_t>(MiniOSX86SerialVector));
     SetGate(kTimerVector, reinterpret_cast<uintptr_t>(MiniOSX86TimerVector));
 
@@ -217,6 +243,13 @@ unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
 }
 
 /**
+ * @brief Restores the console-only IRQ mask after a foreground user process exits.
+ */
+void DisarmForegroundTimer() noexcept {
+    WritePort(kMasterPic + 1, kConsoleOnlyMask);
+}
+
+/**
  * @brief Disables maskable interrupts and halts the CPU.
  */
 [[noreturn]] void HaltCpu() noexcept {
@@ -239,16 +272,27 @@ extern "C" void MiniOSPlatformInterrupt() noexcept {
 }
 
 /**
- * @brief Completes IRQ0 only if the programmed PIT interval reached terminal count.
+ * @brief Acknowledges IRQ0 and masks it when the programmed interval has elapsed.
+ * @return True on expiration, false for a stale request.
  */
-extern "C" void MiniOSX86TimerInterrupt() noexcept {
+extern "C" bool MiniOSPcCompleteTimer() noexcept {
     using namespace XOS::MiniOS::Detail;
 
     // A PIC request latched before programming can arrive while the new output is low.
     WritePort(kPitControl, 0xe2);  // Read back the status of channel zero.
-    if ((ReadPort(kPitCounter) & 0x80) != 0) {
+    const bool expired = (ReadPort(kPitCounter) & 0x80) != 0;
+    if (expired) {
         WritePort(kMasterPic + 1, kConsoleOnlyMask);
-        CompleteKernelAlarm();
     }
     WritePort(kMasterPic, kPicEndOfInterrupt);
+    return expired;
+}
+
+/**
+ * @brief Completes the foreground kernel alarm when the PIT reaches terminal count.
+ */
+extern "C" void MiniOSX86TimerInterrupt() noexcept {
+    if (MiniOSPcCompleteTimer()) {
+        XOS::MiniOS::Detail::CompleteKernelAlarm();
+    }
 }

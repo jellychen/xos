@@ -9,7 +9,7 @@
 #if defined(NXR_PLATFORM_HAS_SYSTEM_TRAY)
 #include "../system-event-worker.h"
 #endif
-#include "../../../../common/files/util.h"
+#include "common/files/util.h"
 
 #include <system_error>
 #include <unordered_set>
@@ -58,10 +58,20 @@ TrayItem& TrayItem::operator=(TrayItem&& other) noexcept {
  * @brief Stops pending interactions and releases the native tray token once.
  */
 void TrayItem::Remove() noexcept {
+    (void)RemoveAndWait(std::chrono::milliseconds::max());
+}
+
+/**
+ * @brief Stops tray callbacks and checks whether the backend released its registration.
+ * @param timeout Maximum time to wait externally.
+ * @return Whether backend cleanup completed or the handle is empty.
+ */
+bool TrayItem::RemoveAndWait([[maybe_unused]] std::chrono::milliseconds timeout) noexcept {
 #if defined(NXR_PLATFORM_HAS_SYSTEM_TRAY)
-    if (const auto worker = worker_) {
-        worker->Stop(registration_);
-    }
+    const auto worker = worker_;
+    return !worker || worker->StopAndWait(registration_, timeout);
+#else
+    return true;
 #endif
 }
 

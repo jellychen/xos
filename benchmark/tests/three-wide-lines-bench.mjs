@@ -73,7 +73,7 @@ async function TimeCanvasFrames(gl, frame, samples) {
  * @param {number} samples Number of warmed frames per phase.
  * @return {Promise<{cpuSubmit: number, gpuRender: ?number}>} Median durations in milliseconds.
  */
-async function ProfileOffscreenFrames(gl, render, read, samples) {
+export async function ProfileOffscreenFrames(gl, render, read, samples) {
     const cpu = [];
     for (let i = 0; i < samples; ++i) {
         const start = performance.now();

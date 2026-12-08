@@ -17,6 +17,8 @@ typedef int pthread_attr_t;
 
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
+#define PTHREAD_INHERIT_SCHED 0
+#define PTHREAD_EXPLICIT_SCHED 1
 
 MINIOS_POSIX_BEGIN
 
@@ -82,6 +84,57 @@ int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state) MI
  * @return Zero or a positive error number.
  */
 int pthread_attr_setdetachstate(pthread_attr_t* attributes, int state) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads whether a new thread inherits or uses explicit scheduling attributes.
+ * @param attributes Initialized thread attributes.
+ * @param mode Receives the scheduling inheritance mode.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_getinheritsched(const pthread_attr_t* attributes, int* mode) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Selects inheritance or explicit scheduling for newly created threads.
+ * @param attributes Initialized thread attributes.
+ * @param mode PTHREAD_INHERIT_SCHED or PTHREAD_EXPLICIT_SCHED.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_setinheritsched(pthread_attr_t* attributes, int mode) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the policy stored for explicit scheduling.
+ * @param attributes Initialized thread attributes.
+ * @param policy Receives the stored scheduling policy.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_getschedpolicy(const pthread_attr_t* attributes, int* policy)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Stores the scheduling policy to use with PTHREAD_EXPLICIT_SCHED.
+ * @param attributes Initialized thread attributes.
+ * @param policy Requested scheduling policy.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_setschedpolicy(pthread_attr_t* attributes, int policy) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the static priority stored for explicit scheduling.
+ * @param attributes Initialized thread attributes.
+ * @param parameters Receives the stored priority.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_getschedparam(const pthread_attr_t* attributes, struct sched_param* parameters)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Stores a priority within the attribute object's scheduling policy.
+ * @param attributes Initialized thread attributes.
+ * @param parameters Requested priority.
+ * @return Zero or a positive error number.
+ */
+int pthread_attr_setschedparam(pthread_attr_t* attributes, const struct sched_param* parameters)
+    MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Creates a thread in the current address space.

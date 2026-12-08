@@ -5,7 +5,7 @@
 
 #include "../../desktop-shortcut-internal.h"
 #include "../../backend-internal.h"
-#include "../../../../../common/files/temporary-directory.h"
+#include "common/files/temporary-directory.h"
 
 #import <Foundation/Foundation.h>
 

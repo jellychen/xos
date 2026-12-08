@@ -52,6 +52,10 @@ struct CpuWork {
      */
     uintptr_t fault_;
     /**
+     * @brief Worker-local start tick while executing, elapsed ticks once published.
+     */
+    uint64_t run_ticks_;
+    /**
      * @brief True for a synchronous exception to dispatch on the boot CPU.
      */
     bool synchronous_;

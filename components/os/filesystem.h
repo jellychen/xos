@@ -9,7 +9,7 @@
 #include "directory-scan.h"
 #include "result.h"
 
-#include <common/path/path.h>
+#include "common/path/path.h"
 
 #include <filesystem>
 #include <string>

@@ -9,7 +9,7 @@
 #include "audio-task.h"
 #include "ffmpeg.h"
 #include "http-audio-source.h"
-#include "../../common/files/file.h"
+#include "common/files/file.h"
 #include <net/core/error.h>
 #include <net/protocol/http/downloader.h>
 #if !defined(NXR_NET_NATIVE_DOWNLOADS)

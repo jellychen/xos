@@ -87,6 +87,10 @@ constinit Thread* g_workerLeases = nullptr;
 // Last scheduler deadline published to the timer shared with network events.
 constinit uint64_t g_armedThreadDeadline = 0;
 
+// Boot CPU's current ordinary interval and the minimum lag for wakeup preemption.
+constinit uint64_t g_bootRunStart   = 0;
+constinit uint64_t g_wakePreemptLag = 0;
+
 // Rotate across workers even when there are fewer runnable threads than online CPUs.
 constinit unsigned g_lastWorker{};
 
@@ -130,6 +134,41 @@ bool Leased(const Thread& candidate) noexcept {
 }
 
 /**
+ * @brief Advances the scheduling floor, including the last accounted time of worker leases.
+ */
+void UpdateFairClock() noexcept {
+    uint64_t floor = UINT64_MAX;
+    for (const Thread* thread = g_workerLeases; thread != nullptr; thread = thread->next_lease_) {
+        if (thread->priority_ == 0 && thread->virtual_runtime_ < floor) {
+            floor = thread->virtual_runtime_;
+        }
+    }
+    AdvanceFairClock(floor);
+}
+
+/**
+ * @brief Accounts CPU 0 before changing which ordinary contexts can compete for it.
+ */
+void AccountBootRuntime() noexcept {
+    if (g_bootRunStart != 0) {
+        const uint64_t elapsed = CounterNow() - g_bootRunStart;
+        g_bootRunStart         = 0;
+        ChargeRuntime(g_threads[g_current], elapsed);
+        UpdateFairClock();
+    }
+}
+
+/**
+ * @brief Opens an ordinary CPU interval on return to user execution.
+ * @param thread Context selected on the boot CPU.
+ */
+void ResumeBootRuntime(const Thread& thread) noexcept {
+    if (thread.priority_ == 0 && g_bootRunStart == 0) {
+        g_bootRunStart = CounterNow();
+    }
+}
+
+/**
  * @brief Copies remotely saved registers into their scheduler slots.
  */
 void CollectWorkers() noexcept {
@@ -149,6 +188,7 @@ void CollectWorkers() noexcept {
         thread.remote_syndrome_ = result->syndrome_;
         thread.remote_fault_    = result->fault_;
         g_timerIrqs += result->expired_;
+        ChargeRuntime(thread, result->run_ticks_);
         thread.next_lease_ = nullptr;
         thread.leased_cpu_ = 0;
         RefreshReadyThread(thread);
@@ -343,6 +383,9 @@ void RefreshDeadlines() noexcept {
     Thread* next = NextTimedWaiter();
     if (next != nullptr) {
         const uint64_t now = CounterNow();
+        if (next->deadline_ <= now) {
+            AccountBootRuntime();
+        }
         while (next != nullptr && next->deadline_ <= now) {
             const bool futex = next->state_ == ThreadState::FUTEX;
             if (futex) {
@@ -422,7 +465,6 @@ Thread* NewThread(Process& process, uintptr_t entry, uintptr_t arg0, uintptr_t a
         thread                      = {};
         thread.process_             = &process;
         thread.id_                  = g_nextTaskId++;
-        SetThreadState(thread, ThreadState::RUNNABLE);
         thread.frame_.pc_           = entry;
         thread.frame_.stack_        = stack + kStackPages * kUserPage;
         thread.frame_.tls_          = stack;
@@ -922,22 +964,38 @@ int ReadLaunch(
  * @brief Starts a child only after checking all arguments, actions and PID output.
  * @param thread Caller and parent of the new process.
  * @param args Saved POSIX spawn argument registers.
- * @param hasAttributes True when register x5 contains a user attribute record.
+ * @param call Spawn syscall selecting the layout of the optional attribute record.
  * @return Zero or a negative ABI error.
  */
-int64_t SpawnFromUser(Thread& thread, const uint64_t* args, bool hasAttributes) noexcept {
+int64_t SpawnFromUser(Thread& thread, const uint64_t* args, Syscall call) noexcept {
     Process&        process = *thread.process_;
     const uintptr_t output  = args[0];
     if (!process.space_.PrepareWrite(output, sizeof(int))) {
         return -kFault;
     }
     MiniOSSpawnAttributes attributes{};
+    const bool            hasAttributes = call != Syscall::SPAWN;
+    unsigned              priority      = thread.priority_;
     if (hasAttributes) {
-        if (!process.space_.Read(&attributes, args[5], sizeof(attributes))) {
+        const bool   extended = call == Syscall::SPAWN_WITH_SCHEDULING;
+        const size_t size     = extended ? sizeof(attributes)
+                                         : __builtin_offsetof(MiniOSSpawnAttributes, sched_policy_);
+        if (!process.space_.Read(&attributes, args[5], size)) {
             return -kFault;
         }
-        if ((attributes.flags_ & ~MINIOS_SPAWN_VALID_FLAGS) != 0) {
+        const unsigned validFlags = extended ? MINIOS_SPAWN_VALID_FLAGS
+                                             : MINIOS_SPAWN_VALID_FLAGS & ~MINIOS_SPAWN_SCHED_FLAGS;
+        if ((attributes.flags_ & ~validFlags) != 0) {
             return -kInvalid;
+        }
+        if ((attributes.flags_ & MINIOS_SPAWN_SCHED_FLAGS) != 0) {
+            const int policy = (attributes.flags_ & MINIOS_SPAWN_SET_SCHED_POLICY) != 0
+                                   ? attributes.sched_policy_
+                                   : SchedulingPolicy(priority);
+            if (!IsSchedulingPriority(policy, attributes.sched_priority_)) {
+                return -kInvalid;
+            }
+            priority = static_cast<unsigned>(attributes.sched_priority_);
         }
         if ((attributes.flags_ & MINIOS_SPAWN_SET_GROUP) != 0) {
             if (attributes.group_ < 0 || (attributes.flags_ & MINIOS_SPAWN_SET_SESSION) != 0) {
@@ -971,7 +1029,7 @@ int64_t SpawnFromUser(Thread& thread, const uint64_t* args, bool hasAttributes) 
         startup,
         actions,
         thread.signal_mask_,
-        thread.priority_,
+        priority,
         hasAttributes ? &attributes : nullptr));
     if (pid < 0) {
         return pid;
@@ -1164,21 +1222,20 @@ int64_t WaitChild(
 
 /**
  * @brief Creates a native thread in the calling process.
- * @param process Owner of the new thread.
- * @param output Writable thread ID pointer.
- * @param entry EL0 pointer to the runtime's thread start trampoline.
- * @param function User callback address.
- * @param argument Opaque callback argument.
- * @param detached Whether the slot should be released at exit.
+ * @param caller Thread whose address space and signal mask are inherited.
+ * @param args Registers containing the output pointer, entry, callback and optional attributes.
+ * @param call ABI operation selecting inherited or explicit scheduling.
  * @return Zero or a negated ABI error.
  */
-int64_t CreateThread(
-    Process&  process,
-    uintptr_t output,
-    uintptr_t entry,
-    uintptr_t function,
-    uintptr_t argument,
-    bool      detached) noexcept {
+int64_t CreateThread(Thread& caller, const uint64_t* args, Syscall call) noexcept {
+    const bool explicitPriority = call == Syscall::CREATE_THREAD_SCHEDULED;
+    if (explicitPriority && (args[4] > kSchedMaximumPriority || args[5] > 1)) {
+        return -kInvalid;
+    }
+    const uintptr_t output   = args[0];
+    const uintptr_t entry    = args[1];
+    const uintptr_t function = args[2];
+    Process&        process  = *caller.process_;
     if (!process.space_.PrepareWrite(output, sizeof(uint64_t))) {
         return -kFault;
     }
@@ -1186,16 +1243,17 @@ int64_t CreateThread(
         !process.space_.Allows(function, 4, MemoryAccess::EXECUTE) || entry % 4 || function % 4) {
         return -kInvalid;
     }
-    Thread* thread = NewThread(process, entry, function, argument);
+    Thread* thread = NewThread(process, entry, function, args[3]);
     if (thread == nullptr) {
         return -kAgain;
     }
     InheritFloatingEnvironment(thread->fpsimd_);
-    SetThreadPriority(*thread, g_threads[g_current].priority_);
-    thread->signal_mask_ = g_threads[g_current].signal_mask_;
-    thread->detached_    = detached;
-    const uint64_t id    = thread->id_;
+    thread->priority_    = explicitPriority ? static_cast<unsigned>(args[4]) : caller.priority_;
+    thread->signal_mask_ = caller.signal_mask_;
+    thread->detached_ = explicitPriority ? args[5] != 0 : call == Syscall::CREATE_DETACHED_THREAD;
+    const uint64_t id = thread->id_;
     static_cast<void>(process.space_.WriteDirect(output, &id, sizeof(id)));
+    SetThreadState(*thread, ThreadState::RUNNABLE);
     return 0;
 }
 
@@ -1841,7 +1899,7 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
         }
     }
 
-    const int policy = target->priority_ == 0 ? kSchedOther : kSchedRoundRobin;
+    const int policy = SchedulingPolicy(target->priority_);
     switch (call) {
     case Syscall::SCHED_GETSCHEDULER: return policy;
     case Syscall::SCHED_GETPARAM:     {
@@ -1870,13 +1928,13 @@ int DispatchScheduling(Thread& caller, Syscall call, const uint64_t* args) noexc
         if (!process.space_.Read(&priority, args[changesPolicy ? 2 : 1], sizeof(priority))) {
             return -kFault;
         }
-        if ((requested == kSchedOther && priority != 0) ||
-            (requested == kSchedRoundRobin &&
-             (priority < kSchedMinimumPriority || priority > kSchedMaximumPriority)) ||
-            (requested != kSchedOther && requested != kSchedRoundRobin)) {
+        if (!IsSchedulingPriority(requested, priority)) {
             return -kInvalid;
         }
-        SetThreadPriority(*target, static_cast<unsigned>(priority));
+        if (target->priority_ != static_cast<unsigned>(priority)) {
+            SetThreadPriority(*target, static_cast<unsigned>(priority));
+            ReorderFutexWait(*target);
+        }
         g_signalSelectionPending |= PendingSignals(*target) != 0;
         return 0;
     }
@@ -1972,7 +2030,10 @@ bool Dispatch(Thread& thread) noexcept {
                 result = 0;
             }
             break;
-        case Syscall::YIELD:        registers[0] = 0; return true;
+        case Syscall::YIELD:
+            YieldReadyThread(thread);
+            registers[0] = 0;
+            return true;
         case Syscall::SCHED_GETSCHEDULER:
         case Syscall::SCHED_SETSCHEDULER:
         case Syscall::SCHED_SETPARAM:
@@ -1983,7 +2044,8 @@ bool Dispatch(Thread& thread) noexcept {
         case Syscall::EXIT_PROCESS: ExitProcess(process, (args[0] & 0xff) << 8); return true;
         case Syscall::SPAWN:
         case Syscall::SPAWN_WITH_ATTRIBUTES:
-            result = SpawnFromUser(thread, args, call == Syscall::SPAWN_WITH_ATTRIBUTES);
+        case Syscall::SPAWN_WITH_SCHEDULING:
+            result = SpawnFromUser(thread, args, call);
             break;
         case Syscall::FORK:
             if (Thread* child = AllocateThreadSlot(); child != nullptr) {
@@ -2030,14 +2092,7 @@ bool Dispatch(Thread& thread) noexcept {
             break;
         case Syscall::CREATE_THREAD:
         case Syscall::CREATE_DETACHED_THREAD:
-            result = CreateThread(
-                process,
-                args[0],
-                args[1],
-                args[2],
-                args[3],
-                call == Syscall::CREATE_DETACHED_THREAD);
-            break;
+        case Syscall::CREATE_THREAD_SCHEDULED: result = CreateThread(thread, args, call); break;
         case Syscall::DETACH_THREAD: result = DetachThread(process, args[0]); break;
         case Syscall::JOIN_THREAD:
             result  = JoinThread(thread, args[0], args[1], waitQueue);
@@ -2156,6 +2211,7 @@ bool HandleUserSynchronous(Thread& thread, uint64_t syndrome, uintptr_t fault) n
         return false;
     }
 
+    AccountBootRuntime();
     // A system call can revoke mappings, replace the image or exit the whole process.
     QuiesceProcess(process);
     if (exceptionClass == 0x15) {
@@ -2206,9 +2262,11 @@ bool HandleUserSynchronous(Thread& thread, uint64_t syndrome, uintptr_t fault) n
  */
 const UserContext* Schedule() noexcept {
     StopTimer();
+    AccountBootRuntime();
     RotateReadyThread(g_threads[g_current]);
     for (;;) {
         CollectWorkers();
+        UpdateFairClock();
         if (PollNetwork()) {
             WakeIo();
         }
@@ -2234,6 +2292,7 @@ const UserContext* Schedule() noexcept {
             SetThreadState(thread, ThreadState::RUNNABLE);
             StartWorkerSlices();
             ArmTimer();
+            ResumeBootRuntime(thread);
             return &thread.frame_;
         }
         ActivateKernelMemory();
@@ -2279,6 +2338,9 @@ void InitializeProcesses() noexcept {
     StopTimer();
     EnableVirtInterrupt(kTimer);
     InitializeClock();
+    const uint64_t ticksPerMillisecond = CounterInterval(1) / 1000;
+    InitializeFairScheduling(ticksPerMillisecond * 3);
+    g_wakePreemptLag = ticksPerMillisecond;
     InitializeEntropy();
     InitializeEthernet();
     InitializeFileSystem();
@@ -2455,6 +2517,7 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
     Thread& thread = g_threads[g_current];
     thread.frame_  = *frame;
     if (irq) {
+        AccountBootRuntime();
         const unsigned interrupt = DispatchVirtInterrupt();
         if (PollNetwork()) {
             WakeIo();
@@ -2474,6 +2537,7 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         }
     }
     if (PollNetwork()) {
+        AccountBootRuntime();
         WakeIo();
     }
     RefreshDeadlines();
@@ -2482,11 +2546,15 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         g_signalSelectionPending = true;
         return Schedule();
     }
-    if (const Thread* ready = FirstReadyThread();
-        ready != nullptr && ready->priority_ > thread.priority_) {
-        return Schedule();
+    if (const Thread* ready = FirstReadyThread(); ready != nullptr && ready != &thread) {
+        if (ready->priority_ > thread.priority_ ||
+            (thread.priority_ == 0 && thread.virtual_runtime_ > ready->virtual_runtime_ &&
+             thread.virtual_runtime_ - ready->virtual_runtime_ >= g_wakePreemptLag)) {
+            return Schedule();
+        }
     }
     StartWorkerSlices();
     ArmTimer();
+    ResumeBootRuntime(thread);
     return &thread.frame_;
 }

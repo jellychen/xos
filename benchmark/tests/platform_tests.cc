@@ -19,6 +19,7 @@
 #include <string_view>
 #include <thread>
 #include <stdexcept>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -30,8 +31,14 @@
 #endif
 
 #ifdef __linux__
+#include "../../common/functional/scope-exit.h"
+
+#include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
+#include <array>
+#include <cerrno>
 #include <fstream>
 #endif
 
@@ -371,6 +378,39 @@ void CheckCapabilityContracts(const Backend& platform) {
     Require(probe.url_ == "https://[::1]:8443/path", "A valid bracketed host did not dispatch");
 }
 
+#ifdef __linux__
+/**
+ * @brief Verifies a procfs snapshot reports exhaustion after opening its root directory.
+ * @param platform Linux backend running in the dedicated test process.
+ */
+void CheckProcessDescriptorExhaustion(const Backend& platform) {
+    rlimit original{};
+    Require(getrlimit(RLIMIT_NOFILE, &original) == 0, "Could not read the descriptor limit");
+    std::array<int, 64> descriptors;
+    const rlimit        limited{
+        std::min<rlim_t>(original.rlim_cur, descriptors.size()), original.rlim_max};
+    Require(setrlimit(RLIMIT_NOFILE, &limited) == 0, "Could not lower the descriptor limit");
+    std::size_t                  count = 0;
+    const XOS::Common::ScopeExit restoreDescriptors([&]() noexcept {
+        for (std::size_t i = 0; i < count; ++i) {
+            close(descriptors[i]);
+        }
+        (void)setrlimit(RLIMIT_NOFILE, &original);
+    });
+    // Leave one slot for /proc. The next attempt to open a PID directory must fail.
+    for (;;) {
+        const int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            Require(errno == EMFILE && count > 0, "Could not fill the limited descriptor table");
+            break;
+        }
+        descriptors[count++] = fd;
+    }
+    close(descriptors[--count]);
+    ExpectError(platform.GetProcesses(), ErrorCode::RESOURCE_EXHAUSTED);
+}
+#endif
+
 /**
  * @brief Verifies that native process enumeration includes this test and that direct lookup agrees.
  * @param platform Native desktop backend under test.
@@ -398,6 +438,12 @@ void CheckProcessInventory(const Backend& platform) {
     Require(
         match->started_at_ == process.started_at_, "The process identity changed between reads");
     ExpectError(platform.GetProcessInfo(0), ErrorCode::INVALID_ARGUMENT);
+#ifndef _WIN32
+    ExpectError(platform.GetProcessInfo(UINT32_MAX), ErrorCode::INVALID_ARGUMENT);
+#endif
+#ifdef __linux__
+    CheckProcessDescriptorExhaustion(platform);
+#endif
 }
 
 /**
@@ -411,6 +457,13 @@ void CheckSingleInstance(const std::filesystem::path& temp) {
     ContractBackend second;
     first.data_  = root.GetValue().Path() / "application";
     second.data_ = first.data_;
+    const auto truncated = root.GetValue().Path() / "truncated";
+    auto       invalid   = truncated.native();
+    invalid.push_back(std::filesystem::path::value_type{});
+    invalid += std::filesystem::path("suffix").native();
+    ExpectError(
+        first.AcquireSingleInstance(std::filesystem::path(invalid)), ErrorCode::INVALID_ARGUMENT);
+    Require(!std::filesystem::exists(truncated), "Invalid lock path created a truncated directory");
     auto lock    = Value(first.AcquireSingleInstance());
     Require(lock.Active(), "The first application instance did not acquire its lock");
     ExpectError(second.AcquireSingleInstance(), ErrorCode::CONFLICT);
@@ -555,6 +608,7 @@ void CheckDesktopEventCancellation() {
     }
 
     worker->Send(2);
+    const bool timedOut = !worker->StopAndWait(registration, 10ms);
     std::latch callers(2);
     const auto stop = [&] {
         callers.count_down();
@@ -570,6 +624,7 @@ void CheckDesktopEventCancellation() {
     second.get();
 
     worker->Send(3);
+    Require(timedOut, "Timed cancellation did not report the blocked callback");
     Require(waited, "Cancelling while a callback runs must wait for its completion");
     Require(!registration && released == 1, "Concurrent stops must release one native token");
     Require(delivered == 1, "Cancellation must discard pending events");
@@ -626,6 +681,55 @@ void CheckDesktopEventBacklog() {
 }
 
 /**
+ * @brief Verifies ordered input discontinuities, recovery and source loss under saturation.
+ */
+void CheckInputEventOverflow() {
+    using namespace std::chrono_literals;
+    using Kind   = GlobalInputEventKind;
+    using Worker = Internal::SystemEventWorker<GlobalInputEvent>;
+
+    // Fill the worker before starting it, then fill it again from a running callback.
+    constexpr std::size_t   kPendingLimit = 256;
+    std::vector<Kind>       delivered;
+    std::promise<void>      terminal;
+    auto                    finished = terminal.get_future();
+    std::shared_ptr<Worker> worker;
+    worker = std::make_shared<Worker>(
+        [&](const GlobalInputEvent& event) {
+            delivered.push_back(event.kind_);
+            if (event.kind_ == Kind::EVENTS_DROPPED && delivered.size() == kPendingLimit + 1) {
+                worker->Send({.kind_ = Kind::KEY_RELEASED});
+            } else if (event.kind_ == Kind::KEY_RELEASED) {
+                for (std::size_t index = 0; index < kPendingLimit + 2; ++index) {
+                    worker->Send({.kind_ = Kind::KEY_PRESSED});
+                }
+                worker->End({.kind_ = Kind::SOURCE_LOST});
+                worker->Send({.kind_ = Kind::KEY_RELEASED});
+            } else if (event.kind_ == Kind::SOURCE_LOST) {
+                terminal.set_value();
+            }
+        },
+        GlobalInputEvent{.kind_ = Kind::EVENTS_DROPPED});
+
+    for (std::size_t index = 0; index < kPendingLimit; ++index) {
+        worker->Send({.kind_ = Kind::KEY_PRESSED});
+    }
+    worker->MarkDiscontinuity();
+    std::shared_ptr<void> registration;
+    worker->Start();
+    const bool reachedTerminal = finished.wait_for(5s) == std::future_status::ready;
+    worker->Stop(registration);
+
+    std::vector<Kind> expected(kPendingLimit, Kind::KEY_PRESSED);
+    expected.push_back(Kind::EVENTS_DROPPED);
+    expected.push_back(Kind::KEY_RELEASED);
+    expected.insert(expected.end(), kPendingLimit, Kind::KEY_PRESSED);
+    expected.push_back(Kind::EVENTS_DROPPED);
+    expected.push_back(Kind::SOURCE_LOST);
+    Require(reachedTerminal && delivered == expected, "Input worker dropped a delivery marker");
+}
+
+/**
  * @brief Verifies that desktop cancellation releases captures and allows cleanup to reenter.
  */
 void CheckDesktopResourceRelease() {
@@ -645,6 +749,40 @@ void CheckDesktopResourceRelease() {
     worker->Stop(registration);
     Require(cleaned == 1 && !registration, "Reentrant teardown did not release the registration");
     Require(lifetime.expired(), "Closing the desktop worker retained callback captures");
+}
+
+/**
+ * @brief Checks that a timed cancellation does not wait inside a blocked native destructor.
+ */
+void CheckDesktopTimedCleanup() {
+    using namespace std::chrono_literals;
+    using Worker = Internal::SystemEventWorker<int>;
+
+    // Leases and callback captures have independent lifetimes and must both drain.
+    std::promise<void>       releaseEntered;
+    std::promise<void>       releaseNative;
+    auto                     entered  = releaseEntered.get_future();
+    const auto               release  = releaseNative.get_future().share();
+    auto                     capture  = std::make_shared<int>(0);
+    const std::weak_ptr<int> lifetime = capture;
+    const auto            worker = std::make_shared<Worker>([capture = std::move(capture)](int) {});
+    std::shared_ptr<void> registration(new int, [&](void* value) {
+        delete static_cast<int*>(value);
+        releaseEntered.set_value();
+        release.wait();
+    });
+    worker->Start();
+    auto caller =
+        std::async(std::launch::async, [&] { return worker->StopAndWait(registration, 25ms); });
+    const bool nativeCleanup = entered.wait_for(5s) == std::future_status::ready;
+    const bool deadlineHeld  = caller.wait_for(2s) == std::future_status::ready;
+    releaseNative.set_value();
+    const bool reportedDrained = caller.get();
+    Require(
+        nativeCleanup && deadlineHeld && !reportedDrained,
+        "Native cleanup blocked timed cancellation");
+    Require(worker->StopAndWait(registration, 5s), "Native cleanup was not reported as complete");
+    Require(!registration && lifetime.expired(), "Timed cancellation retained callback captures");
 }
 
 /**
@@ -967,6 +1105,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--global-input") {
+            CheckInputEventOverflow();
+            CheckDesktopTimedCleanup();
             CheckGlobalInputRegistration(*platform);
             return 0;
         }

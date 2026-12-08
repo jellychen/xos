@@ -36,6 +36,8 @@ exec xvfb-run -a -s '-noreset -screen 0 2300x1500x24 -nolisten tcp' sh -eu -c '
         exit 1
     fi
     timeout 10s "$1" --native-frame-coalescing wayland
+    timeout 10s "$1" --native-wayland-layered
+    timeout 10s "$1" --native-gpu
     for phase in swap-initial swap-mapped bind-mapped; do
         timeout 10s "$1" --native-egl-recovery wayland "$phase"
     done

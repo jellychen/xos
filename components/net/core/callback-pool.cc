@@ -149,6 +149,15 @@ CallbackPool& CallbackPool::Ssdp() {
 }
 
 /**
+ * @brief Provide a shared budget for callback-mode operation results.
+ */
+CallbackPool& CallbackPool::Operations() {
+    static constinit CallbackPool pool;
+    Dispatcher();
+    return pool;
+}
+
+/**
  * @brief Create an empty reservation backed by the protocol's retained payload budget.
  * @return Reservation that releases charged bytes on destruction.
  */

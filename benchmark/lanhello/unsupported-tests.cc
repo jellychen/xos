@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <utility>
 
 namespace {
 
@@ -35,11 +36,13 @@ int main() {
 
     constexpr auto  unsupported = std::errc::operation_not_supported;
     const Discovery local("Portable client", 8080);
-    auto            scan = local.ScanAsync(60s);
+    auto            original = local.ScanAsync(60s);
+    auto            scan     = std::move(original);
     bool            passed =
         Check(!IsSupported(), "Expected no native multicast backend") &&
         Check(local.Id().empty(), "Unsupported publication must not assign an identity") &&
         Check(local.PublicationError() == unsupported, "Publication must report unsupported") &&
+        Check(!original.IsReady(), "Moving an immediate fallback must empty the old task") &&
         Check(scan.IsReady(), "Async fallback must finish without waiting or starting a worker");
 
     const auto sync = local.TryScan(60s);
@@ -52,6 +55,20 @@ int main() {
                  async.error_ == unsupported && async.devices_.empty(),
                  "An async scan must report unsupported") &&
              Check(!scan.IsReady(), "The unsupported async result is consumed once") && passed;
+
+    unsigned calls      = 0;
+    bool     rightError = false;
+    local.ScanAsync(
+        [&](ScanResult result) {
+            ++calls;
+            rightError =
+                result.error_ == unsupported && result.devices_.empty() && !result.canceled_;
+        },
+        60s);
+    passed = Check(
+                 calls == 1 && rightError,
+                 "Callback fallback must immediately report unsupported once") &&
+             passed;
 
 #if defined(XOS_LANHELLO_LEGACY_API)
     auto future = DiscoverAsync(60s);

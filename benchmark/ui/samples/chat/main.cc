@@ -105,7 +105,7 @@ bool SavePreview(ElementGroup& root, const char* filename, bool compact, bool la
  * @brief Open the bound chat interface in a native desktop window.
  * @param demo Chat controller owning the view tree.
  * @param frameless True to draw the caption as view components.
- * @param layered True to use Win32 per-pixel alpha composition.
+ * @param layered True to use native per-pixel alpha composition.
  * @param renderMode Requested Skia rendering backend.
  * @param benchmarkRows Entries per list for the native benchmark, or zero for an interactive
  * window.
@@ -132,10 +132,6 @@ int RunWindow(
         std::cerr << "Could not open a desktop session.\n";
         return 1;
     }
-    if (layered && app->GetBackend() != BackendKind::WINDOWS) {
-        std::cerr << "Native layered windows require Windows.\n";
-        return 1;
-    }
     auto window = app->OpenWindow(
         {.title_       = demo.GetTitle(),
          .width_       = benchmarkRows ? benchmarkSize.width() : kWidth,
@@ -158,7 +154,8 @@ int RunWindow(
                    std::cout,
                    benchmarkRows,
                    nativeKeyboard,
-                   verifyPerformance ? std::optional(renderMode) : std::nullopt,
+                   renderMode,
+                   verifyPerformance,
                    rolling)
                    ? 0
                    : 1;

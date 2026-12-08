@@ -28,6 +28,12 @@ void InitializeFutexQueues(unsigned capacity) noexcept;
 void RemoveFutexWait(Thread& thread) noexcept;
 
 /**
+ * @brief Updates the position of a parked waiter after its priority changes.
+ * @param thread Thread whose scheduling priority changed, possibly unqueued.
+ */
+void ReorderFutexWait(Thread& thread) noexcept;
+
+/**
  * @brief Runs a private-address-space futex wait, wake or requeue operation.
  * @param thread Calling thread.
  * @param args Futex arguments.

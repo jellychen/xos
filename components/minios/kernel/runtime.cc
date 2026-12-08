@@ -35,3 +35,24 @@ extern "C" void* memset(void* destination, int value, size_t count) noexcept {
     }
     return destination;
 }
+
+#if defined(__arm__)
+/**
+ * @brief Implements the ARM EABI helper for copying a nonoverlapping byte range.
+ * @param destination Writable range.
+ * @param source Readable range.
+ * @param count Byte count.
+ */
+extern "C" void __aeabi_memcpy(void* destination, const void* source, size_t count) noexcept {
+    memcpy(destination, source, count);
+}
+
+/**
+ * @brief Implements the ARM EABI aligned-clear helper used for user page frames.
+ * @param destination Writable, eight-byte-aligned range.
+ * @param count Byte count.
+ */
+extern "C" void __aeabi_memclr8(void* destination, size_t count) noexcept {
+    memset(destination, 0, count);
+}
+#endif

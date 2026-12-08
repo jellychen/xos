@@ -1,4 +1,5 @@
 board := versatile
+user_machine := 40
 platform := arm-common
 triple := armv6-none-eabi
 cpu := -mcpu=arm1136j-s -mfloat-abi=soft

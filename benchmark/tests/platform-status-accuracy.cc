@@ -136,7 +136,10 @@ enum class Phase {
     CHANGED,
     SWITCHED,
     FAILED,
-    RECOVERED
+    RECOVERED,
+    BLUETOOTH_ABSENT,
+    BLUETOOTH_DENIED,
+    BLUETOOTH_TRANSITION
 };
 
 /**
@@ -181,6 +184,18 @@ Result<Snapshot> ReadFixture() {
             value = {"engine-b", "mode-b", "Engine B"};
         }
     }
+    if constexpr (Topic == StatusTopic::BLUETOOTH) {
+        switch (current) {
+        case Phase::SWITCHED:
+        case Phase::RECOVERED:            value.state_ = BluetoothState::OFF; break;
+        case Phase::BLUETOOTH_ABSENT:     value.state_ = BluetoothState::NOT_PRESENT; break;
+        case Phase::BLUETOOTH_TRANSITION: value.state_ = BluetoothState::TURNING_ON; break;
+        case Phase::BLUETOOTH_DENIED:
+            ++reads;
+            return Error{ErrorCode::PERMISSION_DENIED, "Fixture Bluetooth access denied"};
+        default: break;
+        }
+    }
     ++reads;
     return value;
 }
@@ -221,10 +236,13 @@ void CheckTopic(const Backend& backend, const TopicCase& test, ObservationSource
     };
     const SubscribeOptions options{
         .interval_ = useNative ? std::chrono::milliseconds::max() : 15ms};
-    auto subscription = std::get<StatusSubscription>(
-        test.topic_ == StatusTopic::INPUT_METHOD
-            ? backend.SubscribeInputMethod(callback, options)
-            : backend.Subscribe(test.topic_, callback, options));
+    auto subscription = std::get<StatusSubscription>([&] {
+        switch (test.topic_) {
+        case StatusTopic::INPUT_METHOD: return backend.SubscribeInputMethod(callback, options);
+        case StatusTopic::BLUETOOTH:    return backend.SubscribeBluetoothStatus(callback, options);
+        default:                        return backend.Subscribe(test.topic_, callback, options);
+        }
+    }());
 
     // Count all deliveries so unsolicited events cannot be hidden by a promise that accepts one
     // value.
@@ -260,8 +278,20 @@ void CheckTopic(const Backend& backend, const TopicCase& test, ObservationSource
     Require(reads > previousReads, test, "subscription did not refresh the duplicate snapshot");
 
     const auto updated = Result<StatusValue>(test.after_);
-    phase              = Phase::CHANGED;
-    PublishStatusSignal(test.topic_);
+    if (test.topic_ == StatusTopic::BLUETOOTH) {
+        Require(
+            backend.HasBluetooth() == Result<bool>(true) &&
+                backend.IsBluetoothEnabled() == Result<bool>(false),
+            test,
+            "a disabled adapter must still be present");
+        Require(
+            std::holds_alternative<std::monostate>(backend.SetBluetoothEnabled(true)),
+            test,
+            "the provider did not accept the enable request");
+    } else {
+        phase = Phase::CHANGED;
+        PublishStatusSignal(test.topic_);
+    }
     const auto changed = await(1);
     verify(changed, 2, StatusEventReason::CHANGED, initial, updated);
     Require(changed.observed_at_ >= first.observed_at_, test, "observations are not monotonic");
@@ -272,6 +302,16 @@ void CheckTopic(const Backend& backend, const TopicCase& test, ObservationSource
         beforeFailure = StatusValue(InputMethodStatus{"engine-b", "mode-b", "Engine B"});
         phase         = Phase::SWITCHED;
         PublishStatusSignal(test.topic_);
+        verify(await(expected), expected + 1, StatusEventReason::CHANGED, updated, beforeFailure);
+        ++expected;
+    }
+    if (test.topic_ == StatusTopic::BLUETOOTH) {
+        Require(backend.IsBluetoothEnabled() == Result<bool>(true), test, "on state was lost");
+        Require(
+            std::holds_alternative<std::monostate>(backend.SetBluetoothEnabled(false)),
+            test,
+            "the provider did not accept the disable request");
+        beforeFailure = initial;
         verify(await(expected), expected + 1, StatusEventReason::CHANGED, updated, beforeFailure);
         ++expected;
     }
@@ -291,6 +331,23 @@ void CheckTopic(const Backend& backend, const TopicCase& test, ObservationSource
     }
 
     Require(subscription.CancelAndWait(2s), test, "cancellation did not drain");
+    if (test.topic_ == StatusTopic::BLUETOOTH) {
+        phase = Phase::BLUETOOTH_TRANSITION;
+        Require(
+            backend.HasBluetooth() == Result<bool>(true) &&
+                std::get<Error>(backend.IsBluetoothEnabled()).code_ == ErrorCode::UNAVAILABLE,
+            test,
+            "transition must not report a stable switch value");
+        phase = Phase::BLUETOOTH_ABSENT;
+        Require(backend.HasBluetooth() == Result<bool>(false), test, "absence must be explicit");
+        phase              = Phase::BLUETOOTH_DENIED;
+        const auto  denied = backend.HasBluetooth();
+        const auto* error  = std::get_if<Error>(&denied);
+        Require(
+            error && error->code_ == ErrorCode::PERMISSION_DENIED,
+            test,
+            "denied access is not hardware absence");
+    }
     phase = Phase::INITIAL;
     PublishStatusSignal(test.topic_);
     std::unique_lock lock(mutex);
@@ -315,12 +372,17 @@ const StatusAdapter& StatusAccuracyAdapter() {
             [](ClockStatus& clock) {
                 clock = std::get<ClockStatus>(ReadFixture<ClockStatus, StatusTopic::CLOCK>());
             },
-        .bluetooth_ = ReadFixture<BluetoothStatus, StatusTopic::BLUETOOTH>,
-        .audio_     = ReadFixture<AudioStatus, StatusTopic::AUDIO>,
-        .wifi_      = ReadFixture<WifiStatus, StatusTopic::WIFI>,
-        .display_   = ReadFixture<DisplayStatus, StatusTopic::DISPLAY>,
-        .calendar_  = ReadFixture<CalendarStatus, StatusTopic::CALENDAR>,
-        .pointer_   = ReadFixture<PointerPosition, StatusTopic::POINTER>,
+        .bluetooth_     = ReadFixture<BluetoothStatus, StatusTopic::BLUETOOTH>,
+        .audio_         = ReadFixture<AudioStatus, StatusTopic::AUDIO>,
+        .wifi_          = ReadFixture<WifiStatus, StatusTopic::WIFI>,
+        .display_       = ReadFixture<DisplayStatus, StatusTopic::DISPLAY>,
+        .set_bluetooth_ = [](bool enabled) -> ActionResult {
+            phase = enabled ? Phase::CHANGED : Phase::SWITCHED;
+            PublishStatusSignal(StatusTopic::BLUETOOTH);
+            return std::monostate{};
+        },
+        .calendar_ = ReadFixture<CalendarStatus, StatusTopic::CALENDAR>,
+        .pointer_  = ReadFixture<PointerPosition, StatusTopic::POINTER>,
         .status_source_ =
             [](StatusTopic) {
                 return useNative ? ObservationSource::NATIVE : ObservationSource::SAMPLED;
@@ -351,6 +413,10 @@ void CheckStatusAccuracy(const Backend& backend) {
         CheckTopic(backend, test, ObservationSource::NATIVE);
     }
     CheckTopic(backend, kCases.back(), ObservationSource::SAMPLED);
+    CheckTopic(
+        backend,
+        kCases.at(static_cast<std::size_t>(StatusTopic::BLUETOOTH)),
+        ObservationSource::SAMPLED);
 }
 
 }  // namespace XOS::Platform::Tests

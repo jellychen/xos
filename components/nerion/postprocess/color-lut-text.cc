@@ -4,7 +4,7 @@
  */
 
 #include "color-lut.h"
-#include "../../../common/strings/split.h"
+#include "common/strings/split.h"
 
 #include <algorithm>
 #include <cmath>

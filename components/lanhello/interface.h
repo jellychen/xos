@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #endif
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +51,14 @@ struct Interface {
  * @throws std::system_error If interface enumeration fails.
  */
 [[nodiscard]] std::vector<Interface> GetInterfaces();
+
+/**
+ * @brief Read the current interface inventory without discarding a working transport on failure.
+ * @param hasTransport Whether an existing multicast socket can keep running.
+ * @return New inventory, or no update when a working transport can continue.
+ * @throws std::system_error If enumeration fails and no transport is available.
+ */
+[[nodiscard]] std::optional<std::vector<Interface>> ReadInterfaceUpdate(bool hasTransport);
 
 /**
  * @brief Compare interface snapshots for transport replacement.

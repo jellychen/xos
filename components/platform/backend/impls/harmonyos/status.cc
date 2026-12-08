@@ -5,6 +5,7 @@
 
 #include "../../posix-status.h"
 #include "../../status-internal.h"
+#include "bluetooth.h"
 #include "observation.h"
 
 #include <dlfcn.h>
@@ -88,6 +89,9 @@ Result<PowerStatus> HarmonyPower() {
  * @return Available for a supported pasteboard writer and unsupported otherwise.
  */
 Availability HarmonyControl(SystemControl control) {
+    if (control == SystemControl::ENABLE_BLUETOOTH || control == SystemControl::DISABLE_BLUETOOTH) {
+        return HarmonyBluetoothControl();
+    }
     return control == SystemControl::CLIPBOARD_TEXT && HasHarmonyClipboardWriter()
                ? Availability::AVAILABLE
                : Availability::UNSUPPORTED;
@@ -100,6 +104,7 @@ Availability HarmonyControl(SystemControl control) {
  */
 ObservationSource HarmonyObservationSource(StatusTopic topic) {
     switch (topic) {
+    case StatusTopic::BLUETOOTH: return HarmonyBluetoothSource();
     case StatusTopic::POWER:
     case StatusTopic::USB:
     case StatusTopic::CLOCK:
@@ -123,6 +128,9 @@ ObservationSource HarmonyObservationSource(StatusTopic topic) {
  * @return Native registration with its owning lifetime token, or an empty token.
  */
 NativeObservation ObserveHarmonyStatus(StatusTopic topic, SignalStatus signal) {
+    if (topic == StatusTopic::BLUETOOTH) {
+        return ObserveHarmonyBluetooth(std::move(signal));
+    }
     if (topic == StatusTopic::AUDIO) {
         return ObserveHarmonyAudio(std::move(signal));
     }
@@ -155,8 +163,10 @@ const StatusAdapter& NativeStatusAdapter() {
     static const StatusAdapter adapter{
         .power_ = BatteryInfoApi().capacity_ || BatteryInfoApi().plugged_ ? HarmonyPower : nullptr,
         .clock_ = PosixClockStatus,
-        .audio_ = HasHarmonyAudioReader() ? HarmonyAudio : nullptr,
+        .bluetooth_       = ReadHarmonyBluetooth,
+        .audio_           = HasHarmonyAudioReader() ? HarmonyAudio : nullptr,
         .control_         = HarmonyControl,
+        .set_bluetooth_   = SetHarmonyBluetooth,
         .status_source_   = HarmonyObservationSource,
         .observe_         = ObserveHarmonyStatus,
         .clipboard_       = HasHarmonyClipboardReader() ? ReadNativeClipboardStatus : nullptr,
@@ -164,8 +174,12 @@ const StatusAdapter& NativeStatusAdapter() {
         .write_clipboard_ = HasHarmonyClipboardWriter() ? WriteNativeClipboardText : nullptr,
         .usb_             = HasHarmonyUsbReader() ? ReadNativeUsbStatus : nullptr,
         .audio_devices_   = HasHarmonyAudioDevicesReader() ? ReadNativeAudioDevices : nullptr,
-        .cameras_         = HasHarmonyCameraReader() ? ReadNativeCameras : nullptr,
-        .input_devices_   = HasHarmonyInputReader() ? ReadNativeInputDevices : nullptr,
+        .supports_status_ =
+            [](StatusTopic topic) {
+                return topic != StatusTopic::BLUETOOTH || HasHarmonyBluetoothReader();
+            },
+        .cameras_            = HasHarmonyCameraReader() ? ReadNativeCameras : nullptr,
+        .input_devices_      = HasHarmonyInputReader() ? ReadNativeInputDevices : nullptr,
         .network_interfaces_ = NativeNetworkInterfaceReader()};
     return adapter;
 }

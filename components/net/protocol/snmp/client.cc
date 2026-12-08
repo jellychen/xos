@@ -4,6 +4,7 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-support.h"
 #include "core/datagram.h"
 #include "core/error.h"
@@ -303,12 +304,59 @@ std::future<SnmpValue> SnmpClient::GetAsync(
     std::uint16_t             port,
     std::chrono::milliseconds timeout,
     Net::StopToken           stop) {
+    return Detail::SubmitFuture<SnmpValue>([&](auto completion) {
+        StartGet(address, community, oid, port, timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param address Numeric agent address copied before return.
+ * @param community SNMPv2c community copied before return.
+ * @param oid Dotted OID encoded before return.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param port Agent's UDP port.
+ * @param timeout Positive total query timeout in milliseconds, including any retry.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> SnmpClient::GetWithCallback(
+    std::string_view address,
+    std::string_view community,
+    std::string_view oid,
+    AsyncCallback<SnmpValue> onComplete,
+    std::uint16_t port,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop) {
+    return Detail::SubmitCallback<SnmpValue>(std::move(onComplete), [&](auto completion) {
+        StartGet(address, community, oid, port, timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param address Numeric agent address copied before return.
+ * @param community SNMPv2c community copied before return.
+ * @param oid Dotted OID encoded before return.
+ * @param port Agent's UDP port.
+ * @param timeout Positive total query timeout in milliseconds, including any retry.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void SnmpClient::StartGet(
+    std::string_view address,
+    std::string_view community,
+    std::string_view oid,
+    std::uint16_t port,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop,
+    Detail::Completion<SnmpValue> completion) {
     if (community.empty() || community.size() > 255) {
         throw std::invalid_argument("SNMP community must contain 1 to 255 bytes");
     }
     const auto deadline = Detail::Deadline(timeout);
-    return ReadObject(std::string(address), std::string(community), Oid(oid), port, deadline)
-        .Start(deadline, stop);
+    ReadObject(std::string(address), std::string(community), Oid(oid), port, deadline)
+        .Start(std::move(completion), deadline, stop);
 }
 
 }  // namespace Net

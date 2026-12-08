@@ -5,8 +5,8 @@
 
 #include "../../desktop-shortcut-internal.h"
 #include "../../backend-internal.h"
-#include "../../../../../common/files/temporary-directory.h"
-#include "../../../../../common/files/util.h"
+#include "common/files/temporary-directory.h"
+#include "common/files/util.h"
 #include "xdg-desktop-entry.h"
 
 #include <fcntl.h>

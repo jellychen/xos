@@ -5,7 +5,7 @@
 
 #include "windows-data.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <windows.h>
 #include <shellapi.h>

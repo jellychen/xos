@@ -67,7 +67,13 @@ enum class GlobalInputEventKind {
     /**
      * @brief The native listener stopped delivering events. Subscribe again to recover.
      */
-    SOURCE_LOST
+    SOURCE_LOST,
+    /**
+     * @brief One or more input events were dropped before delivery to the callback.
+     * @details Discard tracked key, modifier and button state. Later events can be processed
+     * by the same subscription. Only the event kind is populated.
+     */
+    EVENTS_DROPPED
 };
 
 /**

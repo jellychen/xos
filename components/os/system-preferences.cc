@@ -7,7 +7,7 @@
 
 #include "backend/system-preferences.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <cstdint>

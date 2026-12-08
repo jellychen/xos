@@ -75,6 +75,10 @@ enum class ErrorCode {
      * @brief The requested resource is already assigned.
      */
     CONFLICT,
+    /**
+     * @brief A configured or operating-system resource limit prevented completion.
+     */
+    RESOURCE_EXHAUSTED,
 
     /**
      * @name Source compatibility with earlier enum spellings

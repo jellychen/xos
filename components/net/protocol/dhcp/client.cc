@@ -4,6 +4,7 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-support.h"
 #include "core/datagram.h"
 #include "core/error.h"
@@ -272,8 +273,59 @@ std::future<DhcpLease> DhcpClient::RequestAsync(
     std::uint16_t             clientPort,
     std::chrono::milliseconds timeout,
     Net::StopToken           stop) {
-    return RequestLease(hardware, acquire, std::string(server), serverPort, clientPort)
-        .Start(Detail::Deadline(timeout), stop);
+    return Detail::SubmitFuture<DhcpLease>([&](auto completion) {
+        StartRequest(hardware, acquire, server, serverPort, clientPort, timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param hardware Ethernet MAC address of the requesting interface.
+ * @param acquire Whether to proceed from the offer to requesting the lease.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param server Numeric IPv4 server address copied before returning.
+ * @param serverPort Destination DHCP port.
+ * @param clientPort Local DHCP port, or zero for a temporary socket.
+ * @param timeout Positive deadline for the complete transaction, in milliseconds.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> DhcpClient::RequestWithCallback(
+    HardwareAddress hardware,
+    bool acquire,
+    AsyncCallback<DhcpLease> onComplete,
+    std::string_view server,
+    std::uint16_t serverPort,
+    std::uint16_t clientPort,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop) {
+    return Detail::SubmitCallback<DhcpLease>(std::move(onComplete), [&](auto completion) {
+        StartRequest(hardware, acquire, server, serverPort, clientPort, timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param hardware Ethernet MAC address of the requesting interface.
+ * @param acquire Whether to proceed from the offer to requesting the lease.
+ * @param server Numeric IPv4 server address copied before returning.
+ * @param serverPort Destination DHCP port.
+ * @param clientPort Local DHCP port, or zero for a temporary socket.
+ * @param timeout Positive deadline for the complete transaction, in milliseconds.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void DhcpClient::StartRequest(
+    HardwareAddress hardware,
+    bool acquire,
+    std::string_view server,
+    std::uint16_t serverPort,
+    std::uint16_t clientPort,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop,
+    Detail::Completion<DhcpLease> completion) {
+    RequestLease(hardware, acquire, std::string(server), serverPort, clientPort)
+        .Start(std::move(completion), Detail::Deadline(timeout), stop);
 }
 
 }  // namespace Net

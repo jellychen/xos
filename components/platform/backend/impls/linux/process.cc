@@ -6,12 +6,14 @@
 #include "../../backend-internal.h"
 #include "../../process-native.h"
 #include "../generic/proc-fields.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <fstream>
 #include <limits>
@@ -59,31 +61,43 @@ std::optional<std::chrono::seconds> BootTime() {
 
 /**
  * @brief Reads a process record using one procfs directory descriptor to pin its identity.
+ * @param procDirectory Borrowed descriptor for the procfs root.
  * @param pid Native PID used as a procfs directory name.
  * @param boot Wall-clock boot time for converting process start ticks.
  * @param ticks Kernel clock ticks per second.
  * @param page Bytes in one memory page.
  * @return Process identity and any readable details, or a native process error.
  */
-Result<ProcessInfo>
-ReadProcess(std::uint32_t pid, std::optional<std::chrono::seconds> boot, long ticks, long page) {
-    const auto path      = "/proc/" + std::to_string(pid);
-    const int  directory = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+Result<ProcessInfo> ReadProcess(
+    int                                 procDirectory,
+    std::uint32_t                       pid,
+    std::optional<std::chrono::seconds> boot,
+    long                                ticks,
+    long                                page) {
+    // Any decimal uint32_t and its terminator fit without allocating a path for each PID.
+    std::array<char, std::numeric_limits<std::uint32_t>::digits10 + 2> nameBuffer{};
+    (void)std::to_chars(nameBuffer.data(), nameBuffer.data() + nameBuffer.size() - 1, pid);
+    const int directory =
+        openat(procDirectory, nameBuffer.data(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (directory < 0) {
         return FileError({errno, std::generic_category()});
     }
     const XOS::Common::ScopeExit closeDirectory([&]() noexcept { close(directory); });
-    const int               stats = openat(directory, "stat", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const int stats = openat(directory, "stat", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (stats < 0) {
         return FileError({errno, std::generic_category()});
     }
-    const XOS::Common::ScopeExit closeStats([&]() noexcept { close(stats); });
-    std::array<char, 4096>  buffer{};
-    ssize_t                 readSize;
+    std::array<char, 4096> buffer;
+    ssize_t                readSize;
     do {
         readSize = read(stats, buffer.data(), buffer.size());
     } while (readSize < 0 && errno == EINTR);
-    if (readSize <= 0 || static_cast<std::size_t>(readSize) == buffer.size()) {
+    const int statError = readSize < 0 ? errno : 0;
+    close(stats);
+    if (statError) {
+        return FileError({statError, std::generic_category()});
+    }
+    if (readSize == 0 || static_cast<std::size_t>(readSize) == buffer.size()) {
         return Unavailable("Could not read complete procfs process metadata");
     }
     const std::string_view stat(buffer.data(), static_cast<std::size_t>(readSize));
@@ -182,7 +196,16 @@ Availability NativeProcessAvailability() {
  * @return Process data or a native access error.
  */
 Result<ProcessInfo> ReadNativeProcess(std::uint32_t pid) {
-    return ReadProcess(pid, BootTime(), sysconf(_SC_CLK_TCK), sysconf(_SC_PAGESIZE));
+    if (pid > static_cast<std::uint32_t>(std::numeric_limits<pid_t>::max())) {
+        return Error{
+            ErrorCode::INVALID_ARGUMENT, "The process identifier is outside the Linux range"};
+    }
+    const int procDirectory = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (procDirectory < 0) {
+        return FileError({errno, std::generic_category()});
+    }
+    const XOS::Common::ScopeExit closeProc([&]() noexcept { close(procDirectory); });
+    return ReadProcess(procDirectory, pid, BootTime(), sysconf(_SC_CLK_TCK), sysconf(_SC_PAGESIZE));
 }
 
 /**
@@ -190,30 +213,49 @@ Result<ProcessInfo> ReadNativeProcess(std::uint32_t pid) {
  * @return Accessible records and PID-only entries for protected processes, or a directory error.
  */
 Result<std::vector<ProcessInfo>> ReadNativeProcesses() {
-    std::error_code                     error;
-    std::filesystem::directory_iterator process("/proc", error), end;
-    std::vector<ProcessInfo>            snapshot;
-    const auto                          boot  = BootTime();
-    const auto                          ticks = sysconf(_SC_CLK_TCK);
-    const auto                          page  = sysconf(_SC_PAGESIZE);
-    for (; !error && process != end; process.increment(error)) {
-        const auto    name   = process->path().filename().native();
-        std::uint32_t pid    = 0;
-        const auto    parsed = std::from_chars(name.data(), name.data() + name.size(), pid);
+    auto* const proc = opendir("/proc");
+    if (!proc) {
+        return FileError({errno, std::generic_category()});
+    }
+    const XOS::Common::ScopeExit closeProc([&]() noexcept { closedir(proc); });
+    const int                    procDirectory = dirfd(proc);
+    if (procDirectory < 0) {
+        return FileError({errno, std::generic_category()});
+    }
+    std::vector<ProcessInfo> snapshot;
+    const auto               boot  = BootTime();
+    const auto               ticks = sysconf(_SC_CLK_TCK);
+    const auto               page  = sysconf(_SC_PAGESIZE);
+    for (;;) {
+        // Other procfs reads can change errno. Only a failure from readdir invalidates the batch.
+        errno             = 0;
+        const auto* entry = readdir(proc);
+        if (!entry) {
+            if (errno) {
+                return FileError({errno, std::generic_category()});
+            }
+            break;
+        }
+        const std::string_view name(entry->d_name);
+        std::uint32_t          pid = 0;
+        const auto parsed          = std::from_chars(name.data(), name.data() + name.size(), pid);
         if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size() || !pid) {
             continue;
         }
-        auto details = ReadProcess(pid, boot, ticks, page);
+        auto details = ReadProcess(procDirectory, pid, boot, ticks, page);
         if (auto* info = std::get_if<ProcessInfo>(&details)) {
             snapshot.push_back(std::move(*info));
-        } else if (std::get<Error>(details).code_ == ErrorCode::PERMISSION_DENIED) {
+            continue;
+        }
+        auto& error = std::get<Error>(details);
+        if (error.code_ == ErrorCode::PERMISSION_DENIED) {
             ProcessInfo protectedProcess;
             protectedProcess.pid_ = pid;
             snapshot.push_back(std::move(protectedProcess));
+        } else if (error.code_ != ErrorCode::UNAVAILABLE) {
+            // A process may exit during enumeration. A system-wide failure invalidates the batch.
+            return std::move(error);
         }
-    }
-    if (error) {
-        return FileError(error);
     }
     return snapshot;
 }

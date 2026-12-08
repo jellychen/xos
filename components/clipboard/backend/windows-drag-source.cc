@@ -6,7 +6,7 @@
 #include "../win32-drag.h"
 #include "windows-drag-data.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <ole2.h>
 

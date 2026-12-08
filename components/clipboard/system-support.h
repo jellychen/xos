@@ -6,7 +6,7 @@
 #ifndef XOS_CLIPBOARD_SYSTEM_SUPPORT_H
 #define XOS_CLIPBOARD_SYSTEM_SUPPORT_H
 
-#include <common/types/system-support.h>
+#include "common/types/system-support.h"
 
 namespace XOS::Clipboard {
 

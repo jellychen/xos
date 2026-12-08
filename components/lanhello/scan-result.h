@@ -8,6 +8,7 @@
 
 #include "device.h"
 
+#include <functional>
 #include <system_error>
 #include <vector>
 
@@ -26,7 +27,17 @@ struct ScanResult {
      * @brief Zero on success, or a platform error including operation_not_supported.
      */
     std::error_code error_;
+
+    /**
+     * @brief True when a stop request ended the scan. Devices already observed are retained.
+     */
+    bool canceled_ = false;
 };
+
+/**
+ * @brief Receives an owned result once, including on cancellation or error.
+ */
+using ScanCallback = std::function<void(ScanResult)>;
 
 /**
  * @brief Check whether the build and runtime can provide a native UDP multicast backend.

@@ -5,7 +5,7 @@
 
 #include "load-buffers.h"
 #include "decode.h"
-#include "../../../../common/json/codec.h"
+#include "common/json/codec.h"
 
 #include <algorithm>
 #include <cmath>

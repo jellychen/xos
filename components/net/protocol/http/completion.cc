@@ -98,15 +98,18 @@ void HttpCompletion::Fail(std::exception_ptr failure) {
         }
         return;
     }
-    const Response* response = nullptr;
+    bool responseFits = true;
     try {
         std::rethrow_exception(failure);
     } catch (const Error& error) {
-        response = error.GetResponse();
+        // Keep access to the response inside the handler in case rethrowing copied the error.
+        if (const auto* response = error.GetResponse()) {
+            responseFits = ReserveResponse(*response);
+        }
     } catch (...) {
         // Other exception types carry no Net response payload.
     }
-    if (response && !ReserveResponse(*response)) {
+    if (!responseFits) {
         failure = PayloadBackpressure();
     }
 

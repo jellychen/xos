@@ -8,7 +8,7 @@
 #include "wayland-window.h"
 #include "../../../key-event.h"
 #include "../../../unicode.h"
-#include "../../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -297,6 +297,10 @@ void WaylandTextInput::SetKeyboard(wl_keyboard* keyboard) {
             };
         listener.enter =
             [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
+                // libwayland clears event arguments for proxies destroyed before dispatch.
+                if (!surface) {
+                    return;
+                }
                 auto& self = *static_cast<WaylandTextInput*>(data);
                 self.SetKeyboardTarget(
                     static_cast<WaylandWindow*>(wl_surface_get_user_data(surface)));
@@ -588,6 +592,10 @@ void WaylandTextInput::BindSeat() {
     serial_ = 0;
     static void (*kListener[])(void){
         reinterpret_cast<void (*)(void)>(+[](void* data, wl_proxy*, wl_surface* surface) {
+            // A queued IME enter can outlive the surface that originally received focus.
+            if (!surface) {
+                return;
+            }
             auto& self         = *static_cast<WaylandTextInput*>(data);
             self.input_target_ = static_cast<WaylandWindow*>(wl_surface_get_user_data(surface));
             self.ClearInputState();

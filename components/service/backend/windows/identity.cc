@@ -6,7 +6,7 @@
 #include "identity.h"
 #include "../../identity-bytes.h"
 
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <array>
 #include <charconv>

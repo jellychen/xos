@@ -6,7 +6,7 @@
 #ifndef NXR_OS_RESULT_H
 #define NXR_OS_RESULT_H
 
-#include <common/types/result.h>
+#include "common/types/result.h"
 
 #include <system_error>
 

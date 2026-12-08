@@ -9,7 +9,7 @@
 #include "options.h"
 #include "result.h"
 
-#include <common/thread/stop-token.h>
+#include "common/thread/stop-token.h"
 
 #include <cstdint>
 #include <future>

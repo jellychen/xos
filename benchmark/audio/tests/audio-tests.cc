@@ -971,8 +971,9 @@ void TestHttpCacheBudget() {
  * @brief Verify uninterrupted PCM across a held or timed-out byte range.
  * @param base Local HTTP fixture URL.
  * @param hold Whether the server waits for the client to release an in-flight response.
+ * @param localPath Local WAV used to verify mixing during the hold.
  */
-void TestHttpRebuffer(std::string_view base, bool hold) {
+void TestHttpRebuffer(std::string_view base, bool hold, const std::filesystem::path& localPath) {
     using State                       = XOS::AudioProgress::State;
     constexpr auto        kHalfFrames = 2 * XOS::kAudioSampleRate;
     const std::string     root(base);
@@ -1036,6 +1037,27 @@ void TestHttpRebuffer(std::string_view base, bool hold) {
             frames == stalled && state == State::BUFFERING &&
                 context.Mixer().Position(voice) == position,
             "A held network range advanced the playhead");
+
+        // The local WAV starts at 0.5 on both channels. Only the two local voices can mix here.
+        std::ifstream input(localPath, std::ios::binary | std::ios::ate);
+        Expect(input.tellg() > 0, "Could not open the local WAV fixture");
+        std::vector<std::byte> bytes(static_cast<std::size_t>(input.tellg()));
+        input.seekg(0);
+        Expect(
+            static_cast<bool>(input.read(
+                reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))),
+            "Could not load the local WAV into memory");
+        const auto file   = context.PlayFile(localPath, {.gain_ = 0.25f});
+        const auto memory = context.PlayMemory(std::move(bytes), {.gain_ = 0.5f});
+        Expect(file != 0 && memory != 0, "Local voices could not start during a network hold");
+        ExpectSignal(context, 0.375f);
+        context.DispatchProgress();
+        Expect(
+            state == State::BUFFERING && context.Mixer().Position(voice) == position,
+            "Local voices advanced the stalled network playhead");
+        Expect(
+            context.Destroy(file) && context.Destroy(memory), "Could not remove the local voices");
+
         static_cast<void>(
             downloader->DownloadToMemory(root + "/resume-rebuffer", {.timeout_ = 2s}));
     }
@@ -1064,8 +1086,8 @@ void TestHttp(std::string_view base, const std::filesystem::path& directory) {
     TestUrl(root + "/retry-tail");
     TestHttpStartup(root);
     TestHttpSeekWhileWaiting(root);
-    TestHttpRebuffer(base, true);
-    TestHttpRebuffer(base, false);
+    TestHttpRebuffer(base, true, directory / "seek.wav");
+    TestHttpRebuffer(base, false, directory / "seek.wav");
     TestHttpCacheBudget();
 
     {

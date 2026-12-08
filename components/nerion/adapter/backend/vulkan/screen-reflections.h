@@ -33,12 +33,22 @@ public:
     void Prepare(const Frame& frame, VulkanFrameSlot& slot);
 
     /**
-     * @brief Trace and replace accepted reflection pixels in the loaded opaque scene color.
-     * @param target Current scene color and guides.
+     * @brief Trace accepted rays into the opaque scene or its alternate correction atlas.
+     * @param guides Native opaque color and guide attachments.
+     * @param target Writable destination with its color layout already established.
      * @param slot Recording frame slot whose depth and color layouts are ready.
      * @param index Reflection operation index among enabled scenes.
      */
-    void Resolve(const VulkanSceneTarget& target, VulkanFrameSlot& slot, std::size_t index);
+    void Trace(const VulkanSceneTarget& guides, const VulkanSceneTarget& target,
+               VulkanFrameSlot& slot, std::size_t index);
+
+    /**
+     * @brief Reconstruct an already-readable reflection atlas into the full-resolution scene.
+     * @param target Native opaque destination color.
+     * @param slot Recording frame that owns the descriptors.
+     * @param index Sequential reflection operation in this slot.
+     */
+    void Reconstruct(const VulkanSceneTarget& target, VulkanFrameSlot& slot, std::size_t index);
 
 private:
 
@@ -52,6 +62,11 @@ private:
      * @brief One fullscreen pipeline family, cached for byte and HDR destinations.
      */
     VulkanCompositePipeline pipeline_;
+
+    /**
+     * @brief Lazily created full-resolution reconstruction pipeline.
+     */
+    std::optional<VulkanCompositePipeline> reconstruction_;
 };
 
 }  // namespace XOS::Nerion::Detail

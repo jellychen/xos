@@ -10,7 +10,7 @@
 #include "../base/element-group.h"
 #include "../container/dialog.h"
 #include "button.h"
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <utility>

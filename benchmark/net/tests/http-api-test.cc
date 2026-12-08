@@ -1,3 +1,4 @@
+#include "async-callback-test.h"
 #include <net/net.h>
 
 #include "http-download-test.h"
@@ -124,6 +125,25 @@ void TestRequests(std::string_view origin) {
         Expect(error.Kind() == ErrorKind::HTTP && error.Status() == 404 && error.GetResponse(),
                "The HTTP error lost its server response");
     }
+    const auto missingDelivered = std::make_shared<std::promise<void>>();
+    auto missingObserved = missingDelivered->get_future();
+    auto missingDispatch = api.GetWithCallback(
+        "/missing",
+        [missingDelivered](std::optional<Response> result, std::exception_ptr failure) {
+            Expect(!result && failure, "HTTP callback omitted the request error");
+            try {
+                std::rethrow_exception(failure);
+            } catch (const Error& error) {
+                const auto* failedResponse = error.GetResponse();
+                Expect(error.Kind() == ErrorKind::HTTP && error.Status() == 404 &&
+                           failedResponse && failedResponse->body_ == "missing",
+                       "HTTP callback lost the response attached to the request error");
+                missingDelivered->set_value();
+            }
+        });
+    ExpectError([&] { WaitForCallback(missingDispatch); }, ErrorKind::HTTP);
+    Expect(missingObserved.wait_for(0s) == std::future_status::ready,
+           "HTTP callback did not observe the original response");
     Expect(api.Get("/missing", {.throw_on_http_error_ = false}).status_ == 404,
            "The per-request status policy was ignored");
     Expect(api.Get("/download-empty").status_ == 204, "Empty HTTP success failed");
@@ -389,6 +409,15 @@ int main(int argc, char** argv) {
     try {
         TestJsonValues();
         TestRequests(argv[1]);
+        Net::Client callbackClient;
+        const auto callbackUrl = std::string(argv[1]) + "/api/inspect";
+        Expect(Net::TestSupport::CallbackResult<Net::Response>([&](auto callback) {
+                   return callbackClient.GetWithCallback(callbackUrl, std::move(callback));
+               }).status_ == 200, "HTTP callback lost its response");
+        Net::PingClient callbackPing;
+        Expect(Net::TestSupport::CallbackResult<Net::PingResult>([&](auto callback) {
+                   return callbackPing.PingWithCallback(callbackUrl, std::move(callback));
+               }).IsReachable(), "Ping callback lost its status");
         TestUploadLimits(argv[1]);
         TestConnectivity(argv[1]);
         TestPingCallbackBackpressure();

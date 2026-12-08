@@ -12,6 +12,31 @@
 namespace XOS::MiniOS::Detail {
 
 /**
+ * @brief Configures the largest advantage a sleeping ordinary thread can receive.
+ * @param wakeCredit Maximum wakeup credit in counter ticks.
+ */
+void InitializeFairScheduling(uint64_t wakeCredit) noexcept;
+
+/**
+ * @brief Accounts a finished slice and restores the ordinary queue's runtime ordering.
+ * @param thread Thread that ran on the boot or a secondary CPU.
+ * @param elapsed Counter ticks charged to the context.
+ */
+void ChargeRuntime(Thread& thread, uint64_t elapsed) noexcept;
+
+/**
+ * @brief Advances the ordinary scheduling clock using the least served active context.
+ * @param workerFloor Smallest saved virtual runtime among leases, or UINT64_MAX when absent.
+ */
+void AdvanceFairClock(uint64_t workerFloor) noexcept;
+
+/**
+ * @brief Relinquishes the current position to another runnable peer when possible.
+ * @param thread Thread calling sched_yield.
+ */
+void YieldReadyThread(Thread& thread) noexcept;
+
+/**
  * @brief Updates ready and deadline queue membership after changing a thread's state.
  * @param thread Thread being scheduled or parked.
  * @param state New scheduler state.
@@ -44,7 +69,7 @@ void RotateReadyThread(Thread& thread) noexcept;
 [[nodiscard]] Thread* FirstReadyThread() noexcept;
 
 /**
- * @brief Visits ready threads in priority order and FIFO order within each priority.
+ * @brief Visits threads by priority, then virtual runtime for ordinary threads.
  * @param thread A thread still in the ready queues.
  * @return Next candidate, or null at the end.
  */

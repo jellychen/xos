@@ -6,7 +6,7 @@
 #include "appkit-raster-renderer.h"
 
 #include "appkit-raster-image.h"
-#include "../../../../../common/memory/virtual-memory.h"
+#include "common/memory/virtual-memory.h"
 
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
@@ -46,14 +46,15 @@ sk_sp<SkData> AllocateMappedPixels(std::size_t capacity) {
 /**
  * @brief Give Skia its own reference to the acquired pixel storage.
  * @param metrics Current drawable dimensions.
+ * @param opaque True when Skia can treat the frame as opaque.
  * @return Writable CPU surface or an empty result.
  */
-sk_sp<SkSurface> AppKitRasterRenderer::Acquire(WindowMetrics metrics) {
+sk_sp<SkSurface> AppKitRasterRenderer::Acquire(WindowMetrics metrics, bool opaque) {
     const auto info = SkImageInfo::Make(
         metrics.pixel_width_,
         metrics.pixel_height_,
         kBGRA_8888_SkColorType,
-        kOpaque_SkAlphaType,
+        opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType,
         SkColorSpace::MakeSRGB());
     const auto rowBytes = info.minRowBytes();
     const auto bytes    = info.computeByteSize(rowBytes);
@@ -87,7 +88,7 @@ CGImageRef AppKitRasterRenderer::MakeImage(const SkPixmap& pixels) const {
         return nullptr;
     }
     const auto raster = SkImages::RasterFromData(pixels.info(), frame_, pixels.rowBytes());
-    return raster ? CreateAppKitRasterImage(*raster, true) : nullptr;
+    return raster ? CreateAppKitRasterImage(*raster, pixels.isOpaque()) : nullptr;
 }
 
 /**

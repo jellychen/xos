@@ -194,6 +194,7 @@ void CheckCancellationDrain() {
  * @brief Supplies controllable native registrations to the common filesystem worker.
  * @param directory Directory passed to the simulated provider.
  * @param recursive Whether the worker requested recursive native observation.
+ * @param maxEntries Traversal limit passed to the simulated provider.
  * @param signal Wake callback associated with this registration.
  * @param stop Cancellation token for the native provider.
  * @return Native token released by the worker when it rebinds or stops.
@@ -201,6 +202,7 @@ void CheckCancellationDrain() {
 std::shared_ptr<void> XOS::Platform::Internal::ObserveFileChanges(
     [[maybe_unused]] const fs::path& directory,
     [[maybe_unused]] bool            recursive,
+    [[maybe_unused]] std::size_t     maxEntries,
     SignalStatus                     signal,
     std::stop_token                  stop) {
     if (testCancellation) {

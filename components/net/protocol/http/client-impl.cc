@@ -7,7 +7,7 @@
 #include "completion.h"
 #include "reactor.h"
 #include "request-url.h"
-#include <common/files/util.h>
+#include "common/files/util.h"
 
 #include <algorithm>
 
@@ -105,31 +105,43 @@ std::future<Response> Client::Impl::RequestAsync(
 
 std::future<void> Client::Impl::DownloadToFileAsync(
     std::string_view url, const std::filesystem::path& destination, RequestOptions options) {
-    if (options.stop_token_.stop_requested()) {
-        return RejectedRequest<void>(Detail::HttpCancellation());
-    }
     try {
-        const auto deadline = Detail::Deadline(options.timeout_.value_or(options_.timeout_));
-        const auto name = destination.filename();
-        if (!XOS::Common::IsValidFilePath(destination) || name.empty() || name == "." || name == "..") {
-            throw Error(ErrorKind::INVALID_REQUEST, "Invalid HTTP download destination");
-        }
-        std::error_code error;
-        auto file = std::make_unique<Detail::Transfer::FileDownload>();
-        file->destination = std::filesystem::absolute(destination, error);
-        if (error) {
-            throw Error(
-                ErrorKind::FILE_STORAGE,
-                "Resolve HTTP download destination: " + error.message(),
-                error);
-        }
-        auto result = file->promise.get_future();
-        Enqueue(std::make_unique<Detail::Transfer>(
-            Method::GET, url, std::string_view{}, std::move(options), deadline, reactor_, std::move(file)));
-        return result;
+        return Detail::SubmitFuture<void>([&](auto completion) {
+            StartFileDownload(url, destination, std::move(options), std::move(completion));
+        });
     } catch (...) {
         return RejectedRequest<void>(std::current_exception());
     }
+}
+
+/**
+ * @brief Submit an atomic file download with the selected result endpoint.
+ * @param url Absolute URL or path relative to the base URL.
+ * @param destination File path to resolve before submission.
+ * @param options Download limits, timeout and cancellation.
+ * @param completion Owned future or callback endpoint.
+ */
+void Client::Impl::StartFileDownload(
+    std::string_view url, const std::filesystem::path& destination,
+    RequestOptions options, Detail::Completion<void> completion) {
+    if (options.stop_token_.stop_requested()) {
+        completion.set_exception(Detail::HttpCancellation());
+        return;
+    }
+    const auto deadline = Detail::Deadline(options.timeout_.value_or(options_.timeout_));
+    const auto name = destination.filename();
+    if (!XOS::Common::IsValidFilePath(destination) || name.empty() || name == "." || name == "..") {
+        throw Error(ErrorKind::INVALID_REQUEST, "Invalid HTTP download destination");
+    }
+    std::error_code error;
+    auto absolute = std::filesystem::absolute(destination, error);
+    if (error) {
+        throw Error(ErrorKind::FILE_STORAGE, "Resolve HTTP download destination: " + error.message(), error);
+    }
+    auto file = std::make_unique<Detail::Transfer::FileDownload>(
+        Detail::Transfer::FileDownload{std::move(absolute), std::move(completion), {}, 0});
+    Enqueue(std::make_unique<Detail::Transfer>(
+        Method::GET, url, std::string_view{}, std::move(options), deadline, reactor_, std::move(file)));
 }
 
 /**
@@ -138,10 +150,19 @@ std::future<void> Client::Impl::DownloadToFileAsync(
  */
 std::future<void> Client::Impl::ClearCookiesAsync(
     std::optional<std::chrono::milliseconds> timeout) {
-    CookieClear clear{Detail::Deadline(timeout.value_or(options_.timeout_)), {}};
-    auto result = clear.completion.get_future();
-    Enqueue(std::move(clear));
-    return result;
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        StartCookieClear(timeout, std::move(completion));
+    });
+}
+
+/**
+ * @brief Insert a cookie-clear barrier with the supplied completion.
+ * @param timeout Optional deadline to begin clearing.
+ * @param completion Owned future or callback endpoint.
+ */
+void Client::Impl::StartCookieClear(
+    std::optional<std::chrono::milliseconds> timeout, Detail::Completion<void> completion) {
+    Enqueue(CookieClear{Detail::Deadline(timeout.value_or(options_.timeout_)), std::move(completion)});
 }
 
 /**

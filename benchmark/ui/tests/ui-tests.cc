@@ -131,7 +131,7 @@ bool CheckListHeightPerformance(std::ostream& output);
  * @param kind Desktop backend selected for this run.
  * @return True when the browser and Skia pass the release fixture.
  */
-bool CheckNativeWebView(BackendKind kind, bool layered);
+bool CheckNativeWebView(BackendKind kind, bool layered, RenderMode mode);
 
 #if defined(__linux__)
 /**
@@ -256,6 +256,13 @@ bool CheckAppKitClipboard();
 bool CheckAppKitLiveResize(Application& app);
 
 /**
+ * @brief Check an explicit CPU choice and the GPU default on separate transparent AppKit windows.
+ * @param app AppKit test application.
+ * @return True when both modes submit frames and preserve per-pixel alpha after resize.
+ */
+bool CheckAppKitLayeredRenderers(Application& app);
+
+/**
  * @brief Check temporary Metal drawable loss and raster recovery on the original AppKit window.
  * @param app Application providing the native desktop and display events.
  * @return True when the view presents after transient and permanent failures.
@@ -299,6 +306,14 @@ bool SendAppKitDialogCommand(Application& app, std::string_view title, bool ente
  * @return True when the native pump handles layout, presentation and timers.
  */
 bool CheckWin32Paint(Application& app);
+
+/**
+ * @brief Verify one transparent Win32 presentation path through native resize.
+ * @param app Current native test application.
+ * @param mode Required renderer for each submitted frame.
+ * @return True for a working native paint and resize path in that mode.
+ */
+bool CheckWin32LayeredPaint(Application& app, RenderMode mode);
 
 /**
  * @brief Verify the stacking and show state of a native Win32 window.
@@ -359,6 +374,12 @@ bool CheckX11UnavailablePresentClock();
 bool CheckX11PresentedPixels();
 
 /**
+ * @brief Verify full and partial transparency on the CPU and GPU X11 drawables.
+ * @return True when both native frame transports retain premultiplied alpha.
+ */
+bool CheckX11LayeredPixels();
+
+/**
  * @brief Check that buffered X11 resize and exposure events draw the latest geometry once.
  * @return True when one final-size frame was submitted.
  */
@@ -384,6 +405,12 @@ bool CheckX11Scroll(std::string_view mode);
 bool CheckWaylandInput();
 
 /**
+ * @brief Verify per-window renderer selection with alpha under a Wayland compositor.
+ * @return True after CPU and GPU frames have been submitted.
+ */
+bool CheckWaylandLayeredRenderers();
+
+/**
  * @brief Exercise text-input-v3 transactions and native keyboard focus on a private compositor.
  * @return True when native composition, undo and focus isolation checks pass.
  */
@@ -392,9 +419,10 @@ bool CheckWaylandIme();
 /**
  * @brief Verify Wayland configure coalescing and shared-buffer recovery on a private server.
  * @param renderer Requested Skia renderer for the resize fixture.
+ * @param layered True to require an alpha-capable buffer with premultiplied pixels.
  * @return True after the expected surfaces were submitted and a native callback delivered.
  */
-bool CheckWaylandConfigure(RenderMode renderer);
+bool CheckWaylandConfigure(RenderMode renderer, bool layered);
 
 /**
  * @brief Inject an EGL failure during native drawing and check raster recovery.
@@ -7326,6 +7354,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--native-web-view") {
         using namespace XOS::UI;
         auto kind = BackendKind::AUTOMATIC;
+        auto mode = RenderMode::GPU;
         bool layered = false;
         if (argc == 3 && std::string_view(argv[2]) == "x11") {
             kind = BackendKind::X11;
@@ -7334,12 +7363,15 @@ int main(int argc, char** argv) {
 #if defined(_WIN32)
         } else if (argc == 3 && std::string_view(argv[2]) == "layered") {
             layered = true;
+            mode = RenderMode::CPU;
+        } else if (argc == 3 && std::string_view(argv[2]) == "layered-gpu") {
+            layered = true;
 #endif
         } else if (argc != 2) {
-            std::cerr << "Usage: ui_tests --native-web-view [x11|wayland|layered]\n";
+            std::cerr << "Usage: ui_tests --native-web-view [x11|wayland|layered|layered-gpu]\n";
             return 1;
         }
-        Require(CheckNativeWebView(kind, layered), "run installed native WebView alongside Skia");
+        Require(CheckNativeWebView(kind, layered, mode), "run installed native WebView alongside Skia");
         std::cout << "Native WebView release check passed\n";
         return 0;
     }
@@ -7407,6 +7439,13 @@ int main(int argc, char** argv) {
         std::cout << "AppKit raster and live resize checks passed\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-layered") {
+        using namespace XOS::UI;
+        auto app = Application::Create(BackendKind::APPKIT);
+        Require(app && CheckAppKitLayeredRenderers(*app), "submit transparent CPU and Metal frames");
+        std::cout << "AppKit per-window transparent renderers passed\n";
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-metal-recovery") {
         auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
@@ -7442,15 +7481,28 @@ int main(int argc, char** argv) {
         std::cout << "X11 unavailable VSync checks passed\n";
         return 0;
     }
-    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-wayland-configure") {
-        const std::string_view renderer = argc == 3 ? argv[2] : "cpu";
+    if (argc >= 2 && argc <= 4 && std::string_view(argv[1]) == "--native-wayland-configure") {
+        const std::string_view renderer = argc >= 3 ? argv[2] : "cpu";
+        const bool layered = argc == 4 && std::string_view(argv[3]) == "--layered";
         XOS::UI::Require(
-            renderer == "cpu" || renderer == "gpu", "select CPU or GPU resize drawing");
+            (renderer == "cpu" || renderer == "gpu") && (argc != 4 || layered),
+            "select CPU or GPU resize drawing with optional --layered");
         XOS::UI::Require(
             XOS::UI::CheckWaylandConfigure(
-                renderer == "gpu" ? XOS::UI::RenderMode::GPU : XOS::UI::RenderMode::CPU),
+                renderer == "gpu" ? XOS::UI::RenderMode::GPU : XOS::UI::RenderMode::CPU, layered),
             "submit the latest Wayland geometry");
         std::cout << "Wayland configure, buffer release and native callback checks passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-wayland-layered") {
+        XOS::UI::Require(
+            XOS::UI::CheckWaylandLayeredRenderers(), "submit transparent Wayland CPU and GPU frames");
+        std::cout << "Wayland per-window transparent renderers passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-x11-layered") {
+        XOS::UI::Require(XOS::UI::CheckX11LayeredPixels(), "submit premultiplied X11 CPU and GPU pixels");
+        std::cout << "X11 per-window transparent renderers passed\n";
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--native-x11-window") {
@@ -7493,6 +7545,20 @@ int main(int argc, char** argv) {
             app && XOS::UI::CheckWin32Accessibility(*app),
             "expose the Win32 UI Automation fragment");
         std::cout << "Win32 UI Automation checks passed\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--native-win32-layered") {
+        using namespace XOS::UI;
+        const auto renderer = argc == 3 ? std::string_view(argv[2]) : "";
+        if (renderer != "cpu" && renderer != "gpu") {
+            std::cerr << "Usage: ui_tests --native-win32-layered cpu|gpu\n";
+            return 1;
+        }
+        const auto app = Application::Create(BackendKind::WINDOWS);
+        const auto mode = renderer == "gpu" ? RenderMode::GPU : RenderMode::CPU;
+        Require(app && CheckWin32LayeredPaint(*app, mode),
+                "resize and submit a transparent window in the requested mode");
+        std::cout << "Win32 transparent window check passed (" << renderer << ")\n";
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--native-win32-window") {

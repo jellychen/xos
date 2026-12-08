@@ -5,7 +5,7 @@
 
 #include "observation.h"
 #include "../../status-internal.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #if __has_include(<ohaudio/native_audio_routing_manager.h>)
 #include <ohaudio/native_audio_device_base.h>

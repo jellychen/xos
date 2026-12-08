@@ -20,6 +20,7 @@
 #include <numeric>
 #include <ostream>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -54,12 +55,19 @@ namespace XOS::UI::Sample {
 bool ResizeAppKitChatWindow(std::string_view title, int width, int height);
 
 /**
- * @brief Wait for native keyboard focus before measuring AppKit input.
- * @param app Application pumping focus events.
+ * @brief Observe native keyboard focus before measuring AppKit input.
  * @param title Title of the window under test.
- * @return True when the already opened window receives native keyboard input.
+ * @param ready Callback invoked once when the window receives native keyboard focus.
+ * @return Cancellation callback, or empty when the window cannot be observed.
  */
-bool FocusAppKitChatKeyboard(Application& app, std::string_view title);
+std::function<void()> AwaitAppKitChatKeyboard(std::string_view title, std::function<void()> ready);
+
+/**
+ * @brief Report the AppKit desktop state used to diagnose failed focus acquisition.
+ * @param title Title of the window under test.
+ * @return Foreground application and benchmark key-window status.
+ */
+std::string GetAppKitChatKeyboardFocusDetails(std::string_view title);
 
 /**
  * @brief Filter unrelated keys targeting the AppKit benchmark window.
@@ -478,19 +486,21 @@ bool ReportCadence(
  * @param output Diagnostic stream for measurements and functional failures.
  * @param itemCount Number of logical entries in each list, at least 50,000.
  * @param nativeKeyboard True to measure desktop keyboard input at idle and under concurrent load.
- * @param verifiedRenderer Required renderer when enforcing timing limits, or empty to report.
+ * @param renderMode Required renderer selected at startup.
+ * @param verifyPerformance Enforce timing and resource limits as well as correctness.
  * @param rolling True to update the history with a bounded stream of new messages.
  * @return True when the requested workload meets the functional and enabled performance checks.
  */
 bool ChatDemo::CheckNativePerformance(
-    Application&              app,
-    Window&                   window,
-    ElementHost&              host,
-    std::ostream&             output,
-    std::size_t               itemCount,
-    bool                      nativeKeyboard,
-    std::optional<RenderMode> verifiedRenderer,
-    bool                      rolling) {
+    Application&  app,
+    Window&       window,
+    ElementHost&  host,
+    std::ostream& output,
+    std::size_t   itemCount,
+    bool          nativeKeyboard,
+    RenderMode    renderMode,
+    bool          verifyPerformance,
+    bool          rolling) {
     using Clock = Window::Clock;
     using namespace std::chrono_literals;
     constexpr std::size_t kRollingTailRoom  = 6000;
@@ -521,8 +531,7 @@ bool ChatDemo::CheckNativePerformance(
         }
     });
 #endif
-    const bool verifyPerformance = verifiedRenderer.has_value();
-    const auto memoryBefore      = ReadResidentMemory();
+    const auto memoryBefore = ReadResidentMemory();
     const auto loadStart         = Clock::now();
     const auto historyHead       = rolling ? std::make_shared<std::size_t>(0) : nullptr;
     PopulateStressData(itemCount, historyHead);
@@ -587,7 +596,6 @@ bool ChatDemo::CheckNativePerformance(
     std::size_t                    peakList             = 0;
     std::size_t                    peakHistory          = 0;
     WindowMetrics                  initialMetrics;
-    RenderMode                     renderMode = RenderMode::CPU;
     WindowMetrics                  maximizedMetrics;
     SkPoint                        listPoint{};
     SkPoint                        historyPoint{};
@@ -825,9 +833,14 @@ bool ChatDemo::CheckNativePerformance(
     };
 
 #if defined(__APPLE__)
-    Application::TimerId         keyboardFocus = 0;
-    const XOS::Common::ScopeExit cancelKeyboardFocus(
-        [&]() noexcept { app.CancelTimer(keyboardFocus); });
+    Application::TimerId         keyboardFocusDeadline = 0;
+    std::function<void()>        stopWaitingForKeyboard;
+    const XOS::Common::ScopeExit cancelKeyboardFocus([&]() noexcept {
+        app.CancelTimer(keyboardFocusDeadline);
+        if (stopWaitingForKeyboard) {
+            stopWaitingForKeyboard();
+        }
+    });
 #endif
     const auto                   watchdog = app.StartTimer(30s, false, [&] {
         if (phase == Phase::FIRST_FRAME) {
@@ -874,8 +887,9 @@ bool ChatDemo::CheckNativePerformance(
             fail("native display clock became unavailable");
             return;
         }
-        if (phase != Phase::FIRST_FRAME && frame.render_mode_ != renderMode) {
-            fail("renderer changed during the measured workload");
+        if (frame.render_mode_ != renderMode) {
+            fail(phase == Phase::FIRST_FRAME ? "first submission used a fallback renderer"
+                                             : "renderer changed during the measured workload");
             return;
         }
         if (std::abs(layout.width() * metrics.scale_ - metrics.pixel_width_) > 1 ||
@@ -900,7 +914,6 @@ bool ChatDemo::CheckNativePerformance(
                 return;
             }
             initialMetrics     = metrics;
-            renderMode         = frame.render_mode_;
             listPoint          = *listCenter;
             historyPoint       = *historyCenter;
             firstFrame         = Millis(frame.submitted_ - loadStart);
@@ -957,14 +970,25 @@ bool ChatDemo::CheckNativePerformance(
                 phase = Phase::EDIT;
 #if defined(__APPLE__)
                 if (keyboard) {
-                    // AppKit may pump activation events. First release the borrowed drawable.
-                    keyboardFocus = app.StartTimer(1ms, false, [&] {
-                        if (FocusAppKitChatKeyboard(app, title) && !failed) {
-                            edit();
-                        } else if (!failed) {
-                            fail("could not obtain AppKit keyboard focus");
+                    keyboardFocusDeadline = app.StartTimer(
+                        4s, false, [&] { fail(GetAppKitChatKeyboardFocusDetails(title)); });
+                    stopWaitingForKeyboard = AwaitAppKitChatKeyboard(title, [&] {
+                        app.CancelTimer(keyboardFocusDeadline);
+                        auto stopWaiting =
+                            std::exchange(stopWaitingForKeyboard, std::function<void()>{});
+                        stopWaiting();
+                        if (failed) {
+                            return;
                         }
+                        if (!composer_->RequestFocus()) {
+                            fail("composer could not regain focus in the active window");
+                            return;
+                        }
+                        edit();
                     });
+                    if (!keyboardFocusDeadline || !stopWaitingForKeyboard) {
+                        fail("could not observe AppKit keyboard focus");
+                    }
                     break;
                 }
 #endif
@@ -1108,10 +1132,6 @@ bool ChatDemo::CheckNativePerformance(
     const auto period =
         1000.0 / (initialMetrics.refresh_hz_ > 0 ? initialMetrics.refresh_hz_ : 60.0);
     bool performancePassed = true;
-    if (verifiedRenderer && renderMode != *verifiedRenderer) {
-        output << "Cannot verify performance with a fallback renderer.\n";
-        performancePassed = false;
-    }
     if (verifyPerformance && initialMetrics.refresh_hz_ <= 0) {
         output << "Cannot verify performance without a reported output refresh rate.\n";
         performancePassed = false;

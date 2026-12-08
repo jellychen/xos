@@ -52,6 +52,10 @@ public:
     std::future<void> DownloadToFileAsync(
         std::string_view url, const std::filesystem::path& destination, RequestOptions options);
 
+    void StartFileDownload(
+        std::string_view url, const std::filesystem::path& destination,
+        RequestOptions options, Detail::Completion<void> completion);
+
     /**
      * @brief Submit a request with an internal result handler that runs on the I/O worker.
      * @param method HTTP request method.
@@ -69,6 +73,9 @@ public:
      * @return Future resolved after the cookie clear succeeds or fails.
      */
     std::future<void> ClearCookiesAsync(std::optional<std::chrono::milliseconds> timeout = {});
+
+    void StartCookieClear(
+        std::optional<std::chrono::milliseconds> timeout, Detail::Completion<void> completion);
 
     /**
      * @brief Submit a request and deliver its result on the callback pool.
@@ -92,7 +99,7 @@ private:
 
     struct CookieClear {
         std::chrono::steady_clock::time_point deadline;
-        std::promise<void> completion;
+        Detail::Completion<void> completion;
     };
 
     using Work = std::variant<std::unique_ptr<Detail::Transfer>, CookieClear>;

@@ -9,7 +9,6 @@
 
 #include <mutex>
 #include <utility>
-#include <vector>
 
 namespace XOS::Subscriber {
 
@@ -36,10 +35,10 @@ void RemoveListener(const std::shared_ptr<Detail::Listener>& listener) noexcept 
     auto&      registry = *state->registry_;
     const auto found    = registry.find(listener->type_);
     auto&      list     = found->second;
-    std::erase(list.entries_, listener);
-    retired        = std::move(list.snapshot_);
-    list.observed_ = false;
-    if (list.entries_.empty()) {
+    const bool empty    = list.Remove(listener);
+    retired             = std::move(list.snapshot_);
+    list.observed_      = false;
+    if (empty) {
         registry.erase(found);
         if (registry.empty()) {
             state->has_listeners_.store(false);

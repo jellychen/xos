@@ -92,4 +92,34 @@ std::future<void> Client::ClearCookiesAsync(std::chrono::milliseconds timeout) {
     return impl_->ClearCookiesAsync(timeout);
 }
 
+/**
+ * @brief Dispatch the response or the original request exception.
+ */
+std::future<void> Client::RequestWithCallback(
+    Method method, std::string_view url, AsyncCallback<Response> callback,
+    std::string_view body, RequestOptions options) {
+    return Detail::SubmitCallback<Response>(std::move(callback), [&](auto completion) {
+        auto target = std::make_shared<Detail::Completion<Response>>(std::move(completion));
+        impl_->RequestWithHandler(
+            method, url, body, std::move(options),
+            [target](Response response, std::exception_ptr failure) {
+                if (failure) {
+                    target->set_exception(std::move(failure));
+                } else {
+                    target->set_value(std::move(response));
+                }
+            });
+    });
+}
+
+/**
+ * @brief Dispatch the outcome of an ordered cookie clear.
+ */
+std::future<void> Client::ClearCookiesWithCallback(
+    AsyncCallback<void> callback, std::optional<std::chrono::milliseconds> timeout) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        impl_->StartCookieClear(timeout, std::move(completion));
+    });
+}
+
 }  // namespace Net

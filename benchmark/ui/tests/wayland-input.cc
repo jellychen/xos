@@ -7,12 +7,70 @@
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
+#include "ui/view/controller/canvas-view.h"
 #include "ui/view/controller/text-field.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
 
 #include <iostream>
 #include <string>
 
 namespace XOS::UI {
+
+/**
+ * @brief Verify CPU and default GPU frame submission to a Wayland compositor with alpha enabled.
+ * @return True when both windows submit with the requested renderer and receive a native tick.
+ */
+bool CheckWaylandLayeredRenderers() {
+    using namespace std::chrono_literals;
+    auto app = Application::Create(BackendKind::WAYLAND);
+    if (!app) {
+        return false;
+    }
+    for (const auto mode : {RenderMode::CPU, RenderMode::GPU}) {
+        WindowOptions options{
+            .title_   = mode == RenderMode::CPU ? "NXR Wayland CPU alpha" : "NXR Wayland GPU alpha",
+            .width_   = 240,
+            .height_  = 160,
+            .layered_ = true};
+        if (mode == RenderMode::CPU) {
+            options.render_mode_ = mode;
+        }
+        auto window = app->OpenWindow(options);
+        auto canvas = std::make_shared<CanvasView>();
+        auto host   = ElementHost::Attach(window, canvas);
+        if (!host) {
+            return false;
+        }
+        canvas->SetDrawHandler([](SkCanvas& output, const SkRect& bounds) {
+            SkPaint paint;
+            paint.setColor(SkColorSetARGB(128, 255, 0, 0));
+            output.drawRect(SkRect::MakeWH(bounds.width() / 2, bounds.height()), paint);
+        });
+        bool submitted   = false;
+        bool correctMode = true;
+        bool ticked      = false;
+        window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+            submitted = true;
+            correctMode &= frame.render_mode_ == mode &&
+                           frame.gpu_readback_ == Window::Clock::duration::zero();
+        });
+        const bool requested = window->RequestVSync([&](auto) { ticked = true; });
+        const auto deadline  = Window::Clock::now() + 3s;
+        while ((!submitted || !ticked) && Window::Clock::now() < deadline && app->Pump(20ms)) {
+        }
+        window->SetFrameSubmissionCallback({});
+        window->Close();
+        if (!submitted || !correctMode || !requested || !ticked) {
+            std::cerr << options.title_ << ": submitted=" << submitted
+                      << ", selected renderer=" << correctMode << ", native tick=" << ticked
+                      << '\n';
+            return false;
+        }
+    }
+    return true;
+}
 
 /**
  * @brief Check native editing steps driven by the nested Weston keyboard runner.

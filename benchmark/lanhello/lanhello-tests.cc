@@ -9,15 +9,27 @@
 
 #include <algorithm>
 #include <array>
-#include <random>
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <memory>
+#include <random>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
+#include <utility>
 
 #ifndef _WIN32
 #include <arpa/inet.h>
+#endif
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <mach/mach.h>
+#endif
+#elif defined(__linux__)
+#include <dirent.h>
 #endif
 
 namespace {
@@ -143,6 +155,45 @@ void TestEndpointChange(const Device& service, const Detail::Interface& link) {
 }
 
 /**
+ * @brief Verify the expanded wire limit independently of escaped display length.
+ * @param fixture Single uncompressed SRV response with a valid service owner.
+ */
+void TestLongTarget(std::string_view fixture) {
+    std::size_t lengthOffset = 12;
+    while (const auto length = static_cast<unsigned char>(fixture.at(lengthOffset++))) {
+        lengthOffset += length;
+    }
+    lengthOffset += 8;
+
+    std::string target;
+    for (int label = 0; label < 3; ++label) {
+        for (int character = 0; character < 63; ++character) {
+            target.append("\\.");
+        }
+        target.push_back('.');
+    }
+    target.append(55, 'x').append(".local");
+    const auto makeResponse = [&](std::string_view name) {
+        const auto question        = Detail::MakeQuery(name, Detail::DnsType::A);
+        const auto encoded         = std::string_view(question).substr(12, question.size() - 16);
+        const auto size            = encoded.size() + 6;
+        auto       response        = std::string(fixture.substr(0, lengthOffset + 8));
+        response[lengthOffset]     = static_cast<char>(size >> 8);
+        response[lengthOffset + 1] = static_cast<char>(size & 0xff);
+        response.append(encoded);
+        return response;
+    };
+    const auto decoded = Detail::ReadResponse(makeResponse(target), 0);
+    Require(
+        decoded.size() == 1 && decoded.front().value_ == target,
+        "A 255-byte DNS name must survive escaping and decoding");
+    target.insert(target.size() - 6, 1, 'x');
+    Require(
+        Detail::ReadResponse(makeResponse(target), 0).empty(),
+        "A 256-byte DNS name must be discarded");
+}
+
+/**
  * @brief Verify browse questions, IPv4 and IPv6 records, compression and malformed packets.
  */
 void TestWire() {
@@ -158,7 +209,8 @@ void TestWire() {
     ipv4.sin_family      = AF_INET;
     ipv4.sin_addr.s_addr = htonl(0xc0000209);
     std::memcpy(&link.address_, &ipv4, sizeof(ipv4));
-    const auto answer  = Detail::MakeAnswer(service, link, false);
+    const auto answer = Detail::MakeAnswer(service, link, false);
+    TestLongTarget(SplitAnswer(answer)[1]);
     const auto decoded = Decode(answer, 0);
     Require(
         decoded.size() == 1 && decoded.front().id_ == service.id_ &&
@@ -290,10 +342,127 @@ void CheckDevice(const std::vector<Device>& devices, std::string_view id, std::u
 }
 
 /**
+ * @brief Check callback delivery, reentrancy and wake-driven cancellation.
+ * @param browser Publishing discovery instance that will scan.
+ * @param expected Peer expected on the network.
+ */
+void TestCallbacks(const Discovery& browser, const Discovery& expected) {
+    auto       completion = std::make_shared<std::promise<ScanResult>>();
+    auto       result     = completion->get_future();
+    const auto caller     = std::this_thread::get_id();
+    browser.ScanAsync(
+        [completion, caller](ScanResult found) {
+            try {
+                Require(
+                    std::this_thread::get_id() != caller,
+                    "Native callbacks must run on the completion thread");
+                // A callback is free to block on a new scan without blocking the I/O loop.
+                static_cast<void>(Discover(80ms));
+                const Discovery fromCallback("Callback publication", 9878);
+                Require(
+                    !fromCallback.PublicationError(),
+                    "A callback must be able to publish and withdraw through the shared loop");
+                completion->set_value(std::move(found));
+            } catch (...) {
+                completion->set_exception(std::current_exception());
+            }
+        },
+        450ms);
+    Require(
+        result.wait_for(3s) == std::future_status::ready,
+        "Callback did not finish after a reentrant scan");
+    const auto found = result.get();
+    Require(!found.error_ && !found.canceled_, "Callback scan must complete successfully");
+    CheckDevice(found.devices_, expected.Id(), 9877);
+
+    auto       canceled       = std::make_shared<std::promise<ScanResult>>();
+    auto       canceledResult = canceled->get_future();
+    const auto token          = browser.ScanAsync(
+        [canceled](ScanResult result) { canceled->set_value(std::move(result)); }, 60s);
+    token.Cancel();
+    Require(
+        canceledResult.wait_for(600ms) == std::future_status::ready,
+        "Cancel must wake a callback scan independently of its timeout");
+    const auto ended = canceledResult.get();
+    Require(
+        ended.canceled_ && !ended.error_, "Cancellation must be visible in the callback result");
+
+    unsigned   immediate = 0;
+    const auto report    = [&immediate](ScanResult result) {
+        if (result.error_ == std::errc::invalid_argument) {
+            ++immediate;
+        }
+    };
+    browser.ScanAsync(report, -1ms);
+    Require(immediate == 1, "An invalid callback timeout must complete immediately and once");
+    const auto invalid = browser.ScanAsync(-1ms).GetResult();
+    Require(
+        invalid.error_ == std::errc::invalid_argument, "The promise must report the same error");
+}
+
+#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(__linux__)
+/**
+ * @brief Count live threads in the test process.
+ * @return Current operating-system thread count.
+ */
+std::size_t CurrentThreads() {
+#if defined(__APPLE__)
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t count = 0;
+    Require(
+        task_threads(mach_task_self(), &threads, &count) == KERN_SUCCESS,
+        "Cannot count the process threads");
+    for (mach_msg_type_number_t index = 0; index < count; ++index) {
+        mach_port_deallocate(mach_task_self(), threads[index]);
+    }
+    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), count * sizeof(thread_t));
+    return count;
+#else
+    const std::unique_ptr<DIR, decltype(&closedir)> entries(opendir("/proc/self/task"), &closedir);
+    Require(static_cast<bool>(entries), "Cannot count the process threads");
+    std::size_t count = 0;
+    while (const auto* entry = readdir(entries.get())) {
+        if (entry->d_name[0] != '.') {
+            ++count;
+        }
+    }
+    return count;
+#endif
+}
+#endif
+
+/**
+ * @brief Validate that adding publications reuses an existing native I/O thread.
+ * @param first Already registered publication.
+ */
+void TestSharedPublications(const Discovery& first) {
+#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(__linux__)
+    const auto before = CurrentThreads();
+#endif
+    std::array<std::unique_ptr<Discovery>, 16> peers;
+    for (std::size_t index = 0; index < peers.size(); ++index) {
+        auto& peer = peers[index];
+        peer = std::make_unique<Discovery>("Shared publication", 39000 + static_cast<int>(index));
+        Require(!peer->PublicationError(), "A shared advertisement failed to start");
+    }
+#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(__linux__)
+    Require(CurrentThreads() <= before, "Adding advertisements must not create any threads");
+#endif
+    const auto result = first.TryScan(650ms);
+    if (result.error_) {
+        throw std::system_error(result.error_, "Scan for shared publications");
+    }
+    for (std::size_t index = 0; index < peers.size(); ++index) {
+        CheckDevice(result.devices_, peers[index]->Id(), static_cast<std::uint16_t>(39000 + index));
+    }
+}
+
+/**
  * @brief Exercise mutual discovery, timeout, cancellation and cleanup on live sockets.
  */
 void TestNetwork() {
     const Discovery first("LanHello first", 9876);
+    TestSharedPublications(first);
     std::string     releasedId;
     {
         const Discovery second("LanHello second", 9877);
@@ -301,7 +470,9 @@ void TestNetwork() {
         Require(IsSupported(), "Expected a native multicast backend");
         const auto start  = std::chrono::steady_clock::now();
         const auto result = first.TryScan(450ms);
-        Require(!result.error_, "A native scan must report success");
+        if (result.error_) {
+            throw std::system_error(result.error_, "Native synchronous scan");
+        }
         const auto& devices = result.devices_;
         const auto  elapsed = std::chrono::steady_clock::now() - start;
         Require(elapsed >= 440ms && elapsed < 2s, "Sync scan missed its deadline");
@@ -328,7 +499,7 @@ void TestNetwork() {
         Require(!asyncResult.error_, "A native async scan must report success");
         CheckDevice(asyncResult.devices_, first.Id(), 9876);
         std::vector<ScanTask> concurrent;
-        for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        for (unsigned attempt = 0; attempt < 24; ++attempt) {
             concurrent.push_back(first.ScanAsync(750ms));
         }
         for (auto& task : concurrent) {
@@ -336,14 +507,18 @@ void TestNetwork() {
             Require(!collected.error_, "Concurrent scans must all complete successfully");
             CheckDevice(collected.devices_, second.Id(), 9877);
         }
+        TestCallbacks(first, second);
         Require(
             !first.PublicationError() && !second.PublicationError(),
             "Expected both advertisers to remain healthy");
     }
 
-    auto ready = first.ScanAsync(0ms);
+    auto ready      = first.ScanAsync(0ms);
+    auto movedReady = std::move(ready);
+    Require(!ready.IsReady(), "Moving an inline result must empty the old task");
+    ready = std::move(movedReady);
     Require(
-        ready.IsReady() && ready.Get().empty() && !ready.IsReady(),
+        !movedReady.IsReady() && ready.IsReady() && ready.Get().empty() && !ready.IsReady(),
         "A zero-timeout task must already have an empty single-consumer result");
 
     auto pending = first.ScanAsync(10s);
@@ -353,7 +528,8 @@ void TestNetwork() {
     Require(!moved.IsReady(), "Canceling a moved-from task must not affect its new owner");
     moved.Cancel();
     const auto cancelTime = std::chrono::steady_clock::now();
-    const auto remaining  = moved.Get();
+    const auto remaining  = moved.GetResult();
+    Require(remaining.canceled_ && !remaining.error_, "The promise must report cancellation");
     Require(
         std::chrono::steady_clock::now() - cancelTime < 600ms,
         "Cancellation did not release the async scan promptly");
@@ -364,11 +540,11 @@ void TestNetwork() {
     }
     Require(
         std::chrono::steady_clock::now() - beforeDrop < 600ms,
-        "Dropping an async task must cancel the scan before waiting for its worker");
+        "Dropping an async task must cancel without waiting for its deadline");
     Require(
         std::none_of(
-            remaining.begin(),
-            remaining.end(),
+            remaining.devices_.begin(),
+            remaining.devices_.end(),
             [&](const Device& device) { return device.id_ == releasedId; }),
         "A stopped publication was discovered by a new scan");
 }

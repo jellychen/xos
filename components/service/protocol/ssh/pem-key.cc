@@ -6,8 +6,8 @@
 #include "pem-key.h"
 #include "../../identity-bytes.h"
 
-#include "../../../../common/functional/scope-exit.h"
-#include "../../../../common/strings/base64.h"
+#include "common/functional/scope-exit.h"
+#include "common/strings/base64.h"
 
 namespace XOS::Service::Detail {
 namespace {

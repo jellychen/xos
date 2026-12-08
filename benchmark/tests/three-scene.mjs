@@ -234,8 +234,9 @@ function PopulateLambertScene(scene, camera) {
  * @brief Render native Three.js cube blends and diffuse scene IBL in the same six-sphere layout.
  * @param {THREE.Scene} scene Reference scene using unmodified Three.js materials.
  * @param {THREE.PerspectiveCamera} camera Camera with a 43 degree vertical field of view.
+ * @param {boolean} basic Whether to use the Basic reflection and refraction cases.
  */
-function PopulateClassicEnvironment(scene, camera) {
+function PopulateClassicEnvironment(scene, camera, basic) {
     const rgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
     camera.position.set(0, 0, 4.2);
     camera.lookAt(0, 0, 0);
@@ -279,12 +280,41 @@ function PopulateClassicEnvironment(scene, camera) {
     const refracted = cube(
         THREE.LinearFilter, THREE.LinearSRGBColorSpace, THREE.CubeRefractionMapping);
     const red = Texel([38, 255, 185, 255, 207, 20, 45, 255], false, 2, 1);
-    const sphere = new THREE.SphereGeometry(0.46, 44, 28);
+    const sphere = new THREE.SphereGeometry(0.46, basic ? 12 : 44, basic ? 8 : 28);
     const add = (material, x, y) => {
         const mesh = new THREE.Mesh(sphere, material);
         mesh.position.set(x, y, 0);
         scene.add(mesh);
     };
+    if (basic) {
+        add(new THREE.MeshBasicMaterial({
+            color: rgb(0.68, 0.46, 0.28), envMap: linear, reflectivity: 0.84, specularMap: red,
+        }), -1.23, 0.64);
+        const mix = new THREE.MeshBasicMaterial({
+            color: rgb(0.27, 0.44, 0.36), envMap: srgb, reflectivity: 0.72,
+            combine: THREE.MixOperation, specularMap: red,
+        });
+        mix.envMapRotation.set(0.30, 1.15, -0.47);
+        add(mix, 0, 0.64);
+        const refract = new THREE.MeshBasicMaterial({
+            color: rgb(0.27, 0.18, 0.31), envMap: refracted, refractionRatio: 0.64,
+            reflectivity: 0.62, combine: THREE.AddOperation,
+        });
+        refract.envMapRotation.set(-0.18, -0.54, 0.39);
+        add(refract, 1.23, 0.64);
+        const back = refract.clone();
+        back.side = THREE.BackSide;
+        add(back, -1.23, -0.64);
+        const transparent = refract.clone();
+        transparent.side = THREE.DoubleSide;
+        transparent.transparent = true;
+        transparent.opacity = 0.58;
+        add(transparent, 0, -0.64);
+        const zero = mix.clone();
+        zero.reflectivity = 0;
+        add(zero, 1.23, -0.64);
+        return;
+    }
     add(new THREE.MeshLambertMaterial({
         color: rgb(0.68, 0.46, 0.28), emissive: rgb(0.07, 0.02, 0.04),
         envMap: linear, reflectivity: 0.84, specularMap: red,
@@ -688,6 +718,52 @@ function PopulateFrostedGlassScene(scene, camera) {
         panel.position.set(index % 2 === 0 ? -0.78 : 0.78, index < 2 ? 0.56 : -0.56, 0);
         if (index === 3) panel.rotation.y = 0.18;
         scene.add(panel);
+    }
+}
+
+/**
+ * @brief Profile the same four optical modes and timing boundary as the native glass benchmark.
+ * @return {Promise<object>} Driver timings without pixel transfer in the timed intervals.
+ */
+export async function BenchmarkGlass() {
+    const { ProfileOffscreenFrames } = await import("/wide-lines-bench.mjs");
+    const width = 1280, height = 960, samples = 21, warmup = 7;
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setClearColor(new THREE.Color().setRGB(0.035, 0.055, 0.08), 1);
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 50);
+    PopulateFrostedGlassScene(scene, camera);
+    const panes = scene.children.filter(mesh => mesh.material?.isMeshPhysicalMaterial);
+    const roughness = panes.map(({ material }) => material.roughness);
+    const rgba = new Uint8Array(width * height * 4);
+    const render = () => renderer.render(scene, camera);
+    const read = () => renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+    const modes = ["Opaque PBR", "Alpha blended PBR", "Clear glass", "Frosted glass"];
+    const timings = [];
+    renderer.setRenderTarget(target);
+    try {
+        for (const [mode, name] of modes.entries()) {
+            // Keep the scene and target immutable while selecting the fragment and blend paths.
+            for (const [i, { material }] of panes.entries()) {
+                material.transmission = mode >= 2 ? 1 : 0;
+                material.roughness = mode === 2 ? 0.02 : roughness[i];
+                material.transparent = mode === 1;
+                material.opacity = mode === 1 ? 0.58 : 1;
+                material.needsUpdate = true;
+            }
+            for (let i = 0; i < warmup; ++i) {
+                render();
+                read();
+            }
+            timings.push({ name, ...await ProfileOffscreenFrames(
+                renderer.getContext(), render, read, samples) });
+        }
+        return { width, height, samples, revision: THREE.REVISION, timings };
+    } finally {
+        target.dispose();
+        renderer.dispose();
     }
 }
 
@@ -5022,7 +5098,7 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
         ? new THREE.OrthographicCamera(-3.15, 3.15, 2.3625, -2.3625, 0.1, 50)
         : fixture === "matcap-ortho" ? new THREE.OrthographicCamera(-2, 2, 1.5, -1.5, 0.1, 50)
         : new THREE.PerspectiveCamera(
-            matcap || ["lit", "lambert", "toon", "classic-environment", "hemisphere", "light-probe", "fog-linear"].includes(fixture)
+            matcap || ["lit", "lambert", "toon", "classic-environment", "basic-environment", "hemisphere", "light-probe", "fog-linear"].includes(fixture)
                 ? 43 : 48,
             width / height, 0.1, 50);
     if (fixture === "lit") {
@@ -5033,8 +5109,8 @@ function Capture(fixture, sharedPostInput, saoPixelCenter, gtaoStockDenoise, ssr
         PopulateToon(scene, camera);
     } else if (fixture === "lambert") {
         PopulateLambertScene(scene, camera);
-    } else if (fixture === "classic-environment") {
-        PopulateClassicEnvironment(scene, camera);
+    } else if (fixture === "classic-environment" || fixture === "basic-environment") {
+        PopulateClassicEnvironment(scene, camera, fixture === "basic-environment");
     } else if (fixture === "hemisphere") {
         PopulateHemisphereLighting(scene, camera);
     } else if (fixture === "light-probe") {

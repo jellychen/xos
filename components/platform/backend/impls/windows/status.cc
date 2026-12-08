@@ -109,12 +109,37 @@ void WindowsClock(ClockStatus& clock) {
 }
 
 #ifdef NXR_WINDOWS_RADIOS
+/**
+ * @brief Detects architecture emulation, where WinRT radio enumeration can return no entries.
+ * @return True when the current process runs under Windows architecture emulation.
+ */
+bool IsTranslatedRadioProcess() {
+    using QueryMachine = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+    const auto query   = reinterpret_cast<QueryMachine>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2"));
+    if (query) {
+        USHORT process = IMAGE_FILE_MACHINE_UNKNOWN;
+        USHORT native  = IMAGE_FILE_MACHINE_UNKNOWN;
+        return query(GetCurrentProcess(), &process, &native) &&
+               process != IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+    BOOL translated = FALSE;
+    return IsWow64Process(GetCurrentProcess(), &translated) && translated;
+}
+
+/**
+ * @brief Runs a WinRT radio operation on an initialized background apartment.
+ * @tparam T Successful result type returned by the operation.
+ * @param operation Invoked for the first Bluetooth radio in the system inventory.
+ * @param absent Result to report when no Bluetooth radio was found.
+ * @return The operation result, confirmed absence, or a platform error.
+ */
 template <class T>
-Result<T> WithBluetoothRadio(auto operation) {
+Result<T> WithBluetoothRadio(auto operation, Result<T> absent) {
     try {
         return std::async(
                    std::launch::async,
-                   [operation]() -> Result<T> {
+                   [operation, absent = std::move(absent)]() mutable -> Result<T> {
                        try {
                            winrt::init_apartment(winrt::apartment_type::multi_threaded);
                            struct Apartment {
@@ -128,7 +153,10 @@ Result<T> WithBluetoothRadio(auto operation) {
                                    return operation(radio);
                                }
                            }
-                           return Unavailable("No Windows Bluetooth radio");
+                           if (IsTranslatedRadioProcess()) {
+                               return Unsupported();
+                           }
+                           return std::move(absent);
                        } catch (const winrt::hresult_error& error) {
                            return WindowsStatusError(static_cast<DWORD>(error.code().value));
                        }
@@ -139,30 +167,49 @@ Result<T> WithBluetoothRadio(auto operation) {
     }
 }
 
+/**
+ * @brief Reads the native Bluetooth radio state and its reported name.
+ * @return Adapter snapshot or a platform error.
+ */
 Result<BluetoothStatus> WindowsBluetooth() {
     using namespace winrt::Windows::Devices::Radios;
-    return WithBluetoothRadio<BluetoothStatus>([](const Radio& radio) -> Result<BluetoothStatus> {
-        BluetoothState state = BluetoothState::UNKNOWN;
-        switch (radio.State()) {
-        case RadioState::On:       state = BluetoothState::ON; break;
-        case RadioState::Off:      state = BluetoothState::OFF; break;
-        case RadioState::Disabled: state = BluetoothState::UNAVAILABLE; break;
-        default:                   break;
-        }
-        return BluetoothStatus{state, winrt::to_string(radio.Name())};
-    });
+    return WithBluetoothRadio<BluetoothStatus>(
+        [](const Radio& radio) -> Result<BluetoothStatus> {
+            BluetoothState state = BluetoothState::UNKNOWN;
+            switch (radio.State()) {
+            case RadioState::On:       state = BluetoothState::ON; break;
+            case RadioState::Off:      state = BluetoothState::OFF; break;
+            case RadioState::Disabled: state = BluetoothState::UNAVAILABLE; break;
+            default:                   break;
+            }
+            return BluetoothStatus{state, winrt::to_string(radio.Name())};
+        },
+        BluetoothStatus{BluetoothState::NOT_PRESENT, {}});
 }
 
+/**
+ * @brief Requests the specified power state for a local Bluetooth radio.
+ * @param enabled True to request power on, false to request power off.
+ * @return Whether the system accepted the request, or a portable error.
+ */
 ActionResult WindowsSetBluetooth(bool enabled) {
     using namespace winrt::Windows::Devices::Radios;
-    return WithBluetoothRadio<std::monostate>([enabled](const Radio& radio) -> ActionResult {
-        if (radio.SetStateAsync(enabled ? RadioState::On : RadioState::Off).get() !=
-            RadioAccessStatus::Allowed) {
-            return Error{
-                ErrorCode::PERMISSION_DENIED, "Windows denied access to the Bluetooth radio"};
-        }
-        return std::monostate{};
-    });
+    return WithBluetoothRadio<std::monostate>(
+        [enabled](const Radio& radio) -> ActionResult {
+            const auto target = enabled ? RadioState::On : RadioState::Off;
+            if (radio.State() == target) {
+                return std::monostate{};
+            }
+            switch (radio.SetStateAsync(target).get()) {
+            case RadioAccessStatus::Allowed: return std::monostate{};
+            case RadioAccessStatus::DeniedByUser:
+            case RadioAccessStatus::DeniedBySystem:
+                return Error{
+                    ErrorCode::PERMISSION_DENIED, "Windows denied access to the Bluetooth radio"};
+            default: return Unavailable("Windows could not change Bluetooth power");
+            }
+        },
+        Unavailable("No Windows Bluetooth radio"));
 }
 #endif
 
@@ -187,9 +234,11 @@ Availability WindowsControl(SystemControl control) {
         if (const auto* error = std::get_if<Error>(&result)) {
             return ErrorAvailability(*error);
         }
-        return std::get<BluetoothStatus>(result).state_ == BluetoothState::UNAVAILABLE
-                   ? Availability::AUTHORIZATION_REQUIRED
-                   : Availability::AVAILABLE;
+        switch (std::get<BluetoothStatus>(result).state_) {
+        case BluetoothState::NOT_PRESENT:
+        case BluetoothState::UNAVAILABLE: return Availability::UNAVAILABLE;
+        default:                          return Availability::AVAILABLE;
+        }
     }
 #endif
     default: return Availability::UNSUPPORTED;

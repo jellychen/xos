@@ -80,6 +80,10 @@ struct Thread {
      */
     unsigned priority_;
     /**
+     * @brief Accounted CPU time on the shared ordinary scheduling clock, in counter ticks.
+     */
+    uint64_t virtual_runtime_;
+    /**
      * @brief Next context held by a secondary CPU in the boot CPU's lease list.
      */
     Thread* next_lease_;

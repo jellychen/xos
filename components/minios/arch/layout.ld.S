@@ -39,7 +39,11 @@ SECTIONS
         KEEP(*(.init_array .init_array.* .ctors .ctors.*))
     } :data
 
+#if defined(__arm__) && defined(MINIOS_FOREGROUND_USER)
+    .bss ALIGN(16384) (NOLOAD) : {
+#else
     .bss ALIGN(4096) (NOLOAD) : {
+#endif
         __bss_start = .;
         *(.bss .bss.* .sbss .sbss.* COMMON)
         . = ALIGN(16);
@@ -64,6 +68,13 @@ SECTIONS
     ASSERT(_start == __image_start, "Arm64 flat image must begin at _start")
     ASSERT(__image_end <= __image_start + 0x200000, "Arm64 kernel mapping exceeds 2 MiB")
     ASSERT(__image_end <= MINIOS_SYSTEM_BASE, "Arm64 kernel overlaps the system image")
+#endif
+#ifdef MINIOS_MULTIBOOT
+    ASSERT(__image_end <= 0x00200000, "PC kernel and embedded system must fit in the supervisor window")
+#endif
+#if defined(__arm__) && defined(MINIOS_FOREGROUND_USER)
+    ASSERT(__image_end <= ((MINIOS_LINK_BASE & ~0xfffff) + 0x100000),
+           "ARM32 kernel and embedded system must fit in the supervisor section")
 #endif
     ASSERT(SIZEOF(.init_array) == 0, "Kernel cannot run global constructors")
 }

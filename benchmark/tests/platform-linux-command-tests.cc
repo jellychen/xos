@@ -227,7 +227,7 @@ int main(int argc, char** argv) {
             "A response at the output limit must be returned whole");
         ExpectFailure(
             RunLinuxCommand(helper, {"--fixture", "oversized"}),
-            ErrorCode::UNAVAILABLE,
+            ErrorCode::RESOURCE_EXHAUSTED,
             "output limit");
 
         CheckDeadline(helper, "hold-output");

@@ -139,6 +139,28 @@ VkShaderModule Shader(VkDevice device, std::span<const uint32_t> words) {
 constexpr auto meshStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 /**
+ * @brief Shader index offset for the sparse cache of pipelines with extra PBR lobes.
+ */
+constexpr unsigned kExtendedPbrVariant = 512;
+
+/**
+ * @brief Determine whether any advanced material lobe or spectral refraction can contribute.
+ * @param material Draw material snapshot used for both pipeline preparation and selection.
+ * @return True when the shader must retain the optional PBR calculations.
+ */
+bool UsesExtendedPbr(const MeshMaterial& material) noexcept {
+    const auto* physical = material.Standard();
+    if (!physical) {
+        return false;
+    }
+    const auto& sheen = physical->sheen_color_;
+    return physical->clearcoat_ > 0 || physical->anisotropy_ > 0 ||
+           physical->diffuse_roughness_ > 0 || physical->iridescence_ > 0 ||
+           sheen.r_ > 0 || sheen.g_ > 0 || sheen.b_ > 0 ||
+           (material.Transmissive() && physical->dispersion_ > 0);
+}
+
+/**
  * @brief Check for a scalar constant used in the RGB blend equation.
  * @param factor Source or destination RGB factor.
  * @return True when the Vulkan blend constant's RGB needs the authored alpha value.
@@ -268,6 +290,7 @@ constexpr VkCullModeFlags MeshCullMode(unsigned facing, bool backFaces) noexcept
  * @param custom Borrowed blend factors and equations for CUSTOM mode.
  * @param alphaCoverage Whether fragment alpha controls the multisample mask.
  * @param normalInput Whether to declare only position and normal in the mesh's vertex buffer.
+ * @param fragmentSpecialization Optional shader specialization valid until pipeline creation returns.
  * @return The pipeline owned by the caller for the requested raster state.
  */
 VkPipeline CreateMeshRaster(
@@ -296,7 +319,8 @@ VkPipeline CreateMeshRaster(
     bool                           biased             = false,
     const MaterialCustomBlend*     custom             = nullptr,
     bool                           alphaCoverage      = false,
-    bool                           normalInput        = false) {
+    bool                           normalInput        = false,
+    const VkSpecializationInfo*     fragmentSpecialization = nullptr) {
     std::array<VkShaderModule, 2> modules{};
     VkPipeline                    native{};
     try {
@@ -316,6 +340,7 @@ VkPipeline CreateMeshRaster(
                                             .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
                                             .module = modules[1],
                                             .pName  = "main",
+                                            .pSpecializationInfo = fragmentSpecialization,
                                             },
         };
         std::array bindings{
@@ -780,7 +805,7 @@ VulkanScenePipeline::VulkanScenePipeline(const VulkanContext& context) : context
                                          0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,                   meshStages,nullptr                                                                                                                       },
             VkDescriptorSetLayoutBinding{
                                          1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
-                                         1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         1, meshStages,
                                          nullptr                                                                                      },
             VkDescriptorSetLayoutBinding{
                                          2,         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,        nullptr},
@@ -1177,9 +1202,11 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
         const bool vertexColors = !draw.geometry_->Colors().empty();
         const bool wireframe    = draw.Wireframe();
         const bool normalOutput = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
+        const bool extendedPbr  = UsesExtendedPbr(draw.Material());
         const auto variant =
             Variant(deformed, textured, lit, blended, glass, shadowed, facing, vertexColors,
-                    instanced, wireframe, normalOutput);
+                    instanced, wireframe, normalOutput) +
+            (extendedPbr ? kExtendedPbrVariant : 0u);
         auto& standard = draw.geometry_->IsLine() ? line_pipelines_[raster][LineVariant(draw)]
             : MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, backFaces);
         const auto prepare = [&](VkPipeline& entry, bool rear) {
@@ -1207,7 +1234,8 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     biased,
                     custom,
                     alphaCoverage,
-                    normalOutput);
+                    normalOutput,
+                    extendedPbr);
             }
         };
         prepare(AttachmentPipeline(standard, draw, biased, alphaCoverage), backFaces);
@@ -1245,6 +1273,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
  * @param custom Borrowed blend factors and equations for CUSTOM mode.
  * @param alphaCoverage Whether fragment alpha controls the multisample mask.
  * @param normalOutput Whether the shader only encodes untextured surface normals.
+ * @param extendedPbr Whether optional PBR lobes may contribute for this draw.
  */
 void VulkanScenePipeline::CreateRaster(
     VkRenderPass               renderPass,
@@ -1269,7 +1298,8 @@ void VulkanScenePipeline::CreateRaster(
     bool                       biased,
     const MaterialCustomBlend* custom,
     bool                       alphaCoverage,
-    bool                       normalOutput) {
+    bool                       normalOutput,
+    bool                       extendedPbr) {
     using ShaderWords = std::span<const std::uint32_t>;
     constexpr std::array<std::array<ShaderWords, 2>, 2> unlitFragments{
         {
@@ -1311,6 +1341,12 @@ void VulkanScenePipeline::CreateRaster(
               : unlitVertices[vertexColors][unsigned(deformed) + 2 * unsigned(textured)];
     const auto layout = lit ? lit_layout_
         : (textured ? textured_layout_ : ((deformed || instanced) ? deformed_layout_ : layout_));
+    // Ordinary PBR and classic materials share the dense forward pipeline cache. Specializing
+    // their fragment stage removes the unused extension paths without changing its descriptors.
+    constexpr VkBool32 specializationValue = VK_FALSE;
+    constexpr VkSpecializationMapEntry specializationEntry{0, 0, sizeof(specializationValue)};
+    const VkSpecializationInfo specialization{
+        1, &specializationEntry, sizeof(specializationValue), &specializationValue};
     pipeline          = CreateMeshRaster(
         context_.device_,
         vertex,
@@ -1337,7 +1373,8 @@ void VulkanScenePipeline::CreateRaster(
         biased,
         custom,
         alphaCoverage,
-        normalOutput);
+        normalOutput,
+        lit && !normalOutput && !extendedPbr ? &specialization : nullptr);
 }
 
 /**
@@ -1354,12 +1391,13 @@ VkPipeline& VulkanScenePipeline::MeshColorPipeline(
     unsigned raster, unsigned variant, MaterialBlendMode blendMode, bool depthTest, bool depthWrite,
     bool backFaces) {
     const bool blended = blendMode != MaterialBlendMode::NONE;
-    if (blendMode <= MaterialBlendMode::NORMAL && !backFaces && depthTest && depthWrite != blended) {
+    if (variant < kExtendedPbrVariant && blendMode <= MaterialBlendMode::NORMAL && !backFaces &&
+        depthTest && depthWrite != blended) {
         // Keep the common opaque write and transparent read paths as direct array lookups.
         return pipelines_[raster][variant];
     }
     // The shader index and destination format stay part of the key even with depth disabled.
-    const unsigned variantIndex = unsigned(pipelines_[raster].size()) * raster + variant;
+    const unsigned variantIndex = (2u * kExtendedPbrVariant) * raster + variant;
     const unsigned depth        = depthTest ? unsigned(depthWrite) : 2u;
     const unsigned key = 6 * (kMaterialBlendModes * variantIndex + unsigned(blendMode)) +
                          2 * depth + unsigned(backFaces);
@@ -1747,7 +1785,9 @@ void VulkanScenePipeline::Draw(
     const auto* textures    = slot.textures_.get();
     const bool  sampleDepth = frame.targets_[pass.target_].sample_depth_;
     const auto     boundary    = pass.OpaqueEnd();
-    const auto     first       = phase == Phase::TRANSMISSION ? boundary : pass.first_;
+    const bool     resume      = phase == Phase::TRANSMISSION ||
+                                 phase == Phase::TRANSMISSION_SINGLE_PIXEL;
+    const auto     first       = resume ? boundary : pass.first_;
     const auto     end         = phase == Phase::OPAQUE_DRAW ? boundary : pass.first_ + pass.count_;
     const auto&    effects     = pass.screen_lighting_;
     const unsigned guideMode   = phase == Phase::OPAQUE_DRAW && effects
@@ -1756,7 +1796,6 @@ void VulkanScenePipeline::Draw(
                                                                                       : 0u)
                                      : 0u;
     const auto     raster      = RasterIndex(target.hdr_, target.samples_, guideMode);
-    const bool     resume      = phase == Phase::TRANSMISSION;
     const auto     renderPass  = resume ? resume_passes_[raster][sampleDepth]
                                  : !guideMode && (sampleDepth || phase == Phase::OPAQUE_DRAW)
                                      ? depth_passes_[raster]
@@ -1792,7 +1831,12 @@ void VulkanScenePipeline::Draw(
         1};
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdSetViewport(commands, 0, 1, &viewport);
-    vkCmdSetScissor(commands, 0, 1, &rect);
+    // Retain the real load/store operations and geometry. Only the fragment footprint
+    // changes on this diagnostic frame. One live pixel also prevents an empty pass.
+    const VkRect2D singlePixel{
+        {rect.offset.x + clip.width_ / 3, rect.offset.y + clip.height_ / 3}, {1, 1}};
+    vkCmdSetScissor(commands, 0, 1,
+                    phase == Phase::TRANSMISSION_SINGLE_PIXEL ? &singlePixel : &rect);
     VkPipeline       current{};
     VkPipelineLayout currentLayout{};
     VkDescriptorSet  boundTexture{};
@@ -2005,12 +2049,13 @@ void VulkanScenePipeline::Draw(
         const bool instanced = instanceCount > 1;
         const bool deformed = !instanced && animated != nullptr;
         const bool normalOutput = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
+        const bool extendedPbr = UsesExtendedPbr(draw.Material());
         const auto* wireframe = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index].get();
         const auto variant = Variant(deformed, texture != VK_NULL_HANDLE,
             lit, blended,
             glass, shadowed, MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side),
             !draw.geometry_->Colors().empty(),
-            instanced, wireframe, normalOutput);
+            instanced, wireframe, normalOutput) + (extendedPbr ? kExtendedPbrVariant : 0u);
         const bool depthTest  = draw.Material().depth_test_;
         const bool depthWrite = draw.DepthWrite();
         auto& standard = draw.geometry_->IsLine() ? line_pipelines_[raster][LineVariant(draw)]

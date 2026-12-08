@@ -32,6 +32,7 @@
 #include "system/system-info.h"
 
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -172,6 +173,17 @@ public:
      * @return The adapter snapshot or a permission or platform error.
      */
     [[nodiscard]] Result<BluetoothStatus> GetBluetoothStatus() const;
+    /**
+     * @brief Checks whether the operating system reports a Bluetooth adapter.
+     * @return True for a present adapter even when off, false for confirmed absence, or an error.
+     */
+    [[nodiscard]] Result<bool> HasBluetooth() const;
+    /**
+     * @brief Checks whether the local Bluetooth switch is on.
+     * @return True for on, false for off or low-energy-only operation, or an error when the
+     * switch state is not known or no adapter is available.
+     */
+    [[nodiscard]] Result<bool> IsBluetoothEnabled() const;
     /**
      * @brief Reads output volume, mute and device state.
      * @return Values reported by the current audio provider or a platform error.
@@ -372,6 +384,16 @@ public:
         StatusCallback callback, SubscribeOptions options = {}) const;
 
     /**
+     * @brief Watches the local Bluetooth adapter from the current application's session.
+     * @param callback Receives the initial snapshot, subsequent state changes and errors.
+     * @param options Controls fallback sampling when native events are unavailable.
+     * @return Owning subscription or a capability error.
+     */
+    [[nodiscard]] Result<StatusSubscription> SubscribeBluetoothStatus(
+        StatusCallback   callback,
+        SubscribeOptions options = {}) const;
+
+    /**
      * @brief Watches default output volume, mute, and output changes.
      * @param callback Receives the initial audio snapshot, changes and observation errors.
      * @param options Controls fallback sampling for the current platform.
@@ -407,8 +429,9 @@ public:
     /**
      * @brief Observes input events in the current desktop session without intercepting them.
      * @param device Selects keyboard, mouse or both.
-     * @param callback Receives events serially on a backend worker. Backlogged events may be
-     * dropped when the bounded queue fills.
+     * @param callback Receives events serially on a backend worker. `EVENTS_DROPPED` marks a
+     * gap in delivery and invalidates any tracked key, modifier or button state. `SOURCE_LOST`
+     * terminates delivery and requires a new subscription.
      * @return An owning subscription or a support, permission or registration error.
      */
     [[nodiscard]] Result<GlobalInputSubscription> SubscribeGlobalInput(
@@ -634,6 +657,24 @@ public:
         const std::filesystem::path& path,
         FileWatchCallback            callback,
         FileWatchOptions             options = {}) const;
+
+    /**
+     * @brief Watches files with a limit on the number of entries in each retained snapshot.
+     * @param path Existing path or a missing path whose parent is an accessible directory.
+     * @param callback Receives changes and scan errors serially on the backend worker.
+     * @param options Directory recursion and fallback sampling interval.
+     * @param maxSnapshotEntries Maximum entries per snapshot, including the root. Zero is
+     * unlimited.
+     * @return Owning subscription or the startup error, including RESOURCE_EXHAUSTED when the
+     * initial snapshot exceeds its limit.
+     * @details If a later scan exceeds the limit, the subscriber receives an ERROR event and
+     * continues observing against the last complete snapshot when it can scan the scope again.
+     */
+    [[nodiscard]] Result<FileWatchSubscription> WatchFilesWithLimit(
+        const std::filesystem::path& path,
+        FileWatchCallback            callback,
+        FileWatchOptions             options,
+        std::size_t                  maxSnapshotEntries) const;
 
 protected:
 

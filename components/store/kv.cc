@@ -5,7 +5,7 @@
 
 #include "kv.h"
 #include "kv-env.h"
-#include "../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <cstdint>

@@ -7,7 +7,7 @@
 #include "desktop-shortcut-request.h"
 #include "../../backend-internal.h"
 #include "../../desktop-shortcut-internal.h"
-#include "../../../../../common/uuid/uuid.h"
+#include "common/uuid/uuid.h"
 
 #include <mutex>
 #include <utility>

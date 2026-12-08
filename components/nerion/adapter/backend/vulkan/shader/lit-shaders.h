@@ -23,6 +23,7 @@ layout(std140,set=2,binding=0) uniform DrawMaterial {
  * @brief Apply position, normal, and tangent morphs before skinning and displacement.
  */
 inline constexpr auto vulkanLitVertex = R"glsl(
+layout(std140,set=2,binding=1) uniform SceneLighting { Lighting lighting; };
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
 layout(location=2) in vec3 normal;
@@ -156,6 +157,16 @@ void main() {
         worldTangent.xyz = tAxis;
         worldBitangent = bAxis * (worldTangent.w * inversesqrt(max(dot(bAxis, bAxis), 1e-20)));
     }
+    // Recycle the tangent lanes for Basic's interpolated rays without adding varyings.
+    if (NxrBasicCubeEnabled(material[5].y, material[10])) {
+        vec4 eye = lighting.eyeDirection.w > 0.0
+            ? vec4(-lighting.eyeDirection.xyz, 0.0) : vec4(lighting.camera.xyz, 1.0);
+        vec3 incident = NxrBasicCubeIncident(worldPosition, eye);
+        worldTangent.xyz = NxrBasicCubeRay(incident, worldNormal, material[10]);
+        if ((int(material[10].w) & 9) == 9) {
+            worldBitangent = refract(incident, -worldNormal, material[10].y);
+        }
+    }
 #ifdef NXR_MESH_INSTANCES
     interpolatedColor = color * instanceWords[start + 12u];
 #elif defined(NXR_VERTEX_COLORS)
@@ -202,6 +213,9 @@ inline constexpr auto vulkanLitFragmentDefines = R"glsl(
 #endif
 #define NXR_ALPHA_TEST true
 #define NXR_CLEARCOAT
+// Plain surfaces specialize this constant at pipeline creation. Extended materials retain
+// all authored lobes and the same fragment interface.
+layout(constant_id=0) const bool nxrExtendedPbr = true;
 )glsl";
 
 /**

@@ -3,6 +3,7 @@
  * @brief Exercises file and command clients against authenticated fixture servers.
  */
 
+#include "async-callback-test.h"
 #include "../../../components/net/core/error.h"
 #include "../../../components/net/protocol/file-transfer/client.h"
 #include "../../../components/net/protocol/smb/client.h"
@@ -81,6 +82,9 @@ void TestSsh(
             plain.exit_status_ == 7,
         "SSH output or exit status changed");
     const auto async = ssh.ExecuteAsync("127.0.0.1", "fixture", port).get();
+    Expect(TestSupport::CallbackResult<SshResult>([&](auto callback) {
+               return ssh.ExecuteWithCallback("127.0.0.1", "fixture", std::move(callback), port);
+           }).exit_status_ == plain.exit_status_, "SSH callback lost the exit status");
     Expect(
         async.stdout_ == plain.stdout_ && async.exit_status_ == 7, "background SSH command failed");
 
@@ -118,6 +122,12 @@ void TestSsh(
     const std::string        data("sftp\0fixture", 12);
     sftp.Upload(base + "sync", data);
     sftp.UploadAsync(base + "async", data).get();
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return sftp.UploadWithCallback(base + "callback", data, std::move(callback));
+    });
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return sftp.ListWithCallback(base, std::move(callback));
+           }).find("callback") != std::string::npos, "SFTP callback upload or listing failed");
     Expect(
         sftp.Download(base + "sync") == data && sftp.DownloadAsync(base + "async").get() == data,
         "SFTP binary upload and download disagreed");
@@ -172,6 +182,17 @@ void TestSmb(std::uint16_t port, std::uint16_t quietPort) {
 
     const auto sync  = smb.List();
     const auto async = smb.ListAsync().get();
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return smb.UploadWithCallback("callback", data, std::move(callback));
+    });
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return smb.DownloadWithCallback("callback", std::move(callback));
+           }) == data, "SMB callback changed binary data");
+    const auto names = TestSupport::CallbackResult<std::vector<std::string>>([&](auto callback) {
+        return smb.ListWithCallback(std::move(callback));
+    });
+    Expect(std::find(names.begin(), names.end(), "callback") != names.end(),
+           "SMB callback lost a directory entry");
     Expect(
         std::find(sync.begin(), sync.end(), "sync") != sync.end() &&
             std::find(async.begin(), async.end(), "async") != async.end(),

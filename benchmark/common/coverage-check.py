@@ -172,7 +172,8 @@ def main() -> int:
         [
             sys.executable, str(script.parent.parent / "run-clean.py"), "-y", "--common_only=y",
             "-m", "debug", *toolchain, *flags,
-            "--cxflags=-fprofile-instr-generate -fcoverage-mapping",
+            # The macOS native fault shim is C and can run inside the profiler's own syscalls.
+            "--cxxflags=-fprofile-instr-generate -fcoverage-mapping",
             "--mxflags=-fprofile-instr-generate -fcoverage-mapping",
             "--ldflags=-fprofile-instr-generate", "--", *collect,
         ],

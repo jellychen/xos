@@ -4,8 +4,8 @@
  */
 
 #include "dns-wire.h"
-#include <common/strings/ascii.h>
-#include <common/strings/utf8.h>
+#include "common/strings/ascii.h"
+#include "common/strings/utf8.h"
 
 #include <algorithm>
 #include <optional>
@@ -19,6 +19,8 @@ namespace {
  */
 constexpr std::string_view kServiceSuffix = "._lanhello._tcp.local";
 constexpr std::string_view kService       = kServiceSuffix.substr(1);
+constexpr std::string_view kHostPrefix    = "lanhello-";
+constexpr std::string_view kHostSuffix    = ".local";
 constexpr std::size_t      kHeaderBytes   = 12;
 
 /**
@@ -134,6 +136,7 @@ std::optional<std::string>
 ReadName(std::string_view packet, std::size_t& offset, std::size_t limit) {
     std::string name;
     auto        cursor   = offset;
+    std::size_t expanded = 1;  // The root terminator counts in the 255-byte wire limit.
     bool        jumped   = false;
     unsigned    pointers = 0;
     while (cursor < limit) {
@@ -161,9 +164,10 @@ ReadName(std::string_view packet, std::size_t& offset, std::size_t limit) {
             cursor = target;
             continue;
         }
-        if (length > 63 || length > limit - cursor || name.size() + length >= 254) {
+        if (length > 63 || length > limit - cursor || expanded + 1 + length > 255) {
             return std::nullopt;
         }
+        expanded += 1 + length;
         if (!name.empty()) {
             name.push_back('.');
         }
@@ -174,9 +178,6 @@ ReadName(std::string_view packet, std::size_t& offset, std::size_t limit) {
                 name.push_back('\\');
             }
             name.push_back(Common::LowerAscii(value));
-        }
-        if (name.size() > 253) {
-            return std::nullopt;
         }
     }
     return std::nullopt;
@@ -197,7 +198,9 @@ std::string InstanceName(std::string_view id) {
  * @return Qualified link-local host name.
  */
 std::string HostName(std::string_view id) {
-    return "lanhello-" + std::string(id) + ".local";
+    auto name = std::string(kHostPrefix);
+    name.append(id).append(kHostSuffix);
+    return name;
 }
 
 /**
@@ -226,71 +229,28 @@ void WriteRecord(
 }
 
 /**
- * @brief Decode questions to locate the first record and optionally look for a match.
+ * @brief Decode questions and deliver the internet-class ones.
  * @param packet Message with a complete DNS header.
  * @param offset Offset updated to the end of the question section.
- * @param instanceName Owner of this advertisement's instance records, or empty to skip matching.
- * @param hostName Owner of this advertisement's address records, or empty to skip matching.
- * @return Whether a question matches, or empty optional for malformed input.
+ * @param visit Consumer of each decoded owner and resource type.
+ * @return False for malformed input.
  */
-std::optional<bool> ReadQuestions(
-    std::string_view packet,
-    std::size_t&     offset,
-    std::string_view instanceName,
-    std::string_view hostName) {
-    const auto count   = Number(packet, 4);
-    bool       matched = false;
+template <typename Visitor>
+bool ReadQuestions(std::string_view packet, std::size_t& offset, const Visitor& visit) {
+    const auto count = Number(packet, 4);
     for (unsigned i = 0; i < count; ++i) {
         const auto name = ReadName(packet, offset, packet.size());
         if (!name || packet.size() - offset < 4) {
-            return std::nullopt;
+            return false;
         }
         const auto type     = Number(packet, offset);
         const auto dnsClass = Number(packet, offset + 2) & ~kFlush;
         offset += 4;
         if (dnsClass == kInternet || dnsClass == kAny) {
-            matched |= (*name == kService && (type == kPtr || type == kAny)) ||
-                       (*name == instanceName && (type == kSrv || type == kTxt || type == kAny)) ||
-                       (*name == hostName && (type == kA || type == kAaaa || type == kAny));
+            visit(*name, type);
         }
     }
-    return matched;
-}
-
-/**
- * @brief Validate and collect records across answer, authority and additional sections.
- * @param packet Complete DNS message.
- * @param offset Start of the answer section.
- * @return Relevant records or empty optional if an encoded field is malformed.
- */
-std::optional<std::vector<Record>> ReadRecords(std::string_view packet, std::size_t offset) {
-    const auto count = Number(packet, 6) + Number(packet, 8) + Number(packet, 10);
-    if (count > (packet.size() - offset) / 11) {
-        return std::nullopt;
-    }
-    std::vector<Record> records;
-    for (unsigned i = 0; i < count; ++i) {
-        auto owner = ReadName(packet, offset, packet.size());
-        if (!owner || packet.size() - offset < 10) {
-            return std::nullopt;
-        }
-        const auto type     = Number(packet, offset);
-        const auto dnsClass = Number(packet, offset + 2);
-        const auto ttl      = static_cast<std::uint32_t>(Number(packet, offset + 4)) << 16 |
-                         Number(packet, offset + 6);
-        const auto length = Number(packet, offset + 8);
-        offset += 10;
-        if (length > packet.size() - offset) {
-            return std::nullopt;
-        }
-        if ((dnsClass & ~kFlush) == kInternet &&
-            (type == kPtr || type == kSrv || type == kTxt || type == kA || type == kAaaa)) {
-            records.push_back(
-                {std::move(*owner), type, ttl, (dnsClass & kFlush) != 0, offset, offset + length});
-        }
-        offset += length;
-    }
-    return records;
+    return true;
 }
 
 /**
@@ -359,6 +319,55 @@ std::optional<DnsRecord> DecodeRecord(std::string_view packet, Record&& record, 
         return std::nullopt;
     }
     return result;
+}
+
+/**
+ * @brief Validate and collect records across answer, authority and additional sections.
+ * @param packet Complete DNS message.
+ * @param offset Start of the answer section.
+ * @param scope Receiver-local IPv6 zone.
+ * @return Decoded records, or an empty list for malformed datagrams.
+ */
+std::vector<DnsRecord> ReadRecords(std::string_view packet, std::size_t offset, unsigned scope) {
+    const auto count = Number(packet, 6) + Number(packet, 8) + Number(packet, 10);
+    if (count > (packet.size() - offset) / 11) {
+        return {};
+    }
+    std::vector<DnsRecord> records;
+    for (unsigned i = 0; i < count; ++i) {
+        auto owner = ReadName(packet, offset, packet.size());
+        if (!owner || packet.size() - offset < 10) {
+            return {};
+        }
+        const auto type     = Number(packet, offset);
+        const auto dnsClass = Number(packet, offset + 2);
+        const auto ttl      = static_cast<std::uint32_t>(Number(packet, offset + 4)) << 16 |
+                         Number(packet, offset + 6);
+        const auto length = Number(packet, offset + 8);
+        offset += 10;
+        if (length > packet.size() - offset) {
+            return {};
+        }
+        if ((dnsClass & ~kFlush) == kInternet &&
+            (type == kPtr || type == kSrv || type == kTxt || type == kA || type == kAaaa)) {
+            if (auto decoded = DecodeRecord(
+                    packet,
+                    {std::move(*owner),
+                     type,
+                     ttl,
+                     (dnsClass & kFlush) != 0,
+                     offset,
+                     offset + length},
+                    scope)) {
+                if (records.empty()) {
+                    records.reserve(std::min(count, 8u));
+                }
+                records.push_back(std::move(*decoded));
+            }
+        }
+        offset += length;
+    }
+    return records;
 }
 
 }  // namespace
@@ -475,12 +484,53 @@ std::string MakeAnswer(const Device& device, const Interface& link, bool goodbye
  * @return True if an answer should be scheduled.
  */
 bool WantsAnswer(std::string_view packet, const Device& device) {
+    return ReadPublicationQuestions(packet).Matches(device.id_);
+}
+
+/**
+ * @brief Match one published device against the decoded query.
+ * @param id Local identifier.
+ * @return True for a browse or an explicitly named target.
+ */
+bool PublicationQuestions::Matches(std::string_view id) const noexcept {
+    return browse_all_ || std::find(ids_.begin(), ids_.end(), id) != ids_.end();
+}
+
+/**
+ * @brief Identify the publications requested by a multicast query.
+ * @param packet Received DNS query.
+ * @return The broadcast browse flag and direct targets, if the question section is valid.
+ */
+PublicationQuestions ReadPublicationQuestions(std::string_view packet) {
     if (packet.size() < kHeaderBytes || (Number(packet, 2) & 0xf800) != 0) {
-        return false;
+        return {};
     }
-    std::size_t offset = kHeaderBytes;
-    return ReadQuestions(packet, offset, InstanceName(device.id_), HostName(device.id_))
-        .value_or(false);
+    PublicationQuestions questions;
+    std::size_t          offset = kHeaderBytes;
+    const auto           visit  = [&](std::string_view name, unsigned type) {
+        if (questions.browse_all_) {
+            return;
+        }
+        if (name == kService && (type == kPtr || type == kAny)) {
+            questions.browse_all_ = true;
+            return;
+        }
+        if ((type == kSrv || type == kTxt || type == kAny) && name.ends_with(kServiceSuffix)) {
+            if (auto id = ReadInstanceId(name); !id.empty()) {
+                questions.ids_.push_back(std::move(id));
+            }
+        } else if (
+            (type == kA || type == kAaaa || type == kAny) && name.starts_with(kHostPrefix) &&
+            name.ends_with(kHostSuffix)) {
+            name.remove_prefix(kHostPrefix.size());
+            name.remove_suffix(kHostSuffix.size());
+            questions.ids_.emplace_back(name);
+        }
+    };
+    if (!ReadQuestions(packet, offset, visit)) {
+        return {};
+    }
+    return questions;
 }
 
 /**
@@ -494,20 +544,10 @@ std::vector<DnsRecord> ReadResponse(std::string_view packet, unsigned scope) {
         return {};
     }
     std::size_t offset = kHeaderBytes;
-    if (!ReadQuestions(packet, offset, {}, {})) {
+    if (!ReadQuestions(packet, offset, [](std::string_view, unsigned) {})) {
         return {};
     }
-    auto records = ReadRecords(packet, offset);
-    if (!records) {
-        return {};
-    }
-    std::vector<DnsRecord> decoded;
-    for (auto& record : *records) {
-        if (auto result = DecodeRecord(packet, std::move(record), scope)) {
-            decoded.push_back(std::move(*result));
-        }
-    }
-    return decoded;
+    return ReadRecords(packet, offset, scope);
 }
 
 }  // namespace XOS::LanHello::Detail

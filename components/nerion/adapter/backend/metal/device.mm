@@ -5,6 +5,7 @@
 
 #include "../../device.h"
 #include "../../screen-reflection-uniforms.h"
+#include "../../indirect-history-uniforms.h"
 #include "../../clip-shift.h"
 #include "../../gpu-frame-times.h"
 #include "../../lit-draw.h"
@@ -781,7 +782,12 @@ private:
     /**
      * @brief Fullscreen reflection resolve for linear byte and floating-point targets.
      */
-    std::array<id<MTLRenderPipelineState>, 2> reflection_resolve_{};
+    std::array<id<MTLRenderPipelineState>, 2> reflection_traces_{};
+
+    /**
+     * @brief Reconstruct optional specular atlases onto the native scene color format.
+     */
+    std::array<id<MTLRenderPipelineState>, 2> reflection_composites_{};
     /**
      * @brief Queue-local gather textures for diffuse bounce and contact occlusion.
      */
@@ -806,6 +812,11 @@ private:
      * @brief Cached bilateral denoise pipelines for diffuse bounce and contact occlusion.
      */
     std::array<id<MTLRenderPipelineState>, 2> diffuse_filter_{};
+
+    /**
+     * @brief Optional reduced-resolution reprojection pipeline with one HDR output.
+     */
+    id<MTLRenderPipelineState> indirect_history_;
 
     /**
      * @brief Depth texture and cached opaque/masked depth-only pipelines for the shadow atlas.
@@ -1862,38 +1873,53 @@ void MetalDevice::ResolveScreenReflections(
     id<MTLTexture>       output,
     id<MTLTexture>       source,
     const DrawPass&      pass) {
-    const auto target   = ColorTexture(pass.target_, frame, output);
-    auto&      pipeline = reflection_resolve_[frame.targets_[pass.target_].hdr_];
-    if (!pipeline) {
-        pipeline = Pipeline(
-            Function(@"CompositeVertex"),
-            Function(@"ScreenReflectionFragment"),
-            false,
-            false,
-            target.pixelFormat);
-    }
+    const auto target = ColorTexture(pass.target_, frame, output);
+    const auto& history = pass.screen_lighting_->reflection_history_;
     const ScreenReflectionUniforms parameters{pass, frame.lighting_[pass.lighting_]};
-
-    auto* descriptor                        = [MTLRenderPassDescriptor renderPassDescriptor];
-    auto* color                             = descriptor.colorAttachments[0];
-    color.texture                           = target;
-    color.loadAction                        = MTLLoadActionLoad;
-    color.storeAction                       = MTLStoreActionStore;
-    const auto                  depth       = DepthTexture(pass.target_, frame);
-    const auto                  environment = pass.environment_target_
+    const auto depth = DepthTexture(pass.target_, frame);
+    const auto environment = pass.environment_target_
         ? ColorTexture(*pass.environment_target_, frame, output) : MaterialTexture(pass.environment_);
-    const auto                  sampler     = MaterialSampler(pass.environment_);
-    id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
-    [encoder setRenderPipelineState:pipeline];
-    [encoder setFragmentBytes:&parameters length:sizeof(parameters) atIndex:0];
-    [encoder setFragmentTexture:source atIndex:0];
-    [encoder setFragmentTexture:depth atIndex:1];
-    [encoder setFragmentTexture:screen_surface_ atIndex:2];
-    [encoder setFragmentTexture:reflection_response_ atIndex:3];
-    [encoder setFragmentTexture:environment atIndex:4];
-    [encoder setFragmentSamplerState:sampler atIndex:0];
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-    [encoder endEncoding];
+    const auto sampler = MaterialSampler(pass.environment_);
+    const auto draw = [&](id<MTLTexture> destination, id<MTLTexture> input, bool composite,
+                          MTLLoadAction load) {
+        auto& pipelines = composite ? reflection_composites_ : reflection_traces_;
+        auto& pipeline = pipelines[destination.pixelFormat == MTLPixelFormatRGBA16Float];
+        if (!pipeline) {
+            pipeline = Pipeline(
+                Function(@"CompositeVertex"),
+                Function(composite ? @"ScreenReflectionResolveFragment" : @"ScreenReflectionFragment"),
+                false,
+                false,
+                destination.pixelFormat);
+        }
+        auto* descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+        auto* color = descriptor.colorAttachments[0];
+        color.texture = destination;
+        color.loadAction = load;
+        color.storeAction = MTLStoreActionStore;
+        const auto encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
+        [encoder setRenderPipelineState:pipeline];
+        [encoder setFragmentBytes:&parameters length:sizeof(parameters) atIndex:0];
+        [encoder setFragmentTexture:source atIndex:0];
+        [encoder setFragmentTexture:depth atIndex:1];
+        [encoder setFragmentTexture:screen_surface_ atIndex:2];
+        [encoder setFragmentTexture:reflection_response_ atIndex:3];
+        [encoder setFragmentTexture:environment atIndex:4];
+        [encoder setFragmentTexture:input atIndex:5];
+        [encoder setFragmentSamplerState:sampler atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+    };
+    if (history) {
+        const auto atlas = ColorTexture(history->target_, frame, output);
+        const auto previous = history->previous_
+            ? ColorTexture(*history->previous_, frame, output) : source;
+        draw(atlas, previous, false, MTLLoadActionDontCare);
+        draw(target, atlas, true, MTLLoadActionDontCare);
+    } else {
+        // Direct reflection discards missed rays, leaving their existing IBL contribution intact.
+        draw(target, source, false, MTLLoadActionLoad);
+    }
 }
 
 /**
@@ -1935,7 +1961,7 @@ void MetalDevice::ResolveScreenDiffuse(
         glm::inverse(lighting.world_to_clip_),
         {screenLighting.near_plane_, screenLighting.far_plane_,            radius, tolerance},
         {                  strength,                pixelScale, float(downsample),         0},
-        { lighting.eye_direction_.w,                         0,                 0,         0}
+        {lighting.eye_direction_.w, 0, 0, 0}
     };
 
     // Round up so the last row and column of odd-sized Views have a gather sample.
@@ -2040,7 +2066,36 @@ void MetalDevice::ResolveScreenDiffuse(
         uniforms.resolve_.w = 1;
         encode(diffuse, filtered, filter, MTLLoadActionDontCare);
     }
-    encode(target, occlusion ? filtered : diffuse, resolve, MTLLoadActionLoad);
+    auto resolved = occlusion ? filtered : diffuse;
+    if (!occlusion && screenLighting.history_) {
+        const auto& history = *screenLighting.history_;
+        if (!indirect_history_) {
+            indirect_history_ = Pipeline(
+                Function(@"CompositeVertex"), Function(@"IndirectHistoryFragment"),
+                false, false, gatherFormat);
+        }
+        resolved = ColorTexture(history.target_, frame, output);
+        const auto previous = history.previous_
+            ? ColorTexture(*history.previous_, frame, output) : diffuse;
+        const IndirectHistoryUniforms data{
+            history.previous_projection_, uniforms.clip_to_world_, history.previous_eye_weight_,
+            {glm::vec3{lighting.camera_}, float(downsample)}};
+        auto* descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+        auto* color = descriptor.colorAttachments[0];
+        color.texture = resolved;
+        color.loadAction = MTLLoadActionDontCare;
+        color.storeAction = MTLStoreActionStore;
+        const auto encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
+        [encoder setRenderPipelineState:indirect_history_];
+        [encoder setFragmentBytes:&data length:sizeof(data) atIndex:0];
+        [encoder setFragmentTexture:diffuse atIndex:0];
+        [encoder setFragmentTexture:depth atIndex:1];
+        [encoder setFragmentTexture:screen_surface_ atIndex:2];
+        [encoder setFragmentTexture:previous atIndex:3];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+    }
+    encode(target, resolved, resolve, MTLLoadActionLoad);
 }
 
 /**
@@ -2301,7 +2356,9 @@ id<MTLTexture> MetalDevice::DrawShadows(
             constexpr Matrix identity{1};
             [encoder setVertexBytes:glm::value_ptr(identity) length:sizeof(identity) atIndex:2];
             [encoder setVertexBytes:glm::value_ptr(identity) length:sizeof(identity) atIndex:3];
-            [encoder setVertexBytes:&shadow.height_ length:sizeof(shadow.height_) atIndex:4];
+            // Shadow projections keep the cube controls disabled in the shared vertex block.
+            const std::array<glm::vec4, 3> vertexControls{shadow.height_, glm::vec4{0}, glm::vec4{0}};
+            [encoder setVertexBytes:vertexControls.data() length:sizeof(vertexControls) atIndex:4];
             [encoder setVertexTexture:MaterialTexture(shadow.displacement_map_) atIndex:0];
             [encoder setVertexSamplerState:MaterialSampler(shadow.displacement_map_) atIndex:0];
             [encoder setFrontFacingWinding:shadow.mirrored_ ? MTLWindingClockwise
@@ -2902,10 +2959,17 @@ void MetalDevice::DrawSceneRange(
                                  length:sizeof(Matrix)
                                 atIndex:3];
                 // Reuse the fragment-only bump scale lane for the vertex-stage tangent-frame flag.
-                auto vertexControls = settings.parameters_[4];
-                vertexControls.x = settings.parameters_[8].w;
-                [encoder setVertexBytes:&vertexControls
-                                 length:sizeof(glm::vec4)
+                auto heightControls = settings.parameters_[4];
+                heightControls.x = settings.parameters_[8].w;
+                const auto& lighting = frame.lighting_[pass.lighting_];
+                const glm::vec4 eye = lighting.eye_direction_.w > 0.0f
+                    ? glm::vec4{-glm::vec3(lighting.eye_direction_), 0.0f}
+                    : glm::vec4{glm::vec3(lighting.camera_), 1.0f};
+                const glm::vec4 cube = settings.parameters_[5].y == LitDraw::basic_output_
+                    ? settings.parameters_[10] : glm::vec4{0};
+                const std::array vertexControls{heightControls, cube, eye};
+                [encoder setVertexBytes:vertexControls.data()
+                                 length:sizeof(vertexControls)
                                 atIndex:4];
                 // Only the base, displacement, and optical transforms are used in the vertex stage.
                 constexpr auto vertexRows = 2 * (unsigned(TextureUvSlot::THICKNESS) + 1);

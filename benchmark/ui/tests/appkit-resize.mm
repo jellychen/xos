@@ -80,7 +80,7 @@ bool CheckRasterReuse() {
     auto renderer = std::make_unique<Detail::AppKitRasterRenderer>();
     using Image   = std::unique_ptr<std::remove_pointer_t<CGImageRef>, decltype(&CGImageRelease)>;
     const auto paint = [&](int width, int height, SkColor color) -> std::pair<Image, const void*> {
-        const auto surface = renderer->Acquire({width, height, 1, 60});
+        const auto surface = renderer->Acquire({width, height, 1, 60}, true);
         if (!surface) {
             return {Image(nullptr, CGImageRelease), nullptr};
         }
@@ -124,7 +124,7 @@ bool CheckRasterReuse() {
 /**
  * @brief Read one pixel from a shared native layer image under a CPU read lock.
  * @param contents Layer contents published by the shared renderer.
- * @return Opaque RGB pixel, or transparent when no shared image is available.
+ * @return Packed BGRA channels as stored, or transparent when no shared image is available.
  */
 SkColor ReadSharedPixel(id contents) {
     const auto image = (__bridge IOSurfaceRef)contents;
@@ -133,7 +133,8 @@ SkColor ReadSharedPixel(id contents) {
         return SK_ColorTRANSPARENT;
     }
     const auto* bytes = static_cast<const std::uint8_t*>(IOSurfaceGetBaseAddress(image));
-    const auto  color = bytes ? SkColorSetRGB(bytes[2], bytes[1], bytes[0]) : SK_ColorTRANSPARENT;
+    const auto color = bytes ? SkColorSetARGB(bytes[3], bytes[2], bytes[1], bytes[0])
+                             : SK_ColorTRANSPARENT;
     IOSurfaceUnlock(image, kIOSurfaceLockReadOnly, nullptr);
     return color;
 }
@@ -146,8 +147,8 @@ bool CheckSharedRaster() {
     Detail::AppKitSharedRaster renderer;
     const WindowMetrics        metrics{3200, 1800, 2, 60};
     CALayer*                   layer = [CALayer layer];
-    const auto                 paint = [&](SkColor color) {
-        const auto surface = renderer.Acquire(metrics);
+    const auto                 paint = [&](SkColor color, bool opaque = true) {
+        const auto surface = renderer.Acquire(metrics, opaque);
         if (!surface) {
             return false;
         }
@@ -160,12 +161,12 @@ bool CheckSharedRaster() {
                IOSurfaceGetHeight(image) == metrics.pixel_height_;
     };
 
-    if (renderer.Acquire({800, 600, 1, 60}) || !paint(SK_ColorRED)) {
+    if (renderer.Acquire({800, 600, 1, 60}, true) || !paint(SK_ColorRED)) {
         return false;
     }
     const id first = layer.contents;
     {
-        const auto abandoned = renderer.Acquire(metrics);
+        const auto abandoned = renderer.Acquire(metrics, true);
         if (!abandoned) {
             return false;
         }
@@ -173,7 +174,9 @@ bool CheckSharedRaster() {
     }
     renderer.Finish();
     return paint(SK_ColorBLUE) && layer.contents != first &&
-           ReadSharedPixel(first) == SK_ColorRED && ReadSharedPixel(layer.contents) == SK_ColorBLUE;
+           ReadSharedPixel(first) == SK_ColorRED && ReadSharedPixel(layer.contents) == SK_ColorBLUE &&
+           paint(SkColorSetARGB(128, 255, 0, 0), false) &&
+           ReadSharedPixel(layer.contents) == SkColorSetARGB(128, 128, 0, 0);
 }
 
 /**
@@ -184,7 +187,7 @@ bool CheckSharedRasterReuse() {
     Detail::AppKitSharedRaster renderer;
     const WindowMetrics        metrics{2304, 1840, 2, 60};
     const auto paint = [&](SkColor color) -> std::pair<sk_sp<SkSurface>, IOSurfaceRef> {
-        auto surface = renderer.Acquire(metrics);
+        auto surface = renderer.Acquire(metrics, true);
         if (!surface) {
             return {};
         }

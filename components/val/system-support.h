@@ -6,7 +6,7 @@
 #ifndef XOS_VAL_SYSTEM_SUPPORT_H
 #define XOS_VAL_SYSTEM_SUPPORT_H
 
-#include <common/types/system-support.h>
+#include "common/types/system-support.h"
 
 namespace XOS::Val {
 

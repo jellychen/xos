@@ -52,8 +52,9 @@ struct WindowOptions {
     bool borderless_ = false;
 
     /**
-     * @brief Use a borderless Win32 layered window with per-pixel transparency.
-     * @details Zero-alpha pixels let pointer input reach the window underneath on Windows.
+     * @brief Use a borderless per-pixel transparent window.
+     * @details Win32 layered bitmaps pass zero-alpha pixels through for hit testing.
+     * Win32 GPU composition uses the window region for hit testing.
      */
     bool layered_ = false;
 
@@ -110,7 +111,7 @@ struct WindowOptions {
     std::shared_ptr<Window> owner_ = {};
 
     /**
-     * @brief Skia rendering backend requested when the native window is created.
+     * @brief Requested Skia rendering backend for this window.
      */
     RenderMode render_mode_ = RenderMode::GPU;
 

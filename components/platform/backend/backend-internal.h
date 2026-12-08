@@ -7,8 +7,11 @@
 #define NXR_PLATFORM_BACKEND_INTERNAL_H
 
 #include "backend.h"
-#include "../../../common/strings/utf8.h"
+#include "common/strings/utf8.h"
 
+#include <exception>
+#include <new>
+#include <system_error>
 #include <utility>
 
 namespace XOS::Platform::Internal {
@@ -72,7 +75,7 @@ namespace XOS::Platform::Internal {
     case Directory::ROAMING_APP_DATA:
     case Directory::SHARED_APP_DATA:
     case Directory::STATE:
-    case Directory::RUNTIME:       return true;
+    case Directory::RUNTIME:          return true;
     }
     return false;
 }
@@ -111,6 +114,50 @@ namespace XOS::Platform::Internal {
  * @return An error carrying the portable category and the native diagnostic.
  */
 [[nodiscard]] Error FileError(const std::error_code& code);
+
+/**
+ * @brief Runs a native operation whose result can carry a portable backend error.
+ * @tparam Call Operation returning a Result or ActionResult.
+ * @param call Operation to execute.
+ * @return The native result or a categorized exception from the provider.
+ */
+template <class Call>
+[[nodiscard]] auto GuardNativeResult(Call&& call) -> decltype(std::forward<Call>(call)()) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    try {
+#endif
+        return std::forward<Call>(call)();
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    } catch (const std::bad_alloc&) {
+        return Error{ErrorCode::RESOURCE_EXHAUSTED, "Out of memory"};
+    } catch (const std::system_error& error) {
+        return FileError(error.code());
+    } catch (const std::exception& error) {
+        return Error{ErrorCode::SYSTEM_ERROR, error.what()};
+    } catch (...) {
+        return Error{ErrorCode::SYSTEM_ERROR, "The system provider failed"};
+    }
+#endif
+}
+
+/**
+ * @brief Invokes an optional native function without changing the ownership of its arguments.
+ * @tparam T Successful result type.
+ * @tparam Parameters Types accepted by the native function.
+ * @tparam Arguments Types supplied by the caller.
+ * @param provider Function chosen by the target backend, or null when unsupported.
+ * @param arguments Values forwarded to the provider.
+ * @return The native result or a portable error.
+ */
+template <class T, class... Parameters, class... Arguments>
+[[nodiscard]] Result<T> InvokeNative(
+    Result<T> (*provider)(Parameters...),
+    Arguments&&... arguments) {
+    if (!provider) {
+        return Unsupported();
+    }
+    return GuardNativeResult([&] { return provider(std::forward<Arguments>(arguments)...); });
+}
 
 }  // namespace XOS::Platform::Internal
 

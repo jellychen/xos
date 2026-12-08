@@ -5,7 +5,7 @@
 
 #include "mailbox.h"
 
-#include "../../../../common/strings/ascii.h"
+#include "common/strings/ascii.h"
 
 namespace XOS::Service::Detail {
 

@@ -119,8 +119,8 @@ public:
 
     /**
      * @brief Clear temporal history for all View and final-frame post-processing stacks.
-     * @details Image effects restart on the next composition. Progressive SceneView sampling
-     * restarts on the next paint.
+     * @details Image effects restart on the next composition. Progressive sampling and diffuse
+     * irradiance history restart on the next SceneView paint.
      */
     void ResetPostProcessingHistory();
 

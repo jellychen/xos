@@ -7,6 +7,7 @@
 #define NXR_NET_DETAIL_IO_TASK_H
 
 #include "io-state.h"
+#include "completion.h"
 
 #include <functional>
 #include <future>
@@ -45,7 +46,7 @@ public:
         /**
          * @brief Result collected before destroying the coroutine.
          */
-        std::promise<T>      completion_;
+        std::optional<Completion<T>> completion_;
         std::optional<Value> value_;
         std::exception_ptr   exception_;
         std::unique_ptr<Handler> handler_;
@@ -117,15 +118,17 @@ public:
                 if (handler) {
                     (*handler)(std::move(value), std::move(failure));
                 } else if (failure) {
-                    completion.set_exception(std::move(failure));
+                    completion->set_exception(std::move(failure));
                 } else if constexpr (std::is_void_v<T>) {
-                    completion.set_value();
+                    completion->set_value();
                 } else {
-                    completion.set_value(std::move(*value));
+                    completion->set_value(std::move(*value));
                 }
             } catch (...) {
                 try {
-                    completion.set_exception(std::current_exception());
+                    if (completion) {
+                        completion->set_exception(std::current_exception());
+                    }
                 } catch (...) {
                     // A previously fulfilled promise needs no further notification.
                 }
@@ -166,9 +169,25 @@ public:
         IoState::Clock::time_point deadline = IoState::Clock::time_point::max(),
         Net::StopToken            stop     = {},
         IoAffinity                 affinity = IoAffinity::ANY) && {
-        auto result = frame_.promise().completion_.get_future();
+        auto result = frame_.promise().completion_.emplace().get_future();
         Submit(deadline, std::move(stop), affinity);
         return result;
+    }
+
+    /**
+     * @brief Submit with a completion selected by the public entry point.
+     * @param completion Future or callback endpoint owned by the task after submission.
+     * @param deadline Absolute end of the operation budget.
+     * @param stop Optional cancellation token.
+     * @param affinity Scheduling constraint for the protocol.
+     */
+    void Start(
+        Completion<T> completion,
+        IoState::Clock::time_point deadline = IoState::Clock::time_point::max(),
+        Net::StopToken stop = {},
+        IoAffinity affinity = IoAffinity::ANY) && {
+        frame_.promise().completion_.emplace(std::move(completion));
+        Submit(deadline, std::move(stop), affinity);
     }
 
     /**

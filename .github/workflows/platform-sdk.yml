@@ -1,0 +1,110 @@
+name: Platform SDK release checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/platform-sdk.yml
+      - benchmark/common/xmake.lua
+      - benchmark/platform/**
+      - benchmark/run-clean.py
+      - benchmark/tests/platform*
+      - benchmark/tests/platform*/**
+      - common/**
+      - components/platform/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Install Linux desktop test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-x11 libglib2.0-dev libgdk-pixbuf-2.0-dev \
+            libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xtest0-dev xauth xvfb
+      - name: Build Common's Abseil dependency
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 20260817.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/abseil-src"
+          cmake -S "$RUNNER_TEMP/abseil-src" -B "$RUNNER_TEMP/abseil-build" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/abseil" -DCMAKE_BUILD_TYPE=Release \
+            -DABSL_ENABLE_INSTALL=ON -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_CXX_STANDARD=20
+          cmake --build "$RUNNER_TEMP/abseil-build" --config Release --parallel 4
+          cmake --install "$RUNNER_TEMP/abseil-build" --config Release
+      - name: Verify the desktop SDK and native release tests
+        shell: bash
+        run: |
+          extra=()
+          groups=(--group=platform-release)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            extra+=(--nxr_platform_linux_tray=required --nxr_platform_linux_x11_tests=y --nxr_platform_linux_input_tests=y)
+            groups+=(--group=platform-linux-x11)
+          fi
+          python benchmark/run-clean.py -P components/platform -m release \
+            "--abseil_root=$RUNNER_TEMP/abseil" "${extra[@]}" -- \
+            python benchmark/platform/verify-installed-sdk.py "${groups[@]}" \
+            "--sdk-output=$RUNNER_TEMP/platform-sdk" \
+            "--cmake-arg=-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/abseil"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: platform-sdk-${{ matrix.os }}
+          path: ${{ runner.temp }}/platform-sdk
+          if-no-files-found: error
+
+  android-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PLATFORM_NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Install the Android NDK
+        run: sdkmanager "ndk;$PLATFORM_NDK_VERSION"
+      - name: Verify cross-linked Android SDK
+        run: |
+          ndk="$ANDROID_HOME/ndk/$PLATFORM_NDK_VERSION"
+          toolchain="$ndk/build/cmake/android.toolchain.cmake"
+          git clone --depth 1 --branch 20260817.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/abseil-src"
+          cmake -S "$RUNNER_TEMP/abseil-src" -B "$RUNNER_TEMP/abseil-build" \
+            -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=21 \
+            -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/abseil" -DABSL_ENABLE_INSTALL=ON \
+            -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_CXX_STANDARD=20
+          cmake --build "$RUNNER_TEMP/abseil-build" --parallel 4
+          cmake --install "$RUNNER_TEMP/abseil-build"
+          python3 benchmark/run-clean.py -P components/platform -p android -a arm64-v8a -m release \
+            "--ndk=$ndk" --ndk_sdkver=21 "--abseil_root=$RUNNER_TEMP/abseil" -- \
+            python3 benchmark/platform/verify-installed-sdk.py --link-only \
+            "--sdk-output=$RUNNER_TEMP/platform-sdk" \
+            "--cmake-arg=-DCMAKE_TOOLCHAIN_FILE=$toolchain" --cmake-arg=-DANDROID_ABI=arm64-v8a \
+            --cmake-arg=-DANDROID_PLATFORM=21 --cmake-arg=-DANDROID_STL=c++_shared
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: platform-sdk-android-arm64-v8a
+          path: ${{ runner.temp }}/platform-sdk
+          if-no-files-found: error

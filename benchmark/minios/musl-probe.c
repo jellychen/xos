@@ -135,10 +135,22 @@ static int check_spawn(void) {
         return 0;
     }
     char bytes[32] = {0};
+    size_t length = 0;
+    for (;;) {
+        if (length == sizeof(bytes) - 1) {
+            return 0;
+        }
+        const ssize_t received = read(reader[0], bytes + length, sizeof(bytes) - 1 - length);
+        if (received < 0) {
+            return 0;
+        }
+        if (received == 0) {
+            break;
+        }
+        length += (size_t)received;
+    }
     int status;
-    return read(reader[0], bytes, sizeof(bytes) - 1) == 17 &&
-        strcmp(bytes, "spawn redirected\n") == 0 &&
-        read(reader[0], bytes, sizeof(bytes)) == 0 && close(reader[0]) == 0 &&
+    return length == 17 && strcmp(bytes, "spawn redirected\n") == 0 && close(reader[0]) == 0 &&
         waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 

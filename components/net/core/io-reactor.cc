@@ -343,6 +343,7 @@ void SubmitIo(IoState& state) {
 #ifdef NXR_NET_CAPTURE_ENABLED
     CallbackPool::Capture();
 #endif
+    CallbackPool::Operations();
     static std::array<IoReactor, 4> reactors;
     static std::atomic<std::size_t> next = 0;
     if (state.affinity_ == IoAffinity::SINGLE_SHARD) {

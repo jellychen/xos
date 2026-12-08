@@ -38,9 +38,10 @@ public:
     /**
      * @brief Wrap a shareable BGRA drawable when the bitmap handoff would be expensive.
      * @param metrics Current physical drawable dimensions.
+     * @param opaque True when the native window does not need per-pixel alpha.
      * @return CPU surface, or empty when the caller should use the bitmap path.
      */
-    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics);
+    [[nodiscard]] sk_sp<SkSurface> Acquire(WindowMetrics metrics, bool opaque);
 
     /**
      * @brief Query whether the current paint acquired shared storage.

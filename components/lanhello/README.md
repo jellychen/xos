@@ -21,21 +21,37 @@ if (result.error_ == std::errc::operation_not_supported) {
 }
 ```
 
-`ScanAsync()` 返回一个任务，类似可取消的 Promise。
+## 异步扫描
+
+两种调用方式共用同一个 I/O 事件循环和结果类型。
+
+**回调**
+
+```cpp
+auto stop = lan.ScanAsync([](ScanResult result) {
+    if (result.error_) {
+        // 显示 result.error_.message() 或按错误码降级。
+        return;
+    }
+    // 使用 result.devices_。result.canceled_ 表示用户提前停止。
+}, 1500ms);
+
+// 用户取消时调用 stop.Cancel()。无需取消时可直接忽略返回值。
+```
+
+**Promise 风格的 C++ 任务**
 
 ```cpp
 auto scan = lan.ScanAsync(1500ms);
-
-// 在 UI 的定时器或事件循环中检查。GetResult() 也可以在工作线程直接等待。
 if (scan.IsReady()) {
     auto result = scan.GetResult();
-    // 与同步调用使用相同的 error_ 和 devices_。
+    // 使用同样的 error_、canceled_ 和 devices_。
 }
 ```
 
-用户取消时调用 `scan.Cancel()`，完成后仍可以读取已收集的设备。每个任务的结果只读取一次。释放任务也会自动取消并等待工作线程退出。
+`GetResult()` 只读取一次，未就绪时会等待。销毁任务会请求取消并立即释放句柄。取消后仍可从回调或任务读取已发现的设备。
 
-扫描会合并分开发送的服务记录，主动查询缺少的端口或地址，并按记录有效期和撤销消息更新结果。同一设备的多个地址会去重。
+同一进程内的所有发布和扫描共用一个 I/O 线程和一组非阻塞组播套接字。I/O 线程通过 POSIX poll 或 Windows WSAPoll 等待网络事件和截止时间。每次扫描独立计时并收集结果。首次提交需要 I/O 的回调时，模块会再启动一个共享的完成线程，顺序执行应用回调。回调可以同步扫描、创建或销毁发布实例。零超时、无效参数和 `unsupported` 直接产生就绪任务，无需分配异步状态。回调的立即结果和提交失败可能在调用返回前交付。将 UI 更新转交给 UI 线程。
 
 每个设备提供四个字段。
 
@@ -46,8 +62,9 @@ if (scan.IsReady()) {
 
 ## 超时与错误
 
-- 默认扫描 2 秒。正常完成且没有响应时，返回成功和空列表。零超时立即返回，原生后端的同步接口以 `invalid_argument` 报告负超时。
+- 默认扫描 2 秒。正常完成且没有响应时，返回成功和空列表。零超时立即返回，负超时通过 `invalid_argument` 报告。
 - 具备原生后端时，应用可以离线创建 `Discovery`。后台发布会自动重试，恢复后继续使用同一个 ID。`PublicationError()` 返回当前发布错误，恢复后会清空。
+- IPv4 或 IPv6 收包失败时，健康的套接字继续工作，故障链路会在后台尝试恢复。网卡枚举暂时失败时，模块继续使用已有的组播连接。
 - `TryScan()` 和 `GetResult()` 通过 `error_` 返回扫描错误。网卡不可用、权限不足与 `operation_not_supported` 可按错误码区分。支持异常和线程的原生构建也可使用 `Scan()` 和 `Get()`。
 - `IsSupported()` 检查当前构建是否包含原生后端，以及系统是否具备所需的网卡枚举接口。网络状态和组播权限由实际操作检查。
 
@@ -55,7 +72,7 @@ if (scan.IsReady()) {
 
 原生后端使用 Winsock 或 POSIX UDP。运行需要支持本地 UDP 组播的网卡与系统权限，网络需允许端点之间的组播，并允许 UDP 5353。
 
-浏览器、常规 WASI 和其他缺少原生组播后端的平台可以编译和运行相同的 `Discovery`、`TryScan()`、`ScanAsync()` 和 `GetResult()` 代码。发布状态和两种扫描都立即返回 `std::errc::operation_not_supported`。异步任务当场就绪，无需创建线程或套接字。
+浏览器、常规 WASI 和其他缺少原生组播后端或网卡枚举接口的平台可以编译和运行相同的 `Discovery`、`TryScan()`、`ScanAsync()` 和 `GetResult()` 代码。发布状态、同步扫描和两种异步方式都立即返回 `std::errc::operation_not_supported`。异步任务当场就绪，无需创建线程或套接字。
 
 - Apple 应用按平台设置局域网隐私说明。iOS 使用原生 UDP 组播时，还需要为应用配置组播 entitlement。 [Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 - Android API 24 或更高才提供原生网卡枚举。以较旧 API 构建的应用可在较新系统上使用发现功能，在旧系统上会得到 `operation_not_supported`。宿主应用声明 `INTERNET`，在 Wi-Fi 上需要时持有 `WifiManager.MulticastLock` 并声明 `CHANGE_WIFI_MULTICAST_STATE`。以 Android 17（API 37）及以上为目标时，按系统要求申请局域网运行时权限。 [Android 网卡枚举接口](https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/ifaddrs.h) · [Android 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock) · [Android 局域网权限](https://developer.android.com/privacy-and-security/local-network-permission)

@@ -31,18 +31,6 @@ std::exception_ptr TimeoutError(const char* message) {
     return std::make_exception_ptr(Error(ErrorKind::TIMEOUT, message, CURLE_OPERATION_TIMEDOUT));
 }
 
-/**
- * @brief Return an already-failed future for a rejected submission.
- * @param failure Original operation exception.
- * @return Future ready with the supplied exception.
- */
-template <typename T = void>
-std::future<T> FailedOperation(std::exception_ptr failure) {
-    std::promise<T> result;
-    result.set_exception(std::move(failure));
-    return result.get_future();
-}
-
 }  // namespace
 
 /**
@@ -60,9 +48,10 @@ WebSocketEventLoop::WebSocketEventLoop(const WebSocketOptions& options)
  * @brief Enqueue the connection and return its upgrade future.
  * @param url Absolute URL or request path accepted by this operation.
  * @param events Application handlers taken after the connection is admitted.
- * @return Future for the connection's handshake.
+ * @param completion Result endpoint owned by the operation.
  */
-std::future<void> WebSocketEventLoop::Start(std::string_view url, WebSocketEvents&& events) {
+void WebSocketEventLoop::Start(
+    std::string_view url, WebSocketEvents&& events, Completion<void> completion) {
     has_message_handler_ = static_cast<bool>(events.on_message_);
     if (has_message_handler_ && options_.buffer_received_messages_) {
         throw std::invalid_argument("Buffered WebSocket receives require omitting on_message_");
@@ -70,66 +59,64 @@ std::future<void> WebSocketEventLoop::Start(std::string_view url, WebSocketEvent
     if (!connection_slot_.TryAdd(1)) {
         terminal_ = true;
         finished_.store(true);
-        return FailedOperation(std::make_exception_ptr(
+        return completion.set_exception(std::make_exception_ptr(
             Error(ErrorKind::BACKPRESSURE, "WebSocket connection limit reached")));
     }
     url_                = url;
     handshake_deadline_ = Deadline(options_.handshake_timeout_);
-    auto result         = opened_.get_future();
+    opened_             = std::move(completion);
     events_             = std::move(events);
     try {
         reactor_.Add(shared_from_this());
     } catch (...) {
         Finish(std::current_exception());
     }
-    return result;
 }
 
 /**
  * @brief Copy and queue a text or binary frame for asynchronous sending.
  * @param data Input bytes borrowed for the duration of the call.
  * @param flags libcurl WebSocket frame type flags.
- * @return Future settled when the frame is sent or fails.
+ * @param completion Result endpoint owned by the operation.
  */
-std::future<void> WebSocketEventLoop::Send(std::string_view data, unsigned int flags) {
+void WebSocketEventLoop::Send(
+    std::string_view data, unsigned int flags, Completion<void> completion) {
     if (data.size() > options_.max_message_size_) {
-        return FailedOperation(
+        return completion.set_exception(
             std::make_exception_ptr(
                 std::length_error("WebSocket message exceeds the configured size limit")));
     }
-    return Submit(flags, data, options_.send_timeout_);
+    Submit(flags, data, options_.send_timeout_, std::move(completion));
 }
 
-std::future<WebSocketMessage> WebSocketEventLoop::Receive(std::chrono::milliseconds timeout) {
+void WebSocketEventLoop::Receive(
+    std::chrono::milliseconds timeout, Completion<WebSocketMessage> completion) {
     const auto deadline = Deadline(timeout);
     std::lock_guard lock(mutex_);
     if (has_message_handler_) {
         throw std::logic_error("WebSocket Receive requires omitting on_message_");
     }
     if (terminal_ || !accepting_ || close_queued_ || cancelled_.load()) {
-        return FailedOperation<WebSocketMessage>(std::make_exception_ptr(
+        return completion.set_exception(std::make_exception_ptr(
             Error(ErrorKind::TRANSPORT, "WebSocket connection is closing")));
     }
     if (Clock::now() >= deadline) {
-        return FailedOperation<WebSocketMessage>(TimeoutError("WebSocket receive timed out"));
+        return completion.set_exception(TimeoutError("WebSocket receive timed out"));
     }
     if (!messages_.empty()) {
-        std::promise<WebSocketMessage> completion;
-        auto result = completion.get_future();
         const auto bytes = messages_.front().data_.size();
         completion.set_value(std::move(messages_.front()));
         messages_.pop_front();
         message_bytes_ -= bytes;
         message_reservation_.Release(bytes + sizeof(WebSocketMessage));
-        return result;
+        return;
     }
     if (reads_.size() >= options_.max_pending_operations_) {
-        return FailedOperation<WebSocketMessage>(std::make_exception_ptr(
+        return completion.set_exception(std::make_exception_ptr(
             Error(ErrorKind::BACKPRESSURE, "WebSocket receive queue is full")));
     }
-    auto result = reads_.emplace_back(PendingRead{deadline, {}}).result.get_future();
+    reads_.emplace_back(PendingRead{deadline, std::move(completion)});
     reactor_.Wake();
-    return result;
 }
 
 void WebSocketEventLoop::DeliverRead(WebSocketMessage message) {
@@ -160,30 +147,32 @@ void WebSocketEventLoop::DeliverRead(WebSocketMessage message) {
 /**
  * @brief Queue a ping operation whose future completes on its matching pong.
  * @param data Input bytes borrowed for the duration of the call.
- * @return Future settled when a matching pong arrives or the operation fails.
+ * @param completion Result endpoint owned by the operation.
  */
-std::future<void> WebSocketEventLoop::Ping(std::string_view data) {
+void WebSocketEventLoop::Ping(std::string_view data, Completion<void> completion) {
     if (data.size() > 125) {
-        return FailedOperation(
+        return completion.set_exception(
             std::make_exception_ptr(
                 std::invalid_argument("WebSocket ping payload exceeds 125 bytes")));
     }
-    return Submit(CURLWS_PING, data, options_.ping_timeout_);
+    Submit(CURLWS_PING, data, options_.ping_timeout_, std::move(completion));
 }
 
 /**
  * @brief Queue a close frame and return its handshake future.
  * @param code WebSocket wire close status.
  * @param reason Optional UTF-8 close reason.
- * @return Future settled after the close handshake or its deadline.
+ * @param completion Result endpoint owned by the operation.
  */
-std::future<void> WebSocketEventLoop::Close(std::uint16_t code, std::string_view reason) {
+void WebSocketEventLoop::Close(
+    std::uint16_t code, std::string_view reason, Completion<void> completion) {
+    std::string encoded;
     try {
-        return Submit(
-            CURLWS_CLOSE, WebSocketSession::EncodeClose(code, reason), options_.close_timeout_);
+        encoded = WebSocketSession::EncodeClose(code, reason);
     } catch (const std::invalid_argument&) {
-        return FailedOperation(std::current_exception());
+        return completion.set_exception(std::current_exception());
     }
+    Submit(CURLWS_CLOSE, encoded, options_.close_timeout_, std::move(completion));
 }
 
 /**
@@ -241,37 +230,37 @@ void WebSocketEventLoop::Shutdown() {
  * @param flags libcurl WebSocket frame type flags.
  * @param payload Frame payload bytes; asynchronous calls copy them before returning.
  * @param timeout Operation time budget in milliseconds.
- * @return Future settled when the operation finishes or expires.
+ * @param completion Result endpoint owned by the operation.
  */
-std::future<void> WebSocketEventLoop::Submit(
+void WebSocketEventLoop::Submit(
     unsigned int              flags,
     std::string_view          payload,
-    std::chrono::milliseconds timeout) {
+    std::chrono::milliseconds timeout,
+    Completion<void> completion) {
     const auto      deadline = Deadline(timeout);
     std::lock_guard lock(mutex_);
     if (!accepting_ || terminal_ || close_queued_ || cancelled_.load()) {
-        return FailedOperation(
+        return completion.set_exception(
             std::make_exception_ptr(
                 Error(ErrorKind::TRANSPORT, "WebSocket connection is closing")));
     }
     if (flags != CURLWS_CLOSE && (pending_.size() >= options_.max_pending_operations_ ||
                                   payload.size() > options_.max_pending_bytes_ - pending_bytes_)) {
-        return FailedOperation(
+        return completion.set_exception(
             std::make_exception_ptr(Error(
                 ErrorKind::BACKPRESSURE, "WebSocket outgoing queue reached its configured limit")));
     }
     PayloadReservation reservation(websocketSendBudget);
     if (flags != CURLWS_CLOSE && !reservation.TryAdd(payload.size())) {
-        return FailedOperation(
+        return completion.set_exception(
             std::make_exception_ptr(
                 Error(ErrorKind::BACKPRESSURE, "WebSocket outgoing payload budget is full")));
     }
-    auto& command = pending_.emplace_back(
-        WebSocketOperation{flags, std::move(reservation), std::string(payload), deadline, {}});
+    pending_.emplace_back(
+        WebSocketOperation{flags, std::move(reservation), std::string(payload), deadline, std::move(completion)});
     pending_bytes_ += payload.size();
     close_queued_ = flags == CURLWS_CLOSE;
     reactor_.Wake();
-    return command.result_.get_future();
 }
 
 /**

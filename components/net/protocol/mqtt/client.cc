@@ -4,11 +4,12 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-transfer.h"
 #include "core/io-payload.h"
 #include "core/io-task.h"
 #include "core/io-wait.h"
-#include <common/strings/utf8.h>
+#include "common/strings/utf8.h"
 
 namespace Net {
 namespace {
@@ -293,11 +294,46 @@ std::future<void> MqttClient::PublishAsync(
     std::string_view url,
     std::string_view payload,
     Net::StopToken  stop) const {
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        StartPublish(url, payload, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param url Absolute URL copied into the operation.
+ * @param payload Binary data copied into the operation.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MqttClient::PublishWithCallback(
+    std::string_view url,
+    std::string_view payload,
+    AsyncCallback<void> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<void>(std::move(onComplete), [&](auto completion) {
+        StartPublish(url, payload, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param url Absolute URL copied into the operation.
+ * @param payload Binary data copied into the operation.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MqttClient::StartPublish(
+    std::string_view url,
+    std::string_view payload,
+    Net::StopToken stop,
+    Detail::Completion<void> completion) const {
     if (payload.size() > options_->max_bytes_) {
         throw std::invalid_argument("MQTT payload exceeds the configured byte limit");
     }
-    return PublishMessage(options_, std::string(url), Detail::IoPayload::Copy(payload), stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    PublishMessage(options_, std::string(url), Detail::IoPayload::Copy(payload), stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 /**
@@ -318,8 +354,39 @@ MqttMessage MqttClient::Receive(std::string_view url, Net::StopToken stop) const
  */
 std::future<MqttMessage> MqttClient::ReceiveAsync(std::string_view url, Net::StopToken stop)
     const {
-    return ReceiveMessage(options_, std::string(url), stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    return Detail::SubmitFuture<MqttMessage>([&](auto completion) {
+        StartReceive(url, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param url Absolute subscription URL copied into the operation.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MqttClient::ReceiveWithCallback(
+    std::string_view url,
+    AsyncCallback<MqttMessage> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<MqttMessage>(std::move(onComplete), [&](auto completion) {
+        StartReceive(url, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param url Absolute subscription URL copied into the operation.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MqttClient::StartReceive(
+    std::string_view url,
+    Net::StopToken stop,
+    Detail::Completion<MqttMessage> completion) const {
+    ReceiveMessage(options_, std::string(url), stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 }  // namespace Net

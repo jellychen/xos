@@ -8,8 +8,8 @@
 
 #include "result.h"
 
-#include <common/files/util.h>
-#include <common/path/detail.h>
+#include "common/files/util.h"
+#include "common/path/detail.h"
 
 namespace XOS::OS::Detail {
 

@@ -97,6 +97,10 @@ struct StatusAdapter {
      * @brief Reads the selected keyboard input source exposed to the current session.
      */
     Result<InputMethodStatus> (*input_method_)() = nullptr;
+    /**
+     * @brief Reads adapter presence separately when the platform exposes a hardware inventory.
+     */
+    Result<bool> (*has_bluetooth_)() = nullptr;
 };
 
 /**

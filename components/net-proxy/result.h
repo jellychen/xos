@@ -6,7 +6,7 @@
 #ifndef XOS_NET_PROXY_RESULT_H
 #define XOS_NET_PROXY_RESULT_H
 
-#include <common/types/result.h>
+#include "common/types/result.h"
 
 #include <system_error>
 

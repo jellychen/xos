@@ -54,6 +54,8 @@ MiniOSWaitForInterrupt:
 .type \vector, @function
 \vector:
 #ifdef __x86_64__
+    testb $3, 8(%rsp)
+    jnz \vector\()User
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
@@ -62,6 +64,8 @@ MiniOSWaitForInterrupt:
     pop %rbp
     iretq
 #else
+    testb $3, 4(%esp)
+    jnz \vector\()User
     push %ebp
     mov %esp, %ebp
     and $-16, %esp
@@ -88,12 +92,25 @@ MiniOSX86FaultVector:
     call MiniOSFault
 
 .balign 8
+.pushsection .data.pc-gdt, "aw"
+.balign 8
 .Lgdt:
     .quad 0
     .quad 0x00cf9a000000ffff
     .quad 0x00cf92000000ffff
     .quad 0x00af9a000000ffff
+    .quad 0x00cff2000000ffff
+#ifdef __x86_64__
+    .quad 0x00affa000000ffff
+#else
+    /* In the 32-bit port the code limit excludes all writable user pages. */
+    .quad 0x00c0fa0000000407
+#endif
+.global MiniOSPcTssDescriptor
+MiniOSPcTssDescriptor:
+    .quad 0, 0
 .Lgdt_end:
+.popsection
 .Lgdt_descriptor:
     .word .Lgdt_end - .Lgdt - 1
     .long .Lgdt

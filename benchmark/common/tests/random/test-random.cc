@@ -84,6 +84,7 @@ void CheckReproducibility() {
     CHECK(!generator.GetRandBits(65) && generator.GetRandBits(0).GetValue() == 0);
     CHECK(!generator.RandRange(2, 2) && !generator.RandRange(1, 5, 0));
     CHECK(generator.RandRange(1, 5, -1).GetError() == std::errc::invalid_argument);
+    CHECK(generator.RandInt(5, 4).GetError() == std::errc::invalid_argument);
     CHECK(generator.RandInt(
         std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()));
 }
@@ -110,6 +111,39 @@ void CheckSampling() {
     CHECK(!generator.Sample(3, 4) && !generator.Choices(0, 1));
     const std::array zero{0.0, 0.0, 0.0};
     CHECK(!generator.Choices(3, 1, zero));
+    const auto uniform = generator.Choices(1, 3);
+    CHECK(uniform && uniform.GetValue() == (std::vector<std::size_t>{0, 0, 0}));
+    const std::array cumulative{0.0, 3.0, 3.0};
+    const auto       cumulativeSample = generator.Choices(3, 3, cumulative, true);
+    CHECK(cumulativeSample && cumulativeSample.GetValue() == (std::vector<std::size_t>{1, 1, 1}));
+    CHECK(!generator.Choices(3, 1, std::array{1.0, 0.0, 3.0}, true));
+    CHECK(!generator.Choices(3, 1, std::array{1.0, -1.0, 3.0}));
+    CHECK(generator.Choices(3, 1, std::array{1.0}).GetError() == std::errc::invalid_argument);
+    constexpr auto kMaxWeight = std::numeric_limits<double>::max();
+    CHECK(
+        generator.Choices(2, 1, std::array{kMaxWeight, kMaxWeight}).GetError() ==
+        std::errc::invalid_argument);
+    const auto beforeChoices = generator.GetState();
+    const auto empty         = generator.Choices(0, 0);
+    const auto emptyWeighted = generator.Choices(3, 0, cumulative, true);
+    CHECK(empty && empty.GetValue().empty());
+    CHECK(emptyWeighted && emptyWeighted.GetValue().empty());
+    CHECK(generator.Choices(3, 0, zero).GetError() == std::errc::invalid_argument);
+    const auto drawn = generator.Choices(8, 32);
+    CHECK(drawn && !generator.SetState(beforeChoices));
+    for (const auto index : drawn.GetValue()) {
+        CHECK(index == static_cast<std::size_t>(generator.Random() * 8));
+    }
+    constexpr auto kPopulationLimit = std::numeric_limits<std::size_t>::max();
+    const auto     bounded          = generator.Choices(kPopulationLimit, 32);
+    CHECK(bounded);
+    for (const auto index : bounded.GetValue()) {
+        CHECK(index < kPopulationLimit);
+    }
+    const std::array<std::size_t, 1> wrongCount{3};
+    CHECK(generator.Sample(3, 1, wrongCount).GetError() == std::errc::invalid_argument);
+    const std::array overflowingCounts{std::numeric_limits<std::size_t>::max(), std::size_t{1}};
+    CHECK(generator.Sample(2, 1, overflowingCounts).GetError() == std::errc::value_too_large);
     std::array values{1, 2, 3, 4, 5};
     CHECK(generator.Choice(std::span<const int>{}).GetError() == std::errc::invalid_argument);
     CHECK(generator.Choice(std::span<const int>(values)));
@@ -276,6 +310,8 @@ void CheckDistributionBoundaries() {
     CHECK(generator.BinomialVariate(0, 0.5).GetValue() == 0);
     CHECK(generator.BinomialVariate(5, 0).GetValue() == 0);
     CHECK(generator.BinomialVariate(5, 1).GetValue() == 5);
+    const auto angle = generator.VonMisesVariate(7, 0);
+    CHECK(angle && angle.GetValue() >= 0 && angle.GetValue() < 6.284);
 }
 
 /**
@@ -288,6 +324,9 @@ void CheckSeedAndEntropy() {
     const std::string_view input("a\0b", 3);
     text.Seed(input);
     bytes.Seed(std::as_bytes(std::span(input.data(), input.size())));
+    CHECK(text.GetRandBits(64).GetValue() == bytes.GetRandBits(64).GetValue());
+    text.Seed(std::span<const std::uint32_t>{});
+    bytes.Seed(std::uint64_t{0});
     CHECK(text.GetRandBits(64).GetValue() == bytes.GetRandBits(64).GetValue());
     CHECK(&DefaultGenerator() == &DefaultGenerator());
 

@@ -4,14 +4,20 @@
  */
 
 #include "platform/adapter.h"
+#if defined(__linux__)
+#include "platform/backend/files/file-watch-native.h"
+#endif
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <latch>
 #include <memory>
 #include <mutex>
@@ -20,6 +26,17 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -184,6 +201,152 @@ void CheckRecursive(const Backend& system, const fs::path& root) {
     const auto cancelled = root / "after-cancel";
     Write(cancelled);
     events.Exclude(cancelled);
+}
+
+/**
+ * @brief Checks the bounded baseline, oversize notification and recovery from the prior snapshot.
+ * @param system Backend being tested.
+ * @param root Private test directory.
+ */
+void CheckSnapshotLimit(const Backend& system, const fs::path& root) {
+    const auto scope    = root / "bounded";
+    const auto retained = scope / "retained";
+    const auto extra    = scope / "extra";
+    fs::create_directory(scope);
+    Write(retained);
+    Write(extra);
+    constexpr FileWatchOptions kOptions{.recursive_ = true, .interval_ = 25ms};
+    constexpr std::size_t      kEntryLimit = 2;
+    Events                     events;
+    const auto                 capture = [&](const FileEvent& event) { events.Record(event); };
+
+    const auto  oversize = system.WatchFilesWithLimit(scope, capture, kOptions, kEntryLimit);
+    const auto* failure  = std::get_if<Error>(&oversize);
+    Require(
+        failure && failure->code_ == ErrorCode::RESOURCE_EXHAUSTED, "Oversize baseline accepted");
+    fs::remove(extra);
+    auto watch = Value(system.WatchFilesWithLimit(scope, capture, kOptions, kEntryLimit));
+
+    // Hold an out-of-budget tree long enough to observe failure, then recover within the same
+    // watch.
+    Write(extra);
+    const auto scanFailure = events.Take(FileEventKind::ERROR, scope);
+    Require(
+        scanFailure.error_ && scanFailure.error_->code_ == ErrorCode::RESOURCE_EXHAUSTED,
+        "The watch did not report its snapshot limit");
+    Write(retained);
+    fs::remove(extra);
+    events.Take(FileEventKind::MODIFIED, retained);
+    watch.Cancel();
+    events.Exclude(extra);
+}
+
+/**
+ * @brief Counts the benchmark process's open native handles or descriptors.
+ * @return Process handle count when the native runtime provides a measurement.
+ */
+std::optional<std::size_t> CountOpenHandles() {
+#if defined(_WIN32)
+    DWORD handles = 0;
+    // Some compatibility runtimes report success with zero handles despite active native objects.
+    if (!GetProcessHandleCount(GetCurrentProcess(), &handles) || handles == 0) {
+        return std::nullopt;
+    }
+    return handles;
+#elif defined(__linux__)
+    return static_cast<std::size_t>(
+        std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator{}));
+#else
+    return static_cast<std::size_t>(
+        std::distance(fs::directory_iterator("/dev/fd"), fs::directory_iterator{}));
+#endif
+}
+
+#if defined(__linux__)
+/**
+ * @brief Verifies that Linux closes partial recursive registrations beyond the snapshot budget.
+ * @param root Private test directory.
+ */
+void CheckNativeTraversalLimit(const fs::path& root) {
+    const auto scope = root / "native-budget";
+    fs::create_directories(scope / "child");
+    Write(scope / "child" / "contents");
+    const auto ignore = [](Internal::StatusSignal) {};
+    auto       exact  = Internal::ObserveFileChanges(scope, true, 3, ignore);
+    Require(static_cast<bool>(exact), "inotify rejected a scope that fits the traversal budget");
+    const auto before = CountOpenHandles();
+    Require(
+        !Internal::ObserveFileChanges(scope, true, 2, ignore),
+        "inotify exceeded its traversal budget");
+    Require(
+        before && CountOpenHandles() == before,
+        "A rejected inotify instance retained a descriptor");
+}
+#endif
+
+/**
+ * @brief Measures event delivery through repeated, overlapping watches on a populated tree.
+ * @param system Backend being tested.
+ * @param root Private test directory.
+ * @param rounds Number of watch creation and teardown cycles.
+ */
+void CheckWatchChurn(const Backend& system, const fs::path& root, std::size_t rounds) {
+    constexpr std::size_t kDirectories       = 8;
+    constexpr std::size_t kFilesPerDirectory = 32;
+    constexpr std::size_t kWatchers          = 4;
+    constexpr auto        kEntries           = 2 + kDirectories * (1 + kFilesPerDirectory);
+    const auto            scope              = root / "stress";
+    for (std::size_t directory = 0; directory < kDirectories; ++directory) {
+        const auto child = scope / std::to_string(directory);
+        fs::create_directories(child);
+        for (std::size_t file = 0; file < kFilesPerDirectory; ++file) {
+            Write(child / std::to_string(file));
+        }
+    }
+
+    // A distinct path identifies the creation written by this cycle of the benchmark.
+    std::vector<double> deliveryTimes;
+    deliveryTimes.reserve(rounds);
+    std::optional<std::size_t> handlesAfterWarmup;
+    for (std::size_t round = 0; round < rounds; ++round) {
+        const auto                         path = scope / ("event-" + std::to_string(round));
+        std::array<Events, kWatchers>      events;
+        std::vector<FileWatchSubscription> watches;
+        watches.reserve(kWatchers);
+        for (auto& observer : events) {
+            watches.push_back(Value(system.WatchFilesWithLimit(
+                scope,
+                [&observer](const FileEvent& event) { observer.Record(event); },
+                {.recursive_ = true, .interval_ = 25ms},
+                kEntries)));
+        }
+        const auto started = std::chrono::steady_clock::now();
+        Write(path);
+        for (auto& observer : events) {
+            observer.Take(FileEventKind::CREATED, path);
+        }
+        deliveryTimes.push_back(
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started)
+                .count());
+        for (auto& watch : watches) {
+            Require(watch.CancelAndWait(3s), "File watch failed to release its resources");
+        }
+        fs::remove(path);
+        if (round == 0) {
+            handlesAfterWarmup = CountOpenHandles();
+        }
+    }
+    std::ranges::sort(deliveryTimes);
+    const auto p95 = (deliveryTimes.size() * 95 + 99) / 100 - 1;
+    const auto handlesAfterRun = CountOpenHandles();
+    std::cout << "File watch churn: " << rounds << " cycles, " << kWatchers
+              << " concurrent watches, delivery p95 " << deliveryTimes[p95] << " ms";
+    if (handlesAfterWarmup && handlesAfterRun) {
+        std::cout << ", handles " << *handlesAfterWarmup << " -> " << *handlesAfterRun;
+    } else {
+        std::cout << ", handle count unavailable";
+    }
+    std::cout << '\n';
 }
 
 /**
@@ -486,7 +649,7 @@ void CheckCrossCancellation(const Backend& system, const fs::path& root) {
 /**
  * @brief Runs file watch checks in a temporary directory.
  * @param argc Number of command-line arguments.
- * @param argv Optional --native argument for native-only event verification.
+ * @param argv Optional --native for event verification or --stress plus a cycle count.
  * @return Zero on success or nonzero if a filesystem watch contract fails.
  */
 int main(int argc, char** argv) {
@@ -512,7 +675,25 @@ int main(int argc, char** argv) {
             CheckRemovedParentRecovery(*system, root);
             return 0;
         }
+        if (argc >= 2 && std::string_view(argv[1]) == "--stress") {
+            Require(argc <= 3, "Use --stress with at most one cycle count");
+            std::size_t rounds = 12;
+            if (argc == 3) {
+                const std::string_view argument(argv[2]);
+                const auto             end = argument.data() + argument.size();
+                const auto [parsed, error] = std::from_chars(argument.data(), end, rounds);
+                Require(
+                    parsed == end && error == std::errc{} && rounds > 0 && rounds <= 10000,
+                    "Stress rounds must be in the range 1 to 10000");
+            }
+            CheckWatchChurn(*system, root, rounds);
+            return 0;
+        }
         CheckRecursive(*system, root);
+        CheckSnapshotLimit(*system, root);
+#if defined(__linux__)
+        CheckNativeTraversalLimit(root);
+#endif
         CheckScopes(*system, root);
         CheckReplacement(*system, root);
         CheckRecreatedDirectory(*system, root);

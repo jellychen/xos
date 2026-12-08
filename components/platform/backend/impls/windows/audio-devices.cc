@@ -6,7 +6,7 @@
 #include "observation.h"
 #include "status-error.h"
 #include "com-pointer.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <mmdeviceapi.h>
 #include <objbase.h>

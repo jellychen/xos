@@ -2,6 +2,7 @@
 #define NXR_NET_PROTOCOL_HTTP_DOWNLOADER_H
 
 #include "client-options.h"
+#include "core/async-callback.h"
 #include "core/error.h"
 #include "request-options.h"
 #include "response.h"
@@ -50,6 +51,28 @@ public:
      */
     [[nodiscard]] std::future<void> DownloadToFileAsync(
         std::string_view url, const std::filesystem::path& destination, RequestOptions options = {});
+
+    /**
+     * @brief Download to memory and dispatch the complete HTTP response or error.
+     * @param url Absolute URL or relative path.
+     * @param callback Owned completion handler.
+     * @param options Per-request overrides including timeout and cancellation.
+     * @return Future for callback completion.
+     */
+    std::future<void> DownloadToMemoryWithCallback(
+        std::string_view url, AsyncCallback<Response> callback, RequestOptions options = {});
+
+    /**
+     * @brief Download to a file and dispatch completion after publishing it or cleaning up.
+     * @param url Absolute URL or relative path.
+     * @param destination Target file path resolved at submission.
+     * @param callback Owned completion handler.
+     * @param options Per-request overrides including timeout and cancellation.
+     * @return Future for callback completion.
+     */
+    std::future<void> DownloadToFileWithCallback(
+        std::string_view url, const std::filesystem::path& destination,
+        AsyncCallback<void> callback, RequestOptions options = {});
 
 private:
     class Impl;

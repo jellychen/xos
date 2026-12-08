@@ -5,7 +5,7 @@
 
 #include "datagram.h"
 #include "error.h"
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #ifdef _WIN32
 #include <winsock2.h>

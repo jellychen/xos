@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_SMB_CLIENT_H
 #define NXR_NET_PROTOCOL_SMB_CLIENT_H
 
+#include "core/async-callback.h"
 #include "core/stop-token.h"
 #include "core/transfer-options.h"
 
@@ -54,6 +55,18 @@ public:
         Net::StopToken  stop = {}) const;
 
     /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param path Relative path copied before returning.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> DownloadWithCallback(
+        std::string_view path,
+        AsyncCallback<std::string> onComplete,
+        Net::StopToken stop = {}) const;
+
+    /**
      * @brief Write bytes to a file, replacing an existing file at the given path.
      * @param path File path relative to the share.
      * @param bytes Exact file contents borrowed until the call returns.
@@ -70,6 +83,20 @@ public:
      */
     [[nodiscard]] std::future<void>
     UploadAsync(std::string_view path, std::string_view bytes, Net::StopToken stop = {}) const;
+
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param path Relative path copied before returning.
+     * @param bytes File content copied before returning.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> UploadWithCallback(
+        std::string_view path,
+        std::string_view bytes,
+        AsyncCallback<void> onComplete,
+        Net::StopToken stop = {}) const;
 
     /**
      * @brief List entry names, checking the configured byte limit on each page.
@@ -91,7 +118,55 @@ public:
         std::string_view path = {},
         Net::StopToken  stop = {}) const;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param path Directory path copied before returning.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> ListWithCallback(
+        AsyncCallback<std::vector<std::string>> onComplete,
+        std::string_view path = {},
+        Net::StopToken stop = {}) const;
+
 private:
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param path Relative path copied before returning.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartDownload(
+        std::string_view path,
+        Net::StopToken stop,
+        Detail::Completion<std::string> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param path Relative path copied before returning.
+     * @param bytes File content copied before returning.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartUpload(
+        std::string_view path,
+        std::string_view bytes,
+        Net::StopToken stop,
+        Detail::Completion<void> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param path Directory path copied before returning.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartList(
+        std::string_view path,
+        Net::StopToken stop,
+        Detail::Completion<std::vector<std::string>> completion) const;
+
 
     struct Impl;
 

@@ -5,7 +5,7 @@
 
 #include "element.h"
 #include "../../core/inflate-zlib.h"
-#include "../../../../common/memory/endian.h"
+#include "common/memory/endian.h"
 
 #include <algorithm>
 #include <limits>

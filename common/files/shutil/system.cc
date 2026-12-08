@@ -9,6 +9,7 @@
 #include "../../path/detail.h"
 #include "../../thread/scoped-blocking-call.h"
 
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
@@ -46,6 +47,35 @@ unsigned Dimension(const char* name) {
 }
 
 #if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+#if defined(__ANDROID__) && __ANDROID_API__ < 24
+/**
+ * @brief Adapt Bionic's thread-local group lookup for API 21–23 build targets.
+ * @param name Null-terminated group name.
+ * @param entry Receives the numeric group ID on success.
+ * @param buffer Unused caller-owned storage.
+ * @param capacity Unused caller-owned storage size.
+ * @param result Receives the entry pointer, or null if no group was found.
+ * @return Zero on success or lookup miss without a native error, otherwise a POSIX error number.
+ */
+int LookupAndroidGroup(
+    const char* name, struct group* entry, char* /*buffer*/, std::size_t /*capacity*/,
+    struct group** result) {
+    // Copy the ID before another lookup on this thread can reuse Bionic's group record.
+    const int savedError = errno;
+    errno                = 0;
+    const auto* found    = ::getgrnam(name);
+    const int   error    = errno;
+    errno                = savedError;
+    *result              = nullptr;
+    if (!found) {
+        return error;
+    }
+    entry->gr_gid = found->gr_gid;
+    *result       = entry;
+    return 0;
+}
+#endif
+
 /**
  * @brief Convert a supplied POSIX account name or numeric ID to its kernel representation.
  * @tparam Id Native user or group ID type.
@@ -70,27 +100,29 @@ Path::PathResult<Id> LookupAccount(
         }
         return Return::Success(static_cast<Id>(*number));
     }
-    if (!lookup) {
-        return Return::Failure(Error(std::errc::operation_not_supported));
-    }
     const auto spelling = std::get<std::string_view>(account);
     if (spelling.empty() || Path::Detail::HasNul(spelling)) {
         return Return::Failure(Error(std::errc::invalid_argument));
     }
-    const std::string name(spelling);
-    std::vector<char> buffer(1024);
-    Entry             entry{};
-    Entry*            found = nullptr;
+    // Use stack storage for typical account entries and allocate only when the database needs more.
+    constexpr std::size_t  kMaxLookupBytes = 1024 * 1024;
+    const std::string      name(spelling);
+    std::array<char, 1024> scratch;
+    std::vector<char>      expanded;
+    std::span<char>        buffer(scratch);
+    Entry                 entry{};
+    Entry*                found = nullptr;
     for (;;) {
         const auto status = lookup(name.c_str(), &entry, buffer.data(), buffer.size(), &found);
         if (status == 0) {
             return found ? Return::Success(found->*field)
                          : Return::Failure(Error(std::errc::no_such_file_or_directory));
         }
-        if (status != ERANGE || buffer.size() >= 1024 * 1024) {
+        if (status != ERANGE || buffer.size() >= kMaxLookupBytes) {
             return Return::Failure(std::error_code(status, std::generic_category()));
         }
-        buffer.resize(buffer.size() * 2);
+        expanded.resize(buffer.size() * 2);
+        buffer = expanded;
     }
 }
 #endif
@@ -154,8 +186,7 @@ Chown(Path::PathView path, const Account& user, const Account& group, bool follo
             return owner.GetError();
         }
 #if defined(__ANDROID__) && __ANDROID_API__ < 24
-        // The reentrant group database API is unavailable at the API 21 deployment floor.
-        const auto groupId = LookupAccount<gid_t, struct group>(group, nullptr, &::group::gr_gid);
+        const auto groupId = LookupAccount(group, LookupAndroidGroup, &::group::gr_gid);
 #else
         const auto groupId = LookupAccount(group, getgrnam_r, &::group::gr_gid);
 #endif

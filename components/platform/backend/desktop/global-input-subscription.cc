@@ -58,10 +58,21 @@ GlobalInputSubscription& GlobalInputSubscription::operator=(
  * @brief Cancels pending delivery and releases the native listener once.
  */
 void GlobalInputSubscription::Cancel() noexcept {
+    (void)CancelAndWait(std::chrono::milliseconds::max());
+}
+
+/**
+ * @brief Stops delivery and checks that the callback and native listener have been released.
+ * @param timeout Maximum time to wait externally.
+ * @return Whether shutdown completed or the handle is empty.
+ */
+bool GlobalInputSubscription::CancelAndWait(
+    [[maybe_unused]] std::chrono::milliseconds timeout) noexcept {
 #if defined(NXR_PLATFORM_HAS_GLOBAL_INPUT)
-    if (const auto worker = worker_) {
-        worker->Stop(registration_);
-    }
+    const auto worker = worker_;
+    return !worker || worker->StopAndWait(registration_, timeout);
+#else
+    return true;
 #endif
 }
 
@@ -83,11 +94,16 @@ Result<GlobalInputSubscription> Backend::SubscribeGlobalInput(
 #if defined(NXR_PLATFORM_HAS_GLOBAL_INPUT)
     using Worker = Internal::SystemEventWorker<GlobalInputEvent>;
     try {
-        auto worker       = std::make_shared<Worker>(std::move(callback));
+        auto worker = std::make_shared<Worker>(
+            std::move(callback), GlobalInputEvent{.kind_ = GlobalInputEventKind::EVENTS_DROPPED});
         auto registration = Internal::ObserveNativeGlobalInput(
             device, [weak = std::weak_ptr<Worker>(worker)](const GlobalInputEvent& event) {
                 if (const auto active = weak.lock()) {
-                    active->Send(event);
+                    switch (event.kind_) {
+                    case GlobalInputEventKind::SOURCE_LOST:    active->End(event); break;
+                    case GlobalInputEventKind::EVENTS_DROPPED: active->MarkDiscontinuity(); break;
+                    default:                                   active->Send(event); break;
+                    }
                 }
             });
         if (auto* error = std::get_if<Error>(&registration)) {

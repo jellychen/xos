@@ -9,12 +9,13 @@
 #include "core/stop-token.h"
 #include "client-options.h"
 #include "core/curl-support.h"
+#include "core/completion.h"
 #include "method.h"
 #include "core/payload-reservation.h"
 #include "request-options.h"
 #include "request-url.h"
 #include "response.h"
-#include <common/files/atomic-file-writer.h>
+#include "common/files/atomic-file-writer.h"
 
 #include <array>
 #include <exception>
@@ -42,7 +43,7 @@ public:
 
     struct FileDownload {
         std::filesystem::path destination;
-        std::promise<void> promise;
+        Detail::Completion<void> promise;
         std::optional<XOS::Common::AtomicFileWriter> writer;
         std::size_t bytes = 0;
     };

@@ -5,7 +5,7 @@
 
 #include "../../backend-internal.h"
 #include "../../peripheral-native.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #import <Foundation/Foundation.h>
 #include <IOKit/hid/IOHIDManager.h>

@@ -23,12 +23,12 @@ class ShmBuffer final {
 public:
 
     /**
-     * @brief Allocate one shared XRGB8888 buffer.
+     * @brief Allocate one shared 32-bit raster buffer.
      * @param shm Wayland shared-memory global borrowed for this buffer's lifetime.
      * @param width Physical pixel width.
      * @param height Physical pixel height.
      * @param release Receiver called when the compositor releases a submitted frame.
-     * @param format Native shared raster format, XRGB8888 for windows or ARGB8888 for cursors.
+     * @param format XRGB8888 for opaque content or ARGB8888 for premultiplied alpha.
      */
     ShmBuffer(
         wl_shm*               shm,

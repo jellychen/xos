@@ -5,7 +5,7 @@
 
 #include "observation.h"
 #include "../../status-internal.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #if __has_include(<BasicServicesKit/ohusb_manager.h>)
 #include <BasicServicesKit/ohusb_manager.h>

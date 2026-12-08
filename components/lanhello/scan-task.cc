@@ -4,13 +4,13 @@
  */
 
 #include "scan-task.h"
-#include "lanhello.h"
+#include "scan-dispatch.h"
+
+#include <utility>
 
 #if defined(XOS_LANHELLO_LEGACY_API)
 #include <future>
-#include <stdexcept>
 #endif
-
 #if defined(XOS_LANHELLO_NATIVE)
 #include <new>
 #endif
@@ -18,7 +18,7 @@
 namespace XOS::LanHello {
 
 /**
- * @brief Keeps the cancellation flag alive until the async future has joined.
+ * @brief Owns the task side of the promise and its cancellation handle.
  */
 struct ScanTask::State {
 #if defined(XOS_LANHELLO_NATIVE)
@@ -30,45 +30,45 @@ struct ScanTask::State {
     /**
      * @brief Single-consumer result or error from the background scan.
      */
-    std::future<std::vector<Device>> result_;
+    std::future<ScanResult> result_;
 
     /**
-     * @brief Request cancellation before the async future can wait for its worker.
+     * @brief Request cancellation before dropping the task.
      */
     ~State() {
-        cancellation_.Cancel();
+        if (result_.valid()) {
+            cancellation_.Cancel();
+        }
     }
 #endif
 };
 
 /**
- * @brief Create the task and start its scan, or complete an empty zero-timeout scan inline.
- * @param timeout Nonnegative discovery window.
+ * @brief Create a result future and submit the scan to the shared I/O loop.
+ * @param timeout Discovery window.
  * @param excludeId Local instance to omit.
- * @throws std::invalid_argument If the timeout is negative.
- * @throws std::system_error If the scan worker cannot be started.
  */
-ScanTask::ScanTask(
-    [[maybe_unused]] std::chrono::milliseconds timeout,
-    [[maybe_unused]] std::string_view          excludeId)
-    : state_(std::make_unique<State>()) {
+ScanTask::ScanTask(std::chrono::milliseconds timeout, [[maybe_unused]] std::string_view excludeId)
+    : immediate_(Detail::ImmediateScanStatus(timeout)) {
 #if defined(XOS_LANHELLO_NATIVE)
-    if (!IsSupported()) {
-        std::promise<std::vector<Device>> result;
-        state_->result_ = result.get_future();
-        result.set_exception(std::make_exception_ptr(
-            std::system_error(std::make_error_code(std::errc::operation_not_supported))));
+    if (immediate_) {
         return;
     }
-    if (timeout < std::chrono::milliseconds::zero()) {
-        throw std::invalid_argument("LanHello: discovery timeout cannot be negative");
-    }
-    if (timeout == std::chrono::milliseconds::zero()) {
-        std::promise<std::vector<Device>> result;
-        state_->result_ = result.get_future();
-        result.set_value({});
-    } else {
-        state_->result_ = DiscoverAsync(timeout, excludeId, &state_->cancellation_);
+    try {
+        auto state     = std::make_unique<State>();
+        auto promise   = std::make_shared<std::promise<ScanResult>>();
+        state->result_ = promise->get_future();
+        Detail::SubmitScan(
+            timeout,
+            excludeId,
+            state->cancellation_,
+            [promise](ScanResult result) { promise->set_value(std::move(result)); },
+            false);
+        state_ = std::move(state);
+    } catch (const std::system_error& failure) {
+        immediate_ = failure.code();
+    } catch (const std::bad_alloc&) {
+        immediate_ = std::make_error_code(std::errc::not_enough_memory);
     }
 #endif
 }
@@ -77,14 +77,22 @@ ScanTask::ScanTask(
  * @brief Transfer the task state to the new owner.
  * @param other Task to move from.
  */
-ScanTask::ScanTask(ScanTask&& other) noexcept = default;
+ScanTask::ScanTask(ScanTask&& other) noexcept
+    : state_(std::move(other.state_)), immediate_(std::exchange(other.immediate_, std::nullopt)) {
+}
 
 /**
  * @brief Replace the owned task, canceling the previous scan.
  * @param other Task to move from.
  * @return This task.
  */
-ScanTask& ScanTask::operator=(ScanTask&& other) noexcept = default;
+ScanTask& ScanTask::operator=(ScanTask&& other) noexcept {
+    if (this != &other) {
+        state_     = std::move(other.state_);
+        immediate_ = std::exchange(other.immediate_, std::nullopt);
+    }
+    return *this;
+}
 
 /**
  * @brief Release the owned scan and its result.
@@ -96,11 +104,14 @@ ScanTask::~ScanTask() = default;
  * @return True for an available result or error.
  */
 bool ScanTask::IsReady() const {
+    if (immediate_) {
+        return true;
+    }
 #if defined(XOS_LANHELLO_NATIVE)
     return state_ && state_->result_.valid() &&
            state_->result_.wait_for(std::chrono::milliseconds::zero()) == std::future_status::ready;
 #else
-    return static_cast<bool>(state_);
+    return false;
 #endif
 }
 
@@ -120,25 +131,19 @@ void ScanTask::Cancel() const noexcept {
  * @return Single-consumer result or invalid_argument when no result remains.
  */
 ScanResult ScanTask::GetResult() {
+    if (const auto immediate = std::exchange(immediate_, std::nullopt)) {
+        return {{}, *immediate};
+    }
 #if defined(XOS_LANHELLO_NATIVE)
-    try {
-        return {Get(), {}};
-    } catch (const std::system_error& error) {
-        return {{}, error.code()};
-    } catch (const std::future_error&) {
-        return {{}, std::make_error_code(std::errc::invalid_argument)};
-    } catch (const std::invalid_argument&) {
-        return {{}, std::make_error_code(std::errc::invalid_argument)};
-    } catch (const std::bad_alloc&) {
-        return {{}, std::make_error_code(std::errc::not_enough_memory)};
+    if (state_ && state_->result_.valid()) {
+        try {
+            return state_->result_.get();
+        } catch (const std::future_error&) {
+            return {{}, std::make_error_code(std::errc::io_error)};
+        }
     }
-#else
-    if (!state_) {
-        return {{}, std::make_error_code(std::errc::invalid_argument)};
-    }
-    state_.reset();
-    return {{}, std::make_error_code(std::errc::operation_not_supported)};
 #endif
+    return {{}, std::make_error_code(std::errc::invalid_argument)};
 }
 
 #if defined(XOS_LANHELLO_LEGACY_API)
@@ -150,17 +155,14 @@ ScanResult ScanTask::GetResult() {
  */
 std::vector<Device> ScanTask::Get() {
 #if defined(XOS_LANHELLO_NATIVE)
-    if (!state_ || !state_->result_.valid()) {
-        throw std::future_error(std::future_errc::no_state);
-    }
-    return state_->result_.get();
+    const bool hasPending = state_ && state_->result_.valid();
 #else
-    if (!state_) {
+    constexpr bool hasPending = false;
+#endif
+    if (!immediate_ && !hasPending) {
         throw std::future_error(std::future_errc::no_state);
     }
-    state_.reset();
-    throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
-#endif
+    return Detail::UnwrapScan(GetResult());
 }
 #endif
 

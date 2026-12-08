@@ -140,6 +140,9 @@ private:
             if (!CGEventTapIsEnabled(watch.tap_)) {
                 watch.signal_({.kind_ = GlobalInputEventKind::SOURCE_LOST});
                 CFRunLoopStop(watch.run_loop_);
+            } else {
+                // A tap that resumes may have missed transitions while the system disabled it.
+                watch.signal_({.kind_ = GlobalInputEventKind::EVENTS_DROPPED});
             }
         } else if (type == kCGEventTapDisabledByUserInput) {
             watch.signal_({.kind_ = GlobalInputEventKind::SOURCE_LOST});

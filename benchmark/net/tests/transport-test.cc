@@ -3,6 +3,7 @@
  * @brief Checks synchronous and asynchronous file, MQTT and UDP protocol clients.
  */
 
+#include "async-callback-test.h"
 #include "../../../components/net/core/error.h"
 #include "../../../components/net/core/datagram.h"
 #include "../../../components/net/core/io-task.h"
@@ -94,6 +95,9 @@ void TestFtp(const char* port, const std::filesystem::path& caFile = {}, bool up
     const std::string        data("binary\0data", 11);
     Expect(files.Download(base + "sample") == data, "FTP download changed file data");
     Expect(files.DownloadAsync(base + "sample").get() == data, "background FTP download failed");
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return files.DownloadWithCallback(base + "sample", std::move(callback));
+           }) == data, "FTP callback changed binary data");
     files.Upload(base + "sync", data);
     files.UploadAsync(base + "async", data).get();
     Expect(files.List(base).find("sync") != std::string::npos, "FTP names-only listing failed");
@@ -185,6 +189,12 @@ void TestMqtt(const char* port, const std::filesystem::path& caFile = {}) {
     const auto            payload = std::string("a\0", 2) + std::string(5000, 'b');
     mqtt.Publish(topic, payload);
     mqtt.PublishAsync(topic, payload).get();
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return mqtt.PublishWithCallback(topic, payload, std::move(callback));
+    });
+    Expect(TestSupport::CallbackResult<MqttMessage>([&](auto callback) {
+               return mqtt.ReceiveWithCallback(topic, std::move(callback));
+           }).payload_ == payload, "MQTT callback changed publication data");
     const auto received = mqtt.Receive(topic);
     Expect(
         received.topic_ == "fixture/data" && received.payload_ == payload,
@@ -301,11 +311,26 @@ void TestUdp(
     const auto                 ntp  = NtpClient::Query(host, ntpPort);
     Expect(ntp.stratum_ == 2 && ntp.offset_ > -1s && ntp.offset_ < 1s, "NTP sample was invalid");
     Expect(NtpClient::QueryAsync(host, ntpPort).get().stratum_ == 2, "background NTP query failed");
+    Expect(TestSupport::CallbackResult<NtpSample>([&](auto callback) {
+               return NtpClient::QueryWithCallback(host, std::move(callback), ntpPort);
+           }).stratum_ == 2, "NTP callback returned an invalid sample");
+    TestSupport::CallbackError<NtpSample>([&](auto callback) {
+        return NtpClient::QueryWithCallback(host, std::move(callback), quietPort, 35ms);
+    }, ErrorKind::TIMEOUT);
+    Net::StopSource callbackStop;
+    callbackStop.request_stop();
+    TestSupport::CallbackError<NtpSample>([&](auto callback) {
+        return NtpClient::QueryWithCallback(
+            host, std::move(callback), ntpPort, 2s, callbackStop.get_token());
+    }, ErrorKind::CANCELLED);
     ExpectError(
         [&] { static_cast<void>(NtpClient::Query(host, unsyncedPort)); }, ErrorKind::TRANSPORT);
 
     constexpr DhcpClient::HardwareAddress mac{2, 1, 2, 3, 4, 5};
     const auto offer = DhcpClient::Request(mac, false, host, dhcpPort, 0);
+    Expect(TestSupport::CallbackResult<DhcpLease>([&](auto callback) {
+               return DhcpClient::RequestWithCallback(mac, false, std::move(callback), host, dhcpPort, 0);
+           }).address_ == offer.address_, "DHCP callback returned a different offer");
     Expect(
         offer.address_ == "192.0.2.20" && offer.server_ == "192.0.2.1", "DHCP offer was invalid");
     const auto lease = DhcpClient::RequestAsync(mac, true, host, dhcpPort, 0).get();
@@ -325,6 +350,9 @@ void TestUdp(
 
     constexpr std::string_view oid   = ".1.3.6.1.2.1.1.1.0";
     const auto                 value = SnmpClient::Get(host, "fixture", oid, snmpPort);
+    Expect(TestSupport::CallbackResult<SnmpValue>([&](auto callback) {
+               return SnmpClient::GetWithCallback(host, "fixture", oid, std::move(callback), snmpPort);
+           }).bytes_ == value.bytes_, "SNMP callback changed varbind data");
     Expect(
         value.tag_ == 4 && value.bytes_ == "Net SNMP fixture", "SNMP response varbind was wrong");
     Expect(

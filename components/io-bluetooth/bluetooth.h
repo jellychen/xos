@@ -1,0 +1,293 @@
+/**
+ * @file bluetooth.h
+ * @brief Declares the synchronous and asynchronous Bluetooth LE client.
+ */
+
+#ifndef XOS_IO_BLUETOOTH_BLUETOOTH_H
+#define XOS_IO_BLUETOOTH_BLUETOOTH_H
+
+#include "device.h"
+#include "notification.h"
+#include "result.h"
+#include "service.h"
+#include "status.h"
+#include "system-support.h"
+#include "write-mode.h"
+
+#include <chrono>
+#include <future>
+#include <memory>
+#include <span>
+#include <string_view>
+
+namespace XOS::Bluetooth {
+
+class Backend;
+
+namespace Detail {
+class Session;
+}
+
+/**
+ * @brief Owns one Bluetooth LE client session and one remote GATT connection.
+ * @details Commands serialize within the session. Async commands execute in submission order
+ * on one worker thread. Synchronous calls run on the caller's thread. Await an async command
+ * before starting a dependent synchronous command. Notification waits remain independent.
+ * Admitted async commands retain the session. Ending the session completes pending
+ * notification waits with DISCONNECTED.
+ */
+class Client {
+public:
+
+    /**
+     * @brief Creates a session using the system's default Bluetooth adapter.
+     */
+    Client();
+
+    /**
+     * @brief Takes ownership of a host-provided Bluetooth transport.
+     * @param backend Transport implementation, or null to use the default.
+     */
+    explicit Client(std::unique_ptr<Backend> backend);
+
+    /**
+     * @brief Releases the session when its last outstanding operation finishes.
+     */
+    ~Client();
+
+    Client(const Client&)            = delete;
+    Client& operator=(const Client&) = delete;
+
+    /**
+     * @brief Reads the default adapter state without requesting access.
+     * @return Adapter presence, power and access, or an error.
+     */
+    [[nodiscard]] Result<AdapterStatus> GetStatus() const;
+
+    /**
+     * @brief Queues a read of the adapter state.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Result<AdapterStatus>> GetStatusAsync() const;
+
+    /**
+     * @brief Scans for nearby Bluetooth LE advertisements.
+     * @param duration Scan duration from 1 ms to 60 seconds.
+     * @return The devices observed during this scan, or an error.
+     */
+    [[nodiscard]] Result<std::vector<Device>> Scan(
+        std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
+
+    /**
+     * @brief Queues an LE scan.
+     * @param duration Scan duration from 1 ms to 60 seconds.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Result<std::vector<Device>>> ScanAsync(
+        std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
+
+    /**
+     * @brief Connects to a device from this client's scan results.
+     * @param device Scanned device to connect to. The async call copies its ID.
+     * @return Success after the link is ready for GATT operations, or an error.
+     */
+    [[nodiscard]] Action Connect(const Device& device) const;
+
+    /**
+     * @brief Queues a connection request.
+     * @param device Scanned device to connect to. The async call copies its ID.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Action> ConnectAsync(const Device& device) const;
+
+    /**
+     * @brief Scans for and connects to the only device advertising the given service.
+     * @param serviceUuid Advertised service UUID in 16-, 32- or 128-bit form.
+     * @param duration Scan duration from 1 ms to 60 seconds.
+     * @return Connected device or an error, including AMBIGUOUS when multiple devices match.
+     */
+    [[nodiscard]] Result<Device> ConnectToService(
+        std::string_view          serviceUuid,
+        std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
+
+    /**
+     * @brief Queues a service scan and connection as one command.
+     * @param serviceUuid Advertised service UUID in 16-, 32- or 128-bit form.
+     * @param duration Scan duration from 1 ms to 60 seconds.
+     * @return Future containing the connected device or an error.
+     */
+    [[nodiscard]] std::future<Result<Device>> ConnectToServiceAsync(
+        std::string_view          serviceUuid,
+        std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
+
+    /**
+     * @brief Releases this client's current connection and notification subscriptions.
+     * @return Success when already disconnected or after releasing the link.
+     */
+    [[nodiscard]] Action Disconnect() const;
+
+    /**
+     * @brief Queues a disconnection request.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Action> DisconnectAsync() const;
+
+    /**
+     * @brief Discovers services and characteristics on the connected device.
+     * @return The remote GATT service list, or an error.
+     */
+    [[nodiscard]] Result<std::vector<Service>> GetServices() const;
+
+    /**
+     * @brief Queues discovery of the remote GATT tree.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Result<std::vector<Service>>> GetServicesAsync() const;
+
+    /**
+     * @brief Reads a remote GATT characteristic.
+     * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
+     * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+     * @return The value bytes, or an error.
+     */
+    [[nodiscard]] Result<Bytes> Read(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid) const;
+
+    /**
+     * @brief Queues a characteristic read.
+     * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
+     * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Result<Bytes>> ReadAsync(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid) const;
+
+    /**
+     * @brief Writes bytes to a remote GATT characteristic.
+     * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
+     * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+     * @param value Borrowed bytes. The async call copies them before returning.
+     * @param mode Whether the remote device must acknowledge the write.
+     * @return Success or the write failure.
+     */
+    [[nodiscard]] Action Write(
+        std::string_view              serviceUuid,
+        std::string_view              characteristicUuid,
+        std::span<const std::uint8_t> value,
+        WriteMode                     mode = WriteMode::WITH_RESPONSE) const;
+
+    /**
+     * @brief Queues a characteristic write.
+     * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
+     * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+     * @param value Borrowed bytes. The async call copies them before returning.
+     * @param mode Whether the remote device must acknowledge the write.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Action> WriteAsync(
+        std::string_view              serviceUuid,
+        std::string_view              characteristicUuid,
+        std::span<const std::uint8_t> value,
+        WriteMode                     mode = WriteMode::WITH_RESPONSE) const;
+
+    /**
+     * @brief Enables or disables updates from a remote GATT characteristic.
+     * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
+     * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+     * @param enabled Whether future notifications should be received.
+     * @return Success or an error from the subscription request.
+     */
+    [[nodiscard]] Action SetNotifications(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid,
+        bool             enabled = true) const;
+
+    /**
+     * @brief Queues a change to characteristic updates.
+     * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
+     * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+     * @param enabled Whether future notifications should be received.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Action> SetNotificationsAsync(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid,
+        bool             enabled = true) const;
+
+    /**
+     * @brief Starts receiving updates from a characteristic.
+     * @param serviceUuid UUID of the containing GATT service.
+     * @param characteristicUuid UUID of the characteristic.
+     * @return Subscription result.
+     */
+    [[nodiscard]] Action Subscribe(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid) const {
+        return SetNotifications(serviceUuid, characteristicUuid, true);
+    }
+
+    /**
+     * @brief Queues a request to start receiving updates from a characteristic.
+     * @param serviceUuid UUID of the containing GATT service.
+     * @param characteristicUuid UUID of the characteristic.
+     * @return Future containing the subscription result.
+     */
+    [[nodiscard]] std::future<Action> SubscribeAsync(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid) const {
+        return SetNotificationsAsync(serviceUuid, characteristicUuid, true);
+    }
+
+    /**
+     * @brief Stops receiving new updates from a characteristic.
+     * @param serviceUuid UUID of the containing GATT service.
+     * @param characteristicUuid UUID of the characteristic.
+     * @return Unsubscription result.
+     */
+    [[nodiscard]] Action Unsubscribe(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid) const {
+        return SetNotifications(serviceUuid, characteristicUuid, false);
+    }
+
+    /**
+     * @brief Queues a request to stop receiving new updates from a characteristic.
+     * @param serviceUuid UUID of the containing GATT service.
+     * @param characteristicUuid UUID of the characteristic.
+     * @return Future containing the unsubscription result.
+     */
+    [[nodiscard]] std::future<Action> UnsubscribeAsync(
+        std::string_view serviceUuid,
+        std::string_view characteristicUuid) const {
+        return SetNotificationsAsync(serviceUuid, characteristicUuid, false);
+    }
+
+    /**
+     * @brief Waits for the next notification from any subscribed characteristic.
+     * @param timeout Maximum wait from 0 ms to 60 seconds.
+     * @return The oldest queued notification, or a timeout or disconnect error.
+     */
+    [[nodiscard]] Result<Notification> WaitForNotification(
+        std::chrono::milliseconds timeout = std::chrono::seconds(5)) const;
+
+    /**
+     * @brief Registers a notification wait for the connection active at submission.
+     * @param timeout Maximum wait from 0 ms to 60 seconds.
+     * @return Future containing the result.
+     */
+    [[nodiscard]] std::future<Result<Notification>> WaitForNotificationAsync(
+        std::chrono::milliseconds timeout = std::chrono::seconds(5)) const;
+
+private:
+
+    /**
+     * @brief Shared session state retained by outstanding operations.
+     */
+    std::shared_ptr<Detail::Session> session_;
+};
+
+}  // namespace XOS::Bluetooth
+
+#endif  // XOS_IO_BLUETOOTH_BLUETOOTH_H

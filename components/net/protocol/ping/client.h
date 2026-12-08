@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_PING_CLIENT_H
 #define NXR_NET_PROTOCOL_PING_CLIENT_H
 
+#include "core/async-callback.h"
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -254,6 +255,17 @@ public:
      * @brief Permanently close the client and publish cancellation for unfinished probes.
      */
     void Close() noexcept;
+
+    /**
+     * @brief Dispatch the probe status or an infrastructure exception.
+     * @param target Borrowed numeric IP address or HTTP(S) URL.
+     * @param callback Owned result handler.
+     * @param timeout Per-probe deadline.
+     * @return Future for callback dispatch.
+     */
+    std::future<void> PingWithCallback(
+        std::string_view target, AsyncCallback<PingResult> callback,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds{1500});
 
 private:
 

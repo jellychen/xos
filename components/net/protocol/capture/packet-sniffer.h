@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_CAPTURE_PACKET_SNIFFER_H
 #define NXR_NET_PROTOCOL_CAPTURE_PACKET_SNIFFER_H
 
+#include "core/async-callback.h"
 #include "core/stop-token.h"
 #include "packet.h"
 
@@ -101,6 +102,18 @@ public:
         Net::StopToken            stop    = {});
 
     /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param timeout Positive live read deadline in milliseconds, ignored for offline sources.
+     * @param stop Optional token to stop waiting or searching for a packet.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> NextWithCallback(
+        AsyncCallback<std::optional<CapturedPacket>> onComplete,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds{1000},
+        Net::StopToken stop = {});
+
+    /**
      * @brief Deliver observations synchronously until the read window ends.
      * @param callback Handler invoked with a packet borrowed until the handler returns.
      * @param duration Positive read window in milliseconds.
@@ -128,7 +141,46 @@ public:
         std::chrono::milliseconds duration,
         Net::StopToken            stop = {}) &&;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param callback Handler invoked with a packet borrowed until the handler returns.
+     * @param duration Positive read window in milliseconds.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional token to stop reading early.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> CaptureWithCallback(
+        Callback callback,
+        std::chrono::milliseconds duration,
+        AsyncCallback<void> onComplete,
+        Net::StopToken stop = {}) &&;
+
 private:
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param timeout Positive live read deadline in milliseconds, ignored for offline sources.
+     * @param stop Optional token to stop waiting or searching for a packet.
+     * @param completion Owned result endpoint.
+     */
+    void StartNext(
+        std::chrono::milliseconds timeout,
+        Net::StopToken stop,
+        Detail::Completion<std::optional<CapturedPacket>> completion);
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param callback Handler invoked with a packet borrowed until the handler returns.
+     * @param duration Positive read window in milliseconds.
+     * @param stop Optional token to stop reading early.
+     * @param completion Owned result endpoint.
+     */
+    void StartCapture(
+        Callback callback,
+        std::chrono::milliseconds duration,
+        Net::StopToken stop,
+        Detail::Completion<void> completion) &&;
+
 
     struct Impl;
 

@@ -498,9 +498,10 @@ XOS::Nerion::Image RenderThreeLambertScene(XOS::Nerion::Isolated& renderer) {
 /**
  * @brief Draw six spheres that isolate cube blending, filtering, and diffuse scene IBL.
  * @param renderer Renderer initialized for the backend under test.
+ * @param basic Compare Basic with a coarse mesh so vertex ray interpolation is observable.
  * @return Linear pixels in the same layout as PopulateClassicEnvironment() in three-scene.mjs.
  */
-XOS::Nerion::Image RenderThreeClassicEnvironment(XOS::Nerion::Isolated& renderer) {
+XOS::Nerion::Image RenderThreeClassicEnvironment(XOS::Nerion::Isolated& renderer, bool basic) {
     using namespace XOS::Nerion;
     using Combine = MeshEnvironmentParameters::Combine;
     using Mapping = MeshEnvironmentParameters::Mapping;
@@ -542,12 +543,70 @@ XOS::Nerion::Image RenderThreeClassicEnvironment(XOS::Nerion::Isolated& renderer
         faces, TextureColorSpace::SRGB, TextureSampling::Filter::NEAREST);
     const auto red = std::make_shared<const Texture>(
         Image{{2, 1}, {38, 255, 185, 255, 207, 20, 45, 255}});
-    const auto sphere = Geometry::Sphere(0.46f, 44, 28);
+    const auto sphere = Geometry::Sphere(0.46f, basic ? 12u : 44u, basic ? 8u : 28u);
     const auto add = [&](const MeshMaterial& material, float x, float y) {
         const auto mesh = std::make_shared<Mesh>(sphere, material);
         mesh->position_.Set(x, y, 0);
         scene.Add(mesh);
     };
+    const auto capture = [&](const std::array<std::array<int, 5>, 6>& probes) {
+        auto image = renderer.RenderToImage(SceneView{scene, camera}, {320, 240});
+        // A few interior samples protect unattended native runs. The browser fixture also checks
+        // the sphere silhouettes, texture gradients, seams and rotation.
+        for (const auto& [x, y, r, g, b] : probes) {
+            const auto offset = static_cast<std::size_t>(y * image.size_.width_ + x) * 4;
+            if (std::abs(image.pixels_.at(offset) - r) > 3 ||
+                std::abs(image.pixels_.at(offset + 1) - g) > 3 ||
+                std::abs(image.pixels_.at(offset + 2) - b) > 3) {
+                throw std::runtime_error("Cube environment blend diverged from Three.js r187");
+            }
+        }
+        return image;
+    };
+
+    if (basic) {
+        MeshBasicMaterial reflect;
+        reflect.color_ = {0.68f, 0.46f, 0.28f, 1};
+        reflect.unlit_.environment_ = {.env_map_ = linear, .reflectivity_ = 0.84f};
+        reflect.unlit_.specular_map_ = red;
+        add(reflect, -1.23f, 0.64f);
+
+        MeshBasicMaterial mix;
+        mix.color_ = {0.27f, 0.44f, 0.36f, 1};
+        mix.unlit_.environment_ = {
+            .env_map_ = srgb, .env_map_rotation_ = {0.30f, 1.15f, -0.47f},
+            .combine_ = Combine::MIX, .reflectivity_ = 0.72f};
+        mix.unlit_.specular_map_ = red;
+        add(mix, 0, 0.64f);
+
+        MeshBasicMaterial refract;
+        refract.color_ = {0.27f, 0.18f, 0.31f, 1};
+        refract.unlit_.environment_ = {
+            .env_map_ = linear, .env_map_rotation_ = {-0.18f, -0.54f, 0.39f},
+            .combine_ = Combine::ADD, .env_map_mode_ = Mapping::REFRACTION,
+            .reflectivity_ = 0.62f, .refraction_ratio_ = 0.64f};
+        add(refract, 1.23f, 0.64f);
+
+        // The lower row checks backing-face rays, the two-pass blend and the zero-strength path.
+        refract.side_ = MaterialSide::BACK;
+        add(refract, -1.23f, -0.64f);
+        refract.side_ = MaterialSide::DOUBLE;
+        refract.transparent_ = true;
+        refract.opacity_ = 0.58f;
+        refract.depth_write_override_ = true;
+        add(refract, 0, -0.64f);
+        mix.unlit_.environment_.reflectivity_ = 0;
+        add(mix, 1.23f, -0.64f);
+        constexpr std::array kBasicProbes{
+            std::array{70, 73, 162, 109, 67},
+            std::array{160, 73, 62, 107, 83},
+            std::array{250, 73, 188, 116, 195},
+            std::array{70, 167, 144, 105, 154},
+            std::array{160, 167, 153, 105, 162},
+            std::array{250, 167, 69, 112, 92},
+        };
+        return capture(kBasicProbes);
+    }
 
     // Use the independent red strength map alongside Lambert's property map slot.
     MeshLambertMaterial multiply;
@@ -591,10 +650,6 @@ XOS::Nerion::Image RenderThreeClassicEnvironment(XOS::Nerion::Isolated& renderer
     diffuse.env_map_      = srgb;
     diffuse.reflectivity_ = 0;
     add(diffuse, 1.23f, -0.64f);
-    const auto image = renderer.RenderToImage(SceneView{scene, camera}, {320, 240});
-
-    // Smoke-test interior pixels against the stock reference without requiring Chromium.
-    // The full comparison also checks sphere coverage, texture gradients, seams and rotation.
     constexpr std::array kProbes{
         std::array{70, 73, 71, 37, 26},
         std::array{160, 73, 20, 35, 20},
@@ -603,15 +658,7 @@ XOS::Nerion::Image RenderThreeClassicEnvironment(XOS::Nerion::Isolated& renderer
         std::array{160, 167, 35, 60, 53},
         std::array{250, 167, 38, 38, 37},
     };
-    for (const auto& [x, y, r, g, b] : kProbes) {
-        const auto offset = static_cast<std::size_t>(y * image.size_.width_ + x) * 4;
-        if (std::abs(image.pixels_.at(offset) - r) > 3 ||
-            std::abs(image.pixels_.at(offset + 1) - g) > 3 ||
-            std::abs(image.pixels_.at(offset + 2) - b) > 3) {
-            throw std::runtime_error("Classic environment blend or diffuse irradiance diverged");
-        }
-    }
-    return image;
+    return capture(kProbes);
 }
 
 /**

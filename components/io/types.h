@@ -6,7 +6,7 @@
 #ifndef NXR_IO_TYPES_H
 #define NXR_IO_TYPES_H
 
-#include <common/types/result.h>
+#include "common/types/result.h"
 
 #include <cstddef>
 #include <cstdint>

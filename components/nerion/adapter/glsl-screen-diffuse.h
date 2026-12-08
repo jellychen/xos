@@ -169,7 +169,7 @@ void main() {
 
     // Distribute the rays over cosine-weighted strata in the receiver hemisphere.
     const int rays = 6;
-    float phase = Phase(uvec2(cell)) + resolve.w;
+    float phase = Phase(uvec2(cell));
     vec3 incoming = vec3(0.0);
     for (int ray = 0; ray < rays; ++ray) {
         float r2 = (float(ray) + 0.5) / float(rays);
@@ -229,7 +229,7 @@ void main() {
     }
     int stride = int(resolve.y);
     // The temporal atlas places receiver data beyond the right edge of the diffuse grid.
-    ivec2 size = (extent + stride - 1) / stride;
+    ivec2 size = min((extent + stride - 1) / stride, textureSize(inputImage, 0));
     vec2 coordinate = (vec2(pixel) - float(stride / 2)) / float(stride);
     ivec2 first = ivec2(floor(coordinate));
     vec2 fraction = fract(coordinate);

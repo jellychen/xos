@@ -230,19 +230,53 @@ const Frame& Compositor::Build(
         throw std::invalid_argument("NXR frame post-processing accepts only one output conversion");
     }
     const bool hasOutputTransform = hasMarker || frame_.Hdr() || output.srgb_;
+    // A full-size HDR scene can already hold the background and all coverage the output needs.
+    const bool directScene = [&] {
+        if (!frame_.Hdr() || !effects.empty() || !root.visible_ || root.Bounds() ||
+            !root.Filters().empty() || !root.PostEffects().empty()) {
+            return false;
+        }
+        const auto* scene = dynamic_cast<const SceneView*>(&root);
+        if (!scene) {
+            return false;
+        }
+        if (update) {
+            return scene->ResolutionScale() == 1.0f &&
+                   (!scene->GetScene().background_ || clearColor.a_ == 0.0f);
+        }
+        // A compose-only operation must use the last completed paint's extent and backdrop.
+        const auto* retained = Find(root, false);
+        return retained && retained->target_.image_ && retained->target_.hdr_ &&
+               retained->target_.size_ == size &&
+               (retained->includes_backdrop_ || clearColor.a_ == 0.0f);
+    }();
     // Fullscreen stages sample their input, so the initial composite needs a sampleable target.
-    if (hasOutputTransform || !effects.empty()) {
+    if (!directScene && (hasOutputTransform || !effects.empty())) {
         target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = frame_.Hdr()});
     }
     const PixelRect region{0, 0, size.width_, size.height_};
-    frame_.passes_.emplace_back(ClearPass{target, clearColor});
+    if (!directScene) {
+        // Direct output covers every destination pixel with a replacement draw.
+        frame_.passes_.emplace_back(ClearPass{target, clearColor});
+    }
     auto screen = LogicalScreen(size, pixelRatio);
     // Export in the view's own coordinates so its parent offset cannot crop the saved pixels.
     if (const auto bounds = root.Bounds(); localOrigin && bounds) {
         screen.x_ = -bounds->x_;
         screen.y_ = -bounds->y_;
     }
-    Visit(root, screen, region, CompositionTarget{target, region}, true);
+    std::optional<unsigned> directSource;
+    Visit(root, screen, region, CompositionTarget{target, region}, true,
+          directScene ? &directSource : nullptr);
+    if (directScene) {
+        if (directSource) {
+            target = *directSource;
+        } else {
+            // Preserve the ordinary output of an empty paint, including the selected color curve.
+            target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = true});
+            frame_.passes_.emplace_back(ClearPass{target, clearColor});
+        }
+    }
     const auto  linear = effects.first(beforeOutput);
     PostMask    mask{pixelRatio};
     auto* const linearHistory = PrepareHistory(root, TemporalScope::FRAME_LINEAR, linear, false);
@@ -628,6 +662,9 @@ void Compositor::Finish(bool submitted, bool mayHaveFailedWrites) noexcept {
                 // The staged write may have changed the spare's native contents or layout.
                 image->indirect_->spare_ = {};
             }
+            if (painted.reflection_ && image->reflection_) {
+                image->reflection_->spare_ = {};
+            }
             if (image->target_.image_ == painted.target_.image_) {
                 auto history = std::move(image->lod_history_);
                 *image = {};
@@ -650,6 +687,7 @@ void Compositor::ResetPostProcessingHistory() noexcept {
     for (auto& entry : images_) {
         entry.second.taa_.reset();
         entry.second.indirect_.reset();
+        entry.second.reflection_.reset();
     }
 }
 
@@ -696,13 +734,15 @@ TemporalStack* Compositor::PrepareHistory(
  * @param parentClip Inherited clip rectangle in parent coordinates.
  * @param parentTarget Frame target receiving the view composition.
  * @param screenRoot Whether this view forms the screen composition root.
+ * @param directSource Receives the verified full-size root image when blending would be identity.
  */
 void Compositor::Visit(
     const View&                      view,
     Rect                             parent,
     PixelRect                        parentClip,
     std::optional<CompositionTarget> parentTarget,
-    bool                             screenRoot) {
+    bool                             screenRoot,
+    std::optional<unsigned>*         directSource) {
     // A hidden subtree emits no work; its retained images remain available when visibility returns.
     if (!view.visible_) {
         return;
@@ -931,6 +971,12 @@ void Compositor::Visit(
     }
 
     if (parentTarget && source) {
+        if (directSource) {
+            // A retained scene image can feed tone mapping directly. Its ownership and publication
+            // still follow the normal BeginPaint and Finish path.
+            *directSource = source;
+            return;
+        }
         if (screenScene && hasBackdrop) {
             // The full-screen scene already composited against the renderer's background.
             std::get<ClearPass>(frame_.passes_.front()).color_ = transparent;
@@ -1237,12 +1283,21 @@ void Compositor::AppendContent(
         } else {
             if (preview_effects_) {
                 next.indirect_ = previous.indirect_;
+                next.reflection_ = previous.reflection_;
             } else if (!supersampled && draw.screen_lighting_ &&
                        draw.screen_lighting_->indirect_ &&
                        draw.screen_lighting_->indirect_->history_weight_ > 0) {
-                // A single opaque raster gives this update one history writer. Spatial
-                // multisampling integrates its samples independently before this point.
+                // The opaque raster and its optional glass backdrop sample the same immutable
+                // history. Publish the staging atlas once when the View update succeeds.
                 next.indirect_ = AppendIndirectHistory(frame_, draw, *scene, previous.indirect_);
+            }
+            if (!preview_effects_ && !supersampled && draw.screen_lighting_ &&
+                draw.screen_lighting_->reflections_) {
+                const auto& reflection = *draw.screen_lighting_->reflections_;
+                if (reflection.downsample_ > 1 || reflection.history_weight_ > 0) {
+                    next.reflection_ = AppendReflectionHistory(
+                        frame_, draw, *scene, previous.reflection_);
+                }
             }
             AppendSceneRaster(frame_, draw);
         }

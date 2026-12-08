@@ -3,6 +3,7 @@
  * @brief Tests mail against loopback fixtures and packet decoding against offline captures.
  */
 
+#include "async-callback-test.h"
 #include "../../../components/net/protocol/capture/packet-decoder.h"
 #include "../../../components/net/core/error.h"
 #include "../../../components/net/protocol/mail/client.h"
@@ -117,6 +118,21 @@ void VerifyMail(const MailOptions& options) {
         sent = temporary.SendAsync("sender@example.test", kRecipients, std::string(kMessage));
     }
     sent.get();
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return client.SendWithCallback("sender@example.test", kRecipients, kMessage, std::move(callback));
+    });
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return client.ListImapWithCallback(std::move(callback));
+           }).find("INBOX") != std::string::npos, "IMAP callback lost INBOX");
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return client.FetchImapWithCallback(7, std::move(callback));
+           }) == kMessage, "IMAP callback changed the message");
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return client.ListPop3WithCallback(std::move(callback));
+           }).starts_with("1 "), "POP3 callback lost the listing");
+    Expect(TestSupport::CallbackResult<std::string>([&](auto callback) {
+               return client.FetchPop3WithCallback(1, std::move(callback));
+           }) == kMessage, "POP3 callback changed the message");
 
     Expect(client.ListImap().find("INBOX") != std::string::npos, "IMAP did not list INBOX");
     Expect(
@@ -372,6 +388,16 @@ void VerifyCapture(const char* ethernet, const char* loopback) {
         "IPv6 extension or echo decode failed");
     Expect(!capture.Next(), "capture did not finish at EOF");
     Expect(!capture.NextAsync(1s).get(), "asynchronous capture did not finish at EOF");
+    auto callbackCapture = PacketSniffer::OpenFile(ethernet);
+    Expect(TestSupport::CallbackResult<std::optional<CapturedPacket>>([&](auto callback) {
+               return callbackCapture.NextWithCallback(std::move(callback));
+           }).has_value(), "Packet callback omitted the first captured packet");
+    const auto callbackCount = std::make_shared<unsigned>(0);
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return PacketSniffer::OpenFile(loopback).CaptureWithCallback(
+            [callbackCount](const auto&) { ++*callbackCount; }, 1s, std::move(callback));
+    });
+    Expect(*callbackCount != 0, "Capture completion preceded packet delivery");
     Net::StopSource cancelled;
     cancelled.request_stop();
     auto detached = PacketSniffer::OpenFile(ethernet).NextAsync(1s, cancelled.get_token());

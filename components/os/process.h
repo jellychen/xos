@@ -10,7 +10,7 @@
 #include "process-info.h"
 #include "result.h"
 
-#include <common/path/path.h>
+#include "common/path/path.h"
 
 #include <cstdint>
 #include <span>

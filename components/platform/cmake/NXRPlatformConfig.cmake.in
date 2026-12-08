@@ -24,6 +24,10 @@ if(_nxr_common)
         return()
     endif()
     list(PREPEND _nxr_dependencies "${_nxr_lib}/${_nxr_common}")
+    include(CMakeFindDependencyMacro)
+    find_dependency(absl 20260817 EXACT CONFIG)
+    # Common's file helpers enter its task runner, which uses Abseil synchronization.
+    list(APPEND _nxr_dependencies absl::synchronization)
 endif()
 
 set(_nxr_desktop_packages "@DESKTOP_PACKAGES@")

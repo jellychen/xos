@@ -32,7 +32,9 @@
 #include "shader/postprocess/indirect-gather-fragment-spirv.h"
 #include "shader/postprocess/indirect-filter-fragment-spirv.h"
 #include "shader/postprocess/indirect-resolve-fragment-spirv.h"
+#include "shader/postprocess/indirect-temporal-fragment-spirv.h"
 #include "shader/postprocess/screen-reflection-fragment-spirv.h"
+#include "shader/postprocess/screen-reflection-resolve-fragment-spirv.h"
 
 #include <algorithm>
 #include <array>
@@ -81,7 +83,7 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
             return;
         }
 
-        const bool reflection  = mode == Mode::SCREEN_REFLECTION;
+        const bool reflection = mode == Mode::SCREEN_REFLECTION || mode == Mode::SCREEN_REFLECTION_RESOLVE;
         const bool          dualInput   = SampledImageCount() == 2;
         const bool          bloom       = mode == Mode::UNREAL_BLOOM;
         // Resample retained View images when destination bounds round to a different extent.
@@ -154,6 +156,9 @@ VulkanCompositePipeline::VulkanCompositePipeline(VkDevice device, Mode mode)
             VkDescriptorSetLayoutBinding{4,                               bindingFour, 1, VK_SHADER_STAGE_FRAGMENT_BIT,          nullptr},
             VkDescriptorSetLayoutBinding{
                                          5,         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,          nullptr},
+            VkDescriptorSetLayoutBinding{
+                                         6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+                                         VK_SHADER_STAGE_FRAGMENT_BIT, &sampler_},
         };
         const VkDescriptorSetLayoutCreateInfo descriptors{
             .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -282,8 +287,12 @@ VkRenderPass VulkanCompositePipeline::PrepareRaster(
             fragment = kIndirectFilterFragmentSpirv;
         } else if (mode_ == Mode::INDIRECT_RESOLVE) {
             fragment = kIndirectResolveFragmentSpirv;
+        } else if (mode_ == Mode::INDIRECT_TEMPORAL) {
+            fragment = kIndirectTemporalFragmentSpirv;
         } else if (mode_ == Mode::SCREEN_REFLECTION) {
             fragment = kScreenReflectionFragmentSpirv;
+        } else if (mode_ == Mode::SCREEN_REFLECTION_RESOLVE) {
+            fragment = kScreenReflectionResolveFragmentSpirv;
         } else if (canvas) {
             fragment = kCanvasFragmentSpirv;
         }
@@ -673,8 +682,10 @@ unsigned VulkanCompositePipeline::SampledImageCount() const noexcept {
         return 3;
     case Mode::OUTLINE_MASK:
     case Mode::OUTLINE:
-    case Mode::SCREEN_REFLECTION:
         return 5;
+    case Mode::SCREEN_REFLECTION:
+    case Mode::SCREEN_REFLECTION_RESOLVE:
+        return 6;
     case Mode::AMBIENT_GATHER:
     case Mode::OCCLUSION:
     case Mode::AMBIENT_FILTER:
@@ -682,6 +693,7 @@ unsigned VulkanCompositePipeline::SampledImageCount() const noexcept {
     case Mode::INDIRECT_GATHER:
     case Mode::INDIRECT_FILTER:
     case Mode::INDIRECT_RESOLVE:
+    case Mode::INDIRECT_TEMPORAL:
     case Mode::CUSTOM_SHADER:
         return 4;
     case Mode::COLOR_EFFECT:
@@ -791,17 +803,17 @@ void VulkanCompositePipeline::BindIndirect(
 /**
  * @brief Write SSR sampled inputs and the corresponding scene trace constants.
  * @param set Descriptor set for the current draw.
- * @param views Views of the opaque snapshot, depth, normal, response, and environment.
+ * @param views Views of opaque color, depth, normals, response, environment and reflection atlas.
  * @param environmentSampler Native IBL sampling state, absent for the fallback binding.
  * @param data Projection and trace constants retained in fenced storage.
  */
 void VulkanCompositePipeline::BindReflection(
     VkDescriptorSet                   set,
-    const std::array<VkImageView, 5>& views,
+    const std::array<VkImageView, 6>& views,
     VkSampler                         environmentSampler,
     const VkDescriptorBufferInfo&     data) const {
-    std::array<VkDescriptorImageInfo, 5> images{};
-    std::array<VkWriteDescriptorSet, 6>  writes{};
+    std::array<VkDescriptorImageInfo, 6> images{};
+    std::array<VkWriteDescriptorSet, 7>  writes{};
     for (unsigned binding = 0; binding < images.size(); ++binding) {
         images[binding] = {
             binding == 4 ? (environmentSampler ? environmentSampler : sampler_) : VK_NULL_HANDLE,
@@ -811,7 +823,7 @@ void VulkanCompositePipeline::BindReflection(
         writes[binding] = {
             .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
             .dstSet          = set,
-            .dstBinding      = binding,
+            .dstBinding      = binding == 5 ? 6u : binding,
             .descriptorCount = 1,
             .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
             .pImageInfo      = &images[binding]};

@@ -11,13 +11,14 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 namespace XOS::LanHello {
 
 /**
- * @brief Move-only async scan handle. Dropping it requests cancellation before joining the worker.
+ * @brief Move-only async scan handle. Dropping it requests cancellation without waiting for I/O.
  */
 class ScanTask final {
 public:
@@ -29,14 +30,14 @@ public:
     ScanTask(ScanTask&& other) noexcept;
 
     /**
-     * @brief Replace a scan, canceling and joining any existing scan first.
+     * @brief Replace a scan and request cancellation of the previous one.
      * @param other Task to move from.
      * @return This task.
      */
     ScanTask& operator=(ScanTask&& other) noexcept;
 
     /**
-     * @brief Cancel an owned scan and wait for its worker to release resources.
+     * @brief Request cancellation of an owned scan and release the handle.
      */
     ~ScanTask();
 
@@ -79,8 +80,7 @@ private:
      * @brief Launch a scan that excludes the publishing device.
      * @param timeout Scan duration.
      * @param excludeId Local identifier copied into the worker.
-     * @throws std::invalid_argument If the timeout is negative.
-     * @throws std::system_error If a worker cannot be created.
+     * @details Failures are delivered through GetResult.
      */
     ScanTask(std::chrono::milliseconds timeout, std::string_view excludeId);
 
@@ -88,6 +88,11 @@ private:
      * @brief Owns the result and cancellation state.
      */
     std::unique_ptr<State> state_;
+
+    /**
+     * @brief Result available before any asynchronous state was needed.
+     */
+    std::optional<std::error_code> immediate_;
 };
 
 }  // namespace XOS::LanHello

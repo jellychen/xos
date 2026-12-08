@@ -28,7 +28,11 @@ layout(std430, set=0, binding=5) readonly buffer ReflectionData {
     vec4 trace;
     vec4 weights;
     vec4 environmentBox[3];
+    mat4 previousProjection;
+    vec4 previousEyeWeight;
+    vec4 eye;
 };
+layout(set=0, binding=6) uniform sampler2D previousImage;
 layout(location=0) out vec4 outputColor;
 )glsl";
 

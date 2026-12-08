@@ -36,34 +36,34 @@ public:
      * @brief Enqueue the connection and return its upgrade future.
      * @param url Absolute URL or request path accepted by this operation.
      * @param events Application handlers taken after the connection is admitted.
-     * @return Future for the connection's handshake.
+     * @param completion Result endpoint owned by the operation.
      */
-    [[nodiscard]] std::future<void> Start(std::string_view url, WebSocketEvents&& events);
+    void Start(std::string_view url, WebSocketEvents&& events, Completion<void> completion);
 
     /**
      * @brief Copy and queue a text or binary frame for asynchronous sending.
      * @param data Input bytes borrowed for the duration of the call.
      * @param flags libcurl WebSocket frame type flags.
-     * @return Future settled when the frame is sent or fails.
+     * @param completion Result endpoint owned by the operation.
      */
-    [[nodiscard]] std::future<void> Send(std::string_view data, unsigned int flags);
+    void Send(std::string_view data, unsigned int flags, Completion<void> completion);
 
-    [[nodiscard]] std::future<WebSocketMessage> Receive(std::chrono::milliseconds timeout);
+    void Receive(std::chrono::milliseconds timeout, Completion<WebSocketMessage> completion);
 
     /**
      * @brief Queue a ping operation whose future completes on its matching pong.
      * @param data Input bytes borrowed for the duration of the call.
-     * @return Future settled when a matching pong arrives or the operation fails.
+     * @param completion Result endpoint owned by the operation.
      */
-    [[nodiscard]] std::future<void> Ping(std::string_view data);
+    void Ping(std::string_view data, Completion<void> completion);
 
     /**
      * @brief Queue a close frame and return its handshake future.
      * @param code WebSocket wire close status.
      * @param reason Optional UTF-8 close reason.
-     * @return Future settled after the close handshake or its deadline.
+     * @param completion Result endpoint owned by the operation.
      */
-    [[nodiscard]] std::future<void> Close(std::uint16_t code, std::string_view reason);
+    void Close(std::uint16_t code, std::string_view reason, Completion<void> completion);
 
     /**
      * @brief Check whether the session currently accepts WebSocket traffic.
@@ -101,7 +101,7 @@ private:
 
     struct PendingRead {
         TimePoint deadline;
-        std::promise<WebSocketMessage> result;
+        Completion<WebSocketMessage> result;
     };
 
     void DeliverRead(WebSocketMessage message);
@@ -111,10 +111,10 @@ private:
      * @param flags libcurl WebSocket frame type flags.
      * @param payload Frame payload bytes; asynchronous calls copy them before returning.
      * @param timeout Operation time budget in milliseconds.
-     * @return Future settled when the operation finishes or expires.
+     * @param completion Result endpoint owned by the operation.
      */
-    [[nodiscard]] std::future<void>
-    Submit(unsigned int flags, std::string_view payload, std::chrono::milliseconds timeout);
+    void Submit(unsigned int flags, std::string_view payload, std::chrono::milliseconds timeout,
+                Completion<void> completion);
 
     /**
      * @brief Fail timed-out outgoing operations and find the next deadline.
@@ -270,7 +270,7 @@ private:
     /**
      * @brief Promise settled by handshake success or failure.
      */
-    std::promise<void> opened_;
+    Completion<void> opened_;
 
     /**
      * @brief Absolute upgrade deadline.

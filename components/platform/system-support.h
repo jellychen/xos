@@ -6,7 +6,9 @@
 #ifndef XOS_PLATFORM_SYSTEM_SUPPORT_H
 #define XOS_PLATFORM_SYSTEM_SUPPORT_H
 
-#include <common/types/system-support.h>
+#include "backend/api.h"
+
+#include "common/types/system-support.h"
 
 namespace XOS::Platform {
 
@@ -15,7 +17,7 @@ namespace XOS::Platform {
  * @details The query does not open devices or request permissions.
  * @return The component's system support level.
  */
-[[nodiscard]] XOS::SystemSupport IsCurrentSystemSupported() noexcept;
+[[nodiscard]] NXR_PLATFORM_API XOS::SystemSupport IsCurrentSystemSupported() noexcept;
 
 }  // namespace XOS::Platform
 

@@ -6,6 +6,9 @@
 #include "../../../common/diagnostics/check.h"
 #include "run-tests.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +18,19 @@
 #endif
 
 namespace XOS::Common::Tests {
+
+/**
+ * @brief Run the container adapter regressions.
+ */
+void TestContainers();
+/**
+ * @brief Run the CRC32C adapter regressions.
+ */
+void TestCrc();
+/**
+ * @brief Run the synchronization adapter regressions.
+ */
+void TestSynchronization();
 
 /**
  * @brief Run the Numerics regression group.
@@ -310,6 +326,12 @@ void TestWindowsJobNotifications();
  * @brief Run the Diagnostics regression group.
  */
 void TestDiagnostics();
+#ifdef COMMON_TEST_MAC_NATIVE_FAILURES
+/**
+ * @brief Verify error translation and resource rollback under injected native failures.
+ */
+void TestMacNativeFailures();
+#endif
 /**
  * @brief Run tracing capture and export regressions.
  */
@@ -338,84 +360,180 @@ std::filesystem::path ExecutablePath(const char* argvZero) {
 #endif
 }
 
+namespace {
+
+/**
+ * @brief Pairs a Common module name with its regression entry point.
+ */
+struct ModuleRegression {
+    /**
+     * @brief Module name accepted by the test executable.
+     */
+    std::string_view name_;
+
+    /**
+     * @brief Test body. Subprocess tests borrow the executable path for the duration of this call.
+     */
+    void (*run_)(char*);
+};
+
+/**
+ * @brief Run a group whose fixtures do not need the current executable path.
+ * @tparam Tests Test functions in their execution order.
+ */
+template <void (*... Tests)()>
+void RunRegressionGroup(char*) {
+    (Tests(), ...);
+}
+
+/**
+ * @brief Verify file operations, including regression fixtures that launch a child process.
+ * @param executable Name used to start this test.
+ */
+void TestFilesModule(char* executable) {
+    TestFiles();
+    TestFile();
+    TestFileTransfer(executable);
+    TestMappedFile();
+    TestCodeImageMapping(executable);
+    TestFileLock(executable);
+    TestFileEnumerator();
+}
+
+/**
+ * @brief Verify memory ownership and mappings, including cross-process shared memory.
+ * @param executable Name used to start this test.
+ */
+void TestMemoryModule(char* executable) {
+    TestMemory();
+    TestWeakPtr();
+    TestSharedMemory(executable);
+}
+
+/**
+ * @brief Verify command-line handling and child process behavior.
+ * @param executable Name used to start this test.
+ */
+void TestProcessModule(char* executable) {
+    TestCommandLine();
+    TestProcesses(executable);
+}
+
+/**
+ * @brief Verify portable scheduling and the native event loops available on this platform.
+ */
+void TestThreadModule() {
+    TestEvents();
+    TestWaitableEventMany();
+    TestWaitableEventWatcher();
+    TestStopCallbacks();
+    TestQueue();
+    TestRunner();
+    TestSequencedTaskRunner();
+    TestTaskSchedulingPolicies();
+    TestScopedBlockingCall();
+    TestTaskShutdown();
+    TestTaskEnvironment();
+    TestPostTaskAndReply();
+    TestBindPostTask();
+    TestRunLoop();
+    TestTaskThread();
+    TestEventLooper();
+    TestTaskTickets();
+#ifdef COMMON_HAS_POSIX_IO_RUN_LOOP
+    TestPosixIoRunLoop();
+#endif
+#ifdef __APPLE__
+    TestAppleRunLoop();
+#endif
+#ifdef COMMON_HAS_WINDOWS_RUN_LOOP
+    TestWindowsRunLoop();
+#endif
+#ifdef COMMON_HAS_WINDOWS_IO_RUN_LOOP
+    TestWindowsIoRunLoop();
+    TestWindowsJobNotifications();
+#endif
+}
+
+/**
+ * @brief Ordered suite shared by full execution and single-module selection.
+ */
+constexpr ModuleRegression kRegressions[]{
+    {"container", RunRegressionGroup<TestContainers>},
+    {"crc", RunRegressionGroup<TestCrc>},
+    {"diagnostics", RunRegressionGroup<TestDiagnostics, TestTraceRecorder, TestPerfettoTrace>},
+    {"feature", RunRegressionGroup<TestFeatures>},
+    {"files", TestFilesModule},
+    {"filecmp", RunRegressionGroup<TestFileCmp>},
+    {"shutil", RunRegressionGroup<TestShutil>},
+    {"tempfile", RunRegressionGroup<TestTempFile>},
+    {"format", RunRegressionGroup<TestFormat>},
+    {"functional",
+     RunRegressionGroup<
+         TestFunctional, TestRepeatingCallback,
+     TestBindWeak, TestCancelableCallback,
+     TestBarrierCallback>},
+    {"json", RunRegressionGroup<TestJson>},
+    {"memory", TestMemoryModule},
+    {"metrics", RunRegressionGroup<TestHistogram>},
+    {"numerics", RunRegressionGroup<TestNumerics, TestSecureRandom>},
+    {"observer", RunRegressionGroup<TestObservers>},
+    {"path", RunRegressionGroup<TestPath>},
+    {"process", TestProcessModule},
+    {"random", RunRegressionGroup<TestRandom>},
+    {"strings", RunRegressionGroup<TestStrings, TestBase64>},
+    {"synchronization", RunRegressionGroup<TestSynchronization>},
+    {"thread", RunRegressionGroup<TestThreadModule>},
+    {"threading", RunRegressionGroup<TestParallel>},
+    {"time", RunRegressionGroup<TestDeadline, TestTimers, TestDate>},
+    {"timer", RunRegressionGroup<TestTimerSchedulers>},
+    {"types", RunRegressionGroup<TestResult>},
+    {"uuid", RunRegressionGroup<TestUuid, TestUuidVersions>},
+#ifdef COMMON_TEST_MAC_NATIVE_FAILURES
+    {"native-failures", RunRegressionGroup<TestMacNativeFailures>},
+#endif
+};
+
+}  // namespace
+
 /**
  * @brief Run all regression groups with the executable path supplied by the host.
  * @param executable Writable, null-terminated path for tests that launch this executable.
  */
 void RunCommonTests(char* executable) {
-    XOS::Common::Tests::TestNumerics();
-    XOS::Common::Tests::TestSecureRandom();
-    XOS::Common::Tests::TestUuid();
-    XOS::Common::Tests::TestUuidVersions();
-    XOS::Common::Tests::TestRandom();
-    XOS::Common::Tests::TestMemory();
-    XOS::Common::Tests::TestWeakPtr();
-    XOS::Common::Tests::TestSharedMemory(executable);
-    XOS::Common::Tests::TestStrings();
-    XOS::Common::Tests::TestBase64();
-    XOS::Common::Tests::TestHistogram();
-    XOS::Common::Tests::TestResult();
-    XOS::Common::Tests::TestFunctional();
-    XOS::Common::Tests::TestRepeatingCallback();
-    XOS::Common::Tests::TestBindWeak();
-    XOS::Common::Tests::TestCancelableCallback();
-    XOS::Common::Tests::TestBarrierCallback();
-    XOS::Common::Tests::TestObservers();
-    XOS::Common::Tests::TestCommandLine();
-    XOS::Common::Tests::TestProcesses(executable);
-    XOS::Common::Tests::TestFeatures();
-    XOS::Common::Tests::TestJson();
-    XOS::Common::Tests::TestFormat();
-    XOS::Common::Tests::TestFiles();
-    XOS::Common::Tests::TestPath();
-    XOS::Common::Tests::TestShutil();
-    XOS::Common::Tests::TestTempFile();
-    XOS::Common::Tests::TestFileCmp();
-    XOS::Common::Tests::TestFile();
-    XOS::Common::Tests::TestFileTransfer(executable);
-    XOS::Common::Tests::TestMappedFile();
-    XOS::Common::Tests::TestCodeImageMapping(executable);
-    XOS::Common::Tests::TestFileLock(executable);
-    XOS::Common::Tests::TestFileEnumerator();
-    XOS::Common::Tests::TestDeadline();
-    XOS::Common::Tests::TestTimers();
-    XOS::Common::Tests::TestTimerSchedulers();
-    XOS::Common::Tests::TestDate();
-    XOS::Common::Tests::TestEvents();
-    XOS::Common::Tests::TestWaitableEventMany();
-    XOS::Common::Tests::TestWaitableEventWatcher();
-    XOS::Common::Tests::TestStopCallbacks();
-    XOS::Common::Tests::TestQueue();
-    XOS::Common::Tests::TestParallel();
-    XOS::Common::Tests::TestRunner();
-    XOS::Common::Tests::TestSequencedTaskRunner();
-    XOS::Common::Tests::TestTaskSchedulingPolicies();
-    XOS::Common::Tests::TestScopedBlockingCall();
-    XOS::Common::Tests::TestTaskShutdown();
-    XOS::Common::Tests::TestTaskEnvironment();
-    XOS::Common::Tests::TestPostTaskAndReply();
-    XOS::Common::Tests::TestBindPostTask();
-    XOS::Common::Tests::TestRunLoop();
-    XOS::Common::Tests::TestTaskThread();
-    XOS::Common::Tests::TestEventLooper();
-    XOS::Common::Tests::TestTaskTickets();
-#ifdef COMMON_HAS_POSIX_IO_RUN_LOOP
-    XOS::Common::Tests::TestPosixIoRunLoop();
-#endif
-#ifdef __APPLE__
-    XOS::Common::Tests::TestAppleRunLoop();
-#endif
-#ifdef COMMON_HAS_WINDOWS_RUN_LOOP
-    XOS::Common::Tests::TestWindowsRunLoop();
-#endif
-#ifdef COMMON_HAS_WINDOWS_IO_RUN_LOOP
-    XOS::Common::Tests::TestWindowsIoRunLoop();
-    XOS::Common::Tests::TestWindowsJobNotifications();
-#endif
-    XOS::Common::Tests::TestDiagnostics();
-    XOS::Common::Tests::TestTraceRecorder();
-    XOS::Common::Tests::TestPerfettoTrace();
+    for (const auto& module : kRegressions) {
+        module.run_(executable);
+    }
 }
+
+#ifndef COMMON_TEST_UIKIT_APP
+/**
+ * @brief Print one runnable module per line for shell and CI selection.
+ */
+void ListCommonModules() {
+    for (const auto& module : kRegressions) {
+        std::puts(module.name_.data());
+    }
+}
+
+/**
+ * @brief Run a single module in the current process.
+ * @param name Exact module test selector.
+ * @param executable Writable executable path for subprocess fixtures.
+ * @return True when the named module exists and returned normally.
+ */
+bool RunCommonModule(std::string_view name, char* executable) {
+    const auto* module = std::find_if(
+        std::begin(kRegressions), std::end(kRegressions), [name](const ModuleRegression& entry) {
+            return entry.name_ == name;
+        });
+    if (module == std::end(kRegressions)) {
+        return false;
+    }
+    module->run_(executable);
+    return true;
+}
+#endif
 
 }  // namespace XOS::Common::Tests
 
@@ -457,7 +575,21 @@ int main(int argc, char** argv) {
         return XOS::Common::Tests::RunFileTransferLimitChild(argv[2]);
     }
 #endif
-    CHECK(argc > 0);
+    if (argc == 2 && std::string_view(argv[1]) == "--list-modules") {
+        XOS::Common::Tests::ListCommonModules();
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--module") {
+        if (XOS::Common::Tests::RunCommonModule(argv[2], argv[0])) {
+            return 0;
+        }
+        std::fprintf(stderr, "Unknown Common module: %s\n", argv[2]);
+        return 2;
+    }
+    if (argc != 1) {
+        std::fputs("Usage: common_tests [--list-modules | --module NAME]\n", stderr);
+        return 2;
+    }
     XOS::Common::Tests::RunCommonTests(argv[0]);
     return 0;
 }

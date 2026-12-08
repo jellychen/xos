@@ -6,7 +6,7 @@
 #include "observation.h"
 #include "../../backend-internal.h"
 #include "../../peripheral-native.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #if __has_include(<multimodalinput/oh_input_manager.h>)
 #include <multimodalinput/oh_input_manager.h>

@@ -26,4 +26,25 @@ std::future<void> HttpDownloader::DownloadToFileAsync(
     return impl_->client.impl_->DownloadToFileAsync(url, destination, std::move(options));
 }
 
+/**
+ * @brief Dispatch an owned in-memory download or its original error.
+ */
+std::future<void> HttpDownloader::DownloadToMemoryWithCallback(
+    std::string_view url, AsyncCallback<Response> callback, RequestOptions options) {
+    options.throw_on_http_error_ = true;
+    return impl_->client.GetWithCallback(url, std::move(callback), std::move(options));
+}
+
+/**
+ * @brief Dispatch completion once an atomic file download is settled.
+ */
+std::future<void> HttpDownloader::DownloadToFileWithCallback(
+    std::string_view url, const std::filesystem::path& destination,
+    AsyncCallback<void> callback, RequestOptions options) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        impl_->client.impl_->StartFileDownload(
+            url, destination, std::move(options), std::move(completion));
+    });
+}
+
 }  // namespace Net

@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <future>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -33,6 +34,7 @@ std::promise<void>    firstRetry;
 
 // The recovery tests inject transient read failures and extreme wall-clock adjustments.
 unsigned          failedPowerReads = 0;
+bool              exhaustPowerReads = false;
 std::atomic<bool> clockAtMaximum{false};
 bool              powerUnsupported = false;
 
@@ -60,6 +62,8 @@ std::string       clipboardText;
 std::atomic<int> networkPhase{0};
 // The accuracy test installs independent controlled readers for every topic.
 bool useAccuracyFixture = false;
+// Scheduling providers can fail before they take ownership of a completion.
+bool rejectScheduling = false;
 
 /**
  * @brief Supplies the portable Backend entry point without a system-specific factory.
@@ -81,6 +85,9 @@ Result<PowerStatus> ReadPower() {
         return Unsupported();
     }
     if (++snapshotReads <= failedPowerReads) {
+        if (exhaustPowerReads) {
+            throw std::bad_alloc();
+        }
         throw std::runtime_error("Test power service did not complete its read");
     }
     PowerStatus power;
@@ -302,6 +309,16 @@ void CheckUnsupportedStatus() {
         std::get<Error>(power).code_ == ErrorCode::UNSUPPORTED,
         "The direct reader disagreed with the probe");
 
+    const auto bluetooth = backend.SubscribeBluetoothStatus([](const StatusEvent&) {});
+    Require(
+        backend.HasBluetooth() == Result<bool>(Unsupported()) &&
+            backend.IsBluetoothEnabled() == Result<bool>(Unsupported()) &&
+            backend.SetBluetoothEnabled(true) == ActionResult(Unsupported()) &&
+            backend.SetBluetoothEnabled(false) == ActionResult(Unsupported()) &&
+            std::holds_alternative<Error>(bluetooth) &&
+            std::get<Error>(bluetooth).code_ == ErrorCode::UNSUPPORTED,
+        "A backend without Bluetooth must report unsupported for every operation");
+
     // Some systems distinguish an absent API from an unsupported operation on a volume.
     for (const auto code :
          {std::errc::function_not_supported,
@@ -312,14 +329,23 @@ void CheckUnsupportedStatus() {
             fileError.code_ == ErrorCode::UNSUPPORTED,
             "An unsupported filesystem mapped to a system failure");
     }
+    Require(
+        FileError(std::make_error_code(std::errc::read_only_file_system)).code_ ==
+                ErrorCode::PERMISSION_DENIED &&
+            FileError(std::make_error_code(std::errc::file_exists)).code_ == ErrorCode::CONFLICT &&
+            FileError(std::make_error_code(std::errc::no_such_process)).code_ ==
+                ErrorCode::UNAVAILABLE,
+        "The portable file and process error mapping lost a native cause");
 }
 
 /**
  * @brief Tests native snapshot recovery after a platform exception without any further signal.
+ * @param exhaust Whether the provider exhausts memory instead of reporting a service exception.
  */
-void CheckReadRecovery() {
+void CheckReadRecovery(bool exhaust = false) {
     using namespace std::chrono_literals;
     failedPowerReads = 2;
+    exhaustPowerReads = exhaust;
     nativeAvailable  = true;
     const TestBackend         backend;
     std::promise<StatusEvent> failed, recovered;
@@ -339,8 +365,9 @@ void CheckReadRecovery() {
     Require(first.wait_for(3s) == std::future_status::ready, "Missing failed read event");
     const auto failure = first.get();
     Require(
-        std::get<Error>(failure.current_).code_ == ErrorCode::SYSTEM_ERROR,
-        "Expected a portable system error after the provider exception");
+        std::get<Error>(failure.current_).code_ ==
+            (exhaust ? ErrorCode::RESOURCE_EXHAUSTED : ErrorCode::SYSTEM_ERROR),
+        "Expected the portable error matching the provider exception");
     Require(second.wait_for(7s) == std::future_status::ready, "The read did not recover");
     const auto success = second.get();
     Require(subscription.CancelAndWait(3s), "The recovered registration did not close");
@@ -705,6 +732,27 @@ void CheckReentrantReminderReplacement() {
 }
 
 /**
+ * @brief Verifies that native scheduling failures return typed errors before callback submission.
+ */
+void CheckScheduleErrors() {
+    using namespace std::chrono_literals;
+    rejectScheduling = true;
+    const TestBackend backend;
+    bool              completed = false;
+    const auto        access    = backend.RequestScheduleAccess(
+        ScheduleCapability::LOCAL_NOTIFICATION, [&](ActionResult) { completed = true; });
+    const auto reminder = backend.ScheduleLocalReminder(
+        {"provider-error", "Test reminder", {}, std::chrono::system_clock::now() + 1h},
+        [&](ActionResult) { completed = true; });
+    Require(
+        backend.Query(ScheduleCapability::LOCAL_NOTIFICATION) ==
+                Availability::AUTHORIZATION_REQUIRED &&
+            std::get<Error>(access).code_ == ErrorCode::PERMISSION_DENIED &&
+            std::get<Error>(reminder).code_ == ErrorCode::RESOURCE_EXHAUSTED && !completed,
+        "Native scheduling failure did not return the matching portable error");
+}
+
+/**
  * @brief Verifies that stale callbacks cannot invalidate or detach a replacement observer.
  */
 void CheckRetiredCallbacks() {
@@ -995,10 +1043,27 @@ const XOS::Platform::Internal::StatusAdapter& XOS::Platform::Internal::NativeSta
  */
 const XOS::Platform::Internal::ScheduleAdapter& XOS::Platform::Internal::NativeScheduleAdapter() {
     static const ScheduleAdapter adapter{
-        .access_   = [](ScheduleCapability,
-                      ScheduleCompletion completion) { return ReplyTwice(completion); },
-        .schedule_ = [](const LocalReminder&,
-                        ScheduleCompletion completion) { return ReplyTwice(completion); }};
+        .query_ =
+            [](ScheduleCapability) {
+                if (rejectScheduling) {
+                    throw std::system_error(std::make_error_code(std::errc::permission_denied));
+                }
+                return Availability::UNSUPPORTED;
+            },
+        .access_ =
+            [](ScheduleCapability, ScheduleCompletion completion) {
+                if (rejectScheduling) {
+                    throw std::system_error(std::make_error_code(std::errc::permission_denied));
+                }
+                return ReplyTwice(completion);
+            },
+        .schedule_ =
+            [](const LocalReminder&, ScheduleCompletion completion) {
+                if (rejectScheduling) {
+                    throw std::bad_alloc();
+                }
+                return ReplyTwice(completion);
+            }};
     return adapter;
 }
 
@@ -1024,6 +1089,10 @@ int main(int argc, char** argv) {
             CheckReadRecovery();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--resource-recovery") {
+            CheckReadRecovery(true);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--clock-extremes") {
             CheckClockExtremes();
             return 0;
@@ -1046,6 +1115,10 @@ int main(int argc, char** argv) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--schedule-reentry") {
             CheckReentrantSchedule();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--schedule-errors") {
+            CheckScheduleErrors();
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--reminder-reentry") {

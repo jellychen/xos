@@ -36,11 +36,6 @@ struct IndirectHistoryPass {
      * @brief World position of the previous camera and effective history blend weight.
      */
     glm::vec4 previous_eye_weight_{};
-
-    /**
-     * @brief Fractional rotation of the diffuse sample pattern for this update.
-     */
-    float phase_{};
 };
 
 }  // namespace XOS::Nerion::Detail

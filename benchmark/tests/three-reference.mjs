@@ -26,11 +26,12 @@ const worldLineBands = args[0] === "--wide-lines-world-cull-bench" ? 16 :
     args[0] === "--wide-lines-world-cull-bench=64" ? 64 : 0;
 const wideLineGpuDashedBenchmark = args[0] === "--wide-lines-gpu-bench-dashed";
 const cubeEnvironmentBenchmark = args[0] === "--cube-environment-bench";
+const glassBenchmark = args[0] === "--frosted-glass-bench";
 const wideLineGpuBenchmark = wideLineGpuDashedBenchmark || args[0] === "--wide-lines-gpu-bench";
 const wideLinesBenchmark = wideLineGpuBenchmark || wideLineCullBenchmark || worldLineBands !== 0 ||
     args[0] === "--wide-lines-bench=1000000";
 const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : args[0] === "--model" ? "model" :
-    wideLinesBenchmark ? "wide-lines-bench" :
+    wideLinesBenchmark ? "wide-lines-bench" : glassBenchmark ? "frosted-glass-bench" :
     denseMorphBenchmark ? "dense-morph-bench" :
     morphCullingBenchmark ? "morph-culling-bench" :
     pointCullingBenchmark ? "point-culling-bench" :
@@ -130,6 +131,7 @@ const fixture = ["--dragon", "--dragon-stress"].includes(args[0]) ? "dragon" : a
     args[0] === "--light-probe" ? "light-probe" :
     args[0] === "--hemisphere" ? "hemisphere" :
     args[0] === "--classic-environment" ? "classic-environment" :
+    args[0] === "--basic-environment" ? "basic-environment" :
     args[0] === "--lambert" ? "lambert" :
     args[0] === "--toon" ? "toon" :
     ["--matcap", "--matcap-ortho"].includes(args[0]) ? args[0].slice(2) :
@@ -193,10 +195,10 @@ const postInputPath = fixture === "fxaa" ? process.env.NXR_FXAA_INPUT
 const sharedPostInput = postInputPath ? await ReadPpm(postInputPath) : null;
 
 if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCullingBenchmark &&
-        !denseMorphBenchmark && !cubeEnvironmentBenchmark &&
+        !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark &&
         captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -335,7 +337,7 @@ if (fixture === "rect-area-light") {
         });
     }
 }
-if (wideLinesBenchmark) {
+if (wideLinesBenchmark || glassBenchmark) {
     assets.set("/wide-lines-bench.mjs", {
         mime: "text/javascript",
         file: fileURLToPath(new URL("./three-wide-lines-bench.mjs", import.meta.url)),
@@ -985,6 +987,21 @@ async function ReferenceFrames(page) {
             + `${timing.p50[1].toFixed(3)} ms for ${timing.selected} selected from the same buffer`);
         return timing.frame ? [timing.frame] : [];
     }
+    if (glassBenchmark) {
+        const timing = await page.evaluate(async () => {
+            const { BenchmarkGlass } = await import("/scene.mjs");
+            return BenchmarkGlass();
+        });
+        if (timing.revision !== "187") throw new Error("The glass benchmark requires Three.js r187");
+        console.log(`Three.js r${timing.revision} glass at ${timing.width}x${timing.height}, `
+            + `${timing.samples} samples per mode`);
+        for (const { name, cpuSubmit, gpuRender } of timing.timings) {
+            const cpu = cpuSubmit ? `${cpuSubmit.toFixed(3)} ms` : "below browser clock resolution";
+            const gpu = gpuRender === null ? "unavailable" : `${gpuRender.toFixed(3)} ms`;
+            console.log(`${name}\n  CPU submit p50 ${cpu}\n  GPU render p50 ${gpu}`);
+        }
+        return [];
+    }
     if (wideLinesBenchmark) {
         const timing = await page.evaluate(async options => {
             const { BenchmarkWideLines } = await import("/wide-lines-bench.mjs");
@@ -1195,7 +1212,7 @@ try {
         matcap ? [0.03, 0.06] :
         toon ? [0.04, 0.06] :
         fixture === "lambert" ? [0.12, 0.12] :
-        fixture === "classic-environment" ? [0.06, 0.12] :
+        ["classic-environment", "basic-environment"].includes(fixture) ? [0.06, 0.12] :
         fixture === "hemisphere" ? [0.08, 0.12] :
         fixture === "light-probe" ? [0.04, 0.08] :
         fixture.startsWith("fog-") ? [0.08, 0.12] :
@@ -1234,6 +1251,14 @@ try {
         ["Lambert scene IBL and AO", [29, 130, 111, 204]],
         ["Phong scene IBL", [119, 130, 201, 204]],
         ["zero-reflectivity override", [209, 130, 291, 204]],
+    ];
+    const basicEnvironmentRegions = [
+        ["Basic multiply", [29, 36, 111, 110]],
+        ["Basic rotated sRGB mix", [119, 36, 201, 110]],
+        ["Basic additive refraction", [209, 36, 291, 110]],
+        ["Basic backface refraction", [29, 130, 111, 204]],
+        ["Basic split transparent faces", [119, 130, 201, 204]],
+        ["Basic zero strength", [209, 130, 291, 204]],
     ];
     const hemisphereRegions = [
         ["Phong UV1 bake and UV2 occlusion", [29, 36, 111, 110]],
@@ -1448,6 +1473,7 @@ try {
     const regionsByFixture = new Map([
         ["lit", litRegions], ["lambert", lambertRegions],
         ["classic-environment", classicEnvironmentRegions],
+        ["basic-environment", basicEnvironmentRegions],
         ["hemisphere", hemisphereRegions],
         ["light-probe", probeRegions],
         ["fog-linear", fogRegions], ["fog-exp2", fogRegions],
@@ -1731,7 +1757,7 @@ try {
                 // These limits cover the measured original Three.js driver-to-driver spread.
                 const limits = softwareHalftone && name === "dots / linear" ? [0.6, 5] :
                     fixture === "lambert" ? [0.30, 0.45] :
-                    fixture === "classic-environment" ? [0.20, 0.30] :
+                    ["classic-environment", "basic-environment"].includes(fixture) ? [0.20, 0.30] :
                     // Matched Metal rasterization isolates the Phong normal-map seams.
                     fixture === "hemisphere" ? (referenceAngle === "metal" ? [0.025, 0.33] : [0.30, 0.33]) :
                     fixture === "light-probe" ? [0.18, 0.30] :

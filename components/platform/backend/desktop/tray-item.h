@@ -9,6 +9,7 @@
 #include "../api.h"
 #include "tray-event.h"
 
+#include <chrono>
 #include <memory>
 
 namespace XOS::Platform {
@@ -51,6 +52,16 @@ public:
      * thread is queued on the main run loop.
      */
     NXR_PLATFORM_API void Remove() noexcept;
+
+    /**
+     * @brief Requests removal and checks whether backend resources have been released.
+     * @param timeout Maximum time to wait externally. Nonpositive values check immediately.
+     * Use milliseconds::max() to wait without a deadline.
+     * @return True after backend cleanup or for an empty handle. False means cleanup is pending.
+     * @details Backend callbacks and capture destructors request removal without waiting.
+     * macOS applies queued native removals when its main run loop runs.
+     */
+    [[nodiscard]] NXR_PLATFORM_API bool RemoveAndWait(std::chrono::milliseconds timeout) noexcept;
 
 private:
 

@@ -391,6 +391,14 @@ enum class BluetoothState {
      * @brief The adapter is powering off.
      */
     TURNING_OFF,
+    /**
+     * @brief The operating system reports that no suitable adapter is present.
+     */
+    NOT_PRESENT,
+    /**
+     * @brief Only Bluetooth Low Energy remains available while the main switch is off.
+     */
+    LOW_ENERGY_ONLY,
 
     /**
      * @name Source compatibility with earlier enum spellings

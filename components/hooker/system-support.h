@@ -6,7 +6,7 @@
 #ifndef NXR_HOOKER_SYSTEM_SUPPORT_H
 #define NXR_HOOKER_SYSTEM_SUPPORT_H
 
-#include <common/types/system-support.h>
+#include "common/types/system-support.h"
 
 namespace XOS::Hooker {
 

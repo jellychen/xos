@@ -17,7 +17,7 @@
 #include "../../text-input-state.h"
 #include "../../window-options.h"
 
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
@@ -859,15 +859,16 @@ namespace XOS::UI::Detail {
  */
 AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     SetNativeKeyboardFocus(false);
+    const bool        borderless = options.borderless_ || options.layered_;
     NSWindowStyleMask style =
-        options.borderless_ ? NSWindowStyleMaskBorderless : NSWindowStyleMaskTitled;
-    if (options.closable_ && !options.borderless_) {
+        borderless ? NSWindowStyleMaskBorderless : NSWindowStyleMaskTitled;
+    if (options.closable_ && !borderless) {
         style |= NSWindowStyleMaskClosable;
     }
     if (options.resizable_) {
         style |= NSWindowStyleMaskResizable;
     }
-    if (!options.borderless_ && !options.tool_window_) {
+    if (!borderless && !options.tool_window_) {
         style |= NSWindowStyleMaskMiniaturizable;
     }
     if (options.popup_placement_) {
@@ -875,7 +876,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     }
     const auto rect = NSMakeRect(0, 0, options.width_, options.height_);
     if (options.tool_window_) {
-        if (!options.borderless_) {
+        if (!borderless) {
             style |= NSWindowStyleMaskUtilityWindow;
         }
         auto* panel             = [[NXRToolPanel alloc] initWithContentRect:rect
@@ -885,7 +886,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
         panel.floatingPanel     = YES;
         panel.hidesOnDeactivate = YES;
         window_                 = panel;
-    } else if (options.borderless_) {
+    } else if (borderless) {
         window_ = [[NXRBorderlessWindow alloc] initWithContentRect:rect
                                                          styleMask:style
                                                            backing:NSBackingStoreBuffered
@@ -898,6 +899,11 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     }
     if (!window_) {
         return;
+    }
+    if (options.layered_) {
+        // Keep the window server's background clear so the client alpha reaches the desktop.
+        window_.backgroundColor = NSColor.clearColor;
+        window_.opaque          = NO;
     }
     if (options.always_on_top_) {
         SetNativeAlwaysOnTop(true);
@@ -915,8 +921,8 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     }
     window_.releasedWhenClosed = NO;
     auto* view                 = [[NXRDesktopView alloc] initWithFrame:window_.contentView.bounds];
-    if (options.render_mode_ == RenderMode::GPU) {
-        metal_ = std::make_unique<MetalRenderer>();
+    if (GetRequestedRenderMode() == RenderMode::GPU) {
+        metal_ = std::make_unique<MetalRenderer>(!options.layered_);
         if (!metal_->IsValid()) {
             metal_.reset();
         }
@@ -1423,10 +1429,11 @@ sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
         raster_ = std::make_unique<AppKitRasterRenderer>();
         metal_.reset();
     }
-    if (auto shared = shared_raster_.Acquire(metrics)) {
+    const bool opaque = window_.opaque;
+    if (auto shared = shared_raster_.Acquire(metrics, opaque)) {
         return shared;
     }
-    return raster_->Acquire(metrics);
+    return raster_->Acquire(metrics, opaque);
 }
 
 /**

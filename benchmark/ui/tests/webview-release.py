@@ -37,7 +37,8 @@ def main() -> int:
     parser.add_argument("--layout-only", action="store_true", help="Check a Windows build without launching it")
     presentation = parser.add_mutually_exclusive_group()
     presentation.add_argument("--backend", choices=("x11", "wayland"), help="Select a Linux backend")
-    presentation.add_argument("--layered", action="store_true", help="Check the layered Win32 browser visual")
+    presentation.add_argument("--layered", action="store_true", help="Check the layered Win32 CPU renderer and browser")
+    presentation.add_argument("--layered-gpu", action="store_true", help="Check the layered Win32 GPU renderer and browser")
     args = parser.parse_args()
     binary = args.test_binary.resolve()
     windows_build = binary.suffix.lower() == ".exe"
@@ -51,7 +52,7 @@ def main() -> int:
                 raise ValueError(f"{loader} does not match the {architecture} executable")
             print(f"WebView2 release layout passed for {architecture}", flush=True)
         if args.layout_only:
-            if args.layered or args.backend:
+            if args.layered or args.layered_gpu or args.backend:
                 raise ValueError("A layout-only check does not launch a desktop presentation")
             if not windows_build:
                 raise ValueError("The layout-only check expects a Windows executable")
@@ -59,10 +60,10 @@ def main() -> int:
         if windows_build and os.name != "nt":
             raise ValueError("The native WebView2 test requires a Windows desktop with Evergreen Runtime")
         command = [str(binary), "--native-web-view"]
-        if args.layered:
+        if args.layered or args.layered_gpu:
             if not windows_build:
                 raise ValueError("The layered browser check expects a Windows executable")
-            command.append("layered")
+            command.append("layered-gpu" if args.layered_gpu else "layered")
         elif args.backend:
             command.append(args.backend)
         with TemporaryDirectory(prefix="ui-webview-release-") as scratch:

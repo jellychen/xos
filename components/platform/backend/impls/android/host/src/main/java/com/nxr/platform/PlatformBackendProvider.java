@@ -204,6 +204,7 @@ public final class PlatformBackendProvider extends ContentProvider {
                 case 7: return AndroidPeripherals.clipboardRevision(context);
                 case 8: return AndroidPeripherals.usb(context);
                 case 9: return AndroidPeripherals.audioDevices(context);
+                case 10: return new long[] {OK, AndroidStatusEvents.hasBluetooth(context) ? 1 : 0};
                 default: return new long[] {UNSUPPORTED};
             }
         } catch (SecurityException e) {
@@ -243,11 +244,16 @@ public final class PlatformBackendProvider extends ContentProvider {
 
     private static long[] bluetooth(Context context) {
         if (!AndroidStatusEvents.hasBluetooth(context)) {
-            return new long[] {UNSUPPORTED};
+            return new long[] {OK, -2};
         }
-        BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
-        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        BluetoothAdapter adapter = localBluetoothAdapter(context);
         return new long[] {OK, adapter == null ? -1 : adapter.getState()};
+    }
+
+    /** Reads the application user's adapter without requesting a power change. */
+    private static BluetoothAdapter localBluetoothAdapter(Context context) {
+        BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        return manager == null ? null : manager.getAdapter();
     }
 
     private static int mediaMin(AudioManager manager) {
@@ -301,19 +307,23 @@ public final class PlatformBackendProvider extends ContentProvider {
     private static int control(Context context, int operation, int value) {
         try {
             switch (operation) {
-                case 0:
-                    if (!AndroidStatusEvents.hasBluetooth(context)) {
-                        return UNSUPPORTED;
+                case 0: {
+                    BluetoothAdapter adapter = localBluetoothAdapter(context);
+                    if (adapter == null) {
+                        return UNAVAILABLE;
+                    }
+                    if (adapter.isEnabled()) {
+                        return OK;
                     }
                     context.startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return OK;
+                }
                 case 1: {
-                    if (Build.VERSION.SDK_INT >= 33 || !AndroidStatusEvents.hasBluetooth(context)) {
+                    if (Build.VERSION.SDK_INT >= 33) {
                         return UNSUPPORTED;
                     }
-                    BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
-                    BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+                    BluetoothAdapter adapter = localBluetoothAdapter(context);
                     return adapter != null && (!adapter.isEnabled() || adapter.disable()) ? OK : UNAVAILABLE;
                 }
                 case 2:

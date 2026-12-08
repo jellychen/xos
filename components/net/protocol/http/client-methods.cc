@@ -7,7 +7,7 @@
 #include "completion.h"
 #include "fields.h"
 
-#include <common/json/codec.h>
+#include "common/json/codec.h"
 
 namespace Net {
 namespace {

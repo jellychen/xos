@@ -8,8 +8,8 @@
 
 #include "audio-byte-io.h"
 #include "ffmpeg.h"
-#include "../../common/files/file.h"
-#include "../../common/files/temporary-directory.h"
+#include "common/files/file.h"
+#include "common/files/temporary-directory.h"
 #include <net/core/stop-token.h>
 
 #include <exception>

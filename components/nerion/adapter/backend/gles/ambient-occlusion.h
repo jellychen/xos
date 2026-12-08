@@ -133,16 +133,18 @@ public:
 
     /**
      * @brief Return the native screen-reflection program when it has been linked.
+     * @param composite Select the reconstruction program instead of the ray trace.
      */
-    [[nodiscard]] GLuint ReflectionProgram() const noexcept {
-        return reflection_program_;
+    [[nodiscard]] GLuint ReflectionProgram(bool composite = false) const noexcept {
+        return reflection_programs_[composite];
     }
 
     /**
      * @brief Keep a linked reflection program and bind its fixed input units.
      * @param program Native linked program retained by this stage.
+     * @param composite Whether this program reconstructs the traced atlas.
      */
-    void SetReflectionProgram(GLuint program);
+    void SetReflectionProgram(GLuint program, bool composite = false);
 
     /**
      * @brief Trace against a pre-reflection snapshot and replace only valid specular hits.
@@ -152,10 +154,12 @@ public:
      * @param opaque Mipmapped opaque color captured before screen lighting.
      * @param environment Environment atlas or a valid placeholder when disabled.
      * @param vao Fullscreen-triangle vertex array.
+     * @param atlas Alternate correction atlas, or null for direct reflection.
+     * @param history Previous accepted atlas texture, or zero.
      */
     void ResolveReflections(const GlesRenderTarget& target, const DrawPass& pass,
                             const SceneLighting& lighting, GLuint opaque, GLuint environment,
-                            GLuint vao);
+                            GLuint vao, const GlesRenderTarget* atlas, GLuint history);
 
     /**
      * @brief Trace, filter and add the diffuse bounce before the scene's transparent suffix.
@@ -262,8 +266,8 @@ private:
     /**
      * @brief Cached screen-reflection module and its camera uniform locations.
      */
-    GLuint reflection_program_{};
-    std::array<GLint, 7> reflection_uniforms_{};
+    std::array<GLuint, 2> reflection_programs_{};
+    std::array<std::array<GLint, 10>, 2> reflection_uniforms_{};
 
     /**
      * @brief Color-only resolve framebuffer shared by the Views.

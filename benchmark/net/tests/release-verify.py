@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--http-api", type=Path)
+    parser.add_argument("--downloads", type=Path)
     parser.add_argument("--ssdp", type=Path)
     parser.add_argument("binaries", nargs="*", type=Path)
     args = parser.parse_args()
@@ -58,6 +59,8 @@ def main():
     cases = [(name, fixture, binary, []) for (name, fixture), binary in zip(suites, args.binaries)]
     if args.http_api:
         cases.insert(0, ("HTTP request methods and JSON", "http-server.py", args.http_api, ["--requests-only"]))
+    if args.downloads:
+        cases.insert(0, ("HTTP and HTTPS downloads", "http-server.py", args.downloads, ["--downloads-only"]))
     if args.ssdp:
         cases.append(("SSDP discovery", "ssdp-server.py", args.ssdp, []))
     env = dict(os.environ, NET_REQUIRE_TLS="1", NET_REQUIRE_TLS_TRANSPORT="1")

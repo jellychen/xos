@@ -23,6 +23,29 @@ constexpr std::size_t kQuestionLimit = 8;
 }  // namespace
 
 /**
+ * @brief Select all records matching a type, sender and owner without allocating key strings.
+ * @param records Cache being queried or updated.
+ * @param type Record type.
+ * @param origin Sender and scope.
+ * @param owner Normalized owner.
+ * @return Iterators for the matching key prefix.
+ */
+template <typename RecordMap>
+auto BrowseCache::Find(
+    RecordMap&       records,
+    DnsType          type,
+    const Origin&    origin,
+    std::string_view owner) {
+    const auto first = records.lower_bound(KeyView(type, origin, owner, {}, 0));
+    auto       end   = first;
+    while (end != records.end() && std::get<0>(end->first) == type &&
+           std::get<1>(end->first) == origin && std::get<2>(end->first) == owner) {
+        ++end;
+    }
+    return std::pair(first, end);
+}
+
+/**
  * @brief Apply record refreshes and withdrawals from one responder.
  * @param packet Complete response.
  * @param scope Local IPv6 zone.
@@ -34,63 +57,66 @@ void BrowseCache::Accept(
     unsigned          scope,
     std::string_view  source,
     Clock::time_point now) {
-    auto decoded = ReadResponse(packet, scope);
-    if (decoded.empty()) {
+    AcceptRecords(ReadResponse(packet, scope), scope, source, now);
+}
+
+/**
+ * @brief Apply refreshes and withdrawals without parsing the datagram again per request.
+ * @param records Decoded resource records from the received datagram.
+ * @param scope Local receiver zone.
+ * @param source Sender address bytes.
+ * @param now Packet reception time.
+ */
+void BrowseCache::AcceptRecords(
+    std::span<const DnsRecord> records,
+    unsigned                   scope,
+    std::string_view           source,
+    Clock::time_point          now) {
+    if (records.empty()) {
         return;
     }
     const Origin origin(scope, source);
     bool         pruned = false;
-    for (const auto& record : decoded) {
-        const auto key = Key(record.type_, origin, record.owner_, record.value_, record.port_);
+    for (const auto& record : records) {
+        const KeyView key(record.type_, origin, record.owner_, record.value_, record.port_);
+        auto          position = records_.lower_bound(key);
+        const bool    existing = position != records_.end() && position->first == key;
         if (record.ttl_ == 0) {
             // Allow a later announcement to restore a shared record before its goodbye expires.
-            if (auto found = records_.find(key); found != records_.end()) {
-                found->second.second = std::min(found->second.second, now + 1s);
+            if (existing) {
+                position->second.second = std::min(position->second.second, now + 1s);
             }
             continue;
         }
         if (record.flush_) {
-            const auto [first, end] = Find(record.type_, origin, record.owner_);
+            const auto [first, end] = Find(records_, record.type_, origin, record.owner_);
             for (auto current = first; current != end; ++current) {
-                if (current->first != key && current->second.first <= now - 1s) {
-                    auto old           = records_.find(current->first);
-                    old->second.second = std::min(old->second.second, now + 1s);
+                if ((!existing || current != position) && current->second.first <= now - 1s) {
+                    current->second.second = std::min(current->second.second, now + 1s);
                 }
             }
         }
-        if (records_.size() >= kRecordLimit && !records_.contains(key)) {
+        // Bound the conversion so very large DNS TTL values fit on every target's clock.
+        const auto  ttl = std::chrono::seconds(std::min(record.ttl_, std::uint32_t{86400}));
+        const Times times(now, now + ttl);
+        if (existing) {
+            position->second = times;
+            continue;
+        }
+        if (records_.size() >= kRecordLimit) {
             // A full packet may have many new records. Sweep the bounded cache at most once.
             if (!pruned) {
                 std::erase_if(
                     records_, [now](const auto& entry) { return entry.second.second <= now; });
-                pruned = true;
+                pruned   = true;
+                position = records_.lower_bound(key);
             }
             if (records_.size() >= kRecordLimit) {
                 continue;
             }
         }
-        // Bound the conversion so very large DNS TTL values fit on every target's clock.
-        const auto ttl = std::chrono::seconds(std::min(record.ttl_, std::uint32_t{86400}));
-        records_.insert_or_assign(key, Times(now, now + ttl));
+        records_.emplace_hint(position, Key(key), times);
     }
-}
-
-/**
- * @brief Select all records matching a type, sender and owner.
- * @param type Record type.
- * @param origin Sender and scope.
- * @param owner Normalized owner.
- * @return Iterators for the matching key prefix.
- */
-std::pair<BrowseCache::Records::const_iterator, BrowseCache::Records::const_iterator>
-BrowseCache::Find(DnsType type, const Origin& origin, const std::string& owner) const {
-    const auto first = records_.lower_bound(Key(type, origin, owner, {}, 0));
-    auto       end   = first;
-    while (end != records_.end() && std::get<0>(end->first) == type &&
-           std::get<1>(end->first) == origin && std::get<2>(end->first) == owner) {
-        ++end;
-    }
-    return {first, end};
 }
 
 /**
@@ -102,11 +128,11 @@ BrowseCache::Find(DnsType type, const Origin& origin, const std::string& owner) 
  * @return Latest unexpired resource record or the end iterator.
  */
 BrowseCache::Records::const_iterator BrowseCache::Newest(
-    DnsType            type,
-    const Origin&      origin,
-    const std::string& owner,
-    Clock::time_point  now) const {
-    auto [first, end] = Find(type, origin, owner);
+    DnsType           type,
+    const Origin&     origin,
+    std::string_view  owner,
+    Clock::time_point now) const {
+    auto [first, end] = Find(records_, type, origin, owner);
     auto latest       = records_.end();
     for (auto record = first; record != end; ++record) {
         if (record->second.second > now &&
@@ -142,7 +168,7 @@ std::vector<Device> BrowseCache::Devices(Clock::time_point now, std::string_view
         const auto               servicePort = std::get<4>(service->first);
         std::vector<std::string> addresses;
         for (const auto family : {DnsType::A, DnsType::AAAA}) {
-            const auto [first, end] = Find(family, origin, host);
+            const auto [first, end] = Find(records_, family, origin, host);
             for (auto address = first; address != end; ++address) {
                 if (address->second.second > now) {
                     addresses.push_back(std::get<3>(address->first));
@@ -219,8 +245,8 @@ std::vector<std::string> BrowseCache::Questions(
             continue;
         }
         const auto& host       = std::get<3>(service->first);
-        const auto  hasAddress = [&](DnsType family) {
-            const auto [first, end] = Find(family, origin, host);
+        const auto  hasAddress = [this, now, &host, &responseOrigin = origin](DnsType family) {
+            const auto [first, end] = Find(records_, family, responseOrigin, host);
             return std::any_of(
                 first, end, [now](const auto& entry) { return entry.second.second > now; });
         };

@@ -38,10 +38,16 @@ MiniOSWaitForInterrupt:
     .rept 8
     ldr pc, [pc, #24]
     .endr
-    .word .Lfault, .Lfault, .Lfault, .Lfault
-    .word .Lfault, .Lfault, .Lirq, .Lfault
+    .word .Lfault, MiniOSArmForegroundFault, MiniOSArmForegroundSvc, MiniOSArmForegroundFault
+    .word MiniOSArmForegroundFault, .Lfault, .Lirq, .Lfault
 
 .Lirq:
+    push {r0}
+    mrs r0, spsr
+    and r0, r0, #31
+    cmp r0, #0x10
+    beq MiniOSArmForegroundIrq
+    pop {r0}
     /* Skip the wait instruction when IRQ was taken immediately after unmasking. */
     ldr r0, =.Lsleep + 4
     cmp lr, r0
@@ -51,7 +57,9 @@ MiniOSWaitForInterrupt:
     pop {r0, lr}
     subs pc, lr, #4
 
+.global MiniOSArmKernelFault
 .Lfault:
+MiniOSArmKernelFault:
     cpsid if
     cps #0x13
     ldr sp, =__stack_top

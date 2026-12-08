@@ -6,7 +6,7 @@
 #ifndef NXR_PLATFORM_BACKEND_GENERIC_PROC_FIELDS_H
 #define NXR_PLATFORM_BACKEND_GENERIC_PROC_FIELDS_H
 
-#include "../../../../../common/strings/ascii.h"
+#include "common/strings/ascii.h"
 
 #include <string_view>
 

@@ -11,6 +11,7 @@
 #include "x11-clipboard.h"
 
 #include "x11-connection.h"
+#include "x11-visual.h"
 #include "../egl-renderer.h"
 #include "../../../pointer-event.h"
 #include "../../../text-input-event.h"
@@ -57,8 +58,29 @@ std::shared_ptr<NativeWebView> X11Window::CreateNativeWebView(NativeWebView::Rea
 X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     : Window(options), backend_(connection) {
     SetNativeKeyboardFocus(false);
+    const bool transparent = IsPerPixelTransparent();
+    const bool borderless  = options.borderless_ || transparent;
+    const auto eglDisplay =
+        GetRequestedRenderMode() == RenderMode::GPU ? backend_.GetEglDisplay() : EGL_NO_DISPLAY;
     auto*       native = backend_.connection_;
     const auto* screen = backend_.screen_;
+    const auto  visual =
+        transparent ? FindArgbVisual(native, *screen, EglRenderer::GetAlphaVisuals(eglDisplay))
+                     : screen->root_visual;
+    if (!visual) {
+        return;
+    }
+    depth_ = transparent ? 32 : screen->root_depth;
+    if (transparent) {
+        const auto colormap = xcb_generate_id(native);
+        const auto create   = xcb_create_colormap_checked(
+            native, XCB_COLORMAP_ALLOC_NONE, colormap, screen->root, visual);
+        if (auto* error = xcb_request_check(native, create)) {
+            std::free(error);
+            return;
+        }
+        colormap_ = colormap;
+    }
     metrics_.scale_    = backend_.scale_;
     metrics_.pixel_width_ =
         std::clamp(static_cast<int>(std::lround(options.width_ * metrics_.scale_)), 1, 32767);
@@ -70,10 +92,22 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
                                XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_FOCUS_CHANGE |
                                XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW |
                                XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE;
-    const std::array<std::uint32_t, 2> popupValues{1, mask};
-    const auto                         create = xcb_create_window_checked(
+    const std::array<std::uint32_t, 5> values{
+        0, 0, options.popup_placement_ ? 1u : 0u, mask, colormap_};
+    auto  attributes      = static_cast<std::uint32_t>(XCB_CW_EVENT_MASK);
+    auto* attributeValues = &values[3];
+    if (transparent) {
+        // Inherited root pixels and colormap are incompatible with a depth-32 child.
+        attributes |=
+            XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_COLORMAP;
+        attributeValues = values.data();
+    } else if (options.popup_placement_) {
+        attributes |= XCB_CW_OVERRIDE_REDIRECT;
+        attributeValues = &values[2];
+    }
+    const auto create = xcb_create_window_checked(
         native,
-        screen->root_depth,
+        depth_,
         xid,
         screen->root,
         0,
@@ -82,11 +116,14 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
         metrics_.pixel_height_,
         0,
         XCB_WINDOW_CLASS_INPUT_OUTPUT,
-        screen->root_visual,
-        options.popup_placement_ ? XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK : XCB_CW_EVENT_MASK,
-        options.popup_placement_ ? popupValues.data() : &mask);
+        visual,
+        attributes,
+        attributeValues);
     if (auto* error = xcb_request_check(native, create)) {
         std::free(error);
+        if (colormap_) {
+            xcb_free_colormap(native, std::exchange(colormap_, XCB_NONE));
+        }
         return;
     }
     if (xcb_connection_has_error(native)) {
@@ -97,10 +134,9 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     xi_pointer_ = backend_.SelectPointerInput(xid_);
     gc_  = xcb_generate_id(native);
     xcb_create_gc(native, gc_, xid_, 0, nullptr);
-    if (options.render_mode_ == RenderMode::GPU) {
+    if (eglDisplay != EGL_NO_DISPLAY) {
         ::Window nativeWindow = xid_;
-        egl_                  = std::make_unique<EglRenderer>(
-            backend_.GetEglDisplay(), &nativeWindow, screen->root_visual, true);
+        egl_ = std::make_unique<EglRenderer>(eglDisplay, &nativeWindow, visual, transparent, true);
         if (!egl_->IsValid()) {
             egl_.reset();
         }
@@ -141,7 +177,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
             hints.size(),
             hints.data());
     }
-    if (options.borderless_ || !options.draggable_ || !options.closable_ || !options.resizable_) {
+    if (borderless || !options.draggable_ || !options.closable_ || !options.resizable_) {
         // When MWM_FUNC_ALL is present, additional flags indicate disabled WM functions.
         constexpr std::uint32_t kFunctions   = 1u;
         constexpr std::uint32_t kDecorations = 2u;
@@ -155,7 +191,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
                               (options.resizable_ ? 0u : kResize | kMaximize);
         const auto                         motif = backend_.GetAtom("_MOTIF_WM_HINTS");
         const std::array<std::uint32_t, 5> hints{
-            (options.borderless_ ? kDecorations : 0u) | (disabled ? kFunctions : 0u),
+            (borderless ? kDecorations : 0u) | (disabled ? kFunctions : 0u),
             kAll | disabled,
             0,
             0,
@@ -968,7 +1004,7 @@ bool X11Window::Present(const SkPixmap& pixels) {
             0,
             top,
             0,
-            backend_.screen_->root_depth,
+            depth_,
             count * rowBytes,
             data);
         top += static_cast<int>(count);
@@ -999,6 +1035,9 @@ void X11Window::DestroyNative() noexcept {
     xcb_free_gc(connection, gc_);
     if (!destroyed_) {
         xcb_destroy_window(connection, xid_);
+    }
+    if (colormap_) {
+        xcb_free_colormap(connection, std::exchange(colormap_, XCB_NONE));
     }
     xid_ = XCB_WINDOW_NONE;
     xcb_flush(connection);

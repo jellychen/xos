@@ -4,6 +4,7 @@
  */
 
 #include "protocol/mail/client.h"
+#include "core/completion.h"
 #include "protocol/mail/transport.h"
 
 namespace Net {
@@ -23,8 +24,35 @@ std::string MailClient::ListPop3(Net::StopToken stop) const {
  * @return Future for raw message number and size lines.
  */
 std::future<std::string> MailClient::ListPop3Async(Net::StopToken stop) const {
-    return Detail::ReceiveMail(options_, options_->pop3_url_, "pop3,pop3s", {}, stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartListPop3(stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MailClient::ListPop3WithCallback(
+    AsyncCallback<std::string> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartListPop3(stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MailClient::StartListPop3(
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
+    Detail::ReceiveMail(options_, options_->pop3_url_, "pop3,pop3s", {}, stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 /**
@@ -46,12 +74,43 @@ std::string MailClient::FetchPop3(std::uint32_t messageNumber, Net::StopToken st
 std::future<std::string> MailClient::FetchPop3Async(
     std::uint32_t   messageNumber,
     Net::StopToken stop) const {
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartFetchPop3(messageNumber, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param messageNumber Nonzero message number from the server's listing.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MailClient::FetchPop3WithCallback(
+    std::uint32_t messageNumber,
+    AsyncCallback<std::string> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartFetchPop3(messageNumber, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param messageNumber Nonzero message number from the server's listing.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MailClient::StartFetchPop3(
+    std::uint32_t messageNumber,
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
     if (messageNumber == 0) {
         throw std::invalid_argument("POP3 message number must be nonzero");
     }
-    return Detail::ReceiveMail(
+    Detail::ReceiveMail(
                options_, options_->pop3_url_, "pop3,pop3s", std::to_string(messageNumber), stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 }  // namespace Net

@@ -9,9 +9,9 @@
 #include "command-output.h"
 #include "commands.h"
 #include "power-method.h"
-#include "../../../../../common/files/util.h"
-#include "../../../../../common/functional/scope-exit.h"
-#include "../../../../../common/strings/ascii.h"
+#include "common/files/util.h"
+#include "common/functional/scope-exit.h"
+#include "common/strings/ascii.h"
 
 #include <fcntl.h>
 #include <spawn.h>

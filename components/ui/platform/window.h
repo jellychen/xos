@@ -376,6 +376,22 @@ public:
 protected:
 
     /**
+     * @brief Read this window's requested renderer.
+     * @return Native renderer preference, used before attempting hardware initialization.
+     */
+    [[nodiscard]] RenderMode GetRequestedRenderMode() const noexcept {
+        return render_mode_;
+    }
+
+    /**
+     * @brief Query whether the client surface must preserve per-pixel alpha.
+     * @return True for a configured transparent window.
+     */
+    [[nodiscard]] bool IsPerPixelTransparent() const noexcept {
+        return transparent_;
+    }
+
+    /**
      * @brief Initialize the shared state before constructing the native window.
      * @param options Window properties.
      */
@@ -874,7 +890,7 @@ private:
     bool closable_ = true;
 
     /**
-     * @brief Clear to transparent pixels for a configured Win32 layered window.
+     * @brief Clear to transparent pixels for a configured per-pixel transparent window.
      */
     bool transparent_ = false;
 

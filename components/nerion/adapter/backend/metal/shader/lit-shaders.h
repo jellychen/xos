@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_METAL_LIT_SHADERS_H
 
 #include "lit-shading.h"
+#include "../../../basic-cube-shading.h"
 #include "normal-shaders.h"
 #include "lit-varying-msl.h"
 #include "shadow-shading.h"
@@ -114,6 +115,7 @@ constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
         .append(litDfgSampling)
         .append(kPbrEnvironmentAlbedo)
         .append(metalLitEnvironmentSampling)
+        .append(basicCubeShading)
         .append(environmentBoxShading)
         .append(kTransmissionShadingFunctions)
         .append(matcapShading)
@@ -160,8 +162,9 @@ using LitFragmentVarying = LitVarying;
 inline LitVarying NxrLitVertexOutput(
     float3 sourcePosition, float3 displaced, float3 normal, float3 tangent, float tangentSign,
     float4 vertexColor, float4 uv01, float4 uv23, float4x4 transform,
-    float4x4 model, float4x4 normalMatrix, constant float4& heightControls,
+    float4x4 model, float4x4 normalMatrix, constant float4* controls,
     constant float4* uvRows, texture2d<float> displacementMap, sampler displacementSampler) {
+    const float4 heightControls = controls[0];
     if (heightControls.w > 0.0 && dot(normal, normal) > 0.0) {
         float2 displacementUv = NxrTextureUv(uv01, uv23, uvRows[10], uvRows[11]);
         float height = displacementMap.sample(displacementSampler, displacementUv, level(0)).r;
@@ -169,6 +172,7 @@ inline LitVarying NxrLitVertexOutput(
     }
     const float4 position = float4(displaced, 1.0);
     const float4 clipPosition = transform * position;
+    const float3 worldPosition = (model * position).xyz;
     const float3 transformedNormal = NxrUnit((normalMatrix * float4(normal, 0.0)).xyz);
     // Resolve the two optical UVs before interpolation so their stable gradients can be
     // recovered independently in the fragment stage.
@@ -182,7 +186,16 @@ inline LitVarying NxrLitVertexOutput(
         transformedTangent.xyz = NxrUnit(transformedTangent.xyz);
         bitangent = NxrUnit(cross(transformedNormal, transformedTangent.xyz)) * transformedTangent.w;
     }
-    return {clipPosition, NxrTextureUv(uv01, uv23, uvRows[0], uvRows[1]), (model * position).xyz,
+    // Basic uses the tangent interpolants for the cube rays, keeping its guide normal intact.
+    const float4 cube = controls[1];
+    if (cube.z > 0.0 && cube.x != 0.0) {
+        const float3 incident = NxrBasicCubeIncident(worldPosition, controls[2]);
+        transformedTangent.xyz = NxrBasicCubeRay(incident, transformedNormal, cube);
+        if ((int(cube.w) & 9) == 9) {
+            bitangent = refract(incident, -transformedNormal, cube.y);
+        }
+    }
+    return {clipPosition, NxrTextureUv(uv01, uv23, uvRows[0], uvRows[1]), worldPosition,
             float4(transformedNormal, clipPosition.w), transformedTangent, bitangent,
             uv01, uv23, volumeUv, vertexColor, clipPosition.zw, sourcePosition};
 }
@@ -191,7 +204,7 @@ vertex LitVarying LitVertex(uint index [[vertex_id]], device const Vertex* verti
                             constant float4x4& transform [[buffer(1)]],
                             constant float4x4& model [[buffer(2)]],
                             constant float4x4& normalMatrix [[buffer(3)]],
-                            constant float4& heightControls [[buffer(4)]],
+                            constant float4* controls [[buffer(4)]],
                             device const SkinVertex* influences [[buffer(5)]],
                             constant float4x4* jointMatrices [[buffer(6)]],
                             constant uint& skinned [[buffer(7)]],
@@ -219,12 +232,12 @@ vertex LitVarying LitVertex(uint index [[vertex_id]], device const Vertex* verti
     }
     return NxrLitVertexOutput(float3(v.position), displaced, normal, tangent, v.tangent.w,
         color, uv01, uv23, transform, model, normalMatrix,
-        heightControls, uvRows, displacementMap, displacementSampler);
+        controls, uvRows, displacementMap, displacementSampler);
 }
 
 vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[instance_id]],
                             device const Vertex* vertices [[buffer(0)]],
-                            constant float4& heightControls [[buffer(4)]],
+                            constant float4* controls [[buffer(4)]],
                             constant uint4* entries [[buffer(9)]],
                             device const float4* deltas [[buffer(10)]],
                             device const packed_float2* secondary [[buffer(11)]],
@@ -247,7 +260,7 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
     NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
     return NxrLitVertexOutput(float3(v.position), position, normal, tangent, v.tangent.w,
         color * placement.tint, uv01, uv23,
-        placement.transform, placement.model, placement.normal, heightControls,
+        placement.transform, placement.model, placement.normal, controls,
         uvRows, displacementMap, displacementSampler);
 }
 

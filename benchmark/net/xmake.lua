@@ -237,6 +237,9 @@ if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
                 set_kind("phony")
                 set_default(false)
                 add_deps("net_http_api_test", table.unpack(suites))
+                if check == "net_release_verify" then
+                    add_deps("net_download_test")
+                end
                 if use.ssdp then
                     add_deps("net_ssdp_test")
                 end
@@ -247,6 +250,11 @@ if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
                                   "--http-api", path.absolute(target:dep("net_http_api_test"):targetfile())}
                     if target:name() == "net_check" then
                         table.insert(args, "--core")
+                    end
+                    local downloads = target:dep("net_download_test")
+                    if downloads then
+                        table.insert(args, "--downloads")
+                        table.insert(args, path.absolute(downloads:targetfile()))
                     end
                     local ssdp = target:dep("net_ssdp_test")
                     if ssdp then

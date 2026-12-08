@@ -8,8 +8,8 @@
 #include "x11-display.h"
 #include "../../backend-internal.h"
 #include "../../peripheral-native.h"
-#include "../../../../../common/strings/split.h"
-#include "../../../../../common/strings/utf8.h"
+#include "common/strings/split.h"
+#include "common/strings/utf8.h"
 
 #include <algorithm>
 #include <atomic>

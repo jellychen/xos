@@ -6,10 +6,13 @@
 #ifndef NXR_UI_RENDERER_TILE_TILE_CACHE_H
 #define NXR_UI_RENDERER_TILE_TILE_CACHE_H
 
+#include "tile-damage.h"
+
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPicture.h"
 #include "include/core/SkRect.h"
+#include "include/core/SkSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 
 #include <cstdint>
@@ -56,6 +59,21 @@ public:
     [[nodiscard]] std::size_t GetResidentTextureCount() const noexcept;
 
 private:
+
+    /**
+     * @brief Holds a writable backing and its current immutable image for composition.
+     */
+    struct Tile {
+        /**
+         * @brief Retained drawing surface used for later partial updates.
+         */
+        sk_sp<SkSurface> surface_;
+
+        /**
+         * @brief Current snapshot, released before the next write to this tile.
+         */
+        sk_sp<SkImage> image_;
+    };
 
     /**
      * @brief Maximum number of images retained in one physical tile grid.
@@ -108,9 +126,9 @@ private:
     std::optional<std::uint64_t> damage_revision_;
 
     /**
-     * @brief Dirty rectangles per tile in physical grid coordinates.
+     * @brief Pending physical damage for each tile until it is visible or the grid is rebuilt.
      */
-    std::vector<SkIRect> dirty_tiles_;
+    std::vector<TileDamage> dirty_tiles_;
 
     /**
      * @brief Changed content most recently drawn directly while its stability is unknown.
@@ -128,6 +146,11 @@ private:
     sk_sp<SkColorSpace> color_space_;
 
     /**
+     * @brief Pixel format of the retained tile surfaces.
+     */
+    SkColorType color_type_ = kUnknown_SkColorType;
+
+    /**
      * @brief Drawing device for the cached tile images, invalid for CPU targets.
      */
     GrDirectContext::DirectContextID device_;
@@ -138,9 +161,9 @@ private:
     sk_sp<SkPicture> picture_;
 
     /**
-     * @brief Row-major raster tiles populated only when visible.
+     * @brief Row-major tile storage populated only when visible.
      */
-    std::vector<sk_sp<SkImage>> tiles_;
+    std::vector<Tile> tiles_;
 };
 
 }

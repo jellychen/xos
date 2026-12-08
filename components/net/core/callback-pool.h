@@ -44,6 +44,11 @@ public:
     static CallbackPool& Ssdp();
 
     /**
+     * @brief Access the shared dispatcher and payload budget for operation completions.
+     */
+    static CallbackPool& Operations();
+
+    /**
      * @brief Create an empty reservation against this protocol's callback budget.
      * @return Reservation that releases any charged bytes on destruction.
      */

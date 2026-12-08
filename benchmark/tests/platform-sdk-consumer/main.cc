@@ -108,7 +108,7 @@ bool CheckDirectoryEntryPoints(const Backend& backend) {
         }
     }
     switch (backend.System()) {
-    case OperatingSystem::ANDROID:
+    case OperatingSystem::ANDROID_OS:
     case OperatingSystem::WEAR_OS:
     case OperatingSystem::IOS:
     case OperatingSystem::WATCHOS:
@@ -320,6 +320,14 @@ bool CheckHardwareEntryPoints(const Backend& backend) {
     (void)backend.HasInputDevice(InputDeviceKind::KEYBOARD);
     (void)backend.HasMicrophone();
     (void)backend.HasSpeaker();
+    (void)backend.HasBluetooth();
+    (void)backend.IsBluetoothEnabled();
+    (void)backend.GetBluetoothStatus();
+    const auto  bluetooth      = backend.SubscribeBluetoothStatus({});
+    const auto* bluetoothError = std::get_if<Error>(&bluetooth);
+    if (!bluetoothError || bluetoothError->code_ != ErrorCode::INVALID_ARGUMENT) {
+        return false;
+    }
     return true;
 }
 
@@ -389,15 +397,27 @@ bool CheckInputMethodEntryPoints(const Backend& backend) {
 bool CheckDesktopEntryPoints(const Backend& backend) {
     // Empty callbacks exercise the desktop API symbols without registering system resources.
     auto       files    = backend.WatchFiles({}, {});
-    const auto shortcut = backend.SubscribeGlobalShortcut({}, {});
-    const auto tray     = backend.AddTrayItem({}, {});
-    const auto input    = backend.SubscribeGlobalInput(GlobalInputDevice::MOUSE, {});
+    const auto limited  = backend.WatchFilesWithLimit({}, {}, {}, 1);
+    auto       shortcut = backend.SubscribeGlobalShortcut({}, {});
+    auto       tray     = backend.AddTrayItem({}, {});
+    auto       input    = backend.SubscribeGlobalInput(GlobalInputDevice::MOUSE, {});
     if (auto* unexpected = std::get_if<FileWatchSubscription>(&files)) {
         (void)unexpected->CancelAndWait(5s);
     }
-    const auto* error = std::get_if<Error>(&files);
-    if (!error || !std::holds_alternative<Error>(shortcut) ||
-        !std::holds_alternative<Error>(tray) || !std::holds_alternative<Error>(input)) {
+    if (auto* unexpected = std::get_if<GlobalShortcutSubscription>(&shortcut)) {
+        (void)unexpected->CancelAndWait(5s);
+    }
+    if (auto* unexpected = std::get_if<TrayItem>(&tray)) {
+        (void)unexpected->RemoveAndWait(5s);
+    }
+    if (auto* unexpected = std::get_if<GlobalInputSubscription>(&input)) {
+        (void)unexpected->CancelAndWait(5s);
+    }
+    const auto* error        = std::get_if<Error>(&files);
+    const auto* limitedError = std::get_if<Error>(&limited);
+    if (!error || !limitedError || error->code_ != limitedError->code_ ||
+        !std::holds_alternative<Error>(shortcut) || !std::holds_alternative<Error>(tray) ||
+        !std::holds_alternative<Error>(input)) {
         std::cerr << "An empty callback unexpectedly registered a system resource\n";
         return false;
     }
@@ -473,6 +493,14 @@ bool CheckClockSubscription(const Backend& backend) {
  * @return Zero when every backend delivers and drains its subscriptions successfully.
  */
 int RunPlatformSdkConsumer() {
+    // Call the standalone public symbol from the installed library before creating a backend.
+    const auto support = IsCurrentSystemSupported();
+    if (support != XOS::SystemSupport::SUPPORTED &&
+        support != XOS::SystemSupport::PARTIALLY_SUPPORTED &&
+        support != XOS::SystemSupport::UNSUPPORTED) {
+        std::cerr << "Platform SDK support query returned an unknown value\n";
+        return 1;
+    }
 #if defined(NXR_PLATFORM_SDK_APPLE_TARGET_TEST)
     if (const int result = RunPlatformAppleTargetTests(); result != 0) {
         return result;

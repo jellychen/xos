@@ -4,10 +4,11 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "protocol/http/client-impl.h"
 #include "protocol/http/fields.h"
 #include "core/url.h"
-#include <common/strings/ascii.h>
+#include "common/strings/ascii.h"
 
 #include <algorithm>
 #include <charconv>
@@ -417,24 +418,57 @@ DnsResponse DnsClient::Resolve(std::string_view name, DnsType type, RequestOptio
  */
 std::future<DnsResponse>
 DnsClient::ResolveAsync(std::string_view name, DnsType type, RequestOptions options) const {
+    return Detail::SubmitFuture<DnsResponse>([&](auto completion) {
+        StartResolve(name, type, std::move(options), std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param name ASCII domain name encoded before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param type Requested record type.
+ * @param options Per-query HTTP deadline, cancellation and headers.
+ * @return Future for callback dispatch.
+ */
+std::future<void> DnsClient::ResolveWithCallback(
+    std::string_view name,
+    AsyncCallback<DnsResponse> onComplete,
+    DnsType type,
+    RequestOptions options) const {
+    return Detail::SubmitCallback<DnsResponse>(std::move(onComplete), [&](auto completion) {
+        StartResolve(name, type, std::move(options), std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param name ASCII domain name encoded before returning.
+ * @param type Requested record type.
+ * @param options Per-query HTTP deadline, cancellation and headers.
+ * @param completion Owned result endpoint.
+ */
+void DnsClient::StartResolve(
+    std::string_view name,
+    DnsType type,
+    RequestOptions options,
+    Detail::Completion<DnsResponse> completion) const {
     auto query = Query(name, type);
     Impl::Configure(options);
-    auto completion = std::make_shared<std::promise<DnsResponse>>();
-    auto result     = completion->get_future();
+    auto target = std::make_shared<Detail::Completion<DnsResponse>>(std::move(completion));
     impl_->client_->RequestWithHandler(
         Method::POST, impl_->endpoint_, query, std::move(options),
-        [completion, query](Response response, std::exception_ptr failure) noexcept {
+        [target, query](Response response, std::exception_ptr failure) noexcept {
             if (!failure) {
                 try {
-                    completion->set_value(ParseResponse(response, query));
+                    target->set_value(ParseResponse(response, query));
                     return;
                 } catch (...) {
                     failure = std::current_exception();
                 }
             }
-            completion->set_exception(std::move(failure));
+            target->set_exception(std::move(failure));
         });
-    return result;
 }
 
 }  // namespace Net

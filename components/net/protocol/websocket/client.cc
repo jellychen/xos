@@ -110,6 +110,16 @@ bool WebSocketClient::IsOpen() const {
  * @throws Error If active callbacks from previous connections fill the reconnect backlog.
  */
 std::future<void> WebSocketClient::ConnectAsync(std::string_view url, WebSocketEvents events) {
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        StartConnect(url, std::move(events), std::move(completion));
+    });
+}
+
+/**
+ * @brief Start one connection for either completion style.
+ */
+void WebSocketClient::StartConnect(
+    std::string_view url, WebSocketEvents events, Detail::Completion<void> completion) {
     std::lock_guard lock(mutex_);
     if (connect_stop_.stop_possible() || (session_ && session_->IsOpen()) ||
         (event_loop_ && event_loop_->IsActive())) {
@@ -118,9 +128,8 @@ std::future<void> WebSocketClient::ConnectAsync(std::string_view url, WebSocketE
     RetireEventLoop();
     session_.reset();
     auto loop   = std::make_shared<Detail::WebSocketEventLoop>(options_);
-    auto result = loop->Start(url, std::move(events));
+    loop->Start(url, std::move(events), std::move(completion));
     event_loop_ = std::move(loop);
-    return result;
 }
 
 /**
@@ -129,7 +138,9 @@ std::future<void> WebSocketClient::ConnectAsync(std::string_view url, WebSocketE
  * @return Future for sending the complete text frame.
  */
 std::future<void> WebSocketClient::SendTextAsync(std::string_view text) {
-    return GetEventLoop()->Send(text, CURLWS_TEXT);
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        GetEventLoop()->Send(text, CURLWS_TEXT, std::move(completion));
+    });
 }
 
 /**
@@ -138,7 +149,9 @@ std::future<void> WebSocketClient::SendTextAsync(std::string_view text) {
  * @return Future for sending the complete binary frame.
  */
 std::future<void> WebSocketClient::SendBinaryAsync(std::string_view bytes) {
-    return GetEventLoop()->Send(bytes, CURLWS_BINARY);
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        GetEventLoop()->Send(bytes, CURLWS_BINARY, std::move(completion));
+    });
 }
 
 /**
@@ -147,7 +160,9 @@ std::future<void> WebSocketClient::SendBinaryAsync(std::string_view bytes) {
  * @return Future resolved by a matching pong or an operation failure.
  */
 std::future<void> WebSocketClient::PingAsync(std::string_view payload) {
-    return GetEventLoop()->Ping(payload);
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        GetEventLoop()->Ping(payload, std::move(completion));
+    });
 }
 
 /**
@@ -157,7 +172,9 @@ std::future<void> WebSocketClient::PingAsync(std::string_view payload) {
  * @return Future resolved by peer confirmation or an operation failure.
  */
 std::future<void> WebSocketClient::CloseAsync(std::uint16_t code, std::string_view reason) {
-    return GetEventLoop()->Close(code, reason);
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        GetEventLoop()->Close(code, reason, std::move(completion));
+    });
 }
 
 /**
@@ -198,7 +215,9 @@ WebSocketMessage WebSocketClient::Receive(std::chrono::milliseconds timeout) {
         session = session_;
     }
     if (loop) {
-        return loop->Receive(timeout).get();
+        return Detail::SubmitFuture<WebSocketMessage>([&](auto completion) {
+            loop->Receive(timeout, std::move(completion));
+        }).get();
     }
     if (!session) {
         throw Error(ErrorKind::TRANSPORT, "WebSocket client is disconnected");
@@ -211,7 +230,9 @@ std::future<WebSocketMessage> WebSocketClient::ReceiveAsync() {
 }
 
 std::future<WebSocketMessage> WebSocketClient::ReceiveAsync(std::chrono::milliseconds timeout) {
-    return GetEventLoop()->Receive(timeout);
+    return Detail::SubmitFuture<WebSocketMessage>([&](auto completion) {
+        GetEventLoop()->Receive(timeout, std::move(completion));
+    });
 }
 
 /**
@@ -311,6 +332,66 @@ void WebSocketClient::RetireEventLoop() {
         throw Error(ErrorKind::BACKPRESSURE, "Previous WebSocket callbacks are still pending");
     }
     retired_.push_back(std::move(event_loop_));
+}
+
+/**
+ * @brief Dispatch the asynchronous WebSocket connect result.
+ */
+std::future<void> WebSocketClient::ConnectWithCallback(
+    std::string_view url, AsyncCallback<void> callback, WebSocketEvents events) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        StartConnect(url, std::move(events), std::move(completion));
+    });
+}
+
+/**
+ * @brief Dispatch the asynchronous WebSocket sendtext result.
+ */
+std::future<void> WebSocketClient::SendTextWithCallback(
+    std::string_view text, AsyncCallback<void> callback) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        GetEventLoop()->Send(text, CURLWS_TEXT, std::move(completion));
+    });
+}
+
+/**
+ * @brief Dispatch the asynchronous WebSocket sendbinary result.
+ */
+std::future<void> WebSocketClient::SendBinaryWithCallback(
+    std::string_view bytes, AsyncCallback<void> callback) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        GetEventLoop()->Send(bytes, CURLWS_BINARY, std::move(completion));
+    });
+}
+
+/**
+ * @brief Dispatch the asynchronous WebSocket ping result.
+ */
+std::future<void> WebSocketClient::PingWithCallback(
+    AsyncCallback<void> callback, std::string_view payload) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        GetEventLoop()->Ping(payload, std::move(completion));
+    });
+}
+
+/**
+ * @brief Dispatch the asynchronous WebSocket close result.
+ */
+std::future<void> WebSocketClient::CloseWithCallback(
+    AsyncCallback<void> callback, std::uint16_t code, std::string_view reason) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        GetEventLoop()->Close(code, reason, std::move(completion));
+    });
+}
+
+/**
+ * @brief Dispatch the asynchronous WebSocket receive result.
+ */
+std::future<void> WebSocketClient::ReceiveWithCallback(
+    AsyncCallback<WebSocketMessage> callback, std::optional<std::chrono::milliseconds> timeout) {
+    return Detail::SubmitCallback<WebSocketMessage>(std::move(callback), [&](auto completion) {
+        GetEventLoop()->Receive(timeout.value_or(options_.receive_timeout_), std::move(completion));
+    });
 }
 
 }  // namespace Net

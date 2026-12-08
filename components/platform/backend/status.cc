@@ -6,42 +6,12 @@
 #include "status-internal.h"
 
 #include <algorithm>
-#include <exception>
-#include <system_error>
 #include <tuple>
 
 namespace XOS::Platform {
 namespace {
 
 using namespace Internal;
-
-/**
- * @brief Invokes an optional platform provider without leaking native exceptions to the caller.
- * @tparam T Successful result supplied by the provider.
- * @tparam Args Argument types accepted by the provider.
- * @param provider Status operation installed by the selected adapter.
- * @param arguments Values to pass to the provider.
- * @return The provider value or a portable failure.
- */
-template <class T, class... Args>
-Result<T> Invoke(Result<T> (*provider)(Args...), Args... arguments) {
-    if (!provider) {
-        return Unsupported();
-    }
-#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-    try {
-#endif
-        return provider(arguments...);
-#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-    } catch (const std::system_error& error) {
-        return FileError(error.code());
-    } catch (const std::exception& error) {
-        return Error{ErrorCode::SYSTEM_ERROR, error.what()};
-    } catch (...) {
-        return Error{ErrorCode::SYSTEM_ERROR, "The system status provider failed"};
-    }
-#endif
-}
 
 /**
  * @brief Wraps a concrete snapshot in the shared status variant while preserving any error.
@@ -82,7 +52,7 @@ ClockStatus ReadClock() {
  * @return Normalized USB devices or an observation error.
  */
 Result<UsbStatus> ReadUsbStatus() {
-    auto result = Invoke(NativeStatusAdapter().usb_);
+    auto result = InvokeNative(NativeStatusAdapter().usb_);
     if (auto* snapshot = std::get_if<UsbStatus>(&result)) {
         std::sort(
             snapshot->devices_.begin(), snapshot->devices_.end(), [](const auto& a, const auto& b) {
@@ -102,20 +72,20 @@ Result<UsbStatus> ReadUsbStatus() {
 Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
     const auto& adapter = NativeStatusAdapter();
     switch (topic) {
-    case StatusTopic::TRASH:     return AsStatus(Invoke(adapter.trash_));
-    case StatusTopic::POWER:     return AsStatus(Invoke(adapter.power_));
-    case StatusTopic::CLOCK:     return StatusValue(ReadClock());
-    case StatusTopic::BLUETOOTH: return AsStatus(Invoke(adapter.bluetooth_));
-    case StatusTopic::AUDIO:     return AsStatus(Invoke(adapter.audio_));
-    case StatusTopic::WIFI:      return AsStatus(Invoke(adapter.wifi_));
-    case StatusTopic::DISPLAY:   return AsStatus(Invoke(adapter.display_));
-    case StatusTopic::CALENDAR:  return AsStatus(Invoke(adapter.calendar_));
-    case StatusTopic::POINTER:   return AsStatus(Invoke(adapter.pointer_));
-    case StatusTopic::CLIPBOARD: return AsStatus(Invoke(adapter.clipboard_));
-    case StatusTopic::INPUT_METHOD: return AsStatus(Invoke(adapter.input_method_));
-    case StatusTopic::USB:       return AsStatus(ReadUsbStatus());
-    case StatusTopic::CAMERAS:   {
-        auto result = Invoke(adapter.cameras_);
+    case StatusTopic::TRASH:        return AsStatus(InvokeNative(adapter.trash_));
+    case StatusTopic::POWER:        return AsStatus(InvokeNative(adapter.power_));
+    case StatusTopic::CLOCK:        return StatusValue(ReadClock());
+    case StatusTopic::BLUETOOTH:    return AsStatus(InvokeNative(adapter.bluetooth_));
+    case StatusTopic::AUDIO:        return AsStatus(InvokeNative(adapter.audio_));
+    case StatusTopic::WIFI:         return AsStatus(InvokeNative(adapter.wifi_));
+    case StatusTopic::DISPLAY:      return AsStatus(InvokeNative(adapter.display_));
+    case StatusTopic::CALENDAR:     return AsStatus(InvokeNative(adapter.calendar_));
+    case StatusTopic::POINTER:      return AsStatus(InvokeNative(adapter.pointer_));
+    case StatusTopic::CLIPBOARD:    return AsStatus(InvokeNative(adapter.clipboard_));
+    case StatusTopic::INPUT_METHOD: return AsStatus(InvokeNative(adapter.input_method_));
+    case StatusTopic::USB:          return AsStatus(ReadUsbStatus());
+    case StatusTopic::CAMERAS:      {
+        auto result = InvokeNative(adapter.cameras_);
         if (auto* snapshot = std::get_if<CameraStatus>(&result)) {
             auto& ids = snapshot->device_ids_;
             std::sort(ids.begin(), ids.end());
@@ -124,7 +94,7 @@ Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
         return AsStatus(std::move(result));
     }
     case StatusTopic::NETWORK_INTERFACES: {
-        auto result = Invoke(adapter.network_interfaces_);
+        auto result = InvokeNative(adapter.network_interfaces_);
         if (auto* snapshot = std::get_if<NetworkInterfacesStatus>(&result)) {
             // Enumeration order can change independently of interface or address state.
             auto& interfaces = snapshot->interfaces_;
@@ -153,7 +123,7 @@ Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
         return AsStatus(std::move(result));
     }
     case StatusTopic::INPUT_DEVICES: {
-        auto result = Invoke(adapter.input_devices_);
+        auto result = InvokeNative(adapter.input_devices_);
         if (auto* snapshot = std::get_if<InputDevicesStatus>(&result)) {
             auto& devices = snapshot->devices_;
             std::sort(devices.begin(), devices.end(), [](const auto& first, const auto& second) {
@@ -164,7 +134,7 @@ Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
         return AsStatus(std::move(result));
     }
     case StatusTopic::AUDIO_DEVICES: {
-        auto result = Invoke(adapter.audio_devices_);
+        auto result = InvokeNative(adapter.audio_devices_);
         if (auto* snapshot = std::get_if<AudioDevicesStatus>(&result)) {
             std::sort(
                 snapshot->devices_.begin(),
@@ -185,15 +155,15 @@ Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
 bool Internal::HasStatusReader(StatusTopic topic) {
     const auto& adapter = NativeStatusAdapter();
     switch (topic) {
-    case StatusTopic::TRASH:         return adapter.trash_ != nullptr;
-    case StatusTopic::POWER:         return adapter.power_ != nullptr;
-    case StatusTopic::CLOCK:         return true;
-    case StatusTopic::BLUETOOTH:     return adapter.bluetooth_ != nullptr;
-    case StatusTopic::AUDIO:         return adapter.audio_ != nullptr;
-    case StatusTopic::WIFI:          return adapter.wifi_ != nullptr;
-    case StatusTopic::DISPLAY:       return adapter.display_ != nullptr;
-    case StatusTopic::CALENDAR:      return adapter.calendar_ != nullptr;
-    case StatusTopic::POINTER:       return adapter.pointer_ != nullptr;
+    case StatusTopic::TRASH:              return adapter.trash_ != nullptr;
+    case StatusTopic::POWER:              return adapter.power_ != nullptr;
+    case StatusTopic::CLOCK:              return true;
+    case StatusTopic::BLUETOOTH:          return adapter.bluetooth_ != nullptr;
+    case StatusTopic::AUDIO:              return adapter.audio_ != nullptr;
+    case StatusTopic::WIFI:               return adapter.wifi_ != nullptr;
+    case StatusTopic::DISPLAY:            return adapter.display_ != nullptr;
+    case StatusTopic::CALENDAR:           return adapter.calendar_ != nullptr;
+    case StatusTopic::POINTER:            return adapter.pointer_ != nullptr;
     case StatusTopic::CLIPBOARD:          return adapter.clipboard_ != nullptr;
     case StatusTopic::USB:                return adapter.usb_ != nullptr;
     case StatusTopic::AUDIO_DEVICES:      return adapter.audio_devices_ != nullptr;
@@ -319,7 +289,7 @@ Availability Backend::Query(SystemControl control) const {
  * @return UTF-8 clipboard text, an empty optional, or a platform error.
  */
 Result<std::optional<std::string>> Backend::GetClipboardText() const {
-    auto result = Invoke(NativeStatusAdapter().read_clipboard_);
+    auto result = InvokeNative(NativeStatusAdapter().read_clipboard_);
     if (const auto* text = std::get_if<std::optional<std::string>>(&result);
         text && *text && ((*text)->size() > kClipboardTextLimit || !ValidNativeText(**text))) {
         return Unavailable("Clipboard text is too large or is not valid UTF-8");
@@ -337,7 +307,7 @@ ActionResult Backend::SetClipboardText(std::string_view text) const {
         return Error{
             ErrorCode::INVALID_ARGUMENT, "Clipboard text must be valid UTF-8 within 64 KiB"};
     }
-    return Invoke(NativeStatusAdapter().write_clipboard_, text);
+    return InvokeNative(NativeStatusAdapter().write_clipboard_, text);
 }
 
 /**
@@ -484,7 +454,7 @@ Result<bool> Backend::HasInputDevice(InputDeviceKind kind) const {
  * @return The selected input source or the provider's access or support error.
  */
 Result<InputMethodStatus> Backend::GetInputMethod() const {
-    return Invoke(NativeStatusAdapter().input_method_);
+    return InvokeNative(NativeStatusAdapter().input_method_);
 }
 
 /**
@@ -492,7 +462,7 @@ Result<InputMethodStatus> Backend::GetInputMethod() const {
  * @return The trash scope and contents status, or a platform error.
  */
 Result<TrashStatus> Backend::GetTrashStatus() const {
-    return Invoke(NativeStatusAdapter().trash_);
+    return InvokeNative(NativeStatusAdapter().trash_);
 }
 
 /**
@@ -500,7 +470,7 @@ Result<TrashStatus> Backend::GetTrashStatus() const {
  * @return The current power snapshot or a platform error.
  */
 Result<PowerStatus> Backend::GetPowerStatus() const {
-    return Invoke(NativeStatusAdapter().power_);
+    return InvokeNative(NativeStatusAdapter().power_);
 }
 
 /**
@@ -516,7 +486,50 @@ ClockStatus Backend::GetClockStatus() const {
  * @return The adapter snapshot or a permission or platform error.
  */
 Result<BluetoothStatus> Backend::GetBluetoothStatus() const {
-    return Invoke(NativeStatusAdapter().bluetooth_);
+    return InvokeNative(NativeStatusAdapter().bluetooth_);
+}
+
+/**
+ * @brief Checks adapter presence without treating loss of access as absence.
+ * @return Hardware presence, or the reason it could not be determined.
+ */
+Result<bool> Backend::HasBluetooth() const {
+    if (const auto reader = NativeStatusAdapter().has_bluetooth_) {
+        return InvokeNative(reader);
+    }
+    auto status = GetBluetoothStatus();
+    if (auto* error = std::get_if<Error>(&status)) {
+        return std::move(*error);
+    }
+    const auto& bluetooth = std::get<BluetoothStatus>(status);
+    switch (bluetooth.state_) {
+    case BluetoothState::NOT_PRESENT: return false;
+    case BluetoothState::UNKNOWN:
+    case BluetoothState::UNAVAILABLE:
+        if (!bluetooth.adapter_) {
+            return Unavailable("Bluetooth adapter presence is unknown");
+        }
+        return true;
+    default: return true;
+    }
+}
+
+/**
+ * @brief Reports the stable Bluetooth switch value from the current snapshot.
+ * @return True for on, false for off, or the reason the switch value is indeterminate.
+ */
+Result<bool> Backend::IsBluetoothEnabled() const {
+    auto status = GetBluetoothStatus();
+    if (auto* error = std::get_if<Error>(&status)) {
+        return std::move(*error);
+    }
+    switch (std::get<BluetoothStatus>(status).state_) {
+    case BluetoothState::ON:              return true;
+    case BluetoothState::OFF:
+    case BluetoothState::LOW_ENERGY_ONLY: return false;
+    case BluetoothState::NOT_PRESENT:     return Unavailable("No Bluetooth adapter");
+    default:                              return Unavailable("The Bluetooth switch has no stable state");
+    }
 }
 
 /**
@@ -524,7 +537,7 @@ Result<BluetoothStatus> Backend::GetBluetoothStatus() const {
  * @return Values reported by the current audio provider or a platform error.
  */
 Result<AudioStatus> Backend::GetAudioStatus() const {
-    return Invoke(NativeStatusAdapter().audio_);
+    return InvokeNative(NativeStatusAdapter().audio_);
 }
 
 /**
@@ -544,7 +557,7 @@ Result<std::optional<int>> Backend::GetOutputVolume() const {
  * @return The reported network interface status or a platform error.
  */
 Result<WifiStatus> Backend::GetWifiStatus() const {
-    return Invoke(NativeStatusAdapter().wifi_);
+    return InvokeNative(NativeStatusAdapter().wifi_);
 }
 
 /**
@@ -564,7 +577,7 @@ Result<NetworkInterfacesStatus> Backend::GetNetworkInterfaces() const {
  * @return The display snapshot or a platform error.
  */
 Result<DisplayStatus> Backend::GetDisplayStatus() const {
-    return Invoke(NativeStatusAdapter().display_);
+    return InvokeNative(NativeStatusAdapter().display_);
 }
 
 /**
@@ -572,7 +585,7 @@ Result<DisplayStatus> Backend::GetDisplayStatus() const {
  * @return Global coordinates or a platform error when the session cannot expose them.
  */
 Result<PointerPosition> Backend::GetPointerPosition() const {
-    return Invoke(NativeStatusAdapter().pointer_);
+    return InvokeNative(NativeStatusAdapter().pointer_);
 }
 
 /**
@@ -581,7 +594,7 @@ Result<PointerPosition> Backend::GetPointerPosition() const {
  * @details Request from the app's main thread in response to a user action.
  */
 ActionResult Backend::RequestPointerAccess() const {
-    return Invoke(NativeStatusAdapter().request_pointer_access_);
+    return InvokeNative(NativeStatusAdapter().request_pointer_access_);
 }
 
 /**
@@ -599,7 +612,7 @@ Result<StatusValue> Backend::GetStatus(StatusTopic topic) const {
  * @return Success if the request was accepted, or a platform error.
  */
 ActionResult Backend::SetBluetoothEnabled(bool enabled) const {
-    return Invoke(NativeStatusAdapter().set_bluetooth_, enabled);
+    return InvokeNative(NativeStatusAdapter().set_bluetooth_, enabled);
 }
 
 /**
@@ -607,7 +620,7 @@ ActionResult Backend::SetBluetoothEnabled(bool enabled) const {
  * @return Success if the flow was started, or a platform error.
  */
 ActionResult Backend::RequestBluetoothAccess() const {
-    return Invoke(NativeStatusAdapter().request_bluetooth_access_);
+    return InvokeNative(NativeStatusAdapter().request_bluetooth_access_);
 }
 
 /**
@@ -619,7 +632,7 @@ ActionResult Backend::SetOutputVolume(int percent) const {
     if (!ValidPercent(percent)) {
         return Error{ErrorCode::INVALID_ARGUMENT, "Output volume must be between 0 and 100"};
     }
-    return Invoke(NativeStatusAdapter().set_volume_, percent);
+    return InvokeNative(NativeStatusAdapter().set_volume_, percent);
 }
 
 /**
@@ -628,7 +641,7 @@ ActionResult Backend::SetOutputVolume(int percent) const {
  * @return Success if the provider accepted the state, or an error.
  */
 ActionResult Backend::SetOutputMuted(bool muted) const {
-    return Invoke(NativeStatusAdapter().set_mute_, muted);
+    return InvokeNative(NativeStatusAdapter().set_mute_, muted);
 }
 
 /**
@@ -640,7 +653,7 @@ ActionResult Backend::SetBrightness(int percent) const {
     if (!ValidPercent(percent)) {
         return Error{ErrorCode::INVALID_ARGUMENT, "Brightness must be between 0 and 100"};
     }
-    return Invoke(NativeStatusAdapter().set_brightness_, percent);
+    return InvokeNative(NativeStatusAdapter().set_brightness_, percent);
 }
 
 }  // namespace XOS::Platform

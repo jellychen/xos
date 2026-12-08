@@ -7,6 +7,7 @@
 
 #include "wgl-renderer.h"
 
+#include "d3d-layered-renderer.h"
 #include "layered-surface.h"
 #include "vertical-blank.h"
 #include "win32-accessibility.h"
@@ -16,7 +17,7 @@
 #include "../../text-input-state.h"
 #include "../../window-options.h"
 
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkPixmap.h"
@@ -153,7 +154,10 @@ Win32Window::Win32Window(const WindowOptions& options)
       draggable_window_(options.draggable_),
       min_size_{options.min_width_, options.min_height_},
       max_size_{options.max_width_, options.max_height_} {
-    const bool directGpu = !layered_ && options.render_mode_ == RenderMode::GPU;
+    const bool directGpu = !layered_ && GetRequestedRenderMode() == RenderMode::GPU;
+#if defined(NXR_UI_WINDOWS_D3D)
+    const bool layeredGpu = layered_ && GetRequestedRenderMode() == RenderMode::GPU;
+#endif
     wheel_settings_.Refresh();
     SetNativeKeyboardFocus(false);
     SetNativeCursor(GetCursor());
@@ -180,7 +184,11 @@ Win32Window::Win32Window(const WindowOptions& options)
                           : borderless_ && !owner ? WS_EX_APPWINDOW
                                                   : 0;
     if (layered_) {
+#if defined(NXR_UI_WINDOWS_D3D)
+        extended |= layeredGpu ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
+#else
         extended |= WS_EX_LAYERED;
+#endif
     }
     if (options.always_on_top_) {
         extended |= WS_EX_TOPMOST;
@@ -214,6 +222,14 @@ Win32Window::Win32Window(const WindowOptions& options)
                 gpu_.reset();
             }
         }
+#if defined(NXR_UI_WINDOWS_D3D)
+        if (layeredGpu) {
+            layered_gpu_ = std::make_unique<D3dLayeredRenderer>(handle);
+            if (!layered_gpu_->IsValid()) {
+                RestoreLayeredBitmap();
+            }
+        }
+#endif
         if (!options.closable_) {
             if (const auto menu = GetSystemMenu(handle, FALSE)) {
                 EnableMenuItem(menu, SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
@@ -1092,12 +1108,44 @@ sk_sp<SkSurface> Win32Window::CreateSurface(int width, int height) {
     return surface;
 }
 
+#if defined(NXR_UI_WINDOWS_D3D)
+/**
+ * @brief Retire a failed composition swap chain and restore per-pixel bitmap presentation.
+ */
+void Win32Window::RestoreLayeredBitmap() noexcept {
+    layered_gpu_.reset();
+    if (handle_) {
+        const auto style = GetWindowLongPtrW(handle_, GWL_EXSTYLE);
+        SetWindowLongPtrW(handle_, GWL_EXSTYLE, (style & ~WS_EX_NOREDIRECTIONBITMAP) | WS_EX_LAYERED);
+        // Apply the cached window style before UpdateLayeredWindowIndirect receives a bitmap.
+        SetWindowPos(
+            handle_,
+            nullptr,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        RetryGeometryFrame();
+    }
+}
+#endif
+
 /**
  * @brief Acquire the frame backing requested during window creation.
  * @param metrics Current drawable dimensions.
  * @return GPU target or CPU bitmap in the configured mode.
  */
 sk_sp<SkSurface> Win32Window::AcquireFrameSurface(WindowMetrics metrics) {
+#if defined(NXR_UI_WINDOWS_D3D)
+    if (layered_gpu_) {
+        if (auto surface = layered_gpu_->Acquire(metrics)) {
+            return surface;
+        }
+        RestoreLayeredBitmap();
+        return nullptr;
+    }
+#endif
     if (gpu_) {
         if (auto surface = gpu_->Acquire(metrics)) {
             return surface;
@@ -1119,16 +1167,26 @@ bool Win32Window::PresentFrameSurface(SkSurface& surface) {
     if (!surface.recordingContext()) {
         return Window::PresentFrameSurface(surface);
     }
-    if (gpu_->Swap(surface)) {
-        return true;
+#if defined(NXR_UI_WINDOWS_D3D)
+    if (layered_gpu_) {
+        return layered_gpu_->Present(surface);
     }
-    return false;
+#endif
+    return gpu_ && gpu_->Swap(surface);
 }
 
 /**
  * @brief Restore the previous graphics context after native bitmap submission.
  */
 void Win32Window::FinishFrameSurface() noexcept {
+#if defined(NXR_UI_WINDOWS_D3D)
+    if (layered_gpu_) {
+        layered_gpu_->Finish();
+        if (!layered_gpu_->IsValid()) {
+            RestoreLayeredBitmap();
+        }
+    }
+#endif
     if (gpu_) {
         gpu_->Finish();
         if (!gpu_->IsValid()) {
@@ -1185,6 +1243,9 @@ bool Win32Window::Present(const SkPixmap& pixels) {
 void Win32Window::DestroyNative() noexcept {
     accessibility_.reset();
     gpu_.reset();
+#if defined(NXR_UI_WINDOWS_D3D)
+    layered_gpu_.reset();
+#endif
     composition_.reset();
     ReleaseNativeCursor();
     layered_surface_.reset();

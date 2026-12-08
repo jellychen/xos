@@ -6,6 +6,7 @@
 #ifndef XOS_LANHELLO_DISCOVERY_H
 #define XOS_LANHELLO_DISCOVERY_H
 
+#include "cancellation.h"
 #include "scan-task.h"
 
 #include <memory>
@@ -57,14 +58,25 @@ public:
 #endif
 
     /**
-     * @brief Find other devices on a background thread, or return an already completed error task.
-     * @param timeout Time to listen and retry. Zero returns an immediately ready task.
-     * @return Owned task with IsReady, Cancel and GetResult. It owns its scan independently of this
-     * object.
-     * @throws std::invalid_argument If the timeout is negative.
-     * @throws std::system_error If a worker cannot be created.
+     * @brief Start a scan and return its promise-style task.
+     * @param timeout Maximum listening window. Nonpositive requests complete immediately.
+     * @return Owned task providing IsReady, Cancel and GetResult. Invalid timeouts and platform
+     *     errors are available in the result. The task can outlive this Discovery.
      */
     [[nodiscard]] ScanTask ScanAsync(
+        std::chrono::milliseconds timeout = std::chrono::seconds(2)) const;
+
+    /**
+     * @brief Start a scan and deliver its result once to an application callback.
+     * @param callback Completion function. An empty callback skips the scan.
+     * @param timeout Maximum listening window, measured from submission.
+     * @return Handle for optional cancellation. Ignoring the handle leaves the scan running.
+     * @details Native I/O results are delivered serially on a completion thread. Immediate results,
+     *     including unsupported, invalid timeout and submission failure, can run before return.
+     *     Keep captures alive until delivery and post UI updates to the UI thread.
+     */
+    Cancellation ScanAsync(
+        ScanCallback              callback,
         std::chrono::milliseconds timeout = std::chrono::seconds(2)) const;
 
     /**

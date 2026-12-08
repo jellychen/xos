@@ -145,9 +145,19 @@ public:
         INDIRECT_RESOLVE,
 
         /**
+         * @brief Reproject the previous diffuse atlas and store new receiver guides.
+         */
+        INDIRECT_TEMPORAL,
+
+        /**
          * @brief Replace the opaque specular contribution only where the depth trace hits.
          */
         SCREEN_REFLECTION,
+
+        /**
+         * @brief Reconstruct an opaque reflection atlas using the full-resolution guides.
+         */
+        SCREEN_REFLECTION_RESOLVE,
 
         /**
          * @brief Run an authored fullscreen program with the standard shader-pass inputs.
@@ -343,7 +353,7 @@ public:
      * @param environmentSampler Authored IBL atlas sampler, or null for the default.
      * @param data Camera, environment and trace data for this View.
      */
-    void BindReflection(VkDescriptorSet set, const std::array<VkImageView, 5>& views,
+    void BindReflection(VkDescriptorSet set, const std::array<VkImageView, 6>& views,
                         VkSampler environmentSampler, const VkDescriptorBufferInfo& data) const;
 
     /**
@@ -391,7 +401,7 @@ private:
      * @brief Return whether a fullscreen pass consumes scene lighting data in a storage buffer.
      */
     [[nodiscard]] bool UsesLightingData() const noexcept {
-        return mode_ >= Mode::INDIRECT_GATHER && mode_ <= Mode::SCREEN_REFLECTION;
+        return mode_ >= Mode::INDIRECT_GATHER && mode_ <= Mode::SCREEN_REFLECTION_RESOLVE;
     }
 
     /**

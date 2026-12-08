@@ -4,35 +4,83 @@
  */
 
 #include "lanhello.h"
-#include "browse-cache.h"
-#include "dns-wire.h"
-#include "transport.h"
-#include <common/strings/utf8.h>
-#include <common/uuid/uuid.h>
+#include "publication.h"
+#include "scan-reactor.h"
+#include "common/strings/utf8.h"
+#include "common/uuid/uuid.h"
 
-#include <algorithm>
-#include <atomic>
-#include <exception>
-#include <mutex>
-#include <optional>
 #include <stdexcept>
-#include <thread>
 #include <utility>
+
+#if defined(_AIX) || defined(__sun) || defined(__HAIKU__) || defined(__CYGWIN__) || \
+    defined(__MSYS__)
+#define XOS_LANHELLO_HAS_RANDOM_DEVICE
+#include "common/functional/scope-exit.h"
+
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace XOS::LanHello {
 namespace {
 
-using namespace std::chrono_literals;
-using Clock = std::chrono::steady_clock;
-using Detail::Interface;
-using Detail::Transport;
-
+#if defined(XOS_LANHELLO_HAS_RANDOM_DEVICE)
 /**
- * @brief Wake interval for cancellation, interface retry interval, and publication refresh.
+ * @brief Obtain a publication identity from the OS random device on POSIX ports.
+ * @return Random version 4 identity.
+ * @throws std::system_error If the native random source is unavailable or fails to read.
  */
-constexpr auto kPollSlice           = 100ms;
-constexpr auto kNetworkRefresh      = 2s;
-constexpr auto kAnnouncementRefresh = 60s;
+Common::UUID ReadInstanceIdentity() {
+#ifdef O_CLOEXEC
+    constexpr int kFlags = O_RDONLY | O_NONBLOCK | O_CLOEXEC;
+#else
+    constexpr int kFlags = O_RDONLY | O_NONBLOCK;
+#endif
+    int descriptor;
+    do {
+        descriptor = open("/dev/urandom", kFlags);
+    } while (descriptor < 0 && errno == EINTR);
+    if (descriptor < 0) {
+        auto error = std::error_code(errno, std::generic_category());
+        if (error == std::errc::no_such_file_or_directory || error == std::errc::no_such_device) {
+            error = std::make_error_code(std::errc::operation_not_supported);
+        }
+        throw std::system_error(error, "LanHello: open system random device");
+    }
+    const Common::ScopeExit cleanup([descriptor]() noexcept { close(descriptor); });
+#ifndef O_CLOEXEC
+    if (fcntl(descriptor, F_SETFD, FD_CLOEXEC) < 0) {
+        throw std::system_error(
+            errno, std::generic_category(), "LanHello: configure random device");
+    }
+#endif
+    struct stat status{};
+    if (fstat(descriptor, &status) != 0) {
+        throw std::system_error(errno, std::generic_category(), "LanHello: verify random device");
+    }
+    if (!S_ISCHR(status.st_mode)) {
+        throw std::system_error(
+            std::make_error_code(std::errc::operation_not_supported),
+            "LanHello: system random source is not a character device");
+    }
+    Common::UUID::Bytes bytes;
+    for (std::size_t offset = 0; offset < bytes.size();) {
+        const auto count = read(descriptor, bytes.data() + offset, bytes.size() - offset);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            const auto error = count == 0 ? std::make_error_code(std::errc::io_error)
+                                          : std::error_code(errno, std::generic_category());
+            throw std::system_error(error, "LanHello: read system random device");
+        }
+        offset += static_cast<std::size_t>(count);
+    }
+    return Common::UUID::FormatRandomDataAsV4(bytes);
+}
+#endif
 
 /**
  * @brief Construct a publication identity after validating caller-owned data.
@@ -48,159 +96,35 @@ Device MakeDevice(std::string_view name, std::uint16_t port) {
         throw std::invalid_argument("LanHello: expected a 1–63 byte UTF-8 name and nonzero port");
     }
     const auto id = Common::UUID::GenerateRandomV4();
+#if defined(XOS_LANHELLO_HAS_RANDOM_DEVICE)
+    if (!id && id.GetError() == std::errc::operation_not_supported) {
+        return {ReadInstanceIdentity().AsLowercaseString(), std::string(name), port, {}};
+    }
+#endif
     if (!id) {
         throw std::system_error(id.GetError(), "LanHello: generate advertisement identity");
     }
     return {id.GetValue().AsLowercaseString(), std::string(name), port, {}};
 }
 
-/**
- * @brief Send a query or advertisement on each active link.
- * @param sockets Joined transports.
- * @param query Encoded browse question. Ignored when sending an advertisement.
- * @param device Optional publication record. Null sends a browse question.
- * @param goodbye True to withdraw an advertisement.
- * @return Error if every link failed, otherwise zero.
- */
-std::error_code SendOnLinks(
-    const std::vector<Transport>& sockets,
-    std::string_view              query,
-    const Device*                 device  = nullptr,
-    bool                          goodbye = false) {
-    std::error_code error = std::make_error_code(std::errc::network_unreachable);
-    bool            sent  = false;
-    for (const auto& socket : sockets) {
-        for (const auto& link : socket.Interfaces()) {
-            const auto status = device
-                                    ? socket.Send(link, Detail::MakeAnswer(*device, link, goodbye))
-                                    : socket.Send(link, query);
-            if (status) {
-                error = status;
-            } else {
-                sent = true;
-            }
-        }
-    }
-    return sent ? std::error_code{} : error;
-}
-
 }  // namespace
 
 /**
- * @brief Owns the immutable advertisement and serializes its recoverable status.
+ * @brief Keeps the registration alive until the advertiser is destroyed.
  */
 struct Advertiser::State {
     /**
-     * @brief Device description shared read-only between the caller and worker.
+     * @brief Publication owned jointly by this advertiser and the shared I/O loop.
      */
-    Device device_;
-
-    /**
-     * @brief Guards the current background error.
-     */
-    mutable std::mutex mutex_;
-
-    /**
-     * @brief Last publication error. Cleared once a send succeeds.
-     */
-    std::error_code error_;
-
-    /**
-     * @brief Stop request set by the advertiser destructor.
-     */
-    std::atomic<bool> stopping_ = false;
-
-    /**
-     * @brief Joined before the advertiser releases its shared state.
-     */
-    std::thread worker_;
-
-    /**
-     * @brief Publish a recoverable or terminal error to the caller.
-     * @param status Current error, or zero when publication resumes.
-     */
-    void SetError(std::error_code status) {
-        std::lock_guard lock(mutex_);
-        error_ = status;
-    }
-
-    /**
-     * @brief Answer queries and refresh memberships after network changes.
-     * @param interfaces Startup interface inventory.
-     * @param sockets Startup multicast memberships.
-     */
-    void Run(std::vector<Interface>&& interfaces, std::vector<Transport>&& sockets) {
-        auto refresh  = Clock::now() + kNetworkRefresh;
-        auto announce = Clock::now() + 1s;
-
-        // Jitter each instance's reply and coalesce repeats from several links or browsers.
-        const auto jitter = 20ms + std::chrono::milliseconds(
-                                       (static_cast<unsigned char>(device_.id_[0]) * 17 +
-                                        static_cast<unsigned char>(device_.id_[1])) %
-                                       81);
-        std::optional<Clock::time_point>                                        reply;
-        const std::function<void(std::string_view, unsigned, std::string_view)> receive =
-            [&](std::string_view wire, unsigned, std::string_view) {
-                if (!reply && Detail::WantsAnswer(wire, device_)) {
-                    reply = Clock::now() + jitter;
-                }
-            };
-        while (!stopping_.load(std::memory_order_relaxed)) {
-            const auto now = Clock::now();
-            try {
-                if (now >= refresh) {
-                    refresh      = now + kNetworkRefresh;
-                    auto updated = Detail::GetInterfaces();
-                    if (sockets.empty() || !Detail::SameInterfaces(interfaces, updated)) {
-                        auto replacement = Transport::Open(updated);
-                        if (!sockets.empty()) {
-                            static_cast<void>(SendOnLinks(sockets, {}, &device_, true));
-                        }
-                        sockets    = std::move(replacement);
-                        interfaces = std::move(updated);
-                        announce   = now;
-                    }
-                }
-                if (sockets.empty()) {
-                    // Winsock does not accept polling an empty set. Await the next rejoin attempt.
-                    std::this_thread::sleep_for(kPollSlice);
-                    continue;
-                }
-                if (now >= announce || (reply && now >= *reply)) {
-                    reply.reset();
-                    if (const auto error = SendOnLinks(sockets, {}, &device_)) {
-                        throw std::system_error(error, "LanHello: send announcement");
-                    }
-                    SetError({});
-                    announce = now + kAnnouncementRefresh;
-                }
-                const auto wake = std::min({refresh, announce, reply.value_or(announce)});
-                const auto delay =
-                    std::chrono::ceil<std::chrono::milliseconds>(wake - Clock::now());
-                Transport::Receive(
-                    sockets,
-                    std::clamp(delay, std::chrono::milliseconds::zero(), kPollSlice),
-                    receive);
-            } catch (const std::system_error& failure) {
-                SetError(failure.code());
-                sockets.clear();
-                reply.reset();
-                refresh = Clock::now() + kNetworkRefresh;
-            }
-        }
-
-        if (!sockets.empty()) {
-            static_cast<void>(SendOnLinks(sockets, {}, &device_, true));
-        }
-    }
+    std::shared_ptr<Detail::Publication> publication_;
 };
 
 /**
- * @brief Start the publication worker and wait for its initial send status.
+ * @brief Register the publication and wait for its initial send status.
  * @param name User-facing UTF-8 device name.
  * @param port TCP port advertised for this device.
  * @throws std::invalid_argument If the name or port is not valid.
- * @throws std::system_error If identity generation, transport setup or worker startup fails.
+ * @throws std::system_error If identity generation, transport setup or I/O loop startup fails.
  */
 Advertiser::Advertiser(std::string_view name, std::uint16_t port) : Advertiser(name, port, false) {
 }
@@ -213,61 +137,23 @@ Advertiser::Advertiser(std::string_view name, std::uint16_t port) : Advertiser(n
  * @throws std::invalid_argument If the name or port is invalid.
  * @throws std::system_error If a required startup operation fails.
  */
-Advertiser::Advertiser(std::string_view name, std::uint16_t port, bool retryNetwork)
-    : state_(std::make_unique<State>()) {
+Advertiser::Advertiser(std::string_view name, std::uint16_t port, bool retryNetwork) {
     if (!IsSupported()) {
         throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
     }
-    state_->device_ = MakeDevice(name, port);
-    std::promise<void> startup;
-    auto               ready = startup.get_future();
-    state_->worker_ =
-        std::thread([state = state_.get(), retryNetwork, startup = std::move(startup)]() mutable {
-            std::vector<Interface> interfaces;
-            std::vector<Transport> sockets;
-            try {
-                try {
-                    interfaces = Detail::GetInterfaces();
-                    sockets    = Transport::Open(interfaces);
-                    if (const auto error = SendOnLinks(sockets, {}, &state->device_)) {
-                        throw std::system_error(error, "LanHello: send startup announcement");
-                    }
-                } catch (const std::system_error& failure) {
-                    if (!retryNetwork) {
-                        throw;
-                    }
-                    state->SetError(failure.code());
-                    sockets.clear();
-                }
-                startup.set_value();
-            } catch (...) {
-                startup.set_exception(std::current_exception());
-                return;
-            }
-
-            try {
-                state->Run(std::move(interfaces), std::move(sockets));
-            } catch (const std::bad_alloc&) {
-                state->SetError(std::make_error_code(std::errc::not_enough_memory));
-            } catch (...) {
-                state->SetError(std::make_error_code(std::errc::io_error));
-            }
-        });
-    try {
-        ready.get();
-    } catch (...) {
-        // A failed constructor does not run the advertiser destructor.
-        state_->worker_.join();
-        throw;
+    auto device          = MakeDevice(name, port);
+    state_               = std::make_unique<State>();
+    state_->publication_ = std::make_shared<Detail::Publication>(std::move(device), retryNetwork);
+    if (const auto error = Detail::StartNativePublication(state_->publication_)) {
+        throw std::system_error(error, "LanHello: start publication");
     }
 }
 
 /**
- * @brief Request worker shutdown and wait for its goodbye and socket cleanup.
+ * @brief Withdraw this advertisement from the shared I/O loop.
  */
 Advertiser::~Advertiser() {
-    state_->stopping_.store(true, std::memory_order_relaxed);
-    state_->worker_.join();
+    state_->publication_->Stop();
 }
 
 /**
@@ -275,16 +161,15 @@ Advertiser::~Advertiser() {
  * @return DNS-SD identifier owned by the advertiser.
  */
 std::string_view Advertiser::Id() const noexcept {
-    return state_->device_.id_;
+    return state_->publication_->Id();
 }
 
 /**
- * @brief Read the most recent worker failure safely across threads.
+ * @brief Read the most recent publication failure safely across threads.
  * @return Zero if publication is healthy, or the operation's error code.
  */
 std::error_code Advertiser::Error() const {
-    std::lock_guard lock(state_->mutex_);
-    return state_->error_;
+    return state_->publication_->Error();
 }
 
 /**
@@ -300,116 +185,36 @@ std::vector<Device> Discover(
     std::chrono::milliseconds timeout,
     std::string_view          excludeId,
     const Cancellation*       cancellation) {
-    if (!IsSupported()) {
-        throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
-    }
-    if (timeout < 0ms) {
-        throw std::invalid_argument("LanHello: discovery timeout cannot be negative");
-    }
-    if (timeout == 0ms || (cancellation && cancellation->IsCanceled())) {
-        return {};
-    }
-    const auto start     = Clock::now();
-    const auto remaining = [&] {
-        return timeout -
-               std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
-    };
-    const auto             query = Detail::MakeQuery();
-    std::vector<Interface> interfaces;
-    std::vector<Transport> sockets;
-    Detail::BrowseCache    cache;
-    const std::function<void(std::string_view, unsigned, std::string_view)> receive =
-        [&](std::string_view wire, unsigned scope, std::string_view source) {
-            cache.Accept(wire, scope, source, Clock::now());
-        };
-
-    auto               nextQuery = start;
-    auto               resolve   = start + 150ms;
-    auto               refresh   = start;
-    auto               spacing   = 1s;
-    std::exception_ptr networkError;
-    while (!cancellation || !cancellation->IsCanceled()) {
-        const auto timeLeft = remaining();
-        if (timeLeft <= 0ms) {
-            break;
-        }
-        const auto now = Clock::now();
-        try {
-            if (now >= refresh) {
-                refresh            = now + kNetworkRefresh;
-                auto       updated = Detail::GetInterfaces();
-                const bool changed = !Detail::SameInterfaces(interfaces, updated);
-                if (sockets.empty() || changed) {
-                    sockets    = Transport::Open(updated);
-                    interfaces = std::move(updated);
-                    nextQuery  = now;
-                    spacing    = 1s;
-                    if (changed) {
-                        // Addresses scoped to the old interface inventory may no longer be usable.
-                        cache = {};
-                    }
-                }
-            }
-            // Recheck the deadline after interface enumeration and socket setup.
-            if (remaining() <= 0ms || (cancellation && cancellation->IsCanceled())) {
-                break;
-            }
-            if (sockets.empty()) {
-                std::this_thread::sleep_for(std::min(remaining(), kPollSlice));
-                continue;
-            }
-            if (now >= nextQuery) {
-                if (const auto error = SendOnLinks(sockets, query)) {
-                    throw std::system_error(error, "LanHello: send discovery query");
-                }
-                networkError = nullptr;
-                nextQuery    = now + spacing;
-                spacing      = std::min(spacing * 2, 60s);
-            }
-            if (now >= resolve) {
-                resolve = now + 150ms;
-                for (const auto& question : cache.Questions(now, excludeId)) {
-                    static_cast<void>(SendOnLinks(sockets, question));
-                }
-            }
-            const auto wake = std::min({nextQuery, refresh, resolve});
-            const auto untilWork =
-                std::chrono::ceil<std::chrono::milliseconds>(wake - Clock::now());
-            Transport::Receive(
-                sockets, std::max(0ms, std::min({remaining(), kPollSlice, untilWork})), receive);
-        } catch (const std::system_error& failure) {
-            // An unavailable multicast capability cannot recover during this scan.
-            if (failure.code() == std::errc::operation_not_supported) {
-                throw;
-            }
-            // Keep the original platform error available while retrying inside the scan window.
-            networkError = std::current_exception();
-            sockets.clear();
-            refresh = Clock::now() + 250ms;
-        }
-    }
-    if (networkError && (!cancellation || !cancellation->IsCanceled())) {
-        std::rethrow_exception(networkError);
-    }
-    return cache.Devices(Clock::now(), excludeId);
+    return DiscoverAsync(timeout, excludeId, cancellation).get();
 }
 
 /**
- * @brief Start an owned worker and propagate the scan outcome through a future.
+ * @brief Submit a scan to the shared I/O loop and return the original throwing future.
  * @param timeout Maximum scan duration.
- * @param excludeId Identifier to copy into the worker.
- * @param cancellation Optional cancellation object.
- * @return Future with devices or a worker exception.
- * @throws std::system_error If asynchronous launch fails.
+ * @param excludeId Identifier copied into the request.
+ * @param cancellation Optional shared stop request.
+ * @return Future completed by the I/O loop, with exceptions for invalid arguments or I/O errors.
  */
 std::future<std::vector<Device>> DiscoverAsync(
     std::chrono::milliseconds timeout,
     std::string_view          excludeId,
     const Cancellation*       cancellation) {
-    const auto cancel = cancellation ? std::optional(*cancellation) : std::nullopt;
-    return std::async(std::launch::async, [timeout, id = std::string(excludeId), cancel] {
-        return Discover(timeout, id, cancel ? &*cancel : nullptr);
-    });
+    auto       promise = std::make_shared<std::promise<std::vector<Device>>>();
+    auto       future  = promise->get_future();
+    const auto token   = cancellation ? *cancellation : Cancellation{};
+    Detail::SubmitScan(
+        timeout,
+        excludeId,
+        token,
+        [promise](ScanResult result) {
+            try {
+                promise->set_value(Detail::UnwrapScan(std::move(result)));
+            } catch (...) {
+                promise->set_exception(std::current_exception());
+            }
+        },
+        false);
+    return future;
 }
 
 }  // namespace XOS::LanHello

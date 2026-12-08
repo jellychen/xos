@@ -15,6 +15,7 @@
 #include <EGL/egl.h>
 
 #include <optional>
+#include <vector>
 
 namespace XOS::UI::Detail {
 
@@ -29,13 +30,22 @@ public:
      * @param display Initialized EGL platform display borrowed for the renderer lifetime.
      * @param nativeWindow Platform window handle passed to EGL during creation.
      * @param visual Required native visual, or empty for Wayland.
+     * @param requireAlpha True to require an eight-bit destination alpha channel.
      * @param allowPacedSwap True when the platform can use a one-tick EGL swap interval.
      */
     EglRenderer(
-        EGLDisplay display,
-        void* nativeWindow,
+        EGLDisplay            display,
+        void*                 nativeWindow,
         std::optional<EGLint> visual,
-        bool allowPacedSwap);
+        bool                  requireAlpha,
+        bool                  allowPacedSwap);
+
+    /**
+     * @brief Enumerate native X11 visuals that can host an alpha-capable EGL framebuffer.
+     * @param display Initialized X11 EGL display, or EGL_NO_DISPLAY if unavailable.
+     * @return Candidates to match against the XRender formats for the current X11 screen.
+     */
+    [[nodiscard]] static std::vector<EGLint> GetAlphaVisuals(EGLDisplay display);
 
     /**
      * @brief Release Skia resources before retiring EGL objects.

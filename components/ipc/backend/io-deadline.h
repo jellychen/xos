@@ -6,7 +6,7 @@
 #ifndef XOS_IPC_BACKEND_IO_DEADLINE_H
 #define XOS_IPC_BACKEND_IO_DEADLINE_H
 
-#include <common/time/deadline.h>
+#include "common/time/deadline.h"
 
 #include <algorithm>
 #include <atomic>

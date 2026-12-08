@@ -11,19 +11,26 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 - `x86` 和 `x64` 运行于 QEMU PC。`x64` 由 Multiboot 进入 32 位保护模式，再切换到 64 位长模式。
 - `mips` 和 `mipsel` 分别使用大端和小端 MIPS32 Release 2，运行于 Malta 24Kf。
 
-每个目标拥有自己的 `arch/<ARCH>/boot.S` 和 `config.mk`。板级硬件放在 `arch/` 和 `drivers/`，调度、信号及 ELF 装载位于 `process/`，AArch64 用户 ABI 适配位于 `compat/aarch64/`，文件系统和协议栈分别位于 `fs/` 和 `net/`。源码统一以 `components/minios` 为 include 根，项目头文件使用 `arch/platform.h` 这样的根目录相对路径。七个非 AArch64 目标当前可进入内核串口 Shell，沿用原有中断驱动和诊断用 RAM 文件系统。
+每个目标拥有自己的 `arch/<ARCH>/boot.S` 和 `config.mk`。板级硬件放在 `arch/` 和 `drivers/`，调度、信号及 ELF 装载位于 `process/`，AArch64 用户 ABI 适配位于 `compat/aarch64/`，文件系统和协议栈分别位于 `fs/` 和 `net/`。源码统一以 `components/minios` 为 include 根，项目头文件使用 `arch/platform.h` 这样的根目录相对路径。
 
 八个目标共用固定时间的页槽分配和回收、分配时清零，以及前台内核的一次性定时器等待。串口进入 `mini>` 后运行 `sleep 120` 可验证定时器到期唤醒。Arm 使用 SP804 或通用定时器，PC 使用 PIT，MIPS Malta 使用 CP0 Count／Compare。休眠期间 CPU 通过中断唤醒，短计数器可以分段覆盖较长等待。
+
+### x86、x64、ARM32 和 MIPS32 用户态
+
+七个非 AArch64 目标均可通过串口 `run hello` 启动低权限静态 ELF。`romls` 和 `romcat NAME` 访问与 AArch64 共用格式的只读 `/bin` 镜像。镜像编入各目标的内核，可在构建时用 `SYSTEM_IMAGE=/path/to/system.img` 替换。ELF 读取器支持 32 位、64 位和两种字节序，并在加载前核对目标架构、文件边界与映射范围。
+
+各目标使用自己的页表或 TLB 保护内核内存、只读代码及用户栈保护页。ARMv7 Thumb 目标按 ELF 入口位选择 A32 或 Thumb 状态。x86 的默认 QEMU 配置启用 PAE/NX，旧 CPU 可使用基本分页。x64 和 ARM32 也验证了数据页执行权限。MIPS Malta 端口使用传统 TLB 的有效位和写权限位，页级执行禁止仍未接入。非法访问使程序以状态 139 返回串口，约 50 ms 的前台看门狗使超时程序以状态 124 返回。当前这些目标提供单前台程序、原生控制台 `write` 和退出系统调用。多进程、多线程、完整 POSIX、网卡、持久化文件系统及 Python 仍需移植。 [Arm 页表规范](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=1322)
 
 ## AArch64 功能
 
 - **进程与线程**。装载静态 AArch64 ELF，进程分别拥有页表和描述符表。启动子进程及复制描述符时，共享底层打开对象和文件偏移。线程共享进程地址空间，各有自己的寄存器、带保护页的栈及 `errno`。AArch64 按设备树给出的完整硬件亲和性通过 PSCI 启动次级核，并动态分配每核内核栈和调度邮箱。内核通过 GICv3 发送跨簇中断，也支持 GICv2 配置。调度器以每核一次性定时器支持同一进程的线程或独立进程并行运行。CPU 0 统一处理系统调用和设备中断，次级核通过 GIC 软件中断提交上下文。内核修改地址空间或处理可能结束进程的信号前，会先暂停相关次级核。AArch64 在线程切换时保存和恢复 V0–V31、FPCR、FPSR。新 pthread 继承创建者的浮点环境，`execve` 重置浮点环境。浮点寄存器的所有权和保存时机参考 Linux arm64。 [vibeOS GICv3](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/gic/v3.rs) · [Linux arm64 FPSIMD](https://github.com/torvalds/linux/blob/master/arch/arm64/kernel/fpsimd.c) · [Arm PSCI](https://documentation-service.arm.com/static/5f905b78f86e16515cdc1fca#page=43)
 - **任务容量**。AArch64 根据可用 RAM 为进程和线程预留可复用的槽位，并按需分配实际页面。退出清理用户页面，等待或分离回收任务槽。物理分配避开内核、只读系统卷、帧缓冲、CPU 记录及设备树保留区。默认 16 MiB 已验证同时运行 32 个子进程和 96 个工作线程，128 MiB 的 QEMU 直载和 256 MiB 的 UEFI 启动均已验证 512 个子进程和 512 个工作线程同时存活。8 MiB 配置保留小容量启动和耗尽后回收能力。
 - **退出与回收**。`pthread_join` 等待目标线程，指定 PID 的 `waitpid` 等待目标子进程。任意子进程和进程组等待共享父进程的事件队列。线程回收、信号取消和 `execve` 通过调度状态更新摘除等待项。进程退出只遍历自己的线程和子进程。子进程在父进程退出后交由内核接管。 [vibeOS 线程退出等待](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/thread.rs)
-- **优先级调度**。AArch64 参考 Linux 实时类，使用优先级位图和每级 FIFO 就绪队列。就绪线程入队、出队及查询最高优先级均为常数时间。同级线程使用 10 ms 时间片轮转。默认 `SCHED_OTHER` 使用优先级 0，`SCHED_RR` 支持 1–99。原生运行库提供 `sched_*` 和 `pthread_*schedparam`。Linux AArch64 ABI 提供对应的系统调用，已用静态 musl 的 pthread 接口和直接系统调用验证。跨核回收只检查已交给次级核的线程。 [Linux 实时调度](https://github.com/torvalds/linux/blob/master/kernel/sched/rt.c) · [Linux 普通任务 EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html)
+- **优先级调度**。AArch64 的 `SCHED_RR` 参考 Linux 实时类，使用优先级位图和每级 FIFO 就绪队列。就绪、出队及查询最高实时优先级均为常数时间。`SCHED_RR` 支持 1–99，同级线程使用 10 ms 时间片轮转。原生运行库提供 `sched_*` 和 `pthread_*schedparam`。Linux AArch64 ABI 提供对应的系统调用，已用静态 musl 的 pthread 接口和直接系统调用验证。 [Linux 实时调度](https://github.com/torvalds/linux/blob/master/kernel/sched/rt.c)
+- **普通任务调度**。默认 `SCHED_OTHER` 参考 vibeOS 按虚拟运行时间排序，记录线程在 CPU 0 和次级核上的运行时间。同一虚拟运行时间按先入先出处理，睡眠线程醒来时最多保留 3 ms 的时间优势。普通线程退出时间片或被唤醒时更新就绪顺序，次级核在交回上下文时同时交回运行时间。调度队列仍由 CPU 0 维护。 [vibeOS 调度](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/mod.rs)
 - **多核查询和等待队列**。`getpid`、`gettid`、`clock_gettime` 和 `clock_getres` 在当前 CPU 完成，继续使用原时间片。CPU 0 处理修改进程状态或映射的系统调用。原生 pthread 与 Linux ABI 共用进程私有 futex，按进程和用户地址查找等待线程。哈希桶数量随线程容量增长，超时、信号和退出都会摘除等待项。 [vibeOS 调度](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/mod.rs) · [vibeOS futex](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/object/futex.rs)
 - **定时等待**。AArch64 参考 vibeOS 的有序定时器队列，将设有期限的睡眠、描述符等待、同步信号等待和 futex 等待放入索引最小堆。读取下一期限为常数时间，加入和取消为对数时间。队列与线程表一同预分配，定时等待无需额外分配内存。 [vibeOS 定时器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/time/timer.rs)
-- **写时复制**。AArch64 的 `fork()` 保留只读和可执行映射，并暂时将共享的可写页设为只读。用户写入或系统调用写回时才复制相关页。帧只剩一个引用时，写入直接恢复原页权限。跨核保护和物理页替换会刷新相关地址的 TLB。原生与 musl 测试均在 16 MiB RAM 下保留四个并发子进程的 4 MiB 快照，并验证管道读在无法分配私有页时保留待收数据。 [Linux `fork(2)`](https://www.man7.org/linux/man-pages/man2/fork.2.html)
+- **写时复制**。AArch64 的 `fork()` 保留只读和可执行映射，并暂时将共享的可写页设为只读。用户写入或系统调用写回时才复制相关页。帧只剩一个引用时，写入直接恢复原页权限。跨核保护和物理页替换会刷新相关地址的 TLB。原生与 musl 测试均在 16 MiB RAM 下保留四个并发子进程的 4 MiB 快照，并验证管道读在无法分配私有页时保留待收数据。Linux ABI 在线程退出且仍有同进程线程存活时需要清零 TID。若内存耗尽使清零无法完成，内核终止该进程，避免留下无法完成的线程等待。 [Linux `fork(2)`](https://www.man7.org/linux/man-pages/man2/fork.2.html)
 - **I/O 等待队列**。AArch64 的普通管道读写按端点休眠，字节传输只唤醒同一管道另一端的读写线程。`close` 和 `dup2` 会重试同一进程中使用被改动描述符的等待，最后一个读端或写端关闭时向另一端交付 EPIPE 或 EOF。管道数据变化只有在产生新的可读或可写条件时才通知 `poll` 和 `select`。通用设备和多路复用通知只遍历实际挂起的 I/O 调用。 [vibeOS 等待队列](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sync/waitqueue.rs)
 - **虚拟内存**。用户页拥有独立访问权限，EL0 无权读写内核页。ELF 映射执行页与写入页分离。匿名映射使用分配时清零的页，解除映射后回收。原始映射区用满后可使用稀疏的扩展映射区。原生线程栈有独立的扩展区和未映射的保护页。非法访问终止对应进程，系统调用先检查用户指针。
 - **地址空间切换**。AArch64 优先为进程槽分配独立 ASID，切换时保留其他进程的 TLB 条目。独立 ASID 用尽时，额外进程共享一个切换时清理的备用 ASID。映射、权限或进程镜像变化时，按对应 ASID 同步失效。系统调用仍检查整个用户缓冲区，再按页复制数据。 [vibeOS 的地址空间切换](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/mmu.rs)
@@ -35,8 +42,9 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 `user/include/` 的公开头可被 C17 和 C++20 包含。`user/posix.cc` 将 POSIX 返回约定和线程局部 `errno` 转换到 MiniOS 的 SVC ABI。当前覆盖如下。
 
-- 进程和线程提供 `fork`、`posix_spawn`、`execve`、`waitpid`、`getpid`、`getppid`、`_exit`、`sched_yield`、`pthread_create`、`pthread_join`、`pthread_detach` 和 `pthread_exit`。分离线程退出时回收栈和线程槽，也可通过线程属性创建分离线程。Spawn 文件动作支持 `addclose`、`adddup2` 和 `addopen`，属性支持信号屏蔽、默认信号处理、进程组和新会话。
+- 进程和线程提供 `fork`、`posix_spawn`、`execve`、`waitpid`、`getpid`、`getppid`、`_exit`、`sched_yield`、`pthread_create`、`pthread_join`、`pthread_detach` 和 `pthread_exit`。分离线程退出时回收栈和线程槽，也可通过线程属性创建分离线程。线程属性可继承创建者的调度参数，也可指定 `SCHED_OTHER` 或 `SCHED_RR`。Spawn 文件动作支持 `addclose`、`adddup2` 和 `addopen`，属性支持信号屏蔽、默认信号处理、进程组、新会话和调度参数。`POSIX_SPAWN_SETSCHEDPARAM` 沿用调用者的策略，`POSIX_SPAWN_SETSCHEDULER` 同时设置策略和优先级。 [POSIX spawn](https://www.man7.org/linux/man-pages/man3/posix_spawn.3p.html)
 - 原生 pthread 支持进程内互斥锁与条件变量，可静态初始化。互斥锁支持普通、错误检查和递归模式，以及尝试加锁和限时加锁。条件等待自动释放并重新取得关联互斥锁，支持通知一个线程、广播唤醒和限时等待。限时操作可使用实时或单调时钟。等待复用内核的进程内 futex 队列。
+- 原生无名信号量支持进程内的 `sem_init`、`sem_destroy`、`sem_wait`、`sem_trywait`、`sem_timedwait`、`sem_clockwait`、`sem_post` 和 `sem_getvalue`。计数操作在用户态原子完成，阻塞时使用 futex。同优先级等待者按入队顺序唤醒，较高优先级排在前面。跨进程共享和有名信号量仍待实现。 [POSIX 信号量等待](https://man7.org/linux/man-pages/man3/sem_wait.3.html)
 - 信号支持 `sigaction`、`sigprocmask`、`sigpending`、`sigsuspend`、`sigaltstack`、`kill`、`raise`、`pthread_sigmask` 和 `pthread_kill`。信号返回恢复整数及 FP/SIMD 上下文。阻塞读写按 `SA_RESTART` 行为恢复或返回 `EINTR`。管道断开时会发出 `SIGPIPE`。原生运行库和 Linux ABI 支持 `sigqueue`、`sigwait`、`sigwaitinfo` 和 `sigtimedwait`。每个待决队列可保存 32 个实时信号，按编号优先，同一编号按入队顺序交付并保留 `sigval`。 [实时信号与同步等待](https://man7.org/linux/man-pages/man7/signal.7.html)
 - 进程组和会话支持 `setpgid`、`getpgid`、`getpgrp`、`setsid`、`getsid`，以及按组发信号和等待子进程。父进程可通过 `waitpid` 的 `WUNTRACED`、`WCONTINUED` 观察停止和继续。串口和图形伪终端可作为控制终端，通过 `tcgetpgrp`、`tcsetpgrp` 和 `tcgetsid` 查询或切换同一会话的前台组。
 - 串口和伪终端提供 `isatty`、`tcgetattr`、`tcsetattr`、`tcdrain` 和 `tcflush`，原生运行库与 Linux AArch64 ABI 共用同一行规程。规范模式支持回显、擦除、整行清除、EOF 和完整行就绪。非规范模式支持 `VMIN`／`VTIME` 的四种组合。启用 `ISIG` 后，终端控制字符可向前台组发送信号。后台读入使用 SIGTTIN，启用 `TOSTOP` 后后台写入使用 SIGTTOU。内置 Shell 启动时沿用它的字符输入模式，终端硬件速率保持 115200。 [termios 接口](https://man7.org/linux/man-pages/man3/termios.3.html)

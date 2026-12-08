@@ -48,6 +48,7 @@ struct NxrRasterMaterial {
     float4 coverage;
 };
 
+#ifndef NXR_RASTER_TYPES_ONLY
 #ifdef __METAL_VERSION__
 #define NXR_CLIP_BLOCK constant NxrRasterClipping&
 #else
@@ -212,6 +213,7 @@ float4 NxrCoverageColor(float4 color, NxrFogData fog, float visibility, bool ble
 #undef NXR_HASH_POSITION
 #undef NXR_HASH_DX
 #undef NXR_HASH_DY
+#endif
 )shader";
 
 }  // namespace XOS::Nerion::Detail

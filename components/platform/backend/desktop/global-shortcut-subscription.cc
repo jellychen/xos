@@ -58,10 +58,21 @@ GlobalShortcutSubscription& GlobalShortcutSubscription::operator=(
  * @brief Discards pending activations and releases the native shortcut once.
  */
 void GlobalShortcutSubscription::Cancel() noexcept {
+    (void)CancelAndWait(std::chrono::milliseconds::max());
+}
+
+/**
+ * @brief Stops activation delivery and waits for the backend to release its ownership.
+ * @param timeout Maximum time to wait externally.
+ * @return Whether backend cleanup completed or the handle is empty.
+ */
+bool GlobalShortcutSubscription::CancelAndWait(
+    [[maybe_unused]] std::chrono::milliseconds timeout) noexcept {
 #if defined(NXR_PLATFORM_HAS_GLOBAL_SHORTCUT)
-    if (const auto worker = worker_) {
-        worker->Stop(registration_);
-    }
+    const auto worker = worker_;
+    return !worker || worker->StopAndWait(registration_, timeout);
+#else
+    return true;
 #endif
 }
 

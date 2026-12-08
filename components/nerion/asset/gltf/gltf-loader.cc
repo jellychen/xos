@@ -18,7 +18,7 @@
 #include "../draco/primitive.h"
 #include "../meshopt/load-buffers.h"
 #include "../model/material-variant-set.h"
-#include "../../../../common/json/codec.h"
+#include "common/json/codec.h"
 
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>

@@ -176,7 +176,7 @@ public:
      * @return Operating-system identifier for the selected adapter.
      */
     OperatingSystem System() const noexcept override {
-        return CurrentHost().watch_ ? OperatingSystem::WEAR_OS : OperatingSystem::ANDROID;
+        return CurrentHost().watch_ ? OperatingSystem::WEAR_OS : OperatingSystem::ANDROID_OS;
     }
 
     /**
@@ -410,6 +410,7 @@ enum class AndroidSensor : jint {
     CLIPBOARD,
     USB,
     AUDIO_DEVICES,
+    BLUETOOTH_PRESENT,
 };
 /**
  * @brief Identifies the Android Java device control operation.
@@ -941,6 +942,7 @@ Result<BluetoothStatus> AndroidBluetoothStatus() {
     }
     BluetoothStatus bluetooth;
     switch (std::get<std::vector<jlong>>(result)[1]) {
+    case -2: bluetooth.state_ = BluetoothState::NOT_PRESENT; break;
     case -1: bluetooth.state_ = BluetoothState::UNAVAILABLE; break;
     case 10: bluetooth.state_ = BluetoothState::OFF; break;
     case 11: bluetooth.state_ = BluetoothState::TURNING_ON; break;
@@ -949,6 +951,30 @@ Result<BluetoothStatus> AndroidBluetoothStatus() {
     default: break;
     }
     return bluetooth;
+}
+
+/**
+ * @brief Checks the Android system feature independently of switch or runtime permission state.
+ * @return Adapter presence or an error from the host bridge.
+ */
+Result<bool> AndroidHasBluetooth() {
+    auto result = AndroidSnapshot(AndroidSensor::BLUETOOTH_PRESENT, 1);
+    if (auto* error = std::get_if<Error>(&result)) {
+        if (error->code_ != ErrorCode::UNSUPPORTED) {
+            return std::move(*error);
+        }
+        // Older host packages predate the hardware-only selector.
+        auto status = AndroidBluetoothStatus();
+        if (auto* failure = std::get_if<Error>(&status)) {
+            return std::move(*failure);
+        }
+        const auto state = std::get<BluetoothStatus>(status).state_;
+        if (state == BluetoothState::UNAVAILABLE || state == BluetoothState::UNKNOWN) {
+            return Unavailable("Android did not report an available Bluetooth adapter");
+        }
+        return state != BluetoothState::NOT_PRESENT;
+    }
+    return std::get<std::vector<jlong>>(result)[1] == 1;
 }
 
 /**
@@ -1020,13 +1046,6 @@ Availability AndroidSystemControl(SystemControl control) {
         return CurrentHost().context_ ? Availability::AVAILABLE : Availability::UNAVAILABLE;
     case SystemControl::ENABLE_BLUETOOTH:
     case SystemControl::DISABLE_BLUETOOTH: {
-        const auto result = AndroidBluetoothStatus();
-        if (const auto* error = std::get_if<Error>(&result)) {
-            return ErrorAvailability(*error);
-        }
-        if (std::get<BluetoothStatus>(result).state_ == BluetoothState::UNAVAILABLE) {
-            return Availability::UNAVAILABLE;
-        }
         if (control == SystemControl::DISABLE_BLUETOOTH) {
             const auto api = AndroidSnapshot(AndroidSensor::API, 1);
             if (const auto* error = std::get_if<Error>(&api)) {
@@ -1035,6 +1054,14 @@ Availability AndroidSystemControl(SystemControl control) {
             if (std::get<std::vector<jlong>>(api)[1] >= 33) {
                 return Availability::UNSUPPORTED;
             }
+        }
+        const auto result = AndroidBluetoothStatus();
+        if (const auto* error = std::get_if<Error>(&result)) {
+            return ErrorAvailability(*error);
+        }
+        const auto state = std::get<BluetoothStatus>(result).state_;
+        if (state == BluetoothState::UNAVAILABLE || state == BluetoothState::NOT_PRESENT) {
+            return Availability::UNAVAILABLE;
         }
         return control == SystemControl::ENABLE_BLUETOOTH ? Availability::AUTHORIZATION_REQUIRED
                                                           : Availability::AVAILABLE;
@@ -1650,7 +1677,8 @@ const Internal::StatusAdapter& Internal::NativeStatusAdapter() {
         .cameras_                  = AndroidCameras,
         .input_devices_            = AndroidInputDevices,
         .network_interfaces_       = AndroidNetworkInterfaces,
-        .input_method_             = AndroidInputMethod};
+        .input_method_             = AndroidInputMethod,
+        .has_bluetooth_            = AndroidHasBluetooth};
     return adapter;
 }
 

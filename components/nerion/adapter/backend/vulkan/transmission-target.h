@@ -43,8 +43,18 @@ public:
 
     /**
      * @brief Record the clipped copy and mip chain. The source must be transfer-readable.
+     * @param commands Command buffer for the backdrop transfer.
+     * @param source Opaque image already in transfer-source layout.
+     * @param clip Rectangle captured for the glass shader.
+     * @param timingPool Optional timestamp pool for recording the copy/mip boundary.
+     * @param copyEnd Reset query index at the end of the copy when timingPool is present.
      */
-    void Capture(VkCommandBuffer commands, VkImage source, PixelRect clip) const;
+    void Capture(
+        VkCommandBuffer commands,
+        VkImage         source,
+        PixelRect       clip,
+        VkQueryPool     timingPool = VK_NULL_HANDLE,
+        std::uint32_t   copyEnd = 0) const;
 
     /**
      * @brief Compare the View's capture footprint and color format against the cached image.

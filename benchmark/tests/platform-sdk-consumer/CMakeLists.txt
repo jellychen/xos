@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(PlatformSdkConsumer LANGUAGES CXX)
 
-find_package(NXRPlatform CONFIG REQUIRED)
+set(PLATFORM_SDK_REQUIRED_VERSION "0.1" CACHE STRING "Platform SDK release series")
+find_package(NXRPlatform ${PLATFORM_SDK_REQUIRED_VERSION} CONFIG REQUIRED)
 add_executable(platform_sdk_consumer main.cc)
 target_link_libraries(platform_sdk_consumer PRIVATE NXR::platform_backend)
 

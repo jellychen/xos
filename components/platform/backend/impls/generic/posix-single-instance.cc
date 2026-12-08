@@ -5,7 +5,7 @@
 
 #include "../../backend-internal.h"
 #include "../../process-native.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <cerrno>
 #include <fcntl.h>

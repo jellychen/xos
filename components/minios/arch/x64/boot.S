@@ -37,9 +37,15 @@
 
 .section .bss.boot, "aw", @nobits
 .balign 4096
+.global MiniOSPcPageRoot
+MiniOSPcPageRoot:
 .Lpml4:
     .skip 4096
+.global MiniOSPcPageDirectoryPointer
+MiniOSPcPageDirectoryPointer:
 .Lpdpt:
     .skip 4096
+.global MiniOSPcPageDirectory
+MiniOSPcPageDirectory:
 .Lpage_directory:
     .skip 4096

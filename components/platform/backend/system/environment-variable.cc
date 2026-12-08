@@ -5,6 +5,7 @@
 
 #include "environment-variable.h"
 #include "../backend.h"
+#include "../backend-internal.h"
 #include "../environment-native.h"
 
 namespace XOS::Platform {
@@ -21,7 +22,7 @@ Result<std::optional<std::string>> Backend::GetEnvironmentValue(std::string_view
             ErrorCode::INVALID_ARGUMENT,
             "Environment variable names cannot be empty or contain NUL or ="};
     }
-    return Internal::ReadNativeEnvironmentValue(name);
+    return Internal::InvokeNative(Internal::ReadNativeEnvironmentValue, name);
 }
 
 /**
@@ -29,7 +30,7 @@ Result<std::optional<std::string>> Backend::GetEnvironmentValue(std::string_view
  * @return Owned entries or an error from the native provider.
  */
 Result<std::vector<EnvironmentVariable>> Backend::ListEnvironmentVariables() const {
-    return Internal::ListNativeEnvironmentVariables();
+    return Internal::InvokeNative(Internal::ListNativeEnvironmentVariables);
 }
 
 }  // namespace XOS::Platform

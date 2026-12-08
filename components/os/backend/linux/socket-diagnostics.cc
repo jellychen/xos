@@ -7,7 +7,7 @@
 
 #if __has_include(<linux/inet_diag.h>) && __has_include(<linux/sock_diag.h>)
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <cerrno>
 #include <chrono>

@@ -7,6 +7,7 @@
 #define NXR_NET_PROTOCOL_HTTP_CLIENT_H
 
 #include "client-options.h"
+#include "core/async-callback.h"
 #include "core/error.h"
 #include "method.h"
 #include "request-callbacks.h"
@@ -88,6 +89,31 @@ public:
         std::string_view url,
         std::string_view body    = {},
         RequestOptions   options = {});
+
+    /**
+     * @brief Send any HTTP method and deliver the owned response or error on the Net dispatcher.
+     * @param method HTTP verb.
+     * @param url Absolute URL or path relative to the client base URL.
+     * @param callback Owned response or error handler.
+     * @param body Optional request body copied before return.
+     * @param options Per-request overrides including timeout and cancellation.
+     * @return Future for callback completion.
+     */
+    std::future<void> RequestWithCallback(
+        Method method, std::string_view url, AsyncCallback<Response> callback,
+        std::string_view body = {}, RequestOptions options = {});
+
+    /**
+     * @brief Send a GET and dispatch its response or error.
+     * @param url Absolute URL or path relative to the client base URL.
+     * @param callback Owned response or error handler.
+     * @param options Per-request overrides.
+     * @return Future for callback completion.
+     */
+    std::future<void> GetWithCallback(
+        std::string_view url, AsyncCallback<Response> callback, RequestOptions options = {}) {
+        return RequestWithCallback(Method::GET, url, std::move(callback), {}, std::move(options));
+    }
 
     /**
      * @brief Submit a request and dispatch its result on the shared callback pool.
@@ -302,6 +328,15 @@ public:
 
     /** @brief Queue a cookie clear with a deadline to begin the operation. */
     [[nodiscard]] std::future<void> ClearCookiesAsync(std::chrono::milliseconds timeout);
+
+    /**
+     * @brief Queue a cookie clear and dispatch the result when the barrier completes.
+     * @param callback Owned completion handler.
+     * @param timeout Optional deadline to begin clearing.
+     * @return Future for callback completion.
+     */
+    std::future<void> ClearCookiesWithCallback(
+        AsyncCallback<void> callback, std::optional<std::chrono::milliseconds> timeout = {});
 #endif
 
 private:

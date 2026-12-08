@@ -16,7 +16,7 @@ xmake build -P components/platform platform_backend
 xmake install -P components/platform -o /path/to/sdk platform_backend
 ```
 
-独立 CMake 项目可以通过 `find_package(NXRPlatform CONFIG REQUIRED)` 导入 SDK，再链接 `NXR::platform_backend`。将安装前缀加入 `CMAKE_PREFIX_PATH`。导入目标会传递 C++20 和该构建所需的系统库及框架。启用了 Linux 托盘的 SDK 通过 `pkg-config` 查找构建时选用的 GIO 组件。
+独立 CMake 项目可以通过 `find_package(NXRPlatform 0.1 CONFIG REQUIRED)` 导入 SDK，再链接 `NXR::platform_backend`。将安装前缀加入 `CMAKE_PREFIX_PATH`。导入目标会传递 C++20 和该构建所需的系统库及框架。附带 Common 静态库的构建还会加载 Abseil。启用了 Linux 托盘的 SDK 通过 `pkg-config` 查找构建时选用的 GIO 组件。
 
 ```cpp
 #include <platform/adapter.h>
@@ -38,7 +38,8 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 ## 功能索引
 
 - **平台与资源** · `CreateBackend()`、`IsCurrentSystemSupported()`、`System()`、`GetSystemInfo()`、`GetMemoryInfo()`、`GetStorageInfo()`、`GetStorageVolumes()`、`GetDirectory()`、`GetEnvironmentValue()`、`ListEnvironmentVariables()`。 [系统与资源](#系统cpu磁盘和内存) · [系统目录](#系统目录和应用存储) · [环境变量](#进程环境变量)
-- **系统状态** · `GetStatus()`、`Subscribe()`、`GetTrashStatus()`、`GetPowerStatus()`、`GetClockStatus()`、`GetBluetoothStatus()`、`GetWifiStatus()`、`GetDisplayStatus()`、`SetBluetoothEnabled()`、`RequestBluetoothAccess()`、`SetBrightness()`。 [状态与变化订阅](#状态与变化订阅)
+- **系统状态** · `GetStatus()`、`Subscribe()`、`GetTrashStatus()`、`GetPowerStatus()`、`GetClockStatus()`、`GetWifiStatus()`、`GetDisplayStatus()`、`SetBrightness()`。 [状态与变化订阅](#状态与变化订阅)
+- **蓝牙** · `HasBluetooth()`、`IsBluetoothEnabled()`、`GetBluetoothStatus()`、`SubscribeBluetoothStatus()`、`SetBluetoothEnabled()`、`RequestBluetoothAccess()`。 [蓝牙](#蓝牙)
 - **设备与音频** · `GetAudioStatus()`、`GetOutputVolume()`、`SetOutputVolume()`、`SetOutputMuted()`、`SubscribeAudioStatus()`、`GetAudioDevices()`、`HasConnectedAudioDevice()`、`HasMicrophone()`、`HasSpeaker()`、`SubscribeAudioDevices()`、`GetUsbDevices()`、`SubscribeUsbDevices()`。 [剪贴板、USB 和音频设备](#剪贴板usb-和音频设备)
 - **摄像头与输入设备** · `GetCameras()`、`GetCameraCount()`、`HasCamera()`、`SubscribeCameras()`、`GetInputDevices()`、`HasInputDevice()`、`SubscribeInputDevices()`、`GetInputMethod()`、`SubscribeInputMethod()`。 [摄像头和输入设备](#摄像头和输入设备) · [当前输入法](#当前输入法)
 - **剪贴板、网络接口与文件** · `GetClipboardText()`、`SetClipboardText()`、`SubscribeClipboard()`、`GetNetworkInterfaces()`、`SubscribeNetworkInterfaces()`、`WatchFiles()`。 [剪贴板](#剪贴板usb-和音频设备) · [网卡与本机 IP](#网卡和本机-ip-地址) · [文件监控](#文件监控)
@@ -118,7 +119,11 @@ Windows 使用 UTF-8 并按系统规则忽略名称大小写。POSIX 保留原�
 
 ## 全局键盘和鼠标事件
 
-`SubscribeGlobalInput()` 可选择键盘、鼠标或两者，在当前桌面会话中观察键盘按下和松开、鼠标移动和拖动、按键以及滚轮。回调由后台工作线程串行交付，用户可以持有句柄或调用 `Cancel()` 停止监听。队列有容量限制，短时间积压时可能丢弃事件。键码和修饰键状态来自原生系统，接口不生成输入文本。
+`SubscribeGlobalInput()` 可选择键盘、鼠标或两者，在当前桌面会话中观察键盘按下和松开、鼠标移动和拖动、按键以及滚轮。回调由后台工作线程串行交付，用户可以持有句柄或调用 `Cancel()` 停止监听。键码和修饰键状态来自原生系统，接口不生成输入文本。
+
+回调积压造成应用队列丢事件，或 macOS 输入监听被系统暂时挂起后恢复时，回调会先收到已接受的事件，再收到 `EVENTS_DROPPED`，随后继续正常交付。收到该标记后应清空应用维护的按键、修饰键和鼠标按钮状态，因为按下和松开的配对可能已经中断。原生来源终止时会收到 `SOURCE_LOST`，应用可以释放旧句柄并重新订阅。这两个标记只填充 `kind_`。
+
+全局输入和快捷键支持 `CancelAndWait(timeout)`，托盘支持 `RemoveAndWait(timeout)`。调用会立即请求停止交付。返回 `false` 表示回调或原生清理仍在进行，可保留句柄稍后再检查。传 `0ms` 可查询进度，回调内调用也不会等待。macOS 的快捷键和菜单栏可能需要主线程事件循环处理已经排队的原生移除。
 
 - Windows 使用只读低层钩子。macOS 使用只读事件监听，并通过 `Query(Capability::GLOBAL_INPUT)` 报告输入监控授权。应用可在主线程处理用户操作时调用 `RequestGlobalInputAccess()`。
 - Linux 需要本地 X11、XInput 2.1 及对应的 XCB 开发和运行依赖。滚轮以 X11 按钮步进事件提供。原始事件没有绝对坐标，应用可用 `SubscribePointerPosition()` 同时订阅位置。
@@ -199,6 +204,8 @@ Garmin Connect IQ、Fitbit OS 等使用各自应用运行时的设备需要独�
 
 Android 10 及以上系统可以屏蔽无焦点应用的剪贴板元数据。无法确认当前 revision 时，订阅报告 `UNAVAILABLE` 并继续等待可用的事件或采样。iOS 从系统主屏读取亮度，无需活跃窗口。写入亮度仍要求主屏上的活跃场景。
 
+Android 14 起，系统可能延迟或合并缓存进程的动态广播。宿主需要在应用保持可运行的后台生命周期内持有订阅，进程恢复后可主动读取最新快照。 [Android `registerReceiver` 行为](https://developer.android.com/reference/android/content/Context#registerReceiver(android.content.BroadcastReceiver,android.content.IntentFilter))
+
 `GetStatus(topic)` 和 `Subscribe(topic, callback)` 支持统一的状态主题。`Query(StatusTopic, StatusOperation::READ)` 查询读取能力，`StatusOperation::SUBSCRIBE` 查询订阅能力和预计来源。回调的 `StatusEvent::source_` 提供实际来源。快照中的空字段表示数据源无法判断该字段。
 
 - `TRASH` 读取垃圾桶是否为空及观察范围，`POWER` 读取电池、接电和充电状态，`CLOCK` 读取系统 UTC 时间、时区和偏移。可分别调用 `GetTrashStatus()`、`GetPowerStatus()` 和 `GetClockStatus()`。
@@ -262,6 +269,18 @@ auto subscription = system->Subscribe(StatusTopic::POWER, [](const StatusEvent& 
 - Android 蓝牙在允许时可交由系统确认开启，API 33 起本适配器将直接关闭标记为不支持。Android 的系统亮度写入需要「修改系统设置」权限，可以用 `OpenSettings(SettingsPage::WRITE_SYSTEM_SETTINGS)` 打开对应授权页。Apple 宿主在 `Info.plist` 声明 `NSBluetoothAlwaysUsageDescription` 后，可调用 `RequestBluetoothAccess()` 走系统授权。
 - Windows 蓝牙使用可用的 C++/WinRT Radio SDK。macOS 使用 CoreWLAN 读取 RSSI，Windows Native Wi‑Fi 和 Linux NetworkManager 回传系统质量值，Android 回传可访问链路的 RSSI。iOS 的普通应用缺少通用 RSSI 入口。Wi‑Fi 接口只读取本机链路状态。
 
+## 蓝牙
+
+`HasBluetooth()` 确认系统可见的适配器是否存在，适配器关闭时仍可返回 `true`。`false` 表示系统明确报告无适配器。`GetBluetoothStatus()` 返回完整状态，包括开、关、切换中、仅低功耗、无适配器和暂时不可用。`IsBluetoothEnabled()` 读取已稳定的主开关，切换期间返回 `UNAVAILABLE`。`SubscribeBluetoothStatus()` 先回调初始快照，再在后台工作线程回调状态变化和读取错误。快速变化可能合并成最新快照。应用窗口无需有焦点，宿主仍须正常运行并具备系统权限。
+
+`SetBluetoothEnabled(bool)` 成功表示请求已提交，最终开关状态以读取和订阅为准。可用 `Query(SystemControl::ENABLE_BLUETOOTH)` 和 `Query(SystemControl::DISABLE_BLUETOOTH)` 分开检查能力。
+
+- Windows 使用 C++/WinRT Radio 查询、切换和订阅，取决于 SDK、系统策略和进程架构。Linux 通过本地 BlueZ 读取和设置 `Powered`，使用 D-Bus 通知并支持采样回退。 [Windows Radio API](https://learn.microsoft.com/en-us/uwp/api/windows.devices.radios.radio)
+- macOS、iOS、tvOS、watchOS 和 visionOS 通过 CoreBluetooth 读取和监听状态。宿主声明 `NSBluetoothAlwaysUsageDescription` 并保持主事件循环运行。系统开关控制返回 `UNSUPPORTED`。 [CoreBluetooth 状态](https://developer.apple.com/documentation/corebluetooth/cbmanagerstate)
+- Android 和 Wear OS 通过系统特性判断硬件，通过广播跟踪开关。直接关闭仅在系统和授权允许的旧版本可用，Android 13 及以上本适配器返回 `UNSUPPORTED`。开启在可见宿主中提交系统确认，Android 12 及以上读取和控制可能需要 `BLUETOOTH_CONNECT`。 [Android 蓝牙设置](https://developer.android.com/develop/connectivity/bluetooth/setup)
+- HarmonyOS 从 API 13 起动态使用 NDK 读取并支持采样订阅。安装包的 `share/nxr/platform/harmonyos-host/bluetooth.ets` 提供 `PlatformBluetoothHost`。应用在自己的 Node-API 模块导出 `BindHarmonyBluetooth` 和 `ReportHarmonyBluetoothState`，将两个函数传入该宿主类。宿主申请 `ohos.permission.ACCESS_BLUETOOTH`，在前后台切换时调用 `SetForeground()`，销毁时调用 `Close()`。后台仍接收状态变化，系统确认开关请求由前台 Ability 提交。 [HarmonyOS NDK](https://developer.huawei.com/consumer/en/doc/harmonyos-references/capi-oh-bluetooth-h/) · [HarmonyOS ConnectivityKit](https://developer.huawei.com/consumer/en/doc/harmonyos-references/js-apis-bluetooth-access/)
+- 未提供适配器接口的运行环境返回 `UNSUPPORTED`。读取受权限限制时返回 `PERMISSION_DENIED`，服务暂时不可用时返回 `UNAVAILABLE`。
+
 ## 文件监控
 
 Windows、Linux 和 macOS 支持 `WatchFiles()`。其他平台的 `Query(Capability::FILE_WATCH)` 和 `WatchFiles()` 直接返回 `UNSUPPORTED`。
@@ -284,6 +303,8 @@ auto watch = system->WatchFiles(
 Windows 使用 `ReadDirectoryChangesW` 和 IOCP，Linux 使用 inotify，macOS 使用 FSEvents。Linux 递归监听会注册真实子目录，目录结构变化或事件队列溢出时会重建监听。适配器会在原生通知后合并扫描，同时按 `interval_` 定期核对，默认间隔为 250 毫秒。原生注册暂不可用时继续通过扫描检测变化，并自动重试注册。
 
 已有条目用作基线。重命名按旧路径删除和新路径创建报告。能获取文件标识时，同路径的文件替换报修改。目录替换会先报告旧目录及监控范围内的子项删除，再报告新目录及其子项创建。监控路径暂时消失时，订阅会绑定到最近存在的上级目录，并独立核对目录身份以便及时恢复。两次扫描之间的变化可能合并，短暂创建后立即删除的条目可能没有回调。扫描失败会报告 `ERROR` 并保留最近一次完整快照供重试使用。
+
+需要限制大型目录的快照大小时，使用 `WatchFilesWithLimit(path, callback, options, maxSnapshotEntries)`。每份快照的条目数包含根路径，传 `0` 沿用现有行为。初次扫描超限直接返回 `RESOURCE_EXHAUSTED`，后续超限通过 `ERROR` 回调报告，回到上限内后与最近一次完整快照比较。Linux 的递归 inotify 注册也遵守这个上限。超过预算会释放部分注册，由采样继续检测并按原有间隔尝试恢复原生监听。
 
 在各桌面系统上可分别运行 `xmake test -P components/platform platform_file_watch_tests/file_changes` 和 `xmake test -P components/platform platform_file_watch_tests/native_notifications`。原生通知测试使用 30 秒的扫描周期，验证递归事件、新建子目录以及同路径替换目录的回调。
 
@@ -417,7 +438,7 @@ xmake build -P components/platform platform_backend
 
 如果 SDK 将 libc++ 头文件放在 `native/llvm/include/libcxx-ohos/include/c++/v1` 且编译器无法自动找到该目录，可在配置时通过 `--cxflags` 添加对应的 `-isystem` 搜索路径。
 
-本实现包含基础系统信息、内存、临时目录、存储空间、系统时钟，以及动态可用的原生 NDK 电量和外部供电（API 13）与媒体音量读取（API 20）。蓝牙、Wi‑Fi、屏幕亮度、日历与提醒仍需接入 ArkTS 宿主桥接，当前能力查询返回不支持。鸿蒙旧机型的 Android 兼容运行和 HarmonyOS NDK 目标分开验收。
+本实现包含基础系统信息、内存、临时目录、存储空间、系统时钟，以及动态可用的原生 NDK 蓝牙状态、电量和外部供电（API 13）与媒体音量读取（API 20）。蓝牙原生通知与开关确认通过 [ArkTS 宿主](#蓝牙) 接入。Wi‑Fi、屏幕亮度、日历与提醒当前返回 `UNSUPPORTED`。鸿蒙旧机型的 Android 兼容运行和 HarmonyOS NDK 目标分开验收。
 
 鸿蒙桌面快捷方式需要 Stage 模型宿主接入一次。SDK 安装后的 `share/nxr/platform/harmonyos-host/desktop-shortcuts.ets` 提供 `CreateDesktopShortcutHandler`，由前台 `UIAbility` 传入上下文、沙盒内不超过 100 KB 的 PNG 或 WebP 图标路径和最终结果回调。应用已有的 Node-API 模块链接同一个 `NXR::platform_backend`，使用 `<platform/backend/impls/harmonyos/host/desktop-shortcut-binding.h>` 中的 `BindHarmonyDesktopShortcuts` 暴露绑定入口，并传入 ArkTS 处理函数和 `SupportsDesktopShortcutLookup()` 的结果。ArkTS 宿主使用 API 24 或以上 SDK 编译，按运行时实际功能查询。传入工厂返回的 `null` 表示设备不支持，Ability 离开前台时传入 `undefined` 解除绑定。业务层仍调用统一的 `CreateDesktopShortcut()` 和 `HasDesktopShortcut()`。宿主创建回调收到 AppGallery Kit 的最终结果码，零表示系统确认已添加。 [HarmonyOS AppGallery Kit](https://developer.huawei.com/consumer/en/doc/harmonyos-references/store-productviewmanager/)
 
@@ -425,26 +446,55 @@ xmake build -P components/platform platform_backend
 
 桌面目标可用 `xmake test -P components/platform --group=platform-release` 执行发布测试组。Linux 托盘可用 `--nxr_platform_linux_tray=required` 在配置时要求 GIO，发布测试也会要求私有 D-Bus 集成通过。默认值 `auto` 按依赖启用，`disabled` 关闭 Linux 托盘构建。
 
+### 逐模块验收
+
+- **系统、目录、环境变量与存储**运行 `platform_tests/platform`、`directories`、`environment`、`resources` 和独立 SDK 消费测试。WASI 额外检查映射目录和访问失败。系统分发、设置和电源操作应在目标会话检查能力和权限，常规发布测试只验证无副作用的路径。
+- **进程与单实例**运行 `platform_tests/platform`，核对 PID 顺序、当前进程元数据、并发锁和非法路径拒绝。Linux 从同一个 `/proc` 描述符读取进程目录和元数据，减少每项记录的路径分配。测试也会主动耗尽描述符，验证枚举返回 `RESOURCE_EXHAUSTED`。
+- **状态和硬件**运行 `status_accuracy`、`peripherals`、`network_interfaces`、`unsupported`、`read_recovery` 和 `resource_recovery`。鼠标位置、剪贴板、USB、耳麦、摄像头、蓝牙、Wi‑Fi、显示、时钟及输入法的实际权限和硬件变化仍由目标会话验证。Linux 有独立 BlueZ、输入法和电量用例。
+- **文件监控**运行 `file_changes`、`native_notifications`、`retired_callbacks`、`cancel_drain` 和 `resource_churn`，覆盖创建、修改、删除、原生后端、取消与资源回收。Windows 在原生 Windows 会话验证 IOCP，同一安装包也可在兼容环境验证回退路径。
+- **全局输入、快捷键和托盘**运行 `global_input`、`background_shortcut`、`platform-linux-x11` 和 `status_notifier`。涉及授权、桌面协议或无焦点交付的行为要在对应的真实桌面会话复查。
+- **桌面快捷方式和登录自启动**运行 `desktop_shortcut`、`platform_tests/platform`，再分别运行 macOS 签名应用登录项和 Android 模拟器快捷方式用例。HarmonyOS 还需验收带 ArkTS 宿主的安装包。
+- **日历、提醒和本地通知**运行 `schedule_reentry`、`schedule_errors` 和 `reminder_reentry`。公共 API 将原生权限失败与内存不足转为 `PERMISSION_DENIED` 和 `RESOURCE_EXHAUSTED`，提交失败的用例会检查回调未被调用。授权界面、实际持久化和通知触发需要对应系统宿主。
+- **发布包和移植目标**通过 `verify-installed-sdk.py` 验证迁移后的 CMake 消费和不兼容版本拒绝。交叉链接、模拟器运行和真实硬件运行分别记录，各系统缺少的能力通过 `UNSUPPORTED` 返回。
+
 ### 热路径与专项测试
 
+- `xmake run -P components/platform platform_linux_system_benchmark` 测量 Linux 进程枚举和系统助手关闭输出后的回收延迟，输出进程数量、100 轮的中位数和 P95。支持 `pidfd` 的内核能直接通知助手退出，旧内核和限制该接口的宿主继续使用有截止时间的等待。 [Linux `pidfd_open` 说明](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)
 - 状态通知按主题查找监听者，通知分发过程中复用已发布的监听者快照。一条原生唤醒回调失败时，其他监听者仍会收到通知。状态事件移动新旧快照，时钟额外保留用于漂移判断的最近采样值。全局输入、快捷键和托盘只在队列由空变为非空时唤醒工作线程。
 - 文件监控交替复用两块快照缓冲区。扫描后按路径排序，再做线性差异比较。扫描失败时继续保留最近完整快照。Linux 进程与挂载清单直接借用 procfs 字段解析，跳过逐字段字符串分配。
+- `platform_file_watch_tests/resource_churn` 在有 256 个文件的目录上重复创建、触发和取消并行监听。运行 `xmake run -P components/platform platform_file_watch_tests --stress 250` 可执行更长的压力测试，报告所有并发监听完成单次交付的 P95 延迟，以及首轮和末轮清理后的进程句柄或文件描述符数量。兼容运行时缺少有效计数时会标明不可用。观测结果取决于本机文件系统、系统调度和采样间隔。
 - `platform_status_relay_tests/status_relay` 验证不同主题的隔离、回调异常、回调内重新注册和并发分发。运行 `xmake run -P components/platform platform_status_relay_tests --benchmark` 可测量单主题和十六主题已注册时，每次分发的中位开销。该基准只测进程内分发。
 - `platform_desktop_shortcut_tests/desktop_shortcut` 验证真实快捷方式文件的目标、查询、同名冲突和并发创建。Android 用 `sh benchmark/platform/verify-android-desktop-shortcut.sh <SDK 安装目录> <模拟器序列号>` 验证确认前后和旧系统的查询结果。
 
 ### SDK 与平台验收
 
-安装后可用独立消费项目验证 SDK。桌面使用本机工具链，交叉构建时为 CMake 指定与 SDK 一致的目标工具链。冒烟测试连续创建和释放 8 个后端，逐次确认时钟订阅交付初始快照、取消后释放回调对象，并检查文件监控的能力查询和错误返回是否一致。
+SDK 当前版本为 `0.1.0`，通过 `find_package(NXRPlatform 0.1 CONFIG REQUIRED)` 选择同一发布系列内满足要求的补丁版本。已安装的 C++ SDK 和消费程序使用兼容的目标架构、编译器 ABI 和 C++ 运行库。附带 Common 静态库的构建需要同一目标的 Abseil 20260817 CMake 包。Android 使用同一套 NDK 的 `c++_shared`，并用 `OperatingSystem::ANDROID_OS` 避开 NDK CMake 工具链定义的 `ANDROID` 宏。
+
+独立消费项目可验证 SDK。桌面使用本机工具链，交叉构建时为 CMake 指定与 SDK 一致的目标工具链。冒烟测试调用 `IsCurrentSystemSupported()`，连续创建和释放 8 个后端，逐次确认时钟订阅交付初始快照、取消后释放回调对象，并检查文件监控的能力查询和错误返回是否一致。
 
 ```sh
-cmake -S benchmark/tests/platform-sdk-consumer -B /path/to/smoke-build -DCMAKE_PREFIX_PATH=/path/to/sdk
+cmake -S benchmark/tests/platform-sdk-consumer -B /path/to/smoke-build \
+    '-DCMAKE_PREFIX_PATH=/path/to/sdk;/path/to/abseil'
 cmake --build /path/to/smoke-build
 ctest --test-dir /path/to/smoke-build --output-on-failure
 ```
 
 当交叉工具链只从目标搜索根目录查找包时，传入 `-DNXRPlatform_DIR=/path/to/target-sdk/lib/cmake/NXRPlatform` 可直接指定目标架构的安装包。
 
+`platform-sdk.yml` 在 Windows、macOS 和 Linux 运行原生发布测试，并验证迁移到新路径的 SDK 可以独立链接和执行。Linux 额外运行私有 X11 和 D-Bus 测试。Android CI 交叉构建并验证 ARM64 消费程序链接。手动运行该工作流可下载通过对应检查的 SDK。会话、系统权限及硬件相关情形由相应的宿主和设备用例验证。
+
+在本机桌面会话中可通过同一个入口执行安装、独立消费和发布测试。
+
+```sh
+python3 benchmark/run-clean.py -P components/platform -m release \
+    --abseil_root=/path/to/abseil -- \
+    python3 benchmark/platform/verify-installed-sdk.py --group=platform-release \
+    --cmake-arg=-DCMAKE_PREFIX_PATH=/path/to/abseil
+```
+
 WASI Preview 1 可用 `node benchmark/platform/verify-wasi-sdk.cjs /path/to/platform_sdk_consumer` 运行同一个消费程序。验收覆盖宿主环境、映射目录内的临时文件和应用数据写入、`HOME` 回退，以及相对或未映射的目录。
+
+Emscripten 使用目标平台编译的 Abseil 和 SDK。运行 `verify-installed-sdk.py` 时传入 Emscripten 的 CMake 工具链、`absl_DIR` 和指向 Node 的 `CMAKE_CROSSCOMPILING_EMULATOR`。CTest 会运行公共 API 和虚拟文件系统目录两组用例。
 
 如果 WASI 编译器未自动找到 `cstddef`，为 xmake 和消费项目的 C++ 编译配置传入与各自目标三元组对应的 libc++ 头文件目录，例如 WASI SDK 29 的 `share/wasi-sysroot/include/wasm32-wasip1/c++/v1`。
 

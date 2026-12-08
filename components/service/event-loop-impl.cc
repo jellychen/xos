@@ -7,8 +7,8 @@
 #include "protocol/dns/dns-wire.h"
 #include "protocol/ntp/ntp.h"
 
-#include "../../common/functional/scope-exit.h"
-#include "../../common/strings/utf8.h"
+#include "common/functional/scope-exit.h"
+#include "common/strings/utf8.h"
 
 #include <algorithm>
 #include <climits>

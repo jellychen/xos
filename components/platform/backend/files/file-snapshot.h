@@ -9,6 +9,7 @@
 #include "../result.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -70,6 +71,7 @@ using FileSnapshot = std::vector<std::pair<std::filesystem::path, FileEntry>>;
  * @param root Absolute watch path. A missing root produces an empty snapshot.
  * @param recursive Whether to include nested entries in real directories.
  * @param snapshot Reusable output buffer. Only usable if the scan succeeds.
+ * @param maxEntries Maximum entries to retain including the root, or zero for unlimited.
  * @param stop Cancellation checked between filesystem operations.
  * @return Success after a complete scan or a portable error.
  */
@@ -77,6 +79,7 @@ using FileSnapshot = std::vector<std::pair<std::filesystem::path, FileEntry>>;
     const std::filesystem::path& root,
     bool                         recursive,
     FileSnapshot&                snapshot,
+    std::size_t                  maxEntries,
     std::stop_token              stop = {});
 
 }  // namespace XOS::Platform::Internal

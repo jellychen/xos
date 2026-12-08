@@ -20,21 +20,32 @@ target("lanhello")
     add_includedirs("..", {public = true})
     add_headerfiles("(api-config.h)", "(cancellation.h)", "(device.h)", "(discovery.h)",
         "(lanhello.h)", "(scan-result.h)", "(scan-task.h)", {prefixdir = "lanhello"})
-    add_files("discovery.cc", "scan-task.cc")
+    add_files("cancellation.cc", "discovery.cc", "scan-dispatch.cc", "scan-task.cc")
 
     if native then
         set_exceptions("cxx")
-        add_deps("common")
+        if has_config("lanhello_only") then
+            -- Use the same Common implementations without configuring its unrelated packages.
+            add_files("../../common/numerics/secure-random.cc", "../../common/strings/utf8.cc",
+                "../../common/uuid/uuid.cc")
+        else
+            add_deps("common")
+        end
         add_defines("XOS_LANHELLO_NATIVE")
-        add_files("browse-cache.cc", "dns-wire.cc", "interface.cc", "lanhello.cc", "transport.cc")
+        add_files("browse-cache.cc", "dns-wire.cc", "interface.cc", "io-wakeup.cc", "lanhello.cc",
+            "publication.cc", "scan-reactor.cc", "transport.cc")
         if windows then
             add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
-            add_syslinks("ws2_32", "iphlpapi", {public = true})
+            add_syslinks("ws2_32", "iphlpapi", "bcrypt", {public = true})
+        elseif targets_os("haiku") then
+            add_syslinks("network", {public = true})
         elseif targets_os("linux", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly",
                           "aix", "solaris", "cygwin", "msys") then
             add_syslinks("pthread", {public = true})
             if targets_os("solaris") then
                 add_syslinks("socket", "nsl", {public = true})
+            elseif targets_os("aix") then
+                add_syslinks("ifaddrs", {public = true})
             end
         elseif targets_os("android") then
             add_syslinks("dl", {public = true})

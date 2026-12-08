@@ -64,10 +64,19 @@ void PendingPing::Delivery::RetireHandler() noexcept {
  * @throws std::bad_alloc If result or registration state cannot be allocated.
  */
 PendingPing::PendingPing(const StopToken& stop, const std::shared_ptr<Delivery>& delivery)
-    : result_(delivery ? std::nullopt : std::optional<std::promise<PingResult>>(std::in_place)),
+    : result_(delivery ? std::nullopt : std::optional<Completion<PingResult>>(std::in_place)),
       delivery_(delivery),
       cancellation_(stop, [this]() noexcept { Complete(PingStatus::CANCELLED); }) {
 }
+
+/**
+ * @brief Register cancellation for a probe with a typed endpoint.
+ * @param stop Cancellation token shared by the client's probes.
+ * @param completion Owned result endpoint.
+ */
+PendingPing::PendingPing(const StopToken& stop, Completion<PingResult> completion)
+    : result_(std::move(completion)),
+      cancellation_(stop, [this]() noexcept { Complete(PingStatus::CANCELLED); }) {}
 
 /**
  * @brief Transfer the future for a result-only subscription to the caller.

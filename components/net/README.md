@@ -204,7 +204,34 @@ api.ClearCookies();
 
 ### 异步回调与请求选项
 
-Net 的 HTTP、Ping、WebSocket 和异步抓包回调在进程内共用同一个后台线程，逐个执行。回调应尽快返回。等待另一个回调结束会阻塞该线程。UI 更新可交回应用的主线程。
+有异步 I/O 的操作提供两种用法。调用 `...Async()` 得到 C++ `std::future<T>`，由调用方决定何时取结果。调用 `...WithCallback()` 可以在完成时直接处理结果。两种入口使用同一个非阻塞传输，支持对应操作的超时和取消选项。
+
+```cpp
+#include <net/protocol/ntp/client.h>
+
+#include <iostream>
+
+auto future = Net::NtpClient::QueryAsync("127.0.0.1");
+
+Net::NtpClient::QueryWithCallback("127.0.0.1",
+    [](std::optional<Net::NtpSample> sample, std::exception_ptr error) {
+        if (error) {
+            try {
+                std::rethrow_exception(error);
+            } catch (const std::exception& reason) {
+                std::cerr << reason.what() << '\n';
+            }
+            return;
+        }
+        std::cout << static_cast<unsigned>(sample->stratum_) << '\n';
+    });
+```
+
+有返回值的回调接收 `std::optional<T>` 和 `std::exception_ptr`。成功时收到结果，失败时收到原始异常。只返回完成状态的操作，例如上传和下载到文件，回调只接收异常参数，成功时为空。回调接口返回的 `std::future<void>` 可忽略，也可用于等待回调返回并观察操作或回调异常。统一入口共用 8,192 个回调名额和 64 MiB 的待派发结果预算，满载时报告 `BACKPRESSURE`。
+
+HTTP 的 `RequestWithCallback()` 支持所有 HTTP 方法，`GetWithCallback()` 是 GET 快捷入口。已有的 HTTP 成功/错误双回调、WebSocket 事件、Ping 批量回调和 SSDP 回调重载也可继续使用。实时抓包通过 `NextAsync()` 或 `NextWithCallback()` 读取单包，通过 `CaptureAsync()` 或 `CaptureWithCallback()` 批量处理数据并观察结束。
+
+Net 各协议的异步回调在进程内共用同一个后台线程，逐个执行。回调应尽快返回。等待另一个回调结束会阻塞该线程。UI 更新可交回应用的主线程。
 
 用 `Net::Error::Kind()` 判断超时、取消、背压、HTTP 状态错误和文件写入失败等类别。对于带系统错误的 UDP、实时抓包和 HTTP 文件操作，`SystemCode()` 返回原始 `std::error_code`。例如，文件父目录不存在时，可以与 `std::errc::no_such_file_or_directory` 比较。
 
@@ -461,12 +488,13 @@ python3 -m pip install -r benchmark/net/tests/requirements.txt
 python3 benchmark/net/run.py release
 ```
 
-在测试用 Python 环境中执行。Windows 使用 `py -3`。脚本在构建前检查 Python 依赖和 `openssl`，再启用生产配置，运行 HTTP API 回归与五套协议用例。发布检查要求启用全部协议，并验证加密传输及 IPv6 回环。任一用例失败都会使命令返回非零状态。
+在测试用 Python 环境中执行。Windows 使用 `py -3`。脚本在构建前检查 Python 依赖和 `openssl`，再启用生产配置，运行 HTTP API、内存与文件下载回归，以及五套协议用例。发布检查要求启用全部协议，并验证加密传输及 IPv6 回环。任一用例失败都会使命令返回非零状态。
 
 也可以用 `xmake f -c -y --net_only=y --net_full=y -m release` 配置当前 Xmake 项目，再运行 `xmake run net_release_verify` 或下面的单套验收。此配置会重新解析依赖并复用匹配的已安装包。直接用 Xmake 时，可用 `NET_TEST_PYTHON` 指定装有测试依赖的 Python。
 
 ```sh
 NET_REQUIRE_TLS=1 xmake run net_http_test
+NET_REQUIRE_TLS=1 xmake run net_download_test
 NET_REQUIRE_TLS=1 xmake run net_protocol_test
 NET_REQUIRE_TLS_TRANSPORT=1 NET_REQUIRE_IPV6=1 xmake run net_transport_test
 xmake run net_secure_transfer_test

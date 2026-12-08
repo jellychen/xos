@@ -81,9 +81,15 @@ VulkanTransmissionTarget::~VulkanTransmissionTarget() {
  * @param commands Recording command buffer that receives the GPU work.
  * @param source Source image for the current pass.
  * @param clip Pixel bounds restricting writes to the destination.
+ * @param timingPool Optional elapsed-timestamp pool for GPU diagnosis.
+ * @param copyEnd Query separating the backdrop copy from the mip chain.
  */
-void VulkanTransmissionTarget::Capture(VkCommandBuffer commands, VkImage source, PixelRect clip)
-    const {
+void VulkanTransmissionTarget::Capture(
+    VkCommandBuffer commands,
+    VkImage         source,
+    PixelRect       clip,
+    VkQueryPool     timingPool,
+    std::uint32_t   copyEnd) const {
     constexpr auto transfer    = VK_PIPELINE_STAGE_TRANSFER_BIT;
     constexpr auto fragment    = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     constexpr auto write       = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -117,6 +123,9 @@ void VulkanTransmissionTarget::Capture(VkCommandBuffer commands, VkImage source,
         destination,
         1,
         &copy);
+    if (timingPool) {
+        vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timingPool, copyEnd);
+    }
     GenerateColorMipmaps(commands, image_, fragment);
 }
 

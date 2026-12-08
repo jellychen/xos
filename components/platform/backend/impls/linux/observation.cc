@@ -159,6 +159,7 @@ ObserveHelper(std::string_view command, const std::vector<std::string>& args, Si
  * @param fd Inotify instance that already observes the root directory.
  * @param root Directory at the top of the recursive scope.
  * @param mask Changes requested for each directory.
+ * @param maxEntries Maximum visited entries including the root, or zero for unlimited.
  * @param stop Cancellation checked before adding another directory.
  * @return True when the tree is covered. Failure leaves the caller on snapshot scanning.
  */
@@ -166,15 +167,19 @@ bool AddSubdirectoryWatches(
     int                          fd,
     const std::filesystem::path& root,
     std::uint32_t                mask,
+    std::size_t                  maxEntries,
     std::stop_token              stop) {
     namespace fs = std::filesystem;
     std::error_code                  error;
     fs::recursive_directory_iterator entry(root, error);
+    std::size_t                      visited = 1;
     for (const fs::recursive_directory_iterator end; !error && entry != end;
          entry.increment(error)) {
-        if (stop.stop_requested()) {
+        if (stop.stop_requested() || visited == maxEntries) {
+            // Closing the instance releases every partial registration before sampling resumes.
             return false;
         }
+        ++visited;
         const auto status = entry->symlink_status(error);
         if (error) {
             return false;
@@ -243,14 +248,16 @@ bool ReadDirectoryEvents(
  * @param filter Optional exact name whose changes are relevant to the observer.
  * @param recursive Whether to register real directories throughout the subtree.
  * @param stop Cancellation checked during recursive registration.
+ * @param maxEntries Maximum visited entries for recursive registration, or zero for unlimited.
  * @return The owning observation token, or null if native registration failed.
  */
 std::shared_ptr<DescriptorObservation> ObserveDirectory(
     const std::filesystem::path& path,
     SignalStatus                 signal,
-    std::string_view             filter    = {},
-    bool                         recursive = false,
-    std::stop_token              stop      = {}) {
+    std::string_view             filter     = {},
+    bool                         recursive  = false,
+    std::stop_token              stop       = {},
+    std::size_t                  maxEntries = 0) {
     if (path.empty() || stop.stop_requested()) {
         return nullptr;
     }
@@ -268,7 +275,7 @@ std::shared_ptr<DescriptorObservation> ObserveDirectory(
         return nullptr;
     }
     try {
-        if (recursive && !AddSubdirectoryWatches(fd, path, kMask, stop)) {
+        if (recursive && !AddSubdirectoryWatches(fd, path, kMask, maxEntries, stop)) {
             close(fd);
             return nullptr;
         }
@@ -439,6 +446,7 @@ std::shared_ptr<DescriptorObservation> ObserveInterfaceChanges(SignalStatus sign
  * @brief Uses inotify to wake the filesystem watcher for directory and subtree changes.
  * @param directory Existing directory to pass to inotify.
  * @param recursive Whether to register all non-symlink directories in the subtree.
+ * @param maxEntries Maximum entries checked while registering, or zero for unlimited.
  * @param signal Wake callback invoked by the Linux descriptor worker.
  * @param stop Cancellation checked when enumerating the directory tree.
  * @return Owning native registration, or an empty token when no watch can be attached.
@@ -446,9 +454,10 @@ std::shared_ptr<DescriptorObservation> ObserveInterfaceChanges(SignalStatus sign
 std::shared_ptr<void> ObserveFileChanges(
     const std::filesystem::path& directory,
     bool                         recursive,
+    std::size_t                  maxEntries,
     SignalStatus                 signal,
     std::stop_token              stop) {
-    return ObserveDirectory(directory, std::move(signal), {}, recursive, stop);
+    return ObserveDirectory(directory, std::move(signal), {}, recursive, stop, maxEntries);
 }
 #endif
 

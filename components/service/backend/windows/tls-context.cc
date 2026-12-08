@@ -7,7 +7,7 @@
 #include "identity.h"
 #include "tls-session.h"
 
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 namespace XOS::Service::Detail {
 namespace {

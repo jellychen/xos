@@ -7,7 +7,7 @@
 
 #include "win32-window.h"
 
-#include "../../../../../common/thread/backend/windows/run-loop.h"
+#include "common/thread/backend/windows/run-loop.h"
 
 #include <shellscalingapi.h>
 

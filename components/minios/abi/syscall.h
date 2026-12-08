@@ -390,6 +390,14 @@ enum class Syscall : uint64_t {
      * @brief Reads the round-robin quantum.
      */
     SCHED_RR_GET_INTERVAL,
+    /**
+     * @brief Creates a native thread with priority in x4 and detach state in x5.
+     */
+    CREATE_THREAD_SCHEDULED,
+    /**
+     * @brief Starts a process using the extended spawn attribute record in x5.
+     */
+    SPAWN_WITH_SCHEDULING,
 };
 
 // Positive error values returned negated by syscalls.

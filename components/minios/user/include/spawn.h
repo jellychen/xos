@@ -9,6 +9,7 @@
 #include "abi/spawn-actions.h"
 #include "abi/spawn-attributes.h"
 #include "user/include/features.h"
+#include "user/include/sched.h"
 #include "user/include/signal.h"
 
 #include "user/include/sys/types.h"
@@ -20,6 +21,8 @@ typedef struct MiniOSSpawnAttributes posix_spawnattr_t;
 #define POSIX_SPAWN_SETPGROUP MINIOS_SPAWN_SET_GROUP
 #define POSIX_SPAWN_SETSIGDEF MINIOS_SPAWN_SET_DEFAULT
 #define POSIX_SPAWN_SETSIGMASK MINIOS_SPAWN_SET_MASK
+#define POSIX_SPAWN_SETSCHEDPARAM MINIOS_SPAWN_SET_SCHED_PARAM
+#define POSIX_SPAWN_SETSCHEDULER MINIOS_SPAWN_SET_SCHED_POLICY
 #define POSIX_SPAWN_SETSID MINIOS_SPAWN_SET_SESSION
 
 /**
@@ -121,6 +124,43 @@ int posix_spawnattr_getflags(const posix_spawnattr_t* attributes, short* value)
  * @return Zero or a positive error number.
  */
 int posix_spawnattr_setflags(posix_spawnattr_t* attributes, short value) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the scheduling policy stored in spawn attributes.
+ * @param attributes Initialized spawn attributes.
+ * @param policy Receives the stored policy.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_getschedpolicy(const posix_spawnattr_t* attributes, int* policy)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Stores the policy for POSIX_SPAWN_SETSCHEDULER.
+ * @param attributes Initialized spawn attributes.
+ * @param policy Requested scheduling policy.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_setschedpolicy(posix_spawnattr_t* attributes, int policy) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads the static scheduling priority stored in spawn attributes.
+ * @param attributes Initialized spawn attributes.
+ * @param parameters Receives the stored priority.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_getschedparam(
+    const posix_spawnattr_t* attributes,
+    struct sched_param*      parameters) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Stores the priority for either of the spawn scheduling flags.
+ * @param attributes Initialized spawn attributes.
+ * @param parameters Requested priority, validated against the selected policy at spawn.
+ * @return Zero or a positive error number.
+ */
+int posix_spawnattr_setschedparam(
+    posix_spawnattr_t*        attributes,
+    const struct sched_param* parameters) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Reads the spawn process group.

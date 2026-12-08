@@ -79,6 +79,7 @@ void Changed(
  * @brief Opens a live FSEvents stream rooted at the selected directory.
  * @param directory Existing path used as the native subtree root.
  * @param recursive Requested scope filtered by the snapshot worker. FSEvents covers the subtree.
+ * @param maxEntries Snapshot budget. FSEvents registers one stream for the whole scope.
  * @param signal Worker wake callback invoked for native changes.
  * @param stop Cancellation checked before opening the stream.
  * @return Owning stream registration or an empty token when registration fails.
@@ -86,6 +87,7 @@ void Changed(
 std::shared_ptr<void> ObserveFileChanges(
     const std::filesystem::path& directory,
     [[maybe_unused]] bool        recursive,
+    [[maybe_unused]] std::size_t maxEntries,
     SignalStatus                 signal,
     std::stop_token              stop) {
     if (stop.stop_requested()) {

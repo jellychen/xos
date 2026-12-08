@@ -5,6 +5,9 @@
 
 #include "base64.h"
 
+#include <absl/strings/escaping.h>
+
+#include <array>
 #include <stdexcept>
 #include <utility>
 
@@ -12,37 +15,30 @@ namespace XOS::Common {
 namespace {
 
 /**
- * @brief Select the exact mapping for the requested alphabet.
- * @param alphabet Padded standard or unpadded URL variant.
- * @return Static string of the 64 symbols in index order.
+ * @brief Build a compile-time table mapping alphabet bytes to their six-bit values.
+ * @param symbols The 64 symbols in index order.
+ * @return Byte-indexed decoding table.
  */
-std::string_view SelectAlphabet(Base64Alphabet alphabet) noexcept {
-    return alphabet == Base64Alphabet::STANDARD
-               ? "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-               : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+consteval std::array<unsigned char, 256> MakeDecodeTable(std::string_view symbols) noexcept {
+    std::array<unsigned char, 256> table;
+    table.fill(0xff);
+    for (unsigned char digit = 0; digit < symbols.size(); ++digit) {
+        table[static_cast<unsigned char>(symbols[digit])] = digit;
+    }
+    return table;
 }
 
 /**
- * @brief Convert one alphabet byte into six payload bits.
- * @param byte Encoded input symbol.
- * @param alphabet Selected mapping.
- * @return Value 0–63 or -1 for a byte outside the alphabet.
+ * @brief Decode only symbols from the standard alphabet.
  */
-int DecodeSymbol(char byte, std::string_view alphabet) noexcept {
-    if (byte >= 'A' && byte <= 'Z') {
-        return byte - 'A';
-    }
-    if (byte >= 'a' && byte <= 'z') {
-        return byte - 'a' + 26;
-    }
-    if (byte >= '0' && byte <= '9') {
-        return byte - '0' + 52;
-    }
-    if (byte == alphabet[62]) {
-        return 62;
-    }
-    return byte == alphabet[63] ? 63 : -1;
-}
+constexpr auto kStandardDecode =
+    MakeDecodeTable("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+
+/**
+ * @brief Decode only symbols from the URL-safe alphabet.
+ */
+constexpr auto kUrlDecode =
+    MakeDecodeTable("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
 }  // namespace
 
@@ -55,34 +51,18 @@ int DecodeSymbol(char byte, std::string_view alphabet) noexcept {
  * @throws std::bad_alloc If output storage cannot be allocated.
  */
 std::string EncodeBase64(std::span<const std::uint8_t> bytes, Base64Alphabet alphabet) {
-    const auto  symbols  = SelectAlphabet(alphabet);
-    const auto  tail     = bytes.size() % 3;
-    const auto  tailSize = tail == 0 ? 0 : (alphabet == Base64Alphabet::STANDARD ? 4 : tail + 1);
-    std::string output;
-    if (tailSize > output.max_size() || bytes.size() / 3 > (output.max_size() - tailSize) / 4) {
+    if (bytes.empty()) {
+        return {};
+    }
+    const auto tail     = bytes.size() % 3;
+    const auto tailSize = tail == 0 ? 0 : (alphabet == Base64Alphabet::STANDARD ? 4 : tail + 1);
+    const auto maxSize  = std::string{}.max_size();
+    if (tailSize > maxSize || bytes.size() / 3 > (maxSize - tailSize) / 4) {
         throw std::length_error("Base64 text exceeds string capacity");
     }
-    output.reserve(bytes.size() / 3 * 4 + tailSize);
-
-    // The low bits of the accumulator hold the remaining payload. Unsigned wrap discards old bits.
-    std::uint32_t accumulator = 0;
-    unsigned int  bits        = 0;
-    for (const auto byte : bytes) {
-        accumulator = (accumulator << 8) | byte;
-        bits += 8;
-        while (bits >= 6) {
-            bits -= 6;
-            output.push_back(symbols[(accumulator >> bits) & 0x3f]);
-        }
-    }
-
-    if (bits != 0) {
-        output.push_back(symbols[(accumulator << (6 - bits)) & 0x3f]);
-        if (alphabet == Base64Alphabet::STANDARD) {
-            output.append(4 - output.size() % 4, '=');
-        }
-    }
-    return output;
+    const std::string_view input(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    return alphabet == Base64Alphabet::STANDARD ? absl::Base64Escape(input)
+                                                : absl::WebSafeBase64Escape(input);
 }
 
 /**
@@ -116,26 +96,38 @@ DecodeBase64(std::string_view text, std::size_t maxBytes, Base64Alphabet alphabe
     if (size > maxBytes || size > output.max_size()) {
         return Decoded::Failure(Base64Error::OUTPUT_TOO_LARGE);
     }
-    output.reserve(size);
-
-    // Reassemble complete bytes, rejecting misplaced padding and symbols from other alphabets.
-    const auto    symbols     = SelectAlphabet(alphabet);
-    std::uint32_t accumulator = 0;
-    unsigned int  bits        = 0;
-    for (const auto byte : text) {
-        const int value = DecodeSymbol(byte, symbols);
-        if (value < 0) {
+    output.resize(size);
+    const auto& digits = alphabet == Base64Alphabet::STANDARD ? kStandardDecode : kUrlDecode;
+    const auto  digit  = [&](std::size_t index) {
+        return digits[static_cast<unsigned char>(text[index])];
+    };
+    // Four lookups decode three bytes with a single validity check per complete group.
+    const auto  complete = text.size() - tail;
+    std::size_t written  = 0;
+    for (std::size_t index = 0; index < complete; index += 4) {
+        const unsigned a = digit(index);
+        const unsigned b = digit(index + 1);
+        const unsigned c = digit(index + 2);
+        const unsigned d = digit(index + 3);
+        if ((a | b | c | d) >= 64) {
             return Decoded::Failure(Base64Error::INVALID_ENCODING);
         }
-        accumulator = (accumulator << 6) | static_cast<unsigned int>(value);
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            output.push_back(static_cast<std::uint8_t>(accumulator >> bits));
-        }
+        output[written++] = static_cast<std::uint8_t>((a << 2) | (b >> 4));
+        output[written++] = static_cast<std::uint8_t>((b << 4) | (c >> 2));
+        output[written++] = static_cast<std::uint8_t>((c << 6) | d);
     }
-    if ((accumulator & ((1u << bits) - 1u)) != 0) {
-        return Decoded::Failure(Base64Error::INVALID_ENCODING);
+    if (tail != 0) {
+        const unsigned a      = digit(complete);
+        const unsigned b      = digit(complete + 1);
+        const unsigned c      = tail == 3 ? digit(complete + 2) : 0;
+        const bool     unused = tail == 3 ? (c & 3) != 0 : (b & 15) != 0;
+        if ((a | b | c) >= 64 || unused) {
+            return Decoded::Failure(Base64Error::INVALID_ENCODING);
+        }
+        output[written++] = static_cast<std::uint8_t>((a << 2) | (b >> 4));
+        if (tail == 3) {
+            output[written] = static_cast<std::uint8_t>((b << 4) | (c >> 2));
+        }
     }
     return Decoded::Success(std::move(output));
 }

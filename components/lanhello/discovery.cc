@@ -5,11 +5,13 @@
 
 #include "discovery.h"
 #include "lanhello.h"
+#include "scan-dispatch.h"
 #include "system-support.h"
+
+#include <utility>
 
 #if defined(XOS_LANHELLO_NATIVE)
 #include <limits>
-#include <new>
 #endif
 
 #if defined(XOS_LANHELLO_LEGACY_API)
@@ -75,20 +77,8 @@ Discovery::~Discovery() = default;
  * @param timeout Nonnegative discovery window.
  * @return Devices or the error that prevented discovery.
  */
-ScanResult Discovery::TryScan([[maybe_unused]] std::chrono::milliseconds timeout) const {
-#if defined(XOS_LANHELLO_NATIVE)
-    try {
-        return {Discover(timeout, Id()), {}};
-    } catch (const std::system_error& error) {
-        return {{}, error.code()};
-    } catch (const std::invalid_argument&) {
-        return {{}, std::make_error_code(std::errc::invalid_argument)};
-    } catch (const std::bad_alloc&) {
-        return {{}, std::make_error_code(std::errc::not_enough_memory)};
-    }
-#else
-    return {{}, std::make_error_code(std::errc::operation_not_supported)};
-#endif
+ScanResult Discovery::TryScan(std::chrono::milliseconds timeout) const {
+    return ScanAsync(timeout).GetResult();
 }
 
 #if defined(XOS_LANHELLO_LEGACY_API)
@@ -107,12 +97,22 @@ std::vector<Device> Discovery::Scan(std::chrono::milliseconds timeout) const {
 /**
  * @brief Start an independently owned scan.
  * @param timeout Time allowed for the scan.
- * @return Task owning an asynchronous scan, or an already completed unsupported result.
- * @throws std::invalid_argument If a native scan's timeout is negative.
- * @throws std::system_error If a native scan worker cannot be started.
+ * @return Task completed by the shared I/O loop or an inline result.
  */
 ScanTask Discovery::ScanAsync(std::chrono::milliseconds timeout) const {
     return ScanTask(timeout, Id());
+}
+
+/**
+ * @brief Submit a callback-based scan with an independently owned cancellation handle.
+ * @param callback Completion callback, transferred to the reactor when submitted.
+ * @param timeout Maximum discovery window.
+ * @return Handle that can cancel the scan until completion.
+ */
+Cancellation Discovery::ScanAsync(ScanCallback callback, std::chrono::milliseconds timeout) const {
+    Cancellation cancel;
+    Detail::SubmitScan(timeout, Id(), cancel, std::move(callback), true);
+    return cancel;
 }
 
 /**

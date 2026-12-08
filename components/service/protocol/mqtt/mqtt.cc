@@ -5,7 +5,7 @@
 
 #include "mqtt.h"
 
-#include "../../../../common/strings/utf8.h"
+#include "common/strings/utf8.h"
 
 namespace XOS::Service::Detail {
 namespace {

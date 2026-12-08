@@ -7,7 +7,7 @@
 #include "link-payload.h"
 #include "packet-decoder.h"
 
-#include <common/memory/endian.h>
+#include "common/memory/endian.h"
 #include <utility>
 
 namespace Net::Detail {

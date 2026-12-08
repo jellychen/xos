@@ -17,7 +17,6 @@
 namespace XOS::Nerion {
 
 class SceneView;
-class Scene;
 
 namespace Detail {
 
@@ -37,13 +36,13 @@ struct IndirectHistory {
     /**
      * @brief Projection and world-space camera position used to record the atlas.
      */
-    Matrix projection_{1};
+    Matrix    projection_{1};
     glm::vec3 eye_{};
 
     /**
      * @brief Source scene and visible layers whose opaque surfaces produced the history.
      */
-    const Scene* scene_{};
+    std::uint64_t scene_id_{};
     std::uint32_t layers_{};
 
     /**
@@ -55,11 +54,6 @@ struct IndirectHistory {
      * @brief Full-resolution extent used to locate the centers of the reduced samples.
      */
     PixelSize extent_{};
-
-    /**
-     * @brief Last accepted index of the short deterministic sample-rotation sequence.
-     */
-    unsigned sample_{};
 };
 
 /**
@@ -71,7 +65,9 @@ struct IndirectHistory {
  * @return Staged history to publish only when the device accepts the submission.
  */
 [[nodiscard]] IndirectHistory AppendIndirectHistory(
-    Frame& frame, DrawPass& draw, const SceneView& view,
+    Frame&                                frame,
+    DrawPass&                             draw,
+    const SceneView&                      view,
     const std::optional<IndirectHistory>& previous);
 
 }  // namespace Detail

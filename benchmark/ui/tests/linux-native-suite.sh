@@ -81,6 +81,8 @@ run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c
 
 run "X11 resize bursts" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-resize-burst
+run "X11 transparent CPU and GPU" xvfb-run -a -s "$display_options" timeout 20s \
+    "$tests" --native-x11-layered
 run "X11 wheel input" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-scroll
 if [ -n "$x11_high_resolution_wheel" ]; then
@@ -92,6 +94,7 @@ fi
 run "X11 and Wayland native keyboard input" sh "$sources/linux-native-input.sh" "$tests"
 run "Wayland text-input-v3" sh "$sources/wayland-ime.sh" "$tests" "$xdg_shell" "$text_input"
 run "Wayland configure CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu
+run "Wayland transparent CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu --layered
 run "Wayland GPU request with CPU fallback" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" gpu
 run "Wayland 2x native EGL and GPU tiles" sh "$sources/wayland-native-tiles.sh" "$tests"
 if [ -n "$x11_display" ]; then

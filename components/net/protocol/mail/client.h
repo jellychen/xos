@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_MAIL_CLIENT_H
 #define NXR_NET_PROTOCOL_MAIL_CLIENT_H
 
+#include "core/async-callback.h"
 #include "core/stop-token.h"
 #include "options.h"
 
@@ -60,6 +61,22 @@ public:
         std::string_view                  message,
         Net::StopToken                   stop = {}) const;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param sender SMTP envelope sender copied before returning.
+     * @param recipients SMTP envelope addresses copied before returning.
+     * @param message Complete RFC 5322 message copied before returning.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> SendWithCallback(
+        std::string_view sender,
+        std::span<const std::string_view> recipients,
+        std::string_view message,
+        AsyncCallback<void> onComplete,
+        Net::StopToken stop = {}) const;
+
 #endif
 
 #if !defined(NXR_NET_HAS_IMAP) || NXR_NET_HAS_IMAP
@@ -76,6 +93,16 @@ public:
      * @return Future for the raw IMAP LIST response lines.
      */
     [[nodiscard]] std::future<std::string> ListImapAsync(Net::StopToken stop = {}) const;
+
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> ListImapWithCallback(
+        AsyncCallback<std::string> onComplete,
+        Net::StopToken stop = {}) const;
 
     /**
      * @brief Retrieve an IMAP message by UID. The server may mark the message as seen.
@@ -101,6 +128,20 @@ public:
         std::string_view mailbox = "INBOX",
         Net::StopToken  stop    = {}) const;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param uid Nonzero message UID within the chosen mailbox.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param mailbox Server mailbox name, copied before returning.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> FetchImapWithCallback(
+        std::uint32_t uid,
+        AsyncCallback<std::string> onComplete,
+        std::string_view mailbox = "INBOX",
+        Net::StopToken stop = {}) const;
+
 #endif
 
 #if !defined(NXR_NET_HAS_POP3) || NXR_NET_HAS_POP3
@@ -117,6 +158,16 @@ public:
      * @return Future for the raw POP3 LIST response lines.
      */
     [[nodiscard]] std::future<std::string> ListPop3Async(Net::StopToken stop = {}) const;
+
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> ListPop3WithCallback(
+        AsyncCallback<std::string> onComplete,
+        Net::StopToken stop = {}) const;
 
     /**
      * @brief Retrieve a POP3 message by its current mailbox number.
@@ -137,9 +188,79 @@ public:
         std::uint32_t   messageNumber,
         Net::StopToken stop = {}) const;
 
+    /**
+     * @brief Start the operation and report its outcome on the shared Net callback thread.
+     * @param messageNumber Nonzero message number from the server's listing.
+     * @param onComplete Owned callback for the completed outcome.
+     * @param stop Optional cancellation token.
+     * @return Future settled after the callback returns, carrying any operation or callback failure.
+     */
+    std::future<void> FetchPop3WithCallback(
+        std::uint32_t messageNumber,
+        AsyncCallback<std::string> onComplete,
+        Net::StopToken stop = {}) const;
+
 #endif
 
 private:
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param sender SMTP envelope sender copied before returning.
+     * @param recipients SMTP envelope addresses copied before returning.
+     * @param message Complete RFC 5322 message copied before returning.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartSend(
+        std::string_view sender,
+        std::span<const std::string_view> recipients,
+        std::string_view message,
+        Net::StopToken stop,
+        Detail::Completion<void> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartListImap(
+        Net::StopToken stop,
+        Detail::Completion<std::string> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param uid Nonzero message UID within the chosen mailbox.
+     * @param mailbox Server mailbox name, copied before returning.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartFetchImap(
+        std::uint32_t uid,
+        std::string_view mailbox,
+        Net::StopToken stop,
+        Detail::Completion<std::string> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartListPop3(
+        Net::StopToken stop,
+        Detail::Completion<std::string> completion) const;
+
+    /**
+     * @brief Submit with the selected completion.
+     * @param messageNumber Nonzero message number from the server's listing.
+     * @param stop Optional cancellation token.
+     * @param completion Owned result endpoint.
+     */
+    void StartFetchPop3(
+        std::uint32_t messageNumber,
+        Net::StopToken stop,
+        Detail::Completion<std::string> completion) const;
+
 
     /**
      * @brief Immutable account configuration shared with outstanding operations.

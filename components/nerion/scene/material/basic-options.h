@@ -7,6 +7,7 @@
 #define NXR_SCENE_MATERIAL_BASIC_OPTIONS_H
 
 #include "../texture.h"
+#include "environment-parameters.h"
 
 // Keep the legacy enumerator valid under any include order without changing Win32's macro.
 #pragma push_macro("OPAQUE")
@@ -82,6 +83,19 @@ struct MeshBasicOptions {
      * @brief Interpolate between full irradiance at zero and the authored AO at one.
      */
     float ao_map_intensity_{1.0f};
+
+    /**
+     * @brief Optional cube reflection or refraction applied after baked irradiance.
+     * @details Set environment_.env_map_ to a CubeTexture or CubeRenderTarget::GetTexture().
+     *          Configure the blend, orientation and strength on the same settings object.
+     */
+    MeshEnvironmentParameters environment_{};
+
+    /**
+     * @brief Multiply the environment blend by the red channel of this optional texture.
+     * @details Choose a linear data texture. Its UV selector and transform are independent.
+     */
+    std::shared_ptr<const Texture> specular_map_;
 };
 
 }  // namespace XOS::Nerion

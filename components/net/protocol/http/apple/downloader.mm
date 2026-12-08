@@ -1,14 +1,15 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+#include "core/completion.h"
 #include "protocol/http/client.h"
 #include "protocol/http/completion.h"
 #include "protocol/http/downloader.h"
 #include "protocol/http/fields.h"
 #include "core/callback-pool.h"
 #include "core/payload-reservation.h"
-#include <common/files/atomic-file-writer.h>
-#include <common/files/util.h>
+#include "common/files/atomic-file-writer.h"
+#include "common/files/util.h"
 
 #include <algorithm>
 #include <charconv>
@@ -175,7 +176,7 @@ struct CancelTask {
 
 struct HttpOperation final {
     using ResultHandler = std::function<void(Response, std::exception_ptr)>;
-    using Completion = std::variant<std::promise<Response>, std::promise<void>,
+    using Completion = std::variant<Detail::Completion<Response>, Detail::Completion<void>,
                                     std::shared_ptr<HttpCompletion>, ResultHandler>;
 
     std::filesystem::path destination;
@@ -321,7 +322,7 @@ struct HttpOperation final {
             } else if (auto* handler = std::get_if<ResultHandler>(&completion)) {
                 (*handler)(std::move(response), {});
             } else {
-                std::get<std::promise<Response>>(completion).set_value(std::move(response));
+                std::get<Detail::Completion<Response>>(completion).set_value(std::move(response));
             }
             return;
         }
@@ -331,7 +332,7 @@ struct HttpOperation final {
         CheckFile(staged.Publish(), "Publish HTTP download");
         writer.reset();
         receive.Reset();
-        std::get<std::promise<void>>(completion).set_value();
+        std::get<Detail::Completion<void>>(completion).set_value();
     }
 
     void Complete(NSError* error) {
@@ -346,10 +347,10 @@ struct HttpOperation final {
                 (*callbacks)->Fail(std::current_exception());
             } else if (auto* handler = std::get_if<ResultHandler>(&completion)) {
                 (*handler)({}, std::current_exception());
-            } else if (auto* memory = std::get_if<std::promise<Response>>(&completion)) {
+            } else if (auto* memory = std::get_if<Detail::Completion<Response>>(&completion)) {
                 memory->set_exception(std::current_exception());
             } else {
-                std::get<std::promise<void>>(completion).set_exception(std::current_exception());
+                std::get<Detail::Completion<void>>(completion).set_exception(std::current_exception());
             }
         }
     }
@@ -580,19 +581,29 @@ public:
     std::future<T> Submit(Method method, std::string_view url, std::string_view body,
                           const RequestOptions& options, const std::filesystem::path* destination = nullptr,
                           bool download = false) {
+        try {
+            return Detail::SubmitFuture<T>([&](auto completion) {
+                SubmitOperation(method, url, body, options, std::move(completion), destination, download);
+            });
+        } catch (...) {
+            std::promise<T> rejected;
+            auto future = rejected.get_future();
+            rejected.set_exception(std::current_exception());
+            return future;
+        }
+    }
+
+    /**
+     * @brief Submit a request with either a promise or callback result endpoint.
+     */
+    void SubmitOperation(
+        Method method, std::string_view url, std::string_view body, const RequestOptions& options,
+        Detail::HttpOperation::Completion completion,
+        const std::filesystem::path* destination = nullptr, bool download = false) {
         @autoreleasepool {
-            try {
-                auto [request, operation] = Prepare(method, url, body, options, std::promise<T>{},
-                                                    destination, download);
-                auto future = std::get<std::promise<T>>(operation->completion).get_future();
-                Enqueue(request, std::move(operation));
-                return future;
-            } catch (...) {
-                std::promise<T> rejected;
-                auto future = rejected.get_future();
-                rejected.set_exception(std::current_exception());
-                return future;
-            }
+            auto [request, operation] = Prepare(
+                method, url, body, options, std::move(completion), destination, download);
+            Enqueue(request, std::move(operation));
         }
     }
 
@@ -769,6 +780,38 @@ std::future<Response> HttpDownloader::DownloadToMemoryAsync(
 std::future<void> HttpDownloader::DownloadToFileAsync(
     std::string_view url, const std::filesystem::path& destination, RequestOptions options) {
     return impl_->Submit<void>(Method::GET, url, {}, options, &destination, true);
+}
+
+/**
+ * @brief Dispatch the response or the original URLSession error.
+ */
+std::future<void> Client::RequestWithCallback(
+    Method method, std::string_view url, AsyncCallback<Response> callback,
+    std::string_view body, RequestOptions options) {
+    return Detail::SubmitCallback<Response>(std::move(callback), [&](auto completion) {
+        impl_->SubmitOperation(method, url, body, options, std::move(completion));
+    });
+}
+
+/**
+ * @brief Dispatch an owned in-memory download or its original error.
+ */
+std::future<void> HttpDownloader::DownloadToMemoryWithCallback(
+    std::string_view url, AsyncCallback<Response> callback, RequestOptions options) {
+    return Detail::SubmitCallback<Response>(std::move(callback), [&](auto completion) {
+        impl_->SubmitOperation(Method::GET, url, {}, options, std::move(completion), nullptr, true);
+    });
+}
+
+/**
+ * @brief Dispatch completion once the local file download is settled.
+ */
+std::future<void> HttpDownloader::DownloadToFileWithCallback(
+    std::string_view url, const std::filesystem::path& destination,
+    AsyncCallback<void> callback, RequestOptions options) {
+    return Detail::SubmitCallback<void>(std::move(callback), [&](auto completion) {
+        impl_->SubmitOperation(Method::GET, url, {}, options, std::move(completion), &destination, true);
+    });
 }
 
 }  // namespace Net

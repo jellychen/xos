@@ -5,7 +5,7 @@
 
 #include "color-lut.h"
 #include "../scene/texture.h"
-#include "../../../common/files/util.h"
+#include "common/files/util.h"
 
 #include <glm/gtc/packing.hpp>
 

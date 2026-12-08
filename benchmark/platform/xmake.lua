@@ -28,9 +28,11 @@ if is_plat("macosx", "windows", "mingw", "linux", "iphoneos", "watchos", "applet
             add_tests("retired_callbacks", {group = "platform-release", timeout = 15, runargs = {"--retired-callbacks"}})
             add_tests("cross_cancel", {group = "platform-release", timeout = 15, runargs = {"--cross-cancel"}})
             add_tests("schedule_reentry", {group = "platform-release", timeout = 15, runargs = {"--schedule-reentry"}})
+            add_tests("schedule_errors", {group = "platform-release", timeout = 15, runargs = {"--schedule-errors"}})
             add_tests("reminder_reentry", {group = "platform-release", timeout = 15, runargs = {"--reminder-reentry"}})
             add_tests("subscription_reentry", {group = "platform-release", timeout = 15, runargs = {"--subscription-reentry"}})
             add_tests("read_recovery", {group = "platform-release", timeout = 15, runargs = {"--read-recovery"}})
+            add_tests("resource_recovery", {group = "platform-release", timeout = 15, runargs = {"--resource-recovery"}})
             add_tests("clock_extremes", {group = "platform-release", timeout = 15, runargs = {"--clock-extremes"}})
             add_tests("cancel_drain", {group = "platform-release", timeout = 20, runargs = {"--cancel-drain"}})
             add_tests("cancel_registration", {group = "platform-release", timeout = 15, runargs = {"--cancel-registration"}})
@@ -115,7 +117,11 @@ if is_plat("macosx", "windows", "mingw", "linux") then
         set_default(false)
         add_deps("platform_backend")
         add_files("../tests/platform-file-watch-tests.cc")
+        if is_plat("linux") then
+            add_defines("NXR_PLATFORM_HAS_FILE_WATCH")
+        end
         add_tests("file_changes", {group = "platform-release", timeout = 60})
+        add_tests("resource_churn", {group = "platform-release", timeout = 30, runargs = {"--stress"}})
         add_tests("native_notifications", {group = "platform-release", timeout = 60, runargs = {"--native"}})
     target_end()
 
@@ -138,6 +144,23 @@ if is_plat("macosx", "windows", "mingw", "linux") then
 end
 
 if is_plat("linux") then
+    target("platform_linux_system_benchmark")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("linux-system-benchmark.cc")
+    target_end()
+
+    target("platform_linux_bluetooth_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-linux-bluetooth-tests.cc")
+        add_tests("bluetooth", {group = "platform-release", timeout = 20})
+    target_end()
+
     target("platform_linux_input_method_tests")
         set_kind("binary")
         set_languages("cxx20")

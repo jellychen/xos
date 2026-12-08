@@ -103,11 +103,11 @@ struct VulkanFrameSlot {
     std::vector<std::array<VulkanSceneTarget*, 2>> indirect_targets_;
 
     /**
-     * @brief Reusable descriptors for gather, both filter directions, and diffuse resolve.
+     * @brief Reusable descriptors for gather, both filters, diffuse resolve, and temporal history.
      */
-    std::array<VkDescriptorPool, 3> indirect_pools_{};
-    std::array<unsigned, 3> indirect_capacity_{};
-    std::array<std::vector<VkDescriptorSet>, 3> indirect_sets_;
+    std::array<VkDescriptorPool, 4> indirect_pools_{};
+    std::array<unsigned, 4> indirect_capacity_{};
+    std::array<std::vector<VkDescriptorSet>, 4> indirect_sets_;
 
     /**
      * @brief Fenced packed matrices and world-space emissive records for this submission.
@@ -322,6 +322,13 @@ struct VulkanFrameSlot {
     unsigned reflection_capacity_{};
     std::vector<VkDescriptorSet> reflections_;
     std::unique_ptr<VulkanBuffer> reflection_data_;
+
+    /**
+     * @brief Optional full-resolution reconstruction descriptors for the traced atlases.
+     */
+    VkDescriptorPool reflection_composite_pool_{VK_NULL_HANDLE};
+    unsigned reflection_composite_capacity_{};
+    std::vector<VkDescriptorSet> reflection_composites_;
 
     /**
      * @brief Reusable atlas and per-view descriptor bindings for this fenced submission.

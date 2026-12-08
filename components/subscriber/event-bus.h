@@ -10,12 +10,28 @@
 #include "subscription.h"
 #include "typed-listener.h"
 
+#include <cstddef>
 #include <memory>
+#include <new>
 #include <type_traits>
 #include <typeindex>
 #include <utility>
 
 namespace XOS::Subscriber {
+
+namespace Detail {
+
+/**
+ * @brief Payload storage available directly in a queued post.
+ */
+inline constexpr std::size_t kInlinePostBytes = 32;
+
+/**
+ * @brief Constructs an inline event and returns its address without invoking user code.
+ */
+using InlinePostCopy = const void* (*)(void* destination, const void* source) noexcept;
+
+}  // namespace Detail
 
 /**
  * @brief Routes each event to the callbacks registered for its exact C++ type.
@@ -136,9 +152,30 @@ public:
             std::is_constructible_v<std::remove_cvref_t<Event>, Event>)
     void Post(Event&& event) const {
         // Retain the bus state before invoking a user-defined copy or move constructor.
-        using Payload    = std::remove_cvref_t<Event>;
-        const auto state = state_;
-        Enqueue(state, typeid(Payload), std::make_shared<Payload>(std::forward<Event>(event)));
+        using Payload = std::remove_cvref_t<Event>;
+        auto state    = state_;
+
+        // Small trivial events can use the stack or the queue's own storage.
+        if constexpr (
+            sizeof(Payload) <= Detail::kInlinePostBytes &&
+            alignof(Payload) <= alignof(std::max_align_t) &&
+            std::is_trivially_constructible_v<Payload, Event> &&
+            std::is_trivially_copy_constructible_v<Payload> &&
+            std::is_trivially_destructible_v<Payload>) {
+            const Payload payload(std::forward<Event>(event));
+            EnqueueInline(
+                std::move(state),
+                typeid(Payload),
+                std::addressof(payload),
+                [](void* destination, const void* source) noexcept -> const void* {
+                    return ::new (destination) Payload(*static_cast<const Payload*>(source));
+                });
+        } else {
+            Enqueue(
+                std::move(state),
+                typeid(Payload),
+                std::make_shared<Payload>(std::forward<Event>(event)));
+        }
     }
 
 private:
@@ -166,13 +203,30 @@ private:
      * @param owner Registry borrowed until dispatch acquires its own ownership.
      * @param type Exact event type at the payload address.
      * @param event Payload valid for the entire dispatch.
+     * @param alreadyPinned Whether the caller keeps the registry alive through delivery.
      * @throws std::bad_alloc If the snapshot cannot be allocated.
      * @throws The first failure reported by an invoked callback.
      */
     static void Dispatch(
         const std::shared_ptr<Detail::BusState>& owner,
         std::type_index                          type,
-        const void*                              event);
+        const void*                              event,
+        bool                                     alreadyPinned = false);
+
+    /**
+     * @brief Post a trivial payload using inline storage if deferred.
+     * @param state Registry retained until delivery.
+     * @param type Exact type of the payload.
+     * @param event Payload borrowed until dispatch or copied into the queue.
+     * @param copy Placement construction for the payload's concrete type.
+     * @throws std::bad_alloc If the queue needs additional storage.
+     * @throws The first dispatch failure after all queued events have been processed.
+     */
+    static void EnqueueInline(
+        std::shared_ptr<Detail::BusState> state,
+        std::type_index                   type,
+        const void*                       event,
+        Detail::InlinePostCopy            copy);
 
     /**
      * @brief Queue an owned payload and drain the thread's queue at the outermost post.
@@ -183,9 +237,23 @@ private:
      * @throws The first dispatch failure after all queued events have been processed.
      */
     static void Enqueue(
+        std::shared_ptr<Detail::BusState> state,
+        std::type_index                   type,
+        std::shared_ptr<const void>       event);
+
+    /**
+     * @brief Dispatch the initial event and drain any deferred posts it generates.
+     * @param state Registry retained by the outer call.
+     * @param type Exact type of the initial event.
+     * @param event Initial payload valid through its dispatch.
+     * @param owned Initial event ownership, if any, released before dispatching deferred events.
+     * @throws The first dispatch failure after all queued events have been processed.
+     */
+    static void DrainPosts(
         const std::shared_ptr<Detail::BusState>& state,
         std::type_index                          type,
-        std::shared_ptr<const void>              event);
+        const void*                              event,
+        std::shared_ptr<const void>              owned);
 
     /**
      * @brief Owns the registry and allows subscription operations to borrow it temporarily.

@@ -6,6 +6,7 @@
 #include "process/elf.h"
 
 #include "abi/syscall.h"
+#include "process/elf-reader.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -39,20 +40,6 @@ struct Segment {
      */
     MemoryAccess access_;
 };
-
-/**
- * @brief Decodes an unsigned little-endian field from a validated ELF record.
- * @param field First byte of the field.
- * @param length Number of bytes to read.
- * @return Decoded integer.
- */
-uint64_t ReadField(const unsigned char* field, unsigned length) noexcept {
-    uint64_t result = 0;
-    for (unsigned index = length; index != 0; --index) {
-        result = (result << 8) | field[index - 1];
-    }
-    return result;
-}
 
 /**
  * @brief Rejects intersecting page mappings so each load occupies its own pages.
@@ -97,43 +84,35 @@ int LoadElf(
     ElfImage&            info) noexcept {
     using namespace Abi;
 
-    if (size < 64 || ReadField(image, 4) != 0x464c457f || image[4] != 2 || image[5] != 1 ||
-        image[6] != 1 || ReadField(image + 16, 2) != 2 || ReadField(image + 18, 2) != 183 ||
-        ReadField(image + 20, 4) != 1 || ReadField(image + 52, 2) != 64) {
+    ElfReader elf{};
+    Segment plan[8];
+    if (!elf.Open(image, size, 183, true, true) || elf.count_ > sizeof(plan) / sizeof(plan[0])) {
         return -kExecFormat;
     }
 
-    const uintptr_t start  = ReadField(image + 24, 8);
-    const size_t    offset = ReadField(image + 32, 8);
-    const size_t    stride = ReadField(image + 54, 2);
-    const size_t    count  = ReadField(image + 56, 2);
-    Segment         plan[8];
-    if (offset > size || stride != 56 || count > (size - offset) / stride || count > 8) {
-        return -kExecFormat;
-    }
+    const uintptr_t start  = elf.entry_;
+    const size_t    offset = elf.table_offset_;
+    const size_t    stride = elf.stride_;
+    const size_t    count  = elf.count_;
 
     size_t    loaded          = 0;
     bool      executableEntry = false;
     uintptr_t phdr            = 0;
     uintptr_t base            = 0;
     for (size_t index = 0; index < count; ++index) {
-        const unsigned char* header = image + offset + index * stride;
-        const uint64_t       type   = ReadField(header, 4);
-        if (type == 2 || type == 3) {
+        ElfSegment header{};
+        if (!elf.Read(index, header) || header.type_ == 2 || header.type_ == 3) {
             return -kExecFormat;
         }
-        if (type != 1) {
+        if (header.type_ != 1) {
             continue;
         }
 
-        const uint64_t  flags      = ReadField(header + 4, 4);
-        const size_t    fileOffset = ReadField(header + 8, 8);
-        const uintptr_t address    = ReadField(header + 16, 8);
-        const size_t    fileSize   = ReadField(header + 32, 8);
-        const size_t    memorySize = ReadField(header + 40, 8);
-        if (fileOffset > size || fileSize > size - fileOffset || fileSize > memorySize) {
-            return -kExecFormat;
-        }
+        const uint32_t  flags      = header.flags_;
+        const size_t    fileOffset = header.offset_;
+        const uintptr_t address    = header.address_;
+        const size_t    fileSize   = header.bytes_;
+        const size_t    memorySize = header.memory_;
         if (memorySize == 0) {
             continue;
         }

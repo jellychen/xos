@@ -92,13 +92,12 @@ private:
     const Cancellation*       cancellation = nullptr);
 
 /**
- * @brief Run Discover on a worker owned by the returned future.
+ * @brief Run Discover on the shared I/O loop and return a promise-backed future.
  * @param timeout Scan duration. Zero returns an empty result and a negative value is invalid.
  * @param excludeId Optional identifier to omit. Copied before the call returns.
  * @param cancellation Optional cancellation object copied before the call returns.
- * @return Future carrying the result or scan error. Dropping the last future can wait for the
- *     worker. Cancel the scan before dropping it if an early return is required.
- * @throws std::system_error If the worker cannot start.
+ * @return Future carrying the result or scan error. Dropping it does not wait for the scan.
+ *     An explicit cancellation handle can stop a scan after the future is released.
  */
 [[nodiscard]] std::future<std::vector<Device>> DiscoverAsync(
     std::chrono::milliseconds timeout      = std::chrono::seconds(2),

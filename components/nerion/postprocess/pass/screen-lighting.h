@@ -10,6 +10,7 @@
 #include "../screen-space-ambient-occlusion-options.h"
 #include "../screen-space-reflection-options.h"
 #include "indirect-history-pass.h"
+#include "reflection-history-pass.h"
 
 #include <cstddef>
 #include <memory>
@@ -57,6 +58,11 @@ struct ScreenSpaceLightingPass {
      * @brief Optional reduced-resolution history resolve for indirect irradiance.
      */
     std::optional<IndirectHistoryPass> history_{};
+
+    /**
+     * @brief Reduced or temporally accumulated specular correction, when requested by the View.
+     */
+    std::optional<ReflectionHistoryPass> reflection_history_{};
 };
 
 }  // namespace XOS::Nerion::Detail

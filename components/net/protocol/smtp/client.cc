@@ -4,6 +4,7 @@
  */
 
 #include "protocol/mail/client.h"
+#include "core/completion.h"
 #include "protocol/mail/transport.h"
 #include "core/io-payload.h"
 #include "core/io-wait.h"
@@ -154,14 +155,53 @@ std::future<void> MailClient::SendAsync(
     std::span<const std::string_view> recipients,
     std::string_view                  message,
     Net::StopToken                   stop) const {
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        StartSend(sender, recipients, message, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param sender SMTP envelope sender copied before returning.
+ * @param recipients SMTP envelope addresses copied before returning.
+ * @param message Complete RFC 5322 message copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> MailClient::SendWithCallback(
+    std::string_view sender,
+    std::span<const std::string_view> recipients,
+    std::string_view message,
+    AsyncCallback<void> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<void>(std::move(onComplete), [&](auto completion) {
+        StartSend(sender, recipients, message, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param sender SMTP envelope sender copied before returning.
+ * @param recipients SMTP envelope addresses copied before returning.
+ * @param message Complete RFC 5322 message copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void MailClient::StartSend(
+    std::string_view sender,
+    std::span<const std::string_view> recipients,
+    std::string_view message,
+    Net::StopToken stop,
+    Detail::Completion<void> completion) const {
     ValidateMessage(*options_, sender, recipients, message);
-    return SubmitMail(
+    SubmitMail(
                options_,
                std::string(sender),
                RecipientList(recipients),
                Detail::IoPayload::Copy(message),
                stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 }  // namespace Net

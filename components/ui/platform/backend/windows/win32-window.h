@@ -19,6 +19,7 @@
 namespace XOS::UI::Detail {
 
 class WglRenderer;
+class D3dLayeredRenderer;
 
 class LayeredSurface;
 class VerticalBlank;
@@ -280,6 +281,18 @@ private:
      * @brief Hardware renderer when GPU mode was selected at startup.
      */
     std::unique_ptr<WglRenderer> gpu_;
+
+#if defined(NXR_UI_WINDOWS_D3D)
+    /**
+     * @brief Direct3D renderer when a transparent client selected GPU mode.
+     */
+    std::unique_ptr<D3dLayeredRenderer> layered_gpu_;
+
+    /**
+     * @brief Restore the bitmap transport after a transparent GPU initialization or device failure.
+     */
+    void RestoreLayeredBitmap() noexcept;
+#endif
 
     /**
      * @brief True when the borderless frame exposes resize hit zones.

@@ -6,7 +6,7 @@
 #ifndef XOS_USB_ERROR_H
 #define XOS_USB_ERROR_H
 
-#include <common/types/result.h>
+#include "common/types/result.h"
 
 #include <cstddef>
 #include <string>

@@ -60,6 +60,33 @@ option("target_os")
     set_description("Name the target OS when configuring a generic cross toolchain")
 option_end()
 
+option("io_bluetooth")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the Bluetooth LE client component")
+option_end()
+
+option("io_bluetooth_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the Bluetooth LE client and its tests")
+option_end()
+
+option("io_bluetooth_bluez")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Enable the BlueZ backend on Linux")
+option_end()
+
+if has_config("io_bluetooth") or has_config("io_bluetooth_only") then
+    includes("components/io-bluetooth/xmake.lua")
+    includes("benchmark/io-bluetooth/xmake.lua")
+end
+
+if has_config("io_bluetooth_only") then
+    return
+end
+
 option("clipboard_only")
     set_default(false)
     set_showmenu(true)
@@ -211,10 +238,6 @@ option("lanhello_stub")
 option_end()
 
 if has_config("lanhello_only") then
-    includes("common/xmake.lua")
-    target("common")
-        set_default(false)
-    target_end()
     includes("components/lanhello/xmake.lua")
     includes("benchmark/lanhello/xmake.lua")
     return
@@ -443,6 +466,12 @@ option("ui_fmt_root")
     set_default("")
     set_showmenu(true)
     set_description("Deprecated compatibility option. UI uses the fmt bundled in Common.")
+option_end()
+
+option("ui_windows_d3d")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable Win32 transparent GPU windows with a Skia SDK built with Direct3D")
 option_end()
 
 option("ui_webview2_sdk")

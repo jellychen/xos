@@ -12,7 +12,7 @@
 #include "file-snapshot.h"
 #include "file-watch-native.h"
 #include "../callback-context.h"
-#include "../../../../common/files/util.h"
+#include "common/files/util.h"
 
 #include <algorithm>
 #include <condition_variable>
@@ -37,6 +37,8 @@ constexpr auto kNativeRefreshDelay = std::chrono::milliseconds(40);
 constexpr auto kNativeRetryDelay   = std::chrono::seconds(1);
 constexpr auto kFailedRetryDelay   = std::chrono::seconds(5);
 constexpr auto kBindingProbeDelay  = std::chrono::seconds(1);
+// Avoid repeatedly scanning an oversized or resource-constrained directory at input-event rates.
+constexpr auto kResourceRetryDelay = std::chrono::milliseconds(250);
 
 /**
  * @brief Records the path and native identity covered by a filesystem registration.
@@ -149,11 +151,15 @@ struct FileWatchSubscription::State {
      * @brief Attaches a native source with its own notification generation.
      * @param directory Native directory to observe.
      * @param recursive Whether the registration includes its descendants.
+     * @param maxEntries Maximum entries checked by a provider that traverses the tree.
      * @param weak Weak reference to the worker receiving notifications.
      * @return Active registration or an empty token for sampling.
      */
-    std::shared_ptr<void>
-    StartSource(const fs::path& directory, bool recursive, const std::weak_ptr<State>& weak) {
+    std::shared_ptr<void> StartSource(
+        const fs::path&             directory,
+        bool                        recursive,
+        std::size_t                 maxEntries,
+        const std::weak_ptr<State>& weak) {
         std::uint64_t registration;
         {
             std::lock_guard lock(mutex_);
@@ -166,6 +172,7 @@ struct FileWatchSubscription::State {
             auto source = ObserveFileChanges(
                 directory,
                 recursive,
+                maxEntries,
                 [weak, registration](StatusSignal signal) {
                     if (const auto active = weak.lock()) {
                         active->Wake(registration, signal);
@@ -270,6 +277,7 @@ struct FileWatchSubscription::State {
      * @brief Runs the native source and scanner, then releases them before notifying cancellation.
      * @param root Absolute watch path established before the worker started.
      * @param options Directory scope and wait interval.
+     * @param maxSnapshotEntries Maximum number of entries in each snapshot, or zero for unlimited.
      * @param previous Initial baseline. Existing entries are not replayed as creations.
      * @param callback Application callback released before the worker finishes.
      * @param weak Weak reference used in native callbacks.
@@ -277,6 +285,7 @@ struct FileWatchSubscription::State {
     void Run(
         const fs::path&             root,
         FileWatchOptions            options,
+        std::size_t                 maxSnapshotEntries,
         FileSnapshot                previous,
         FileWatchCallback&          callback,
         const std::weak_ptr<State>& weak) {
@@ -285,7 +294,7 @@ struct FileWatchSubscription::State {
             worker_ = std::this_thread::get_id();
         }
         try {
-            Observe(root, options, std::move(previous), callback, weak);
+            Observe(root, options, maxSnapshotEntries, std::move(previous), callback, weak);
         } catch (...) {
             try {
                 Deliver(
@@ -314,6 +323,7 @@ struct FileWatchSubscription::State {
      * @brief Reconciles current state after a native wakeup or periodic deadline.
      * @param root Absolute watched path.
      * @param options Directory scope and wait interval.
+     * @param maxSnapshotEntries Maximum number of entries in each snapshot, or zero for unlimited.
      * @param previous Last complete snapshot, initially the baseline.
      * @param callback Application callback receiving changes in scan order.
      * @param weak Weak reference used in native callbacks.
@@ -321,6 +331,7 @@ struct FileWatchSubscription::State {
     void Observe(
         const fs::path&             root,
         FileWatchOptions            options,
+        std::size_t                 maxSnapshotEntries,
         FileSnapshot                previous,
         const FileWatchCallback&    callback,
         const std::weak_ptr<State>& weak) {
@@ -357,8 +368,11 @@ struct FileWatchSubscription::State {
                 if (stop_.stop_requested()) {
                     return;
                 }
-                notified   = std::exchange(pending_, false);
-                sourceLost = std::exchange(source_lost_, false);
+                // A metadata probe can wake before the scan's backoff expires.
+                const auto now     = Clock::now();
+                const bool scanDue = now >= nativeNotBefore || now >= scanAt;
+                notified           = scanDue && std::exchange(pending_, false);
+                sourceLost         = scanDue && std::exchange(source_lost_, false);
             }
 
             const bool isDirectory =
@@ -384,6 +398,7 @@ struct FileWatchSubscription::State {
                         native                = StartSource(
                             directory,
                             directory == desired && isDirectory && options.recursive_,
+                            maxSnapshotEntries,
                             weak);
                     }
                     retryAt = Clock::now() + (native ? kNativeRetryDelay : kFailedRetryDelay);
@@ -399,14 +414,20 @@ struct FileWatchSubscription::State {
             }
 
             after.reserve(previous.size());
-            auto current = ReadFileSnapshot(root, options.recursive_, after, stop_.get_token());
+            auto current = ReadFileSnapshot(
+                root, options.recursive_, after, maxSnapshotEntries, stop_.get_token());
             if (stop_.stop_requested()) {
                 return;
             }
             nativeNotBefore =
                 Deadline(Clock::now(), std::min(options.interval_, kNativeRefreshDelay));
+            auto scanInterval = options.interval_;
             if (auto* error = std::get_if<Error>(&current)) {
                 after.clear();
+                if (error->code_ == ErrorCode::RESOURCE_EXHAUSTED) {
+                    nativeNotBefore = Deadline(Clock::now(), kResourceRetryDelay);
+                    scanInterval    = std::max(scanInterval, kResourceRetryDelay);
+                }
                 if (lastError != *error &&
                     !Deliver(callback, {FileEventKind::ERROR, root, false, *error})) {
                     return;
@@ -434,7 +455,7 @@ struct FileWatchSubscription::State {
                     continue;
                 }
             }
-            scanAt = Deadline(Clock::now(), options.interval_);
+            scanAt = Deadline(Clock::now(), scanInterval);
         }
     }
 
@@ -534,9 +555,25 @@ bool FileWatchSubscription::CancelAndWait(
  * @return Owning subscription or an error starting observation.
  */
 Result<FileWatchSubscription> Backend::WatchFiles(
+    const fs::path&   path,
+    FileWatchCallback callback,
+    FileWatchOptions  options) const {
+    return WatchFilesWithLimit(path, std::move(callback), options, 0);
+}
+
+/**
+ * @brief Starts a file watch that can reject a snapshot exceeding its entry limit.
+ * @param path Existing path or a missing path in an accessible directory.
+ * @param callback Called with subsequent changes and scan errors on the watcher thread.
+ * @param options Directory recursion and sampling interval.
+ * @param maxSnapshotEntries Maximum stored entries including the root, or zero for unlimited.
+ * @return Owning subscription or an error starting observation.
+ */
+Result<FileWatchSubscription> Backend::WatchFilesWithLimit(
     [[maybe_unused]] const fs::path&   path,
     [[maybe_unused]] FileWatchCallback callback,
-    [[maybe_unused]] FileWatchOptions  options) const {
+    [[maybe_unused]] FileWatchOptions  options,
+    [[maybe_unused]] std::size_t       maxSnapshotEntries) const {
 #if defined(NXR_PLATFORM_HAS_FILE_WATCH)
     if (!XOS::Common::IsValidFilePath(path) || !callback ||
         options.interval_ <= std::chrono::milliseconds::zero()) {
@@ -553,7 +590,7 @@ Result<FileWatchSubscription> Backend::WatchFiles(
         root = root.parent_path();
     }
     FileSnapshot baseline;
-    auto         initial = ReadFileSnapshot(root, options.recursive_, baseline);
+    auto         initial = ReadFileSnapshot(root, options.recursive_, baseline, maxSnapshotEntries);
     if (auto* failure = std::get_if<Error>(&initial)) {
         return std::move(*failure);
     }
@@ -567,9 +604,16 @@ Result<FileWatchSubscription> Backend::WatchFiles(
         std::thread([state,
                      root = std::move(root),
                      options,
+                     maxSnapshotEntries,
                      baseline = std::move(baseline),
                      callback = std::move(callback)]() mutable {
-            state->Run(root, options, std::move(baseline), callback, std::weak_ptr(state));
+            state->Run(
+                root,
+                options,
+                maxSnapshotEntries,
+                std::move(baseline),
+                callback,
+                std::weak_ptr(state));
         }).detach();
     } catch (const std::system_error& failure) {
         return Error{ErrorCode::SYSTEM_ERROR, failure.what()};

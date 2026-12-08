@@ -80,6 +80,7 @@ inline constexpr unsigned vulkanEnvironmentMap = 6;
                  : phong && phong->ao_map_intensity_ != 0.0f ? &phong->ao_map_
                  : toon ? &toon->gradient_map_
                  : lambert && (cube || capturedCube) ? &lambert->specular_map_
+                 : basic && (cube || capturedCube) ? &basic->specular_map_
                  : &white,
         &surface.displacement_map_,
         standard ? &standard->transmission_map_ : &white,

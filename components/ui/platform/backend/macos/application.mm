@@ -7,8 +7,8 @@
 
 #include "appkit-window.h"
 
-#include "../../../../../common/functional/scope-exit.h"
-#include "../../../../../common/thread/backend/apple/run-loop.h"
+#include "common/functional/scope-exit.h"
+#include "common/thread/backend/apple/run-loop.h"
 
 #include <exception>
 #include <utility>

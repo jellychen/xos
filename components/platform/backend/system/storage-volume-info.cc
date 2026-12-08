@@ -15,7 +15,7 @@ namespace XOS::Platform {
  */
 Result<std::vector<StorageVolumeInfo>> Backend::GetStorageVolumes() const {
 #if defined(NXR_PLATFORM_HAS_STORAGE_VOLUMES)
-    return Internal::ReadNativeStorageVolumes();
+    return Internal::InvokeNative(Internal::ReadNativeStorageVolumes);
 #else
     return Internal::Unsupported();
 #endif

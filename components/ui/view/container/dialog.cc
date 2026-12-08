@@ -7,7 +7,7 @@
 
 #include "../../platform/application.h"
 #include "../base/element-host.h"
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <utility>
 

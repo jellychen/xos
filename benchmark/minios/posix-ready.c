@@ -4,6 +4,7 @@
 #include "user/include/fcntl.h"
 #include "user/include/pthread.h"
 #include "user/include/sched.h"
+#include "user/include/semaphore.h"
 #include "user/include/signal.h"
 #include "user/include/spawn.h"
 #include "user/include/stdlib.h"
@@ -29,6 +30,59 @@ static int deadline_after(struct timespec* deadline, long nanoseconds) {
         deadline->tv_nsec -= 1000000000;
     }
     return 1;
+}
+
+static void* wait_semaphore(void* argument) {
+    sem_t* semaphores = argument;
+    return sem_post(&semaphores[1]) == 0 && sem_wait(&semaphores[0]) == 0 ? argument : 0;
+}
+
+static int check_semaphores(void) {
+    sem_t                 semaphores[2];
+    struct timespec       deadline;
+    const struct timespec expired   = {.tv_sec = -1};
+    const struct timespec malformed = {.tv_nsec = 1000000000};
+    int                   count;
+    if (sem_init(&semaphores[0], 1, 0) != -1 || errno != ENOSYS ||
+        sem_init(&semaphores[0], 0, SEM_VALUE_MAX) != 0 || sem_post(&semaphores[0]) != -1 ||
+        errno != EOVERFLOW || sem_getvalue(&semaphores[0], &count) != 0 || count != SEM_VALUE_MAX ||
+        sem_destroy(&semaphores[0]) != 0 || sem_init(&semaphores[0], 0, 1) != 0 ||
+        sem_trywait(&semaphores[0]) != 0 || sem_trywait(&semaphores[0]) != -1 || errno != EAGAIN) {
+        return 40;
+    }
+    if (sem_timedwait(&semaphores[0], &expired) != -1 || errno != ETIMEDOUT ||
+        sem_timedwait(&semaphores[0], &malformed) != -1 || errno != EINVAL ||
+        sem_post(&semaphores[0]) != 0 || sem_timedwait(&semaphores[0], &expired) != 0 ||
+        !deadline_after(&deadline, 1000000) ||
+        sem_clockwait(&semaphores[0], CLOCK_MONOTONIC, &deadline) != -1 || errno != ETIMEDOUT) {
+        return 41;
+    }
+    if (sem_init(&semaphores[1], 0, 0) != 0) {
+        return 42;
+    }
+    pthread_t threads[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        if (pthread_create(&threads[i], 0, wait_semaphore, semaphores) != 0 ||
+            sem_wait(&semaphores[1]) != 0) {
+            return 43;
+        }
+    }
+    // With multiple outstanding posts, every registered waiter must get a wakeup.
+    for (unsigned i = 0; i < 4; ++i) {
+        if (sem_post(&semaphores[0]) != 0) {
+            return 44;
+        }
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        void* result;
+        if (pthread_join(threads[i], &result) != 0 || result != semaphores) {
+            return 45;
+        }
+    }
+    return sem_getvalue(&semaphores[0], &count) != 0 || count != 0 ||
+                   sem_destroy(&semaphores[0]) != 0 || sem_destroy(&semaphores[1]) != 0
+               ? 46
+               : 0;
 }
 
 static void* count_work(void* unused) {
@@ -326,6 +380,9 @@ _Noreturn void _start(int argc, char** argv, char** environment) {
         status = check_conditions();
     }
     if (status == 0) {
+        status = check_semaphores();
+    }
+    if (status == 0) {
         status = check_detach();
     }
     if (status == 0) {
@@ -339,6 +396,6 @@ _Noreturn void _start(int argc, char** argv, char** environment) {
         _exit(status);
     }
     static const char report[] =
-        "posix-ready: mutexes, condition variables, detach and spawn attributes OK\n";
+        "posix-ready: mutexes, condition variables, semaphores, detach and spawn attributes OK\n";
     _exit(write(STDOUT_FILENO, report, sizeof(report) - 1) == sizeof(report) - 1 ? 0 : 1);
 }

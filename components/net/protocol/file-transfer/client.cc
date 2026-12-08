@@ -4,6 +4,7 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-transfer.h"
 #include "core/io-payload.h"
 #include "core/io-task.h"
@@ -220,8 +221,39 @@ std::string FileTransferClient::Download(std::string_view url, Net::StopToken st
 std::future<std::string> FileTransferClient::DownloadAsync(
     std::string_view url,
     Net::StopToken  stop) const {
-    return Retrieve(options_, std::string(url), false, stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartDownload(url, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param url Absolute file URL, copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> FileTransferClient::DownloadWithCallback(
+    std::string_view url,
+    AsyncCallback<std::string> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartDownload(url, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param url Absolute file URL, copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void FileTransferClient::StartDownload(
+    std::string_view url,
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
+    Retrieve(options_, std::string(url), false, stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 /**
@@ -251,11 +283,46 @@ std::future<void> FileTransferClient::UploadAsync(
     std::string_view url,
     std::string_view bytes,
     Net::StopToken  stop) const {
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        StartUpload(url, bytes, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param url Absolute file URL, copied before returning.
+ * @param bytes Binary file contents copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> FileTransferClient::UploadWithCallback(
+    std::string_view url,
+    std::string_view bytes,
+    AsyncCallback<void> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<void>(std::move(onComplete), [&](auto completion) {
+        StartUpload(url, bytes, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param url Absolute file URL, copied before returning.
+ * @param bytes Binary file contents copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void FileTransferClient::StartUpload(
+    std::string_view url,
+    std::string_view bytes,
+    Net::StopToken stop,
+    Detail::Completion<void> completion) const {
     if (bytes.size() > options_->max_bytes_) {
         throw std::invalid_argument("File upload exceeds the configured byte limit");
     }
-    return SendFile(options_, std::string(url), Detail::IoPayload::Copy(bytes), stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    SendFile(options_, std::string(url), Detail::IoPayload::Copy(bytes), stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 /**
@@ -276,8 +343,39 @@ std::string FileTransferClient::List(std::string_view url, Net::StopToken stop) 
  */
 std::future<std::string> FileTransferClient::ListAsync(std::string_view url, Net::StopToken stop)
     const {
-    return Retrieve(options_, std::string(url), true, stop)
-        .Start(Detail::Deadline(options_->timeout_), stop);
+    return Detail::SubmitFuture<std::string>([&](auto completion) {
+        StartList(url, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param url Absolute directory URL copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> FileTransferClient::ListWithCallback(
+    std::string_view url,
+    AsyncCallback<std::string> onComplete,
+    Net::StopToken stop) const {
+    return Detail::SubmitCallback<std::string>(std::move(onComplete), [&](auto completion) {
+        StartList(url, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param url Absolute directory URL copied before returning.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void FileTransferClient::StartList(
+    std::string_view url,
+    Net::StopToken stop,
+    Detail::Completion<std::string> completion) const {
+    Retrieve(options_, std::string(url), true, stop)
+        .Start(std::move(completion), Detail::Deadline(options_->timeout_), stop);
 }
 
 }  // namespace Net

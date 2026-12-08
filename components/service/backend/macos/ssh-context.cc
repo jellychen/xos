@@ -8,7 +8,7 @@
 #include "../../protocol/ssh/native-crypto.h"
 #include "../../protocol/ssh/pem-key.h"
 
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 namespace XOS::Service::Detail {
 

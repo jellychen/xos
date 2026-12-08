@@ -8,6 +8,7 @@
 #include "../../components/service/backend/backend.h"
 
 #include <deque>
+#include <thread>
 #include <unordered_set>
 
 namespace XOS::Service::Tests {
@@ -202,6 +203,28 @@ void TestUdpRecovery() {
     Check(
         !loop.Poll() && errors == 1 && transport->reads_.size() == reads,
         "delay failed UDP read instead of spinning");
+    std::this_thread::sleep_for(300ms);
+    Check(
+        !loop.Poll() && transport->reads_.size() == reads + 1 && transport->reads_.back() == udp,
+        "retry the affected UDP socket");
+
+    std::string question(12, '\0');
+    question[5] = 1;
+    question.append("\0\0\x01\0\x01", 5);
+    transport->events_.push_back({
+        .kind_   = IoEvent::Kind::READ,
+        .socket_ = udp,
+        .data_   = question,
+    });
+    transport->events_.push_back({
+        .kind_   = IoEvent::Kind::WRITE,
+        .socket_ = udp,
+        .error_  = udpError,
+    });
+    Check(
+        !loop.Poll() && errors == 2 && transport->writes_.size() == 1 &&
+            transport->reads_.size() == reads + 2 && transport->reads_.back() == udp,
+        "receive and rearm after an asynchronous UDP write failure");
     Check(loop.Close(listener.id_) && transport->bound_.empty(), "close both sockets on retry");
 }
 

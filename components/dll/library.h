@@ -9,7 +9,7 @@
 #include "system-support.h"
 #include "error.h"
 #include "export.h"
-#include "../../common/types/result.h"
+#include "common/types/result.h"
 
 #include <filesystem>
 #include <memory>

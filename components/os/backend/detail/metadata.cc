@@ -20,7 +20,7 @@
 #elif defined(NXR_OS_HAS_WINDOWS_CRT)
 #include "../windows/crt-descriptor.h"
 
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <io.h>
 #include <winioctl.h>

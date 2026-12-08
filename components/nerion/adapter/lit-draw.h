@@ -386,6 +386,16 @@ struct LitDraw {
                     specular_color_slot_ = &lambert->specular_map_;
                     parameters_[5].w += 128;
                 }
+                if (parameters_[5].y == basic_output_) {
+                    // Refraction changes when the material explicitly renders the reverse normal.
+                    // A split transparent draw needs both rays because it shares one vertex block.
+                    parameters_[10].w += draw.Material().Side() == MaterialSide::BACK ? 4.0f : 0.0f;
+                    parameters_[10].w += draw.SplitsTransparentFaces() ? 8.0f : 0.0f;
+                    if (draw.Material().unlit_.specular_map_) {
+                        specular_color_slot_ = &draw.Material().unlit_.specular_map_;
+                        parameters_[5].w += 128;
+                    }
+                }
             }
         }
         // Only draws that use the authored tangent axes need the vertex-stage bitangent.

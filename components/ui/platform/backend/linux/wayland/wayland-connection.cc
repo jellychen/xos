@@ -16,7 +16,7 @@
 #include "xdg-shell.h"
 #include "../backends.h"
 #include "../../../pointer-event.h"
-#include "../../../../../../common/thread/event-looper.h"
+#include "common/thread/event-looper.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -328,6 +328,10 @@ struct PointerState {
         wl_surface*   surface,
         wl_fixed_t    x,
         wl_fixed_t    y) {
+        // The compositor may have queued this enter before the client destroyed the surface.
+        if (!surface) {
+            return;
+        }
         auto& self = *static_cast<PointerState*>(data);
         self.ClearScroll();
         self.target_        = static_cast<WaylandWindow*>(wl_surface_get_user_data(surface));
@@ -681,6 +685,9 @@ std::vector<Screen> WaylandConnection::GetScreens() const {
  * @return Snapshot or default values if the output was removed.
  */
 Screen WaylandConnection::GetOutput(wl_output* proxy) const {
+    if (!proxy) {
+        return {};
+    }
     if (auto* output = static_cast<Output*>(wl_output_get_user_data(proxy))) {
         auto screen = output->state_;
         if (output->rotated_) {

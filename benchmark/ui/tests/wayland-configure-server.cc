@@ -29,6 +29,11 @@ struct Scenario {
     wl_display* display_;
 
     /**
+     * @brief Whether each buffer must carry premultiplied alpha.
+     */
+    bool layered_ = false;
+
+    /**
      * @brief Stops the server when the single test client closes its connection.
      */
     wl_listener disconnected_{};
@@ -159,18 +164,22 @@ void ConfigureNext(Scenario& scenario, wl_resource* surface) {
  * @brief Check the marker written into the client buffer.
  * @param resource Native shared-memory buffer handle.
  * @param index Expected frame index.
+ * @param layered True to require a premultiplied translucent marker.
  * @return True when the pixels still belong to that frame.
  */
-bool HasMarker(wl_resource* resource, std::size_t index) {
+bool HasMarker(wl_resource* resource, std::size_t index, bool layered) {
     auto* buffer = wl_shm_buffer_get(resource);
-    if (!buffer || wl_shm_buffer_get_format(buffer) != WL_SHM_FORMAT_XRGB8888) {
+    const auto format = layered ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
+    if (!buffer || wl_shm_buffer_get_format(buffer) != format) {
         return false;
     }
     std::uint32_t pixel = 0;
     wl_shm_buffer_begin_access(buffer);
     std::memcpy(&pixel, wl_shm_buffer_get_data(buffer), sizeof(pixel));
     wl_shm_buffer_end_access(buffer);
-    return (pixel & 0xFFFFFFu) == (GetConfigureMarker(index) & 0xFFFFFFu);
+    // At alpha 128 the marker's even RGB components round to exactly half their inputs.
+    return layered ? pixel == (0x80123400u | static_cast<std::uint32_t>(index))
+                   : (pixel & 0xFFFFFFu) == (GetConfigureMarker(index) & 0xFFFFFFu);
 }
 
 /**
@@ -180,7 +189,7 @@ bool HasMarker(wl_resource* resource, std::size_t index) {
  */
 int ReleaseFirst(void* data) {
     auto& scenario = *static_cast<Scenario*>(data);
-    if (!HasMarker(scenario.held_[0], 0)) {
+    if (!HasMarker(scenario.held_[0], 0, scenario.layered_)) {
         std::fputs("An owned Wayland buffer was overwritten before release\n", stderr);
         wl_display_terminate(scenario.display_);
         return 0;
@@ -315,7 +324,7 @@ void Commit(Scenario& scenario, wl_resource* surface) {
         wl_shm_buffer_get_width(buffer) != size.width_ * size.scale_ ||
         wl_shm_buffer_get_height(buffer) != size.height_ * size.scale_ ||
         scenario.acknowledged_ != scenario.serial_ ||
-        !HasMarker(scenario.attached_, scenario.frames_)) {
+        !HasMarker(scenario.attached_, scenario.frames_, scenario.layered_)) {
         std::fprintf(
             stderr,
             "Unexpected buffer dimensions, serial or pixels for frame %zu\n",
@@ -329,7 +338,7 @@ void Commit(Scenario& scenario, wl_resource* surface) {
     } else {
         if (scenario.frames_ == scenario.held_.size()) {
             for (std::size_t index = 1; index < scenario.held_.size(); ++index) {
-                if (!HasMarker(scenario.held_[index], index)) {
+                if (!HasMarker(scenario.held_[index], index, scenario.layered_)) {
                     std::fputs("An owned Wayland buffer was overwritten before release\n", stderr);
                     wl_display_terminate(scenario.display_);
                     return;
@@ -421,14 +430,15 @@ int Dispatch(
 
 /**
  * @brief Start the private socket server used by the Wayland client regression.
+ * @param layered True to expect per-pixel alpha on client buffers.
  * @return Zero if all scripted steps completed and the client disconnected.
  */
-int RunServer() {
+int RunServer(bool layered) {
     auto* display = wl_display_create();
     if (!display) {
         return 1;
     }
-    Scenario scenario{display};
+    Scenario scenario{.display_ = display, .layered_ = layered};
     auto*    logger = wl_display_add_protocol_logger(
         display,
         [](void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* entry) {
@@ -512,8 +522,10 @@ int RunServer() {
 
 /**
  * @brief Run the isolated configure protocol server.
+ * @param argc Command-line argument count.
+ * @param argv Arguments that optionally select alpha inspection.
  * @return Process exit status.
  */
-int main() {
-    return RunServer();
+int main(int argc, char** argv) {
+    return RunServer(argc == 2 && std::string_view(argv[1]) == "--layered");
 }

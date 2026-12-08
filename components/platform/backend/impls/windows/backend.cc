@@ -6,7 +6,7 @@
 #include "../../backend-internal.h"
 #include "../../environment-native.h"
 #include "../../storage-internal.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX

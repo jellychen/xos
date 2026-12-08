@@ -4,6 +4,7 @@
  */
 
 #ifdef _WIN32
+#include "async-callback-test.h"
 #include <winsock2.h>
 #endif
 
@@ -1416,6 +1417,43 @@ void TestCookieWriteRetry(const ClientOptions& options) {
 }
 
 /**
+ * @brief Exercise callback completion for every asynchronously queued WebSocket operation.
+ * @param endpoint Plain loopback WebSocket fixture origin.
+ */
+void TestWebSocketOperationCallbacks(std::string_view endpoint) {
+    WebSocketClient socket({.headers_ = {{"X-Test", "websocket"}},
+                            .buffer_received_messages_ = true});
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return socket.ConnectWithCallback(std::string(endpoint) + "/ws", std::move(callback));
+    });
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return socket.SendTextWithCallback("callback text", std::move(callback));
+    });
+    Expect(TestSupport::CallbackResult<WebSocketMessage>([&](auto callback) {
+               return socket.ReceiveWithCallback(std::move(callback));
+           }).data_ == "callback text", "WebSocket text callback changed the echoed payload");
+    const std::string binary("a\0b", 3);
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return socket.SendBinaryWithCallback(binary, std::move(callback));
+    });
+    Expect(TestSupport::CallbackResult<WebSocketMessage>([&](auto callback) {
+               return socket.ReceiveWithCallback(std::move(callback));
+           }).data_ == binary, "WebSocket binary callback changed the echoed payload");
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return socket.PingWithCallback(std::move(callback), "callback");
+    });
+    Expect(TestSupport::CallbackResult<WebSocketMessage>([&](auto callback) {
+               return socket.ReceiveWithCallback(std::move(callback));
+           }).data_ == "during ping", "WebSocket lost data received while awaiting Pong");
+    TestSupport::CallbackError<WebSocketMessage>([&](auto callback) {
+        return socket.ReceiveWithCallback(std::move(callback), 30ms);
+    }, ErrorKind::TIMEOUT);
+    TestSupport::CallbackResult<void>([&](auto callback) {
+        return socket.CloseWithCallback(std::move(callback));
+    });
+}
+
+/**
  * @brief Verify that work waiting during an upgrade inherits the terminal handshake failure.
  * @param endpoint Plain WebSocket fixture origin.
  */
@@ -1929,6 +1967,9 @@ void TestDns(const std::string& origin, const std::filesystem::path& caFile) {
         [&] { static_cast<void>(Take(cancelled, "DNS cancellation stalled")); },
         ErrorKind::CANCELLED);
     Expect(dns.Resolve("example.test").answers_.size() == 1, "DNS query failed after cancellation");
+    Expect(TestSupport::CallbackResult<DnsResponse>([&](auto callback) {
+               return dns.ResolveWithCallback("example.test", std::move(callback));
+           }).answers_.size() == 1, "DoH callback lost its answer");
 }
 
 /**
@@ -2067,6 +2108,7 @@ int main(int argc, char** argv) {
         Net::TestHttpCancellation(options);
         Net::TestHttpCallbacks(options);
         const auto ws = "ws" + std::string(std::string_view(argv[1]).substr(4));
+        Net::TestWebSocketOperationCallbacks(ws);
         Net::TestWebSocketHandshakeFailure(ws);
         Net::TestWebSocketFutureReceive(ws);
         Net::TestWebSocketCancelSyncUpgrade(options, ws);

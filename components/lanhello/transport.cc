@@ -8,11 +8,13 @@
 #endif
 
 #include "transport.h"
+#include "io-wakeup.h"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -27,10 +29,11 @@ namespace XOS::LanHello::Detail {
 namespace {
 
 /**
- * @brief mDNS port and maximum packet size including UDP/IP header allowance.
+ * @brief mDNS port, packet size allowance, and receive budget per ready socket.
  */
-constexpr unsigned    kPort        = 5353;
-constexpr std::size_t kPacketLimit = 9000;
+constexpr unsigned    kPort         = 5353;
+constexpr std::size_t kPacketLimit  = 9000;
+constexpr unsigned    kReceiveBatch = 8;
 
 #ifdef _WIN32
 using PollDescriptor = WSAPOLLFD;
@@ -67,28 +70,47 @@ using AddressLength  = socklen_t;
 #endif
 
 /**
- * @brief Retrieve the active platform socket error.
- * @return Error with the platform category.
+ * @brief Translate socket errors that callers handle uniformly across platforms.
+ * @param code Native socket error value.
+ * @return Portable error when available, or the original system error.
  */
-std::error_code SocketError() noexcept {
+std::error_code SocketError(int code) noexcept {
 #ifdef _WIN32
-    const auto code = WSAGetLastError();
     switch (code) {
     case WSAEOPNOTSUPP:
     case WSAEAFNOSUPPORT:
     case WSAEPROTONOSUPPORT:
     case WSAESOCKTNOSUPPORT:
     case WSAENOPROTOOPT:     return std::make_error_code(std::errc::operation_not_supported);
+    case WSAEACCES:          return std::make_error_code(std::errc::permission_denied);
+    case WSAEADDRINUSE:      return std::make_error_code(std::errc::address_in_use);
+    case WSAEADDRNOTAVAIL:   return std::make_error_code(std::errc::address_not_available);
+    case WSAENETDOWN:        return std::make_error_code(std::errc::network_down);
+    case WSAENETUNREACH:     return std::make_error_code(std::errc::network_unreachable);
+    case WSAEHOSTUNREACH:    return std::make_error_code(std::errc::host_unreachable);
+    case WSAENOTSOCK:        return std::make_error_code(std::errc::bad_file_descriptor);
     default:                 return {code, std::system_category()};
     }
 #else
-    const std::error_code error(errno, std::generic_category());
+    const std::error_code error(code, std::generic_category());
     if (error == std::errc::address_family_not_supported ||
         error == std::errc::protocol_not_supported || error == std::errc::no_protocol_option ||
         error == std::errc::function_not_supported) {
         return std::make_error_code(std::errc::operation_not_supported);
     }
     return error;
+#endif
+}
+
+/**
+ * @brief Retrieve the error from the last operation on this thread.
+ * @return Translated socket error.
+ */
+std::error_code SocketError() noexcept {
+#ifdef _WIN32
+    return SocketError(WSAGetLastError());
+#else
+    return SocketError(errno);
 #endif
 }
 
@@ -220,6 +242,16 @@ bool SendTo(SocketHandle handle, const T& destination, std::string_view packet) 
 
 }  // namespace
 
+#ifdef _WIN32
+/**
+ * @brief Initialize Winsock for both multicast and reactor notification sockets.
+ * @throws std::system_error If the platform library cannot start.
+ */
+void EnsureWinsock() {
+    static const Winsock kWinsock;
+}
+#endif
+
 /**
  * @brief Initialize all usable address families independently.
  * @param interfaces Snapshot of eligible links.
@@ -228,28 +260,60 @@ bool SendTo(SocketHandle handle, const T& destination, std::string_view packet) 
  */
 std::vector<Transport> Transport::Open(const std::vector<Interface>& interfaces) {
     std::vector<Transport> sockets;
-    std::error_code        error;
-    const auto             remember = [&](std::error_code status) {
-        // A disabled address family should not mask a real failure in the other family.
+    static_cast<void>(Restore(sockets, interfaces));
+    return sockets;
+}
+
+/**
+ * @brief Retry missing sockets and memberships while retaining all existing memberships.
+ * @param sockets Sockets associated with this interface inventory.
+ * @param interfaces Expected local interface addresses.
+ * @return True if any link was added.
+ * @throws std::system_error If no usable multicast socket remains.
+ */
+bool Transport::Restore(std::vector<Transport>& sockets, const std::vector<Interface>& interfaces) {
+    std::error_code error;
+    bool            restored = false;
+    const auto      remember = [&](std::error_code status) {
+        // A disabled address family should not mask a real failure in another family.
         if (!error || status != std::errc::operation_not_supported) {
             error = status;
         }
     };
     for (const auto family : {AF_INET, AF_INET6}) {
-        if (std::none_of(interfaces.begin(), interfaces.end(), [family](const Interface& link) {
-                return link.address_.ss_family == family;
-            })) {
+        const auto belongs = [family](const Interface& link) {
+            return link.address_.ss_family == family;
+        };
+        if (std::none_of(interfaces.begin(), interfaces.end(), belongs)) {
+            continue;
+        }
+        const auto join = [&](Transport& socket) {
+            for (const auto& link : interfaces) {
+                if (!belongs(link) ||
+                    std::any_of(
+                        socket.interfaces_.begin(),
+                        socket.interfaces_.end(),
+                        [&](const Interface& joined) { return joined.index_ == link.index_; })) {
+                    continue;
+                }
+                if (const auto status = socket.Join(link)) {
+                    remember(status);
+                } else {
+                    restored = true;
+                }
+            }
+        };
+        const auto alive =
+            std::find_if(sockets.begin(), sockets.end(), [&](const Transport& socket) {
+                return belongs(socket.interfaces_.front());
+            });
+        if (alive != sockets.end()) {
+            join(*alive);
             continue;
         }
         try {
             Transport socket(family);
-            for (const auto& link : interfaces) {
-                if (link.address_.ss_family == family) {
-                    if (const auto status = socket.Join(link)) {
-                        remember(status);
-                    }
-                }
-            }
+            join(socket);
             if (!socket.interfaces_.empty()) {
                 sockets.push_back(std::move(socket));
             }
@@ -262,31 +326,40 @@ std::vector<Transport> Transport::Open(const std::vector<Interface>& interfaces)
             error ? error : std::make_error_code(std::errc::network_unreachable),
             "LanHello: no usable multicast interface");
     }
-    return sockets;
+    return restored;
 }
 
 /**
- * @brief Poll for and deliver complete, standard mDNS datagrams.
- * @param sockets Up to one socket per family.
- * @param wait Maximum time to wait in milliseconds.
+ * @brief Poll for and deliver datagrams, retiring only the sockets that fail.
+ * @param sockets Up to one active socket per family. Faulted sockets are removed.
+ * @param wait Maximum time to wait in milliseconds, or -1 for no timeout.
  * @param receive Consumer of each datagram, its scope and source address bytes.
- * @throws std::system_error If polling fails other than on interruption.
+ * @param wake Channel for concurrent submissions or cancellation.
+ * @return Last socket error from this pass, or zero.
+ * @throws std::system_error If polling itself fails other than on interruption.
  */
-void Transport::Receive(
-    std::span<Transport>                                                     sockets,
+std::error_code Transport::Receive(
+    std::vector<Transport>&                                                  sockets,
     std::chrono::milliseconds                                                wait,
-    const std::function<void(std::string_view, unsigned, std::string_view)>& receive) {
-    std::array<PollDescriptor, 2> descriptors{};
+    const std::function<void(std::string_view, unsigned, std::string_view)>& receive,
+    const IoWakeup*                                                          wake) {
+    std::array<PollDescriptor, 3> descriptors{};
     for (std::size_t i = 0; i < sockets.size(); ++i) {
         descriptors[i].fd     = sockets[i].handle_;
         descriptors[i].events = POLLIN;
     }
+    auto descriptorCount = sockets.size();
+    if (wake) {
+        descriptors[descriptorCount].fd     = wake->Handle();
+        descriptors[descriptorCount].events = POLLIN;
+        ++descriptorCount;
+    }
 #ifdef _WIN32
     const auto ready = WSAPoll(
-        descriptors.data(), static_cast<ULONG>(sockets.size()), static_cast<int>(wait.count()));
+        descriptors.data(), static_cast<ULONG>(descriptorCount), static_cast<int>(wait.count()));
 #else
     const auto ready = poll(
-        descriptors.data(), static_cast<nfds_t>(sockets.size()), static_cast<int>(wait.count()));
+        descriptors.data(), static_cast<nfds_t>(descriptorCount), static_cast<int>(wait.count()));
 #endif
     if (ready < 0) {
         const auto error = SocketError();
@@ -295,31 +368,75 @@ void Transport::Receive(
 #else
         if (error.value() == EINTR) {
 #endif
-            return;
+            return {};
         }
         throw std::system_error(error, "LanHello: poll");
     }
 
-    // Limit work per wake so sustained LAN traffic cannot starve the caller's deadline.
-    for (std::size_t i = 0; i < sockets.size(); ++i) {
-        const auto events = descriptors[i].revents;
+    if (wake) {
+        const auto events = descriptors[sockets.size()].revents;
         if ((events & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-            int           cause  = 0;
-            AddressLength size   = sizeof(cause);
-            const auto    status = getsockopt(
-                sockets[i].handle_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&cause), &size);
-            const auto error = status != 0  ? SocketError()
-                               : cause == 0 ? std::make_error_code(std::errc::io_error)
-                                            : std::error_code(cause, std::system_category());
-            throw std::system_error(error, "LanHello: socket I/O");
+            throw std::runtime_error("LanHello: reactor wake channel failed");
         }
-        if ((events & POLLIN) == 0) {
-            continue;
+        if ((events & POLLIN) != 0) {
+            wake->Drain();
         }
-        std::array<char, kPacketLimit + 1> bytes;
-        sockaddr_storage                   source{};
-        unsigned                           scope = 0;
-        const auto                         count = sockets[i].ReadDatagram(bytes, source, scope);
+    }
+
+    // A fault on one descriptor must not prevent delivery from the other family in this pass.
+    std::error_code error;
+    for (std::size_t i = 0; i < sockets.size(); ++i) {
+        if (const auto failure = sockets[i].ReadReady(descriptors[i].revents, receive)) {
+            if (!error || failure != std::errc::operation_not_supported) {
+                error = failure;
+            }
+            Close(std::exchange(sockets[i].handle_, kInvalidSocket));
+        }
+    }
+    if (error) {
+        std::erase_if(
+            sockets, [](const Transport& socket) { return socket.handle_ == kInvalidSocket; });
+    }
+    return error;
+}
+
+/**
+ * @brief Process a single readiness event with a bounded amount of socket work.
+ * @param events Flags returned by poll.
+ * @param receive Consumer of the datagram, its scope and its source.
+ * @return Empty for normal, transient, or discarded input. A terminal failure retires the socket.
+ */
+std::error_code Transport::ReadReady(
+    short                                                                    events,
+    const std::function<void(std::string_view, unsigned, std::string_view)>& receive) const {
+    if ((events & POLLNVAL) != 0) {
+        return std::make_error_code(std::errc::bad_file_descriptor);
+    }
+    if ((events & (POLLERR | POLLHUP)) != 0) {
+        int           cause = 0;
+        AddressLength size  = sizeof(cause);
+        const auto    status =
+            getsockopt(handle_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&cause), &size);
+        if (status != 0) {
+            return SocketError();
+        }
+#ifdef _WIN32
+        // An ICMP port-unreachable can surface as a reset on a working UDP socket.
+        if (cause == WSAECONNRESET && (events & POLLHUP) == 0) {
+            return {};
+        }
+#endif
+        return cause != 0 ? SocketError(cause) : std::make_error_code(std::errc::io_error);
+    }
+    if ((events & POLLIN) == 0) {
+        return {};
+    }
+    std::array<char, kPacketLimit + 1> bytes;
+    // Drain a burst without starving the other socket, deadlines, or cancellation.
+    for (unsigned pass = 0; pass < kReceiveBatch; ++pass) {
+        sockaddr_storage source{};
+        unsigned         scope = 0;
+        const auto       count = ReadDatagram(bytes, source, scope);
         if (count < 0) {
             const auto error = SocketError();
 #ifdef _WIN32
@@ -329,10 +446,11 @@ void Transport::Receive(
             if (error.value() == EAGAIN || error.value() == EWOULDBLOCK || error.value() == EINTR ||
                 error.value() == EMSGSIZE) {
 #endif
-                continue;
+                return {};
             }
-            throw std::system_error(error, "LanHello: receive datagram");
+            return error;
         }
+
         if (count == 0 || count > static_cast<int>(kPacketLimit)) {
             continue;
         }
@@ -358,6 +476,8 @@ void Transport::Receive(
                 {static_cast<const char*>(address), ipv6 ? 16u : 4u});
         }
     }
+
+    return {};
 }
 
 /**
@@ -372,6 +492,24 @@ Transport::Transport(Transport&& other) noexcept
       packet_info_(other.packet_info_),
 #endif
       interfaces_(std::move(other.interfaces_)) {
+}
+
+/**
+ * @brief Release the current socket and take ownership of another transport.
+ * @param other Transport to empty.
+ * @return This transport.
+ */
+Transport& Transport::operator=(Transport&& other) noexcept {
+    if (this != &other) {
+        Close(std::exchange(handle_, std::exchange(other.handle_, kInvalidSocket)));
+#ifdef _WIN32
+        receive_message_ = other.receive_message_;
+#else
+        packet_info_ = other.packet_info_;
+#endif
+        interfaces_ = std::move(other.interfaces_);
+    }
+    return *this;
 }
 
 /**
@@ -425,7 +563,7 @@ std::error_code Transport::Send(const Interface& link, std::string_view packet) 
  */
 Transport::Transport(int family) {
 #ifdef _WIN32
-    static const Winsock kWinsock;
+    EnsureWinsock();
     handle_ = WSASocketW(family, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
 #else
     handle_ = socket(family, SOCK_DGRAM, IPPROTO_UDP);
@@ -512,7 +650,8 @@ std::ptrdiff_t Transport::ReadDatagram(
         if (count < 0) {
             return count;
         }
-        const auto* item = CMSG_FIRSTHDR(&message);
+        // NetBSD's CMSG_DATA expects the mutable header type returned by CMSG_FIRSTHDR.
+        auto* item = CMSG_FIRSTHDR(&message);
         if (item && item->cmsg_level == IPPROTO_IPV6 && item->cmsg_type == IPV6_PKTINFO &&
             item->cmsg_len >= CMSG_LEN(sizeof(in6_pktinfo))) {
             in6_pktinfo info{};

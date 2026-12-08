@@ -6,9 +6,9 @@
 #include "websocket.h"
 #include "../http/http-parser.h"
 
-#include "../../../../common/numerics/sha1-block.h"
-#include "../../../../common/strings/base64.h"
-#include "../../../../common/strings/utf8.h"
+#include "common/numerics/sha1-block.h"
+#include "common/strings/base64.h"
+#include "common/strings/utf8.h"
 
 #include <algorithm>
 

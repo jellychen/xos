@@ -565,6 +565,11 @@ void CheckSystem(const std::filesystem::path& root) {
             Chown(file, Account{std::string_view(kMissingAccount)}) ==
             std::errc::no_such_file_or_directory);
     }
+    if (!getgrnam(kMissingAccount)) {
+        CHECK(
+            Chown(file, Account{}, Account{std::string_view(kMissingAccount)}) ==
+            std::errc::no_such_file_or_directory);
+    }
     CHECK(Which(file, 0) == file && !Which(file));
     CHECK(Chown(file, Account{}) == std::errc::invalid_argument);
     CHECK(Chown(std::filesystem::path{}, Account{std::uint64_t{0}}) == std::errc::invalid_argument);
@@ -600,6 +605,61 @@ void CheckSystem(const std::filesystem::path& root) {
 #endif
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+/**
+ * @brief Verify cross-device move and cleanup when a second writable filesystem is available.
+ * @param root Primary temporary directory.
+ */
+void CheckCrossDeviceMoves(const std::filesystem::path& root) {
+    using namespace XOS::Common::Shutil;
+    namespace Fs = std::filesystem;
+    auto other   = TemporaryDirectory::Create("/dev/shm");
+    if (!other) {
+        return;
+    }
+    const auto& target     = other.GetValue().Path();
+    const auto  sourceInfo = Path::Stat(root);
+    const auto  targetInfo = Path::Stat(target);
+    CHECK(sourceInfo && targetInfo);
+    if (sourceInfo.GetValue().identity_[0] == targetInfo.GetValue().identity_[0]) {
+        return;
+    }
+
+    constexpr std::array<std::uint8_t, 3> kPayload{12, 0, 34};
+    const auto                            original = root / "cross-device-file";
+    CHECK(WriteFileAtomically(original, kPayload));
+    const auto refused = std::make_error_code(std::errc::permission_denied);
+    const auto failed  = Move(original, target, [refused](auto, auto) {
+        return Path::PathResult<Fs::path>::Failure(refused);
+    });
+    CHECK(!failed && failed.GetError() == refused);
+    CHECK(Path::IsFile(original) && !Path::LExists(target / original.filename()));
+
+    const auto moved = Move(original, target);
+    CHECK(moved && moved.GetValue() == target / original.filename() && !Path::LExists(original));
+    const auto copied = ReadFile(moved.GetValue(), kPayload.size());
+    CHECK(
+        copied &&
+        std::equal(
+            copied.GetValue().begin(), copied.GetValue().end(), kPayload.begin(), kPayload.end()));
+
+    const auto tree = root / "cross-device-directory";
+    CHECK(Fs::create_directories(tree / "nested"));
+    CHECK(WriteFileAtomically(tree / "nested" / "contents", kPayload));
+    Fs::create_symlink("nested/contents", tree / "relative");
+    const auto movedTree = Move(tree, target);
+    CHECK(movedTree && !Path::LExists(tree));
+    CHECK(Fs::read_symlink(movedTree.GetValue() / "relative") == "nested/contents");
+    CHECK(Path::IsFile(movedTree.GetValue() / "relative"));
+
+    const auto link = root / "cross-device-link";
+    Fs::create_symlink("missing", link);
+    const auto movedLink = Move(link, target);
+    CHECK(movedLink && !Path::LExists(link));
+    CHECK(Fs::read_symlink(movedLink.GetValue()) == "missing");
+}
+#endif
+
 }  // namespace
 
 /**
@@ -614,6 +674,9 @@ void TestShutil() {
     CheckCopyTreeListing(root);
     CheckTree(root);
     CheckTreeFailures(root);
+#if defined(__linux__) && !defined(__ANDROID__)
+    CheckCrossDeviceMoves(root);
+#endif
     CheckArchives(root);
     CheckSystem(root);
 }

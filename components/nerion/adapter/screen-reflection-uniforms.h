@@ -41,7 +41,7 @@ struct ScreenReflectionUniforms {
     glm::vec4 trace_;
 
     /**
-     * @brief Hit strength, depth sample cap, orthographic mode and padding.
+     * @brief Hit strength, depth sample cap, orthographic mode and correction atlas stride.
      */
     glm::vec4 weights_;
 
@@ -49,6 +49,21 @@ struct ScreenReflectionUniforms {
      * @brief Capture origin with enable flag, minimum, and maximum of the opaque reflection box.
      */
     std::array<glm::vec4, 3> environment_box_;
+
+    /**
+     * @brief Projection used to address the last accepted reflection atlas.
+     */
+    Matrix previous_projection_{1};
+
+    /**
+     * @brief Previous world-space eye and the effective history weight.
+     */
+    glm::vec4 previous_eye_weight_{};
+
+    /**
+     * @brief World-space eye used to express receiver plane depth without large offsets.
+     */
+    glm::vec4 eye_{};
 
     /**
      * @brief Pack the camera and explicit SSR controls for the current opaque draw.
@@ -72,10 +87,16 @@ struct ScreenReflectionUniforms {
             reflection.thickness_};
         weights_ = {
             reflection.strength_, float(reflection.max_steps_), lighting.eye_direction_.w, 0};
+        if (const auto& history = effects.reflection_history_) {
+            weights_.w = float(reflection.downsample_);
+            previous_projection_ = history->previous_projection_;
+            previous_eye_weight_ = history->previous_eye_weight_;
+            eye_ = lighting.camera_;
+        }
     }
 };
 
-static_assert(sizeof(ScreenReflectionUniforms) == 240);
+static_assert(sizeof(ScreenReflectionUniforms) == 336);
 
 }  // namespace XOS::Nerion::Detail
 #endif

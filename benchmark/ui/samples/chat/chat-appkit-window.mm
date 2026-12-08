@@ -3,17 +3,17 @@
  * @brief Drives the native chat window and its AppKit keyboard queue during benchmarks.
  */
 
-#include "ui/platform/application.h"
-
-#include <chrono>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <dispatch/dispatch.h>
 
 namespace XOS::UI::Sample {
 namespace {
@@ -77,30 +77,72 @@ std::function<void()> MonitorAppKitChatKeyboard(std::string_view title) {
 }
 
 /**
- * @brief Obtain actual AppKit keyboard focus before timing native edits.
- * @param app Application pumping native activation and key-window events.
+ * @brief Observe keyboard focus and request activation on the main event loop.
  * @param title Title of the benchmark window owned by the application.
- * @return True if the fixture became the foreground keyboard recipient.
+ * @param ready Callback invoked once when the window is the foreground keyboard recipient.
+ * @return Cancellation callback, or empty if the window is unavailable.
  */
-bool FocusAppKitChatKeyboard(Application& app, std::string_view title) {
-    using namespace std::chrono_literals;
+std::function<void()> AwaitAppKitChatKeyboard(std::string_view title, std::function<void()> ready) {
     auto* window = FindChatWindow(title);
-    if (!window) {
-        return false;
+    if (!window || !ready) {
+        return {};
     }
-    if (!NSApp.active) {
-        if (@available(macOS 14, *)) {
-            [NSApp activate];
-        } else {
-            [NSApp activateIgnoringOtherApps:YES];
-        }
-    }
-    [window makeKeyAndOrderFront:nil];
-    const auto deadline = Window::Clock::now() + 1s;
-    while ((!NSApp.active || !window.keyWindow) && Window::Clock::now() < deadline &&
-           app.Pump(15ms)) {
-    }
-    return NSApp.active && window.keyWindow;
+
+    const auto pending = std::make_shared<std::function<void()>>(std::move(ready));
+    auto       check   = ^{
+      if (*pending && NSApp.active && window.keyWindow) {
+          auto callback = std::exchange(*pending, std::function<void()>{});
+          callback();
+      }
+    };
+    auto schedule = ^(NSNotification*) {
+      // AppKit can deliver either notification synchronously during activation.
+      dispatch_async(dispatch_get_main_queue(), check);
+    };
+    auto* center = NSNotificationCenter.defaultCenter;
+    id    active = [center addObserverForName:NSApplicationDidBecomeActiveNotification
+                                    object:NSApp
+                                     queue:NSOperationQueue.mainQueue
+                                usingBlock:schedule];
+    id    key    = [center addObserverForName:NSWindowDidBecomeKeyNotification
+                                 object:window
+                                  queue:NSOperationQueue.mainQueue
+                             usingBlock:schedule];
+
+    // Starting from a frame callback is safe once the native paint has returned.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!*pending) {
+          return;
+      }
+      if (!NSApp.active) {
+          if (@available(macOS 14, *)) {
+              [NSApp activate];
+          } else {
+              [NSApp activateIgnoringOtherApps:YES];
+          }
+      }
+      [window makeKeyAndOrderFront:nil];
+      check();
+    });
+    return [pending, center, active, key] {
+        *pending = {};
+        [center removeObserver:active];
+        [center removeObserver:key];
+    };
+}
+
+/**
+ * @brief Identify the native focus condition that prevented keyboard sampling.
+ * @param title Title of the benchmark window owned by the application.
+ * @return Current foreground application and key-window state for failure diagnostics.
+ */
+std::string GetAppKitChatKeyboardFocusDetails(std::string_view title) {
+    auto*       window = FindChatWindow(title);
+    const char* frontmost =
+        NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.UTF8String;
+    return std::string("AppKit foreground=") + (frontmost ? frontmost : "unknown") +
+           ", benchmark active=" + (NSApp.active ? "yes" : "no") +
+           ", benchmark key window=" + (window ? (window.keyWindow ? "yes" : "no") : "closed");
 }
 
 /**

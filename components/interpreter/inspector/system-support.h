@@ -6,7 +6,7 @@
 #ifndef XOS_INTERPRETER_INSPECTOR_SYSTEM_SUPPORT_H
 #define XOS_INTERPRETER_INSPECTOR_SYSTEM_SUPPORT_H
 
-#include <common/types/system-support.h>
+#include "common/types/system-support.h"
 
 namespace XOS::Interpreter::Inspector {
 

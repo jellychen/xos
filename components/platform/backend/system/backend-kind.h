@@ -8,6 +8,10 @@
 
 namespace XOS::Platform {
 
+// Android's CMake toolchain defines ANDROID. Keep the old enumerator usable without that macro.
+#pragma push_macro("ANDROID")
+#undef ANDROID
+
 /**
  * @brief Identifies the native operating system selected by the backend.
  */
@@ -31,7 +35,7 @@ enum class OperatingSystem {
     /**
      * @brief Android.
      */
-    ANDROID,
+    ANDROID_OS,
     /**
      * @brief Apple iOS.
      */
@@ -109,13 +113,17 @@ enum class OperatingSystem {
     Windows   = WINDOWS,
     MacOS     = MACOS,
     Linux     = LINUX,
-    Android   = ANDROID,
+    ANDROID   = ANDROID_OS,
+    Android   = ANDROID_OS,
     HarmonyOS = HARMONYOS,
 #if !defined(EMSCRIPTEN)
     EMSCRIPTEN = EMSCRIPTEN_RUNTIME,
 #endif
     /// @}
 };
+
+#pragma pop_macro("ANDROID")
+
 /**
  * @brief Selects a portable system operation for capability queries.
  */

@@ -176,6 +176,7 @@ private:
  * @brief Starts a live Windows directory watch backed by overlapped I/O and a completion port.
  * @param directory Existing directory whose changes wake the snapshot worker.
  * @param recursive Whether to include changes to descendants.
+ * @param maxEntries Snapshot budget. IOCP uses one directory handle for the whole scope.
  * @param signal Callback for a snapshot refresh or source reconnection.
  * @param stop Cancellation checked before opening the completion source.
  * @return Owning native registration or an empty token when registration fails.
@@ -183,6 +184,7 @@ private:
 std::shared_ptr<void> ObserveFileChanges(
     const std::filesystem::path& directory,
     bool                         recursive,
+    [[maybe_unused]] std::size_t maxEntries,
     SignalStatus                 signal,
     std::stop_token              stop) {
     if (stop.stop_requested()) {

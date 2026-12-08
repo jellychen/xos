@@ -4,7 +4,7 @@
  */
 
 #include "../../peripheral-native.h"
-#include "../../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 #include "status-error.h"
 
 #include <windows.h>

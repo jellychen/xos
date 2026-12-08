@@ -12,11 +12,14 @@
 #define MINIOS_SPAWN_SET_GROUP 0x02
 #define MINIOS_SPAWN_SET_DEFAULT 0x04
 #define MINIOS_SPAWN_SET_MASK 0x08
+#define MINIOS_SPAWN_SET_SCHED_PARAM 0x10
+#define MINIOS_SPAWN_SET_SCHED_POLICY 0x20
 #define MINIOS_SPAWN_SET_SESSION 0x80
 
+#define MINIOS_SPAWN_SCHED_FLAGS (MINIOS_SPAWN_SET_SCHED_PARAM | MINIOS_SPAWN_SET_SCHED_POLICY)
 #define MINIOS_SPAWN_VALID_FLAGS                                                  \
     (MINIOS_SPAWN_RESET_IDS | MINIOS_SPAWN_SET_GROUP | MINIOS_SPAWN_SET_DEFAULT | \
-     MINIOS_SPAWN_SET_MASK | MINIOS_SPAWN_SET_SESSION)
+     MINIOS_SPAWN_SET_MASK | MINIOS_SPAWN_SET_SESSION | MINIOS_SPAWN_SCHED_FLAGS)
 
 /**
  * @brief Attributes applied before a spawned image can execute.
@@ -35,6 +38,11 @@ struct MiniOSSpawnAttributes {
      * @brief Attribute fields to apply to the child.
      */
     unsigned flags_;
+    /**
+     * @brief Scheduling extension after the original spawn syscall record.
+     */
+    int sched_policy_;
+    int sched_priority_;
 };
 
 #endif

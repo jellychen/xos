@@ -247,12 +247,15 @@ public:
     }
 
     /**
-     * @brief Read the environment blend controls for the classic lighting models.
-     * @return Borrowed Lambert or Phong settings, or null for another material.
+     * @brief Read the optional cube blend controls for Basic, Lambert and Phong.
+     * @return Borrowed settings, or null when the shading model has no cube option.
      */
     [[nodiscard]] const MeshEnvironmentParameters* EnvironmentParameters() const noexcept {
         if (const auto* lambert = Lambert()) {
             return lambert;
+        }
+        if (std::holds_alternative<std::monostate>(shading_) && unlit_.environment_.env_map_) {
+            return &unlit_.environment_;
         }
         return Phong();
     }
@@ -454,12 +457,13 @@ public:
     }
 
     /**
-     * @brief Check whether a basic material needs independent coverage or baked map bindings.
+     * @brief Check whether Basic needs dedicated coverage, baked lighting or cube bindings.
      * @return True only when at least one map contributes to the camera output.
      */
     [[nodiscard]] bool MappedUnlit() const noexcept {
         return std::holds_alternative<std::monostate>(shading_) &&
-               (unlit_.light_map_ || (unlit_.ao_map_ && unlit_.ao_map_intensity_ != 0.0f) ||
+               ((unlit_.environment_.env_map_ && unlit_.environment_.reflectivity_ != 0.0f) ||
+                unlit_.light_map_ || (unlit_.ao_map_ && unlit_.ao_map_intensity_ != 0.0f) ||
                 (unlit_.alpha_map_ && unlit_.alpha_mode_ != MeshBasicOptions::AlphaMode::OPAQUE_ALPHA &&
                  (Transparent() || alpha_hash_ || alpha_to_coverage_ || UnlitAlphaThreshold() > 0)));
     }

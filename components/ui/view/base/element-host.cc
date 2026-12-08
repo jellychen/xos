@@ -7,7 +7,7 @@
 
 #include "anchored-popup-state.h"
 #include "../controller/web-view.h"
-#include "../../../../common/functional/scope-exit.h"
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <array>

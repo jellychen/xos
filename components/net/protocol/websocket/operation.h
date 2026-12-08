@@ -6,6 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_WEBSOCKET_OPERATION_H
 #define NXR_NET_PROTOCOL_WEBSOCKET_OPERATION_H
 
+#include "core/completion.h"
 #include "core/payload-reservation.h"
 
 #include <chrono>
@@ -43,7 +44,7 @@ struct WebSocketOperation {
     /**
      * @brief Promise resolved when the frame or its acknowledgement completes.
      */
-    std::promise<void> result_;
+    Completion<void> result_;
 
     /**
      * @brief Number of payload bytes accepted by libcurl.

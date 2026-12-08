@@ -4,6 +4,9 @@
  */
 
 #include "arch/platform.h"
+#if defined(MINIOS_FOREGROUND_USER)
+#include "arch/foreground.h"
+#endif
 
 #include "arch/alarm.h"
 #include "arch/entry.h"
@@ -141,6 +144,18 @@ unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
                  : "memory");
 #endif
     return interval;
+}
+
+/**
+ * @brief Stops the ARM32 watchdog after foreground user execution finishes.
+ */
+void DisarmForegroundTimer() noexcept {
+#if defined(MINIOS_ARM_VERSATILE)
+    Mmio32(kTimerBase + 0x08) = 0;
+    Mmio32(kTimerBase + 0x0c) = 1;
+#else
+    asm volatile("mcr p15, 0, %0, c14, c3, 1; isb" : : "r"(0u) : "memory");
+#endif
 }
 #endif
 
@@ -281,10 +296,12 @@ unsigned DispatchVirtInterrupt() noexcept {
 
 }  // namespace XOS::MiniOS::Detail
 
+#if defined(MINIOS_FOREGROUND_USER)
 /**
- * @brief Handles a board interrupt while the foreground kernel is idle.
+ * @brief Acknowledges one ARM32 board interrupt and reports a watchdog expiration.
+ * @return True when the timer expired.
  */
-extern "C" void MiniOSPlatformInterrupt() noexcept {
+extern "C" bool MiniOSArmForegroundInterrupt() noexcept {
     using namespace XOS::MiniOS::Detail;
 
 #if defined(MINIOS_ARM_VERSATILE)
@@ -292,9 +309,25 @@ extern "C" void MiniOSPlatformInterrupt() noexcept {
     if ((pending & kUartInterruptMask) != 0) {
         SetPl011ReceiveInterrupt(kUartBase, false);
     }
-    if ((pending & kTimerInterruptMask) != 0) {
-        Mmio32(kTimerBase + 0x08) = 0;
-        Mmio32(kTimerBase + 0x0c) = 1;
+    const bool expired = (pending & kTimerInterruptMask) != 0;
+    if (expired) {
+        DisarmForegroundTimer();
+    }
+    return expired;
+#else
+    return DispatchVirtInterrupt() == kArm32VirtualTimerIrq;
+#endif
+}
+#endif
+
+/**
+ * @brief Handles a board interrupt while the foreground kernel is idle.
+ */
+extern "C" void MiniOSPlatformInterrupt() noexcept {
+    using namespace XOS::MiniOS::Detail;
+
+#if defined(MINIOS_ARM_VERSATILE)
+    if (MiniOSArmForegroundInterrupt()) {
         CompleteKernelAlarm();
     }
 #else

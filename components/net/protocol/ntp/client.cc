@@ -4,12 +4,13 @@
  */
 
 #include "client.h"
+#include "core/completion.h"
 #include "core/curl-support.h"
 #include "core/datagram.h"
 #include "core/error.h"
 #include "core/io-task.h"
 #include "core/io-wait.h"
-#include <common/memory/endian.h>
+#include "common/memory/endian.h"
 
 #include <array>
 #include <bit>
@@ -149,7 +150,46 @@ std::future<NtpSample> NtpClient::QueryAsync(
     std::uint16_t             port,
     std::chrono::milliseconds timeout,
     Net::StopToken           stop) {
-    return QueryNtp(std::string(address), port).Start(Detail::Deadline(timeout), stop);
+    return Detail::SubmitFuture<NtpSample>([&](auto completion) {
+        StartQuery(address, port, timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param address Numeric server IP address copied before returning.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param port Server UDP port.
+ * @param timeout Positive operation timeout in milliseconds.
+ * @param stop Optional cancellation token.
+ * @return Future for callback dispatch.
+ */
+std::future<void> NtpClient::QueryWithCallback(
+    std::string_view address,
+    AsyncCallback<NtpSample> onComplete,
+    std::uint16_t port,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop) {
+    return Detail::SubmitCallback<NtpSample>(std::move(onComplete), [&](auto completion) {
+        StartQuery(address, port, timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param address Numeric server IP address copied before returning.
+ * @param port Server UDP port.
+ * @param timeout Positive operation timeout in milliseconds.
+ * @param stop Optional cancellation token.
+ * @param completion Owned result endpoint.
+ */
+void NtpClient::StartQuery(
+    std::string_view address,
+    std::uint16_t port,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop,
+    Detail::Completion<NtpSample> completion) {
+    QueryNtp(std::string(address), port).Start(std::move(completion), Detail::Deadline(timeout), stop);
 }
 
 }  // namespace Net

@@ -7,6 +7,7 @@
 #define NXR_NET_PROTOCOL_SSDP_CLIENT_H
 
 #include "core/stop-token.h"
+#include "core/async-callback.h"
 #include "device.h"
 #include "options.h"
 
@@ -62,6 +63,16 @@ public:
      */
     [[nodiscard]] static std::future<void>
     DiscoverAsync(Callback callback, SsdpOptions options = {}, StopToken stop = {});
+
+    /**
+     * @brief Dispatch matching advertisements or a discovery error on the Net callback thread.
+     * @param callback Owned completion handler.
+     * @param options Destination and search limits.
+     * @param stop Optional cancellation token.
+     * @return Future for callback dispatch.
+     */
+    static std::future<void> DiscoverWithCallback(
+        AsyncCallback<Devices> callback, SsdpOptions options = {}, StopToken stop = {});
 };
 
 }  // namespace Net

@@ -1,6 +1,6 @@
 /**
  * @file environment-parameters.h
- * @brief Cube reflection and refraction settings shared by Lambert and Phong.
+ * @brief Cube reflection and refraction settings shared by Basic, Lambert and Phong.
  */
 
 #ifndef NXR_SCENE_MATERIAL_ENVIRONMENT_PARAMETERS_H
@@ -12,7 +12,7 @@
 namespace XOS::Nerion {
 
 /**
- * @brief Set env_map_ on a Lambert or Phong material to blend a cube with its lit color.
+ * @brief Set env_map_ to blend a cube with the material's outgoing color.
  */
 struct MeshEnvironmentParameters {
     /**
@@ -48,7 +48,8 @@ struct MeshEnvironmentParameters {
     };
 
     /**
-     * @brief Optional cube in Three.js loader order, replacing the scene's diffuse environment.
+     * @brief Optional cube in Three.js loader order or from a live render target.
+     * @details A lit classic material with an explicit cube suppresses scene diffuse IBL.
      */
     std::shared_ptr<const CubeTexture> env_map_;
 

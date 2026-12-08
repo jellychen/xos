@@ -11,7 +11,7 @@
 #include "protocol/http/client.h"
 #endif
 
-#include <common/strings/ascii.h>
+#include "common/strings/ascii.h"
 #include <link-probe/async-worker.h>
 
 #include <exception>
@@ -113,6 +113,7 @@ void StartIcmp(
         pending->Complete(PingStatus::TIMEOUT);
         return;
     }
+    Detail::CallbackPool::Operations();
     const auto rejection = XOS::LinkProbe::Detail::TrySubmitProbe(
         target,
         {.count_ = 1, .timeout_ = limit, .numeric_only_ = true},
@@ -412,6 +413,22 @@ std::vector<std::future<void>> PingClient::PingAllAsync(
     PingBatchCallback                       callback,
     std::chrono::milliseconds               timeout) {
     return PingAllAsync(std::span(targets.begin(), targets.size()), std::move(callback), timeout);
+}
+
+/**
+ * @brief Dispatch the probe status or an infrastructure exception.
+ * @param target Borrowed numeric IP address or HTTP(S) URL.
+ * @param callback Owned result handler.
+ * @param timeout Per-probe deadline.
+ * @return Future for callback dispatch.
+ */
+std::future<void> PingClient::PingWithCallback(
+    std::string_view target, AsyncCallback<PingResult> callback, std::chrono::milliseconds timeout) {
+    return Detail::SubmitCallback<PingResult>(std::move(callback), [&](auto completion) {
+        auto pending = std::make_shared<Detail::PendingPing>(
+            impl_->stop_.get_token(), std::move(completion));
+        Submit(target, timeout, pending);
+    });
 }
 
 }  // namespace Net

@@ -4,6 +4,16 @@ local common_windows = is_plat("windows", "mingw")
 local uikit_test_platforms = {iphoneos = "ios", appletvos = "tvos", applexros = "visionos"}
 local uikit_test_platform = uikit_test_platforms[get_config("plat")]
 
+if is_plat("macosx") then
+    target("common_test_native_failures")
+        set_kind("shared")
+        set_default(false)
+        set_languages("c11")
+        add_files("tests/apple/native-failure-shim.c")
+        add_frameworks("CoreFoundation")
+    target_end()
+end
+
 if common_posix_io or common_windows then
     target("common_tests")
         set_kind("binary")
@@ -13,6 +23,11 @@ if common_posix_io or common_windows then
         add_files("../timer/timer-tests.cc", {defines = "COMMON_TEST_EMBED_TIMER_SUITE"})
         if common_apple then
             add_files("tests/thread/apple/test-run-loop.mm")
+        end
+        if is_plat("macosx") then
+            add_deps("common_test_native_failures")
+            add_defines("COMMON_TEST_MAC_NATIVE_FAILURES")
+            add_files("tests/apple/native-failure-tests.cc")
         end
         if common_posix_io then
             add_files("tests/thread/posix/test-io-run-loop.cc")

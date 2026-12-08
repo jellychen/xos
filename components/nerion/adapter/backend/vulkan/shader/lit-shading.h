@@ -146,9 +146,20 @@ inline constexpr auto litShadingBody = R"shader(
                 float ao = NXR_SAMPLE(propertyMap, NXR_MAP_UV(1)).r;
                 irradiance *= 1.0 + (ao - 1.0) * material[3].w;
             }
+            float3 outgoing = base.rgb * irradiance;
+            if (NxrBasicCubeEnabled(material[5].y, material[10])) {
+                int flags = int(material[10].w);
+                bool captured = (flags & 2) != 0;
+                float3 ray = NxrBasicCubeLookup(worldTangent.xyz, worldBitangent, face, flags,
+                    material[6].xyz, material[7].xyz, material[8].xyz);
+                float3 cube = NxrMaterialCube(environmentMap, ray, captured, false);
+                float strength = (materialMaps & 128) != 0
+                    ? NXR_SAMPLE(specularColorMap, NXR_MAP_UV(9)).r : 1.0;
+                outgoing = NxrBasicCubeBlend(outgoing, cube, material[10].z, strength * material[10].x);
+            }
             float visibility = NxrFogVisibility(gl_FragCoord, lighting.raster.fog,
                                                 (materialMaps & 524288) != 0);
-            color = NxrCoverageColor(float4(base.rgb * irradiance, alpha), lighting.raster.fog,
+            color = NxrCoverageColor(float4(outgoing, alpha), lighting.raster.fog,
                                      visibility, blend || !alphaToCoverage);
         } else {
             float opacity = outputMode == 1 ? material[7].w : 1.0;
@@ -273,7 +284,7 @@ inline constexpr auto litShadingBody = R"shader(
         ? lighting.eyeDirection.xyz : NxrUnit(lighting.camera.xyz - worldPosition);
     // Use the unperturbed tangent frame. Perturbing the normal leaves the brush direction in
     // the material's UV frame, as in the reference anisotropic GGX model.
-    float anisotropy = material[49].z;
+    float anisotropy = nxrExtendedPbr ? material[49].z : 0.0;
     float3 anisotropicTangent = float3(0.0);
     float3 anisotropicBitangent = float3(0.0);
     float2 anisotropicView = float2(0.0);
@@ -425,7 +436,7 @@ inline constexpr auto litShadingBody = R"shader(
 #ifdef NXR_CLEARCOAT
         // Authoring flags are uniform across the draw, so map derivatives remain defined
         // even where the clearcoat coverage texture fades the layer out.
-        if (material[10].x > 0.0) {
+        if (nxrExtendedPbr && material[10].x > 0.0) {
             coatCoverage = material[10].x;
             if ((materialMaps & 256) != 0) {
                 coatCoverage *= NXR_SAMPLE(clearcoatMap, NXR_MAP_UV(10)).r;
@@ -476,7 +487,7 @@ inline constexpr auto litShadingBody = R"shader(
         float3 indirectDiffuse = diffuse;
         // EON restores multiple scattering to the rough diffuse lobe. Precompute the terms
         // independent of the incident direction once, then use them for the light loop and IBL.
-        if (material[52].x > 0.0) {
+        if (nxrExtendedPbr && material[52].x > 0.0) {
             float amount = material[52].x;
             if (material[52].y > 0.0) {
                 amount *= NXR_SAMPLE_DATA(5, NXR_MAP_UV(18)).r;
@@ -522,7 +533,7 @@ inline constexpr auto litShadingBody = R"shader(
             ? 1.0 - dielectricAlbedo : float3(1.0 - NxrMaxComponent(dielectricAlbedo));
         float3 filmSingle = float3(0.0);
         float3 filmMultiple = float3(0.0);
-        if (material[50].x > 0.0) {
+        if (nxrExtendedPbr && material[50].x > 0.0) {
             filmCoverage = material[50].x;
             float filmThickness = material[50].w;
             if ((materialMaps & 2048) != 0) {
@@ -551,8 +562,8 @@ inline constexpr auto litShadingBody = R"shader(
             }
         }
         // Both map lookups run under the draw-uniform fiber color so mip derivatives stay valid.
-        sheenColor = material[51].rgb;
-        if (NxrMaxComponent(sheenColor) > 0.0) {
+        sheenColor = nxrExtendedPbr ? material[51].rgb : float3(0.0);
+        if (nxrExtendedPbr && NxrMaxComponent(sheenColor) > 0.0) {
             float sheenRoughness = max(material[51].w, 0.0001);
             if ((materialMaps & 8192) != 0) {
                 sheenColor *= NXR_SAMPLE_DATA(3, NXR_MAP_UV(16)).rgb;
@@ -634,7 +645,7 @@ inline constexpr auto litShadingBody = R"shader(
             float lodScale = log2(NXR_BACKDROP_SIZE(0).x) * roughness;
             float3 attenuation = base.rgb * (1.0 - metal);
             float4 incident = float4(0.0);
-            if ((materialMaps & 32768) != 0) {
+            if (nxrExtendedPbr && (materialMaps & 32768) != 0) {
                 // Spectral RGB uses the authored IOR at green and the half spread on either side.
                 float spread = -material[2].w;
                 float3 indices = float3(max(1.0, ior - spread), ior, ior + spread);

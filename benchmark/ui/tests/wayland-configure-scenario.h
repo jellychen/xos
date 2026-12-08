@@ -90,14 +90,15 @@ constexpr ConfigureSize GetConfigureSize(std::size_t index) noexcept {
 }
 
 /**
- * @brief Encode the attachment index as the opaque marker at its top-left corner.
+ * @brief Encode the attachment index as the marker at its top-left corner.
  * @param index Zero-based frame index from the shared sequence.
- * @return Color stored as XRGB8888 with the unused byte set to 255 by the client.
+ * @param layered True to leave the marker 50 percent translucent.
+ * @return Unpremultiplied color for the client to draw.
  */
-constexpr std::uint32_t GetConfigureMarker(std::size_t index) noexcept {
-    return 0xFF246800u | static_cast<std::uint32_t>(index);
+constexpr std::uint32_t GetConfigureMarker(std::size_t index, bool layered = false) noexcept {
+    return layered ? 0x80246800u | static_cast<std::uint32_t>(index * 2)
+                   : 0xFF246800u | static_cast<std::uint32_t>(index);
 }
-
 }
 
 #endif

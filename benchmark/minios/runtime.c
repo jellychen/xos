@@ -68,10 +68,16 @@ static void* RunTimedWait(void* argument) {
     if (write(wait->notify, "r", 1) != 1) {
         return 0;
     }
-    const int status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wait->deadline, 0);
     if (wait->interrupt) {
-        return status == EINTR ? argument : 0;
+        const struct timespec timeout = {.tv_sec = 60};
+        sigset_t unblocked;
+        // An early signal stays pending until ppoll atomically changes the mask.
+        return sigemptyset(&unblocked) == 0 && ppoll(0, 0, &timeout, &unblocked) == -1 &&
+                       errno == EINTR
+                   ? argument
+                   : 0;
     }
+    const int status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wait->deadline, 0);
     struct timespec after;
     return status == 0 && clock_gettime(CLOCK_MONOTONIC, &after) == 0 &&
                    Nanoseconds(after) >= Nanoseconds(wait->deadline)
@@ -88,7 +94,11 @@ static int TestTimerQueue(void) {
     int                    ready[2];
     const struct sigaction action = {.sa_handler = InterruptTimedWait};
     struct timespec        base;
+    sigset_t blocked;
+    sigset_t previous;
     if (sigaction(SIGUSR1, &action, 0) != 0 || pipe(ready) != 0 ||
+        sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGUSR1) != 0 ||
+        pthread_sigmask(SIG_BLOCK, &blocked, &previous) != 0 ||
         clock_gettime(CLOCK_MONOTONIC, &base) != 0) {
         return 0;
     }
@@ -96,8 +106,7 @@ static int TestTimerQueue(void) {
     // Mix repeated deadlines with long waits that will be removed in a different order.
     for (unsigned i = 0; i < waitCount; ++i) {
         const int     interrupt = (i % 2 == 0);
-        const int64_t deadline =
-            Nanoseconds(base) + (interrupt ? 60ll : 1ll) * 1000000000 + ((i * 17) % 13) * 1000000;
+        const int64_t deadline = Nanoseconds(base) + 1000000000 + ((i * 17) % 13) * 1000000;
         waits[i] = (struct TimedWait){
             {deadline / 1000000000, deadline % 1000000000},
             ready[1], interrupt
@@ -115,10 +124,6 @@ static int TestTimerQueue(void) {
         received += (unsigned)count;
     }
 
-    // On one CPU this lets the last notifier enter its wait before sending a signal.
-    if (sched_yield() != 0) {
-        return 0;
-    }
     for (unsigned i = waitCount; i != 0; --i) {
         if (waits[i - 1].interrupt && pthread_kill(threads[i - 1], SIGUSR1) != 0) {
             return 0;
@@ -130,7 +135,8 @@ static int TestTimerQueue(void) {
             return 0;
         }
     }
-    return close(ready[0]) == 0 && close(ready[1]) == 0;
+    return pthread_sigmask(SIG_SETMASK, &previous, 0) == 0 && close(ready[0]) == 0 &&
+           close(ready[1]) == 0;
 }
 
 static int TestClocks(void) {

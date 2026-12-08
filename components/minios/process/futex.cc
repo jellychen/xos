@@ -19,7 +19,7 @@ namespace {
 using namespace Abi;
 
 /**
- * @brief FIFO of private futex waiters whose keys hash to the same slot.
+ * @brief Priority-ordered private futex waiters whose keys hash to the same slot.
  */
 struct FutexBucket {
     /**
@@ -51,18 +51,29 @@ FutexBucket& BucketFor(const Process& process, uintptr_t address) noexcept {
 }
 
 /**
- * @brief Appends a detached thread after all older waiters in the bucket.
+ * @brief Inserts a waiter behind older waiters at the same priority.
  * @param bucket Hash bucket for the address and owning process.
  * @param thread Thread whose futex key has been initialized.
  */
-void AppendWaiter(FutexBucket& bucket, Thread& thread) noexcept {
-    thread.futex_previous_ = bucket.last_;
-    if (bucket.last_ != nullptr) {
-        bucket.last_->futex_next_ = &thread;
+void InsertWaiter(FutexBucket& bucket, Thread& thread) noexcept {
+    // Ordinary waiters append in constant time. RT waiters pass only lower priorities.
+    Thread* previous = bucket.last_;
+    while (previous != nullptr && previous->priority_ < thread.priority_) {
+        previous = previous->futex_previous_;
+    }
+    Thread* next           = previous == nullptr ? bucket.first_ : previous->futex_next_;
+    thread.futex_previous_ = previous;
+    thread.futex_next_     = next;
+    if (previous != nullptr) {
+        previous->futex_next_ = &thread;
     } else {
         bucket.first_ = &thread;
     }
-    bucket.last_ = &thread;
+    if (next != nullptr) {
+        next->futex_previous_ = &thread;
+    } else {
+        bucket.last_ = &thread;
+    }
 }
 
 /**
@@ -126,7 +137,7 @@ int WakeOrRequeue(
             other.futex_ = target;
             if (&destination != &source) {
                 DetachWaiter(source, other);
-                AppendWaiter(destination, other);
+                InsertWaiter(destination, other);
             }
         }
         ++affected;
@@ -214,6 +225,18 @@ void RemoveFutexWait(Thread& thread) noexcept {
 }
 
 /**
+ * @brief Moves an existing futex waiter to its updated scheduler priority.
+ * @param thread Thread whose scheduling priority changed.
+ */
+void ReorderFutexWait(Thread& thread) noexcept {
+    if (thread.futex_mask_ != 0) {
+        FutexBucket& bucket = BucketFor(*thread.process_, thread.futex_);
+        DetachWaiter(bucket, thread);
+        InsertWaiter(bucket, thread);
+    }
+}
+
+/**
  * @brief Serializes the compare-and-park or wake decision on the single kernel CPU.
  * @param thread Caller and futex address-space owner.
  * @param args Futex arguments, unchanged from EL0.
@@ -249,7 +272,7 @@ int WaitOnFutex(Thread& thread, const uint64_t* args) noexcept {
         thread.futex_      = args[0];
         thread.futex_mask_ = mask;
         thread.deadline_   = deadline;
-        AppendWaiter(BucketFor(process, args[0]), thread);
+        InsertWaiter(BucketFor(process, args[0]), thread);
         SetThreadState(thread, ThreadState::FUTEX);
         return kParkOnFutex;
     }

@@ -6,7 +6,7 @@
 #include "commands.h"
 #include "../../backend-internal.h"
 #include "../../peripheral-native.h"
-#include "../../../../../common/json/codec.h"
+#include "common/json/codec.h"
 
 namespace XOS::Platform::Internal {
 namespace {

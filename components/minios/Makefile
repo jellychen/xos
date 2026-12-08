@@ -68,16 +68,69 @@ serial := -serial null -serial null -serial stdio
 endif
 ifeq ($(board),pc)
 link_defines += -DMINIOS_MULTIBOOT
+objects += $(out)/arch/pc-common/user-entry.o $(out)/arch/pc-common/user.o
+objects += $(out)/arch/$(ARCH)/user-memory.o
 image := $(out)/minios.bin
 boot := -kernel $(image)
 else
 image := $(kernel)
 endif
 
+ifneq ($(ARCH),arm64)
+common_flags += -DMINIOS_EMBEDDED_SYSTEM
+system_capacity := 0x80000
+SYSTEM_IMAGE ?= $(out)/system.img
+embedded_relink := FORCE_EMBEDDED_SYSTEM
+objects += $(out)/fs/rom.o $(out)/fs/embedded-rom.o
+ifneq ($(user_machine),)
+common_flags += -DMINIOS_FOREGROUND_USER -DMINIOS_USER_MACHINE=$(user_machine)
+objects += $(out)/process/foreground.o $(out)/process/elf-reader.o
+ifneq ($(filter $(board),virt versatile malta),)
+objects += $(out)/arch/$(platform)/foreground-entry.o $(out)/arch/$(platform)/foreground-memory.o
+endif
+foreground_program := $(out)/user/hello.elf
+foreground_system_files := --elf hello "$(foreground_program)"
+$(out)/user/hello.o: user/programs/foreground-hello.cc $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(common_flags) $(cxx_flags) -MMD -MP -c "$<" -o "$@"
+
+$(foreground_program): $(out)/user/hello.o $(out)/kernel/runtime.o user/foreground.ld
+	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
+	    -T user/foreground.ld $(filter %.o,$^) -o "$@"
+
+ifneq ($(FOREGROUND_TEST_SOURCE),)
+.PHONY: foreground-probes
+foreground-probes: $(addprefix $(out)/user/probe-,CHECKS.elf FAULT.elf CODE.elf GUARD.elf SPIN.elf)
+ifneq ($(board),malta)
+foreground-probes: $(out)/user/probe-NOEXEC.elf
+endif
+
+$(out)/user/probe-%.o: $(FOREGROUND_TEST_SOURCE) $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) $(common_flags) $(cxx_flags) -DMINIOS_PROBE_$*=1 -DMINIOS_PROBE_KERNEL=$(base) \
+	    -c "$<" -o "$@"
+
+$(out)/user/probe-%.elf: $(out)/user/probe-%.o $(out)/kernel/runtime.o user/foreground.ld
+	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
+	    -T user/foreground.ld $(filter %.o,$^) -o "$@"
+endif
+endif
+
+$(out)/system.img: tools/pack-system.py $(foreground_program) $(config_files)
+	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) $(foreground_system_files)
+
+$(out)/fs/embedded-rom.o: fs/embedded-rom.S $(SYSTEM_IMAGE) $(config_files) FORCE_EMBEDDED_SYSTEM
+	@mkdir -p "$(@D)"
+	@test "$$(wc -c < "$(SYSTEM_IMAGE)")" -le "$$(( $(system_capacity) ))"
+	$(CLANGXX) $(common_flags) -DMINIOS_EMBEDDED_IMAGE='"$(abspath $(SYSTEM_IMAGE))"' \
+	    -c "$<" -o "$@"
+.PHONY: FORCE_EMBEDDED_SYSTEM
+endif
+
 ifeq ($(ARCH),arm64)
-objects += $(patsubst %.cc,$(out)/%.o,$(wildcard process/*.cc compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) drivers/virtio-net.cc drivers/virtio-block.cc drivers/virtio-rng.cc drivers/ramfb.cc drivers/virtio-input.cc)
+objects += $(patsubst %.cc,$(out)/%.o,$(filter-out process/foreground.cc,$(wildcard process/*.cc)) $(wildcard compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) drivers/virtio-net.cc drivers/virtio-block.cc drivers/virtio-rng.cc drivers/ramfb.cc drivers/virtio-input.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/user/posix.o $(out)/user/pthread-sync.o $(out)/arch/arm64/runtime.o
+user_common := $(out)/user/posix.o $(out)/user/pthread-sync.o $(out)/user/semaphore.o $(out)/kernel/runtime.o
 user_programs := sh echo cat wc ls env pwd mkdir mv host desktop
 user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
 user_check := $(out)/user/check.elf
@@ -286,11 +339,11 @@ $(user_library): $(user_common) $(config_files)
 
 endif
 
-$(kernel): $(objects) $(out)/layout.ld
+$(kernel): $(objects) $(out)/layout.ld $(embedded_relink)
 	$(LD_LLD) --gc-sections --build-id=none -z max-page-size=4096 \
 	    -T "$(out)/layout.ld" $(objects) -o "$@"
 
-$(out)/minios.bin: $(kernel)
+$(out)/minios.bin: $(kernel) $(embedded_relink)
 	$(LLVM_OBJCOPY) -O binary "$<" "$@"
 
 -include $(objects:.o=.d) $(user_objects:.o=.d) $(uefi_objects:.obj=.d)

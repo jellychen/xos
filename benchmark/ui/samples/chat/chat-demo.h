@@ -80,19 +80,21 @@ public:
      * @param output Stream for timings, resource use and failed checks.
      * @param itemCount Number of logical entries in each list, at least 50,000.
      * @param nativeKeyboard Measure desktop keyboard dispatch at idle and during batch scrolling.
-     * @param verifiedRenderer Required renderer when enforcing timing limits, or empty to report.
+     * @param renderMode Required renderer selected at startup.
+     * @param verifyPerformance Enforce timing and resource limits as well as correctness.
      * @param rolling True to append and expire records during the batch phases.
      * @return True after all scenarios submit frames and meet the enabled checks.
      */
     [[nodiscard]] bool CheckNativePerformance(
-        Application&              app,
-        Window&                   window,
-        ElementHost&              host,
-        std::ostream&             output,
-        std::size_t               itemCount,
-        bool                      nativeKeyboard,
-        std::optional<RenderMode> verifiedRenderer,
-        bool                      rolling);
+        Application&  app,
+        Window&       window,
+        ElementHost&  host,
+        std::ostream& output,
+        std::size_t   itemCount,
+        bool          nativeKeyboard,
+        RenderMode    renderMode,
+        bool          verifyPerformance,
+        bool          rolling);
 
 private:
 

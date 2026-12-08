@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_GLES_LIT_SHADERS_H
 
 #include "lit-shading.h"
+#include "../../../basic-cube-shading.h"
 #include "../../../environment-box-shading.h"
 #include "../../../fog-shading.h"
 #include "../../../matcap-shading.h"
@@ -39,7 +40,11 @@ namespace XOS::Nerion::Detail {
 inline std::string GlesLitVertex(unsigned instanceCapacity = 0, bool instanceTexture = false) {
     return "#version 300 es\n" + GlesDeformationSource() +
         GlesMeshInstances(instanceCapacity, instanceTexture) +
-        glslTextureUv + R"glsl(
+        "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + "\n" +
+        "#define float3 vec3\n#define float4 vec4\n#define float4x4 mat4\n"
+        "#define NXR_RASTER_TYPES_ONLY\n" + fogShading + sceneRasterShading +
+        litLightingType + basicCubeShading + glslTextureUv + R"glsl(
+layout(std140) uniform SceneLighting { Lighting lighting; };
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
 layout(location=2) in vec3 normal;
@@ -110,6 +115,16 @@ void main() {
         vec3 bAxis = cross(worldNormal, tAxis);
         worldTangent.xyz = tAxis;
         worldBitangent = bAxis * (worldTangent.w * inversesqrt(max(dot(bAxis, bAxis), 1e-20)));
+    }
+    // Only Basic's cube branch reads the ray. The normal remains available to view guides.
+    if (NxrBasicCubeEnabled(material[5].y, material[10])) {
+        vec4 eye = lighting.eyeDirection.w > 0.0
+            ? vec4(-lighting.eyeDirection.xyz, 0.0) : vec4(lighting.camera.xyz, 1.0);
+        vec3 incident = NxrBasicCubeIncident(worldPosition, eye);
+        worldTangent.xyz = NxrBasicCubeRay(incident, worldNormal, material[10]);
+        if ((int(material[10].w) & 9) == 9) {
+            worldBitangent = refract(incident, -worldNormal, material[10].y);
+        }
     }
 }
 )glsl";
@@ -258,6 +273,7 @@ layout(location=2) out uvec4 guideResponse;
         .append(rectAreaShading)
         .append(rectAreaContribution)
         .append(glslEnvironmentRadiance)
+        .append(basicCubeShading)
         .append(environmentBoxShading)
         .append(glslScreenResponse)
         .append(shadowLightingFunctions)

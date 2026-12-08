@@ -44,8 +44,11 @@
 #include "material-variants-fixture.h"
 #include "animation-blend-fixture.h"
 #include "world-line-benchmark.h"
+#include "glass-benchmark.h"
 #include "rect-area-fixture.h"
 #include "cube-camera-fixture.h"
+#include "indirect-history-fixture.h"
+#include "reflection-history-fixture.h"
 #include "skin-state-fixture.h"
 #include "asset-lifetime-fixture.h"
 #include "avif-fixture.h"
@@ -12450,6 +12453,7 @@ int main(int argc, char** argv) {
         bool lambertReference = false;
         // Capture the three legacy environment blend modes and scene irradiance controls.
         bool classicEnvironment = false;
+        bool basicEnvironment   = false;
         // Capture multiple directional indirect lights and independent Phong inputs.
         bool hemisphereLighting = false;
         // Capture generated and directly authored diffuse lighting probes.
@@ -12467,6 +12471,10 @@ int main(int argc, char** argv) {
         bool cubeEnvironmentBenchmark = false;
         // Capture two viewing positions with and without the local environment box.
         bool environmentBox = false;
+        // Measure diffuse history while moving the camera over a fixed world surface.
+        bool indirectHistory = false;
+        // Compare specular reflection stability during a fixed camera pan.
+        bool reflectionHistory = false;
         bool assetLifetimes = false;
         // Select the glTF clearcoat reference and its independent lighting modes.
         std::optional<bool> clearcoatReference;
@@ -12632,6 +12640,7 @@ int main(int argc, char** argv) {
         float                 pose         = 0.45f;
         bool                  ibl          = false;
         unsigned              frostedGlassSamples = 0;
+        bool                  glassBenchmark = false;
         std::optional<float>  screenReflections;
         std::string_view      screenLighting;
         bool                  screenShadows = true;
@@ -12677,6 +12686,8 @@ int main(int argc, char** argv) {
                 lambertReference = true;
             } else if (argument == "--three-reference-classic-environment") {
                 classicEnvironment = true;
+            } else if (argument == "--three-reference-basic-environment") {
+                basicEnvironment = true;
             } else if (argument == "--three-reference-hemisphere") {
                 hemisphereLighting = true;
             } else if (argument == "--three-reference-light-probe") {
@@ -12696,6 +12707,10 @@ int main(int argc, char** argv) {
                 cubeEnvironmentBenchmark = true;
             } else if (argument == "--environment-box") {
                 environmentBox = true;
+            } else if (argument == "--temporal-gi") {
+                indirectHistory = true;
+            } else if (argument == "--temporal-ssr") {
+                reflectionHistory = true;
             } else if (argument == "--asset-lifetimes") {
                 assetLifetimes = true;
             } else if (argument == "--clearcoat" || argument == "--clearcoat-ibl") {
@@ -12859,6 +12874,8 @@ int main(int argc, char** argv) {
                 khronosUv = true;
             } else if (argument == "--frosted-glass" || argument == "--frosted-glass-msaa") {
                 frostedGlassSamples = argument == "--frosted-glass-msaa" ? 4 : 1;
+            } else if (argument == "--frosted-glass-bench") {
+                glassBenchmark = true;
             } else if (argument.starts_with("--reflection-strength=")) {
                 screenReflections = std::stof(std::string(argument.substr(22)));
             } else if (argument.starts_with("--screen-lighting=")) {
@@ -13029,6 +13046,10 @@ int main(int argc, char** argv) {
             if (!output.empty()) {
                 WritePpm(image, output);
             }
+            return 0;
+        }
+        if (glassBenchmark) {
+            XOS::Nerion::test::BenchmarkGlass(options);
             return 0;
         }
         XOS::Nerion::Isolated renderer(options);
@@ -13665,6 +13686,7 @@ int main(int argc, char** argv) {
             TestLitMaterials(renderer);
             TestLitAlphaShadows(renderer);
             static_cast<void>(RenderThreeClassicEnvironment(renderer));
+            static_cast<void>(RenderThreeClassicEnvironment(renderer, true));
             static_cast<void>(RenderThreeHemisphereLighting(renderer));
             static_cast<void>(RenderThreeLightProbe(renderer));
             TestFogCoverage(renderer);
@@ -13856,9 +13878,9 @@ int main(int argc, char** argv) {
             WritePpm(RenderThreeLambertScene(renderer), output);
             return 0;
         }
-        if (classicEnvironment) {
-            Expect(!output.empty(), "The classic environment reference scene requires --output=FILE");
-            WritePpm(RenderThreeClassicEnvironment(renderer), output);
+        if (classicEnvironment || basicEnvironment) {
+            Expect(!output.empty(), "The environment reference scene requires --output=FILE");
+            WritePpm(RenderThreeClassicEnvironment(renderer, basicEnvironment), output);
             return 0;
         }
         if (hemisphereLighting) {
@@ -13903,6 +13925,16 @@ int main(int argc, char** argv) {
         if (environmentBox) {
             Expect(!output.empty(), "The environment box reference requires --output=FILE");
             WritePpm(XOS::Nerion::test::CaptureEnvironmentBox(renderer), output);
+            return 0;
+        }
+        if (indirectHistory) {
+            Expect(!output.empty(), "The temporal diffuse fixture requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureIndirectHistory(renderer), output);
+            return 0;
+        }
+        if (reflectionHistory) {
+            Expect(!output.empty(), "The temporal reflection fixture requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureReflectionHistory(renderer), output);
             return 0;
         }
         if (referenceColorSpace || litReference) {
@@ -14053,6 +14085,7 @@ int main(int argc, char** argv) {
         TestLitMaterials(renderer);
         TestLitAlphaShadows(renderer);
         static_cast<void>(RenderThreeClassicEnvironment(renderer));
+        static_cast<void>(RenderThreeClassicEnvironment(renderer, true));
         static_cast<void>(RenderThreeHemisphereLighting(renderer));
         static_cast<void>(RenderThreeLightProbe(renderer));
         TestFogCoverage(renderer);
@@ -14112,6 +14145,12 @@ int main(int argc, char** argv) {
         static_cast<void>(XOS::Nerion::test::CaptureCubeCamera(renderer));
         static_cast<void>(XOS::Nerion::test::CaptureCubeEnvironment(renderer));
         static_cast<void>(XOS::Nerion::test::CaptureEnvironmentBox(renderer));
+        if (renderer.SupportsScreenSpaceIndirectLight()) {
+            static_cast<void>(XOS::Nerion::test::CaptureIndirectHistory(renderer));
+        }
+        if (renderer.SupportsScreenSpaceReflections()) {
+            static_cast<void>(XOS::Nerion::test::CaptureReflectionHistory(renderer));
+        }
         std::cout << "Scene, geometry, depth, textures, morph and skin, lit materials, shadows, "
                      "opacity, transmission, and composition passed\n";
         return 0;

@@ -6,7 +6,7 @@
 #ifndef XOS_IPC_RESULT_H
 #define XOS_IPC_RESULT_H
 
-#include <common/types/result.h>
+#include "common/types/result.h"
 
 #include <string_view>
 #include <system_error>

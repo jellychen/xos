@@ -31,7 +31,7 @@ float4 NxrResolveIndirectHistory(NXR_HISTORY_PARAMETERS int2 outputCell, int2 si
     if (depth >= 1.0 || magnitude <= 0.5) {
         return guide ? float4(0.0) : current;
     }
-    float3 normal = shadingNormal * inversesqrt(magnitude);
+    float3 normal = shadingNormal / sqrt(magnitude);
     float2 uv = (float2(pixel) + 0.5) / float2(extent);
     float2 ndc = uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
     float4 world = clipToWorld * float4(ndc, depth, 1.0);

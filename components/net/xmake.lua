@@ -89,7 +89,7 @@ target("net")
     add_files("system-support.cc", "core/error.cc", "protocol/http/response.cc",
         "protocol/http/fields.cc")
     add_headerfiles("(net.h)", "(system-support.h)", "(core/error.h)", "(core/error-kind.h)",
-        "(core/stop-token.h)", "(protocol/http/response.h)", "(protocol/http/headers.h)",
+        "(core/stop-token.h)", "(core/async-callback.h)", "(protocol/http/response.h)", "(protocol/http/headers.h)",
         {prefixdir = "net"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
     for name, enabled in pairs(use) do

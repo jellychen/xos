@@ -4,6 +4,7 @@
  */
 
 #include "packet-sniffer.h"
+#include "core/completion.h"
 #include "file-reader.h"
 #include "live-capture.h"
 #include "core/callback-pool.h"
@@ -12,7 +13,7 @@
 #include "core/io-task.h"
 #include "core/io-wait.h"
 #include "core/payload-reservation.h"
-#include <common/functional/scope-exit.h>
+#include "common/functional/scope-exit.h"
 
 #include <algorithm>
 #include <atomic>
@@ -406,6 +407,37 @@ std::optional<CapturedPacket> PacketSniffer::Next(
 std::future<std::optional<CapturedPacket>> PacketSniffer::NextAsync(
     std::chrono::milliseconds timeout,
     Net::StopToken            stop) {
+    return Detail::SubmitFuture<std::optional<CapturedPacket>>([&](auto completion) {
+        StartNext(timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param timeout Positive live read deadline in milliseconds, ignored for offline sources.
+ * @param stop Optional token to stop waiting or searching for a packet.
+ * @return Future for callback dispatch.
+ */
+std::future<void> PacketSniffer::NextWithCallback(
+    AsyncCallback<std::optional<CapturedPacket>> onComplete,
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop) {
+    return Detail::SubmitCallback<std::optional<CapturedPacket>>(std::move(onComplete), [&](auto completion) {
+        StartNext(timeout, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param timeout Positive live read deadline in milliseconds, ignored for offline sources.
+ * @param stop Optional token to stop waiting or searching for a packet.
+ * @param completion Owned result endpoint.
+ */
+void PacketSniffer::StartNext(
+    std::chrono::milliseconds timeout,
+    Net::StopToken stop,
+    Detail::Completion<std::optional<CapturedPacket>> completion) {
     auto capture = std::atomic_load(&impl_);
     if (!capture) {
         throw std::logic_error("Capture has been moved");
@@ -415,13 +447,14 @@ std::future<std::optional<CapturedPacket>> PacketSniffer::NextAsync(
     const bool cancelled = stop.stop_requested();
     if (cancelled || !capture->live_) {
         // Offline snapshots are already in memory, so they can complete without a reactor slot.
-        std::promise<std::optional<CapturedPacket>> completion;
-        auto                                        result = completion.get_future();
-        completion.set_value(cancelled ? std::nullopt : capture->ReadReady());
-        return result;
+        auto packet = cancelled ? std::nullopt : capture->ReadReady();
+        capture->reading_.clear(std::memory_order_release);
+        reader.Release();
+        completion.set_value(std::move(packet));
+        return;
     }
     // Keep the read result consistent with Next: expiry and cancellation return no packet.
-    return Impl::ReadNext(std::move(capture), deadline, std::move(stop), std::move(reader)).Start();
+    Impl::ReadNext(std::move(capture), deadline, std::move(stop), std::move(reader)).Start(std::move(completion));
 }
 
 /**
@@ -462,6 +495,41 @@ std::future<void> PacketSniffer::CaptureAsync(
     Callback                  callback,
     std::chrono::milliseconds duration,
     Net::StopToken            stop) && {
+    return Detail::SubmitFuture<void>([&](auto completion) {
+        std::move(*this).StartCapture(std::move(callback), duration, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit the operation and dispatch its result on the shared Net callback thread.
+ * @param callback Handler invoked with a packet borrowed until the handler returns.
+ * @param duration Positive read window in milliseconds.
+ * @param onComplete Owned callback for the completed outcome.
+ * @param stop Optional token to stop reading early.
+ * @return Future for callback dispatch.
+ */
+std::future<void> PacketSniffer::CaptureWithCallback(
+    Callback callback,
+    std::chrono::milliseconds duration,
+    AsyncCallback<void> onComplete,
+    Net::StopToken stop) && {
+    return Detail::SubmitCallback<void>(std::move(onComplete), [&](auto completion) {
+        std::move(*this).StartCapture(std::move(callback), duration, stop, std::move(completion));
+    });
+}
+
+/**
+ * @brief Submit with the selected completion.
+ * @param callback Handler invoked with a packet borrowed until the handler returns.
+ * @param duration Positive read window in milliseconds.
+ * @param stop Optional token to stop reading early.
+ * @param completion Owned result endpoint.
+ */
+void PacketSniffer::StartCapture(
+    Callback callback,
+    std::chrono::milliseconds duration,
+    Net::StopToken stop,
+    Detail::Completion<void> completion) && {
     auto capture = std::atomic_load(&impl_);
     if (!capture || !callback) {
         throw std::invalid_argument("Capture requires an active source and callback");
@@ -475,9 +543,8 @@ std::future<void> PacketSniffer::CaptureAsync(
     }
     try {
         // Hold the source and handler until admission either succeeds or can be rolled back.
-        auto result = Impl::Run(capture, handler, deadline, stop).Start();
+        Impl::Run(capture, handler, deadline, stop).Start(std::move(completion));
         reader.Release();
-        return result;
     } catch (...) {
         // Preserve any replacement installed while the detached submission was being attempted.
         std::shared_ptr<Impl> empty;

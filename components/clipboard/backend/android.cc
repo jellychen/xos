@@ -7,8 +7,8 @@
 #include "../host.h"
 #include "android-dispatch.h"
 
-#include <common/functional/scope-exit.h>
-#include <common/strings/utf8.h>
+#include "common/functional/scope-exit.h"
+#include "common/strings/utf8.h"
 
 #include <thread>
 

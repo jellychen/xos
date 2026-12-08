@@ -144,9 +144,9 @@ PowerSource ExternalSource(std::string_view type) {
 
 /**
  * @brief Finds the object path of a local BlueZ Bluetooth adapter.
- * @return The selected BlueZ adapter object path or an availability error.
+ * @return The selected adapter path, no adapter, or a provider error.
  */
-Result<std::string> BluezAdapter() {
+Result<std::optional<std::string>> BluezAdapter() {
     auto tree =
         RunLinuxCommand("busctl", {"--system", "--timeout=2s", "--list", "tree", "org.bluez"});
     if (auto* error = std::get_if<Error>(&tree)) {
@@ -157,10 +157,22 @@ Result<std::string> BluezAdapter() {
     while (lines >> line) {
         if (line.starts_with("/org/bluez/hci") && line.size() > 14 &&
             line.find_first_not_of("0123456789", 14) == std::string::npos) {
-            return line;
+            return std::move(line);
         }
     }
-    return Unavailable("No BlueZ Bluetooth adapter");
+    return std::nullopt;
+}
+
+/**
+ * @brief Uses BlueZ inventory to check for an adapter even when its power state is inaccessible.
+ * @return Adapter presence or the inventory provider error.
+ */
+Result<bool> LinuxHasBluetooth() {
+    auto adapter = BluezAdapter();
+    if (auto* error = std::get_if<Error>(&adapter)) {
+        return std::move(*error);
+    }
+    return std::get<std::optional<std::string>>(adapter).has_value();
 }
 
 /**
@@ -172,16 +184,19 @@ Result<BluetoothStatus> LinuxBluetooth() {
     if (const auto* error = std::get_if<Error>(&adapter)) {
         return *error;
     }
-    const auto& path   = std::get<std::string>(adapter);
-    auto        result = RunLinuxCommand(
+    const auto& path = std::get<std::optional<std::string>>(adapter);
+    if (!path) {
+        return BluetoothStatus{BluetoothState::NOT_PRESENT, {}};
+    }
+    auto result = RunLinuxCommand(
         "busctl",
         {"--system",
-                "--timeout=2s",
-                "get-property",
-                "org.bluez",
-                path,
-                "org.bluez.Adapter1",
-                "Powered"});
+         "--timeout=2s",
+         "get-property",
+         "org.bluez",
+         *path,
+         "org.bluez.Adapter1",
+         "Powered"});
     if (const auto* error = std::get_if<Error>(&result)) {
         return *error;
     }
@@ -191,7 +206,7 @@ Result<BluetoothStatus> LinuxBluetooth() {
     }
     return BluetoothStatus{
         reply == "b true\n" ? BluetoothState::ON : BluetoothState::OFF,
-        path.substr(path.rfind('/') + 1)};
+        path->substr(path->rfind('/') + 1)};
 }
 
 /**
@@ -218,13 +233,17 @@ ActionResult LinuxSetBluetooth(bool enabled) {
     if (const auto* error = std::get_if<Error>(&adapter)) {
         return *error;
     }
+    const auto& path = std::get<std::optional<std::string>>(adapter);
+    if (!path) {
+        return Unavailable("No BlueZ Bluetooth adapter");
+    }
     return CommandAction(
         "busctl",
         {"--system",
          "--timeout=2s",
          "set-property",
          "org.bluez",
-         std::get<std::string>(adapter),
+         *path,
          "org.bluez.Adapter1",
          "Powered",
          "b",
@@ -473,9 +492,11 @@ Availability LinuxControl(SystemControl control) {
     case SystemControl::CLIPBOARD_TEXT:    return LinuxClipboardWriteAvailability();
     case SystemControl::ENABLE_BLUETOOTH:
     case SystemControl::DISABLE_BLUETOOTH: {
-        auto        result = LinuxBluetooth();
-        const auto* error  = std::get_if<Error>(&result);
-        return error ? ErrorAvailability(*error) : Availability::AVAILABLE;
+        const auto result = LinuxHasBluetooth();
+        if (const auto* error = std::get_if<Error>(&result)) {
+            return ErrorAvailability(*error);
+        }
+        return std::get<bool>(result) ? Availability::AVAILABLE : Availability::UNAVAILABLE;
     }
     case SystemControl::OUTPUT_VOLUME:
     case SystemControl::OUTPUT_MUTE:   {
@@ -600,7 +621,8 @@ const StatusAdapter& NativeStatusAdapter() {
                 return topic != StatusTopic::POINTER || HasLinuxPointerSupport();
             },
         .network_interfaces_ = NativeNetworkInterfaceReader(),
-        .input_method_       = ReadLinuxInputMethod};
+        .input_method_       = ReadLinuxInputMethod,
+        .has_bluetooth_      = LinuxHasBluetooth};
     return adapter;
 }
 
