@@ -22,10 +22,11 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 - Common 使用 nlohmann/json 3.12.0 的 `single_include/nlohmann/json.hpp`，放在 `common/json/nlohmann/json.hpp`。[上游版本](https://github.com/nlohmann/json/releases/tag/v3.12.0)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
-- UI 直接编译 `components/ui/view/layout/yoga/` 中的 Yoga 3.2.1。请从完整工作副本复制该目录下的源码，以保留项目的布局修改。
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
+
+UI 随仓库提供 Yoga 3.2.1 的 C++ 源码、MIT 许可证和项目的布局修改，构建时直接编译 `components/ui/view/layout/yoga/`。
 
 ## 组件平台支持
 

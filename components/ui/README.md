@@ -4,7 +4,7 @@
 
 - `platform/backend` 保存 AppKit、Win32、X11 和 Wayland 的系统实现。
 - `view/views.h` 汇总组件。`view/base` 保存 `Element`、`ElementGroup`、`ElementHost` 及事件、绘制和 tile 接入。容器和其他组件分别位于 `view/container` 和 `view/controller`。
-- `view/layout/yoga` 保存 MIT 许可证以及本地提供的 Yoga 3.2.1 C++ 源码。构建 `ui` 前按[本地依赖说明](../../README.md#首次检出与本地依赖)恢复源码。
+- `view/layout/yoga` 随仓库提供 Yoga 3.2.1 的 C++ 源码、MIT 许可证和项目的布局修改，由 `ui` 直接编译。 [Yoga 3.2.1](https://github.com/react/yoga/releases/tag/v3.2.1)
 - `animation` 提供元素缓动、动画时钟绑定和 Lottie 播放实现。`attr` 提供属性解析和主题。
 - `renderer` 负责 Skia 绘制、排版和 `renderer/tile` 光栅缓存。
 - `builder` 负责 XML 构建、主题合并、组件注册和事件绑定，通用解析器位于 `builder/xml`。
