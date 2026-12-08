@@ -41,7 +41,8 @@ bool IsSharedWrite(MappedFile::Access access) noexcept {
  * @return True for a known mode.
  */
 bool IsValidAccess(MappedFile::Access access) noexcept {
-    return access == MappedFile::Access::READ_ONLY || access == MappedFile::Access::READ_CODE_IMAGE ||
+    return access == MappedFile::Access::READ_ONLY ||
+           access == MappedFile::Access::READ_CODE_IMAGE ||
            access == MappedFile::Access::READ_WRITE_COPY || IsSharedWrite(access);
 }
 
@@ -56,7 +57,11 @@ bool IsValidAccess(MappedFile::Access access) noexcept {
  * @param access Mapping protection policy.
  */
 MappedFile::MappedFile(
-    File file, void* address, std::size_t displacement, std::size_t size, Access access) noexcept
+    File        file,
+    void*       address,
+    std::size_t displacement,
+    std::size_t size,
+    Access      access) noexcept
     : file_(std::move(file)),
       address_(address),
       displacement_(displacement),
@@ -170,8 +175,8 @@ MappingResult MappedFile::Open(const std::filesystem::path& path, std::size_t ma
  * @param access Protection and persistence policy.
  * @return Owned mapping or an error.
  */
-MappingResult MappedFile::Open(
-    const std::filesystem::path& path, std::size_t maxBytes, Access access) {
+MappingResult
+MappedFile::Open(const std::filesystem::path& path, std::size_t maxBytes, Access access) {
     if (!IsValidAccess(access) || access == Access::READ_WRITE_EXTEND) {
         return MappingResult::Failure(std::make_error_code(std::errc::invalid_argument));
     }
@@ -182,7 +187,7 @@ MappingResult MappedFile::Open(
 #endif
     const auto openAccess = IsSharedWrite(access) ? FileAccess::READ_WRITE : FileAccess::READ;
     const bool shareWrite = access != Access::READ_ONLY && access != Access::READ_CODE_IMAGE;
-    auto opened = File::OpenWithSharing(path, {openAccess}, shareWrite);
+    auto       opened     = File::OpenWithSharing(path, {openAccess}, shareWrite);
     if (!opened) {
         return MappingResult::Failure(opened.GetError());
     }
@@ -225,8 +230,11 @@ MappingResult MappedFile::Map(File file, Region region, Access access) noexcept 
  * @return Owned mapping or a range or native error.
  */
 MappingResult MappedFile::MapImpl(
-    File file, std::optional<Region> requested, std::size_t maxBytes, Access access) noexcept {
-    const bool extend = access == Access::READ_WRITE_EXTEND;
+    File                  file,
+    std::optional<Region> requested,
+    std::size_t           maxBytes,
+    Access                access) noexcept {
+    const bool extend    = access == Access::READ_WRITE_EXTEND;
     const bool codeImage = access == Access::READ_CODE_IMAGE;
     if (!IsValidAccess(access) || (extend && !requested) ||
         (requested && (requested->offset_ < 0 || codeImage))) {
@@ -242,8 +250,8 @@ MappingResult MappedFile::MapImpl(
         if (!image) {
             return MappingResult::Failure(image.GetError());
         }
-        return MappingResult::Success(
-            MappedFile(std::move(file), image.GetValue().address_, 0, image.GetValue().size_, access));
+        return MappingResult::Success(MappedFile(
+            std::move(file), image.GetValue().address_, 0, image.GetValue().size_, access));
     }
     const auto length = file.GetLength();
     if (!length) {
@@ -277,22 +285,25 @@ MappingResult MappedFile::MapImpl(
     if (granularity == 0) {
         return MappingResult::Failure(std::make_error_code(std::errc::operation_not_supported));
     }
-    const auto displacement = static_cast<std::size_t>(
-        region.offset_ % static_cast<std::int64_t>(granularity));
+    const auto displacement =
+        static_cast<std::size_t>(region.offset_ % static_cast<std::int64_t>(granularity));
     if (displacement > kMaxView - region.size_) {
         return MappingResult::Failure(std::make_error_code(std::errc::file_too_large));
     }
 
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     if (extend) {
-        const auto allocation = Detail::AllocateFileView(file, region.offset_, *end, length.GetValue());
+        const auto allocation =
+            Detail::AllocateFileView(file, region.offset_, *end, length.GetValue());
         if (allocation) {
             return MappingResult::Failure(allocation);
         }
     }
     const auto address = Detail::MapNativeFile(
-        file.GetNativeHandle(), region.offset_ - static_cast<std::int64_t>(displacement),
-        displacement + region.size_, access);
+        file.GetNativeHandle(),
+        region.offset_ - static_cast<std::int64_t>(displacement),
+        displacement + region.size_,
+        access);
     if (!address) {
         return MappingResult::Failure(address.GetError());
     }

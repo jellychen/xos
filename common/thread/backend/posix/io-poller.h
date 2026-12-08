@@ -3,8 +3,8 @@
  * @brief Internal native readiness collector for the POSIX run loop.
  */
 
-#ifndef COMMON_THREAD_POSIX_IO_POLLER_H
-#define COMMON_THREAD_POSIX_IO_POLLER_H
+#ifndef COMMON_THREAD_BACKEND_POSIX_IO_POLLER_H
+#define COMMON_THREAD_BACKEND_POSIX_IO_POLLER_H
 
 #include "../../../types/result.h"
 
@@ -23,8 +23,14 @@ namespace XOS::Common::Detail {
  * @brief Readiness keyed by a registration ID that survives descriptor number reuse.
  */
 struct IoReadyEvent {
-    std::uint64_t id_;    ///< Nonzero watch ID. The internal wake event is consumed by the poller.
-    short         mask_;  ///< Readiness expressed as native poll flags.
+    /**
+     * @brief Nonzero watch ID. The internal wake event is consumed by the poller.
+     */
+    std::uint64_t id_;
+    /**
+     * @brief Readiness expressed as native poll flags.
+     */
+    short mask_;
 };
 
 /**
@@ -145,15 +151,37 @@ private:
      */
     static constexpr std::size_t native_batch_size_ = 64;
 
-    // The native queue or wake pipe read end and the optional separate wake sender.
-    int  wait_fd_        = -1;
-    int  wake_fd_        = -1;
+    /**
+     * @brief Native polling descriptor or the read end of the fallback wake pipe.
+     */
+    int wait_fd_ = -1;
+
+    /**
+     * @brief Separate wake descriptor, or minus one when wait_fd_ also signals wakes.
+     */
+    int wake_fd_ = -1;
+
+    /**
+     * @brief Whether this backend can watch descriptors in addition to its own wake source.
+     */
     bool has_native_fds_ = false;
 
     // Slot zero observes the native queue or pipe. Watch IDs are stored only for extra slots.
-    std::vector<pollfd>        poll_entries_;
+
+    /**
+     * @brief Fallback poll descriptors, including the read end of the wake pipe.
+     */
+    std::vector<pollfd> poll_entries_;
+
+    /**
+     * @brief Registration identifiers for the fallback descriptors after the wake slot.
+     */
     std::vector<std::uint64_t> poll_ids_;
-    std::size_t                poll_cursor_ = 0;
+
+    /**
+     * @brief Next descriptor position considered by fallback dispatch.
+     */
+    std::size_t poll_cursor_ = 0;
 
     /**
      * @brief Bounded scratch buffer for native events plus a rotating fallback batch.
@@ -163,4 +191,4 @@ private:
 
 }  // namespace XOS::Common::Detail
 
-#endif  // COMMON_THREAD_POSIX_IO_POLLER_H
+#endif  // COMMON_THREAD_BACKEND_POSIX_IO_POLLER_H

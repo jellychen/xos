@@ -19,12 +19,21 @@
 namespace XOS::UI {
 
 /**
+ * @brief Check that native composition streams cannot survive an editor change.
+ * @return True when retirement waits for a new start or IME key.
+ */
+bool CheckWin32ImeSession();
+
+/**
  * @brief Send UTF-16 character messages through the production Win32 window procedure.
  * @param app Current Win32 test application.
  * @return True when partial characters stay within their original focus session.
  */
 bool CheckWin32Input(Application& app) {
     using namespace std::chrono_literals;
+    if (!CheckWin32ImeSession()) {
+        return false;
+    }
     auto window = app.OpenWindow({.title_ = "NXR native text focus check"});
     if (!window) {
         return false;
@@ -149,8 +158,49 @@ bool CheckWin32Input(Application& app) {
     SetFocus(nullptr);
     SetFocus(native);
     state = host->QueryTextInputState(TextInputQuery::TEXT);
-    return GetFocus() == native && state.enabled_ && state.marked_.empty() &&
-           state.text_ == u"keep" && state.anchor_ == 1 && state.caret_ == 3;
+    if (GetFocus() != native || !state.enabled_ || !state.marked_.empty() ||
+        state.text_ != u"keep" || state.anchor_ != 1 || state.caret_ != 3) {
+        return false;
+    }
+
+    // A logical switch on the same HWND must also retire IMM events posted after the old end.
+    SendMessageW(native, WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(native, WM_IME_ENDCOMPOSITION, 0, 0);
+    const auto blur       = second->AddEventListener("blur", EventPhase::TARGET, [&](ViewEvent&) {
+        SendMessageW(native, WM_IME_CHAR, 0x65e7, 0);
+    });
+    const bool movedFocus = first->RequestFocus();
+    second->RemoveEventListener(blur);
+    if (!movedFocus || !first->GetText().empty() || !host->OnTextInput(composing)) {
+        return false;
+    }
+    SendMessageW(native, WM_IME_COMPOSITION, 0, 0);
+    SendMessageW(native, WM_IME_ENDCOMPOSITION, 0, 0);
+    SendMessageW(native, WM_IME_CHAR, 0x65e7, 0);
+    state = host->QueryTextInputState(TextInputQuery::TEXT);
+    if (!state.text_.empty() || state.marked_ != composing.text_ || second->GetText() != "keep") {
+        return false;
+    }
+
+    SendMessageW(native, WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(native, WM_IME_CHAR, 0x65b0, 0);
+    SendMessageW(native, WM_IME_ENDCOMPOSITION, 0, 0);
+    SendMessageW(native, WM_IME_CHAR, 0x6587, 0);
+    if (host->QueryTextInputState(TextInputQuery::TEXT).text_ != u"新文") {
+        return false;
+    }
+
+    // IMM may deliver an unbracketed result after a new process key. Ordinary WM_CHAR stays live.
+    SetFocus(nullptr);
+    SendMessageW(native, WM_IME_CHAR, 0x65e7, 0);
+    SendMessageW(native, WM_KEYDOWN, VK_BACK, 0);
+    SetFocus(native);
+    SendMessageW(native, WM_IME_CHAR, 0x65e7, 0);
+    SendMessageW(native, WM_CHAR, 'a', 0);
+    SendMessageW(native, WM_KEYDOWN, VK_PROCESSKEY, 0);
+    SendMessageW(native, WM_IME_CHAR, 0x4e2d, 0);
+    return GetFocus() == native &&
+           host->QueryTextInputState(TextInputQuery::TEXT).text_ == u"新文a中";
 }
 
 }

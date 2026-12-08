@@ -3,12 +3,17 @@
 
 CLANGXX ?= clang++
 LD_LLD ?= ld.lld
+LLD_LINK ?= lld-link
 LLVM_OBJCOPY ?= llvm-objcopy
 LLVM_AR ?= llvm-ar
 PYTHON ?= python3
 BUILD ?= build
 UDP_PORT ?= 17000
 TCP_PORT ?= 17002
+NETWORK_CIDR ?= 10.0.2.0/24
+NETWORK_GATEWAY ?= 10.0.2.2
+NETWORK_DNS ?= 10.0.2.3
+NETWORK_LEASE ?= 10.0.2.15
 DISK ?= $(BUILD)/minios-data.raw
 ARCH ?= arm64
 
@@ -18,7 +23,26 @@ $(error Unsupported ARCH "$(ARCH)". Choose one of $(arches))
 endif
 
 include arch/$(ARCH)/config.mk
+ifeq ($(ARCH),arm64)
+# Read the host's physical count when available, otherwise use the online host CPUs.
+SMP ?= $(shell sysctl -n hw.physicalcpu 2>/dev/null || \
+    lscpu -b -p=SOCKET,CORE 2>/dev/null | \
+    awk '/^[0-9]+,[0-9]+$$/ && !seen[$$0]++ { ++count } END { if (count) print count; else exit 1 }' || \
+    getconf _NPROCESSORS_ONLN)
+override SMP := $(SMP)
+ifeq ($(shell printf '%s\n' "$(SMP)" | awk '/^[1-9][0-9]*$$/ {print "valid"}'),)
+$(error SMP must be a positive decimal CPU count)
+endif
+# Increase RAM once CPU records exceed the first 1 MiB boot RAM gap.
+MEMORY ?= $(shell bytes=$$(( $(SMP) * $(cpu_state_bytes) )); \
+    if test "$$bytes" -le 1048576; then echo 8M; else echo $$((8 + (bytes + 1048575) / 1048576))M; fi)
+else
 MEMORY ?= 8M
+SMP ?= 1
+ifneq ($(SMP),1)
+$(error SMP is currently supported on the Arm64 virt target)
+endif
+endif
 config_files := $(MAKEFILE_LIST)
 
 out := $(BUILD)/$(ARCH)
@@ -51,13 +75,20 @@ image := $(kernel)
 endif
 
 ifeq ($(ARCH),arm64)
-objects += $(patsubst %.cc,$(out)/%.o,$(wildcard process/*.cc compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc) drivers/virtio-net.cc drivers/virtio-block.cc drivers/virtio-rng.cc)
+objects += $(patsubst %.cc,$(out)/%.o,$(wildcard process/*.cc compat/aarch64/*.cc arch/arm64/*.cc net/*.cc fs/*.cc graphics/*.cc) drivers/virtio-net.cc drivers/virtio-block.cc drivers/virtio-rng.cc drivers/ramfb.cc drivers/virtio-input.cc)
 objects += $(out)/arch/arm64/user-entry.o $(out)/arch/arm64/fpsimd-entry.o
-user_common := $(out)/user/posix.o $(out)/arch/arm64/runtime.o
-user_programs := sh echo cat wc ls env pwd mkdir mv
+user_common := $(out)/user/posix.o $(out)/user/pthread-sync.o $(out)/arch/arm64/runtime.o
+user_programs := sh echo cat wc ls env pwd mkdir mv host desktop
 user_images := $(addprefix $(out)/user/,$(addsuffix .elf,$(user_programs)))
 user_check := $(out)/user/check.elf
 user_library := $(out)/user/libminios-posix.a
+MICROPYTHON_ELF ?= $(out)/micropython.elf
+micropython_image := $(out)/micropython-system.img
+UEFI_FIRMWARE ?= edk2-aarch64-code.fd
+UEFI_MEMORY ?= 128M
+uefi_loader := $(out)/boot/uefi/BOOTAA64.EFI
+uefi_objects := $(out)/boot/uefi/loader.obj $(out)/boot/uefi/enter.obj
+uefi_image := $(out)/minios-uefi.img
 SYSTEM_IMAGE ?= $(out)/system.img
 boot_assets := $(SYSTEM_IMAGE)
 virtio := -global virtio-mmio.force-legacy=false
@@ -66,9 +97,20 @@ boot += $(virtio) $(RNG) -device loader,file=$(SYSTEM_IMAGE),addr=$(system_base)
 user_check_objects := $(out)/user/check.o $(out)/user/tcp-check.o
 user_objects := $(addprefix $(out)/user/programs/,$(addsuffix .o,$(user_programs)))
 user_objects += $(user_common) $(user_check_objects) $(out)/user/crt.o
+desktop_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard gfx/*.cc user/desktop/*.cc))
+shell_objects := $(patsubst %.cc,$(out)/%.o,$(wildcard user/shell/*.cc))
+$(out)/user/sh.elf: $(shell_objects)
+user_objects += $(shell_objects)
+
+$(out)/user/host.elf: $(out)/user/dns-wire.o
+user_objects += $(out)/user/dns-wire.o
+
+$(out)/user/desktop.elf: $(desktop_objects)
+user_objects += $(desktop_objects)
+
 endif
 
-.PHONY: all matrix run run-command run-net run-net-command run-disk run-disk-command run-system run-system-command size-check list-archs user-sdk
+.PHONY: all matrix run run-command run-net run-net-command run-disk run-disk-command run-system run-system-command run-desktop run-desktop-command size-check list-archs user-sdk
 all: $(image) $(boot_assets)
 	@bytes=$$(wc -c < "$(image)"); \
 	    for asset in $(boot_assets); do \
@@ -81,40 +123,113 @@ matrix:
 	@set -e; for arch in $(arches); do $(MAKE) all ARCH=$$arch; done
 
 run: all
-	$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none -nic none \
+	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none \
 	    $(serial) -no-reboot $(boot)
 
 ifeq ($(ARCH),arm64)
 network := -device virtio-net-device,netdev=net0
-network += -netdev user,id=net0,hostfwd=udp:127.0.0.1:$(UDP_PORT)-10.0.2.15:7000,hostfwd=tcp:127.0.0.1:$(TCP_PORT)-10.0.2.15:7002
+network += -netdev user,id=net0,net=$(NETWORK_CIDR),host=$(NETWORK_GATEWAY),dns=$(NETWORK_DNS),dhcpstart=$(NETWORK_LEASE),hostfwd=udp:127.0.0.1:$(UDP_PORT)-$(NETWORK_LEASE):7000,hostfwd=tcp:127.0.0.1:$(TCP_PORT)-$(NETWORK_LEASE):7002
 
 run-net: all
-	$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none $(network) \
+	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none $(network) \
 	    $(serial) -no-reboot $(boot)
 
 run-net-command:
-	@echo "$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none $(network) $(serial) -no-reboot $(boot)"
+	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none $(network) $(serial) -no-reboot $(boot)"
 
 storage := -device virtio-blk-device,drive=data0
 storage += -drive if=none,format=raw,id=data0,file=$(DISK)
 
 $(DISK):
 	@mkdir -p "$(@D)"
-	@dd if=/dev/zero of="$@" bs=512 count=512 2>/dev/null
+	@dd if=/dev/zero of="$@" bs=512 count=2048 2>/dev/null
 
 run-disk: $(image) $(boot_assets) $(DISK) size-check
-	$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none -nic none $(storage) \
+	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(storage) \
 	    $(serial) -no-reboot $(boot)
 
 run-disk-command:
-	@echo "$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none -nic none $(storage) $(serial) -no-reboot $(boot)"
+	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(storage) $(serial) -no-reboot $(boot)"
 
 run-system: $(image) $(boot_assets) $(DISK) size-check
-	$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none \
+	$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none \
 	    $(storage) $(network) $(serial) -no-reboot $(boot)
 
 run-system-command:
-	@echo "$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none $(storage) $(network) $(serial) -no-reboot $(boot)"
+	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none $(storage) $(network) $(serial) -no-reboot $(boot)"
+
+graphics := -device ramfb -device virtio-keyboard-device -device virtio-tablet-device
+
+run-desktop: $(image) $(boot_assets) $(DISK) size-check
+	$(emulator) -m $(MEMORY) -smp $(SMP) -monitor none -nic none $(storage) $(graphics) \
+	    $(serial) -no-reboot $(boot)
+
+run-desktop-command:
+	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -monitor none -nic none $(storage) $(graphics) -no-reboot $(boot)"
+
+uefi_boot := -bios $(UEFI_FIRMWARE) $(virtio) $(RNG)
+uefi_boot += -drive if=none,format=raw,id=efi0,readonly=on,file=$(uefi_image)
+uefi_boot += -device virtio-blk-pci,drive=efi0,bootindex=0
+comma := ,
+uefi_run := $(subst virt$(comma)gic-version=$(GIC),virt$(comma)gic-version=$(GIC)$(comma)acpi=off,$(emulator))
+
+.PHONY: uefi-image uefi-size-check run-uefi run-uefi-system run-uefi-desktop
+.PHONY: run-uefi-command run-uefi-desktop-command run-uefi-system-command force-uefi-image
+uefi-image: $(uefi_image)
+
+uefi-size-check: $(uefi_image)
+	@size=$$(wc -c < "$(uefi_image)"); \
+	    if [ -e "$(DISK)" ]; then size=$$((size + $$(wc -c < "$(DISK)"))); fi; \
+	    echo "MiniOS UEFI system image: $$size bytes"; test "$$size" -lt 10000000
+
+run-uefi: uefi_devices = -display none -nic none
+run-uefi-system: uefi_devices = -display none $(network)
+run-uefi-desktop: uefi_devices = -nic none $(graphics)
+
+run-uefi run-uefi-system run-uefi-desktop: $(DISK) uefi-size-check
+	$(uefi_run) -m $(UEFI_MEMORY) -smp $(SMP) -monitor none $(uefi_devices) \
+	    $(storage) $(uefi_boot) $(serial) -no-reboot
+
+run-uefi-command:
+	@echo "$(uefi_run) -m $(UEFI_MEMORY) -smp $(SMP) -display none -monitor none -nic none $(storage) $(uefi_boot) $(serial) -no-reboot"
+
+run-uefi-system-command:
+	@echo "$(uefi_run) -m $(UEFI_MEMORY) -smp $(SMP) -display none -monitor none $(storage) $(uefi_boot) $(network) $(serial) -no-reboot"
+
+run-uefi-desktop-command:
+	@echo "$(uefi_run) -m $(UEFI_MEMORY) -smp $(SMP) -monitor none -nic none $(storage) $(uefi_boot) $(graphics) -no-reboot"
+
+# A custom SYSTEM_IMAGE may predate the last EFI image but still requires repacking.
+force-uefi-image:
+
+$(uefi_image): $(uefi_loader) $(out)/minios.bin $(SYSTEM_IMAGE) tools/pack-uefi.py $(config_files) force-uefi-image
+	$(PYTHON) tools/pack-uefi.py "$@" --loader "$(uefi_loader)" --kernel "$(out)/minios.bin" \
+	    --system "$(SYSTEM_IMAGE)" --kernel-limit "$$(( $(system_base) - $(base) ))" \
+	    --system-limit "$(system_capacity)"
+
+$(uefi_loader): $(uefi_objects)
+	$(LLD_LINK) /subsystem:efi_application /entry:EfiMain /machine:arm64 /nodefaultlib \
+	    /timestamp:0 "/out:$@" $(uefi_objects)
+
+$(out)/boot/uefi/%.obj: boot/uefi/%.cc $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) --target=aarch64-pc-windows-msvc -I"$(CURDIR)" $(defines) $(link_defines) \
+	    -std=c++20 -Oz -Wall -Wextra -Werror -ffreestanding -fno-exceptions -fno-rtti \
+	    -fno-stack-protector -mgeneral-regs-only -MMD -MP -c "$<" -o "$@"
+
+$(out)/boot/uefi/%.obj: boot/uefi/%.S $(config_files)
+	@mkdir -p "$(@D)"
+	$(CLANGXX) --target=aarch64-pc-windows-msvc -I"$(CURDIR)" -MMD -MP -c "$<" -o "$@"
+
+.PHONY: micropython-image run-micropython
+micropython-image: $(micropython_image)
+
+$(micropython_image): $(out)/system.img $(MICROPYTHON_ELF) tools/pack-system.py
+	$(PYTHON) tools/pack-system.py "$@" --capacity $(system_capacity) \
+	    --base "$(out)/system.img" --linux-elf micropython "$(MICROPYTHON_ELF)"
+
+run-micropython: $(micropython_image)
+	$(MAKE) run SYSTEM_IMAGE="$(micropython_image)"
 
 size-check: $(image) $(boot_assets)
 	@image=$$(wc -c < "$(image)"); system=$$(wc -c < "$(SYSTEM_IMAGE)"); disk=0; \
@@ -129,7 +244,7 @@ list-archs:
 
 # Used by the smoke runner so commands and loader options are kept in one place.
 run-command:
-	@echo "$(emulator) -m $(MEMORY) -smp 1 -display none -monitor none -nic none $(serial) -no-reboot $(boot)"
+	@echo "$(emulator) -m $(MEMORY) -smp $(SMP) -display none -monitor none -nic none $(serial) -no-reboot $(boot)"
 
 $(out)/%.o: %.cc $(config_files)
 	@mkdir -p "$(@D)"
@@ -154,7 +269,8 @@ $(user_check): $(user_check_objects) $(user_common) user/user.ld
 
 $(out)/user/%.elf: $(out)/user/programs/%.o $(out)/user/crt.o $(user_common) user/user.ld
 	$(LD_LLD) --gc-sections --strip-debug --build-id=none -z max-page-size=4096 \
-	    -T user/user.ld "$<" $(out)/user/crt.o $(user_common) -o "$@"
+	    -T user/user.ld "$<" $(out)/user/crt.o $(user_common) $(if $(filter desktop,$*),$(desktop_objects)) \
+	    $(if $(filter sh,$*),$(shell_objects)) $(if $(filter host,$*),$(out)/user/dns-wire.o) -o "$@"
 
 .SECONDARY: $(user_objects)
 
@@ -177,4 +293,4 @@ $(kernel): $(objects) $(out)/layout.ld
 $(out)/minios.bin: $(kernel)
 	$(LLVM_OBJCOPY) -O binary "$<" "$@"
 
--include $(objects:.o=.d) $(user_objects:.o=.d)
+-include $(objects:.o=.d) $(user_objects:.o=.d) $(uefi_objects:.obj=.d)

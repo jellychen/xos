@@ -18,7 +18,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 /**
- * @brief Stop and expiry resolution.
+ * @brief Idle expiry and listener retry resolution.
  */
 constexpr auto kSweepInterval = std::chrono::milliseconds(250);
 /**
@@ -246,9 +246,6 @@ std::error_code EventLoop::Impl::Poll(std::chrono::milliseconds timeout) {
     if (!clients_.empty() && idle_timeout_ != idle_timeout_.zero()) {
         timeout = std::min(timeout, kSweepInterval);
     }
-    if (running_) {
-        timeout = std::min(timeout, kSweepInterval);
-    }
     if (!deferred_writes_.empty()) {
         timeout = std::chrono::milliseconds::zero();
     }
@@ -305,7 +302,7 @@ std::error_code EventLoop::Impl::Run() {
         stop_.store(false, std::memory_order_relaxed);
     });
     while (!listeners_.empty() && !stop_.load(std::memory_order_relaxed)) {
-        if (const auto error = Poll(kSweepInterval)) {
+        if (const auto error = Poll(std::chrono::milliseconds::max())) {
             return error;
         }
     }
@@ -401,8 +398,11 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
         Report(id, event.error_);
         return;
     }
+    client.active_ = Clock::now();
+    if (event.kind_ == Kind::WRITE_PROGRESS) {
+        return;
+    }
     try {
-        client.active_ = Clock::now();
         if (event.kind_ == Kind::WRITE) {
             client.sending_ = 0;
             if (client.ssh_ && !client.closing_) {

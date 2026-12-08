@@ -7,12 +7,12 @@
 
 #include "../builder/xml/xml-element.h"
 
-#include <fmt/args.h>
-#include <fmt/format.h>
+#include "common/format/fmt/args.h"
+#include "common/format/format.h"
 
 #include <cmath>
 #include <fstream>
-#include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace XOS::UI {
@@ -249,19 +249,26 @@ std::optional<std::string> StringCatalog::Format(
     if (arguments.empty() && text->find_first_of("{}") == std::string_view::npos) {
         return std::string(*text);
     }
-    fmt::dynamic_format_arg_store<fmt::format_context> values;
+    Common::Fmt::dynamic_format_arg_store<Common::Fmt::format_context> values;
     values.reserve(arguments.size(), arguments.size());
     for (const auto& [name, argument] : arguments) {
         if (const auto* real = std::get_if<double>(&argument); real && !std::isfinite(*real)) {
             return {};
         }
         std::visit(
-            [&](const auto& value) { values.push_back(fmt::arg(name.c_str(), value)); }, argument);
+            [&](const auto& value) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, std::string>) {
+                    // The argument map remains alive through the synchronous format call.
+                    values.push_back(Common::Fmt::arg(name.c_str(), std::string_view(value)));
+                } else {
+                    values.push_back(Common::Fmt::arg(name.c_str(), value));
+                }
+            },
+            argument);
     }
     try {
-        return fmt::vformat(*text, values);
-    } catch (const std::runtime_error&) {
-        // Some shared fmt builds hide format_error's type information.
+        return Common::vformat(*text, values);
+    } catch (const Common::Fmt::format_error&) {
         return {};
     }
 }

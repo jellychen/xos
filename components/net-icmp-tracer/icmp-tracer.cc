@@ -6,19 +6,35 @@
 #include "icmp-tracer.h"
 
 #if defined(XOS_ICMP_TRACER_LINK_PROBE)
+#include "../link-probe/async-worker.h"
+
 #include <link-probe/link-probe.h>
 
 #include <new>
-#include <string>
-#include <thread>
 #endif
 
 #include <utility>
 
 namespace XOS::NetIcmpTracer {
 
-#if defined(XOS_ICMP_TRACER_LINK_PROBE)
 namespace {
+
+/**
+ * @brief Validate the legacy inputs consistently across native and fallback builds.
+ * @param destination Hostname or unicast IP address.
+ * @param options Legacy probe options.
+ * @return True when the inputs can be submitted.
+ */
+bool IsValid(std::string_view destination, const TraceOptions& options) noexcept {
+    return !(
+        destination.empty() || destination.find('\0') != std::string_view::npos ||
+        options.max_hops_ < 1 || options.max_hops_ > 255 || options.timeout_.count() < 1 ||
+        options.timeout_.count() > 60000 ||
+        (options.family_ != AddressFamily::ANY && options.family_ != AddressFamily::IPV4 &&
+         options.family_ != AddressFamily::IPV6));
+}
+
+#if defined(XOS_ICMP_TRACER_LINK_PROBE)
 
 /**
  * @brief Convert a diagnostic completion status to its legacy counterpart.
@@ -52,38 +68,29 @@ HopStatus ConvertHop(LinkProbe::Status status) noexcept {
     }
 }
 
-}  // namespace
-#endif
-
 /**
- * @brief Execute one ICMP probe per hop through the shared diagnostic backend.
- * @param destination Hostname or IP address borrowed until the call returns.
- * @param options Borrowed limits and address family for the trace.
- * @return Discovered hops and the reason the trace ended.
- * @throws std::bad_alloc If a result or socket address cannot be allocated.
+ * @brief Map legacy probe settings to the one-sample Link Probe trace.
+ * @param options Legacy options, validated by the diagnostic.
+ * @return Equivalent Link Probe options.
  */
-TraceResult Trace(std::string_view destination, const TraceOptions& options) {
-    // Validate the same inputs when the legacy stub is built without link-probe.
-    if (destination.empty() || destination.find('\0') != std::string_view::npos ||
-        options.max_hops_ < 1 || options.max_hops_ > 255 || options.timeout_.count() < 1 ||
-        options.timeout_.count() > 60000 ||
-        (options.family_ != AddressFamily::ANY && options.family_ != AddressFamily::IPV4 &&
-         options.family_ != AddressFamily::IPV6)) {
-        return {.status_ = TraceStatus::INVALID_ARGUMENT};
-    }
-
-#if defined(XOS_ICMP_TRACER_LINK_PROBE)
-    // The legacy interface exposes one sample per hop and no cancellation.
+LinkProbe::Options ToProbeOptions(const TraceOptions& options) noexcept {
     const auto family = options.family_ == AddressFamily::IPV4   ? LinkProbe::AddressFamily::IPV4
                         : options.family_ == AddressFamily::IPV6 ? LinkProbe::AddressFamily::IPV6
                                                                  : LinkProbe::AddressFamily::ANY;
-    auto       trace  = LinkProbe::Run(
-        destination,
-        {.mode_     = LinkProbe::Mode::TRACE,
-                .family_   = family,
-                .count_    = 1,
-                .max_hops_ = options.max_hops_,
-                .timeout_  = options.timeout_});
+    return {
+        .mode_     = LinkProbe::Mode::TRACE,
+        .family_   = family,
+        .count_    = 1,
+        .max_hops_ = options.max_hops_,
+        .timeout_  = options.timeout_};
+}
+
+/**
+ * @brief Move each completed sample into the legacy hop result.
+ * @param trace Owned Link Probe trace with one sample per hop.
+ * @return Equivalent legacy trace result.
+ */
+TraceResult ConvertTrace(LinkProbe::Result&& trace) {
     TraceResult result{
         .status_       = ConvertStatus(trace.status_),
         .destination_  = std::move(trace.destination_),
@@ -98,6 +105,25 @@ TraceResult Trace(std::string_view destination, const TraceOptions& options) {
              .round_trip_time_ = sample.rtt_.value_or(std::chrono::microseconds{})});
     }
     return result;
+}
+
+#endif
+}  // namespace
+
+/**
+ * @brief Execute one ICMP probe per hop through the shared diagnostic backend.
+ * @param destination Hostname or IP address borrowed until the call returns.
+ * @param options Borrowed limits and address family for the trace.
+ * @return Discovered hops and the reason the trace ended.
+ * @throws std::bad_alloc If a result or socket address cannot be allocated.
+ */
+TraceResult Trace(std::string_view destination, const TraceOptions& options) {
+    if (!IsValid(destination, options)) {
+        return {.status_ = TraceStatus::INVALID_ARGUMENT};
+    }
+
+#if defined(XOS_ICMP_TRACER_LINK_PROBE)
+    return ConvertTrace(LinkProbe::Run(destination, ToProbeOptions(options)));
 #else
     return {};
 #endif
@@ -105,11 +131,11 @@ TraceResult Trace(std::string_view destination, const TraceOptions& options) {
 
 /**
  * @brief Run the legacy trace using its callback delivery contract.
- * @param destination Hostname or address copied for the worker.
+ * @param destination Hostname or address copied before dispatch.
  * @param completion Owned completion callback.
- * @param options Probe options copied for the worker.
- * @return True if the callback was accepted. False if it is empty.
- * @throws std::system_error If the worker cannot be started.
+ * @param options Probe options copied before dispatch.
+ * @return True if the callback was accepted. False if it is empty or admission fails.
+ * @throws std::system_error If the event loop or name resolver cannot start.
  * @throws std::bad_alloc If the input cannot be copied.
  */
 bool TraceAsync(
@@ -127,20 +153,32 @@ bool TraceAsync(
         return true;
     }
 
-    // Preserve the legacy callback API while routing the actual probes through Trace.
-    std::thread([target = std::string(destination), options, completion = std::move(completion)] {
-        TraceResult result;
-        try {
-            result = Trace(target, options);
-        } catch (const std::bad_alloc&) {
-            result.status_ = TraceStatus::SYSTEM_ERROR;
-        }
-        completion(std::move(result));
-    }).detach();
+    if (!IsValid(destination, options)) {
+        completion(TraceResult{.status_ = TraceStatus::INVALID_ARGUMENT});
+        return true;
+    }
+
+    // The readiness loop owns the socket while the trace is pending.
+    return !LinkProbe::Detail::TrySubmitProbe(
+        destination,
+        ToProbeOptions(options),
+        {},
+        [completion = std::move(completion)](
+            LinkProbe::Result&& trace, std::exception_ptr failure) noexcept {
+            TraceResult result{.status_ = TraceStatus::SYSTEM_ERROR};
+            if (!failure) {
+                try {
+                    result = ConvertTrace(std::move(trace));
+                } catch (const std::bad_alloc&) {
+                    // The callback still receives one completion if result conversion fails.
+                }
+            }
+            completion(std::move(result));
+        });
 #else
     completion(Trace(destination, options));
-#endif
     return true;
+#endif
 }
 
 }  // namespace XOS::NetIcmpTracer

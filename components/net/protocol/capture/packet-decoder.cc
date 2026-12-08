@@ -6,8 +6,8 @@
 #include "packet-decoder.h"
 #include "link-payload.h"
 #include "packet-wire.h"
-#include "../arp/arp-decoder.h"
-#include "../icmp/icmp-decoder.h"
+#include "protocol/arp/decoder.h"
+#include "protocol/icmp/decoder.h"
 
 namespace Net {
 namespace {
@@ -17,9 +17,13 @@ using Bytes = std::span<const std::uint8_t>;
 /**
  * @brief Ethernet protocol identifiers handled by the decoder.
  */
-constexpr std::uint16_t kArp  = 0x0806;
+#if NXR_NET_HAS_ARP
+constexpr std::uint16_t kArp = 0x0806;
+#endif
+#if NXR_NET_HAS_ICMP
 constexpr std::uint16_t kIpv4 = 0x0800;
 constexpr std::uint16_t kIpv6 = 0x86dd;
+#endif
 
 }  // namespace
 
@@ -48,10 +52,14 @@ DecodeLinkPayload(Bytes bytes, std::size_t offset, std::size_t typeOffset) {
 
     const auto payload = bytes.subspan(offset);
     switch (protocol) {
-    case kArp:  return DecodeArp(payload);
+#if NXR_NET_HAS_ARP
+    case kArp: return DecodeArp(payload);
+#endif
+#if NXR_NET_HAS_ICMP
     case kIpv4: return DecodeIcmp(payload, 4);
     case kIpv6: return DecodeIcmp(payload, 6);
-    default:    return std::nullopt;
+#endif
+    default: return std::nullopt;
     }
 }
 
@@ -79,7 +87,11 @@ std::optional<CapturedPacket::Payload> PacketDecoder::DecodeIp(Bytes packet) {
     if (version != 4 && version != 6) {
         return std::nullopt;
     }
+#if NXR_NET_HAS_ICMP
     return Detail::DecodeIcmp(packet, version);
+#else
+    return std::nullopt;
+#endif
 }
 
 }  // namespace Net

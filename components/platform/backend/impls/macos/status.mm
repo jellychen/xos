@@ -6,6 +6,7 @@
 #include "../../apple-status.h"
 #include "../../pointer-internal.h"
 #include "../../apple-observation.h"
+#include "input-method.h"
 #include "observation.h"
 
 #import <AudioToolbox/AudioHardwareService.h>
@@ -453,6 +454,7 @@ NativeObservation MacObserve(StatusTopic topic, SignalStatus signal) {
         case StatusTopic::AUDIO_DEVICES: return ObserveNativeAudioDevices(std::move(signal));
         case StatusTopic::CAMERAS: return ObserveAppleCameras(std::move(signal));
         case StatusTopic::INPUT_DEVICES: return ObserveAppleInputDevices(std::move(signal));
+        case StatusTopic::INPUT_METHOD: return ObserveMacInputMethod(std::move(signal));
         case StatusTopic::CLIPBOARD:     return {};
         }
         return {};
@@ -535,7 +537,8 @@ const StatusAdapter& NativeStatusAdapter() {
         .supports_status_          = SupportsAppleCameraStatus,
         .cameras_                  = ReadNativeCameras,
         .input_devices_            = ReadNativeInputDevices,
-        .network_interfaces_ = NativeNetworkInterfaceReader()};
+        .network_interfaces_ = NativeNetworkInterfaceReader(),
+        .input_method_ = ReadMacInputMethod};
     return adapter;
 }
 

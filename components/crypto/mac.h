@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_MAC_H
 #define XOS_CRYPTO_MAC_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_MAC
 #include "bytes.h"
 
 #include <memory>
@@ -60,5 +63,6 @@ private:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

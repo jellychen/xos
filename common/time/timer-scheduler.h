@@ -116,14 +116,38 @@ private:
     TimerScheduler(const SequencedTaskRunner& runner, bool repeating) noexcept;
 
     // The weak queue and thread identity remain usable after the loop is destroyed.
+
+    /**
+     * @brief Weak reference to the queue that schedules timer callbacks.
+     */
     std::weak_ptr<TaskQueueState> queue_;
-    const std::uint64_t           owning_thread_;
-    const bool                    repeating_;
+
+    /**
+     * @brief Physical thread token used to enforce owner-thread access.
+     */
+    const std::uint64_t owning_thread_;
+
+    /**
+     * @brief Whether a successful invocation posts the next occurrence.
+     */
+    const bool repeating_;
 
     // Only the owner thread writes the ticket, accepted delay and scheduling status.
-    TaskTicket         ticket_;
+
+    /**
+     * @brief Cancellation handle for the currently queued occurrence.
+     */
+    TaskTicket ticket_;
+
+    /**
+     * @brief Monotonic interval used for scheduling and rescheduling.
+     */
     Deadline::Duration delay_{};
-    std::errc          last_schedule_error_{};
+
+    /**
+     * @brief Most recent scheduling error, or the zero value after success.
+     */
+    std::errc last_schedule_error_{};
 };
 
 }  // namespace XOS::Common::Detail

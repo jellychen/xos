@@ -48,7 +48,10 @@ public:
 
 private:
 
-    RunLoop loop_;  ///< Owner-thread task loop with a timed wait.
+    /**
+     * @brief Owner-thread task loop with a timed wait.
+     */
+    RunLoop loop_;
 };
 
 }  // namespace

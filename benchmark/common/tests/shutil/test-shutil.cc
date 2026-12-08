@@ -119,6 +119,30 @@ void CheckCopy(const std::filesystem::path& root) {
     CHECK(Copy2(source, second) && sourceTime.GetValue() == Path::GetMTime(second).GetValue());
     const auto regular = File::Open(source);
     CHECK(regular);
+
+    const auto directory = root / "copy-directory";
+    CHECK(std::filesystem::create_directory(directory));
+    const auto copied = Copy(source, directory);
+    CHECK(copied && copied.GetValue() == directory / source.filename());
+    CHECK(ReadFile(copied.GetValue(), original.size()).GetValue() == content.GetValue());
+
+    auto reader      = File::Open(source);
+    auto same        = File::Open(source);
+    auto destination = File::Open(
+        root / "file-object", {FileAccess::READ_WRITE, FileDisposition::CREATE_EXCLUSIVE});
+    CHECK(reader && same && destination);
+    auto& input   = reader.GetValue();
+    auto& written = destination.GetValue();
+    CHECK(CopyFileObj(input, same.GetValue()) == std::errc::file_exists);
+    CHECK(CopyFileObj(input, written, {}) == std::errc::invalid_argument);
+    CHECK(input.Seek(File::Origin::BEGIN, 2).GetValue() == 2);
+    std::array<std::uint8_t, 2> scratch{};
+    CHECK(!CopyFileObj(input, written, scratch));
+    CHECK(input.Seek(File::Origin::CURRENT, 0).GetValue() == 5);
+    CHECK(written.Seek(File::Origin::BEGIN, 0).GetValue() == 0);
+    std::array<std::uint8_t, 3> remaining{};
+    CHECK(written.Read(remaining).GetValue() == remaining.size());
+    CHECK((remaining == std::array<std::uint8_t, 3>{3, 4, 5}));
 }
 
 /**

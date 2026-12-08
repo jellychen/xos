@@ -68,12 +68,30 @@ private:
         std::filesystem::path staging,
         File                  file) noexcept;
 
-    std::filesystem::path destination_;      ///< Entry to replace on publication.
-    TemporaryDirectory    directory_;        ///< Private staging directory and cleanup owner.
-    std::filesystem::path staging_;          ///< Staging entry to rename.
-    File                  file_;             ///< Open regular file, destroyed before the directory.
-    std::error_code       write_error_;      ///< First write failure, if any.
-    bool                  flushed_ = false;  ///< True after successful flush and close.
+    /**
+     * @brief Entry to replace on publication.
+     */
+    std::filesystem::path destination_;
+    /**
+     * @brief Private staging directory and cleanup owner.
+     */
+    TemporaryDirectory directory_;
+    /**
+     * @brief Staging entry to rename.
+     */
+    std::filesystem::path staging_;
+    /**
+     * @brief Open regular file, destroyed before the directory.
+     */
+    File file_;
+    /**
+     * @brief First write failure, if any.
+     */
+    std::error_code write_error_;
+    /**
+     * @brief True after successful flush and close.
+     */
+    bool flushed_ = false;
 };
 
 }  // namespace XOS::Common

@@ -71,9 +71,21 @@ private:
     void Reset() noexcept;
 
     // These fields describe the mapped view and its access protection.
-    void*       address_  = nullptr;
-    std::size_t size_     = 0;
-    bool        writable_ = false;
+
+    /**
+     * @brief Base address of the owned native mapping, null for an empty mapping.
+     */
+    void* address_ = nullptr;
+
+    /**
+     * @brief Number of mapped bytes exposed to the caller.
+     */
+    std::size_t size_ = 0;
+
+    /**
+     * @brief Whether the native view permits writes through this object.
+     */
+    bool writable_ = false;
 };
 
 }  // namespace XOS::Common

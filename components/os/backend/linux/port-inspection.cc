@@ -188,25 +188,31 @@ Result<PortUsage> InspectNativePort(std::uint16_t port, PortProtocol protocol, b
     }
     PortUsage usage;
     usage.occupied_ = !matches.inodes_.empty() || matches.kernel_socket_;
+    std::error_code probeError;
     if (!usage.occupied_) {
         // Procfs can omit sockets bound before listen and can be restricted on Android.
         const auto probe = ProbePort(port, protocol);
-        if (!probe) {
-            return Result<PortUsage>::Failure(probe.GetError());
+        if (probe) {
+            usage.occupied_ = probe.GetValue();
+        } else {
+            probeError = probe.GetError();
         }
-        usage.occupied_ = probe.GetValue();
     }
     bool diagnosticsComplete = true;
-    if (includeOwners && usage.occupied_ && protocol == PortProtocol::TCP) {
+    if (includeOwners && (usage.occupied_ || probeError) && protocol == PortProtocol::TCP) {
         // A bound-only socket can share the port with a listener and remain invisible in procfs.
         diagnosticsComplete = ReadBoundTcpInodes(port, matches.inodes_);
+        usage.occupied_ |= !matches.inodes_.empty();
+    }
+    if (!usage.occupied_ && probeError) {
+        return Result<PortUsage>::Failure(probeError);
     }
     usage.owners_complete_ = !usage.occupied_;
     if (includeOwners && !matches.inodes_.empty()) {
         const auto pids = ListProcPids();
         if (pids) {
-            bool complete =
-                diagnosticsComplete && matches.readable_tables_ == 2 && !matches.kernel_socket_;
+            bool complete = !probeError && diagnosticsComplete && matches.readable_tables_ == 2 &&
+                            !matches.kernel_socket_;
             std::unordered_set<std::uint64_t> resolved;
             for (const auto pid : pids.GetValue()) {
                 if (ReadOwner(pid, matches.inodes_, resolved, complete)) {

@@ -5,10 +5,14 @@
 
 #include "console.h"
 
-#include <components/interpreter/interpreter.h>
+#include <components/interpreter/runtime.h>
+#include <components/interpreter/value-conversion.h>
 
+#include <array>
 #include <cstdio>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace XOS::InterpreterBinding::Console {
@@ -16,47 +20,49 @@ namespace XOS::InterpreterBinding::Console {
 namespace {
 
 /**
- * @brief Builds and publishes the console while forwarding raw arguments to V8 for DevTools.
+ * @brief Console methods that also emit messages to the host.
  */
-constexpr std::string_view kInstallConsole = R"js(
-    ({ write }) => {
-        const original = globalThis.console ?? {};
-        const descriptors = Object.getOwnPropertyDescriptors(original);
-        const stringify = String;
-        const { apply } = Reflect;
-        const { map, join } = Array.prototype;
+constexpr std::array<std::string_view, 5> kMethods{"debug", "log", "info", "warn", "error"};
 
-        function format(value) {
-            try {
-                return stringify(value);
-            } catch {
-                return '<unprintable>';
-            }
+/**
+ * @brief Append one JavaScript argument as UTF-8 using JavaScript string conversion.
+ * @param isolate Entered V8 isolate.
+ * @param context Entered V8 context.
+ * @param value Borrowed argument in the current handle scope.
+ * @param message Destination for the converted text.
+ */
+void AppendArgument(
+    v8::Isolate*           isolate,
+    v8::Local<v8::Context> context,
+    v8::Local<v8::Value>   value,
+    std::string&           message) {
+    if (value->IsSymbol()) {
+        /**
+         * @brief Description is a string when present, including a valid empty string.
+         */
+        const auto description = value.As<v8::Symbol>()->Description(isolate);
+        message += "Symbol(";
+        if (description->IsString()) {
+            message += Interpreter::Detail::ReadString(isolate, description.As<v8::String>());
         }
-
-        for (const level of ['debug', 'log', 'info', 'warn', 'error']) {
-            const nativeMethod = original[level];
-            descriptors[level] = {
-                configurable: true,
-                enumerable: descriptors[level]?.enumerable ?? true,
-                writable: true,
-                value(...args) {
-                    if (typeof nativeMethod === 'function') {
-                        apply(nativeMethod, original, args);
-                    }
-                    write(level, apply(join, apply(map, args, [format]), [' ']));
-                },
-            };
-        }
-
-        // Publish once after all methods have been prepared.
-        Object.defineProperty(globalThis, 'console', {
-            configurable: false,
-            writable: false,
-            value: Object.create(Object.getPrototypeOf(original), descriptors),
-        });
+        message += ')';
+        return;
     }
-)js";
+
+    /**
+     * @brief Isolate formatting failures from user-defined string conversion methods.
+     */
+    v8::TryCatch          error(isolate);
+    v8::Local<v8::String> text;
+    if (value->ToString(context).ToLocal(&text)) {
+        message += Interpreter::Detail::ReadString(isolate, text);
+    } else if (error.HasTerminated()) {
+        error.ReThrow();
+        throw std::runtime_error("console argument conversion was terminated");
+    } else {
+        message += "<unprintable>";
+    }
+}
 
 /**
  * @brief Write a complete console line to the appropriate process stream.
@@ -91,14 +97,26 @@ void Install(Interpreter::Interpreter& interpreter, Sink sink) {
         sink = WriteToStream;
     }
 
-    /**
-     * @brief Installer and private callback object retained by the installed methods.
-     */
-    const auto install = interpreter.EvaluateObject(kInstallConsole, "interpreter-binding/console");
-    const auto output  = interpreter.NewObject({
-        {"write", std::move(sink)}
-    });
-    install.Call<void>(output);
+    Interpreter::Detail::Runtime::ShareFrom(interpreter)
+        ->ObserveGlobalMethods(
+            "console",
+            kMethods,
+            [sink = std::move(sink)](
+                std::string_view level, const v8::FunctionCallbackInfo<v8::Value>& info) {
+                /**
+                 * @brief Context and formatted output borrowed by the sink during this call.
+                 */
+                auto* const isolate = info.GetIsolate();
+                const auto  context = isolate->GetCurrentContext();
+                std::string message;
+                for (int index = 0; index < info.Length(); ++index) {
+                    if (index != 0) {
+                        message += ' ';
+                    }
+                    AppendArgument(isolate, context, info[index], message);
+                }
+                sink(level, message);
+            });
 }
 
 }  // namespace XOS::InterpreterBinding::Console

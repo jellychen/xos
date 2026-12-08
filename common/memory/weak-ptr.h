@@ -206,7 +206,15 @@ private:
     }
 
     // An integer keeps copying retired addresses independent of the object's lifetime.
-    std::uintptr_t                                   address_ = 0;
+
+    /**
+     * @brief Encoded target address, usable only while the generation remains valid.
+     */
+    std::uintptr_t address_ = 0;
+
+    /**
+     * @brief Shared validity state retained independently of the target object.
+     */
     std::shared_ptr<const Detail::WeakReferenceFlag> flag_;
 };
 

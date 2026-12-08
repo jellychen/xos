@@ -10,6 +10,37 @@
 namespace XOS::Nerion::Detail {
 
 /**
+ * @brief Reuse the placement hierarchy's root decision for one inherited-pose batch.
+ * @param mesh Source of the active prefix and per-slot pose overrides.
+ * @param inherited Local geometry bounds after inherited deformation.
+ * @param world Local-to-world transform applied before the individual placements.
+ * @param frustum Camera culling volume, or null when placements must all be kept.
+ * @return Entire active prefix when it needs neither fine culling nor slot-specific poses.
+ */
+std::span<const MeshInstance> InstanceCulling::SharedPlacements(
+    const InstancedMesh&  mesh,
+    const GeometryBounds* inherited,
+    const Matrix&         world,
+    const CameraFrustum*  frustum) {
+    const auto placements = mesh.Instances();
+    const auto override   = mesh.morph_overrides_.begin();
+    if (override != mesh.morph_overrides_.end() && override->first < placements.size()) {
+        // An explicit position or color pose must still be resolved for its own slot.
+        return {};
+    }
+    if (!frustum || !inherited) {
+        return placements;
+    }
+    const auto* index = mesh.data_->bounds_.get();
+    // The root covers inactive slots too. Its inside result is conservative for any prefix.
+    if (index && Classify(index->Resolve(mesh.data_->Instances())[1], *inherited, world, *frustum) ==
+                     CameraFrustum::Coverage::INSIDE) {
+        return placements;
+    }
+    return {};
+}
+
+/**
  * @brief Enclose all potential affine positions and test their expanded world bounds.
  * @param transforms Interval of local instance matrices.
  * @param local Local geometry minima and maxima after the inherited Morph blend.

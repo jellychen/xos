@@ -27,7 +27,7 @@ target("lanhello_tests")
         set_exceptions("cxx")
         add_files("lanhello-tests.cc")
         if is_plat("windows", "mingw") then
-            add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0602")
+            add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         end
     end
     if desktop then

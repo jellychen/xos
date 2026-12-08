@@ -5,12 +5,16 @@
 
 #include "process/process.h"
 
+#include "drivers/virtio-input.h"
+#include "graphics/session.h"
+
 #include "abi/file.h"
 #include "abi/spawn-actions.h"
 #include "abi/syscall.h"
 #include "arch/arm-common/virt-interrupt.h"
 #include "arch/arm64/clock.h"
 #include "arch/arm64/signal-frame.h"
+#include "arch/arm64/smp.h"
 #include "arch/arm64/user-context.h"
 #include "process/elf.h"
 #include "compat/aarch64/call.h"
@@ -19,12 +23,15 @@
 #include "compat/aarch64/thread.h"
 #include "process/event-wait.h"
 #include "process/entropy.h"
+#include "process/futex.h"
 #include "process/pipe.h"
+#include "process/pty.h"
 #include "process/signal.h"
 #include "process/startup.h"
 #include "process/task.h"
 #include "process/terminal.h"
 #include "process/thread.h"
+#include "kernel/alarm.h"
 #include "kernel/console.h"
 #include "kernel/text.h"
 #include "arch/entry.h"
@@ -46,10 +53,11 @@ using namespace Abi;
 constexpr unsigned kProcessCount = 6;
 constexpr unsigned kThreadCount  = 16;
 constexpr unsigned kStackPages   = 4;
-constexpr unsigned kTimer        = 27;
+constexpr unsigned kTimer        = kVirtualTimerIrq;
 constexpr int64_t  kBlocked      = -4096;
 
-// Single CPU, kernel entry with IRQs masked, so table updates require no scheduler lock.
+// CPU 0 owns and mutates the scheduler, address spaces and device state. Workers
+// borrow a user thread for one slice and return to CPU 0 for system calls.
 constinit Process      g_tasks[kProcessCount]{};
 constinit Thread       g_threads[kThreadCount]{};
 constinit AddressSpace g_exec_stage{};
@@ -59,6 +67,95 @@ constinit unsigned     g_initialPid    = 0;
 constinit unsigned     g_initialStatus = 0;
 constinit unsigned     g_timerIrqs     = 0;
 constinit bool         g_timerArmed    = false;
+
+// Rotate across workers even when there are fewer runnable threads than online CPUs.
+constinit unsigned g_lastWorker{};
+
+/**
+ * @brief Checks whether a worker is still executing a thread's register context.
+ * @param candidate Thread considered for scheduling.
+ * @return True until CPU 0 acquires the worker's result.
+ */
+bool Leased(const Thread& candidate) noexcept {
+    return candidate.leased_cpu_ != 0;
+}
+
+/**
+ * @brief Copies remotely saved registers into their scheduler slots.
+ */
+void CollectWorkers() noexcept {
+    for (Thread& thread : g_threads) {
+        const unsigned cpu = thread.leased_cpu_;
+        if (cpu == 0) {
+            continue;
+        }
+        const CpuWork* result = CompletedCpuWork(cpu);
+        if (result == nullptr) {
+            continue;
+        }
+        thread.frame_           = result->frame_;
+        thread.fpsimd_          = result->fpsimd_;
+        thread.remote_trap_     = result->synchronous_;
+        thread.remote_syndrome_ = result->syndrome_;
+        thread.remote_fault_    = result->fault_;
+        g_timerIrqs += result->expired_;
+        thread.leased_cpu_ = 0;
+        ReleaseCpuWork(cpu);
+    }
+}
+
+/**
+ * @brief Interrupts user threads in a process before changing its mappings or lifetime.
+ * @param process Process whose threads must no longer execute remotely.
+ */
+void QuiesceProcess(const Process& process) noexcept {
+    bool notified = false;
+    for (const Thread& thread : g_threads) {
+        if (Leased(thread) && thread.process_ == &process) {
+            if (CompletedCpuWork(thread.leased_cpu_) == nullptr) {
+                NotifyCpu(thread.leased_cpu_);
+            }
+            notified = true;
+        }
+    }
+    if (!notified) {
+        return;
+    }
+
+    // The worker publishes completion only after it switches to privileged-only mappings.
+    for (const Thread& thread : g_threads) {
+        if (Leased(thread) && thread.process_ == &process) {
+            while (CompletedCpuWork(thread.leased_cpu_) == nullptr) {
+                asm volatile("wfi" ::: "memory");
+            }
+        }
+    }
+    CollectWorkers();
+}
+
+/**
+ * @brief Schedules ready threads on idle workers, rotating across all online CPUs.
+ */
+void StartWorkerSlices() noexcept {
+    if (CpuCount() == 1) {
+        return;
+    }
+    for (unsigned offset = 1; offset < kThreadCount; ++offset) {
+        Thread& thread = g_threads[(g_current + offset) % kThreadCount];
+        if (thread.state_ != ThreadState::RUNNABLE || thread.remote_trap_ ||
+            thread.process_->stopped_ || DeliverableSignals(thread) != 0 || Leased(thread)) {
+            continue;
+        }
+        const unsigned cpu = FindIdleCpu(g_lastWorker);
+        if (cpu == 0) {
+            return;
+        }
+        SaveMigratingFpsimd(thread.fpsimd_);
+        g_lastWorker       = cpu;
+        thread.leased_cpu_ = cpu;
+        QueueCpuWork(cpu, thread.process_->space_, thread.frame_, thread.fpsimd_);
+    }
+}
 
 /**
  * @brief Turns off the virtual timer and deasserts its GIC interrupt line.
@@ -75,7 +172,7 @@ void StopTimer() noexcept {
  */
 bool Runnable(const Thread& thread) noexcept {
     if (thread.state_ == ThreadState::FREE || thread.state_ == ThreadState::ZOMBIE ||
-        thread.state_ == ThreadState::VFORK) {
+        thread.state_ == ThreadState::VFORK || Leased(thread)) {
         return false;
     }
     const bool accepting = thread.state_ == ThreadState::SIGNAL_WAIT &&
@@ -281,8 +378,10 @@ bool NotifyChild(Process& child, int code, unsigned detail) noexcept {
  */
 void ExitProcess(Process& process, unsigned status) noexcept {
     ResumeVforkParent(process);
+    ReleaseGraphicalSession(process.id_);
     process.status_ = status;
     process.exited_ = true;
+    ReleasePtySession(process.id_);
     CloseDescriptors(process);
     // Switch roots before releasing frames belonging to the outgoing translation table.
     ActivateKernelMemory();
@@ -993,6 +1092,8 @@ int64_t DispatchIo(Thread& thread, Syscall call, const uint64_t* args) noexcept 
                        : -kBadDescriptor;
     case DescriptorKind::CONSOLE_OUT:
         return reading ? -kBadDescriptor : WriteTerminal(thread, args[1], args[2]);
+    case DescriptorKind::PTY_MASTER:
+    case DescriptorKind::PTY_SLAVE:  return TransferPty(thread, args, reading);
     case DescriptorKind::PIPE_READ:  return reading ? ReadPipe(process, args) : -kBadDescriptor;
     case DescriptorKind::PIPE_WRITE: return reading ? -kBadDescriptor : WritePipe(process, args);
     case DescriptorKind::SOCKET:
@@ -1364,13 +1465,6 @@ bool DispatchCompatThread(
         thread.clear_tid_ = args[0];
         result            = thread.id_;
         return false;
-    case CompatCall::FUTEX:
-        result = WaitOnFutex(thread, g_threads, kThreadCount, args);
-        if (result == kParkOnFutex) {
-            thread.parked_call_ = ThreadState::FUTEX;
-            return true;
-        }
-        return false;
     case CompatCall::KILL:
         result = SendSignal(thread, static_cast<int>(args[0]), 0, args[1]);
         return false;
@@ -1478,6 +1572,8 @@ bool Dispatch(Thread& thread) noexcept {
         case Syscall::GETCWD:
         case Syscall::OPENAT:
         case Syscall::MKDIRAT:
+        case Syscall::SYMLINKAT:
+        case Syscall::READLINKAT:
         case Syscall::FSTATAT:
         case Syscall::UNLINKAT:
         case Syscall::RENAMEAT:
@@ -1549,6 +1645,13 @@ bool Dispatch(Thread& thread) noexcept {
             blocked = ThreadState::JOIN;
             break;
         case Syscall::EXIT_THREAD: ExitThread(thread, args[0]); return true;
+        case Syscall::FUTEX:
+            result = WaitOnFutex(thread, g_threads, kThreadCount, args);
+            if (result == kParkOnFutex) {
+                thread.parked_call_ = ThreadState::FUTEX;
+                return true;
+            }
+            break;
         case Syscall::MMAP:        result = MapMemory(process, args); break;
         case Syscall::MUNMAP:      result = UnmapMemory(process.space_, args[0], args[1]); break;
         case Syscall::SOCKET:
@@ -1593,10 +1696,13 @@ bool Dispatch(Thread& thread) noexcept {
                 result = -kBadDescriptor;
             }
             break;
-        case Syscall::DUP2:  result = CopyDescriptor(process, args[0], args[1]); break;
-        case Syscall::FCNTL: result = ControlDescriptor(process, args); break;
-        case Syscall::CLOSE: result = CloseDescriptor(process, args[0]); break;
-        default:             result = -kNotImplemented; break;
+        case Syscall::DUP2:            result = CopyDescriptor(process, args[0], args[1]); break;
+        case Syscall::FCNTL:           result = ControlDescriptor(process, args); break;
+        case Syscall::DISPLAY_ACQUIRE:
+        case Syscall::DISPLAY_PRESENT:
+        case Syscall::DISPLAY_INPUT:   result = DispatchGraphics(process, call, args); break;
+        case Syscall::CLOSE:           result = CloseDescriptor(process, args[0]); break;
+        default:                       result = -kNotImplemented; break;
         }
     }
     if (result == -kBrokenPipe &&
@@ -1625,12 +1731,58 @@ bool Dispatch(Thread& thread) noexcept {
 }
 
 /**
+ * @brief Handles an EL0 synchronous exception after installing its context on the boot CPU.
+ * @param thread Caller or faulting user thread.
+ * @param syndrome ESR_EL1 from the CPU on which the exception happened.
+ * @param fault FAR_EL1 from the same exception.
+ * @return True when the caller must return through the scheduler.
+ */
+bool HandleUserSynchronous(Thread& thread, uint64_t syndrome, uintptr_t fault) noexcept {
+    // A system call can revoke mappings, replace the image or exit the whole process.
+    QuiesceProcess(*thread.process_);
+    const uint64_t exceptionClass = syndrome >> 26;
+    if (exceptionClass == 0x15) {
+        return Dispatch(thread);
+    }
+
+    uintptr_t address = thread.frame_.pc_;
+    unsigned  signal  = kSigSegv;
+    int       cause   = 1;
+    if ((exceptionClass == 0x20 || exceptionClass == 0x24) && (syndrome & (1u << 10)) == 0) {
+        address = fault;
+        if (thread.process_->space_.IsPastFileEnd(address)) {
+            signal = 7;
+            cause  = 2;
+        } else if ((syndrome & 0x3c) == 0x0c) {
+            cause = 2;
+        }
+    } else if (exceptionClass == 0 || exceptionClass == 0x0e) {
+        signal = 4;
+    } else if (exceptionClass == 0x2c) {
+        signal = 8;
+    } else if (exceptionClass == 0x3c) {
+        signal = 5;
+    }
+    const uint64_t handler = thread.process_->signals_[signal - 1].handler_;
+    if (handler <= kSigIgnore || (thread.signal_mask_ & SignalBit(signal)) != 0) {
+        WriteText("posix: user fault pid ");
+        WriteNumber(thread.process_->id_);
+        WriteCharacter('\n');
+        ExitProcess(*thread.process_, signal);
+    } else {
+        QueueSignal(thread.pending_signals_, {signal, cause, 0, 0, address});
+    }
+    return true;
+}
+
+/**
  * @brief Selects a runnable context or returns to the kernel if the process tree has stopped.
  * @return Context with its user mappings installed, or null for the invoking shell.
  */
 const UserContext* Schedule() noexcept {
     StopTimer();
     for (;;) {
+        CollectWorkers();
         if (PollNetwork()) {
             Wake(ThreadState::IO);
         }
@@ -1641,14 +1793,24 @@ const UserContext* Schedule() noexcept {
             Thread& thread = g_threads[next];
             thread.process_->space_.Activate();
             SwitchFpsimd(thread.fpsimd_);
+            if (thread.remote_trap_) {
+                thread.remote_trap_ = false;
+                if (HandleUserSynchronous(thread, thread.remote_syndrome_, thread.remote_fault_)) {
+                    continue;
+                }
+            }
             const ThreadState previous = thread.state_;
             thread.state_              = ThreadState::RUNNABLE;
+            if (DeliverableSignals(thread) != 0) {
+                QuiesceProcess(*thread.process_);
+            }
             if (DeliverSignals(thread)) {
                 if (thread.process_->stopped_ && thread.state_ == ThreadState::RUNNABLE) {
                     thread.state_ = previous;
                 }
                 continue;
             }
+            StartWorkerSlices();
             ArmTimer();
             return &thread.frame_;
         }
@@ -1657,7 +1819,7 @@ const UserContext* Schedule() noexcept {
         // Device interrupts and timer deadlines wake idle waiters.
         bool waiting = false;
         for (const Thread& thread : g_threads) {
-            waiting |= thread.state_ == ThreadState::IO || thread.state_ == ThreadState::SLEEP ||
+            waiting |= Leased(thread) || thread.state_ == ThreadState::IO || thread.state_ == ThreadState::SLEEP ||
                        thread.state_ == ThreadState::FUTEX ||
                        thread.state_ == ThreadState::SIGNAL ||
                        thread.state_ == ThreadState::SIGNAL_WAIT ||
@@ -1677,12 +1839,18 @@ const UserContext* Schedule() noexcept {
  */
 void InitializeProcesses() noexcept {
     InitializeMemory();
+    static_assert(kProcessCount <= UINT8_MAX);
+    for (unsigned index = 0; index < kProcessCount; ++index) {
+        g_tasks[index].space_.BindIdentifier(static_cast<uint8_t>(index + 1));
+    }
     StopTimer();
     EnableVirtInterrupt(kTimer);
     InitializeClock();
     InitializeEntropy();
     InitializeEthernet();
     InitializeFileSystem();
+    InitializeGraphicalSession();
+    StartSecondaryCpus();
 }
 
 /**
@@ -1764,7 +1932,9 @@ void SignalTerminalGroup(unsigned session, unsigned group, unsigned number) noex
 void HandleProcessInterrupt(unsigned interrupt) noexcept {
     if (interrupt == kTimer) {
         StopTimer();
-        ++g_timerIrqs;
+        if (!CompleteKernelAlarm()) {
+            ++g_timerIrqs;
+        }
     } else if (interrupt == kVirtConsoleInterrupt) {
         ReceiveTerminalInterrupt();
     } else if (interrupt == kDeadlineTimerIrq) {
@@ -1773,6 +1943,9 @@ void HandleProcessInterrupt(unsigned interrupt) noexcept {
         AcknowledgeEthernet(interrupt);
         AcknowledgeBlockDevice(interrupt);
         AcknowledgeEntropy(interrupt);
+        if (AcknowledgeVirtioInput(interrupt)) {
+            WakeIo();
+        }
     }
 }
 
@@ -1846,6 +2019,10 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
     bool                                    irq) noexcept {
     using namespace XOS::MiniOS::Detail;
 
+    if (CpuIndex() != 0) {
+        return RecordWorkerTrap(*frame, irq) ? nullptr : frame;
+    }
+
     Thread& thread = g_threads[g_current];
     thread.frame_  = *frame;
     if (irq) {
@@ -1855,46 +2032,15 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
             return Schedule();
         }
         if (interrupt == kTimer || interrupt == kDeadlineTimerIrq ||
-            interrupt == kVirtConsoleInterrupt) {
+            interrupt == kWorkerInterrupt || interrupt == kVirtConsoleInterrupt ||
+            IsVirtioInputInterrupt(interrupt)) {
             return Schedule();
         }
     } else {
-        uint64_t syndrome;
-        asm volatile("mrs %0, esr_el1" : "=r"(syndrome));
-        if ((syndrome >> 26) == 0x15) {
-            if (Dispatch(thread)) {
-                return Schedule();
-            }
-        } else {
-            const uint64_t exceptionClass = syndrome >> 26;
-            uintptr_t      address        = thread.frame_.pc_;
-            unsigned       signal         = kSigSegv;
-            int            cause          = 1;
-            if ((exceptionClass == 0x20 || exceptionClass == 0x24) &&
-                (syndrome & (1u << 10)) == 0) {
-                asm volatile("mrs %0, far_el1" : "=r"(address));
-                if (thread.process_->space_.IsPastFileEnd(address)) {
-                    signal = 7;
-                    cause  = 2;
-                } else if ((syndrome & 0x3c) == 0x0c) {
-                    cause = 2;
-                }
-            } else if (exceptionClass == 0 || exceptionClass == 0x0e) {
-                signal = 4;
-            } else if (exceptionClass == 0x2c) {
-                signal = 8;
-            } else if (exceptionClass == 0x3c) {
-                signal = 5;
-            }
-            const uint64_t handler = thread.process_->signals_[signal - 1].handler_;
-            if (handler <= kSigIgnore || (thread.signal_mask_ & SignalBit(signal)) != 0) {
-                WriteText("posix: user fault pid ");
-                WriteNumber(thread.process_->id_);
-                WriteCharacter('\n');
-                ExitProcess(*thread.process_, signal);
-            } else {
-                QueueSignal(thread.pending_signals_, {signal, cause, 0, 0, address});
-            }
+        uint64_t  syndrome;
+        uintptr_t fault;
+        asm volatile("mrs %0, esr_el1; mrs %1, far_el1" : "=r"(syndrome), "=r"(fault));
+        if (HandleUserSynchronous(thread, syndrome, fault)) {
             return Schedule();
         }
     }
@@ -1902,9 +2048,11 @@ extern "C" const XOS::MiniOS::Detail::UserContext* MiniOSUserTrap(
         Wake(ThreadState::IO);
     }
     RefreshDeadlines();
+    CollectWorkers();
     if (DeliverableSignals(thread) != 0) {
         return Schedule();
     }
+    StartWorkerSlices();
     ArmTimer();
     return &thread.frame_;
 }

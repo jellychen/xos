@@ -136,11 +136,24 @@ void CheckInstallAll() {
      * @brief Context that receives every extension through one call.
      */
     Interpreter::Interpreter interpreter;
+    interpreter.Run(R"js(
+        Object.hasOwn = Object.getOwnPropertyDescriptor = Object.getOwnPropertyDescriptors = () => {
+            throw new Error('installation used a JavaScript helper');
+        };
+        const originalConsole = console;
+        const circular = {};
+        circular.self = circular;
+        let forwarded = false;
+        console.log = function (value) {
+            forwarded = this === originalConsole && value === circular;
+        };
+    )js");
     InstallAll(interpreter, [&](std::string_view level, std::string_view message) {
-        logged = level == "info" && message == "true";
+        logged = level == "log" && message == "[object Object] true";
     });
-    interpreter.Run("console.info(performance.now() >= 0 && performance.timeOrigin > 0);");
-    Check(logged, "the combined installer did not expose both extensions");
+    interpreter.Run("console.log(circular, performance.now() >= 0 && performance.timeOrigin > 0);");
+    Check(
+        logged && interpreter.Evaluate<bool>("forwarded"), "console did not forward raw arguments");
 
     /**
      * @brief Context with a conflicting global and a reference to its original console method.

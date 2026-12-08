@@ -143,9 +143,10 @@ void ElementHost::SynchronizeWebViews(float scale) {
 }
 
 /**
- * @brief Close this window's native browser children before destroying their parent.
+ * @brief Retire scroll motion and native browser children before the native parent is destroyed.
  */
 void ElementHost::OnWindowClosing() noexcept {
+    CancelScroll();
     for (const auto& entry : std::exchange(web_views_, {})) {
         if (const auto view = entry.lock()) {
             view->Detach(*this);
@@ -246,7 +247,61 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
  * @param event Logical pointer event from the native window.
  */
 void ElementHost::OnPointer(PointerEvent event) {
-    if (event.type_ != PointerEvent::Type::CANCEL) {
+    using Source            = PointerEvent::ScrollSource;
+    using Phase             = PointerEvent::ScrollPhase;
+    const bool scroll       = event.type_ == PointerEvent::Type::SCROLL;
+    const bool finger       = scroll && event.scroll_source_ == Source::FINGER;
+    const bool native       = scroll && event.scroll_phase_ != Phase::NONE;
+    const bool momentum     = native && event.scroll_source_ == Source::MOMENTUM;
+    const bool contactStart = native && !momentum && event.scroll_phase_ == Phase::BEGAN;
+    if (event.type_ == PointerEvent::Type::CANCEL || event.type_ == PointerEvent::Type::DOWN ||
+        (finger && event.scroll_begin_) || contactStart) {
+        CancelScroll();
+    }
+    if (contactStart) {
+        scroll_sequence_ = ScrollSequence::NATIVE;
+    }
+    if (scroll && event.scroll_source_ == Source::FINGER_END) {
+        // Moving the pointer or updating the visible rows cannot transfer a release to a new view.
+        const auto target = scroll_target_.lock();
+        if (scroll_sequence_ != ScrollSequence::FINGER || !target || !target->IsEnabled() ||
+            window_->IsInputBlocked() || window_->IsClosed()) {
+            return;
+        }
+        const auto transform = GetTransformToWindow(*target);
+        if (const auto inverse = transform ? transform->invert() : std::nullopt) {
+            const auto point = inverse->mapPoint(SkPoint::Make(event.x_, event.y_));
+            if (point.isFinite()) {
+                event.x_ = point.x();
+                event.y_ = point.y();
+                static_cast<void>(target->DispatchPointer(event));
+                return;
+            }
+        }
+        CancelScroll();
+        return;
+    }
+    if (scroll && !native && scroll_sequence_ == ScrollSequence::NATIVE) {
+        CancelScroll();
+    }
+    if (native && scroll_sequence_ != ScrollSequence::NATIVE) {
+        // Late native events cannot revive a cancelled or detached gesture.
+        return;
+    }
+    if (native && event.scroll_phase_ == Phase::CANCELLED) {
+        CancelScroll();
+        return;
+    }
+    const auto             scrollRevision = scroll_revision_;
+    XOS::Common::ScopeExit finishMomentum([&]() noexcept {
+        if (momentum && event.scroll_phase_ == Phase::ENDED && scrollRevision == scroll_revision_) {
+            CancelScroll();
+        }
+    });
+    if (native && event.scroll_x_ == 0 && event.scroll_y_ == 0) {
+        return;
+    }
+    if (event.type_ != PointerEvent::Type::CANCEL && !momentum) {
         pointer_position_ = SkPoint::Make(event.x_, event.y_);
     }
     if (event.type_ == PointerEvent::Type::UP && std::exchange(popup_dismiss_press_, false)) {
@@ -279,6 +334,18 @@ void ElementHost::OnPointer(PointerEvent event) {
             UpdatePointerCursor();
         }
         path.push_back(capture);
+    } else if (momentum) {
+        const auto target = scroll_target_.lock();
+        if (!target || !target->IsEnabled() || !GetTransformToWindow(*target)) {
+            CancelScroll();
+            return;
+        }
+        // Use the receiver's current ancestry for DOM capture and bubble without hit-testing
+        // the latest cursor position. Recycled rows cannot move the gesture to another list.
+        for (auto* view = target.get(); view; view = view->parent_) {
+            path.push_back(view->shared_from_this());
+        }
+        std::ranges::reverse(path);
     } else {
         if (event.type_ == PointerEvent::Type::CANCEL) {
             return;
@@ -322,6 +389,9 @@ void ElementHost::OnPointer(PointerEvent event) {
         (window_->IsInputBlocked() || window_->IsClosed() || !path.back()->IsEnabled())) {
         return;
     }
+    if (scroll && scrollRevision != scroll_revision_) {
+        return;
+    }
     if (routed.IsDefaultPrevented() && event.type_ != PointerEvent::Type::CANCEL) {
         if (capture && event.type_ == PointerEvent::Type::UP) {
             capture->DispatchPointer({PointerEvent::Type::CANCEL});
@@ -349,11 +419,14 @@ void ElementHost::OnPointer(PointerEvent event) {
         }
     }
     for (auto iterator = path.rbegin(); iterator != path.rend(); ++iterator) {
-        const auto& view      = *iterator;
+        const auto& view = *iterator;
+        if (momentum && iterator != path.rbegin()) {
+            break;
+        }
         if (event.type_ != PointerEvent::Type::CANCEL && !view->IsEnabled()) {
             continue;
         }
-        const auto  transform = GetTransformToWindow(*view);
+        const auto transform = GetTransformToWindow(*view);
         if (const auto inverse = transform ? transform->invert() : std::nullopt) {
             const auto point = inverse->mapPoint(SkPoint::Make(event.x_, event.y_));
             if (!point.isFinite()) {
@@ -363,6 +436,17 @@ void ElementHost::OnPointer(PointerEvent event) {
             local.x_   = point.x();
             local.y_   = point.y();
             if (view->DispatchPointer(local)) {
+                if (scroll && !momentum) {
+                    if (scrollRevision == scroll_revision_ && view->IsEnabled() &&
+                        GetTransformToWindow(*view)) {
+                        scroll_target_   = view;
+                        scroll_sequence_ = native   ? ScrollSequence::NATIVE
+                                           : finger ? ScrollSequence::FINGER
+                                                    : ScrollSequence::DIRECT;
+                    } else {
+                        view->OnScrollCancelled();
+                    }
+                }
                 if (event.type_ == PointerEvent::Type::DOWN && view->IsEnabled() &&
                     GetTransformToWindow(*view)) {
                     captured_ = view;
@@ -487,9 +571,35 @@ void ElementHost::UpdateHoverState(Element* target) {
 }
 
 /**
+ * @brief Retire the matching receiver before changing the active input path.
+ * @param subtree Limit cancellation to this branch, or null for the whole host.
+ */
+void ElementHost::CancelScroll(const Element* subtree) noexcept {
+    const auto target = scroll_target_.lock();
+    if (subtree) {
+        auto* view = target.get();
+        while (view && view != subtree) {
+            view = view->parent_;
+        }
+        if (!view) {
+            return;
+        }
+    }
+    scroll_target_.reset();
+    scroll_sequence_ = ScrollSequence::NONE;
+    ++scroll_revision_;
+    if (target) {
+        target->OnScrollCancelled();
+    }
+}
+
+/**
  * @brief Cancel input from a disabled branch while allowing callbacks to replace the tree.
  */
 void ElementHost::RetireDisabledInput() {
+    if (const auto scroll = scroll_target_.lock(); scroll && !scroll->IsEnabled()) {
+        CancelScroll();
+    }
     if (const auto capture = captured_.lock(); capture && !capture->IsEnabled()) {
         captured_.reset();
         capture->DispatchPointer({PointerEvent::Type::CANCEL});
@@ -548,6 +658,7 @@ bool ElementHost::SetRoot(std::shared_ptr<Element> root) {
     if (!IsDetachedRoot(root.get())) {
         return false;
     }
+    CancelScroll();
     auto previous   = std::move(root_);
     UpdateHoverState(nullptr);
     previous->host_ = nullptr;

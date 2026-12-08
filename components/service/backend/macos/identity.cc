@@ -4,10 +4,9 @@
  */
 
 #include "identity.h"
+#include "../../identity-bytes.h"
 
 #include "../../../../common/functional/scope-exit.h"
-
-#include <fstream>
 
 #include <Security/Security.h>
 
@@ -15,22 +14,16 @@ namespace XOS::Service::Detail {
 
 /**
  * @brief Load the specified identity without writing to the system keychain.
- * @param options PKCS#12 bundle path and its password.
+ * @param options PKCS#12 credentials and their password.
  * @param error Receives a platform or credential error.
  * @return Owned identity array on success.
  */
 CFArrayRef LoadAppleIdentity(const TlsOptions& options, std::error_code& error) {
     if (__builtin_available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)) {
-        std::ifstream file(options.identity_, std::ios::binary | std::ios::ate);
-        const auto    size = file.tellg();
-        if (size <= 0 || size > 4 * 1024 * 1024) {
-            error = std::make_error_code(std::errc::io_error);
-            return nullptr;
-        }
-        std::string bytes(static_cast<std::size_t>(size), '\0');
-        file.seekg(0);
-        if (!file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
-            error = std::make_error_code(std::errc::io_error);
+        std::string       storage;
+        Common::ScopeExit clear([&]() noexcept { ClearIdentityBytes(storage.data(), storage.size()); });
+        const auto        bytes = ReadIdentityBytes(options, 4 * 1024 * 1024, storage, error);
+        if (bytes.empty()) {
             return nullptr;
         }
 

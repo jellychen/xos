@@ -5,10 +5,18 @@
 
 #include "arch/platform.h"
 
+#include "arch/alarm.h"
 #include "arch/entry.h"
 #include "arch/arm-common/virt-interrupt.h"
 #include "drivers/mmio.h"
 #include "drivers/pl011.h"
+#include "kernel/alarm.h"
+#if defined(__aarch64__)
+#include "arch/arm64/gic-v3.h"
+#include "arch/arm64/smp.h"
+#include "arch/arm64/virt-topology.h"
+#include "kernel/console.h"
+#endif
 #if defined(MINIOS_HAS_POSIX)
 #include "process/process.h"
 #endif
@@ -25,11 +33,18 @@ constexpr uint32_t kBaudDivisor = (kUartClockHz + 14400) / 28800;
 constexpr uintptr_t kUartBase          = 0x101f1000;
 constexpr uintptr_t kVicBase           = 0x10140000;
 constexpr uint32_t  kUartInterruptMask = 1u << 12;
+// Versatile timer 0 runs at 1 MHz on the primary VIC's IRQ 4.
+constexpr uintptr_t kTimerBase          = 0x101e2000;
+constexpr uint32_t  kTimerInterruptMask = 1u << 4;
+constexpr uint32_t  kTimerOneShot       = (1u << 5) | (1u << 1) | 1;
 #else
 // The first virt PL011 occupies SPI 1 (GIC interrupt ID 33).
 constexpr uintptr_t kUartBase       = 0x09000000;
 constexpr uintptr_t kGicDistributor = 0x08000000;
 constexpr uintptr_t kGicCpu         = 0x08010000;
+#if !defined(__aarch64__)
+constexpr unsigned kArm32VirtualTimerIrq = 27;
+#endif
 #endif
 
 }  // namespace
@@ -41,21 +56,40 @@ void InitializePlatform() noexcept {
     InitializePl011(kUartBase, kBaudDivisor);
 
 #if defined(MINIOS_ARM_VERSATILE)
-    Mmio32(kVicBase + 0x14) = 0xffffffff;
-    Mmio32(kVicBase + 0x0c) = 0;
-    Mmio32(kVicBase + 0x10) = kUartInterruptMask;
+    Mmio32(kVicBase + 0x14)   = 0xffffffff;
+    Mmio32(kVicBase + 0x0c)   = 0;
+    Mmio32(kTimerBase + 0x08) = 0;
+    Mmio32(kTimerBase + 0x0c) = 1;
+    Mmio32(kVicBase + 0x10)   = kUartInterruptMask | kTimerInterruptMask;
 #else
+#if defined(__aarch64__)
+    if (!InitializeCpuTopology()) {
+        WriteText("MiniOS: CPU topology or boot RAM unavailable\n");
+        HaltCpu();
+    }
+    if (HasVirtGicV3()) {
+        if (!InitializeGicV3()) {
+            WriteText("MiniOS: boot CPU interrupt interface unavailable\n");
+            HaltCpu();
+        }
+        EnableVirtInterrupt(kVirtConsoleInterrupt);
+        EnableVirtInterrupt(kWorkerInterrupt);
+        return;
+    }
+#endif
     // Disable forwarding while assigning the level-triggered UART to CPU 0.
     Mmio32(kGicDistributor)         = 0;
     Mmio32(kGicDistributor + 0x184) = 0xffffffff;
     Mmio32(kGicDistributor + 0x284) = 0xffffffff;
     Mmio32(kGicDistributor + 0x420) = 0xa0a0a0a0;
-    Mmio32(kGicDistributor + 0x820) = 0x01010101;
     Mmio32(kGicDistributor + 0xc08) = 0;
-    Mmio32(kGicDistributor + 0x104) = 1u << (kVirtConsoleInterrupt % 32);
-    Mmio32(kGicCpu + 0x04)          = 0xff;
-    Mmio32(kGicCpu)                 = 1;
-    Mmio32(kGicDistributor)         = 1;
+    static_cast<void>(InitializeVirtCpuInterface());
+    EnableVirtInterrupt(kVirtConsoleInterrupt);
+#if !defined(__aarch64__)
+    asm volatile("mcr p15, 0, %0, c14, c3, 1; isb" : : "r"(0u) : "memory");
+    EnableVirtInterrupt(kArm32VirtualTimerIrq);
+#endif
+    Mmio32(kGicDistributor) = 1;
 #endif
 }
 
@@ -81,6 +115,34 @@ int TryReadConsoleByte() noexcept {
 void ArmConsoleInterrupt() noexcept {
     SetPl011ReceiveInterrupt(kUartBase, true);
 }
+
+#if !defined(__aarch64__)
+/**
+ * @brief Starts the SP804 or Cortex-A15 virtual comparator.
+ * @param milliseconds Requested interval.
+ * @return Milliseconds loaded into the timer.
+ */
+unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
+#if defined(MINIOS_ARM_VERSATILE)
+    constexpr unsigned limit    = UINT32_MAX / 1000;
+    const unsigned     interval = milliseconds < limit ? milliseconds : limit;
+    Mmio32(kTimerBase + 0x08)   = kTimerOneShot;
+    Mmio32(kTimerBase)          = interval * 1000;
+    Mmio32(kTimerBase + 0x08)   = kTimerOneShot | (1u << 7);
+#else
+    unsigned frequency;
+    asm volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(frequency));
+    const unsigned ticksPerMillisecond = (frequency + 999) / 1000;
+    const unsigned limit               = INT32_MAX / ticksPerMillisecond;
+    const unsigned interval            = milliseconds < limit ? milliseconds : limit;
+    asm volatile("mcr p15, 0, %0, c14, c3, 0; mcr p15, 0, %1, c14, c3, 1; isb"
+                 :
+                 : "r"(interval * ticksPerMillisecond), "r"(1u)
+                 : "memory");
+#endif
+    return interval;
+}
+#endif
 
 /**
  * @brief Masks exceptions and leaves the CPU in its architectural sleep state.
@@ -114,11 +176,54 @@ void DrainVirtConsole() noexcept {
  * @param interrupt GIC interrupt ID.
  */
 void EnableVirtInterrupt(unsigned interrupt) noexcept {
+    unsigned bootTarget = 1;
+#if defined(__aarch64__)
+    if (HasVirtGicV3()) {
+        EnableGicV3Interrupt(interrupt);
+        return;
+    }
+    bootTarget = CpuInterruptTarget(0);
+#endif
     *reinterpret_cast<volatile uint8_t*>(kGicDistributor + 0x400 + interrupt) = 0xa0;
     if (interrupt >= 32) {
-        *reinterpret_cast<volatile uint8_t*>(kGicDistributor + 0x800 + interrupt) = 1;
+        *reinterpret_cast<volatile uint8_t*>(kGicDistributor + 0x800 + interrupt) = bootTarget;
     }
     Mmio32(kGicDistributor + 0x100 + (interrupt / 32) * 4) = 1u << (interrupt % 32);
+}
+
+/**
+ * @brief Enables this CPU's interrupt interface and discovers its legacy routing mask.
+ * @return True when the interface is available.
+ */
+bool InitializeVirtCpuInterface() noexcept {
+#if defined(__aarch64__)
+    if (HasVirtGicV3()) {
+        return InitializeGicV3Cpu();
+    }
+    SetCpuInterruptTarget(CpuIndex(), Mmio32(kGicDistributor + 0x800) & 0xff);
+#endif
+    Mmio32(kGicCpu + 0x04) = 0xff;
+    Mmio32(kGicCpu)        = 1;
+    return true;
+}
+
+/**
+ * @brief Raises an interprocessor interrupt after publishing the associated memory writes.
+ * @param interrupt Software interrupt number.
+ * @param cpu Logical destination CPU.
+ */
+void SendVirtSgi(unsigned interrupt, unsigned cpu) noexcept {
+#if defined(__aarch64__)
+    if (HasVirtGicV3()) {
+        SendGicV3Sgi(interrupt, cpu);
+        return;
+    }
+    const unsigned targets = CpuInterruptTarget(cpu);
+#else
+    const unsigned targets = 1u << cpu;
+#endif
+    asm volatile("dsb ishst" ::: "memory");
+    Mmio32(kGicDistributor + 0xf00) = (targets << 16) | interrupt;
 }
 
 /**
@@ -126,6 +231,11 @@ void EnableVirtInterrupt(unsigned interrupt) noexcept {
  * @return Complete interrupt token for matching end-of-interrupt.
  */
 unsigned BeginVirtInterrupt() noexcept {
+#if defined(__aarch64__)
+    if (HasVirtGicV3()) {
+        return BeginGicV3Interrupt();
+    }
+#endif
     return Mmio32(kGicCpu + 0x0c);
 }
 
@@ -134,6 +244,12 @@ unsigned BeginVirtInterrupt() noexcept {
  * @param token Complete interrupt token from BeginVirtInterrupt().
  */
 void EndVirtInterrupt(unsigned token) noexcept {
+#if defined(__aarch64__)
+    if (HasVirtGicV3()) {
+        EndGicV3Interrupt(token);
+        return;
+    }
+#endif
     if ((token & 0x3ff) < 1020) {
         asm volatile("dsb sy" ::: "memory");
         Mmio32(kGicCpu + 0x10) = token;
@@ -152,6 +268,11 @@ unsigned DispatchVirtInterrupt() noexcept {
     }
 #if defined(MINIOS_HAS_POSIX)
     HandleProcessInterrupt(interrupt);
+#elif !defined(__aarch64__)
+    if (interrupt == kArm32VirtualTimerIrq) {
+        asm volatile("mcr p15, 0, %0, c14, c3, 1; isb" : : "r"(0u) : "memory");
+        CompleteKernelAlarm();
+    }
 #endif
     EndVirtInterrupt(token);
     return interrupt;
@@ -161,14 +282,21 @@ unsigned DispatchVirtInterrupt() noexcept {
 }  // namespace XOS::MiniOS::Detail
 
 /**
- * @brief Deasserts the UART interrupt before completing controller acknowledgement.
+ * @brief Handles a board interrupt while the foreground kernel is idle.
  */
-extern "C" void MiniOSConsoleInterrupt() noexcept {
+extern "C" void MiniOSPlatformInterrupt() noexcept {
     using namespace XOS::MiniOS::Detail;
 
 #if defined(MINIOS_ARM_VERSATILE)
-    // PL190's non-vectored IRQ follows the level of the enabled source.
-    SetPl011ReceiveInterrupt(kUartBase, false);
+    const uint32_t pending = Mmio32(kVicBase);
+    if ((pending & kUartInterruptMask) != 0) {
+        SetPl011ReceiveInterrupt(kUartBase, false);
+    }
+    if ((pending & kTimerInterruptMask) != 0) {
+        Mmio32(kTimerBase + 0x08) = 0;
+        Mmio32(kTimerBase + 0x0c) = 1;
+        CompleteKernelAlarm();
+    }
 #else
     static_cast<void>(DispatchVirtInterrupt());
 #endif

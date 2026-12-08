@@ -8,6 +8,7 @@ target("audio_playback_smoke")
     end
     if is_plat("macosx", "linux", "windows", "mingw", "bsd") then
         add_tests("offline", {timeout = 15})
+        add_tests("local_file", {runargs = {"--file"}, timeout = 15})
     end
 target_end()
 

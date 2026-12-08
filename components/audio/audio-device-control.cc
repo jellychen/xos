@@ -132,7 +132,7 @@ void AudioDeviceControl::Run() {
 void AudioDeviceControl::Apply(bool open) {
     if (open && output_ && output_->NativeError() == 0 &&
         (Clock::now() - last_activity_ < policy_.stall_timeout_ ||
-         output_->RenderedBlocks() != last_rendered_)) {
+         output_->SubmittedBlocks() != last_submitted_)) {
         return;
     }
 
@@ -165,18 +165,18 @@ void AudioDeviceControl::Apply(bool open) {
 void AudioDeviceControl::Poll() {
     const auto now = Clock::now();
     if (output_) {
-        const auto code     = output_->NativeError();
-        const auto rendered = output_->RenderedBlocks();
-        const bool stalled  = now - last_activity_ >= policy_.stall_timeout_;
-        if (code != 0 || (stalled && rendered == last_rendered_)) {
+        const auto code      = output_->NativeError();
+        const auto submitted = output_->SubmittedBlocks();
+        const bool stalled   = now - last_activity_ >= policy_.stall_timeout_;
+        if (code != 0 || (stalled && submitted == last_submitted_)) {
             status_.fault_        = code != 0 ? Fault::NATIVE : Fault::STALLED;
             status_.native_error_ = code;
             ScheduleReopen();
             return;
         }
-        if (rendered != last_rendered_) {
-            last_rendered_ = rendered;
-            last_activity_ = now;
+        if (submitted != last_submitted_) {
+            last_submitted_ = submitted;
+            last_activity_  = now;
             // A long observation gap cannot be counted as a continuous healthy interval.
             if (!healthy_since_ || stalled) {
                 healthy_since_ = now;
@@ -223,9 +223,9 @@ void AudioDeviceControl::OpenDevice() {
         native_error_.compare_exchange_strong(expected, error, std::memory_order_relaxed);
         throw std::runtime_error("Audio output reported a fault during startup");
     }
-    output_        = std::move(output);
-    last_rendered_ = output_->RenderedBlocks();
-    last_activity_ = Clock::now();
+    output_         = std::move(output);
+    last_submitted_ = output_->SubmittedBlocks();
+    last_activity_  = Clock::now();
     healthy_since_.reset();
     status_.state_ = State::RUNNING;
 }

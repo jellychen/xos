@@ -8,6 +8,7 @@
 #include "../../pointer-internal.h"
 #include "commands.h"
 #include "clipboard-observation.h"
+#include "input-method.h"
 
 #include <fcntl.h>
 #include <linux/netlink.h>
@@ -489,6 +490,9 @@ ObservationSource LinuxObservationSource(StatusTopic topic) {
     case StatusTopic::INPUT_DEVICES:
     case StatusTopic::NETWORK_INTERFACES:
     case StatusTopic::DISPLAY: return ObservationSource::NATIVE_AND_SAMPLED;
+    case StatusTopic::INPUT_METHOD:
+        return LinuxIbusMonitoringAddress() ? ObservationSource::NATIVE_AND_SAMPLED
+                                           : ObservationSource::SAMPLED;
     case StatusTopic::BLUETOOTH:
     case StatusTopic::WIFI:
         return HasLinuxCommand("gdbus") ? ObservationSource::NATIVE_AND_SAMPLED
@@ -529,6 +533,14 @@ NativeObservation ObserveLinuxStatus(StatusTopic topic, SignalStatus signal) {
     case StatusTopic::INPUT_DEVICES: watch = ObserveUevents("input", std::move(signal)); break;
     case StatusTopic::NETWORK_INTERFACES:
         watch = ObserveInterfaceChanges(std::move(signal));
+        break;
+    case StatusTopic::INPUT_METHOD:
+        if (auto address = LinuxIbusMonitoringAddress()) {
+            watch = ObserveHelper(
+                "gdbus", {"monitor", "--address", std::move(*address), "--dest",
+                          "org.freedesktop.IBus", "--object-path", "/org/freedesktop/IBus"},
+                std::move(signal));
+        }
         break;
     case StatusTopic::BLUETOOTH:
         watch = ObserveHelper(

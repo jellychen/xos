@@ -49,14 +49,15 @@ MiniOSWaitForInterrupt:
     cli
     ret
 
-.global MiniOSX86SerialVector
-.type MiniOSX86SerialVector, @function
-MiniOSX86SerialVector:
+.macro foreground_irq vector, handler
+.global \vector
+.type \vector, @function
+\vector:
 #ifdef __x86_64__
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
-    call MiniOSConsoleInterrupt
+    call \handler
     mov %rbp, %rsp
     pop %rbp
     iretq
@@ -64,11 +65,15 @@ MiniOSX86SerialVector:
     push %ebp
     mov %esp, %ebp
     and $-16, %esp
-    call MiniOSConsoleInterrupt
+    call \handler
     mov %ebp, %esp
     pop %ebp
     iret
 #endif
+.endm
+
+foreground_irq MiniOSX86SerialVector, MiniOSPlatformInterrupt
+foreground_irq MiniOSX86TimerVector, MiniOSX86TimerInterrupt
 
 .global MiniOSX86FaultVector
 .type MiniOSX86FaultVector, @function

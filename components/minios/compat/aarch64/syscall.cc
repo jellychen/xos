@@ -19,7 +19,6 @@ using namespace Abi;
 // AArch64 Linux follows the asm-generic syscall table, with its own fcntl flag values.
 constexpr unsigned kLinuxDirectory = 040000;
 constexpr unsigned kLinuxLargeFile = 0400000;
-constexpr unsigned kLinuxNoCtty    = 0400;
 constexpr unsigned kLinuxNoFollow  = 0100000;
 constexpr unsigned kLinuxMapFixed  = 0x10;
 constexpr unsigned kLinuxProtExec  = 4;
@@ -180,21 +179,32 @@ bool TranslateCompatSyscall(
     case 17: native = Syscall::GETCWD; break;
     case 23: native = Syscall::DUP; break;
     case 25: native = Syscall::FCNTL; break;
-    case 29: native = Syscall::TERMINAL; break;
+    case 29:
+        // Linux ioctl takes an unsigned 32-bit command even when libc passes an int.
+        args[1] = static_cast<uint32_t>(args[1]);
+        native  = Syscall::TERMINAL;
+        break;
     case 34: native = Syscall::MKDIRAT; break;
     case 35: native = Syscall::UNLINKAT; break;
+    case 36: native = Syscall::SYMLINKAT; break;
     case 38: native = Syscall::RENAMEAT; break;
     case 45: native = Syscall::TRUNCATE; break;
     case 46: native = Syscall::FTRUNCATE; break;
     case 49: native = Syscall::CHDIR; break;
     case 50: native = Syscall::FCHDIR; break;
-    case 56:
+    case 56: {
         native = Syscall::OPENAT;
-        if ((args[2] & kLinuxDirectory) != 0) {
-            args[2] = (args[2] & ~uint64_t{kLinuxDirectory}) | kOpenDirectory;
+        // The native O_NOFOLLOW bit overlaps the Linux O_LARGEFILE value.
+        const uint64_t linuxFlags = args[2];
+        args[2] &= ~uint64_t{kLinuxDirectory | kLinuxLargeFile | kLinuxNoFollow};
+        if ((linuxFlags & kLinuxDirectory) != 0) {
+            args[2] |= kOpenDirectory;
         }
-        args[2] &= ~uint64_t{kLinuxLargeFile | kLinuxNoCtty | kLinuxNoFollow};
+        if ((linuxFlags & kLinuxNoFollow) != 0) {
+            args[2] |= kOpenNoFollow;
+        }
         break;
+    }
     case 57: native = Syscall::CLOSE; break;
     case 59: native = Syscall::PIPE2; break;
     case 62: native = Syscall::LSEEK; break;
@@ -202,9 +212,11 @@ bool TranslateCompatSyscall(
     case 64: native = Syscall::WRITE; break;
     case 67: native = Syscall::PREAD; break;
     case 68: native = Syscall::PWRITE; break;
+    case 78: native = Syscall::READLINKAT; break;
     case 82:
     case 83: native = Syscall::FSYNC; break;
     case 94: native = Syscall::EXIT_PROCESS; break;
+    case 98: native = Syscall::FUTEX; break;
     case 101:
         native  = Syscall::CLOCK_NANOSLEEP;
         args[3] = args[1];

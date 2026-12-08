@@ -25,8 +25,8 @@ namespace {
  * @brief Number of header bytes needed for the signature and PE32/PE32+ image size.
  */
 constexpr std::size_t kOptionalHeader = offsetof(IMAGE_NT_HEADERS32, OptionalHeader);
-constexpr std::size_t kSizeOfImage = offsetof(IMAGE_OPTIONAL_HEADER32, SizeOfImage);
-constexpr std::size_t kNtPrefixSize = kOptionalHeader + kSizeOfImage + sizeof(std::uint32_t);
+constexpr std::size_t kSizeOfImage    = offsetof(IMAGE_OPTIONAL_HEADER32, SizeOfImage);
+constexpr std::size_t kNtPrefixSize   = kOptionalHeader + kSizeOfImage + sizeof(std::uint32_t);
 static_assert(kOptionalHeader == offsetof(IMAGE_NT_HEADERS64, OptionalHeader));
 static_assert(kSizeOfImage == offsetof(IMAGE_OPTIONAL_HEADER64, SizeOfImage));
 
@@ -55,17 +55,14 @@ std::error_code ImageMappingError(DWORD error) noexcept {
     case ERROR_BAD_FORMAT:
     case ERROR_BAD_EXE_FORMAT:
     case ERROR_INVALID_EXE_SIGNATURE:
-    case ERROR_EXE_MARKED_INVALID:
-        return std::make_error_code(std::errc::executable_format_error);
+    case ERROR_EXE_MARKED_INVALID:    return std::make_error_code(std::errc::executable_format_error);
     case ERROR_INVALID_FUNCTION:
     case ERROR_INVALID_PARAMETER:
     case ERROR_NOT_SUPPORTED:
     case ERROR_CALL_NOT_IMPLEMENTED:
         return std::make_error_code(std::errc::operation_not_supported);
-    case ERROR_ACCESS_DENIED:
-        return std::make_error_code(std::errc::permission_denied);
-    default:
-        return {static_cast<int>(error), std::system_category()};
+    case ERROR_ACCESS_DENIED: return std::make_error_code(std::errc::permission_denied);
+    default:                  return {static_cast<int>(error), std::system_category()};
     }
 }
 
@@ -76,14 +73,15 @@ std::error_code ImageMappingError(DWORD error) noexcept {
  * @param buffer Buffer for the required prefix.
  * @return Empty status, a truncated-image error, or a read error.
  */
-std::error_code ReadHeader(
-    const File& file, std::int64_t offset, std::span<std::uint8_t> buffer) noexcept {
+std::error_code
+ReadHeader(const File& file, std::int64_t offset, std::span<std::uint8_t> buffer) noexcept {
     const auto read = file.ReadAtBestEffort(offset, buffer);
     if (read.error_) {
         return read.error_;
     }
-    return read.IsComplete(buffer.size()) ? std::error_code{}
-                                          : std::make_error_code(std::errc::executable_format_error);
+    return read.IsComplete(buffer.size())
+               ? std::error_code{}
+               : std::make_error_code(std::errc::executable_format_error);
 }
 
 /**
@@ -93,9 +91,11 @@ std::error_code ReadHeader(
  */
 std::size_t NtHeaderOffset(std::span<const std::uint8_t> dos) noexcept {
     const auto magic = ReadLittleEndian<std::uint16_t>(dos).value_or(0);
-    const auto offset = ReadLittleEndian<std::int32_t>(
-        dos.subspan(offsetof(IMAGE_DOS_HEADER, e_lfanew))).value_or(0);
-    if (magic != IMAGE_DOS_SIGNATURE || offset < static_cast<std::int32_t>(sizeof(IMAGE_DOS_HEADER))) {
+    const auto offset =
+        ReadLittleEndian<std::int32_t>(dos.subspan(offsetof(IMAGE_DOS_HEADER, e_lfanew)))
+            .value_or(0);
+    if (magic != IMAGE_DOS_SIGNATURE ||
+        offset < static_cast<std::int32_t>(sizeof(IMAGE_DOS_HEADER))) {
         return 0;
     }
     return static_cast<std::size_t>(offset);
@@ -108,11 +108,13 @@ std::size_t NtHeaderOffset(std::span<const std::uint8_t> dos) noexcept {
  */
 std::size_t DeclaredImageSize(std::span<const std::uint8_t> nt) noexcept {
     const auto signature = ReadLittleEndian<std::uint32_t>(nt).value_or(0);
-    const auto optionalSize = ReadLittleEndian<std::uint16_t>(nt.subspan(
-        offsetof(IMAGE_NT_HEADERS32, FileHeader) + offsetof(IMAGE_FILE_HEADER, SizeOfOptionalHeader)))
-                                  .value_or(0);
+    const auto optionalSize =
+        ReadLittleEndian<std::uint16_t>(nt.subspan(
+                                            offsetof(IMAGE_NT_HEADERS32, FileHeader) +
+                                            offsetof(IMAGE_FILE_HEADER, SizeOfOptionalHeader)))
+            .value_or(0);
     const auto optional = nt.subspan(kOptionalHeader);
-    const auto magic = ReadLittleEndian<std::uint16_t>(optional).value_or(0);
+    const auto magic    = ReadLittleEndian<std::uint16_t>(optional).value_or(0);
     if (signature != IMAGE_NT_SIGNATURE || optionalSize < optional.size() ||
         (magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC && magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)) {
         return 0;
@@ -127,8 +129,9 @@ std::size_t DeclaredImageSize(std::span<const std::uint8_t> nt) noexcept {
  * @return Validated layout, a format or size error, or a native I/O error.
  */
 Result<CodeImageLayout, std::error_code> ReadCodeImageLayout(
-    const File& file, std::size_t maxBytes) noexcept {
-    using Layout = Result<CodeImageLayout, std::error_code>;
+    const File& file,
+    std::size_t maxBytes) noexcept {
+    using Layout       = Result<CodeImageLayout, std::error_code>;
     const auto invalid = std::make_error_code(std::errc::executable_format_error);
     std::array<std::uint8_t, sizeof(IMAGE_DOS_HEADER)> dos{};
     if (const auto error = ReadHeader(file, 0, dos)) {
@@ -159,8 +162,8 @@ Result<CodeImageLayout, std::error_code> ReadCodeImageLayout(
  * @return Empty status, an unexpected image layout, or an unavailable protection guarantee.
  */
 std::error_code ValidateImageView(void* image, std::size_t size) noexcept {
-    auto cursor = reinterpret_cast<std::uintptr_t>(image);
-    const auto end = CheckedAdd(cursor, static_cast<std::uintptr_t>(size));
+    auto       cursor  = reinterpret_cast<std::uintptr_t>(image);
+    const auto end     = CheckedAdd(cursor, static_cast<std::uintptr_t>(size));
     const auto invalid = std::make_error_code(std::errc::executable_format_error);
     if (!end) {
         return invalid;
@@ -172,12 +175,12 @@ std::error_code ValidateImageView(void* image, std::size_t size) noexcept {
         }
         const auto next = CheckedAdd(cursor, static_cast<std::uintptr_t>(range.RegionSize));
         if (range.AllocationBase != image ||
-            reinterpret_cast<std::uintptr_t>(range.BaseAddress) != cursor ||
-            !next || *next == cursor) {
+            reinterpret_cast<std::uintptr_t>(range.BaseAddress) != cursor || !next ||
+            *next == cursor) {
             return invalid;
         }
         const DWORD protection = range.Protect & 0xff;
-        const bool readable = protection == PAGE_READONLY || protection == PAGE_READWRITE ||
+        const bool  readable   = protection == PAGE_READONLY || protection == PAGE_READWRITE ||
                               protection == PAGE_WRITECOPY;
         if (range.Type != MEM_IMAGE || range.State != MEM_COMMIT || !readable ||
             (range.Protect & PAGE_GUARD) != 0) {
@@ -208,7 +211,8 @@ HANDLE OpenCodeImageSection(HANDLE handle) noexcept {
  * @return Image base and length, unsupported, or a native or format error.
  */
 Result<CodeImageView, std::error_code> MapNativeCodeImage(
-    const File& file, std::size_t maxBytes) noexcept {
+    const File& file,
+    std::size_t maxBytes) noexcept {
     using Image = Result<CodeImageView, std::error_code>;
 #ifdef _WIN32
     const auto layout = ReadCodeImageLayout(file, maxBytes);
@@ -223,17 +227,19 @@ Result<CodeImageView, std::error_code> MapNativeCodeImage(
         return Image::Failure(std::make_error_code(std::errc::operation_not_supported));
     }
 
-    const auto native = reinterpret_cast<HANDLE>(file.GetNativeHandle());
-    auto section = OpenCodeImageSection(native);
+    const auto native  = reinterpret_cast<HANDLE>(file.GetNativeHandle());
+    auto       section = OpenCodeImageSection(native);
     if (!section && GetLastError() == ERROR_ACCESS_DENIED) {
         // Some systems require execute access on the handle even for a non-executable view.
         const auto reopened = ReOpenFile(
-            native, GENERIC_READ | GENERIC_EXECUTE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+            native,
+            GENERIC_READ | GENERIC_EXECUTE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0);
         if (reopened == INVALID_HANDLE_VALUE) {
             return Image::Failure(ImageMappingError(GetLastError()));
         }
-        section = OpenCodeImageSection(reopened);
+        section          = OpenCodeImageSection(reopened);
         const auto error = section ? ERROR_SUCCESS : GetLastError();
         CloseHandle(reopened);
         if (!section) {
@@ -243,7 +249,7 @@ Result<CodeImageView, std::error_code> MapNativeCodeImage(
         return Image::Failure(ImageMappingError(GetLastError()));
     }
     const ScopeExit closeSection([section]() noexcept { CloseHandle(section); });
-    auto* address = MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0);
+    auto*           address = MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0);
     if (!address) {
         return Image::Failure(ImageMappingError(GetLastError()));
     }

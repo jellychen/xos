@@ -20,7 +20,7 @@ namespace {
  * @brief Win32 represents time in 100 ns ticks from 1601-01-01 rather than the Unix epoch.
  */
 constexpr std::int64_t kWindowsEpochMicroseconds = 11'644'473'600'000'000;
-constexpr std::int64_t kTicksPerMicrosecond = 10;
+constexpr std::int64_t kTicksPerMicrosecond      = 10;
 
 /**
  * @brief Decode a Windows filesystem timestamp.
@@ -42,16 +42,15 @@ std::optional<FileTime> ReadTimestamp(const FILETIME& time) noexcept {
  * @return Native timestamp or empty when the Win32 representation is unavailable.
  */
 std::optional<FILETIME> WriteTimestamp(FileTime time) noexcept {
-    const auto micros = time.time_since_epoch().count();
+    const auto     micros = time.time_since_epoch().count();
     constexpr auto kMaxMicros =
-        std::numeric_limits<std::int64_t>::max() / kTicksPerMicrosecond -
-        kWindowsEpochMicroseconds;
+        std::numeric_limits<std::int64_t>::max() / kTicksPerMicrosecond - kWindowsEpochMicroseconds;
     // A zero FILETIME asks SetFileTime to leave the attribute untouched.
     if (micros <= -kWindowsEpochMicroseconds || micros > kMaxMicros) {
         return std::nullopt;
     }
-    const auto ticks = static_cast<std::uint64_t>(
-        (micros + kWindowsEpochMicroseconds) * kTicksPerMicrosecond);
+    const auto ticks =
+        static_cast<std::uint64_t>((micros + kWindowsEpochMicroseconds) * kTicksPerMicrosecond);
     return FILETIME{static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
 }
 
@@ -174,14 +173,8 @@ Result<File::Native, std::error_code> OpenRegularFile(
         flags |= FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE;
     }
     const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE | (shareWrite ? FILE_SHARE_WRITE : 0);
-    const auto handle = CreateFileW(
-        path.c_str(),
-        access,
-        sharing,
-        nullptr,
-        disposition,
-        flags,
-        nullptr);
+    const auto  handle =
+        CreateFileW(path.c_str(), access, sharing, nullptr, disposition, flags, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return Opened::Failure(FileError(GetLastError()));
     }
@@ -313,8 +306,10 @@ Result<FileInfo, std::error_code> GetNativeFileInfo(File::Native handle) noexcep
         return Metadata::Failure(std::make_error_code(std::errc::value_too_large));
     }
     return Metadata::Success(
-        {static_cast<std::int64_t>(size), ReadTimestamp(info.ftLastAccessTime),
-         ReadTimestamp(info.ftLastWriteTime), ReadTimestamp(info.ftCreationTime)});
+        {static_cast<std::int64_t>(size),
+         ReadTimestamp(info.ftLastAccessTime),
+         ReadTimestamp(info.ftLastWriteTime),
+         ReadTimestamp(info.ftCreationTime)});
 }
 
 /**
@@ -324,11 +319,9 @@ Result<FileInfo, std::error_code> GetNativeFileInfo(File::Native handle) noexcep
  * @param lastModified Wall-clock content modification time.
  * @return Empty status, a range error, or the native file API error.
  */
-std::error_code SetNativeFileTimes(
-    File::Native handle,
-    FileTime lastAccessed,
-    FileTime lastModified) noexcept {
-    const auto access = WriteTimestamp(lastAccessed);
+std::error_code
+SetNativeFileTimes(File::Native handle, FileTime lastAccessed, FileTime lastModified) noexcept {
+    const auto access       = WriteTimestamp(lastAccessed);
     const auto modification = WriteTimestamp(lastModified);
     if (!access || !modification) {
         return std::make_error_code(std::errc::value_too_large);
@@ -372,17 +365,15 @@ std::error_code FlushNativeFile(File::Native handle) noexcept {
 std::error_code SetNativeFileLock(
     File::Native                  handle,
     std::optional<File::LockMode> mode) noexcept {
-    const auto native = reinterpret_cast<HANDLE>(handle);
-    OVERLAPPED range{};
+    const auto     native = reinterpret_cast<HANDLE>(handle);
+    OVERLAPPED     range{};
     constexpr auto kRangePart = std::numeric_limits<DWORD>::max();
     if (!mode) {
-        return UnlockFileEx(native, 0, kRangePart, kRangePart, &range)
-                   ? std::error_code{}
-                   : FileError(GetLastError());
+        return UnlockFileEx(native, 0, kRangePart, kRangePart, &range) ? std::error_code{}
+                                                                       : FileError(GetLastError());
     }
-    const DWORD flags =
-        LOCKFILE_FAIL_IMMEDIATELY |
-        (*mode == File::LockMode::EXCLUSIVE ? LOCKFILE_EXCLUSIVE_LOCK : 0);
+    const DWORD flags = LOCKFILE_FAIL_IMMEDIATELY |
+                        (*mode == File::LockMode::EXCLUSIVE ? LOCKFILE_EXCLUSIVE_LOCK : 0);
     if (LockFileEx(native, flags, 0, kRangePart, kRangePart, &range)) {
         return {};
     }

@@ -5,7 +5,7 @@
 
 #include "../../../components/net/core/stop-token.h"
 #include "../../../components/net/protocol/http/client.h"
-#include "../../../components/net/protocol/websocket/websocket-client.h"
+#include "../../../components/net/protocol/websocket/client.h"
 
 #include <libproc.h>
 #include <malloc/malloc.h>
@@ -194,8 +194,15 @@ void HttpRound(
     }
     if (!keep && count >= 3) {
         Client monitor(options);
-        if (monitor.Get(base + "/resource-cancel-ready", {.timeout_ = 5s}).body_ != "ok") {
-            throw std::runtime_error("HTTP cancellation fixture did not begin all transfers");
+        // The barrier must allow every cancellable transfer its configured request timeout.
+        // A shorter monitor timeout can fail the fixture before those transfers run out of time.
+        try {
+            if (monitor.Get(base + "/resource-cancel-ready").body_ != "ok") {
+                throw std::runtime_error("HTTP cancellation fixture did not begin all transfers");
+            }
+        } catch (const Error& error) {
+            throw std::runtime_error(
+                "HTTP cancellation fixture readiness: " + std::string(error.what()));
         }
         stop.request_stop();
     }

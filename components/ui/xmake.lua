@@ -5,16 +5,12 @@ end
 local skia_root = get_config("skia_root")
 local skia_libdir = get_config("skia_libdir") or ""
 local expat_root = get_config("ui_expat_root") or ""
-local fmt_root = get_config("ui_fmt_root") or ""
 if not skia_root or skia_root == "" then
     raise("Set --skia_root to a Skia SDK with the SVG, Skottie and desktop font modules.")
 end
 
 if is_plat("windows") and expat_root == "" then
     add_requires("expat")
-end
-if fmt_root == "" then
-    add_requires("fmt >=10.0")
 end
 
 target("ui")
@@ -33,14 +29,6 @@ target("ui")
         add_links(ui_skia_libs:split(","), {public = true})
     end
     add_links(get_config("skia_libs"):split(","), {public = true})
-
-    if fmt_root ~= "" then
-        add_sysincludedirs(path.join(fmt_root, "include"))
-        add_linkdirs(path.join(fmt_root, "lib"), {public = true})
-        add_links("fmt", {public = true})
-    else
-        add_packages("fmt", {public = true})
-    end
 
     add_files("platform/*.cc", "builder/*.cc", "builder/xml/*.cc", "i18n/*.cc", "animation/*.cc",
         "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/*/*.cc", "view/layout/yoga/*.cpp",
@@ -84,7 +72,7 @@ target("ui")
         add_files("platform/backend/linux/*.cc", "platform/backend/linux/x11/*.cc",
             "platform/backend/linux/wayland/*.cc")
         add_defines("SK_GL")
-        add_syslinks("X11-xcb", "X11", "xcb", "xcb-randr", "xcb-present", "xcb-render",
+        add_syslinks("X11-xcb", "X11", "Xi", "xcb", "xcb-randr", "xcb-present", "xcb-render",
             "wayland-client", "wayland-cursor", "wayland-egl", "xkbcommon", "fontconfig",
             "freetype", "EGL", "GLESv2", "pthread", "rt", {public = true})
     end

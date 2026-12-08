@@ -125,6 +125,31 @@ public:
     [[nodiscard]] Object ResolveObject(std::string_view name, const ObjectHandle* target = nullptr);
 
     /**
+     * @brief Check whether a global name is already an own property.
+     * @param name Global property name.
+     * @return True for an own property, including one whose value is undefined.
+     */
+    [[nodiscard]] bool HasOwnGlobal(std::string_view name);
+
+    /**
+     * @brief Observe raw arguments after a selected global object's original method runs.
+     */
+    using MethodObserver =
+        std::function<void(std::string_view, const v8::FunctionCallbackInfo<v8::Value>&)>;
+
+    /**
+     * @brief Publish a replacement for a configurable global object with observed methods.
+     * @param name Global object name. An absent or nullish value starts with an empty object.
+     * @param methods Method names copied into their callbacks.
+     * @param observer Native callback moved into shared storage for the methods.
+     * @throws std::runtime_error If the replacement cannot be published.
+     */
+    void ObserveGlobalMethods(
+        std::string_view                  name,
+        std::span<const std::string_view> methods,
+        MethodObserver                    observer);
+
+    /**
      * @brief Copy a property into a transfer value.
      * @param name Property name.
      * @param target Parent object, or null for the global object.

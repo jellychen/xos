@@ -79,6 +79,10 @@ enum class WaitStatus {
     POLL_FAILED,
 };
 
+template <typename Value>
+class IoTask;
+struct IoWait;
+
 using Clock = std::chrono::steady_clock;
 
 /**
@@ -108,20 +112,14 @@ using Clock = std::chrono::steady_clock;
 [[nodiscard]] int SetNonblocking(SocketHandle socket) noexcept;
 
 /**
- * @brief Wait for a socket to be ready or for cancellation.
- * @param socket Borrowed native descriptor.
- * @param write Whether to wait for connection completion instead of a read.
- * @param deadline Monotonic deadline for the current probe.
- * @param stop Cancellation token.
- * @param error Receives the native error code when the wait fails.
- * @return Reason the wait ended.
+ * @brief Copy a usable unicast address returned by a resolver.
+ * @param source Borrowed native address.
+ * @param size Number of available native address bytes.
+ * @param address Receives the selected endpoint on success.
+ * @return True when a complete unicast address was copied.
  */
-[[nodiscard]] WaitStatus WaitSocket(
-    SocketHandle           socket,
-    bool                   write,
-    Clock::time_point      deadline,
-    XOS::Common::StopToken stop,
-    int&                   error) noexcept;
+[[nodiscard]] bool
+CopyResolvedAddress(const sockaddr* source, std::size_t size, Address& address) noexcept;
 
 /**
  * @brief Resolve the first usable address in system resolver order.
@@ -142,12 +140,15 @@ using Clock = std::chrono::steady_clock;
 /**
  * @brief Attempt one nonblocking TCP connection.
  * @param address Resolved destination including its TCP port.
- * @param timeout Per-probe deadline in milliseconds.
+ * @param deadline Absolute deadline for the handshake.
  * @param stop Cancellation token.
  * @return TCP connect outcome, including connection time for a response.
  */
-[[nodiscard]] Sample
-ConnectTcp(const Address& address, std::chrono::milliseconds timeout, XOS::Common::StopToken stop);
+[[nodiscard]] IoTask<Sample> ConnectTcp(
+    const Address&         address,
+    Clock::time_point      deadline,
+    XOS::Common::StopToken stop,
+    IoWait&                wait);
 
 }  // namespace XOS::LinkProbe::Detail
 

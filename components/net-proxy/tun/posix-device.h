@@ -35,6 +35,13 @@ public:
     [[nodiscard]] std::string_view GetName() const noexcept override;
 
     /**
+     * @brief Expose the nonblocking descriptor to a native readiness queue.
+     * @param write Direction to watch.
+     * @return Borrowed descriptor shared by both directions.
+     */
+    [[nodiscard]] std::intptr_t GetReadinessSource(bool write) const noexcept override;
+
+    /**
      * @brief Read one IP packet.
      * @param buffer Output storage borrowed during the read.
      * @param deadline Monotonic I/O deadline.

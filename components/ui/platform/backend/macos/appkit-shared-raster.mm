@@ -79,7 +79,7 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics) {
     }
     if (!frame_) {
         @autoreleasepool {
-            const auto colorSpace = GetRasterColorSpace();
+            const id colorSpace = GetRasterColorSpace();
             if (!colorSpace) {
                 return {};
             }
@@ -150,7 +150,7 @@ void AppKitSharedRaster::ObservePresentation() noexcept {
         return;
     }
     constexpr std::size_t kPoolBytes = 128 * 1024 * 1024;
-    auto*                 slot       = static_cast<Backing*>(nullptr);
+    Backing*              slot       = nullptr;
     std::size_t           cached     = 0;
     for (auto& item : pool_) {
         if (item) {

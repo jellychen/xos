@@ -164,9 +164,10 @@ void ReceiveTcp(uint32_t source, uint32_t destination, const uint8_t* packet, si
 
 /**
  * @brief Processes timers and reports whether socket operations can make progress.
+ * @param next Earliest remaining TCP deadline, or zero when idle.
  * @return True when data, connection or send readiness changed.
  */
-[[nodiscard]] bool PollTcp() noexcept;
+[[nodiscard]] bool PollTcp(uint64_t& next) noexcept;
 
 /**
  * @brief Inspects a connected or listening stream without consuming bytes or a child.

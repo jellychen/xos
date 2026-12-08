@@ -11,6 +11,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -86,6 +87,28 @@ void CheckCompletedChild(
 }
 
 /**
+ * @brief Verify that the native launcher inherits the process environment.
+ * @param executable Self executable path.
+ */
+void CheckChildEnvironment(const std::filesystem::path& executable) {
+#ifdef _WIN32
+    CHECK(SetEnvironmentVariableW(L"XOS_COMMON_PROCESS_TEST", L"value with spaces") != 0);
+    const ScopeExit clear([]() noexcept {
+        CHECK(SetEnvironmentVariableW(L"XOS_COMMON_PROCESS_TEST", nullptr) != 0);
+    });
+#else
+    CHECK(setenv("XOS_COMMON_PROCESS_TEST", "value with spaces", 1) == 0);
+    const ScopeExit clear([]() noexcept { CHECK(unsetenv("XOS_COMMON_PROCESS_TEST") == 0); });
+#endif
+    constexpr std::array<std::string_view, 2> kArguments{"--process-test-child", "environment"};
+    auto                                      child = Process::Launch(executable, kArguments);
+    CHECK(child);
+    const auto status = child.GetValue().WaitUntil(Deadline::After(5s));
+    CHECK(status && status.GetValue().kind_ == Process::ExitKind::EXITED);
+    CHECK(status.GetValue().code_ == 0);
+}
+
+/**
  * @brief Observe a timeout and explicitly terminate and wait for the same child.
  * @param executable Self executable path.
  */
@@ -101,8 +124,7 @@ void CheckTermination(const std::filesystem::path& executable) {
     const auto stopped = child.WaitUntil(Deadline::After(5s));
     CHECK(stopped);
 #ifdef _WIN32
-    CHECK(
-        stopped.GetValue().kind_ == Process::ExitKind::EXITED && stopped.GetValue().code_ == 1);
+    CHECK(stopped.GetValue().kind_ == Process::ExitKind::EXITED && stopped.GetValue().code_ == 1);
 #else
     CHECK(
         stopped.GetValue().kind_ == Process::ExitKind::SIGNALED &&
@@ -202,8 +224,7 @@ void CheckUnsupportedAutoReaping(const std::filesystem::path& executable) {
     ignored.sa_handler = SIG_IGN;
     CHECK(sigemptyset(&ignored.sa_mask) == 0);
     CHECK(sigaction(SIGCHLD, &ignored, &previous) == 0);
-    const ScopeExit restore(
-        [&]() noexcept { CHECK(sigaction(SIGCHLD, &previous, nullptr) == 0); });
+    const ScopeExit restore([&]() noexcept { CHECK(sigaction(SIGCHLD, &previous, nullptr) == 0); });
 
     constexpr std::array<std::string_view, 2> kArguments{"--process-test-child", "exit"};
     const auto                                unsupported = Process::Launch(executable, kArguments);
@@ -233,6 +254,10 @@ int RunProcessTestChild(int argc, char** argv) {
     }
     if (mode == "exit-127") {
         return 127;
+    }
+    if (mode == "environment") {
+        const auto* value = std::getenv("XOS_COMMON_PROCESS_TEST");
+        return value && std::string_view(value) == "value with spaces" ? 0 : 1;
     }
     if (mode == "detach") {
         CHECK(argc == 5);
@@ -316,6 +341,7 @@ void TestProcesses(const char* argvZero) {
 #endif
 
     CheckCompletedChild(executable, 37, "args");
+    CheckChildEnvironment(executable);
 #ifdef _WIN32
     CheckCompletedChild(executable, 259, "extended-code");
 #else

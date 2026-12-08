@@ -80,6 +80,14 @@ public:
 
     /**
      * @brief Prepare the pipelines for this target format and borrow their render pass.
+     * @param frame Submission containing the draws and their render targets.
+     * @param drawPass View whose raster extent and sample offset affect pipeline selection.
+     * @param split Whether this raster range contains the opaque-to-forward boundary.
+     * @param draws Contiguous subrange of the frame's draw list.
+     * @param samples Supported raster sample count.
+     * @param deformation Prepared batch layout, including any device fallback to individual draws.
+     * @param guideMode No guides, ambient-only, or the full screen-space response layout.
+     * @return Render pass compatible with the prepared pipelines and target.
      */
     [[nodiscard]] VkRenderPass PrepareRaster(
         const Frame&                  frame,
@@ -87,6 +95,7 @@ public:
         bool                          split,
         std::span<const Detail::Draw> draws,
         VkSampleCountFlagBits         samples,
+        const VulkanDeformationFrame* deformation,
         unsigned                      guideMode = 0);
 
     /**
@@ -160,6 +169,8 @@ private:
      * @param colorWrite Whether the draw updates color and screen-space guide attachments.
      * @param biased Whether the draw enables dynamic polygon offset.
      * @param custom Borrowed blend factors and equations for CUSTOM mode.
+     * @param alphaCoverage Whether fragment alpha controls multisample coverage.
+     * @param normalOutput Whether the shader only evaluates the untextured normal material.
      */
     void CreateRaster(
         VkRenderPass               renderPass,
@@ -183,7 +194,8 @@ private:
         bool                       colorWrite    = true,
         bool                       biased        = false,
         const MaterialCustomBlend* custom        = nullptr,
-        bool                       alphaCoverage = false);
+        bool                       alphaCoverage = false,
+        bool                       normalOutput  = false);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -267,9 +279,9 @@ private:
     VkPipelineLayout layout_{VK_NULL_HANDLE};
 
     /**
-     * @brief Forward pipelines by shaders, blend, facing, vertex colors and receiver depth.
+     * @brief Cache forward variants and sixteen untextured normal states for each raster format.
      */
-    std::array<std::array<VkPipeline, 480>, raster_count_> pipelines_{};
+    std::array<std::array<VkPipeline, 496>, raster_count_> pipelines_{};
 
     /**
      * @brief Lazily retain alternate depth and face policies without expanding the dense cache.

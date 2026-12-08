@@ -7,6 +7,9 @@
 #define XOS_LANHELLO_INTERFACE_H
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
@@ -34,6 +37,12 @@ struct Interface {
      */
     sockaddr_storage address_{};
 };
+
+/**
+ * @brief Check whether the OS exposes the interface enumeration used by this build.
+ * @return False when the required system interfaces are unavailable.
+ */
+[[nodiscard]] bool HasInterfaceEnumeration() noexcept;
 
 /**
  * @brief Enumerate active multicast-capable addresses, one per family and link.

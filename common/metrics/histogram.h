@@ -33,7 +33,15 @@ struct HistogramSnapshot {
     std::uint64_t count_ = 0;
 
     // The observed extremes remain empty until a sample has been recorded.
+
+    /**
+     * @brief Smallest recorded sample, absent in an empty snapshot.
+     */
     std::optional<std::int64_t> min_;
+
+    /**
+     * @brief Largest recorded sample, absent in an empty snapshot.
+     */
     std::optional<std::int64_t> max_;
 };
 
@@ -84,8 +92,20 @@ private:
     std::vector<std::uint64_t> bucket_counts_;
 
     // The mutex guards the total number of samples and the two observed extremes.
-    std::uint64_t               count_ = 0;
+
+    /**
+     * @brief Total samples recorded, including underflow and overflow.
+     */
+    std::uint64_t count_ = 0;
+
+    /**
+     * @brief Smallest sample recorded so far, absent until the first observation.
+     */
     std::optional<std::int64_t> min_;
+
+    /**
+     * @brief Largest sample recorded so far, absent until the first observation.
+     */
     std::optional<std::int64_t> max_;
 };
 

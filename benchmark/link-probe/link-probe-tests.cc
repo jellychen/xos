@@ -6,6 +6,7 @@
 #include <link-probe/link-probe.h>
 
 #include "../../components/link-probe/async-worker.h"
+#include "../../components/link-probe/backend/reactor.h"
 #include "../../components/link-probe/backend/socket.h"
 #if !defined(_WIN32)
 #include "../../components/link-probe/backend/posix/icmp.h"
@@ -19,8 +20,10 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -43,50 +46,58 @@ void Require(bool condition, const char* message) {
 }
 
 /**
- * @brief Start a TCP listener on a private ephemeral port and test open and refused handshakes.
+ * @brief Test an open and a closed TCP port on the loopback interface.
  * @param family IP version to test.
+ * @param requireLoopback Whether missing IPv6 support must fail the test.
  */
-void CheckTcpLoopback(AddressFamily family) {
+void CheckTcpLoopback(AddressFamily family, bool requireLoopback) {
     const bool  ipv6 = family == AddressFamily::IPV6;
     const char* host = ipv6 ? "::1" : "127.0.0.1";
     Options options{.mode_ = Mode::TCP_CONNECT, .family_ = family, .count_ = 1, .timeout_ = 500ms};
 
-    // Let the OS choose the port, and release it only after checking the open service.
-    {
-        const Detail::Socket listener(socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, IPPROTO_TCP));
-        if (listener.Get() == Detail::kInvalidSocket && ipv6) {
-            std::cout << "IPv6 TCP unavailable (" << Detail::GetSocketError() << ")\n";
+    // Let the OS choose the port so tests can run alongside other processes.
+    std::optional<Detail::Socket> listener(
+        std::in_place, socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    if (listener->Get() == Detail::kInvalidSocket && ipv6) {
+        std::cout << "IPv6 TCP unavailable (" << Detail::GetSocketError() << ")\n";
+        Require(!requireLoopback, "IPv6 TCP loopback is required");
+        return;
+    }
+    Require(listener->Get() != Detail::kInvalidSocket, "Unable to allocate a TCP test socket");
+
+    Detail::Address local;
+    Require(Detail::Resolve(host, options, local) == 0, "Loopback address failed to resolve");
+    auto* port = ipv6 ? &reinterpret_cast<sockaddr_in6*>(local.Data())->sin6_port
+                      : &reinterpret_cast<sockaddr_in*>(local.Data())->sin_port;
+    *port      = 0;
+    if (bind(listener->Get(), local.Data(), local.size_) != 0) {
+        const auto error = Detail::SocketError(Detail::GetSocketError());
+        if (ipv6 &&
+            (error.status_ == Status::UNREACHABLE || error.status_ == Status::UNSUPPORTED)) {
+            std::cout << "IPv6 loopback unavailable (" << error.native_error_ << ")\n";
+            Require(!requireLoopback, "IPv6 TCP loopback is required");
             return;
         }
-        Require(listener.Get() != Detail::kInvalidSocket, "Unable to allocate a TCP test socket");
-
-        Detail::Address local;
-        Require(Detail::Resolve(host, options, local) == 0, "Loopback address failed to resolve");
-        auto* port = ipv6 ? &reinterpret_cast<sockaddr_in6*>(local.Data())->sin6_port
-                          : &reinterpret_cast<sockaddr_in*>(local.Data())->sin_port;
-        *port      = 0;
-        if (bind(listener.Get(), local.Data(), local.size_) != 0) {
-            const auto error = Detail::SocketError(Detail::GetSocketError());
-            if (ipv6 &&
-                (error.status_ == Status::UNREACHABLE || error.status_ == Status::UNSUPPORTED)) {
-                std::cout << "IPv6 loopback unavailable (" << error.native_error_ << ")\n";
-                return;
-            }
-            std::cerr << "Loopback bind failed (" << error.native_error_ << ")\n";
-            std::exit(1);
-        }
-        Require(getsockname(listener.Get(), local.Data(), &local.size_) == 0, "Port lookup failed");
-        options.port_ = ntohs(*port);
-
-        Require(listen(listener.Get(), 2) == 0, "Unable to listen on the test socket");
-        const auto connected = CheckTcpAsync(std::string(host), options.port_).get();
-        Require(connected.status_ == Status::REACHED, "Expected a successful TCP handshake");
-        Require(connected.destination_ == host, "Unexpected TCP destination");
-        Require(
-            connected.hops_.size() == 1 && connected.hops_[0].GetStatistics().received_ == 1,
-            "TCP success must record the handshake timing");
+        std::cerr << "Loopback bind failed (" << error.native_error_ << ")\n";
+        std::exit(1);
     }
+    Require(getsockname(listener->Get(), local.Data(), &local.size_) == 0, "Port lookup failed");
+    options.port_ = ntohs(*port);
 
+    Require(listen(listener->Get(), 4) == 0, "Unable to listen on the test socket");
+    const auto connected = CheckTcpAsync(std::string(host), options.port_).get();
+    Require(connected.status_ == Status::REACHED, "Expected a successful TCP handshake");
+    Require(connected.destination_ == host, "Unexpected TCP destination");
+    Require(
+        connected.hops_.size() == 1 && connected.hops_[0].GetStatistics().received_ == 1,
+        "TCP success must record the handshake timing");
+    const auto named = RunAsync("localhost", options).get();
+    Require(
+        named.IsSuccessful() && named.destination_ == host,
+        "A resolved hostname did not hand off to the TCP event loop");
+
+    // Close the listener before testing the same port on stacks that wait for bound sockets.
+    listener.reset();
     const auto refused = CheckTcp(host, options.port_);
     if (refused.status_ != Status::REFUSED) {
         std::cerr << "Expected " << host << " to refuse a connection to the closed port (status "
@@ -103,8 +114,9 @@ void CheckTcpLoopback(AddressFamily family) {
  * @brief Verify ICMP sample collection and asynchronous ownership for one IP family.
  * @param host Numeric loopback address.
  * @param family IP version to use.
+ * @param requireLoopback Whether missing ICMP support must fail the test.
  */
-void CheckIcmp(const char* host, AddressFamily family) {
+void CheckIcmp(const char* host, AddressFamily family, bool requireLoopback) {
     const Options trace{
         .mode_      = Mode::TRACE,
         .family_    = family,
@@ -121,6 +133,7 @@ void CheckIcmp(const char* host, AddressFamily family) {
         (family == AddressFamily::IPV6 && direct.status_ == Status::UNREACHABLE)) {
         Require(route.status_ == direct.status_, "ICMP modes disagree about backend availability");
         std::cout << "ICMP unavailable for " << host << " (" << direct.native_error_ << ")\n";
+        Require(!requireLoopback, "IPv4 and IPv6 ICMP loopback are required");
         return;
     }
     Require(
@@ -135,7 +148,12 @@ void CheckIcmp(const char* host, AddressFamily family) {
         route.hops_.size() == 1 && route.hops_[0].hop_limit_ == 2,
         "Trace must start at the configured hop and stop at the destination");
     for (const auto& sample : route.hops_[0].samples_) {
-        Require(sample.address_ == host && sample.rtt_.has_value(), "Missing ICMP response data");
+        if (sample.address_ != host || !sample.rtt_) {
+            std::cerr << "Expected ICMP response from " << host << ", got '" << sample.address_
+                      << "' (status " << static_cast<int>(sample.status_) << ", native "
+                      << sample.native_error_ << ", RTT " << sample.rtt_.has_value() << ")\n";
+            std::exit(1);
+        }
     }
     const auto stats = route.hops_[0].GetStatistics();
     Require(
@@ -214,255 +232,6 @@ void CheckQuotedIcmp(AddressFamily family) {
 #endif
 
 /**
- * @brief Verify that releasing a job's last future leaves the caller free to continue.
- */
-void CheckNonBlockingRelease() {
-    const auto         started  = std::make_shared<std::promise<void>>();
-    const auto         finished = std::make_shared<std::promise<void>>();
-    std::promise<void> release;
-    auto               running    = started->get_future();
-    auto               completion = finished->get_future();
-    {
-        auto discarded = Detail::QueueDiagnostic(Detail::DiagnosticJob(
-            [started, finished, gate = release.get_future().share()](XOS::Common::StopToken) {
-                started->set_value();
-                gate.wait();
-                finished->set_value();
-                return Result{.status_ = Status::REACHED};
-            }));
-        Require(running.wait_for(2s) == std::future_status::ready, "Queued work did not start");
-    }
-    // A blocking future destructor would prevent the caller from ever opening this gate.
-    release.set_value();
-    Require(completion.wait_for(2s) == std::future_status::ready, "Released job did not finish");
-}
-
-/**
- * @brief Verify cancellation and capacity while every worker is deliberately occupied.
- */
-void CheckQueuePressure() {
-    // Gate all available workers so completion cannot depend on network timing.
-    const auto workers =
-        std::clamp(std::thread::hardware_concurrency(), 1u, Detail::kDiagnosticWorkers);
-    std::promise<void>               release;
-    const auto                       gate = release.get_future().share();
-    std::vector<std::future<Result>> active;
-    std::vector<std::future<void>>   entered;
-    for (unsigned index = 0; index < workers; ++index) {
-        auto started = std::make_shared<std::promise<void>>();
-        entered.push_back(started->get_future());
-        active.push_back(Detail::QueueDiagnostic([gate, started](XOS::Common::StopToken) {
-            started->set_value();
-            gate.wait();
-            return Result{.status_ = Status::REACHED};
-        }));
-    }
-    for (auto& entry : entered) {
-        if (entry.wait_for(2s) != std::future_status::ready) {
-            release.set_value();
-            Require(false, "All workers must be active before filling the queue");
-        }
-    }
-
-    XOS::Common::StopSource          stop;
-    auto                             cancelled = PingAsync("127.0.0.1", stop.get_token());
-    std::vector<std::future<Result>> pending;
-    for (std::size_t index = 1; index < Detail::kDiagnosticQueueLimit; ++index) {
-        pending.push_back(Detail::QueueDiagnostic(
-            [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; }));
-    }
-    const auto immediate = Detail::TryStartDiagnostic(
-        [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; });
-    auto       excess = PingAsync("127.0.0.1");
-    const bool rejected =
-        excess.wait_for(100ms) == std::future_status::ready && excess.get().status_ == Status::BUSY;
-    stop.request_stop();
-    const bool cancelledWhileQueued = cancelled.wait_for(100ms) == std::future_status::ready &&
-                                      cancelled.get().status_ == Status::CANCELLED;
-    auto replacement = Detail::QueueDiagnostic(
-        [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; });
-
-    // Release the workers before asserting to keep failure paths free of blocked tasks.
-    release.set_value();
-    Require(immediate == Status::BUSY, "Immediate submission reserved a busy worker");
-    Require(rejected, "A saturated queue must reject excess work without waiting");
-    Require(cancelledWhileQueued, "Queued cancellation must complete while workers are occupied");
-    Require(replacement.get().IsSuccessful(), "Cancellation did not recover a queue slot");
-    for (auto& job : active) {
-        Require(job.get().IsSuccessful(), "Queue pressure interrupted an active job");
-    }
-    for (auto& job : pending) {
-        Require(job.get().IsSuccessful(), "Queue pressure lost an admitted job");
-    }
-}
-
-/**
- * @brief Race submissions and worker claims against cancellation from another thread.
- */
-void CheckCancellationRace() {
-    constexpr std::size_t                          kRequests = 128;
-    std::array<XOS::Common::StopSource, kRequests> sources;
-    std::array<std::future<Result>, kRequests>     results;
-    std::thread                                    cancelling([&] {
-        for (auto& source : sources) {
-            source.request_stop();
-            std::this_thread::yield();
-        }
-    });
-    for (std::size_t index = 0; index < sources.size(); ++index) {
-        const auto token = sources[index].get_token();
-        results[index]   = Detail::QueueDiagnostic(
-            [token](XOS::Common::StopToken) {
-                return Result{
-                      .status_ = token.stop_requested() ? Status::CANCELLED : Status::REACHED};
-            },
-            token);
-    }
-    cancelling.join();
-    for (auto& result : results) {
-        Require(
-            result.wait_for(2s) == std::future_status::ready,
-            "A cancellation race left a future pending");
-        const auto status = result.get().status_;
-        Require(
-            status == Status::REACHED || status == Status::CANCELLED,
-            "A cancellation race produced an unexpected status");
-    }
-}
-
-/**
- * @brief Test that exceptions propagate through futures and leave workers available.
- */
-void CheckWorkerRecovery() {
-    auto failure    = Detail::QueueDiagnostic([](XOS::Common::StopToken) -> Result {
-        throw std::runtime_error("diagnostic fixture failure");
-    });
-    bool propagated = false;
-    try {
-        (void)failure.get();
-    } catch (const std::runtime_error&) {
-        propagated = true;
-    }
-    Require(propagated, "Worker exception was lost");
-    const auto recovered = Detail::QueueDiagnostic([](XOS::Common::StopToken) {
-                               return Result{.status_ = Status::REACHED};
-                           }).get();
-    Require(recovered.IsSuccessful(), "A failed task stalled the queue");
-
-    const auto published  = std::make_shared<std::promise<void>>();
-    auto       completion = published->get_future();
-    const auto immediate = Detail::TryStartDiagnostic(
-        [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; },
-        [published](const Result&, std::exception_ptr failure) noexcept {
-            if (failure) {
-                published->set_exception(std::move(failure));
-            } else {
-                published->set_value();
-            }
-        });
-    Require(!immediate, "Immediate submission did not recover an idle worker");
-    Require(
-        completion.wait_for(2s) == std::future_status::ready,
-        "Immediate submission did not run on the reserved worker");
-    completion.get();
-}
-
-/**
- * @brief Verify that an immediate completion can reserve the worker that produced it.
- */
-void CheckImmediateCompletionReleasesWorker() {
-    const auto workers = std::clamp(std::thread::hardware_concurrency(), 1u, Detail::kDiagnosticWorkers);
-    std::promise<void>               release;
-    const auto                       gate = release.get_future().share();
-    std::vector<std::future<Result>> active;
-    for (unsigned index = 1; index < workers; ++index) {
-        const auto entered = std::make_shared<std::promise<void>>();
-        auto       started = entered->get_future();
-        active.push_back(Detail::QueueDiagnostic([gate, entered](XOS::Common::StopToken) {
-            entered->set_value();
-            gate.wait();
-            return Result{.status_ = Status::REACHED};
-        }));
-        if (started.wait_for(2s) != std::future_status::ready) {
-            release.set_value();
-            Require(false, "Could not occupy the other diagnostic workers");
-        }
-    }
-
-    const auto published = std::make_shared<std::promise<bool>>();
-    auto       completed = published->get_future();
-    const auto success = [](XOS::Common::StopToken) { return Result{.status_ = Status::REACHED}; };
-    const auto rejected = Detail::TryStartDiagnostic(success,
-        [published, success](const Result& result, std::exception_ptr failure) noexcept {
-            try {
-                if (failure || !result.IsSuccessful()) {
-                    published->set_value(false);
-                    return;
-                }
-                const auto next = Detail::TryStartDiagnostic(success,
-                    [published](const Result& retried, std::exception_ptr retryFailure) noexcept {
-                        published->set_value(!retryFailure && retried.IsSuccessful());
-                    });
-                if (next) {
-                    published->set_value(false);
-                }
-            } catch (...) {
-                published->set_exception(std::current_exception());
-            }
-        });
-    const bool ready = !rejected && completed.wait_for(2s) == std::future_status::ready;
-    release.set_value();
-    for (auto& job : active) {
-        Require(job.get().IsSuccessful(), "A gated worker lost its result");
-    }
-    Require(ready && completed.get(), "Completion was published before its slot was returned");
-}
-
-/**
- * @brief Exercise socket deadlines and cancellation without depending on a remote peer.
- */
-void CheckSocketWait() {
-    const Detail::Socket socket(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
-    Require(socket.Get() != Detail::kInvalidSocket, "Unable to allocate a test socket");
-    Detail::Address local;
-    Require(Detail::Resolve("127.0.0.1", {}, local) == 0, "Cannot resolve echo wait fixture");
-    Require(
-        bind(socket.Get(), local.Data(), local.size_) == 0, "Cannot bind the cancellation fixture");
-    int error = 0;
-    Require(
-        Detail::WaitSocket(socket.Get(), false, Detail::Clock::now() + 10ms, {}, error) ==
-            Detail::WaitStatus::TIMEOUT,
-        "A silent socket must time out");
-
-    XOS::Common::StopSource          stop;
-    std::promise<void>               entered;
-    std::promise<Detail::WaitStatus> response;
-    auto                             started   = entered.get_future();
-    auto                             completed = response.get_future();
-    std::thread                      waiting([&] {
-        entered.set_value();
-        response.set_value(Detail::WaitSocket(
-            socket.Get(), false, Detail::Clock::now() + 2s, stop.get_token(), error));
-    });
-    started.wait();
-    const bool waitingForData = completed.wait_for(10ms) == std::future_status::timeout;
-    stop.request_stop();
-    const bool stopped = completed.wait_for(500ms) == std::future_status::ready;
-    waiting.join();
-    Require(
-        waitingForData && stopped && completed.get() == Detail::WaitStatus::CANCELLED,
-        "An active socket wait must honor cancellation before its deadline");
-
-#if !defined(_WIN32)
-    const auto invalid = std::numeric_limits<Detail::SocketHandle>::max();
-    Require(
-        Detail::WaitSocket(invalid, false, Detail::Clock::now() + 500ms, {}, error) ==
-            Detail::WaitStatus::POLL_FAILED,
-        "An invalid descriptor must report a socket error");
-#endif
-}
-
-/**
  * @brief Run a batch through the named entry points and verify independent results.
  */
 void CheckNamedProbes() {
@@ -482,13 +251,160 @@ void CheckNamedProbes() {
         "Named trace must record one probe at the loopback hop");
 
     std::vector<std::future<Result>> pending;
-    for (int index = 0; index < 12; ++index) {
+    for (int index = 0; index < 48; ++index) {
         pending.push_back(PingAsync(std::string("127.0.0.1")));
     }
     for (auto& job : pending) {
         Require(job.wait_for(2s) == std::future_status::ready, "Queued ping did not complete");
         Require(job.get().status_ == Status::REACHED, "Concurrent ping missed its own reply");
     }
+}
+
+/**
+ * @brief Verify an expired probe deadline completes without attempting a TCP handshake.
+ */
+void CheckAsyncDeadline() {
+    std::promise<Result> completed;
+    auto                 future   = completed.get_future();
+    const auto           rejected = Detail::TrySubmitProbe(
+        "127.0.0.1",
+        {.mode_ = Mode::TCP_CONNECT, .numeric_only_ = true},
+        {},
+        [&completed](Result&& result, std::exception_ptr) {
+            completed.set_value(std::move(result));
+        },
+        false,
+        Detail::Clock::now() - 1ms);
+    Require(
+        !rejected && future.wait_for(2s) == std::future_status::ready,
+        "An expired diagnostic was not completed");
+    const auto result = future.get();
+    Require(
+        result.status_ == Status::TIMEOUT && result.hops_.empty(),
+        "An expired diagnostic started a network operation");
+}
+
+/**
+ * @brief Cancel a pending hostname lookup and ignore its late completion.
+ */
+void CheckResolvingCancellation() {
+    const auto              resolution = std::make_shared<Detail::HostResolution>();
+    const auto              completed  = std::make_shared<std::promise<Result>>();
+    auto                    result     = completed->get_future();
+    XOS::Common::StopSource stop;
+
+    // Simulate a name service that has started and will return after the caller cancels.
+    const auto admission = Detail::QueueHostProbe(
+        resolution,
+        {.mode_ = Mode::TCP_CONNECT},
+        stop.get_token(),
+        [completed](Result&& result, std::exception_ptr) {
+            completed->set_value(std::move(result));
+        },
+        false,
+        Detail::Clock::time_point::max());
+    Require(!admission, "Lookup was not admitted");
+
+    // More unresolved names than native I/O slots must not block numeric admission.
+    std::vector<std::future<Result>> lookups;
+    for (int index = 0; index < 40; ++index) {
+        const auto reply   = std::make_shared<std::promise<Result>>();
+        const auto pending = std::make_shared<Detail::HostResolution>();
+        lookups.push_back(reply->get_future());
+        Require(
+            !Detail::QueueHostProbe(
+                pending,
+                {},
+                stop.get_token(),
+                [reply](Result&& result, std::exception_ptr) {
+                    reply->set_value(std::move(result));
+                },
+                false,
+                Detail::Clock::time_point::max()),
+            "Pending hostname was not admitted");
+    }
+    const auto numericCompletion = std::make_shared<std::promise<Result>>();
+    auto       numericResult     = numericCompletion->get_future();
+    const auto numeric           = Detail::TrySubmitProbe(
+        "127.0.0.1",
+        {.numeric_only_ = true},
+        {},
+        [numericCompletion](Result&& result, std::exception_ptr) {
+            numericCompletion->set_value(std::move(result));
+        },
+        true,
+        Detail::Clock::now() - 1ms);
+    Require(
+        !numeric && numericResult.wait_for(2s) == std::future_status::ready &&
+            numericResult.get().status_ == Status::TIMEOUT,
+        "Unresolved hostnames consumed native I/O admission slots");
+
+    stop.request_stop();
+    for (auto& lookup : lookups) {
+        Require(
+            lookup.wait_for(2s) == std::future_status::ready &&
+                lookup.get().status_ == Status::CANCELLED,
+            "A pending lookup was not cancelled");
+    }
+    Require(
+        result.wait_for(2s) == std::future_status::ready, "Pending lookup delayed cancellation");
+    const auto cancelled = result.get();
+    Require(
+        cancelled.status_ == Status::CANCELLED && cancelled.hops_.empty() &&
+            resolution->stop_.stop_requested(),
+        "Cancelling a hostname diagnostic must release its slot and cancel queued resolution");
+
+    // A late result must not start a probe or attempt to complete the same promise again.
+    Require(Detail::Resolve("127.0.0.1", {}, resolution->address_) == 0, "Cannot resolve fixture");
+    Detail::PublishHostResolution(*resolution, Result{.status_ = Status::REACHED});
+    Detail::PublishHostResolution(*resolution, Result{.status_ = Status::RESOLUTION_FAILED});
+    Require(
+        resolution->result_.status_ == Status::REACHED,
+        "A second lookup publication overwrote the first outcome");
+}
+
+/**
+ * @brief Exercise admission, cancellation and slot recovery on the real reactor queue.
+ */
+void CheckReactorPressure() {
+    XOS::Common::StopSource          stop;
+    std::vector<std::future<Result>> queued;
+    for (std::size_t index = 0; index < Detail::kDiagnosticQueueLimit; ++index) {
+        const auto holder = std::make_shared<std::promise<Result>>();
+        queued.push_back(holder->get_future());
+        const auto rejection = Detail::QueueHostProbe(
+            std::make_shared<Detail::HostResolution>(),
+            {},
+            stop.get_token(),
+            [holder](Result&& result, std::exception_ptr error) {
+                if (error) {
+                    holder->set_exception(std::move(error));
+                } else {
+                    holder->set_value(std::move(result));
+                }
+            },
+            false,
+            Detail::Clock::time_point::max());
+        Require(!rejection, "Reactor rejected a lookup before reaching capacity");
+    }
+
+    auto excess = PingAsync("127.0.0.1");
+    Require(
+        excess.wait_for(1s) == std::future_status::ready && excess.get().status_ == Status::BUSY,
+        "A saturated reactor must return BUSY");
+    stop.request_stop();
+    for (auto& future : queued) {
+        Require(
+            future.wait_for(2s) == std::future_status::ready &&
+                future.get().status_ == Status::CANCELLED,
+            "Cancellation did not retire an operation from the full queue");
+    }
+
+    const auto result = Ping("127.0.0.1");
+    Require(
+        result.IsSuccessful() || result.status_ == Status::PERMISSION_DENIED ||
+            result.status_ == Status::UNSUPPORTED,
+        "Reactor did not recover after saturation");
 }
 
 /**
@@ -514,9 +430,13 @@ void CheckStatistics() {
 
 /**
  * @brief Run local diagnostics and validate argument and cancellation semantics.
+ * @param argc Number of arguments.
+ * @param argv Optional strict loopback flag.
  * @return Zero on success.
  */
-int main() {
+int main(int argc, char** argv) {
+    const bool requireLoopback = argc == 2 && std::string_view(argv[1]) == "--require-loopback";
+    Require(argc == 1 || requireLoopback, "Usage: link_probe_tests [--require-loopback]");
     Require(IsSupported(), "Missing native test backend");
     Require(Run("").status_ == Status::INVALID_ARGUMENT, "Empty host accepted");
     Require(
@@ -546,20 +466,17 @@ int main() {
         "Cancellation must take effect before starting network I/O");
 
     CheckStatistics();
-    CheckNonBlockingRelease();
-    CheckQueuePressure();
-    CheckCancellationRace();
-    CheckWorkerRecovery();
-    CheckImmediateCompletionReleasesWorker();
-    CheckSocketWait();
     CheckNamedProbes();
+    CheckAsyncDeadline();
+    CheckResolvingCancellation();
+    CheckReactorPressure();
 #if !defined(_WIN32)
     CheckQuotedIcmp(AddressFamily::IPV4);
     CheckQuotedIcmp(AddressFamily::IPV6);
 #endif
-    CheckTcpLoopback(AddressFamily::IPV4);
-    CheckTcpLoopback(AddressFamily::IPV6);
-    CheckIcmp("127.0.0.1", AddressFamily::IPV4);
-    CheckIcmp("::1", AddressFamily::IPV6);
+    CheckTcpLoopback(AddressFamily::IPV4, requireLoopback);
+    CheckTcpLoopback(AddressFamily::IPV6, requireLoopback);
+    CheckIcmp("127.0.0.1", AddressFamily::IPV4, requireLoopback);
+    CheckIcmp("::1", AddressFamily::IPV6, requireLoopback);
     return 0;
 }

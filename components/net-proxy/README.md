@@ -23,11 +23,49 @@ xmake install --installdir=/path/to/net-proxy-sdk net-proxy
 在下游用 `cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/net-proxy-sdk` 配置，再把库链接到应用。
 
 ```cmake
-find_package(XOSNetProxy 0.1 CONFIG REQUIRED)
+find_package(XOSNetProxy 0.2 CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE XOS::NetProxy)
 ```
 
 安装目录可以整体移动。导入目标包含 C++20、公共头路径和当前平台的链接依赖。启用了 GNOME 代理后端的 Linux 或 BSD SDK 需要下游环境提供 `gio-2.0`。Windows 的 Wintun DLL 和移动端宿主签名由应用提供。
+
+从 0.1 升级时，应用和自定义 `PacketDevice` 都需要重新编译。0.2 增加了设备的就绪通知接口。
+
+## 异步虚拟网卡
+
+常驻数据面使用 `AsyncVirtualNetwork`。提交只登记请求，由调用方的事件循环调用 `Dispatch()` 执行可用的收发。默认立即返回，传入截止时间时才等待原生队列。库不会为每次读写开线程。
+
+```cpp
+#include <net-proxy/net-proxy.h>
+
+#include <array>
+
+auto ReadNextPacket(XOS::NetProxy::AsyncVirtualNetwork& network) {
+    using namespace XOS::NetProxy;
+    PacketBuffer buffer;
+    std::array<PacketReadSlot, 1> slots{{{.buffer_ = buffer}}};
+    const auto deadline = XOS::Common::Deadline::After(std::chrono::seconds(1));
+    if (const auto queued = network.SubmitRead(slots, deadline); !queued) {
+        return queued.GetError();
+    }
+    const auto done = network.Dispatch(deadline);
+    if (!done.read_ || !*done.read_) {
+        network.CancelRead();
+        static_cast<void>(network.Dispatch());
+        return done.read_ ? done.read_->GetError()
+                          : std::make_error_code(std::errc::timed_out);
+    }
+    // Use slots[0].GetPacket() before reusing the backing buffer.
+    return slots[0].error_;
+}
+```
+
+每个通道可并行登记一个读和一个写。未完成时缓冲区需保持有效。取消后的下一次分发返回 `operation_canceled`。写入可能只完成前缀，调用方按 `packets_written_` 继续。销毁通道会释放队列和设备。
+
+- Linux 使用 epoll。Android 和提供 epoll 的 HarmonyOS SDK 可接管 VPN fd。异步通路通过非阻塞描述符收发，原有等待完成的 `io_uring` 批量通路仍属于兼容接口。
+- Apple 和 BSD 使用 kqueue。Apple Packet Tunnel 的 SDK 回调负责唤醒事件队列。先调用 `AdoptApplePacketFlow()`，再把返回的网卡交给 `AsyncVirtualNetwork::Adopt()`。
+- Windows 把 Wintun 的原生接收通知转入 IOCP。Wintun 的发送接口没有可写事件，发送环满时返回 `no_buffer_space`。 [Wintun API](https://github.com/WireGuard/wintun/blob/master/README.md) · [Windows IOCP](https://learn.microsoft.com/en-us/windows/desktop/FileIO/i-o-completion-ports)
+- 不提供以上原生队列的构建返回 `operation_not_supported`。原有 `VirtualNetwork` 方法继续提供带截止时间的同步调用，系统代理设置仍使用系统配置 API。
 
 ## 系统代理
 

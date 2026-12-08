@@ -5,6 +5,8 @@
 
 #include <net-proxy/net-proxy.h>
 
+#include "udp-probe.h"
+
 #include <common/functional/scope-exit.h>
 
 #include <algorithm>
@@ -215,6 +217,18 @@ int main() {
         Require(HasAddress("xos-test6", AF_INET6, "2001:db8:44::1"), "IPv6 address is absent");
     }
     Require(if_nametoindex("xos-test6") == 0, "IPv6 TUN remained registered after closing");
+    {
+        auto opened = XOS::NetProxy::AsyncVirtualNetwork::Open(
+            {.name_ = "xos-async", .address_ = "198.51.100.29/24"});
+        Require(static_cast<bool>(opened), "asynchronous TUN open failed");
+        const auto reflected = XOS::NetProxy::Benchmark::RunUdpProbe(
+            opened.GetValue(), Deadline::After(std::chrono::seconds(2)));
+        if (!reflected) {
+            std::cerr << "asynchronous UDP probe: " << reflected.GetError() << '\n';
+        }
+        Require(static_cast<bool>(reflected), "asynchronous TUN reflection failed");
+    }
+    Require(if_nametoindex("xos-async") == 0, "asynchronous TUN remained registered");
     std::cout << "native Linux TUN smoke test passed\n";
     return 0;
 }

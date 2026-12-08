@@ -26,7 +26,11 @@ struct JsonInputIterator {
      * @brief Position in the borrowed document and count of consumed bytes.
      */
     std::string_view::const_iterator cursor_;
-    std::size_t*                     offset_;
+
+    /**
+     * @brief Borrowed byte counter updated as the parser reads input.
+     */
+    std::size_t* offset_;
 
     /**
      * @brief Read one input byte, substituting an invalid control byte for raw NUL.

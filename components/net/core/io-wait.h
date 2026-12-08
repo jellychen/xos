@@ -112,11 +112,16 @@ inline IoWait AwaitConnection(std::shared_ptr<CURL> easy) {
  * @brief Suspend until a native socket can make more progress.
  * @param fd Socket borrowed until the suspension ends.
  * @param interests libcurl readiness mask.
+ * @param wake Optional earliest resumption time even when the socket remains idle.
  * @return Socket readiness awaitable.
  */
-inline IoWait AwaitSocket(curl_socket_t fd, short interests) {
+inline IoWait AwaitSocket(
+    curl_socket_t fd,
+    short interests,
+    IoState::Clock::time_point wake = IoState::Clock::time_point::max()) {
     IoWait wait;
     wait.socket_ = {fd, interests, 0};
+    wait.wake_ = wake;
     return wait;
 }
 

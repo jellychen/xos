@@ -96,8 +96,10 @@ private:
                 ReportFailure(fault);
                 return;
             }
+            // Continue producing PCM while the emulated driver stops accepting it.
+            Mix(block);
             if (!fixture_.stalled_.load()) {
-                Render(block);
+                ReportSubmission();
             }
             std::this_thread::sleep_for(1ms);
         }
@@ -228,7 +230,7 @@ void TestRecovery() {
     const auto stalled = WaitFor(controller, AudioDeviceStatus::State::RECOVERING, 1);
     Expect(
         stalled.fault_ == AudioDeviceStatus::Fault::STALLED,
-        "The controller missed a device that stopped requesting samples");
+        "The controller missed a device that stopped accepting samples");
     fixture.stalled_.store(false);
     const auto reconnected = WaitFor(controller, AudioDeviceStatus::State::RUNNING, 2);
     Expect(reconnected.reopen_attempts_ == 3, "Stalled output did not use the next retry");

@@ -1,7 +1,10 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(OpenSSL 3.6 COMPONENTS Crypto)
+find_dependency(OpenSSL
+    @XOS_CRYPTO_OPENSSL_MIN_VERSION@...<@XOS_CRYPTO_OPENSSL_NEXT_MAJOR@
+    COMPONENTS Crypto
+)
 find_dependency(Threads)
 include("${CMAKE_CURRENT_LIST_DIR}/XOSCryptoTargets.cmake")
 check_required_components(XOSCrypto)

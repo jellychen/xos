@@ -60,6 +60,20 @@ Process::~Process() {
 Result<Process, std::error_code> Process::Launch(
     const std::filesystem::path&      executable,
     std::span<const std::string_view> arguments) {
+    return LaunchConfigured(executable, arguments, nullptr);
+}
+
+/**
+ * @brief Validate executable and arguments before starting the configured child.
+ * @param executable Executable path, resolved before calling the native backend.
+ * @param arguments UTF-8 arguments following the program name.
+ * @param settings Optional prepared native launch configuration.
+ * @return Child owner or the original error.
+ */
+Result<Process, std::error_code> Process::LaunchConfigured(
+    const std::filesystem::path& executable,
+    std::span<const std::string_view> arguments,
+    const Detail::ProcessLaunchSettings* settings) {
     using LaunchResult = Result<Process, std::error_code>;
     if (const auto error = Detail::CheckProcessLaunch()) {
         return LaunchResult::Failure(error);
@@ -80,7 +94,7 @@ Result<Process, std::error_code> Process::Launch(
     }
 
     auto state = std::make_unique<Detail::ProcessState>();
-    if (const auto failure = Detail::LaunchNative(*state, absolute, arguments)) {
+    if (const auto failure = Detail::LaunchNative(*state, absolute, arguments, settings)) {
         if (state->needs_reap_) {
             Detail::DetachNative(std::move(state));
         }

@@ -219,6 +219,11 @@ protected:
     bool OnPointer(const PointerEvent& event) override;
 
     /**
+     * @brief Stop viewport motion without changing selection or composition.
+     */
+    void OnScrollCancelled() noexcept override;
+
+    /**
      * @brief Apply native editing actions and input method state.
      * @param event Text event with UTF-16 offsets.
      * @return True if the field consumed the event.
@@ -313,6 +318,21 @@ protected:
      * @return View valid until the next committed edit.
      */
     [[nodiscard]] std::u16string_view GetCommittedTextView() const noexcept;
+
+    /**
+     * @brief Notify a derived editor of a committed replacement after the text changes.
+     * @details Called before selection and layout notifications. Implementations can update
+     * derived indexes while the new document is available.
+     * @param offset Start of the replacement in UTF-16 code units.
+     * @param erased Number of code units removed from the previous text.
+     * @param inserted Number of code units inserted into the current text.
+     * @param revision Revision of the current committed text.
+     */
+    virtual void OnCommittedTextSpliced(
+        std::size_t   offset,
+        std::size_t   erased,
+        std::size_t   inserted,
+        std::uint64_t revision) noexcept;
 
     /**
      * @brief Merge the editor's default or focused outline with its configured border.

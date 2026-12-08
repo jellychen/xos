@@ -5,6 +5,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
+import socket
+import struct
 import uuid
 
 
@@ -108,6 +110,73 @@ async def check_bonjour(binary, process, first_id, second_id):
     print("LanHello and Bonjour discovered each other")
 
 
+def dns_name(name):
+    """Encode the fixture's unescaped ASCII DNS labels."""
+    return b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0"
+
+
+def dns_answer(owner, kind, payload):
+    """Return a multicast response with one resource record and no additional records."""
+    header = struct.pack("!6H", 0, 0x8400, 0, 1, 0, 0)
+    record = struct.pack("!HHIH", kind, 1, 120, len(payload))
+    return header + dns_name(owner) + record + payload
+
+
+async def check_split_response(process):
+    """Serve PTR, SRV and A separately, only after the corresponding multicast question."""
+    group = ("224.0.0.251", 5353)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect(group)
+        local_address = socket.inet_aton(route.getsockname()[0])
+
+    service = "_lanhello._tcp.local"
+    name = f"lanhello-split-{uuid.uuid4().hex[:12]}"
+    instance = f"{name}.{service}"
+    host = f"{name}.local"
+    ptr = dns_answer(service, 12, dns_name(instance))
+    srv = dns_answer(instance, 33, struct.pack("!3H", 0, 0, 36543) + dns_name(host))
+    address = dns_answer(host, 1, local_address)
+    answers = {
+        dns_name(service) + struct.pack("!HH", 12, 1): ptr,
+        dns_name(instance) + struct.pack("!HH", 33, 1): srv,
+        dns_name(host) + struct.pack("!HH", 1, 1): address,
+    }
+    loop = asyncio.get_running_loop()
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as responder:
+        responder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            responder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        responder.bind(("", group[1]))
+        responder.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                             socket.inet_aton(group[0]) + local_address)
+        responder.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, local_address)
+        responder.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        responder.setblocking(False)
+
+        async def respond():
+            while True:
+                packet, _ = await loop.sock_recvfrom(responder, 9001)
+                if len(packet) < 12 or packet[2] & 0x80:
+                    continue
+                answer = answers.get(packet[12:])
+                if answer:
+                    await loop.sock_sendto(responder, answer, group)
+
+        task = asyncio.create_task(respond())
+        try:
+            devices = await scan(process)
+            if devices.get(name) != 36543:
+                raise RuntimeError("The scan did not resolve the PTR-only responder")
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+    print("LanHello resolved a PTR-only responder through separate SRV and address queries")
+
+
 async def check(args):
     """Exercise simultaneous bidirectional scans and optional system interoperability."""
     async with peer(args.binary, "LanHello process alpha") as (first, first_id):
@@ -119,6 +188,8 @@ async def check(args):
                 if right.get(first_id) != 36541 or second_id in right:
                     raise RuntimeError("Second process did not find its peer and filter itself")
             print("Cross-process simultaneous discovery passed in three rounds")
+            if args.split:
+                await check_split_response(first)
             if args.bonjour:
                 binary = shutil.which("dns-sd")
                 if not binary:
@@ -131,6 +202,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--other", type=Path, help="test binary for the second process")
     parser.add_argument("--bonjour", action="store_true")
+    parser.add_argument("--split", action="store_true", help="check responses that omit additional records")
     args = parser.parse_args()
     args.binary = args.binary.resolve()
     if args.other:

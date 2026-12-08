@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_PRIME_H
 #define XOS_CRYPTO_PRIME_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_PRIME
 #include "bytes.h"
 
 namespace XOS::Crypto {
@@ -30,5 +33,6 @@ namespace XOS::Crypto {
 GeneratePrimeSync(int bits, bool safe = false, ByteView add = {}, ByteView remainder = {});
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

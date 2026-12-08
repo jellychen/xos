@@ -12,6 +12,7 @@
     private static int localReminder(android.content.Context, long, byte[][]);
     private static byte[][] networkInterfaceInventory();
     private static byte[][] hardwareInventory(android.content.Context, boolean);
+    private static byte[][] inputMethod(android.content.Context);
     private static long[] snapshot(android.content.Context, int);
     private static int control(android.content.Context, int, int);
     private static byte[] directory(android.content.Context, boolean);

@@ -7,6 +7,7 @@
 #define XOS_LANHELLO_DNS_WIRE_H
 
 #include "device.h"
+#include "dns-record.h"
 #include "interface.h"
 
 #include <cstdint>
@@ -40,12 +41,27 @@ namespace XOS::LanHello::Detail {
 [[nodiscard]] bool WantsAnswer(std::string_view packet, const Device& device);
 
 /**
- * @brief Read self-contained LanHello DNS-SD announcements and responses.
+ * @brief Decode matching DNS-SD and local address records from one response.
  * @param packet Complete DNS datagram.
  * @param scope Local zone for IPv6 link-local addresses.
- * @return Devices from matching record sets. A zero port denotes an address withdrawal.
+ * @return Owned records, including records carried separately from the browse answer.
  */
-[[nodiscard]] std::vector<Device> ReadAnswer(std::string_view packet, unsigned scope);
+[[nodiscard]] std::vector<DnsRecord> ReadResponse(std::string_view packet, unsigned scope);
+
+/**
+ * @brief Decode the instance label from an escaped LanHello service name.
+ * @param name Qualified DNS-SD instance name.
+ * @return Case-folded identifier, or an empty string if the instance name is invalid.
+ */
+[[nodiscard]] std::string ReadInstanceId(std::string_view name);
+
+/**
+ * @brief Encode a follow-up query for records absent from the browse response.
+ * @param name Previously decoded DNS owner name.
+ * @param type Type to query.
+ * @return Packet containing one multicast question.
+ */
+[[nodiscard]] std::string MakeQuery(std::string_view name, DnsType type);
 
 }  // namespace XOS::LanHello::Detail
 

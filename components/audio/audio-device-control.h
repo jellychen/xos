@@ -126,7 +126,7 @@ private:
     /**
      * @brief Worker-only heartbeat counters, recovery budget and optional retry deadline.
      */
-    unsigned                         last_rendered_{};
+    unsigned                         last_submitted_{};
     Clock::time_point                last_activity_;
     std::optional<Clock::time_point> healthy_since_;
     unsigned                         consecutive_attempts_{};

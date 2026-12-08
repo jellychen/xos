@@ -32,8 +32,8 @@ constexpr std::uint16_t kPeerPort = 5051;
  * @return Success, an I/O error, or a protocol error for incorrect accounting.
  */
 [[nodiscard]] Result<void> ReflectUdpProbe(
-    VirtualNetwork&  network,
-    Common::Deadline deadline) noexcept;
+    AsyncVirtualNetwork& network,
+    Common::Deadline     deadline) noexcept;
 
 /**
  * @brief Send a UDP probe through a live virtual interface and receive its injected reply.
@@ -41,7 +41,9 @@ constexpr std::uint16_t kPeerPort = 5051;
  * @param deadline Deadline for binding and reflecting the probe.
  * @return Successful verified exchange or a native or packet error.
  */
-[[nodiscard]] Result<void> RunUdpProbe(VirtualNetwork& network, Common::Deadline deadline) noexcept;
+[[nodiscard]] Result<void> RunUdpProbe(
+    AsyncVirtualNetwork& network,
+    Common::Deadline     deadline) noexcept;
 
 }  // namespace XOS::NetProxy::Benchmark
 

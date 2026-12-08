@@ -1,6 +1,6 @@
 /**
  * @file asset.h
- * @brief An imported scene with animation clips targeting its nodes.
+ * @brief An imported scene with animation clips and authored material choices.
  */
 
 #ifndef NXR_ASSET_MODEL_ASSET_H
@@ -10,6 +10,8 @@
 #include "../../scene/camera/projection.h"
 #include "../../scene/group.h"
 
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace XOS::Nerion {
@@ -17,6 +19,10 @@ namespace XOS::Nerion {
 class Mesh;
 class Points;
 class Line;
+
+namespace Detail {
+class MaterialVariantSet;
+}
 
 /**
  * @brief Add the root to a Scene and play any of its clips with AnimationMixer.
@@ -37,6 +43,39 @@ struct ModelAsset {
      * @details Keep scene_ alive for camera mounts. Use a camera directly in SceneView.
      */
     std::vector<std::shared_ptr<Camera>> cameras_{};
+
+    /**
+     * @brief Loader-owned material bindings shared by handles to the same scene instance.
+     * @details Use MaterialVariantNames, SelectMaterialVariant and ResetMaterialVariant to
+     * control them. Empty for assets without authored variants.
+     */
+    std::shared_ptr<const Detail::MaterialVariantSet> material_variants_{};
+
+    /**
+     * @brief Borrow the display names of the available choices in authored index order.
+     * @return Names valid until this handle releases or replaces its material variant set.
+     */
+    [[nodiscard]] std::span<const std::string> MaterialVariantNames() const noexcept;
+
+    /**
+     * @brief Apply one authored material choice before the next render.
+     * @param index Zero-based position in MaterialVariantNames.
+     * @return True on selection. An invalid index leaves all materials untouched.
+     * @details Mapped primitives with no entry for this choice use their authored base material.
+     */
+    [[nodiscard]] bool SelectMaterialVariant(std::size_t index) const;
+
+    /**
+     * @brief Apply an authored choice by its case-sensitive display name.
+     * @param name Label from MaterialVariantNames. Select by index if a label appears twice.
+     * @return True for a unique match. Missing or ambiguous names leave materials untouched.
+     */
+    [[nodiscard]] bool SelectMaterialVariant(std::string_view name) const;
+
+    /**
+     * @brief Restore the loader's original material on every primitive with authored alternatives.
+     */
+    void ResetMaterialVariant() const;
 
     /**
      * @brief Returns all imported mesh primitives with morph targets, in traversal order.

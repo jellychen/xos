@@ -110,7 +110,7 @@ constexpr std::size_t kMultilineLimit = 1048576;
 constexpr std::size_t kExplicitTextLimit = 8 * kMultilineLimit;
 
 /**
- * @brief Maximum search distance for a hard break that bounds local grapheme context.
+ * @brief Maximum distance to search for a reliable local grapheme boundary.
  */
 constexpr std::size_t kGraphemeContext = 4096;
 
@@ -464,6 +464,13 @@ CursorKind TextField::GetDefaultCursorKindAt(SkPoint position, bool captured) co
 }
 
 /**
+ * @brief Discard text viewport inertia and contact samples while leaving editing state intact.
+ */
+void TextField::OnScrollCancelled() noexcept {
+    scroll_motion_.Cancel();
+}
+
+/**
  * @brief Keep visual state and temporary composition in sync with focus.
  * @param focused New focus state.
  */
@@ -526,28 +533,24 @@ void TextField::SetSmoothScrolling(bool enabled) noexcept {
 bool TextField::OnPointer(const PointerEvent& event) {
     const auto viewport = GetLocalTextViewport();
     if (event.type_ == PointerEvent::Type::SCROLL) {
-        if (!multiline_ || viewport.isEmpty() || !std::isfinite(event.scroll_y_)) {
+        if (!multiline_ || viewport.isEmpty()) {
             return false;
         }
         LayoutText(viewport.width());
-        const auto limit = GetVerticalScrollLimit(viewport);
-        if (scroll_motion_.IsEnabled() &&
-            event.scroll_source_ == PointerEvent::ScrollSource::WHEEL && HasDisplayClock()) {
-            if (!scroll_motion_.Queue(scroll_.y(), event.scroll_y_, limit, Window::Clock::now())) {
-                return false;
-            }
+        const auto limit  = GetVerticalScrollLimit(viewport);
+        const auto target = scroll_motion_.Handle(
+            event, scroll_.y(), limit, HasDisplayClock(), Window::Clock::now(), viewport.height());
+        if (!target) {
+            return false;
+        }
+        if (scroll_motion_.IsActive()) {
             reveal_caret_ = false;
             Invalidate();
-            return true;
         }
-
-        scroll_motion_.Cancel();
-        const auto target = std::clamp(double(scroll_.y()) + event.scroll_y_, 0.0, limit);
-        if (!scroll_motion_.IsEnabled() &&
-            event.scroll_source_ == PointerEvent::ScrollSource::MOMENTUM) {
-            return target != scroll_.y();
+        if (*target != scroll_.y()) {
+            static_cast<void>(ScrollVertically(*target, viewport));
         }
-        return ScrollVertically(target, viewport);
+        return true;
     }
     if (event.type_ == PointerEvent::Type::DOWN || event.type_ == PointerEvent::Type::CANCEL) {
         scroll_motion_.Cancel();
@@ -1017,19 +1020,29 @@ std::size_t TextField::AlignOffset(std::size_t offset, bool forward) const {
         return forward ? *std::lower_bound(breaks.begin(), breaks.end(), position)
                        : ClampBoundary(breaks, position);
     };
-    if (block_layout_) {
-        const auto first  = offset - std::min(offset, kGraphemeContext);
-        const auto nearby = std::u16string_view(edit_.text_).substr(first, 2 * kGraphemeContext);
-        const auto local  = offset - first;
-        const auto before = nearby.find_last_of(Detail::kTextHardBreaks, local - 1);
-        const auto after  = nearby.find_first_of(Detail::kTextHardBreaks, local);
-        if ((first == 0 || before != std::u16string_view::npos) &&
-            (first + nearby.size() == edit_.text_.size() || after != std::u16string_view::npos)) {
-            // Hard breaks bound the grapheme context. Keep both units if the caret is inside CRLF.
-            const auto begin  = before == std::u16string_view::npos ? 0 : before;
-            const auto end    = after == std::u16string_view::npos ? nearby.size() : after + 1;
-            const auto breaks = FindGraphemeBreaks(nearby.substr(begin, end - begin));
-            return first + begin + align(breaks, local - begin);
+    if (grapheme_breaks_.empty() && multiline_ &&
+        edit_.text_.size() >= Detail::kLargeEditorTextLength) {
+        const std::u16string_view text  = edit_.text_;
+        const auto                limit = offset - std::min(offset, kGraphemeContext);
+        auto                      begin = offset;
+        while (begin > limit) {
+            // A boundary between ordinary characters or before a hard break resets ICU context.
+            if ((IsSimpleGrapheme(text[begin - 1]) && IsSimpleGrapheme(text[begin])) ||
+                (Detail::kTextHardBreaks.find(text[begin]) != std::u16string_view::npos &&
+                 !(text[begin] == u'\n' && text[begin - 1] == u'\r'))) {
+                break;
+            }
+            --begin;
+        }
+        if (begin == 0 || begin > limit) {
+            auto end = std::min(text.size(), offset + kGraphemeContext);
+            end -= !Detail::IsUtf16Boundary(text, end);
+            const auto breaks = FindGraphemeBreaks(text.substr(begin, end - begin));
+            const auto match  = begin + align(breaks, offset - begin);
+            // A truncated cluster can create an artificial break at the end of the slice.
+            if (match < end || end == text.size()) {
+                return match;
+            }
         }
     }
     return align(GetGraphemeBreaks(), offset);
@@ -1152,6 +1165,7 @@ bool TextField::ReplaceCommittedSpan(
     }
     ++document_revision_;
     grapheme_breaks_.clear();
+    OnCommittedTextSpliced(offset, eraseCount, text.size(), document_revision_);
     return use_block_layout_ && edit_.text_.size() >= Detail::kLargeEditorTextLength &&
            (marked_.empty() || block_layout_->HasPreedit()) &&
            (focused_ || inactive_caption_.empty()) &&
@@ -1313,6 +1327,24 @@ void TextField::InvalidateTextPresentation() noexcept {
  */
 std::u16string_view TextField::GetCommittedTextView() const noexcept {
     return edit_.text_;
+}
+
+/**
+ * @brief Leave document indexes to specialized editors.
+ * @param offset Start of the committed replacement.
+ * @param erased Number of code units removed.
+ * @param inserted Number of code units inserted.
+ * @param revision Revision after replacing the text.
+ */
+void TextField::OnCommittedTextSpliced(
+    std::size_t   offset,
+    std::size_t   erased,
+    std::size_t   inserted,
+    std::uint64_t revision) noexcept {
+    static_cast<void>(offset);
+    static_cast<void>(erased);
+    static_cast<void>(inserted);
+    static_cast<void>(revision);
 }
 
 /**

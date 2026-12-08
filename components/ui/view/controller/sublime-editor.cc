@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <new>
 
 namespace XOS::UI {
 namespace {
@@ -35,6 +36,27 @@ constexpr auto kMonospace = "DejaVu Sans Mono";
  * @brief Hard line breaks recognized by the source editor.
  */
 constexpr std::u16string_view kLineBreaks = u"\r\n\u2028\u2029";
+
+/**
+ * @brief Append hard-line starts by scanning between two known physical boundaries.
+ * @param text Current committed document.
+ * @param first First code unit to scan.
+ * @param last Exclusive end of the scan.
+ * @param starts Receives line starts in document UTF-16 coordinates.
+ */
+void AppendLineStarts(
+    std::u16string_view       text,
+    std::size_t               first,
+    std::size_t               last,
+    std::vector<std::size_t>& starts) {
+    const auto prefix = text.substr(0, last);
+    for (auto end = prefix.find_first_of(kLineBreaks, first); end != std::u16string_view::npos;
+         end      = prefix.find_first_of(kLineBreaks, end)) {
+        const bool crlf = prefix[end] == u'\r' && end + 1 < last && prefix[end + 1] == u'\n';
+        end += crlf ? 2 : 1;
+        starts.push_back(end);
+    }
+}
 
 /**
  * @brief Test whether an ASCII code unit is a JSON digit.
@@ -419,6 +441,8 @@ std::u16string_view SublimeEditor::GetParagraphContext(std::size_t offset) const
     const auto state    = QueryTextInputState(TextInputQuery::SUMMARY);
     const auto revision = state.document_revision_.value_or(state.revision_);
     if (syntax_revision_ != revision) {
+        // Keep the hard-line boundaries available even while the gutter is hidden.
+        RefreshLines();
         Detail::IndexCppContinuations(GetCommittedTextView(), cpp_continuations_);
         syntax_revision_ = revision;
     }
@@ -428,6 +452,56 @@ std::u16string_view SublimeEditor::GetParagraphContext(std::size_t offset) const
         return {};
     }
     return std::prev(next)->delimiter_;
+}
+
+/**
+ * @brief Rescan the affected physical lines after a committed replacement.
+ * @param offset Start of the replacement in UTF-16 code units.
+ * @param erased Number of old code units removed.
+ * @param inserted Number of new code units inserted.
+ * @param revision Revision after the replacement.
+ */
+void SublimeEditor::OnCommittedTextSpliced(
+    std::size_t   offset,
+    std::size_t   erased,
+    std::size_t   inserted,
+    std::uint64_t revision) noexcept {
+    if (line_starts_.empty() || line_revision_ != revision - 1) {
+        return;
+    }
+    const auto text = GetCommittedTextView();
+    // Retain the line containing the preceding unit to catch CRLF joins or splits.
+    const auto line      = LineAt(offset - (offset > 0));
+    const auto first     = line_starts_[line];
+    const auto suffix    = std::ranges::upper_bound(line_starts_, offset + erased);
+    const bool hasSuffix = suffix != line_starts_.end();
+    const auto oldEnd    = hasSuffix ? *suffix : text.size() - inserted + erased;
+    const auto newEnd    = oldEnd - erased + inserted;
+    // The first unchanged line start is included in the local scan.
+    const auto after = static_cast<std::size_t>(suffix - line_starts_.begin()) + hasSuffix;
+    try {
+        if (language_ == Language::CPP && syntax_revision_ == revision - 1 &&
+            Detail::UpdateCppContinuations(text, first, oldEnd, newEnd, cpp_continuations_)) {
+            syntax_revision_ = revision;
+        }
+        std::vector<std::size_t> replacement;
+        AppendLineStarts(text, first, newEnd, replacement);
+        const auto begin = line + 1;
+        line_starts_.reserve(line_starts_.size() - (after - begin) + replacement.size());
+        if (erased != inserted) {
+            for (auto next = line_starts_.begin() + after; next != line_starts_.end(); ++next) {
+                *next = *next - erased + inserted;
+            }
+        }
+        const auto insertion =
+            line_starts_.erase(line_starts_.begin() + begin, line_starts_.begin() + after);
+        line_starts_.insert(insertion, replacement.begin(), replacement.end());
+        line_revision_ = revision;
+    } catch (const std::bad_alloc&) {
+        // The committed edit has already succeeded. Rebuild the derived indexes on demand.
+        line_starts_.clear();
+        syntax_revision_.reset();
+    }
 }
 
 /**
@@ -442,12 +516,7 @@ void SublimeEditor::RefreshLines() const {
     const auto text = GetCommittedTextView();
     line_starts_.clear();
     line_starts_.push_back(0);
-    for (auto end = text.find_first_of(kLineBreaks); end != std::u16string_view::npos;
-         end      = text.find_first_of(kLineBreaks, end)) {
-        const bool crlf = text[end] == u'\r' && end + 1 < text.size() && text[end + 1] == u'\n';
-        end += crlf ? 2 : 1;
-        line_starts_.push_back(end);
-    }
+    AppendLineStarts(text, 0, text.size(), line_starts_);
     line_revision_ = revision;
 }
 

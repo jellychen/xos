@@ -152,15 +152,24 @@ public:
      */
     [[nodiscard]] const Value* Find(std::string_view name) const;
 
-    /** @brief Borrow a scalar property. Returns nullptr if it is missing or has a different type. */
+    /**
+     * @brief Borrows a scalar property with the requested type.
+     * @param name Case-sensitive property name.
+     * @return Borrowed property, or nullptr when missing or of a different type.
+     */
     template <class T>
-    [[nodiscard]] const T* FindScalar(std::string_view name) const & {
+    [[nodiscard]] const T* FindScalar(std::string_view name) const& {
         const auto* property = Find(name);
         return property ? property->GetScalar<T>() : nullptr;
     }
 
+    /**
+     * @brief Disallow borrowing a scalar property from an expiring value.
+     * @param name Case-sensitive property name.
+     * @return Deleted overload. Use a value whose lifetime covers the borrow.
+     */
     template <class T>
-    const T* FindScalar(std::string_view name) const && = delete;
+    const T* FindScalar(std::string_view name) const&& = delete;
 
 private:
 

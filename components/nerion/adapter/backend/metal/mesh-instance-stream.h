@@ -23,9 +23,9 @@ class MetalMeshInstanceStream final {
 public:
 
     /**
-     * @brief Upper limit on placement records in one native command.
+     * @brief Bound the size of one placement allocation while keeping large grids in one draw.
      */
-    static constexpr std::size_t batch_capacity_ = 512;
+    static constexpr std::size_t batch_capacity_ = 16'384;
 
     /**
      * @brief Keep each batch's influence table within the inline binding limit.

@@ -156,10 +156,26 @@ private:
     const ResetMode mode_;
 
     // The mutex guards the stored signal and the FIFO list of borrowed waiter registrations.
-    mutable std::mutex                 mutex_;
-    mutable bool                       signaled_;
+
+    /**
+     * @brief Guards signal state and the intrusive list of pending waiters.
+     */
+    mutable std::mutex mutex_;
+
+    /**
+     * @brief Whether a signal is available to satisfy a waiter.
+     */
+    mutable bool signaled_;
+
+    /**
+     * @brief Oldest registration in the pending wait list, or null when empty.
+     */
     Detail::WaitableEventRegistration* first_waiter_ = nullptr;
-    Detail::WaitableEventRegistration* last_waiter_  = nullptr;
+
+    /**
+     * @brief Newest registration in the pending wait list, or null when empty.
+     */
+    Detail::WaitableEventRegistration* last_waiter_ = nullptr;
 
     /**
      * @brief Lazily allocated lifetime token shared only with asynchronous watches.

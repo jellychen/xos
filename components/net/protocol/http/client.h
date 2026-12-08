@@ -7,14 +7,14 @@
 #define NXR_NET_PROTOCOL_HTTP_CLIENT_H
 
 #include "client-options.h"
-#include "../../core/error.h"
+#include "core/error.h"
 #include "method.h"
 #include "request-callbacks.h"
 #include "request-options.h"
 #include "response.h"
 
 #ifndef NXR_NET_NATIVE_DOWNLOADS
-#include "../../core/url.h"
+#include "core/url.h"
 #endif
 
 #include <chrono>

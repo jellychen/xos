@@ -21,6 +21,11 @@ namespace XOS::LinkProbe::Detail {
 namespace {
 
 /**
+ * @brief Maximum packets inspected per readiness event before giving other probes a turn.
+ */
+constexpr int kReadBatch = 32;
+
+/**
  * @brief Fixed-size Echo message with space for a per-process probe token.
  */
 using EchoPacket = std::array<std::uint8_t, 16>;
@@ -103,24 +108,25 @@ int AssignKernelIdentifier(SocketHandle socket, bool ipv6, EchoPacket& request) 
  * @param start Transmission timestamp.
  * @param deadline Probe deadline.
  * @param stop Cancellation token.
+ * @param wait Readiness interest owned by the caller.
  * @return Classified sample, including timeouts and local failures.
  */
-Sample ReceiveEcho(
+IoTask<Sample> ReceiveEcho(
     SocketHandle           socket,
     const Address&         target,
     const EchoPacket&      request,
     bool                   useErrorQueue,
     Clock::time_point      start,
     Clock::time_point      deadline,
-    XOS::Common::StopToken stop) {
+    XOS::Common::StopToken stop,
+    IoWait&                wait) {
     // The buffer fits a full-sized ICMP error with its quoted packet.
     std::array<std::uint8_t, 2048> buffer;
     while (true) {
-        int error = 0;
-        switch (WaitSocket(socket, false, deadline, stop, error)) {
-        case WaitStatus::TIMEOUT:     return {.status_ = Status::TIMEOUT};
-        case WaitStatus::CANCELLED:   return {.status_ = Status::CANCELLED};
-        case WaitStatus::POLL_FAILED: return SocketError(error);
+        switch (co_await wait.Ready(socket, false, deadline)) {
+        case WaitStatus::TIMEOUT:     co_return Sample{.status_ = Status::TIMEOUT};
+        case WaitStatus::CANCELLED:   co_return Sample{.status_ = Status::CANCELLED};
+        case WaitStatus::POLL_FAILED: co_return SocketError(wait.error_);
         case WaitStatus::READY:       break;
         }
 
@@ -129,43 +135,51 @@ Sample ReceiveEcho(
         if (useErrorQueue) {
             if (auto sample = ReadIcmpError(socket, target.GetFamily(), start)) {
                 if (stop.stop_requested()) {
-                    return {.status_ = Status::CANCELLED};
+                    co_return Sample{.status_ = Status::CANCELLED};
                 }
                 if (Clock::now() >= deadline) {
-                    return {.status_ = Status::TIMEOUT};
+                    co_return Sample{.status_ = Status::TIMEOUT};
                 }
-                return std::move(*sample);
+                co_return std::move(*sample);
             }
         }
 #else
         (void)useErrorQueue;
 #endif
 
-        Address    responder;
-        const auto received =
-            recvfrom(socket, buffer.data(), buffer.size(), 0, responder.Data(), &responder.size_);
-        if (received < 0) {
-            error = errno;
-            if (error == EAGAIN || error == EWOULDBLOCK || error == EINTR) {
+        // Raw-format sockets can see replies for other probes. Drain a bounded batch so
+        // those packets do not each require another kernel event registration.
+        for (int index = 0; index < kReadBatch; ++index) {
+            Address    responder;
+            const auto received = recvfrom(
+                socket, buffer.data(), buffer.size(), 0, responder.Data(), &responder.size_);
+            if (received < 0) {
+                const int error = errno;
+                if (error == EAGAIN || error == EWOULDBLOCK) {
+                    break;
+                }
+                if (error == EINTR) {
+                    continue;
+                }
+                co_return SocketError(error);
+            }
+
+            const auto status = MatchIcmp(
+                std::span(buffer).first(static_cast<std::size_t>(received)),
+                request,
+                target,
+                responder);
+            if (!status) {
                 continue;
             }
-            return SocketError(error);
-        }
-
-        const auto status = MatchIcmp(
-            std::span(buffer).first(static_cast<std::size_t>(received)),
-            request,
-            target,
-            responder);
-        if (status) {
             if (stop.stop_requested()) {
-                return {.status_ = Status::CANCELLED};
+                co_return Sample{.status_ = Status::CANCELLED};
             }
             const auto arrived = Clock::now();
             if (arrived >= deadline) {
-                return {.status_ = Status::TIMEOUT};
+                co_return Sample{.status_ = Status::TIMEOUT};
             }
-            return {
+            co_return Sample{
                 .status_  = *status,
                 .address_ = *status == Status::REACHED ? std::string{} : FormatAddress(responder),
                 .rtt_     = std::chrono::duration_cast<std::chrono::microseconds>(arrived - start),
@@ -185,15 +199,17 @@ EchoSocket::~EchoSocket() = default;
  * @brief Reuse a raw-format ICMP socket while keeping kernel error queues probe-local.
  * @param address Destination for the probe.
  * @param hopLimit Outgoing TTL or Hop Limit, or zero to preserve the system default.
- * @param timeout Maximum response wait in milliseconds.
+ * @param deadline Absolute deadline for the reply.
  * @param stop Cancellation token.
+ * @param wait Readiness interest owned by the caller.
  * @return Matching response or classified failure.
  */
-Sample EchoSocket::Send(
-    const Address&            address,
-    int                       hopLimit,
-    std::chrono::milliseconds timeout,
-    XOS::Common::StopToken    stop) {
+IoTask<Sample> EchoSocket::Send(
+    const Address&         address,
+    int                    hopLimit,
+    Clock::time_point      deadline,
+    XOS::Common::StopToken stop,
+    IoWait&                wait) {
     const bool ipv6 = address.GetFamily() == AF_INET6;
 
     // A Linux error queue can report a late error without the sequence bytes it quoted.
@@ -206,11 +222,11 @@ Sample EchoSocket::Send(
         if (socket_->Get() == kInvalidSocket) {
             const int error = errno;
             socket_.reset();
-            return SocketError(error);
+            co_return SocketError(error);
         }
         if (const auto error = SetNonblocking(socket_->Get()); error != 0) {
             socket_.reset();
-            return SocketError(error);
+            co_return SocketError(error);
         }
         hop_limit_ = 0;
     }
@@ -224,49 +240,49 @@ Sample EchoSocket::Send(
                 ipv6 ? IPV6_UNICAST_HOPS : IP_TTL,
                 &hopLimit,
                 sizeof(hopLimit)) != 0) {
-            return SocketError(errno);
+            co_return SocketError(errno);
         }
         hop_limit_ = hopLimit;
     }
     auto request = MakeRequest(ipv6);
     if (use_error_queue_) {
         if (const auto error = AssignKernelIdentifier(socket, ipv6, request); error != 0) {
-            return SocketError(error);
+            co_return SocketError(error);
         }
     }
     if (!ipv6) {
         SetChecksum(request);
     }
     // Keep one deadline when the send is interrupted or the kernel send queue is temporarily full.
-    const auto deadline = Clock::now() + timeout;
     while (!stop.stop_requested()) {
         const auto start = Clock::now();
         if (start >= deadline) {
-            return {.status_ = Status::TIMEOUT};
+            co_return Sample{.status_ = Status::TIMEOUT};
         }
         const auto sent =
             sendto(socket, request.data(), request.size(), 0, address.Data(), address.size_);
         if (sent >= 0) {
             if (static_cast<std::size_t>(sent) != request.size()) {
-                return SocketError(EIO);
+                co_return SocketError(EIO);
             }
-            return ReceiveEcho(socket, address, request, use_error_queue_, start, deadline, stop);
+            co_return co_await ReceiveEcho(
+                socket, address, request, use_error_queue_, start, deadline, stop, wait);
         }
         int error = errno;
         if (error == EINTR) {
             continue;
         }
         if (error != EAGAIN && error != EWOULDBLOCK) {
-            return SocketError(error);
+            co_return SocketError(error);
         }
-        switch (WaitSocket(socket, true, deadline, stop, error)) {
-        case WaitStatus::TIMEOUT:     return {.status_ = Status::TIMEOUT};
-        case WaitStatus::CANCELLED:   return {.status_ = Status::CANCELLED};
-        case WaitStatus::POLL_FAILED: return SocketError(error);
+        switch (co_await wait.Ready(socket, true, deadline)) {
+        case WaitStatus::TIMEOUT:     co_return Sample{.status_ = Status::TIMEOUT};
+        case WaitStatus::CANCELLED:   co_return Sample{.status_ = Status::CANCELLED};
+        case WaitStatus::POLL_FAILED: co_return SocketError(wait.error_);
         case WaitStatus::READY:       break;
         }
     }
-    return {.status_ = Status::CANCELLED};
+    co_return Sample{.status_ = Status::CANCELLED};
 }
 
 }  // namespace XOS::LinkProbe::Detail

@@ -18,7 +18,6 @@ enum class CompatCall : uint64_t {
     PPOLL           = 73,
     EXIT            = 93,
     SET_TID_ADDRESS = 96,
-    FUTEX           = 98,
     NANOSLEEP       = 101,
     KILL            = 129,
     TKILL           = 130,

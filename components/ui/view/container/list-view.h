@@ -401,6 +401,11 @@ private:
     bool OnPointer(const PointerEvent& event) override;
 
     /**
+     * @brief Stop ongoing motion when the list loses finger scroll ownership.
+     */
+    void OnScrollCancelled() noexcept override;
+
+    /**
      * @brief Retry model changes deferred by callbacks in the previous layout or frame.
      * @param timestamp Current UI frame time.
      * @return False because row updates request invalidation directly.

@@ -211,9 +211,13 @@ private:
      * @brief Install the owner that publishes the nearest deadline to the task queue.
      * @param context Looper state that lives at least as long as the installed timer.
      * @param notify Nonblocking deadline update receiving a delay or NO_WAKEUP.
+     * @param accepting Returns whether the looper can accept and dispatch timer work.
      * @pre Bind once before sharing the timer.
      */
-    void BindWake(void* context, void (*notify)(void*, std::uint64_t) noexcept) noexcept;
+    void BindWake(
+        void* context,
+        void (*notify)(void*, std::uint64_t) noexcept,
+        bool (*accepting)(void*) noexcept) noexcept;
 
     /**
      * @brief Stop the attached timer from accepting or dispatching callbacks.

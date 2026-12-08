@@ -15,7 +15,9 @@
 #include "fs/rom.h"
 #include "kernel/console.h"
 #include "kernel/text.h"
+#include "net/ipv4-config.h"
 #include "process/process.h"
+#include "process/pty.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -23,10 +25,13 @@ namespace {
 using namespace Abi;
 
 // Path traversal is bounded independently of the on-disk basename width.
-constexpr unsigned kPathBytes    = 256;
-constexpr unsigned kOpenFiles    = 24;
-constexpr unsigned kRomDirectory = kInodeCount;
-constexpr unsigned kRomFileBase  = kRomDirectory + 1;
+constexpr unsigned kPathBytes     = kLinkBytes;
+constexpr unsigned kOpenFiles     = 24;
+constexpr unsigned kRomDirectory  = kInodeCount;
+constexpr unsigned kEtcDirectory  = kRomDirectory + 1;
+constexpr unsigned kResolverInode = kEtcDirectory + 1;
+constexpr unsigned kNetworkInode  = kEtcDirectory + 2;
+constexpr unsigned kRomFileBase   = kNetworkInode + 1;
 
 /**
  * @brief State of an open file or directory.
@@ -43,9 +48,58 @@ struct FileHandle : OpenDescription {
 };
 
 // A loaded filesystem is the current in-memory tree. fsync publishes it to the block backend.
+alignas(kSectorBytes) constinit FileArena g_file_data{};
+
 constinit Inode      g_nodes[kInodeCount]{};
+constinit unsigned   g_data_used = 0;
 constinit FileHandle g_files[kOpenFiles]{};
 constinit bool       g_dirty = false;
+
+/**
+ * @brief Borrows an inode's current bytes until the next arena resize.
+ * @param node Inode owning the bytes.
+ * @return Start of the payload, including a valid address for an empty inode.
+ */
+uint8_t* InodeData(const Inode& node) noexcept {
+    return g_file_data + node.data_offset_;
+}
+
+/**
+ * @brief Resizes one payload and moves trailing file bytes to keep the arena packed.
+ * @param node Owner of the resized payload.
+ * @param length New byte length, within the space available to this inode.
+ * @details The filesystem is serialized on the device CPU. Borrowed file pointers expire
+ * when a resize moves their payload, while open descriptions continue to hold a stable inode.
+ */
+void ResizeContent(Inode& node, unsigned length) noexcept {
+    const unsigned previous = node.size_;
+    if (previous == length) {
+        return;
+    }
+    const unsigned begin  = previous == 0 ? g_data_used : node.data_offset_;
+    const unsigned oldEnd = begin + previous;
+    const unsigned newEnd = begin + length;
+    if (length > previous) {
+        for (unsigned end = g_data_used; end > oldEnd; --end) {
+            g_file_data[newEnd + (end - oldEnd) - 1] = g_file_data[end - 1];
+        }
+        for (unsigned index = oldEnd; index < newEnd; ++index) {
+            g_file_data[index] = 0;
+        }
+    } else {
+        for (unsigned index = oldEnd; index < g_data_used; ++index) {
+            g_file_data[newEnd + (index - oldEnd)] = g_file_data[index];
+        }
+    }
+    for (Inode& peer : g_nodes) {
+        if (peer.size_ != 0 && peer.data_offset_ >= oldEnd) {
+            peer.data_offset_ = newEnd + (peer.data_offset_ - oldEnd);
+        }
+    }
+    g_data_used       = newEnd + (g_data_used - oldEnd);
+    node.data_offset_ = length == 0 ? 0 : begin;
+    node.size_        = length;
+}
 
 /**
  * @brief Resolves the object type in the mutable filesystem or /bin mount.
@@ -53,8 +107,10 @@ constinit bool       g_dirty = false;
  * @return Directory or regular-file kind.
  */
 uint8_t NodeKind(unsigned inode) noexcept {
-    return inode < kInodeCount ? g_nodes[inode].kind_
-                               : (inode == kRomDirectory ? kDirectory : kRegular);
+    if (inode < kInodeCount) {
+        return g_nodes[inode].kind_;
+    }
+    return inode == kRomDirectory || inode == kEtcDirectory ? kDirectory : kRegular;
 }
 
 /**
@@ -63,8 +119,13 @@ uint8_t NodeKind(unsigned inode) noexcept {
  * @return Parent directory inode.
  */
 unsigned Parent(unsigned inode) noexcept {
-    return inode < kInodeCount ? g_nodes[inode].parent_
-                               : (inode == kRomDirectory ? 0 : kRomDirectory);
+    if (inode < kInodeCount) {
+        return g_nodes[inode].parent_;
+    }
+    if (inode == kRomDirectory || inode == kEtcDirectory) {
+        return 0;
+    }
+    return inode < kRomFileBase ? kEtcDirectory : kRomDirectory;
 }
 
 /**
@@ -76,7 +137,10 @@ unsigned Parent(unsigned inode) noexcept {
 const uint8_t* FileData(unsigned inode, size_t& size) noexcept {
     if (inode < kInodeCount) {
         size = g_nodes[inode].size_;
-        return g_nodes[inode].content_;
+        return InodeData(g_nodes[inode]);
+    }
+    if (inode < kRomFileBase) {
+        return GetNetworkFile(inode == kResolverInode, size);
     }
     const RomFile& file = *GetRomFile(inode - kRomFileBase);
     size                = file.Size();
@@ -116,38 +180,74 @@ int FindChild(unsigned directory, const char* name) noexcept {
         const int index = FindRomFile(name);
         return index < 0 ? -kNoEntry : static_cast<int>(kRomFileBase) + index;
     }
+    if (directory == kEtcDirectory) {
+        if (MatchesText(name, "resolv.conf")) {
+            return kResolverInode;
+        }
+        return MatchesText(name, "network") ? static_cast<int>(kNetworkInode) : -kNoEntry;
+    }
     for (unsigned index = 1; index < kInodeCount; ++index) {
         const Inode& node = g_nodes[index];
         if (node.linked_ && node.parent_ == directory && MatchesText(node.name_, name)) {
             return static_cast<int>(index);
         }
     }
+    if (directory == 0 && MatchesText(name, "etc")) {
+        return kEtcDirectory;
+    }
     return -kNoEntry;
 }
 
 /**
- * @brief Resolves a path or separates its final component for creation.
- * @param origin Starting directory inode for relative paths.
- * @param path NUL-terminated pathname.
- * @param leaf Writable basename buffer to retrieve the parent, or null to retrieve the node.
- * @return Directory or target inode number, or a negated error.
+ * @brief Tests whether a nonempty path requires its final component to be a directory.
+ * @param path NUL-terminated path.
+ * @return True if the path ends in a slash.
  */
-int Resolve(unsigned origin, const char* path, char* leaf = nullptr) noexcept {
+bool HasTrailingSlash(const char* path) noexcept {
+    const char* end = path;
+    while (*end != '\0') {
+        ++end;
+    }
+    return end != path && end[-1] == '/';
+}
+
+/**
+ * @brief Follows links during a path walk, with a bounded substitution count.
+ * @param origin Starting directory for a relative path.
+ * @param path NUL-terminated pathname.
+ * @param leaf Receives the basename when splitting a namespace entry or creating a file.
+ * @param followFinal True to follow an existing link in the final component.
+ * @param missingParent Receives the parent when only the final name is missing, or null.
+ * @return Target inode, parent when only splitting the final name, or a negative error.
+ */
+int Resolve(
+    unsigned    origin,
+    const char* path,
+    char*       leaf          = nullptr,
+    bool        followFinal   = true,
+    unsigned*   missingParent = nullptr) noexcept {
     if (*path == '\0') {
         return -kNoEntry;
     }
-    unsigned directory = *path == '/' ? 0 : origin;
-    while (*path == '/') {
-        ++path;
-    }
-    if (*path == '\0') {
-        return leaf == nullptr ? 0 : -kExists;
-    }
 
-    while (*path != '\0') {
+    unsigned directory = origin;
+    unsigned links     = 0;
+    char     pending[kPathBytes];
+    for (;;) {
+        if (*path == '/') {
+            directory = 0;
+            while (*path == '/') {
+                ++path;
+            }
+        }
+        if (*path == '\0') {
+            return leaf != nullptr && missingParent == nullptr ? -kExists
+                                                               : static_cast<int>(directory);
+        }
         if (NodeKind(directory) != kDirectory) {
             return -kNotDirectory;
         }
+
         char     part[kNameBytes];
         unsigned length = 0;
         while (*path != '\0' && *path != '/') {
@@ -156,12 +256,14 @@ int Resolve(unsigned origin, const char* path, char* leaf = nullptr) noexcept {
             }
             part[length++] = *path++;
         }
-        part[length]     = '\0';
-        const bool slash = *path == '/';
+        part[length]       = '\0';
+        const char* suffix = path;
         while (*path == '/') {
             ++path;
         }
-        if (*path == '\0' && leaf != nullptr) {
+        const bool final = *path == '\0';
+        const bool slash = *suffix == '/';
+        if (final && leaf != nullptr && missingParent == nullptr) {
             if (MatchesText(part, ".") || MatchesText(part, "..")) {
                 return -kExists;
             }
@@ -174,48 +276,81 @@ int Resolve(unsigned origin, const char* path, char* leaf = nullptr) noexcept {
         } else if (!MatchesText(part, ".")) {
             const int child = FindChild(directory, part);
             if (child < 0) {
+                if (final && !slash && child == -kNoEntry && missingParent != nullptr) {
+                    *missingParent = directory;
+                    CopyText(leaf, part);
+                }
                 return child;
+            }
+            if (NodeKind(child) == kSymbolicLink && (!final || slash || followFinal)) {
+                if (++links > 40) {
+                    return -kLinkLoop;
+                }
+
+                // Substitute the link's pathname and its untouched suffix. A relative target
+                // starts in this link's parent, and a leading slash resets the walk to root.
+                const Inode& link = g_nodes[child];
+                char         expanded[kPathBytes];
+                for (unsigned index = 0; index < link.size_; ++index) {
+                    expanded[index] = static_cast<char>(InodeData(link)[index]);
+                }
+                unsigned used = link.size_;
+                while (*suffix != '\0' && used < sizeof(expanded) - 1) {
+                    expanded[used++] = *suffix++;
+                }
+                if (*suffix != '\0') {
+                    return -kNameTooLong;
+                }
+                expanded[used] = '\0';
+                CopyText(pending, expanded);
+                path = pending;
+                continue;
             }
             directory = static_cast<unsigned>(child);
         }
-        if (*path == '\0' && slash && NodeKind(directory) != kDirectory) {
-            return -kNotDirectory;
+        if (final) {
+            return slash && NodeKind(directory) != kDirectory ? -kNotDirectory
+                                                              : static_cast<int>(directory);
         }
     }
-    return static_cast<int>(directory);
 }
 
 /**
- * @brief Creates an empty inode under a resolved directory.
- * @param origin Starting directory for relative paths.
- * @param path Desired pathname.
- * @param kind Regular file or directory.
- * @param mode POSIX permission bits, masked to 0777.
- * @return New inode index or a negated error.
+ * @brief Locates a namespace entry itself before unlink or rename.
+ * @param origin Starting directory.
+ * @param path NUL-terminated operand.
+ * @return Inode of the entry, or a negative error.
  */
-int Create(unsigned origin, const char* path, uint8_t kind, unsigned mode) noexcept {
+int LookupEntry(unsigned origin, const char* path) noexcept {
     char      name[kNameBytes];
     const int parent = Resolve(origin, path, name);
     if (parent < 0) {
-        return parent;
+        return parent == -kExists ? -kInvalid : parent;
     }
-    if (static_cast<unsigned>(parent) >= kInodeCount) {
+    const int inode = FindChild(parent, name);
+    if (inode >= 0 && HasTrailingSlash(path) && NodeKind(inode) != kDirectory) {
+        return -kNotDirectory;
+    }
+    return inode;
+}
+
+/**
+ * @brief Inserts an empty inode into an already resolved directory.
+ * @param parent Directory in the composite namespace.
+ * @param name Basename to insert.
+ * @param kind Kind of the new filesystem entry.
+ * @param mode Permission bits to record.
+ * @return New inode index or a negative error.
+ */
+int CreateIn(unsigned parent, const char* name, uint8_t kind, unsigned mode) noexcept {
+    if (parent >= kInodeCount) {
         return -kReadOnlyFs;
     }
     if (FindChild(parent, name) >= 0) {
         return -kExists;
     }
 
-    if (kind == kRegular) {
-        const char* end = path;
-        while (*end != '\0') {
-            ++end;
-        }
-        if (end[-1] == '/') {
-            return -kNoEntry;
-        }
-    }
-    for (unsigned index = 1; index < kInodeCount; ++index) {
+    for (unsigned index = 1; index < SnapshotInodeLimit(); ++index) {
         Inode& node = g_nodes[index];
         if (node.kind_ == 0) {
             node         = {};
@@ -229,6 +364,26 @@ int Create(unsigned origin, const char* path, uint8_t kind, unsigned mode) noexc
         }
     }
     return -kNoSpace;
+}
+
+/**
+ * @brief Creates an empty entry without dereferencing an existing final symbolic link.
+ * @param origin Starting directory.
+ * @param path NUL-terminated creation path.
+ * @param kind Filesystem object kind.
+ * @param mode Mode to record.
+ * @return New inode index or a negative error.
+ */
+int Create(unsigned origin, const char* path, uint8_t kind, unsigned mode) noexcept {
+    char      name[kNameBytes];
+    const int parent = Resolve(origin, path, name);
+    if (parent < 0) {
+        return parent;
+    }
+    if (kind != kDirectory && HasTrailingSlash(path)) {
+        return -kNoEntry;
+    }
+    return CreateIn(parent, name, kind, mode);
 }
 
 /**
@@ -251,7 +406,9 @@ bool IsOpen(unsigned inode) noexcept {
  */
 void Reap(unsigned inode) noexcept {
     if (inode < kInodeCount && !g_nodes[inode].linked_ && !IsOpen(inode)) {
-        g_nodes[inode] = {};
+        Inode& node = g_nodes[inode];
+        ResizeContent(node, 0);
+        node = {};
     }
 }
 
@@ -279,19 +436,17 @@ int SetFileLength(unsigned inode, int64_t length) noexcept {
     if (inode >= kInodeCount) {
         return -kReadOnlyFs;
     }
-    if (length > kFileBytes) {
+    if (length > SnapshotFileLimit()) {
         return -kFileTooLarge;
     }
 
-    Inode&         node  = g_nodes[inode];
-    const uint32_t size  = static_cast<uint32_t>(length);
-    const uint32_t begin = size < node.size_ ? size : node.size_;
-    const uint32_t end   = size > node.size_ ? size : node.size_;
-    for (uint32_t index = begin; index < end; ++index) {
-        node.content_[index] = 0;
+    Inode&         node = g_nodes[inode];
+    const unsigned size = static_cast<unsigned>(length);
+    if (size > node.size_ + (kStorageBytes - g_data_used)) {
+        return -kNoSpace;
     }
     g_dirty |= size != node.size_;
-    node.size_ = size;
+    ResizeContent(node, size);
     return 0;
 }
 
@@ -310,8 +465,13 @@ int Open(
     const char* path,
     unsigned    flags,
     unsigned    mode) noexcept {
-    constexpr unsigned allowed = kAccessMask | kCreate | kExclusive | kTruncate | kAppend |
-                                 kOpenDirectory | kOpenCloseOnExec | kOpenNonblock;
+    int device;
+    if (OpenPtyDevice(process, path, flags, device)) {
+        return device;
+    }
+    constexpr unsigned allowed = kOpenNoCtty | kAccessMask | kCreate | kExclusive | kTruncate |
+                                 kAppend | kOpenDirectory | kOpenCloseOnExec | kOpenNonblock |
+                                 kOpenNoFollow;
     const unsigned access = flags & kAccessMask;
     if ((flags & ~allowed) || access == kAccessMask ||
         (access == kReadOnly && (flags & kTruncate)) ||
@@ -319,10 +479,18 @@ int Open(
         return -kInvalid;
     }
 
-    int inode = Resolve(origin, path);
+    const bool create    = (flags & kCreate) != 0;
+    const bool exclusive = create && (flags & kExclusive) != 0;
+    const bool follow    = (flags & kOpenNoFollow) == 0 && !exclusive;
+    unsigned   newParent = UINT32_MAX;
+    char       newName[kNameBytes];
+    int        inode = Resolve(origin, path, newName, follow, &newParent);
     if (inode >= 0) {
-        if ((flags & (kCreate | kExclusive)) == (kCreate | kExclusive)) {
+        if (exclusive) {
             return -kExists;
+        }
+        if (NodeKind(inode) == kSymbolicLink) {
+            return -kLinkLoop;
         }
         if (static_cast<unsigned>(inode) >= kInodeCount &&
             (access != kReadOnly || (flags & (kCreate | kTruncate)) != 0)) {
@@ -334,7 +502,7 @@ int Open(
         if ((flags & kOpenDirectory) && NodeKind(inode) != kDirectory) {
             return -kNotDirectory;
         }
-    } else if (inode != -kNoEntry || (flags & kCreate) == 0) {
+    } else if (inode != -kNoEntry || !create || newParent == UINT32_MAX) {
         return inode;
     }
 
@@ -349,7 +517,7 @@ int Open(
             return -kFileLimit;
         }
         if (inode < 0) {
-            inode = Create(origin, path, kRegular, mode);
+            inode = CreateIn(newParent, newName, kRegular, mode);
             if (inode < 0) {
                 handle.release_ = nullptr;
                 process.descriptors_[fd].Reset();
@@ -391,12 +559,9 @@ int CheckEmptyDirectory(unsigned inode) noexcept {
  * @return Zero or a negated error.
  */
 int Remove(unsigned origin, const char* path, bool directory) noexcept {
-    const int inode = Resolve(origin, path);
+    const int inode = LookupEntry(origin, path);
     if (inode < 0) {
         return inode;
-    }
-    if (inode == 0) {
-        return -kInvalid;
     }
     if (static_cast<unsigned>(inode) >= kInodeCount) {
         return -kReadOnlyFs;
@@ -407,10 +572,6 @@ int Remove(unsigned origin, const char* path, bool directory) noexcept {
     }
 
     if (directory) {
-        char leaf[kNameBytes];
-        if (Resolve(origin, path, leaf) < 0) {
-            return -kInvalid;
-        }
         const int status = CheckEmptyDirectory(inode);
         if (status != 0) {
             return status;
@@ -435,15 +596,11 @@ int Rename(
     const char* oldPath,
     unsigned    newOrigin,
     const char* newPath) noexcept {
-    const int inode = Resolve(oldOrigin, oldPath);
+    const int inode = LookupEntry(oldOrigin, oldPath);
     if (inode < 0) {
         return inode;
     }
 
-    char oldName[kNameBytes];
-    if (inode == 0 || Resolve(oldOrigin, oldPath, oldName) < 0) {
-        return -kInvalid;
-    }
     if (static_cast<unsigned>(inode) >= kInodeCount) {
         return -kReadOnlyFs;
     }
@@ -466,14 +623,8 @@ int Rename(
                 return -kInvalid;
             }
         }
-    } else {
-        const char* end = newPath;
-        while (*end != '\0') {
-            ++end;
-        }
-        if (end[-1] == '/') {
-            return -kNotDirectory;
-        }
+    } else if (HasTrailingSlash(newPath)) {
+        return -kNotDirectory;
     }
 
     const int destination = FindChild(newParent, newName);
@@ -512,11 +663,15 @@ int Rename(
  */
 FileInfo InspectInode(unsigned inode) noexcept {
     if (inode >= kInodeCount) {
-        const bool     directory = inode == kRomDirectory;
-        const RomFile* file      = directory ? nullptr : GetRomFile(inode - kRomFileBase);
-        const size_t   size      = file == nullptr ? 0 : file->Size();
+        const bool directory = NodeKind(inode) == kDirectory;
+        size_t     size      = 0;
+        if (!directory) {
+            static_cast<void>(FileData(inode, size));
+        }
+        const bool executable =
+            inode >= kRomFileBase && GetRomFile(inode - kRomFileBase)->executable_;
         const unsigned mode =
-            directory ? kModeDirectory | 0555u : kModeRegular | (file->executable_ ? 0555u : 0444u);
+            directory ? kModeDirectory | 0555u : kModeRegular | (executable ? 0555u : 0444u);
         return {
             inode + 1,
             size,
@@ -526,15 +681,17 @@ FileInfo InspectInode(unsigned inode) noexcept {
             0,
             0,
             0,
-            kFileBytes,
+            kFileBlock,
             static_cast<int64_t>((size + 511) / 512),
             {}};
     }
     const Inode&   node  = g_nodes[inode];
-    const unsigned type  = node.kind_ == kDirectory ? kModeDirectory : kModeRegular;
+    const unsigned type  = node.kind_ == kSymbolicLink
+                               ? kModeSymbolicLink
+                               : (node.kind_ == kDirectory ? kModeDirectory : kModeRegular);
     unsigned       links = node.linked_;
     if (node.kind_ == kDirectory) {
-        links = inode == 0 ? 3 : 2;
+        links = inode == 0 ? 3 + (FindChild(0, "etc") == kEtcDirectory) : 2;
         for (unsigned index = 1; index < kInodeCount; ++index) {
             if (g_nodes[index].linked_ && g_nodes[index].kind_ == kDirectory &&
                 g_nodes[index].parent_ == inode &&
@@ -552,7 +709,7 @@ FileInfo InspectInode(unsigned inode) noexcept {
         0,
         0,
         0,
-        kFileBytes,
+        kFileBlock,
         (node.size_ + 511) / 512,
         {}};
 }
@@ -635,7 +792,9 @@ int GetWorkingDirectory(Process& process, uintptr_t output, size_t capacity) noe
 
     // A renamed ancestor changes the displayed path without changing the process's inode.
     for (unsigned inode = process.working_directory_; inode != 0; inode = Parent(inode)) {
-        const char* name = inode == kRomDirectory ? "bin" : g_nodes[inode].name_;
+        const char* name = inode == kRomDirectory
+                               ? "bin"
+                               : (inode == kEtcDirectory ? "etc" : g_nodes[inode].name_);
         const char* last = name;
         while (*last != '\0') {
             ++last;
@@ -683,6 +842,77 @@ int DispatchRename(Process& process, const uint64_t* args) noexcept {
 }
 
 /**
+ * @brief Creates a symbolic link with a fully copied target and checked directory path.
+ * @param process Caller and user-memory owner.
+ * @param args Target pointer, destination dirfd and destination path.
+ * @return Zero or a negative filesystem error.
+ */
+int MakeSymbolicLink(Process& process, const uint64_t* args) noexcept {
+    char      target[kPathBytes];
+    char      path[kPathBytes];
+    const int targetStatus = ReadPath(process.space_, args[0], target);
+    if (targetStatus < 0 || target[0] == '\0') {
+        return targetStatus < 0 ? targetStatus : -kNoEntry;
+    }
+    const int pathStatus = ReadPath(process.space_, args[2], path);
+    if (pathStatus < 0) {
+        return pathStatus;
+    }
+    const int origin = PathOrigin(process, args[1], path);
+    if (origin < 0) {
+        return origin;
+    }
+    unsigned length = 0;
+    while (target[length] != '\0') {
+        ++length;
+    }
+    if (length > kStorageBytes - g_data_used) {
+        return -kNoSpace;
+    }
+    const int inode = Create(origin, path, kSymbolicLink, 0777);
+    if (inode < 0) {
+        return inode;
+    }
+    Inode& node = g_nodes[inode];
+    ResizeContent(node, length);
+    uint8_t* data = InodeData(node);
+    for (unsigned index = 0; index < length; ++index) {
+        data[index] = static_cast<uint8_t>(target[index]);
+    }
+    return 0;
+}
+
+/**
+ * @brief Reads a symlink target without adding a terminating NUL.
+ * @param space Caller-memory owner.
+ * @param origin Starting directory.
+ * @param path NUL-terminated pathname.
+ * @param address Writable user buffer.
+ * @param capacity Byte capacity of the destination.
+ * @return Number of bytes copied or a negative error.
+ */
+int64_t ReadSymbolicLink(
+    AddressSpace& space,
+    unsigned      origin,
+    const char*   path,
+    uintptr_t     address,
+    size_t        capacity) noexcept {
+    if (capacity == 0) {
+        return -kInvalid;
+    }
+    const int inode = Resolve(origin, path, nullptr, false);
+    if (inode < 0) {
+        return inode;
+    }
+    if (NodeKind(inode) != kSymbolicLink) {
+        return -kInvalid;
+    }
+    const Inode& link  = g_nodes[inode];
+    const size_t count = capacity < link.size_ ? capacity : link.size_;
+    return space.Write(address, InodeData(link), count) ? static_cast<int64_t>(count) : -kFault;
+}
+
+/**
  * @brief Handles filesystem syscalls that address an object by one pathname.
  * @param process Calling process.
  * @param call Path operation.
@@ -691,7 +921,8 @@ int DispatchRename(Process& process, const uint64_t* args) noexcept {
  */
 int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexcept {
     const bool at = call == Syscall::OPENAT || call == Syscall::MKDIRAT ||
-                    call == Syscall::UNLINKAT || call == Syscall::FSTATAT;
+                    call == Syscall::UNLINKAT || call == Syscall::FSTATAT ||
+                    call == Syscall::READLINKAT;
     const uint64_t dir = at ? *args++ : static_cast<uint64_t>(kAtCurrentDirectory);
     char           path[kPathBytes];
     const int      status = ReadPath(process.space_, args[0], path);
@@ -720,12 +951,15 @@ int64_t DispatchPath(Process& process, Syscall call, const uint64_t* args) noexc
         return Remove(origin, path, args[1] == kAtRemoveDirectory);
     case Syscall::STAT:
     case Syscall::FSTATAT: {
-        if (call == Syscall::FSTATAT && args[2] != 0 && args[2] != kAtNoFollow) {
+        const uint64_t flags = call == Syscall::FSTATAT ? args[2] : 0;
+        if (flags != 0 && flags != kAtNoFollow) {
             return -kInvalid;
         }
-        const int inode = Resolve(origin, path);
+        const int inode = Resolve(origin, path, nullptr, flags == 0);
         return inode < 0 ? inode : Stat(process.space_, inode, args[1]);
     }
+    case Syscall::READLINKAT:
+        return ReadSymbolicLink(process.space_, origin, path, args[1], args[2]);
     case Syscall::CHDIR:    return SetWorkingDirectory(process, Resolve(origin, path));
     case Syscall::TRUNCATE: {
         const int inode = Resolve(origin, path);
@@ -799,20 +1033,29 @@ int64_t WriteAt(
         return 0;
     }
 
-    if (offset >= kFileBytes) {
+    const unsigned limit = SnapshotFileLimit();
+    if (offset >= limit) {
         return -kFileTooLarge;
     }
-    Inode&       node     = g_nodes[handle.inode_];
-    const size_t capacity = kFileBytes - offset;
-    const size_t count    = capacity < length ? capacity : length;
-    if (!process.space_.Read(node.content_ + offset, input, count)) {
+    Inode&         node      = g_nodes[handle.inode_];
+    const unsigned begin     = static_cast<unsigned>(offset);
+    const unsigned available = node.size_ + (kStorageBytes - g_data_used);
+    const unsigned endLimit  = available < limit ? available : limit;
+    if (begin >= endLimit) {
+        return -kNoSpace;
+    }
+    const unsigned capacity = endLimit - begin;
+    const unsigned count    = capacity < length ? capacity : static_cast<unsigned>(length);
+    const unsigned end      = begin + count;
+    if (end > node.size_) {
+        // Check the full user span before moving or extending any file data.
+        if (!process.space_.Allows(input, count, MemoryAccess::READ_ONLY)) {
+            return -kFault;
+        }
+        ResizeContent(node, end);
+    }
+    if (!process.space_.Read(InodeData(node) + begin, input, count)) {
         return -kFault;
-    }
-    for (size_t index = node.size_; index < static_cast<size_t>(offset); ++index) {
-        node.content_[index] = 0;
-    }
-    if (offset + count > node.size_) {
-        node.size_ = static_cast<uint32_t>(offset + count);
     }
     g_dirty = true;
     return count;
@@ -903,11 +1146,24 @@ int NextDirectory(const FileHandle& handle, DirectoryInfo& info, int64_t& after)
             }
             index = kRomFileBase + entry;
             name  = file->name_;
+        } else if (next >= 2 && directory == kEtcDirectory) {
+            if (next > 3) {
+                return 0;
+            }
+            index = next == 2 ? kResolverInode : kNetworkInode;
+            name  = next == 2 ? "resolv.conf" : "network";
         } else if (next == 2 && directory == 0) {
             index = kRomDirectory;
             name  = "bin";
+        } else if (next == 3 && directory == 0) {
+            // A previously stored /etc entry takes precedence over the generated directory.
+            if (FindChild(0, "etc") != kEtcDirectory) {
+                continue;
+            }
+            index = kEtcDirectory;
+            name  = "etc";
         } else if (next >= 2) {
-            index = static_cast<unsigned>(next - 2 - (directory == 0 ? 1 : 0));
+            index = static_cast<unsigned>(next - 2 - (directory == 0 ? 2 : 0));
             if (index >= kInodeCount) {
                 return 0;
             }
@@ -918,8 +1174,9 @@ int NextDirectory(const FileHandle& handle, DirectoryInfo& info, int64_t& after)
             }
             name = candidate.name_;
         }
-        info.inode_ = index + 1;
-        info.type_  = NodeKind(index) == kDirectory ? 4 : 8;
+        info.inode_        = index + 1;
+        const uint8_t kind = NodeKind(index);
+        info.type_         = kind == kSymbolicLink ? 10 : (kind == kDirectory ? 4 : 8);
         CopyText(info.name_, name);
         after = next + 1;
         return 1;
@@ -961,7 +1218,7 @@ void InitializeFileSystem() noexcept {
         WriteText("MiniOS: invalid /bin system image\n");
     }
     InitializeBlockDevice();
-    MountSnapshot(g_nodes);
+    g_data_used = MountSnapshot(g_nodes, g_file_data);
 }
 
 /**
@@ -1000,7 +1257,7 @@ int InspectPath(
     if (origin < 0) {
         return origin;
     }
-    const int inode = Resolve(origin, path);
+    const int inode = Resolve(origin, path, nullptr, (flags & kAtNoFollow) == 0);
     if (inode < 0) {
         return inode;
     }
@@ -1026,6 +1283,8 @@ int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noex
     case DescriptorKind::FILE:
         output = InspectInode(static_cast<const FileHandle&>(description).inode_);
         return 0;
+    case DescriptorKind::PTY_MASTER:
+    case DescriptorKind::PTY_SLAVE:
     case DescriptorKind::CONSOLE_IN:
     case DescriptorKind::CONSOLE_OUT: mode = 0020000; break;
     case DescriptorKind::PIPE_READ:
@@ -1037,7 +1296,7 @@ int InspectDescriptor(Process& process, uint64_t fd, Abi::FileInfo& output) noex
     output             = {};
     output.mode_       = mode | 0666u;
     output.links_      = 1;
-    output.block_size_ = kFileBytes;
+    output.block_size_ = kFileBlock;
     return 0;
 }
 
@@ -1114,12 +1373,15 @@ int FindExecutable(unsigned origin, const char* path, RomFile& executable) noexc
         executable = file;
         return 0;
     }
+    if (static_cast<unsigned>(inode) >= kInodeCount) {
+        return -kAccess;
+    }
     const Inode& node = g_nodes[inode];
     if ((node.mode_ & 0111) == 0) {
         return -kAccess;
     }
-    executable = {
-        node.name_, node.content_, node.content_ + node.size_, Program::EXTERNAL, true, false};
+    const uint8_t* data = InodeData(node);
+    executable          = {node.name_, data, data + node.size_, Program::EXTERNAL, true, false};
     return 0;
 }
 
@@ -1185,7 +1447,9 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::UNLINKAT:
     case Syscall::FSTATAT:
     case Syscall::TRUNCATE:
-    case Syscall::CHDIR:    return DispatchPath(process, call, args);
+    case Syscall::READLINKAT:
+    case Syscall::CHDIR:      return DispatchPath(process, call, args);
+    case Syscall::SYMLINKAT:  return MakeSymbolicLink(process, args);
     case Syscall::FCHDIR:
         return SetWorkingDirectory(process, DirectoryFromDescriptor(process, args[0]));
     case Syscall::GETCWD: {
@@ -1196,6 +1460,14 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     default:                break;
     }
 
+    if (call == Syscall::FSTAT) {
+        FileInfo  info;
+        const int status = InspectDescriptor(process, args[0], info);
+        if (status != 0) {
+            return status;
+        }
+        return process.space_.Write(args[1], &info, sizeof(info)) ? 0 : -kFault;
+    }
     const DescriptorKind kind = GetDescriptor(process, args[0]);
     if (kind != DescriptorKind::FILE) {
         if (kind != DescriptorKind::FREE &&
@@ -1217,10 +1489,9 @@ int64_t DispatchFile(Process& process, Syscall call, const uint64_t* args) noexc
     case Syscall::READ:    return Read(process, *file, args[1], args[2]);
     case Syscall::WRITE:   return Write(process, *file, args[1], args[2]);
     case Syscall::LSEEK:   return Seek(*file, args[1], args[2]);
-    case Syscall::FSTAT:   return Stat(process.space_, file->inode_, args[1]);
     case Syscall::READDIR: return ReadDirectory(process.space_, *file, args[1]);
     case Syscall::FSYNC:
-        if (g_dirty && !CommitSnapshot(g_nodes)) {
+        if (g_dirty && !CommitSnapshot(g_nodes, g_file_data)) {
             return -kIo;
         }
         g_dirty = false;

@@ -6,6 +6,7 @@
 #include "cpp-syntax.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 
 namespace XOS::UI::Detail {
@@ -99,7 +100,7 @@ std::size_t ReadDelimited(std::u16string_view text, std::size_t start, std::u16s
         }
         if (ch == u'"' && start > 0 && text[start - 1] == u'R') {
             const auto candidate = text.substr(from, 17);
-            const auto open      = candidate.find_first_of(u"( )\\\t\r\n");
+            const auto open      = candidate.find_first_of(u"( )\\\t\r\n\u2028\u2029");
             if (open != std::u16string_view::npos && candidate[open] == u'(') {
                 closing = u")";
                 closing.append(candidate.substr(0, open));
@@ -242,6 +243,35 @@ bool IsDirectiveStart(std::u16string_view text, std::size_t start) noexcept {
     return start == 0 || kBreaks.find(text[start - 1]) != std::u16string_view::npos;
 }
 
+/**
+ * @brief Scan complete delimited tokens beginning within a bounded region.
+ * @param text Full source, used to check the lexical state at the right boundary.
+ * @param first Starting offset outside a delimited token.
+ * @param last End of the region to replace.
+ * @param spans Destination for new continuations in source order.
+ * @return True when all tokens in the region end at or before last.
+ */
+bool AppendCppContinuations(
+    std::u16string_view           text,
+    std::size_t                   first,
+    std::size_t                   last,
+    std::vector<CppContinuation>& spans) {
+    const auto     region = text.substr(0, last);
+    std::u16string closing;
+    for (auto start = region.find_first_of(u"\"'/", first); start != std::u16string_view::npos;) {
+        const auto end = ReadDelimited(text, start, closing);
+        if (end > last) {
+            return false;
+        }
+        if (end > start &&
+            region.substr(start, end - start).find_first_of(kBreaks) != std::u16string_view::npos) {
+            spans.push_back({start, end, closing});
+        }
+        start = region.find_first_of(u"\"'/", std::max(end, start + 1));
+    }
+    return true;
+}
+
 }
 
 /**
@@ -251,15 +281,49 @@ bool IsDirectiveStart(std::u16string_view text, std::size_t start) noexcept {
  */
 void IndexCppContinuations(std::u16string_view text, std::vector<CppContinuation>& spans) {
     spans.clear();
-    std::u16string closing;
-    for (auto start = text.find_first_of(u"\"'/"); start != std::u16string_view::npos;) {
-        const auto end = ReadDelimited(text, start, closing);
-        if (end > start &&
-            text.substr(start, end - start).find_first_of(kBreaks) != std::u16string_view::npos) {
-            spans.push_back({start, end, closing});
-        }
-        start = text.find_first_of(u"\"'/", std::max(end, start + 1));
+    static_cast<void>(AppendCppContinuations(text, 0, text.size(), spans));
+}
+
+/**
+ * @brief Replace continuation spans between ordinary source boundaries.
+ * @param text Committed source after the change.
+ * @param first Physical line start in the unchanged prefix.
+ * @param oldEnd Physical line start or document end in the previous source.
+ * @param newEnd Matching boundary in the edited source.
+ * @param spans Continuations of the previous source, updated on success.
+ * @return True when scanning the changed region is sufficient to preserve the full index.
+ */
+bool UpdateCppContinuations(
+    std::u16string_view           text,
+    std::size_t                   first,
+    std::size_t                   oldEnd,
+    std::size_t                   newEnd,
+    std::vector<CppContinuation>& spans) {
+    const auto begin = std::ranges::lower_bound(spans, first, {}, &CppContinuation::first_);
+    const auto end   = std::ranges::lower_bound(spans, oldEnd, {}, &CppContinuation::first_);
+    if ((begin != spans.begin() && std::prev(begin)->last_ > first) ||
+        (end != spans.begin() && std::prev(end)->last_ > oldEnd)) {
+        // Restarting or resuming in the middle of a token needs the full lexical context.
+        return false;
     }
+
+    std::vector<CppContinuation> replacement;
+    if (!AppendCppContinuations(text, first, newEnd, replacement)) {
+        return false;
+    }
+    const auto beginIndex = begin - spans.begin();
+    const auto endIndex   = end - spans.begin();
+    spans.reserve(spans.size() - (endIndex - beginIndex) + replacement.size());
+    for (auto next = spans.begin() + endIndex; next != spans.end(); ++next) {
+        next->first_ = next->first_ - oldEnd + newEnd;
+        next->last_  = next->last_ - oldEnd + newEnd;
+    }
+    const auto insertion = spans.erase(spans.begin() + beginIndex, spans.begin() + endIndex);
+    spans.insert(
+        insertion,
+        std::make_move_iterator(replacement.begin()),
+        std::make_move_iterator(replacement.end()));
+    return true;
 }
 
 /**

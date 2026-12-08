@@ -7,7 +7,7 @@
 #define NXR_NET_CORE_ERROR_H
 
 #include "error-kind.h"
-#include "../protocol/http/response.h"
+#include "protocol/http/response.h"
 
 #include <optional>
 #include <stdexcept>

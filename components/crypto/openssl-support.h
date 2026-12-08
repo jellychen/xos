@@ -80,6 +80,20 @@ void Check(int result, std::string_view operation);
 [[nodiscard]] std::string Name(std::string_view value);
 
 /**
+ * @brief Checks whether the digest accepts a message without an algorithm-specific key.
+ * @param digest Fetched OpenSSL digest.
+ * @return True for standalone message digests.
+ */
+[[nodiscard]] bool IsMessageDigest(const EVP_MD* digest) noexcept;
+
+/**
+ * @brief Checks whether the cipher is exposed through the message cipher API.
+ * @param cipher Fetched OpenSSL cipher.
+ * @return True for ciphers that do not require TLS record controls.
+ */
+[[nodiscard]] bool IsMessageCipher(const EVP_CIPHER* cipher) noexcept;
+
+/**
  * @brief Fetches an available digest, resolving legacy OpenSSL aliases when needed.
  * @param algorithm NUL-terminated digest name.
  * @return Owned provider digest.

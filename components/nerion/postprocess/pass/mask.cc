@@ -21,7 +21,7 @@ namespace {
  * @param draw Projected draw whose color attachments store mask coverage.
  */
 void SetCoverageMaterial(Draw& draw) {
-    const auto&       material    = draw.material_;
+    const auto&       material    = draw.Material();
     const auto*       surface     = material.Surface();
     MeshBasicMaterial coverage    = material;
     coverage.transparent_         = false;
@@ -115,8 +115,22 @@ void PostMask::Set(Frame& frame, unsigned source, const MaskGeometry& mask) {
     }
     const auto count = frame.draws_.size() - first;
     if (count > 0) {
+        std::size_t previousGroup = 0;
+        DrawMaterial authored;
+        DrawMaterial coverage;
         for (auto& draw : std::span{frame.draws_}.subspan(first)) {
-            SetCoverageMaterial(draw);
+            if (previousGroup && draw.instance_group_ == previousGroup &&
+                draw.material_.Shares(authored)) {
+                // Triangle placements share cutout and displacement. The RGB tint stays local.
+                draw.material_ = coverage;
+                draw.wide_line_.color_.a_ = 1;
+                draw.line_depth_write_ = true;
+            } else {
+                previousGroup = draw.instance_group_;
+                authored = draw.material_;
+                SetCoverageMaterial(draw);
+                coverage = draw.material_;
+            }
         }
         frame.passes_.emplace_back(DrawPass{
             .target_         = target,

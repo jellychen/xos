@@ -44,9 +44,9 @@ constexpr std::size_t kOverscan = 2;
 }
 
 /**
- * @brief Install the list's overlay scrollbar and fixed viewport layout.
+ * @brief Set up the list viewport, overlay scrollbar and display-frame hook.
  */
-ListView::ListView() : scrollbar_(std::make_shared<ScrollBar>()) {
+ListView::ListView() : ElementGroup(true), scrollbar_(std::make_shared<ScrollBar>()) {
     scrollbar_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
         YGNodeStyleSetPosition(node, YGEdgeRight, 0);
@@ -637,26 +637,26 @@ bool ListView::OnPointer(const PointerEvent& event) {
         }
         return false;
     }
-    const auto previous = offset_;
     const auto limit = GetScrollLimit();
-    const auto target   = std::clamp(offset_ + event.scroll_y_, 0.0, limit);
-    if (!std::isfinite(event.scroll_y_) || target == previous) {
+    const auto target = scroll_motion_.Handle(
+        event, offset_, limit, HasDisplayClock(), Window::Clock::now(), GetBounds().height());
+    if (!target) {
         return false;
     }
-    if (scroll_motion_.IsEnabled() && event.scroll_source_ == PointerEvent::ScrollSource::WHEEL &&
-        HasDisplayClock()) {
-        if (scroll_motion_.Queue(offset_, event.scroll_y_, limit, Window::Clock::now())) {
-            Invalidate();
-            return true;
-        }
-        return false;
+    if (*target != offset_) {
+        ApplyScrollOffset(*target);
+        static_cast<void>(EmitEvent("scroll-changed", static_cast<float>(*target / limit)));
+    } else if (scroll_motion_.IsActive()) {
+        Invalidate();
     }
-    if (!scroll_motion_.IsEnabled() && event.scroll_source_ == PointerEvent::ScrollSource::MOMENTUM) {
-        return true;
-    }
-    ScrollTo(target);
-    static_cast<void>(EmitEvent("scroll-changed", static_cast<float>(target / limit)));
     return true;
+}
+
+/**
+ * @brief Discard the list's inertia and the velocity of any contact in progress.
+ */
+void ListView::OnScrollCancelled() noexcept {
+    scroll_motion_.Cancel();
 }
 
 /**

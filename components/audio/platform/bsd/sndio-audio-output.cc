@@ -121,11 +121,14 @@ private:
                 continue;
             }
             if (pending.empty()) {
-                Render(samples);
+                Mix(samples);
                 pending = std::as_bytes(std::span(samples));
             }
             const auto written = sio_write(device_, pending.data(), pending.size());
-            pending            = pending.subspan(written);
+            if (written != 0) {
+                ReportSubmission();
+                pending = pending.subspan(written);
+            }
         }
     }
 

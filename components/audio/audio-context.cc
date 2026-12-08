@@ -8,7 +8,7 @@
 #include "audio-voice.h"
 #include "audio-device-control.h"
 #include "audio-stream.h"
-#include <net/protocol/http/http-downloader.h>
+#include <net/protocol/http/downloader.h>
 
 #include <string>
 #include <cmath>

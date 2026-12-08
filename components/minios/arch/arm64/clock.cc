@@ -5,6 +5,7 @@
 
 #include "arch/arm64/clock.h"
 
+#include "arch/alarm.h"
 #include "arch/arm-common/virt-interrupt.h"
 
 namespace XOS::MiniOS::Detail {
@@ -70,6 +71,22 @@ uint64_t CounterNow() noexcept {
  */
 uint64_t CounterInterval(unsigned seconds) noexcept {
     return g_frequency * seconds;
+}
+
+/**
+ * @brief Arms the otherwise idle user-slice timer while the kernel shell runs alone.
+ * @param milliseconds Requested interval.
+ * @return Milliseconds that fit the signed generic timer countdown.
+ */
+unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
+    const uint64_t ticksPerMillisecond = (g_frequency + 999) / 1000;
+    const unsigned limit               = static_cast<unsigned>(INT32_MAX / ticksPerMillisecond);
+    const unsigned interval            = milliseconds < limit ? milliseconds : limit;
+    asm volatile("msr cntv_tval_el0, %0; msr cntv_ctl_el0, %1; isb"
+                 :
+                 : "r"(interval * ticksPerMillisecond), "r"(1ull)
+                 : "memory");
+    return interval;
 }
 
 /**

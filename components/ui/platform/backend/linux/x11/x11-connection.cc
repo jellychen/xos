@@ -6,7 +6,7 @@
 #include "x11-connection.h"
 
 #include "x11-clipboard.h"
-
+#include "x11-pointer-input.h"
 #include "x11-window.h"
 #include "../backends.h"
 // Xlib's Success macro collides with Common::Result::Success.
@@ -154,6 +154,7 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
                 XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE);
     }
     clipboard_ = std::make_unique<X11Clipboard>(*this);
+    pointer_input_ = std::make_unique<X11PointerInput>(display_, screen_->root);
     RefreshScreens();
 }
 
@@ -270,6 +271,15 @@ void X11Connection::Unregister(xcb_window_t window) noexcept {
  */
 X11Clipboard& X11Connection::Clipboard() noexcept {
     return *clipboard_;
+}
+
+/**
+ * @brief Subscribe the window before it can receive its first pointer event.
+ * @param window Native XID just registered with the X server.
+ * @return True if the connection selected XI2 input for it.
+ */
+bool X11Connection::SelectPointerInput(xcb_window_t window) {
+    return pointer_input_->SelectWindow(window);
 }
 
 /**
@@ -428,6 +438,10 @@ void X11Connection::RefreshScreens() {
  * @param event Borrowed XCB event.
  */
 void X11Connection::Dispatch(XEvent& event) {
+    if (event.type == GenericEvent) {
+        pointer_input_->Dispatch(event.xcookie, *this);
+        return;
+    }
     if (randr_event_base_ >= 0 &&
         (event.type == randr_event_base_ + XCB_RANDR_SCREEN_CHANGE_NOTIFY ||
          event.type == randr_event_base_ + XCB_RANDR_NOTIFY)) {
@@ -441,11 +455,19 @@ void X11Connection::Dispatch(XEvent& event) {
     case UnmapNotify:     xid = static_cast<xcb_window_t>(event.xunmap.window); break;
     case DestroyNotify:   xid = static_cast<xcb_window_t>(event.xdestroywindow.window); break;
     }
-    if (auto entry = windows_.find(xid); entry != windows_.end()) {
-        if (const auto window = entry->second.lock()) {
-            window->Dispatch(event);
-        }
+    if (const auto window = FindWindow(xid)) {
+        window->Dispatch(event);
     }
+}
+
+/**
+ * @brief Retain the current registry entry, when it still owns the target XID.
+ * @param window XID carried by the event.
+ * @return Strong reference for dispatch, or empty when the window has disappeared.
+ */
+std::shared_ptr<X11Window> X11Connection::FindWindow(xcb_window_t window) const {
+    const auto entry = windows_.find(window);
+    return entry == windows_.end() ? nullptr : entry->second.lock();
 }
 
 /**

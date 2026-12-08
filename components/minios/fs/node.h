@@ -1,6 +1,6 @@
 /**
  * @file node.h
- * @brief Fixed-size on-disk inode format for the MiniOS snapshot filesystem.
+ * @brief Compact inode table and payload limits for the MiniOS snapshot filesystem.
  */
 
 #ifndef MINIOS_FS_NODE_H
@@ -10,21 +10,30 @@
 
 namespace XOS::MiniOS::Detail {
 
-// Root occupies entry zero. One regular file uses at most one 4 KiB data block.
-constexpr unsigned kInodeCount = 16;
-constexpr unsigned kNameBytes  = 32;
-constexpr unsigned kFileBytes  = 4096;
-constexpr uint8_t  kRegular    = 1;
-constexpr uint8_t  kDirectory  = 2;
+// Root occupies entry zero. File and symlink payloads share a bounded arena.
+constexpr unsigned kInodeCount   = 64;
+constexpr unsigned kNameBytes    = 32;
+constexpr unsigned kStorageBytes = 256 * 1024;
+constexpr unsigned kFileBlock    = 4096;
+constexpr uint8_t  kRegular      = 1;
+constexpr uint8_t  kDirectory    = 2;
+constexpr uint8_t  kSymbolicLink = 3;
+constexpr unsigned kLinkBytes    = 256;
+
+using FileArena = uint8_t[kStorageBytes];
 
 /**
- * @brief Version-one little-endian inode record stored as nine 512-byte sectors.
+ * @brief Version-two little-endian inode record, separate from the payload bytes.
  */
-struct alignas(512) Inode {
+struct Inode {
     /**
      * @brief Number of meaningful data bytes.
      */
     uint32_t size_;
+    /**
+     * @brief Byte offset into the runtime or snapshot arena, zero for empty entries.
+     */
+    uint32_t data_offset_;
     /**
      * @brief Directory inode index.
      */
@@ -34,7 +43,7 @@ struct alignas(512) Inode {
      */
     uint16_t mode_;
     /**
-     * @brief Zero, regular file, or directory.
+     * @brief Zero, regular file, directory or symbolic link.
      */
     uint8_t kind_;
     /**
@@ -46,12 +55,12 @@ struct alignas(512) Inode {
      */
     char name_[kNameBytes];
     /**
-     * @brief File data with unused bytes cleared.
+     * @brief Reserved on disk, always zero.
      */
-    uint8_t content_[kFileBytes];
+    uint16_t reserved_;
 };
 
-static_assert(sizeof(Inode) == 9 * 512);
+static_assert(sizeof(Inode) == 48);
 
 }  // namespace XOS::MiniOS::Detail
 

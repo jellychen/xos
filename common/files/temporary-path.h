@@ -36,7 +36,9 @@ inline constexpr unsigned int kTemporaryPathAttempts = 64;
  * @return Candidate, invalid_argument for an invalid name or an entropy error.
  */
 [[nodiscard]] Result<std::filesystem::path, std::error_code> NextTemporaryPath(
-    const std::filesystem::path& parent, std::string_view prefix, std::string_view suffix);
+    const std::filesystem::path& parent,
+    std::string_view             prefix,
+    std::string_view             suffix);
 
 }  // namespace XOS::Common::Detail
 

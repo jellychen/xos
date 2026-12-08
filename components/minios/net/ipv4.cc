@@ -5,20 +5,20 @@
 
 #include "net/ipv4.h"
 
+#include "net/dhcp.h"
+#include "net/ipv4-config.h"
 #include "net/local-packet.h"
 #include "net/tcp.h"
 #include "net/udp.h"
 
 #include "abi/syscall.h"
+#include "arch/arm64/clock.h"
 #include "drivers/virtio-net.h"
 #include "net/wire.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// QEMU slirp defaults to a /24 with .2 as its gateway.
-constexpr uint32_t kGateway      = 0x0a000202;
-constexpr uint32_t kNetworkMask  = 0xffffff00;
 constexpr unsigned kEthernet     = 14;
 constexpr unsigned kIpv4         = 20;
 constexpr unsigned kUdpHeader    = 8;
@@ -99,7 +99,7 @@ Neighbor* FindNeighbor(uint32_t ip) noexcept {
  * @param mac Source MAC from an inbound frame.
  */
 void Learn(uint32_t ip, const uint8_t* mac) noexcept {
-    if (ip == 0 || (mac[0] & 1) != 0 || ip == kGuestIpv4) {
+    if (ip == 0 || (mac[0] & 1) != 0 || ip == GetIpv4Config().address_) {
         return;
     }
     Neighbor* neighbor = FindNeighbor(ip);
@@ -138,7 +138,7 @@ void SendArp(uint16_t operation, uint32_t targetIp, const uint8_t* targetMac) no
     arp[5] = 4;
     WriteBe16(arp + 6, operation);
     CopyBytes(arp + 8, GetEthernetAddress(), 6);
-    WriteBe32(arp + 14, kGuestIpv4);
+    WriteBe32(arp + 14, GetIpv4Config().address_);
     if (targetMac != nullptr) {
         CopyBytes(arp + 18, targetMac, 6);
     }
@@ -152,8 +152,9 @@ void SendArp(uint16_t operation, uint32_t targetIp, const uint8_t* targetMac) no
  * @param length Available payload length.
  */
 void ReceiveArp(const uint8_t* bytes, size_t length) noexcept {
-    if (length < kArp || ReadBe16(bytes) != 1 || ReadBe16(bytes + 2) != kIpv4Type ||
-        bytes[4] != 6 || bytes[5] != 4 || ReadBe32(bytes + 24) != kGuestIpv4) {
+    const uint32_t local = GetIpv4Config().address_;
+    if (local == 0 || length < kArp || ReadBe16(bytes) != 1 || ReadBe16(bytes + 2) != kIpv4Type ||
+        bytes[4] != 6 || bytes[5] != 4 || ReadBe32(bytes + 24) != local) {
         return;
     }
     const uint16_t operation = ReadBe16(bytes + 6);
@@ -171,8 +172,13 @@ void ReceiveArp(const uint8_t* bytes, size_t length) noexcept {
  * @param bytes UDP header and payload.
  * @param length IPv4 payload size.
  * @param source IPv4 source address.
+ * @param destination IPv4 destination address.
  */
-void ReceiveUdp(const uint8_t* bytes, size_t length, uint32_t source) noexcept {
+void ReceiveUdp(
+    const uint8_t* bytes,
+    size_t         length,
+    uint32_t       source,
+    uint32_t       destination) noexcept {
     if (length < kUdpHeader) {
         return;
     }
@@ -182,30 +188,39 @@ void ReceiveUdp(const uint8_t* bytes, size_t length, uint32_t source) noexcept {
     }
     if (ReadBe16(bytes + 6) != 0 &&
         FinishChecksum(AccumulateChecksum(
-            Ipv4PseudoSum(source, kGuestIpv4, wireLength, 17), bytes, wireLength)) != 0) {
+            Ipv4PseudoSum(source, destination, wireLength, 17), bytes, wireLength)) != 0) {
+        return;
+    }
+    const uint16_t from = ReadBe16(bytes);
+    const uint16_t to   = ReadBe16(bytes + 2);
+    if (from == kDhcpServerPort && to == kDhcpClientPort) {
+        ReceiveDhcp(destination, bytes + kUdpHeader, wireLength - kUdpHeader);
         return;
     }
     g_datagram |= DeliverDatagram(
-        {source, ReadBe16(bytes)},
-        {kGuestIpv4, ReadBe16(bytes + 2)},
-        bytes + kUdpHeader,
-        wireLength - kUdpHeader);
+        {source, from}, {destination, to}, bytes + kUdpHeader, wireLength - kUdpHeader);
 }
 
 /**
  * @brief Builds a minimal IPv4 header with a valid checksum and DF set.
  * @param ip Writable 20-byte IPv4 header.
+ * @param source IPv4 source address, including zero for DHCP discovery.
  * @param destination IPv4 destination address.
  * @param protocol Protocol number.
  * @param length IPv4 payload bytes.
  */
-void SetIpv4(uint8_t* ip, uint32_t destination, uint8_t protocol, size_t length) noexcept {
+void SetIpv4(
+    uint8_t* ip,
+    uint32_t source,
+    uint32_t destination,
+    uint8_t  protocol,
+    size_t   length) noexcept {
     ip[0] = 0x45;
     ip[8] = 64;
     ip[9] = protocol;
     WriteBe16(ip + 2, static_cast<uint16_t>(kIpv4 + length));
     WriteBe16(ip + 6, 0x4000);
-    WriteBe32(ip + 12, kGuestIpv4);
+    WriteBe32(ip + 12, source);
     WriteBe32(ip + 16, destination);
     WriteBe16(ip + 10, FinishChecksum(AccumulateChecksum(0, ip, kIpv4)));
 }
@@ -228,7 +243,7 @@ void ReceiveIcmp(
     }
     uint8_t frame[kEthernet + kIpv4 + 1480]{};
     SetFrame(frame, mac, kIpv4Type);
-    SetIpv4(frame + kEthernet, source, 1, length);
+    SetIpv4(frame + kEthernet, GetIpv4Config().address_, source, 1, length);
     uint8_t* reply = frame + kEthernet + kIpv4;
     CopyBytes(reply, bytes, length);
     reply[0] = 0;
@@ -255,7 +270,7 @@ void ReceiveFrame(const uint8_t* frame, size_t length) noexcept {
         return;
     }
     if (type != kIpv4Type || length < kIpv4 || (ip[0] >> 4) != 4 || ip[8] == 0 ||
-        (ReadBe16(ip + 6) & 0x3fff) != 0 || ReadBe32(ip + 16) != kGuestIpv4) {
+        (ReadBe16(ip + 6) & 0x3fff) != 0) {
         return;
     }
     const unsigned header = (ip[0] & 0xf) * 4;
@@ -264,14 +279,28 @@ void ReceiveFrame(const uint8_t* frame, size_t length) noexcept {
         FinishChecksum(AccumulateChecksum(0, ip, header)) != 0) {
         return;
     }
-    const uint32_t source = ReadBe32(ip + 12);
-    Learn((source & kNetworkMask) == (kGuestIpv4 & kNetworkMask) ? source : kGateway, frame + 6);
+    const uint32_t source      = ReadBe32(ip + 12);
+    const uint32_t destination = ReadBe32(ip + 16);
+    const uint8_t* data        = ip + header;
+    const size_t   size        = packet - header;
+    if (ip[9] == 17 && size >= kUdpHeader && ReadBe16(data) == kDhcpServerPort &&
+        ReadBe16(data + 2) == kDhcpClientPort) {
+        ReceiveUdp(data, size, source, destination);
+        return;
+    }
+
+    const Ipv4Config& config = GetIpv4Config();
+    if (config.address_ == 0 || destination != config.address_) {
+        return;
+    }
+    const bool onLink = ((source ^ config.address_) & config.mask_) == 0;
+    Learn(onLink ? source : config.router_, frame + 6);
     if (ip[9] == 17) {
-        ReceiveUdp(ip + header, packet - header, source);
+        ReceiveUdp(data, size, source, destination);
     } else if (ip[9] == 1) {
-        ReceiveIcmp(ip + header, packet - header, source, frame + 6);
+        ReceiveIcmp(data, size, source, frame + 6);
     } else if (ip[9] == 6) {
-        ReceiveTcp(source, kGuestIpv4, ip + header, packet - header);
+        ReceiveTcp(source, destination, data, size);
     }
 }
 
@@ -292,6 +321,30 @@ void DrainLocal() noexcept {
     g_local_count = 0;
 }
 
+/**
+ * @brief Wraps a transport packet in Ethernet and IPv4 headers.
+ * @param source Source address, possibly unset during DHCP.
+ * @param destination IPv4 destination.
+ * @param protocol Transport protocol number.
+ * @param payload Borrowed transport bytes.
+ * @param length Bytes to send.
+ * @param mac Next-hop Ethernet address.
+ * @return Zero or EAGAIN when the device cannot queue the frame.
+ */
+int SendFrame(
+    uint32_t       source,
+    uint32_t       destination,
+    uint8_t        protocol,
+    const uint8_t* payload,
+    size_t         length,
+    const uint8_t* mac) noexcept {
+    uint8_t frame[kEthernet + kIpv4 + kIpv4Payload]{};
+    SetFrame(frame, mac, kIpv4Type);
+    SetIpv4(frame + kEthernet, source, destination, protocol, length);
+    CopyBytes(frame + kEthernet + kIpv4, payload, length);
+    return TransmitEthernet(frame, kEthernet + kIpv4 + length) ? 0 : -Abi::kAgain;
+}
+
 }  // namespace
 
 /**
@@ -299,14 +352,29 @@ void DrainLocal() noexcept {
  * @return Whether a socket reader, writer or connection waiter may proceed.
  */
 bool PollNetwork() noexcept {
+    const Ipv4Config before = GetIpv4Config();
     ReceiveEthernet(ReceiveFrame);
+    const uint64_t    dhcpDeadline = PollDhcp();
+    const Ipv4Config& after        = GetIpv4Config();
+    const bool routeChanged = before.address_ != after.address_ || before.mask_ != after.mask_ ||
+                              before.router_ != after.router_;
+    if (routeChanged) {
+        for (Neighbor& neighbor : g_neighbors) {
+            neighbor = {};
+        }
+    }
+
     DrainLocal();
-    bool ready = PollTcp();
+    uint64_t tcpDeadline;
+    bool     ready = PollTcp(tcpDeadline);
     if (g_local_count != 0) {
         DrainLocal();
-        ready |= PollTcp();
+        ready |= PollTcp(tcpDeadline);
     }
-    ready |= g_datagram;
+    SetNetworkDeadline(
+        tcpDeadline != 0 && (dhcpDeadline == 0 || tcpDeadline < dhcpDeadline) ? tcpDeadline
+                                                                              : dhcpDeadline);
+    ready |= g_datagram || routeChanged;
     g_datagram = false;
     return ready;
 }
@@ -331,7 +399,8 @@ int SendIpv4(
     if (length > kIpv4Payload) {
         return -kMessageSize;
     }
-    if (destination == kGuestIpv4 || destination == kLoopbackIpv4) {
+    const Ipv4Config& config = GetIpv4Config();
+    if (destination == kLoopbackIpv4 || (config.address_ != 0 && destination == config.address_)) {
         if (protocol != 6 || source != destination) {
             return -kNetworkUnreachable;
         }
@@ -346,23 +415,21 @@ int SendIpv4(
         CopyBytes(packet.payload_, payload, length);
         return 0;
     }
-    if (GetEthernetAddress() == nullptr || source != kGuestIpv4) {
+    if (GetEthernetAddress() == nullptr || source == 0 || source != config.address_) {
         return -kNetworkUnreachable;
     }
 
-    const uint32_t hop =
-        (destination & kNetworkMask) == (kGuestIpv4 & kNetworkMask) ? destination : kGateway;
+    const bool     onLink = ((destination ^ config.address_) & config.mask_) == 0;
+    const uint32_t hop    = onLink ? destination : config.router_;
+    if (hop == 0) {
+        return -kNetworkUnreachable;
+    }
     const Neighbor* neighbor = FindNeighbor(hop);
     if (neighbor == nullptr) {
         SendArp(1, hop, nullptr);
         return -kAgain;
     }
-
-    uint8_t frame[kEthernet + kIpv4 + kIpv4Payload]{};
-    SetFrame(frame, neighbor->mac_, kIpv4Type);
-    SetIpv4(frame + kEthernet, destination, protocol, length);
-    CopyBytes(frame + kEthernet + kIpv4, payload, length);
-    return TransmitEthernet(frame, kEthernet + kIpv4 + length) ? 0 : -kAgain;
+    return SendFrame(source, destination, protocol, payload, length, neighbor->mac_);
 }
 
 /**
@@ -383,7 +450,11 @@ int SendDatagram(
     if (length > kUdpPayload) {
         return -kMessageSize;
     }
-    if (destination.address_ == kLoopbackIpv4 || destination.address_ == kGuestIpv4) {
+    if (!IsBindable(source.address_)) {
+        return -kNetworkUnreachable;
+    }
+    if (destination.address_ == kLoopbackIpv4 ||
+        (GetIpv4Config().address_ != 0 && destination.address_ == GetIpv4Config().address_)) {
         if (source.address_ == 0) {
             source.address_ = destination.address_;
         }
@@ -391,7 +462,7 @@ int SendDatagram(
         return static_cast<int>(length);
     }
     if (source.address_ == 0) {
-        source.address_ = kGuestIpv4;
+        source.address_ = GetIpv4Config().address_;
     }
     uint8_t udp[kUdpHeader + kUdpPayload]{};
     WriteBe16(udp, source.port_);
@@ -404,6 +475,33 @@ int SendDatagram(
     WriteBe16(udp + 6, checksum != 0 ? checksum : 0xffff);
     const int status = SendIpv4(source.address_, destination.address_, 17, udp, packet);
     return status == 0 ? static_cast<int>(length) : status;
+}
+
+/**
+ * @brief Encodes client DHCP, using a link broadcast before a lease is installed.
+ * @param source Current client IPv4, or zero while unconfigured.
+ * @param destination Server address or 255.255.255.255.
+ * @param payload DHCP message bytes.
+ * @param length Byte count of the message.
+ * @return Zero on transmission or a negative ABI result.
+ */
+int SendDhcpPacket(
+    uint32_t       source,
+    uint32_t       destination,
+    const uint8_t* payload,
+    size_t         length) noexcept {
+    if (GetEthernetAddress() == nullptr || length > kUdpPayload) {
+        return -Abi::kNetworkUnreachable;
+    }
+    uint8_t udp[kUdpHeader + kUdpPayload]{};
+    WriteBe16(udp, kDhcpClientPort);
+    WriteBe16(udp + 2, kDhcpServerPort);
+    WriteBe16(udp + 4, kUdpHeader + length);
+    CopyBytes(udp + kUdpHeader, payload, length);
+    if (destination == kIpv4Broadcast) {
+        return SendFrame(source, destination, 17, udp, kUdpHeader + length, kBroadcast);
+    }
+    return SendIpv4(source, destination, 17, udp, kUdpHeader + length);
 }
 
 }  // namespace XOS::MiniOS::Detail

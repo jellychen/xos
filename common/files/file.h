@@ -22,21 +22,48 @@ namespace XOS::Common {
  * @brief Access available to a file owner.
  */
 enum class FileAccess {
-    READ,        ///< Read-only access.
-    WRITE,       ///< Write-only access at explicit or sequential offsets.
-    READ_WRITE,  ///< Read and write access at explicit or sequential offsets.
-    APPEND,      ///< Write-only access using the operating system's append operation.
+    /**
+     * @brief Read-only access.
+     */
+    READ,
+    /**
+     * @brief Write-only access at explicit or sequential offsets.
+     */
+    WRITE,
+    /**
+     * @brief Read and write access at explicit or sequential offsets.
+     */
+    READ_WRITE,
+    /**
+     * @brief Write-only access using the operating system's append operation.
+     */
+    APPEND,
 };
 
 /**
  * @brief Select how opening a path treats existing and missing entries.
  */
 enum class FileDisposition {
-    OPEN,                ///< Requires an existing file and keeps its contents.
-    CREATE_EXCLUSIVE,    ///< Creates an empty file and fails if the name already exists.
-    OPEN_OR_CREATE,      ///< Opens an existing file or creates an empty file if missing.
-    CREATE_OR_TRUNCATE,  ///< Creates an empty file or truncates an opened regular file.
-    OPEN_TRUNCATED,      ///< Requires an existing regular file and truncates it to zero.
+    /**
+     * @brief Requires an existing file and keeps its contents.
+     */
+    OPEN,
+    /**
+     * @brief Creates an empty file and fails if the name already exists.
+     */
+    CREATE_EXCLUSIVE,
+    /**
+     * @brief Opens an existing file or creates an empty file if missing.
+     */
+    OPEN_OR_CREATE,
+    /**
+     * @brief Creates an empty file or truncates an opened regular file.
+     */
+    CREATE_OR_TRUNCATE,
+    /**
+     * @brief Requires an existing regular file and truncates it to zero.
+     */
+    OPEN_TRUNCATED,
 };
 
 /**
@@ -92,17 +119,32 @@ public:
      * @brief Origins for a logical seek operation.
      */
     enum class Origin {
-        BEGIN,    ///< Offset from the beginning of the file.
-        CURRENT,  ///< Offset from the current logical position.
-        END,      ///< Offset from the current file length.
+        /**
+         * @brief Offset from the beginning of the file.
+         */
+        BEGIN,
+        /**
+         * @brief Offset from the current logical position.
+         */
+        CURRENT,
+        /**
+         * @brief Offset from the current file length.
+         */
+        END,
     };
 
     /**
      * @brief Native whole-file lock modes.
      */
     enum class LockMode {
-        SHARED,     ///< Can coexist with other shared locks.
-        EXCLUSIVE,  ///< Conflicts with other readers and writers taking locks.
+        /**
+         * @brief Can coexist with other shared locks.
+         */
+        SHARED,
+        /**
+         * @brief Conflicts with other readers and writers taking locks.
+         */
+        EXCLUSIVE,
     };
 
     /**
@@ -223,9 +265,8 @@ public:
      * @param output Borrowed writable storage.
      * @return Count and terminal error. A short read with an empty error indicates EOF.
      */
-    [[nodiscard]] FileTransfer ReadAtBestEffort(
-        std::int64_t            offset,
-        std::span<std::uint8_t> output) const noexcept;
+    [[nodiscard]] FileTransfer ReadAtBestEffort(std::int64_t offset, std::span<std::uint8_t> output)
+        const noexcept;
 
     /**
      * @brief Write until the input is consumed or a native transfer fails.
@@ -276,9 +317,8 @@ public:
      * @details Requires WRITE, READ_WRITE, or write_attributes_. Storage precision is determined
      *          by the filesystem. The operation leaves the logical file position unchanged.
      */
-    [[nodiscard]] std::error_code SetTimes(
-        FileTime lastAccessed,
-        FileTime lastModified) const noexcept;
+    [[nodiscard]] std::error_code SetTimes(FileTime lastAccessed, FileTime lastModified)
+        const noexcept;
 
     /**
      * @brief Resize the file without changing the logical position.
@@ -364,8 +404,8 @@ private:
      * @param input Borrowed bytes.
      * @return Count actually written and any terminal error.
      */
-    FileTransfer WriteValidatedBestEffort(
-        std::int64_t offset, std::span<const std::uint8_t> input) const noexcept;
+    FileTransfer WriteValidatedBestEffort(std::int64_t offset, std::span<const std::uint8_t> input)
+        const noexcept;
 
     /**
      * @brief Owned descriptor or system handle, or invalid_handle_.

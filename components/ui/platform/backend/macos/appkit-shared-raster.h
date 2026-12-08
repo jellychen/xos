@@ -57,7 +57,7 @@ public:
 
     /**
      * @brief Record that Core Animation received the published surface.
-     * @pre Called once after setting the native layer contents, before Finish.
+     * @pre Called once after a successful Publish and the ensuing layer transaction, before Finish.
      */
     void ObservePresentation() noexcept;
 
@@ -68,6 +68,9 @@ public:
 
 private:
 
+    /**
+     * @brief Shared ownership of a native image and the Skia wrapper's pixel lease.
+     */
     using Backing = std::shared_ptr<std::remove_pointer_t<IOSurfaceRef>>;
 
     /**

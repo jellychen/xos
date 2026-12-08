@@ -5,9 +5,8 @@
 
 #include "civil-date.h"
 
+#include "common/format/format.h"
 #include "common/time/date.h"
-
-#include <fmt/format.h>
 
 #include <charconv>
 
@@ -53,7 +52,7 @@ std::optional<std::chrono::year_month_day> ParseCivilDate(std::string_view text)
  * @return Canonical date-only string.
  */
 std::string FormatCivilDate(std::chrono::year_month_day date) {
-    return fmt::format(
+    return Common::Format(
         "{:04}-{:02}-{:02}", int(date.year()), unsigned(date.month()), unsigned(date.day()));
 }
 

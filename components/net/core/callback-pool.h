@@ -6,7 +6,7 @@
 #ifndef NXR_NET_DETAIL_CALLBACK_POOL_H
 #define NXR_NET_DETAIL_CALLBACK_POOL_H
 
-#include "payload-budget.h"
+#include "payload-reservation.h"
 
 #include <cstddef>
 #include <functional>
@@ -36,6 +36,18 @@ public:
      * @return Borrowed process-wide capture callback state.
      */
     static CallbackPool& Capture();
+
+    /**
+     * @brief Access SSDP callback dispatch through the shared worker.
+     * @return Borrowed process-wide SSDP callback state.
+     */
+    static CallbackPool& Ssdp();
+
+    /**
+     * @brief Create an empty reservation against this protocol's callback budget.
+     * @return Reservation that releases any charged bytes on destruction.
+     */
+    [[nodiscard]] PayloadReservation MakePayloadReservation() noexcept;
 
     /**
      * @brief Reserve space for callback payload data before dispatch.

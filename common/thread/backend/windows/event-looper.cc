@@ -1,5 +1,5 @@
 /**
- * @file windows-event-looper.cc
+ * @file event-looper.cc
  * @brief Drives Win32 window messages and the native task and timer adapter.
  */
 
@@ -96,9 +96,18 @@ public:
 
 private:
 
-    WindowsRunLoop    loop_;  ///< Message-only window and the existing Win32 timing bridge.
-    HANDLE            stop_ = nullptr;   ///< Manual-reset event for an owned pump.
-    std::atomic<bool> stopping_{false};  ///< Quit request checked before processing messages.
+    /**
+     * @brief Message-only window and the existing Win32 timing bridge.
+     */
+    WindowsRunLoop loop_;
+    /**
+     * @brief Manual-reset event for an owned pump.
+     */
+    HANDLE stop_ = nullptr;
+    /**
+     * @brief Quit request checked before processing messages.
+     */
+    std::atomic<bool> stopping_{false};
 };
 
 }  // namespace

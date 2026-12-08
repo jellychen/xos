@@ -109,7 +109,7 @@ private:
  * @brief Construct the portable POSIX queue.
  * @return Owned poll queue.
  */
-std::unique_ptr<Readiness> CreateReadiness() {
+std::unique_ptr<Readiness> CreatePollReadiness() {
     return std::make_unique<PollQueue>();
 }
 

@@ -64,8 +64,8 @@ void PackVisibilityTree(std::span<OccluderBounds> leaves, std::vector<glm::vec4>
  * @param draw Recorded draw item to encode.
  */
 const MeshLitParameters* Surface(const Draw& draw) noexcept {
-    const auto* standard = draw.material_.Standard();
-    return standard ? static_cast<const MeshLitParameters*>(standard) : draw.material_.Phong();
+    const auto* standard = draw.Material().Standard();
+    return standard ? static_cast<const MeshLitParameters*>(standard) : draw.Material().Phong();
 }
 
 /**
@@ -75,7 +75,7 @@ const MeshLitParameters* Surface(const Draw& draw) noexcept {
  * @return True when this draw can contribute rigid opaque emissive geometry.
  */
 bool RigidOpaque(const Draw& draw, const MeshLitParameters* surface) noexcept {
-    const auto& unlit = draw.material_.unlit_;
+    const auto& unlit = draw.Material().unlit_;
     // A wireframe has no triangle area for world-space radiance or occlusion.
     return draw.Topology() == PrimitiveTopology::TRIANGLES && draw.geometry_->LocalBounds() &&
            draw.Palette().empty() && draw.Morph().empty() &&
@@ -127,7 +127,7 @@ EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
         const auto& draw    = opaque[index];
         const auto* surface = Surface(draw);
         // Masked color can still block visibility but must not seed indirect radiance.
-        if (!draw.material_.color_write_ || !surface || surface->emissive_map_ ||
+        if (!draw.Material().color_write_ || !surface || surface->emissive_map_ ||
             !RigidOpaque(draw, surface)) {
             continue;
         }
@@ -170,7 +170,7 @@ EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
     // their volume.
     for (const auto& draw : opaque) {
         const auto count = TriangleCount(draw);
-        if (!RigidOpaque(draw, draw.material_.Surface()) || count == 0 ||
+        if (!RigidOpaque(draw, draw.Material().Surface()) || count == 0 ||
             count > maxOccluderTriangles - triangles.size() / 3 ||
             bounds.size() == maxOccluderMeshes) {
             continue;

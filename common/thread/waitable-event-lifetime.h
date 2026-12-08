@@ -28,7 +28,15 @@ struct WaitableEventLifetime {
     }
 
     // Acquire the lifetime lock before the event mutex when both are needed.
-    std::mutex     mutex_;
+
+    /**
+     * @brief Serializes event access by watchers with detachment in the event destructor.
+     */
+    std::mutex mutex_;
+
+    /**
+     * @brief Borrowed event pointer cleared under the mutex before the event is destroyed.
+     */
     WaitableEvent* event_;
 };
 

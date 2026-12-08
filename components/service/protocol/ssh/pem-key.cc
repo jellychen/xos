@@ -4,14 +4,16 @@
  */
 
 #include "pem-key.h"
+#include "../../identity-bytes.h"
 
 #include "../../../../common/functional/scope-exit.h"
 #include "../../../../common/strings/base64.h"
 
-#include <fstream>
-
 namespace XOS::Service::Detail {
 namespace {
+
+constexpr std::string_view kPemStart = "-----BEGIN EC PRIVATE KEY-----";
+constexpr std::string_view kPemEnd   = "-----END EC PRIVATE KEY-----";
 
 /**
  * @brief Read one DER tag and its minimally encoded definite length.
@@ -53,28 +55,22 @@ bool ReadDer(std::string_view& bytes, unsigned char tag, std::string_view& value
 /**
  * @brief Route PEM identities through the SSH EC key loader.
  * @param identity Requested host credentials.
- * @return True for a PEM identity path.
+ * @return True for SEC1 PEM bytes or a PEM identity path.
  */
 bool IsPemHostKey(const TlsOptions& identity) {
-    const auto type = identity.identity_.extension();
-    return identity.windows_thumbprint_.empty() && (type == ".pem" || type == ".key");
-}
-
-/**
- * @brief Securely overwrite the bounded PEM and DER working storage.
- * @param data Writable memory.
- * @param size Number of bytes.
- */
-void ClearHostKey(void* data, std::size_t size) noexcept {
-    auto* bytes = static_cast<volatile unsigned char*>(data);
-    for (std::size_t index = 0; index < size; ++index) {
-        bytes[index] = 0;
+    if (!identity.windows_thumbprint_.empty()) {
+        return false;
     }
+    if (!identity.identity_bytes_.empty()) {
+        return identity.identity_bytes_.starts_with(kPemStart);
+    }
+    const auto type = identity.identity_.extension();
+    return type == ".pem" || type == ".key";
 }
 
 /**
  * @brief Decode the named P-256 curve, private scalar and uncompressed SEC1 point.
- * @param identity File of an unencrypted SEC1 private key.
+ * @param identity Unencrypted SEC1 private key.
  * @param error Receives the setup error.
  * @return Key bytes in X9.63 private-key format.
  */
@@ -83,33 +79,24 @@ std::vector<unsigned char> ReadPemHostKey(const TlsOptions& identity, std::error
         error = std::make_error_code(std::errc::invalid_argument);
         return {};
     }
-    std::ifstream file(identity.identity_, std::ios::binary | std::ios::ate);
-    const auto    size = file.tellg();
-    if (size <= 0 || size > 8192) {
-        error = std::make_error_code(std::errc::io_error);
-        return {};
-    }
-    std::string       pem(static_cast<std::size_t>(size), '\0');
+    std::string       storage;
     std::string       encoded;
     Common::ScopeExit clear([&]() noexcept {
-        ClearHostKey(pem.data(), pem.size());
-        ClearHostKey(encoded.data(), encoded.size());
+        ClearIdentityBytes(storage.data(), storage.size());
+        ClearIdentityBytes(encoded.data(), encoded.size());
     });
-    file.seekg(0);
-    if (!file.read(pem.data(), static_cast<std::streamsize>(pem.size()))) {
-        error = std::make_error_code(std::errc::io_error);
+    const auto pem = ReadIdentityBytes(identity, 8192, storage, error);
+    if (pem.empty()) {
         return {};
     }
-    constexpr std::string_view kStart = "-----BEGIN EC PRIVATE KEY-----";
-    constexpr std::string_view kEnd   = "-----END EC PRIVATE KEY-----";
-    const auto                 end    = pem.find(kEnd);
-    if (!pem.starts_with(kStart) || end <= kStart.size() || end == pem.npos ||
-        pem.find_first_not_of(" \t\r\n", end + kEnd.size()) != pem.npos) {
+    const auto end = pem.find(kPemEnd);
+    if (!pem.starts_with(kPemStart) || end == pem.npos || end <= kPemStart.size() ||
+        pem.find_first_not_of(" \t\r\n", end + kPemEnd.size()) != pem.npos) {
         error = std::make_error_code(std::errc::invalid_argument);
         return {};
     }
-    encoded.reserve(end - kStart.size());
-    for (const char ch : std::string_view(pem).substr(kStart.size(), end - kStart.size())) {
+    encoded.reserve(end - kPemStart.size());
+    for (const char ch : pem.substr(kPemStart.size(), end - kPemStart.size())) {
         if (ch != '\r' && ch != '\n') {
             encoded.push_back(ch);
         }
@@ -120,7 +107,7 @@ std::vector<unsigned char> ReadPemHostKey(const TlsOptions& identity, std::error
         return {};
     }
     auto&             der = decoded.GetValue();
-    Common::ScopeExit clearDer([&]() noexcept { ClearHostKey(der.data(), der.size()); });
+    Common::ScopeExit clearDer([&]() noexcept { ClearIdentityBytes(der.data(), der.size()); });
     std::string_view  input(reinterpret_cast<const char*>(der.data()), der.size());
     std::string_view  sequence;
     std::string_view  version;

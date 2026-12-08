@@ -259,7 +259,11 @@ private:
     /**
      * @brief Parsed root and the diagnostic used if parsing stops early.
      */
-    Value     root_;
+    Value root_;
+
+    /**
+     * @brief Diagnostic returned if parsing stops before a complete value is produced.
+     */
     JsonError error_{0, "Invalid JSON document"};
 };
 

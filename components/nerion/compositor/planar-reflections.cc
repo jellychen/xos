@@ -95,9 +95,12 @@ void BindCapture(
     const PlanarCapture&    capture,
     const ReflectorOptions& options,
     glm::vec3               toEye) {
-    auto& item            = frame.draws_[receiver];
-    item.reflection_      = capture.target_;
-    item.material_.color_ = options.color_;
+    auto& item = frame.draws_[receiver];
+    item.reflection_ = capture.target_;
+    // A reflected capture owns its final tint independently of the scene material snapshot.
+    auto material = item.Material();
+    material.color_ = options.color_;
+    item.material_ = std::move(material);
     if (const auto& fade = options.depth_fade_) {
         // The plane and homogeneous W rows recover height even with oblique near clipping.
         const auto  rows       = glm::transpose(capture.inverse_);

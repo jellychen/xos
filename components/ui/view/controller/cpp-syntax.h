@@ -72,6 +72,22 @@ struct CppContinuation {
 void IndexCppContinuations(std::u16string_view text, std::vector<CppContinuation>& spans);
 
 /**
+ * @brief Refresh a changed region and reuse lexical spans beyond an unchanged line boundary.
+ * @param text Committed source after the change.
+ * @param first Unchanged physical line start before the change.
+ * @param oldEnd Following physical line start or document end before the change.
+ * @param newEnd Position of the same boundary after the change.
+ * @param spans Existing continuation index for the previous text.
+ * @return True when the indexes are synchronized at both ends and were updated.
+ */
+[[nodiscard]] bool UpdateCppContinuations(
+    std::u16string_view           text,
+    std::size_t                   first,
+    std::size_t                   oldEnd,
+    std::size_t                   newEnd,
+    std::vector<CppContinuation>& spans);
+
+/**
  * @brief Emit styled spans in source order, leaving every intervening character unchanged.
  * @param text Text of one visible block.
  * @param context Closing delimiter inherited from the preceding source, or empty.

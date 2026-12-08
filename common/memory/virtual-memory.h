@@ -91,10 +91,26 @@ private:
     void Reset() noexcept;
 
     // These fields track native ownership, logical length and the currently enforced access.
-    void*       address_   = nullptr;
-    std::size_t size_      = 0;
+
+    /**
+     * @brief Base address of the owned native allocation, null in the empty state.
+     */
+    void* address_ = nullptr;
+
+    /**
+     * @brief Requested byte length exposed through the public view.
+     */
+    std::size_t size_ = 0;
+
+    /**
+     * @brief Page-aligned allocation size used for protection changes and release.
+     */
     std::size_t allocated_ = 0;
-    bool        writable_  = false;
+
+    /**
+     * @brief Whether the allocated pages currently allow writes.
+     */
+    bool writable_ = false;
 };
 
 }  // namespace XOS::Common

@@ -121,9 +121,21 @@ private:
     }
 
     // Target lifetime is external. Factory operations serialize changes to the generation.
-    T* const                                           target_;
+
+    /**
+     * @brief Borrowed target address that must outlive this factory.
+     */
+    T* const target_;
+
+    /**
+     * @brief Shared validity flag for the current set of issued weak pointers.
+     */
     mutable std::shared_ptr<Detail::WeakReferenceFlag> generation_;
-    bool                                               doomed_ = false;
+
+    /**
+     * @brief Whether invalidation permanently disabled issuing further pointers.
+     */
+    bool doomed_ = false;
 };
 
 }  // namespace XOS::Common

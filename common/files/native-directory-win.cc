@@ -109,10 +109,14 @@ struct NativeDirectory::Cursor {
     alignas(FILE_ID_BOTH_DIR_INFO) std::array<std::byte, 16 * 1024> buffer_;
 
     /**
-     * @brief Byte indices of the current and next buffered records. Buffer size requests a refill.
+     * @brief Byte index of the current directory record within the native batch.
      */
     std::size_t current_ = 0;
-    std::size_t next_    = buffer_.size();
+
+    /**
+     * @brief Byte index of the next record. The buffer size marks a batch that needs refilling.
+     */
+    std::size_t next_ = buffer_.size();
 
     /**
      * @brief Restore the length-delimited name to a terminated string for native glob matching.

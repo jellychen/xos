@@ -105,10 +105,26 @@ private:
         conditional_t<std::is_move_constructible_v<Value>, std::vector<Value>, std::deque<Value>>;
 
     // The mutex protects the unfinished arrivals, accumulated values and completion target.
-    std::mutex  mutex_;
+
+    /**
+     * @brief Serializes arrivals and transfer of the completion callback.
+     */
+    std::mutex mutex_;
+
+    /**
+     * @brief Number of accepted arrivals still required to complete the barrier.
+     */
     std::size_t remaining_;
-    Storage     results_;
-    Completion  done_;
+
+    /**
+     * @brief Stored callback arguments, passed to completion after the final arrival.
+     */
+    Storage results_;
+
+    /**
+     * @brief Owns the one-shot completion until the final arrival takes it.
+     */
+    Completion done_;
 };
 
 }  // namespace Detail

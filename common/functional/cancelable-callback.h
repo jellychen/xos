@@ -160,8 +160,20 @@ private:
     }
 
     // Sequence identity, current target, and weak factory destroyed before the target.
-    const std::uint64_t                        sequence_ = CurrentSequenceToken();
-    mutable CallbackType                       callback_;
+
+    /**
+     * @brief Sequence token used to enforce access on the owning sequence.
+     */
+    const std::uint64_t sequence_ = CurrentSequenceToken();
+
+    /**
+     * @brief Current callback retained until cancellation, reset, or one-shot dispatch.
+     */
+    mutable CallbackType callback_;
+
+    /**
+     * @brief Invalidates outstanding wrappers before the stored callback is released.
+     */
     mutable WeakPtrFactory<CancelableCallback> factory_{this};
 };
 

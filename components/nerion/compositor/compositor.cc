@@ -965,12 +965,12 @@ void Compositor::AppendContent(
                 first +
                 static_cast<std::size_t>(
                     std::ranges::find_if(
-                        draws, [](const Draw& draw) { return draw.material_.Transparent(); }) -
+                        draws, [](const Draw& draw) { return draw.Material().Transparent(); }) -
                     draws.begin()));
             const auto opaque = draws.first(opaqueEnd - first);
             if (reflections &&
                 (reflections->strength_ == 0 || !std::ranges::any_of(opaque, [](const Draw& draw) {
-                     const auto* material = draw.material_.Standard();
+                     const auto* material = draw.Material().Standard();
                      // The shader fades out by 0.72. Allow guide quantization and keep any
                      // material whose texture could lower its authored roughness.
                      return material &&
@@ -980,7 +980,7 @@ void Compositor::AppendContent(
             }
             const bool lit =
                 (indirect || occlusion) &&
-                std::ranges::any_of(opaque, [](const Draw& draw) { return draw.material_.Lit(); });
+                std::ranges::any_of(opaque, [](const Draw& draw) { return draw.Material().Lit(); });
             if (indirect && (indirect->strength_ == 0 || !lit)) {
                 indirect.reset();
             }

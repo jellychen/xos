@@ -9,7 +9,7 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Constant-buffer layout matching RasterInstance on the CPU.
+ * @brief Device-buffer layout matching RasterInstance on the CPU.
  */
 inline constexpr auto metalMeshInstances = R"msl(
 struct NxrRasterInstance { float4x4 transform; float4x4 model; float4x4 normal; float4 tint; };

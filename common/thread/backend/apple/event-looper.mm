@@ -60,10 +60,22 @@ public:
 
 private:
 
-    AppleRunLoop       loop_;             ///< Sources and native timer registered on this thread.
-    const bool         owned_;            ///< True when Common drives the native loop.
-    std::atomic<bool>  stopping_{false};  ///< Cross-thread stop flag for the owned pump.
-    AppleEventLoopPump pump_;             ///< Default-mode dispatcher and stop signal.
+    /**
+     * @brief Sources and native timer registered on this thread.
+     */
+    AppleRunLoop loop_;
+    /**
+     * @brief True when Common drives the native loop.
+     */
+    const bool owned_;
+    /**
+     * @brief Cross-thread stop flag for the owned pump.
+     */
+    std::atomic<bool> stopping_{false};
+    /**
+     * @brief Default-mode dispatcher and stop signal.
+     */
+    AppleEventLoopPump pump_;
 };
 
 }  // namespace

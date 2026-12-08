@@ -46,9 +46,19 @@ struct TaskQueueBucket {
      */
     using SequencedTasks = std::map<Key, SequencedTask>;
 
-    // Ordinary tasks, all sequence tasks, and the dispatchable subset of sequence tasks.
-    PlainTasks     tasks_;
+    /**
+     * @brief Unsequenced tasks ordered by deadline and submission order.
+     */
+    PlainTasks tasks_;
+
+    /**
+     * @brief Callbacks whose eligibility is determined by their logical sequence.
+     */
     SequencedTasks sequenced_tasks_;
+
+    /**
+     * @brief Index of currently dispatchable sequence heads ordered by deadline and sequence key.
+     */
     ReadySequences ready_sequences_;
 };
 

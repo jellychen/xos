@@ -5,6 +5,7 @@
 
 #include "transforms.h"
 #include "../adapter/raster-material.h"
+#include "../adapter/draw-material-pool.h"
 #include "../adapter/morph-deltas.h"
 #include "../core/parallel-work.h"
 #include "../renderable/gaussian-splats.h"
@@ -31,6 +32,7 @@
 #include "camera/reflected.h"
 #include "light/point.h"
 #include "light/probe.h"
+#include "light/rect-area.h"
 #include "light/spot.h"
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -48,9 +50,13 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 
 namespace XOS::Nerion::Detail {
 namespace {
+
+/** @brief Half-open range of frame-local draw indices. */
+using DrawInterval = std::pair<std::size_t, std::size_t>;
 
 /**
  * @brief Keep override inputs in traversal order while the authored draw packets are sorted.
@@ -62,9 +68,9 @@ struct CameraMaterial {
     const MeshMaterial* material_{};
 
     /**
-     * @brief Per-placement RGB instance color and inherited node opacity, only for replacements.
+     * @brief Pending camera material snapshots. One entry can serve every placement in a group.
      */
-    std::vector<glm::vec4> placements_;
+    std::vector<DrawMaterial> overrides_;
 
     /**
      * @brief Find the camera replacement for an authored material.
@@ -76,17 +82,32 @@ struct CameraMaterial {
     }
 
     /**
-     * @brief Retain values needed when applying the replacement after queue sorting.
-     * @param draw Packet whose material still describes the original queue.
+     * @brief Freeze a replacement for a draw group while leaving its queue material intact.
+     * @param geometry Source topology selecting whether the material uses Alpha Hash.
      * @param opacity Product of node and ancestor opacity.
-     * @param tint Instance tint, white for ordinary draws.
+     * @return One-based snapshot index for each placement that will adopt it.
      */
-    void Record(Draw& draw, float opacity, Vec3 tint = {1, 1, 1}) {
-        if (placements_.size() == std::numeric_limits<unsigned>::max()) {
-            throw std::length_error("Too many camera material placements");
+    [[nodiscard]] unsigned Add(const Geometry& geometry, float opacity) {
+        if (overrides_.size() == std::numeric_limits<unsigned>::max()) {
+            throw std::length_error("Too many camera material groups");
         }
-        placements_.emplace_back(tint.x_, tint.y_, tint.z_, opacity);
-        draw.override_placement_ = static_cast<unsigned>(placements_.size());
+        MeshMaterial snapshot = *material_;
+        snapshot.opacity_ = material_->Opacity() * opacity;
+        // Auxiliary output shaders and native lines select their own coverage rules.
+        snapshot.alpha_hash_ = material_->alpha_hash_ &&
+            geometry.Topology() == PrimitiveTopology::TRIANGLES && !material_->Depth() &&
+            !material_->Normal() && !material_->Shadow() && !material_->SpriteSettings();
+        overrides_.emplace_back(std::move(snapshot));
+        return static_cast<unsigned>(overrides_.size());
+    }
+
+    /**
+     * @brief Freeze a replacement for a one-packet primitive such as a line or sprite.
+     * @param draw Packet whose material still describes the authored camera queue.
+     * @param opacity Product of node and ancestor opacity.
+     */
+    void Record(Draw& draw, float opacity) {
+        draw.override_material_ = Add(*draw.geometry_, opacity);
     }
 
     /**
@@ -95,7 +116,7 @@ struct CameraMaterial {
      * @return Original or override surface settings.
      */
     [[nodiscard]] const MeshMaterial& Surface(const Draw& draw) const noexcept {
-        return draw.override_placement_ ? *material_ : draw.material_;
+        return draw.override_material_ ? *material_ : draw.Material();
     }
 
     /**
@@ -103,18 +124,8 @@ struct CameraMaterial {
      * @param draw Projected camera packet, after sorting and preserving its shadow geometry.
      */
     void Apply(Draw& draw) const {
-        const auto& placement    = placements_[draw.override_placement_ - 1];
-        draw.override_placement_ = 0;
-        draw.material_           = *material_;
-        draw.material_.opacity_  = material_->Opacity() * placement.w;
-        draw.material_.color_.r_ *= placement.x;
-        draw.material_.color_.g_ *= placement.y;
-        draw.material_.color_.b_ *= placement.z;
-        // Auxiliary output shaders and native lines use their own coverage rules.
-        draw.material_.alpha_hash_ = material_->alpha_hash_ &&
-            draw.geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
-            !material_->Depth() && !material_->Normal() && !material_->Shadow() &&
-            !material_->SpriteSettings();
+        draw.material_ = overrides_[draw.override_material_ - 1];
+        draw.override_material_ = 0;
         draw.line_depth_write_ = material_->DepthWrite();
         // A debug material shades the mirror's plane directly. It needs no secondary camera.
         draw.reflector_ = nullptr;
@@ -223,15 +234,15 @@ void PackRasterMaterials(
     std::array<unsigned, 16>                                        unprojectedBlocks{};
     std::unordered_map<const ClippingPlane*, std::array<unsigned, 16>> cameraBlocks;
     for (auto& draw : draws) {
-        const auto& settings  = draw.material_.clipping_;
+        const auto& settings  = draw.Material().clipping_;
         const auto  planes    = clippingEnabled ? settings.Planes() : std::span<const ClippingPlane>{};
         const bool  coverage  = draw.AlphaToCoverage();
-        const bool  alphaHash = draw.material_.alpha_hash_;
+        const bool  alphaHash = draw.Material().alpha_hash_;
         if (planes.empty() && !coverage && !alphaHash) {
             continue;
         }
         const bool blending =
-            (coverage || alphaHash) && draw.material_.RasterBlendMode() != MaterialBlendMode::NONE;
+            (coverage || alphaHash) && draw.Material().RasterBlendMode() != MaterialBlendMode::NONE;
         const bool     intersection = !planes.empty() && settings.clip_intersection_;
         const unsigned variant =
             unsigned(intersection) + 2u * unsigned(coverage) + 4u * unsigned(blending) +
@@ -261,7 +272,7 @@ void PackRasterMaterials(
     std::unordered_map<unsigned, unsigned> lightBlocks;
     for (std::size_t caster = 0; caster < shadows->casters_.size(); ++caster) {
         const auto& draw     = draws[shadows->casters_[caster] - globalOffset];
-        const auto& settings = draw.material_.clipping_;
+        const auto& settings = draw.Material().clipping_;
         if (!settings.clip_shadows_ || settings.Planes().empty()) {
             continue;
         }
@@ -389,14 +400,51 @@ unsigned AddLight(
     SceneLighting& lighting, glm::vec4 placement, Color tint, float intensity, float decay = 2) {
     // The last component of the view's camera vector stores the current light count.
     const auto index = static_cast<unsigned>(lighting.camera_.w);
-    if (index == SceneLighting::capacity_) {
-        throw std::length_error("A view supports up to 64 punctual lights");
+    if (index + static_cast<unsigned>(lighting.environment_.w) == SceneLighting::capacity_) {
+        throw std::length_error("A view supports up to 64 punctual and rectangular lights");
     }
     lighting.lights_[index] = placement;
     lighting.energy_[index] = glm::vec4{tint.r_, tint.g_, tint.b_, 0} * intensity;
     lighting.light_decay_[index / 4][index % 4] = std::isfinite(decay) ? decay : 2.0f;
     ++lighting.camera_.w;
     return index;
+}
+
+/**
+ * @brief Record a rectangular emitter without increasing the lit view's uniform allocation.
+ * @param light Visible rectangular light contributing to the current camera.
+ * @param world Node-to-world transform used to place and orient the rectangle.
+ * @param lighting View data with punctual lights at the front and rectangles at the back.
+ */
+void AddRectAreaLight(const RectAreaLight& light, const Matrix& world, SceneLighting& lighting) {
+    const glm::vec3 x{world[0]}, y{world[1]}, center{world[3]};
+    const float xx = glm::dot(x, x), yy = glm::dot(y, y);
+    // Scale is removed from the authored axes, as width and height are already world extents.
+    if (!(light.intensity_ > 0 && light.width_ > 0 && light.height_ > 0 && xx > 0 && yy > 0) ||
+        !std::isfinite(light.intensity_) || !std::isfinite(light.width_) ||
+        !std::isfinite(light.height_) || !std::isfinite(xx) || !std::isfinite(yy) ||
+        !std::isfinite(glm::dot(center, center))) {
+        return;
+    }
+    const auto xAxis = x / std::sqrt(xx);
+    const auto yAxis = y / std::sqrt(yy);
+    // A singular parent transform can collapse the two axes onto one line.
+    const auto emittingNormal = glm::cross(xAxis, yAxis);
+    if (!(glm::dot(emittingNormal, emittingNormal) > 0)) {
+        return;
+    }
+    const auto width  = xAxis * (0.5f * light.width_);
+    const auto height = yAxis * (0.5f * light.height_);
+    const auto count = static_cast<unsigned>(lighting.environment_.w);
+    if (count + static_cast<unsigned>(lighting.camera_.w) == SceneLighting::capacity_) {
+        throw std::length_error("A view supports up to 64 punctual and rectangular lights");
+    }
+    const auto index = SceneLighting::capacity_ - 1 - count;
+    const auto tint  = glm::vec3{light.color_.r_, light.color_.g_, light.color_.b_};
+    lighting.lights_[index] = {center, width.x};
+    lighting.energy_[index] = {tint * light.intensity_, width.y};
+    lighting.cones_[index]  = {height, width.z};
+    ++lighting.environment_.w;
 }
 
 /**
@@ -609,6 +657,8 @@ void CollectLight(
                     ShadowView(origin, direction);
             }
         }
+    } else if (const auto* light = dynamic_cast<const RectAreaLight*>(&node)) {
+        AddRectAreaLight(*light, world, lighting);
     } else if (const auto* light = dynamic_cast<const AmbientLight*>(&node)) {
         // Ambient lights contribute indirectly and need no punctual light slot.
         const auto tint = light->color_;
@@ -723,6 +773,39 @@ std::optional<Matrix> SpriteModel(
 }
 
 /**
+ * @brief Expand one opaque group into final placement packets in authored order.
+ * @param prototype Common geometry, color, deformation and ordering snapshot.
+ * @param placements Entire visible active prefix, with no independent pose overrides.
+ * @param world Mesh-local to world transform before applying each placement.
+ * @param projection World-to-clip matrix for the current View.
+ * @param draws Frame output that receives the new packets.
+ * @param projected Ranges whose clip matrices are already resolved.
+ */
+void AppendSharedInstances(
+    const Draw&                      prototype,
+    std::span<const MeshInstance>    placements,
+    const Matrix&                    world,
+    const Matrix&                    projection,
+    std::vector<Draw>&               draws,
+    std::vector<DrawInterval>&       projected) {
+    const auto first = draws.size();
+    draws.resize(first + placements.size(), prototype);
+    const auto fill = [&](std::size_t begin, std::size_t end) {
+        // Each worker fills disjoint records. The snapshot and authored slots are read-only.
+        for (auto index = begin; index < end; ++index) {
+            const auto& instance = placements[index];
+            auto&       item     = draws[first + index];
+            // Preserve the rounding order used when recording placements individually.
+            item.model_         = world * glm::make_mat4(instance.matrix_.data());
+            item.transform_     = projection * item.model_;
+            item.instance_tint_ = instance.color_;
+        }
+    };
+    ParallelForRanges(std::size_t{0}, placements.size(), 512, fill);
+    projected.emplace_back(first, draws.size());
+}
+
+/**
  * @brief Traverse visible nodes parent-first to capture transforms, meshes, and lights.
  * @param node Scene or imported asset node being processed.
  * @param parent Parent node or asset element containing this object.
@@ -731,12 +814,14 @@ std::optional<Matrix> SpriteModel(
  * @param previousLods Accepted selections from the same retained View.
  * @param nextLods Selection history staged by this traversal.
  * @param draws Recorded draw commands to process.
+ * @param projected Opaque instance intervals that already carry final clip transforms.
  * @param lighting Lighting inputs used for the current pass.
  * @param shadows Shadow resources or configuration for the scene.
  * @param frustum Conservative camera culling planes, when offscreen geometry can be skipped.
  * @param lineCulling Conservative lateral coverage of thick screen-space strokes.
  * @param pointCulling Conservative coverage of point sprites in this View.
- * @param cameraMaterial Deferred camera replacement and per-placement inputs.
+ * @param cameraMaterial Deferred replacement snapshots and instance coverage inputs.
+ * @param materialPool Stable storage for authored mesh group snapshots.
  * @param targetSize Full physical raster extent for projecting Gaussian covariance.
  * @param groupOrder Priority inherited from the closest Group on one of the camera's layers.
  * @param coverageOnly Whether to collect drawable silhouettes independently of opacity.
@@ -744,24 +829,26 @@ std::optional<Matrix> SpriteModel(
  * @param selectedLevel Whether a multi-level LOD selected this subtree's root for the camera.
  */
 void Collect(
-    const Object3D&        node,
-    const Matrix&          parent,
-    float                  parentOpacity,
-    const Camera&          camera,
-    const LodHistory&      previousLods,
-    LodHistory&            nextLods,
-    std::vector<Draw>&     draws,
-    SceneLighting&         lighting,
-    ShadowPlan*            shadows,
-    const CameraFrustum*   frustum,
-    const WideLineCulling& lineCulling,
-    const PointCulling&    pointCulling,
-    CameraMaterial&        cameraMaterial,
-    PixelSize              targetSize,
-    float                  groupOrder,
-    bool                   coverageOnly,
-    bool                   reflected,
-    bool                   selectedLevel = false) {
+    const Object3D&           node,
+    const Matrix&             parent,
+    float                     parentOpacity,
+    const Camera&             camera,
+    const LodHistory&         previousLods,
+    LodHistory&               nextLods,
+    std::vector<Draw>&        draws,
+    std::vector<DrawInterval>& projected,
+    SceneLighting&            lighting,
+    ShadowPlan*               shadows,
+    const CameraFrustum*      frustum,
+    const WideLineCulling&    lineCulling,
+    const PointCulling&       pointCulling,
+    CameraMaterial&           cameraMaterial,
+    DrawMaterialPool&         materialPool,
+    PixelSize                 targetSize,
+    float                     groupOrder,
+    bool                      coverageOnly,
+    bool                      reflected,
+    bool                      selectedLevel = false) {
     if (!node.visible_ && !selectedLevel) {
         return;
     }
@@ -774,7 +861,8 @@ void Collect(
     // Resolve the transform and opacity for children once, including non-mesh group nodes.
     const Matrix world       = parent * LocalTransform(node);
     const float  nodeOpacity = parentOpacity * node.Opacity();
-    if (const auto* mesh = dynamic_cast<const Mesh*>(&node); mesh && match) {
+    const auto* mesh = dynamic_cast<const Mesh*>(&node);
+    if (mesh && match) {
         const auto* mirror      = dynamic_cast<const Reflector*>(mesh);
         const auto& geometry    = mesh->GetGeometry();
         const auto  selected    = geometry->GetDrawRange();
@@ -814,21 +902,7 @@ void Collect(
                 }
                 commonBounds = &inheritedBounds;
             }
-            const auto append = [&](const Matrix& model, Vec3 tint, std::size_t instanceGroup,
-                                    std::size_t slot, std::span<const float> slotWeights,
-                                    bool fineCull) {
-                const bool overridesMorph = !slotWeights.empty();
-                if (fineCull) {
-                    // Exclude invisible placements before allocating pose records or draw items.
-                    if (overridesMorph) {
-                        const auto bounds = geometry->TriangleBoundsForMorph(slotWeights);
-                        if (bounds && frustum->Excludes(*bounds, model)) {
-                            return;
-                        }
-                    } else if (*commonBounds && frustum->Excludes(**commonBounds, model)) {
-                        return;
-                    }
-                }
+            const auto preparePose = [&] {
                 if (!pose) {
                     pose = DrawPose::Make(
                         mesh->skin_ && !depthMirror ? JointPalette(*mesh->skin_, world)
@@ -836,6 +910,91 @@ void Collect(
                         weights && !depthMirror ? ActiveMorphs(*geometry, *weights)
                                                 : std::vector<glm::uvec4>{});
                     inheritedColorMorph = instanced && *pose && HasMorphColor((*pose)->morph_);
+                }
+            };
+            const auto packet = [&] {
+                // Freeze common state only when at least one placement survives culling.
+                auto material = materialPool.Store(authored, [&](MeshMaterial& recorded) {
+                    recorded.opacity_ = opacity;
+                    recorded.alpha_hash_ = authored.alpha_hash_ && !authored.Depth() &&
+                        !authored.Normal() && !authored.Shadow() && !authored.SpriteSettings();
+                    if (mirror) {
+                        // Keep the plane's raster controls when selecting the mirror shader.
+                        recorded = MeshBasicMaterial{{0, 0, 0, 1}};
+                        recorded.opacity_ = opacity;
+                        recorded.transparent_ = authored.Transparent() || depthMirror;
+                        recorded.blending_ = authored.blending_;
+                        recorded.custom_blend_ = authored.custom_blend_;
+                        recorded.depth_test_ = authored.depth_test_;
+                        recorded.depth_func_ = authored.depth_func_;
+                        recorded.depth_write_override_ = authored.depth_write_override_;
+                        recorded.color_write_ = authored.color_write_;
+                        recorded.polygon_offset_ = authored.polygon_offset_;
+                        recorded.polygon_offset_factor_ = authored.polygon_offset_factor_;
+                        recorded.polygon_offset_units_ = authored.polygon_offset_units_;
+                        recorded.side_ = authored.side_;
+                        recorded.shadow_side_ = authored.shadow_side_;
+                        recorded.force_single_pass_ = authored.force_single_pass_;
+                        recorded.clipping_ = authored.clipping_;
+                    }
+                });
+                return Draw{
+                    .geometry_          = geometry,
+                    .material_          = std::move(material),
+                    .transform_         = Matrix{1},
+                    .model_             = Matrix{1},
+                    .pose_              = *pose,
+                    .cast_shadow_       = mesh->cast_shadow_ && (coverageOnly || opacity > 0),
+                    .receive_shadow_    = mesh->receive_shadow_,
+                    .object_            = mesh,
+                    .instance_group_    = instanced ? draws.size() + 1 : 0,
+                    .reflector_         = mirror,
+                    .group_order_       = groupOrder,
+                    .render_order_      = order,
+                    .override_material_ = replacement ? cameraMaterial.Add(*geometry, nodeOpacity)
+                                                       : 0,
+                    .sort_id_           = node.Id(),
+                    .range_             = range};
+            };
+            const auto* bounds = *commonBounds ? &**commonBounds : nullptr;
+            std::optional<Draw> prototype;
+            if (instanced && instanced->Count() >= 256 && !authored.Transparent() &&
+                !authored.Transmissive() && !replacement) {
+                const auto placements = InstanceCulling::SharedPlacements(
+                    *instanced, bounds, world, cull ? frustum : nullptr);
+                if (!placements.empty()) {
+                    preparePose();
+                    // Color Morph consumes each tint in its pose records before deformation.
+                    if (!inheritedColorMorph) {
+                        prototype.emplace(packet());
+                        // Inherited opacity can move an authored opaque material into the
+                        // transparent queue, which still needs a depth key for every position.
+                        if (!prototype->Material().Transparent()) {
+                            AppendSharedInstances(*prototype, placements, world,
+                                                  lighting.world_to_clip_, draws, projected);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            const auto append = [&](const Matrix& model, Vec3 tint, std::size_t slot,
+                                    std::span<const float> slotWeights, bool fineCull) {
+                const bool overridesMorph = !slotWeights.empty();
+                if (fineCull) {
+                    // Exclude invisible placements before allocating pose records or draw items.
+                    if (overridesMorph) {
+                        const auto deformed = geometry->TriangleBoundsForMorph(slotWeights);
+                        if (deformed && frustum->Excludes(*deformed, model)) {
+                            return;
+                        }
+                    } else if (bounds && frustum->Excludes(*bounds, model)) {
+                        return;
+                    }
+                }
+                preparePose();
+                if (!prototype) {
+                    prototype.emplace(packet());
                 }
                 const auto* snapshot = &*pose;
                 const bool  hasTint  = tint.x_ != 1 || tint.y_ != 1 || tint.z_ != 1;
@@ -855,62 +1014,26 @@ void Collect(
                     }
                     snapshot = &position->second;
                 }
+                auto& item = draws.emplace_back(*prototype);
+                item.transform_ = model;
+                item.model_     = model;
+                if (snapshot != &*pose) {
+                    item.pose_ = *snapshot;
+                }
                 // An active color target consumes the instance tint at the base vertex.
-                const auto materialTint =
-                    *snapshot && (*snapshot)->vertex_tint_ ? Vec3{1, 1, 1} : tint;
-                draws.push_back(
-                    {geometry, authored, model, model, *snapshot,
-                     mesh->cast_shadow_ && (coverageOnly || opacity > 0), mesh->receive_shadow_});
-                auto& draw = draws.back();
-                draw.range_             = range;
-                draw.material_.opacity_ = opacity;
-                // Auxiliary and sprite shaders have independent fragment outputs.
-                draw.material_.alpha_hash_ = authored.alpha_hash_ &&
-                    !authored.Depth() && !authored.Normal() && !authored.Shadow() &&
-                    !authored.SpriteSettings();
-                draw.material_.color_.r_ *= materialTint.x_;
-                draw.material_.color_.g_ *= materialTint.y_;
-                draw.material_.color_.b_ *= materialTint.z_;
-                draw.object_         = mesh;
-                draw.instance_group_ = instanceGroup;
-                draw.reflector_      = mirror;
-                if (replacement) {
-                    cameraMaterial.Record(draw, nodeOpacity, materialTint);
-                }
-                if (mirror) {
-                    // Projective reflectors retain their original plane and coverage policy.
-                    const bool transparent = authored.Transparent() || depthMirror;
-                    draw.material_ = MeshBasicMaterial{{0, 0, 0, 1}};
-                    draw.material_.opacity_ = opacity;
-                    draw.material_.transparent_ = transparent;
-                    draw.material_.blending_ = authored.blending_;
-                    draw.material_.custom_blend_ = authored.custom_blend_;
-                    draw.material_.depth_test_ = authored.depth_test_;
-                    draw.material_.depth_func_ = authored.depth_func_;
-                    draw.material_.depth_write_override_ = authored.depth_write_override_;
-                    draw.material_.color_write_ = authored.color_write_;
-                    draw.material_.polygon_offset_ = authored.polygon_offset_;
-                    draw.material_.polygon_offset_factor_ = authored.polygon_offset_factor_;
-                    draw.material_.polygon_offset_units_ = authored.polygon_offset_units_;
-                    draw.material_.side_ = authored.side_;
-                    draw.material_.shadow_side_ = authored.shadow_side_;
-                    draw.material_.force_single_pass_ = authored.force_single_pass_;
-                    draw.material_.clipping_              = authored.clipping_;
-                }
+                item.instance_tint_ = *snapshot && (*snapshot)->vertex_tint_ ? Vec3{1, 1, 1} : tint;
             };
             if (instanced) {
                 // Consecutive placements of a single material group can share one native draw.
                 // Use a different batch identity for every group, including overlapping ranges.
-                const auto group = draws.size() + 1;
-                const auto* bounds = *commonBounds ? &**commonBounds : nullptr;
                 InstanceCulling::Visit(*instanced, bounds, world, cull ? frustum : nullptr,
                     [&](std::size_t index, const MeshInstance& instance,
                         std::span<const float> slotWeights, bool fineCull) {
                         append(world * glm::make_mat4(instance.matrix_.data()), instance.color_,
-                               group, index, slotWeights, fineCull);
+                               index, slotWeights, fineCull);
                     });
             } else {
-                append(world, {1, 1, 1}, 0, 0, {}, cull);
+                append(world, {1, 1, 1}, 0, {}, cull);
             }
         };
         if (mesh->materials_.empty()) {
@@ -990,10 +1113,10 @@ void Collect(
                  !std::isfinite(style.dash_scale_) || !std::isfinite(style.dash_offset_))) {
                 throw std::invalid_argument("Invalid wide line dash pattern");
             }
-            // Screen-space expansion is bounded in pixels. World widths keep the full draw
-            // because the shader expands them in eye space before projection.
-            auto ranges = wide->frustum_culled_ && !style.world_units_
-                ? lineCulling.Select(*geometry, lighting.world_to_clip_ * world, style.width_, range)
+            // Use the same projection coefficients as the vertex shader for both width modes.
+            auto ranges = wide->frustum_culled_
+                ? lineCulling.Select(*geometry, lighting.world_to_clip_ * world, style, range,
+                                    lighting.line_projection_, camera.IsOrthographic())
                 : std::nullopt;
             if (!ranges || !ranges->empty()) {
                 draws.push_back({geometry, std::move(material), world, world});
@@ -1024,7 +1147,7 @@ void Collect(
                  DrawPose::Make({}, weights ? ActiveMorphs(*geometry, *weights)
                                             : std::vector<glm::uvec4>{})});
             draws.back().cast_shadow_      =
-                line->cast_shadow_ && (coverageOnly || draws.back().material_.opacity_ > 0);
+                line->cast_shadow_ && (coverageOnly || draws.back().Material().opacity_ > 0);
             draws.back().line_depth_write_ = line->depth_write_;
             draws.back().range_           = range;
             if (replacement) {
@@ -1100,12 +1223,14 @@ void Collect(
                     previousLods,
                     nextLods,
                     draws,
+                    projected,
                     lighting,
                     shadows,
                     frustum,
                     lineCulling,
                     pointCulling,
                     cameraMaterial,
+                    materialPool,
                     targetSize,
                     groupOrder,
                     coverageOnly,
@@ -1125,12 +1250,14 @@ void Collect(
                             previousLods,
                             nextLods,
                             draws,
+                            projected,
                             lighting,
                             shadows,
                             frustum,
                             lineCulling,
                             pointCulling,
                             cameraMaterial,
+                            materialPool,
                             targetSize,
                             groupOrder,
                             coverageOnly,
@@ -1146,12 +1273,14 @@ void Collect(
     } else if (match && !coverageOnly) {
         CollectLight(node, parent, world, lighting, shadows);
     }
-    // Every placement recorded for this node shares its authored priority and ID.
-    for (auto index = firstDraw; index < draws.size(); ++index) {
-        auto& draw = draws[index];
-        draw.group_order_ = groupOrder;
-        draw.render_order_ = order;
-        draw.sort_id_ = node.Id();
+    // Triangle placements stamp their priority when appended so dense draw lists need no revisit.
+    if (!mesh) {
+        for (auto index = firstDraw; index < draws.size(); ++index) {
+            auto& draw = draws[index];
+            draw.group_order_ = groupOrder;
+            draw.render_order_ = order;
+            draw.sort_id_ = node.Id();
+        }
     }
     // A parent's layer decides its own contribution. Its children are tested independently.
     for (const auto& child : node.Children()) {
@@ -1163,12 +1292,14 @@ void Collect(
             previousLods,
             nextLods,
             draws,
+            projected,
             lighting,
             shadows,
             frustum,
             lineCulling,
             pointCulling,
             cameraMaterial,
+            materialPool,
             targetSize,
             groupOrder,
             coverageOnly,
@@ -1194,7 +1325,7 @@ bool LowerPriority(const Draw& left, const Draw& right) noexcept {
  */
 std::optional<std::size_t> OrderDraws(std::span<Draw> draws) {
     const auto opaque = [](const Draw& draw) {
-        return !draw.material_.Transparent() && !draw.material_.Transmissive();
+        return !draw.Material().Transparent() && !draw.Material().Transmissive();
     };
     auto glass = std::ranges::find_if_not(draws, opaque);
     if (glass != draws.end()) {
@@ -1211,7 +1342,7 @@ std::optional<std::size_t> OrderDraws(std::span<Draw> draws) {
 
     // Transmission takes precedence over blended coverage and always samples the opaque prefix.
     const auto blended = std::stable_partition(glass, draws.end(), [](const Draw& draw) {
-        return draw.material_.Transmissive();
+        return draw.Material().Transmissive();
     });
     const auto farFirst = [](const Draw& left, const Draw& right) {
         if (left.group_order_ != right.group_order_ || left.render_order_ != right.render_order_) {
@@ -1288,6 +1419,14 @@ SceneDrawRange AppendSceneDraws(
                                             : projection;
     const Matrix viewProjection = viewportAdjust * (rasterProjection * lighting.world_to_view_);
     lighting.world_to_clip_     = viewProjection;
+    // The culler and draw shaders reconstruct the same eye-space stroke from clip coordinates.
+    // For an orthographic camera the shared eye-space translation cancels in line distances.
+    lighting.line_projection_ = {
+        viewport.scale_x_ * projection[0][0],
+        viewport.scale_y_ * projection[1][1],
+        camera.IsOrthographic() ? 1.0f / projection[2][2]
+                                : viewport.offset_x_ - viewport.scale_x_ * projection[2][0],
+        viewport.offset_y_ - viewport.scale_y_ * projection[2][1]};
     if (const auto planes = scene.ClippingPlanes(); !planes.empty()) {
         const auto toClip          = glm::transpose(glm::inverse(glm::dmat4{viewProjection}));
         lighting.raster_.clipping_ = PackRasterClipping(planes, toClip, targetSize);
@@ -1307,6 +1446,9 @@ SceneDrawRange AppendSceneDraws(
     const PointCulling pointCulling{
         minimumRaster, pixelRatio, camera.IsOrthographic() ? 0.0f : logicalHeight * 0.5f};
     CameraMaterial cameraMaterial{coverageOnly ? nullptr : scene.override_material_.get(), {}};
+    DrawMaterialPool materialPool;
+    // Large opaque ranges may already have their final clip transforms from collection.
+    std::vector<DrawInterval> projected;
     Collect(
         scene,
         identity,
@@ -1315,12 +1457,14 @@ SceneDrawRange AppendSceneDraws(
         previousLods,
         nextLods,
         draws,
+        projected,
         lighting,
         shadowPlan.get(),
         preserveOffscreen ? nullptr : &frustum,
         lineCulling,
         pointCulling,
         cameraMaterial,
+        materialPool,
         targetSize,
         0.0f,
         coverageOnly,
@@ -1329,14 +1473,6 @@ SceneDrawRange AppendSceneDraws(
     if (count == 0) {
         return {};
     }
-    // These coefficients reconstruct camera-space positions from endpoints that already carry clip
-    // W. For orthographic projection the common eye-space translation cancels from line distances.
-    lighting.line_projection_ = {
-        viewport.scale_x_ * projection[0][0],
-        viewport.scale_y_ * projection[1][1],
-        camera.IsOrthographic() ? 1.0f / projection[2][2]
-                                : viewport.offset_x_ - viewport.scale_x_ * projection[2][0],
-        viewport.offset_y_ - viewport.scale_y_ * projection[2][1]};
     // Update a disjoint range so oneTBB tasks can write directly into the output.
     const auto& view = lighting.world_to_view_;
     const glm::vec4 eyeZ{view[0][2], view[1][2], view[2][2], view[3][2]};
@@ -1344,8 +1480,8 @@ SceneDrawRange AppendSceneDraws(
         for (auto i = begin; i < end; ++i) {
             auto& item = draws[i];
             item.transform_ = viewProjection * item.transform_;
-            if (!coverageOnly && (item.material_.Transparent() || item.material_.Transmissive())) {
-                if (!item.material_.SpriteSettings()) {
+            if (!coverageOnly && (item.Material().Transparent() || item.Material().Transmissive())) {
+                if (!item.Material().SpriteSettings()) {
                     // Eye depth also works for reflected cameras with an oblique projection.
                     const auto center = item.geometry_->SortCenter();
                     item.sort_depth_ = -glm::dot(eyeZ, item.model_ *
@@ -1357,11 +1493,20 @@ SceneDrawRange AppendSceneDraws(
             }
         }
     };
-    if (draws.size() - first < 256) {
-        apply(first, draws.size());
-    } else {
-        ParallelForRanges(first, draws.size(), 128, apply);
+    const auto applyPending = [&](std::size_t begin, std::size_t end) {
+        if (end - begin < 256) {
+            apply(begin, end);
+        } else {
+            ParallelForRanges(begin, end, 128, apply);
+        }
+    };
+    // Apply the original transform and blend-depth rules to the gaps between opaque batches.
+    auto pending = first;
+    for (const auto& [begin, end] : projected) {
+        applyPending(pending, begin);
+        pending = end;
     }
+    applyPending(pending, draws.size());
     // Every surviving fragment stamps the same coverage bit. There is no blend ordering.
     if (coverageOnly) {
         if (scene.local_clipping_enabled_ ||
@@ -1392,26 +1537,29 @@ SceneDrawRange AppendSceneDraws(
         shadows = std::move(shadowPlan);
     }
 
-    auto transmissionStart = OrderDraws(pass);
+    // A single preprojected range is opaque and all of its placements have the same priority.
+    const bool orderedBatch =
+        projected.size() == 1 && projected.front() == std::pair{first, draws.size()};
+    auto transmissionStart = orderedBatch ? std::nullopt : OrderDraws(pass);
     if (cameraMaterial.material_) {
         // The reference skips its backdrop capture whenever an override is present.
         transmissionStart.reset();
     } else if (transmissionStart) {
         *transmissionStart += first;
     }
-    if (shadows || !cameraMaterial.placements_.empty()) {
+    if (shadows || !cameraMaterial.overrides_.empty()) {
         // Camera and shadow draws usually share a packet. Only overridden casters need a
         // separate material and silhouette, with the same geometry and deformation.
         std::vector<Draw> originalCasters;
         const auto        end = first + count;
         for (std::size_t index = first; index < end; ++index) {
             auto& draw     = draws[index];
-            const bool replace = draw.override_placement_ != 0;
+            const bool replace = draw.override_material_ != 0;
             if (shadows && draw.cast_shadow_) {
                 if (replace) {
                     shadows->casters_.push_back(end + originalCasters.size());
                     originalCasters.push_back(draw);
-                    originalCasters.back().override_placement_ = 0;
+                    originalCasters.back().override_material_ = 0;
                     draw.cast_shadow_ = false;
                 } else {
                     shadows->casters_.push_back(index);
@@ -1442,7 +1590,9 @@ SceneDrawRange AppendSceneDraws(
         }
     }
     const auto allDraws = std::span{draws}.subspan(first);
-    if (scene.local_clipping_enabled_ || std::ranges::any_of(allDraws, &Draw::HasRasterCoverage)) {
+    // All placements in the one-group case share the same clipping and coverage controls.
+    const auto coverage = orderedBatch ? allDraws.first(1) : allDraws;
+    if (scene.local_clipping_enabled_ || std::ranges::any_of(coverage, &Draw::HasRasterCoverage)) {
         PackRasterMaterials(
             allDraws,
             viewProjection,

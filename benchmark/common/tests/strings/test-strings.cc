@@ -10,6 +10,7 @@
 #include "../../../../common/strings/transform.h"
 #include "../../../../common/strings/utf8.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <stdexcept>
@@ -46,6 +47,55 @@ void TestSearch() {
     static_assert(XOS::Common::Strip("xxaxbxy", "xy") == "axb");
     static_assert(XOS::Common::Strip(" \t\v\r\n\f").empty());
     static_assert(XOS::Common::Strip("\0_\0"sv, "\0"sv) == "_");
+}
+
+/**
+ * @brief Compare runtime bounded searches to an independent window-and-match model.
+ */
+void TestSearchWindows() {
+    using namespace XOS::Common;
+    const std::string source("a\0aba", 5);
+    const auto        length = static_cast<std::ptrdiff_t>(source.size());
+    const auto        index  = [length](std::ptrdiff_t offset) {
+        return static_cast<std::size_t>(
+            std::clamp(offset < 0 ? length + offset : offset, std::ptrdiff_t{0}, length));
+    };
+    for (std::ptrdiff_t start = -7; start <= 7; ++start) {
+        for (std::ptrdiff_t end = -7; end <= 7; ++end) {
+            const auto first  = index(start);
+            const auto last   = std::max(first, index(end));
+            const auto window = std::string_view(source).substr(first, last - first);
+            CHECK(Slice(source, start, end) == window);
+            const bool valid = start <= length && index(end) >= first;
+            for (const auto needle : {""sv, "a"sv, "\0a"sv, "aba"sv, "bad"sv}) {
+                const auto expectedPosition = [&](std::size_t found) {
+                    return valid && found != window.npos ? first + found : window.npos;
+                };
+                CHECK(Find(source, needle, start, end) == expectedPosition(window.find(needle)));
+                CHECK(
+                    ReverseFind(source, needle, start, end) ==
+                    expectedPosition(window.rfind(needle)));
+                CHECK(
+                    StartsWith(source, needle, start, end) ==
+                    (valid && window.starts_with(needle)));
+                CHECK(EndsWith(source, needle, start, end) == (valid && window.ends_with(needle)));
+                std::size_t matches = 0;
+                if (valid) {
+                    if (needle.empty()) {
+                        matches = window.size() + 1;
+                    } else {
+                        auto remaining = window;
+                        for (auto match = remaining.find(needle); match != remaining.npos;
+                             match      = remaining.find(needle)) {
+                            ++matches;
+                            remaining.remove_prefix(match + needle.size());
+                        }
+                    }
+                }
+                CHECK(Count(source, needle, start, end) == matches);
+            }
+        }
+    }
 }
 
 /**
@@ -184,6 +234,46 @@ void TestScalars() {
     CHECK(!XOS::Common::ConsumeUtf8(cursor));
 }
 
+/**
+ * @brief Exercise canonical UTF-8 encodings at every scalar width boundary.
+ */
+void TestUtf8Boundaries() {
+    constexpr std::array<char32_t, 10> kScalars{
+        0, 0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff};
+    constexpr std::array kBytes{
+        "\0"sv,
+        "\x7f"sv,
+        "\xc2\x80"sv,
+        "\xdf\xbf"sv,
+        "\xe0\xa0\x80"sv,
+        "\xed\x9f\xbf"sv,
+        "\xee\x80\x80"sv,
+        "\xef\xbf\xbf"sv,
+        "\xf0\x90\x80\x80"sv,
+        "\xf4\x8f\xbf\xbf"sv};
+    std::string encoded;
+    for (std::size_t index = 0; index < kScalars.size(); ++index) {
+        const auto start = encoded.size();
+        CHECK(AppendUtf8(encoded, kScalars[index]));
+        CHECK(std::string_view(encoded).substr(start) == kBytes[index]);
+        auto cursor = kBytes[index];
+        CHECK(ConsumeUtf8(cursor) == kScalars[index] && cursor.empty());
+        for (std::size_t end = 1; end < kBytes[index].size(); ++end) {
+            const auto prefix = kBytes[index].substr(0, end);
+            cursor            = prefix;
+            CHECK(!ConsumeUtf8(cursor) && cursor == prefix);
+        }
+    }
+
+    CHECK(EncodeUtf8(kScalars) == encoded);
+    CHECK(DecodeUtf8(encoded) == std::u32string_view(kScalars.data(), kScalars.size()));
+    const auto length = encoded.size();
+    for (const auto invalid : {char32_t{0xd800}, char32_t{0xdfff}, char32_t{0x110000}}) {
+        CHECK(!AppendUtf8(encoded, invalid) && encoded.size() == length);
+        CHECK(!EncodeUtf8(std::array{U'A', invalid, U'Z'}));
+    }
+}
+
 }  // namespace
 
 /**
@@ -191,9 +281,11 @@ void TestScalars() {
  */
 void TestStrings() {
     TestSearch();
+    TestSearchWindows();
     TestSplit();
     TestTransforms();
     TestScalars();
+    TestUtf8Boundaries();
     // Protocol comparison folds only ASCII. UTF-8 accepts NUL but rejects invalid scalars.
     CHECK(XOS::Common::EqualsIgnoreAsciiCase("hEADer", "Header"));
     CHECK(!XOS::Common::EqualsIgnoreAsciiCase("\xc3\x84", "\xc3\xa4"));

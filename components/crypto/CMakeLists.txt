@@ -6,30 +6,58 @@ include(CMakePackageConfigHelpers)
 find_package(OpenSSL 3.6 REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 
+# The installed feature header records the options used for this archive.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/crypto-features.h.in" crypto_feature_defines
+    REGEX "^#define XOS_CRYPTO_HAS_")
+foreach(feature_define IN LISTS crypto_feature_defines)
+    string(REGEX MATCH "XOS_CRYPTO_HAS_([A-Z0-9_]+)" feature_macro "${feature_define}")
+    set(feature "${CMAKE_MATCH_1}")
+    option(XOS_CRYPTO_ENABLE_${feature} "Build the Crypto ${feature} operation group" ON)
+    if(XOS_CRYPTO_ENABLE_${feature})
+        set("${feature_macro}" 1)
+    else()
+        set("${feature_macro}" 0)
+    endif()
+endforeach()
+configure_file(crypto-features.h.in "${CMAKE_CURRENT_BINARY_DIR}/crypto/crypto-features.h")
+
 add_library(xos_crypto STATIC
     certificate.cc
     constants.cc
-    diffie-hellman.cc
-    ecdh.cc
-    encapsulation.cc
-    factories.cc
-    hash.cc
     jwk.cc
-    kdf.cc
     key-object.cc
     key-pair.cc
-    mac.cc
+    openssl-support.cc
     pkcs12.cc
-    prime.cc
     provider.cc
     random.cc
-    rsa.cc
-    signature.cc
     system-support.cc
     x509-certificate.cc
-    cipher-context.cc
-    openssl-support.cc
 )
+function(xos_crypto_group group)
+    if(XOS_CRYPTO_ENABLE_${group})
+        target_sources(xos_crypto PRIVATE ${ARGN})
+    endif()
+endfunction()
+xos_crypto_group(HASH hash.cc)
+xos_crypto_group(MAC mac.cc)
+xos_crypto_group(CIPHER cipher-context.cc aead.cc)
+xos_crypto_group(SIGNATURE signature.cc)
+xos_crypto_group(RSA_CIPHER rsa.cc)
+xos_crypto_group(DIFFIE_HELLMAN diffie-hellman.cc)
+xos_crypto_group(ECDH ecdh.cc)
+xos_crypto_group(PRIME prime.cc)
+
+if(XOS_CRYPTO_ENABLE_MAC OR XOS_CRYPTO_ENABLE_CIPHER)
+    target_sources(xos_crypto PRIVATE factories.cc)
+endif()
+if(XOS_CRYPTO_ENABLE_PBKDF2 OR XOS_CRYPTO_ENABLE_HKDF OR
+   XOS_CRYPTO_ENABLE_SCRYPT OR XOS_CRYPTO_ENABLE_ARGON2)
+    target_sources(xos_crypto PRIVATE kdf.cc)
+endif()
+if(XOS_CRYPTO_ENABLE_KEY_AGREEMENT OR XOS_CRYPTO_ENABLE_KEM)
+    target_sources(xos_crypto PRIVATE encapsulation.cc)
+endif()
 add_library(XOS::crypto ALIAS xos_crypto)
 set_target_properties(xos_crypto PROPERTIES
     CXX_EXTENSIONS OFF
@@ -38,11 +66,17 @@ set_target_properties(xos_crypto PROPERTIES
 )
 target_compile_features(xos_crypto PUBLIC cxx_std_20)
 target_include_directories(xos_crypto PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/crypto>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../..>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(xos_crypto PRIVATE OpenSSL::Crypto PUBLIC Threads::Threads)
+
+# A prebuilt archive expects the OpenSSL ABI used at build time.
+string(REGEX MATCH "^([0-9]+)[.]([0-9]+)" openssl_series "${OPENSSL_VERSION}")
+set(XOS_CRYPTO_OPENSSL_MIN_VERSION "${openssl_series}")
+math(EXPR XOS_CRYPTO_OPENSSL_NEXT_MAJOR "${CMAKE_MATCH_1} + 1")
 
 configure_package_config_file(cmake/XOSCryptoConfig.cmake.in XOSCryptoConfig.cmake
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/XOSCrypto
@@ -55,10 +89,13 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/XOSCryptoConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/XOSCrypto
 )
-install(DIRECTORY ./ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/crypto
-    FILES_MATCHING PATTERN "*.h" PATTERN "cmake" EXCLUDE
-    PATTERN "key-access.h" EXCLUDE PATTERN "openssl-support.h" EXCLUDE
+file(GLOB crypto_public_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
+list(REMOVE_ITEM crypto_public_headers
+    "${CMAKE_CURRENT_SOURCE_DIR}/key-access.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/openssl-support.h"
 )
+install(FILES ${crypto_public_headers} "${CMAKE_CURRENT_BINARY_DIR}/crypto/crypto-features.h"
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/crypto)
 install(FILES ../../common/types/system-support.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/common/types)
 
 option(XOS_CRYPTO_BUILD_TESTS "Build the standalone crypto test suite" OFF)
@@ -68,4 +105,12 @@ if(XOS_CRYPTO_BUILD_TESTS)
     target_link_libraries(xos_crypto_tests PRIVATE XOS::crypto)
     add_test(NAME crypto COMMAND xos_crypto_tests)
     set_tests_properties(crypto PROPERTIES TIMEOUT 60)
+
+    add_executable(xos_crypto_provider_tests ../../benchmark/crypto/crypto-provider-tests.cc)
+    target_link_libraries(xos_crypto_provider_tests PRIVATE XOS::crypto)
+    add_test(NAME crypto_provider_catalog COMMAND xos_crypto_provider_tests)
+    set_tests_properties(crypto_provider_catalog PROPERTIES TIMEOUT 90)
+
+    add_executable(xos_crypto_bench EXCLUDE_FROM_ALL ../../benchmark/crypto/crypto-bench.cc)
+    target_link_libraries(xos_crypto_bench PRIVATE XOS::crypto)
 endif()

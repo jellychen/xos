@@ -162,6 +162,8 @@ public:
 
 private:
 
+    friend class AsyncVirtualNetwork;
+
     /**
      * @brief Own a validated packet device and allocate traffic counters.
      * @param device Ownership transferred from Open() or Adopt().

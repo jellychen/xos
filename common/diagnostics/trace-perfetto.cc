@@ -21,8 +21,14 @@ namespace {
  * @brief Borrow one boundary of a completed slice or one instant or counter sample.
  */
 struct TraceEndpoint {
-    const Detail::TraceEvent* event_;     ///< Borrowed from the export snapshot.
-    bool                      finishes_;  ///< True for a slice's end boundary.
+    /**
+     * @brief Borrowed from the export snapshot.
+     */
+    const Detail::TraceEvent* event_;
+    /**
+     * @brief True for a slice's end boundary.
+     */
+    bool finishes_;
 
     /**
      * @brief Read the boundary timestamp in the recorder's timebase.
@@ -235,9 +241,19 @@ private:
         WriteMessage(trace_, 1, packet_);  // Trace.packet
     }
 
-    // Reused scratch for nested descriptor details, a descriptor/event and its packet.
+    /**
+     * @brief Reusable protobuf buffer for the nested track descriptor.
+     */
     Bytes details_;
+
+    /**
+     * @brief Reusable protobuf buffer for a track descriptor or event.
+     */
     Bytes message_;
+
+    /**
+     * @brief Reusable protobuf buffer that wraps the current message in a trace packet.
+     */
     Bytes packet_;
 
     /**

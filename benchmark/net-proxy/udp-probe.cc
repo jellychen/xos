@@ -110,16 +110,27 @@ bool IsProbe(std::span<const std::byte> packet) noexcept {
  * @param deadline Latest time to receive and return the packet.
  * @return Success or the first I/O or statistics failure.
  */
-Result<void> ReflectUdpProbe(VirtualNetwork& network, Common::Deadline deadline) noexcept {
-    const auto                   before = network.GetTrafficStats();
-    std::array<std::byte, 65575> buffer{};
+Result<void> ReflectUdpProbe(AsyncVirtualNetwork& network, Common::Deadline deadline) noexcept {
+    const auto                    before = network.GetTrafficStats();
+    std::array<std::byte, 65575>  buffer{};
+    std::array<PacketReadSlot, 1> slots{{{.buffer_ = buffer}}};
     // A new tunnel can also deliver unrelated control traffic. Reflect only our exact payload.
     while (!deadline.IsExpired()) {
-        const auto read = network.ReadPacket(buffer, deadline);
-        if (!read) {
-            return Result<void>::Failure(read.GetError());
+        if (const auto submitted = network.SubmitRead(slots, deadline); !submitted) {
+            return submitted;
         }
-        const auto packet = std::span(buffer).first(read.GetValue());
+        const auto completion = network.Dispatch(deadline);
+        if (!completion.read_ || !*completion.read_) {
+            return Result<void>::Failure(
+                completion.read_ ? completion.read_->GetError()
+                                 : std::make_error_code(std::errc::timed_out));
+        }
+        if (completion.read_->GetValue() != 1 || slots[0].error_) {
+            return Result<void>::Failure(
+                slots[0].error_ ? slots[0].error_
+                                : std::make_error_code(std::errc::protocol_error));
+        }
+        const auto packet = slots[0].buffer_.first(slots[0].size_);
         if (!IsProbe(packet)) {
             continue;
         }
@@ -127,11 +138,18 @@ Result<void> ReflectUdpProbe(VirtualNetwork& network, Common::Deadline deadline)
         // Swapping IPv4 endpoints preserves the IP header checksum. IPv4 permits UDP checksum zero.
         std::swap_ranges(packet.begin() + 12, packet.begin() + 16, packet.begin() + 16);
         std::swap_ranges(packet.begin() + 20, packet.begin() + 22, packet.begin() + 22);
-        packet[26]         = {};
-        packet[27]         = {};
-        const auto written = network.WritePacket(packet, deadline);
-        if (!written) {
-            return written;
+        packet[26] = {};
+        packet[27] = {};
+        const std::array<PacketView, 1> replies{packet};
+        if (const auto submitted = network.SubmitWrite(replies, deadline); !submitted) {
+            return submitted;
+        }
+        const auto written = network.Dispatch(deadline);
+        if (!written.write_ || written.write_->error_ || written.write_->packets_written_ != 1) {
+            return Result<void>::Failure(
+                written.write_ && written.write_->error_
+                    ? written.write_->error_
+                    : std::make_error_code(std::errc::timed_out));
         }
         const auto after = network.GetTrafficStats();
         if (after.packets_from_system_ <= before.packets_from_system_ ||
@@ -151,7 +169,7 @@ Result<void> ReflectUdpProbe(VirtualNetwork& network, Common::Deadline deadline)
  * @param deadline Latest time for address activation and packet reflection.
  * @return Success, a socket or device error, or a payload mismatch.
  */
-Result<void> RunUdpProbe(VirtualNetwork& network, Common::Deadline deadline) noexcept {
+Result<void> RunUdpProbe(AsyncVirtualNetwork& network, Common::Deadline deadline) noexcept {
 #if defined(_WIN32)
     WSADATA winsock{};
     if (const int status = WSAStartup(MAKEWORD(2, 2), &winsock); status != 0) {

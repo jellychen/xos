@@ -212,13 +212,13 @@ struct DnsReply {
 };
 
 /**
- * @brief Specifies a PKCS#12 bundle with the server key and certificate chain.
+ * @brief Specifies server credentials for TLS or SSH.
  */
 struct TlsOptions {
     /**
-     * @brief Local path of the PKCS#12 bundle.
+     * @brief Read a local PKCS#12 bundle (or SSH PEM key) synchronously during listener setup.
      */
-    std::filesystem::path identity_;
+    std::filesystem::path identity_{};
     /**
      * @brief Borrowed bundle password, read only when starting the listener.
      */
@@ -228,6 +228,12 @@ struct TlsOptions {
      * @brief Optional SHA-1 thumbprint of an identity already in the Windows Current User MY store.
      */
     std::string_view windows_thumbprint_{};
+
+    /**
+     * @brief Borrowed PKCS#12 or SSH PEM bytes, consumed during listener setup without opening a file.
+     * @details Leave identity_ and windows_thumbprint_ empty when supplying these bytes.
+     */
+    std::string_view identity_bytes_{};
 };
 
 /**
@@ -602,8 +608,8 @@ public:
     [[nodiscard]] std::error_code SetErrorHandler(const ErrorHandler& handler);
 
     /**
-     * @brief Ask an active Run to return after the current handler. May be called from another
-     * thread.
+     * @brief Wake a waiting Poll and ask Run to return after the current handler.
+     * @details May be called from another thread while the event loop is alive.
      */
     void Stop() noexcept;
 

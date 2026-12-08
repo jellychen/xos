@@ -16,6 +16,12 @@ namespace {
 constexpr std::size_t kPacketLimit = 1024 * 1024;
 
 /**
+ * @brief Per-session limits on subscription count and stored filter bytes.
+ */
+constexpr std::size_t kFilterCountLimit = 128;
+constexpr std::size_t kFilterBytesLimit = 64 * 1024;
+
+/**
  * @brief Read an MQTT two-byte length or packet identifier.
  * @param bytes In/out bytes positioned at the field.
  * @param value Host-order unsigned number.
@@ -81,7 +87,7 @@ std::string Frame(unsigned type, std::string_view bytes) {
  * @return True for a nonempty filter using valid full-level wildcards.
  */
 bool IsFilter(std::string_view filter) {
-    if (filter.empty() || filter.size() > 256) {
+    if (filter.empty()) {
         return false;
     }
     for (std::size_t index = 0; index < filter.size(); ++index) {
@@ -142,6 +148,29 @@ bool Connect(
 }
 
 /**
+ * @brief Add a valid subscription if it fits the session's remaining budget.
+ * @param state Session that will retain the filter.
+ * @param filter Borrowed filter text.
+ * @return True when the filter is already present or has been added.
+ */
+bool Subscribe(MqttState& state, std::string_view filter) {
+    if (!IsFilter(filter)) {
+        return false;
+    }
+    auto key = std::string(filter);
+    if (state.filters_.contains(key)) {
+        return true;
+    }
+    if (state.filters_.size() >= kFilterCountLimit ||
+        filter.size() > kFilterBytesLimit - state.filter_bytes_) {
+        return false;
+    }
+    state.filters_.insert(std::move(key));
+    state.filter_bytes_ += filter.size();
+    return true;
+}
+
+/**
  * @brief Apply one SUBSCRIBE or UNSUBSCRIBE packet and acknowledge its identifier.
  * @param state Session with the current subscription set.
  * @param bytes Incoming packet body.
@@ -166,18 +195,14 @@ bool Subscription(MqttState& state, std::string_view bytes, std::string& output,
                 return false;
             }
             bytes.remove_prefix(1);
-            const auto key = std::string(filter);
-            if (IsFilter(filter) && (state.filters_.size() < 128 || state.filters_.contains(key))) {
-                state.filters_.insert(key);
-                reply.push_back(0);
-            } else {
-                reply.push_back(static_cast<char>(0x80U));
-            }
+            reply.push_back(Subscribe(state, filter) ? '\0' : static_cast<char>(0x80U));
         } else {
             if (!IsFilter(filter)) {
                 return false;
             }
-            state.filters_.erase(std::string(filter));
+            if (state.filters_.erase(std::string(filter)) != 0) {
+                state.filter_bytes_ -= filter.size();
+            }
         }
     }
     output.append(Frame(subscribe ? 0x90 : 0xb0, reply));

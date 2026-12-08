@@ -19,9 +19,9 @@ extern "C" {
 [[noreturn]] void MiniOSFault() noexcept;
 
 /**
- * @brief Disarms the UART receive interrupt and acknowledges it at the controller.
+ * @brief Handles a foreground platform interrupt and acknowledges its source.
  */
-void MiniOSConsoleInterrupt() noexcept;
+void MiniOSPlatformInterrupt() noexcept;
 
 /**
  * @brief Sleeps until an interrupt with CPU IRQs masked on entry and return.

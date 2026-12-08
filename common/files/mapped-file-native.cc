@@ -41,10 +41,8 @@ std::error_code ViewError(DWORD code) noexcept {
     case ERROR_CALL_NOT_IMPLEMENTED:
         return std::make_error_code(std::errc::operation_not_supported);
     case ERROR_DISK_FULL:
-    case ERROR_HANDLE_DISK_FULL:
-        return std::make_error_code(std::errc::no_space_on_device);
-    default:
-        return {static_cast<int>(code), std::system_category()};
+    case ERROR_HANDLE_DISK_FULL: return std::make_error_code(std::errc::no_space_on_device);
+    default:                     return {static_cast<int>(code), std::system_category()};
     }
 }
 #elif defined(__APPLE__) || defined(__unix__)
@@ -81,8 +79,8 @@ std::error_code NormalizeUnsupported(std::error_code error) noexcept {
  */
 bool CanWriteInstead(std::error_code error) noexcept {
     return NormalizeUnsupported(error) == std::errc::operation_not_supported ||
-           error == std::errc::operation_not_permitted ||
-           error == std::errc::permission_denied || error == std::errc::invalid_argument;
+           error == std::errc::operation_not_permitted || error == std::errc::permission_denied ||
+           error == std::errc::invalid_argument;
 }
 #endif
 #endif
@@ -97,7 +95,7 @@ bool CanWriteInstead(std::error_code error) noexcept {
 std::error_code WriteNewExtent(File& file, std::int64_t offset, std::int64_t end) noexcept {
     static constexpr std::array<std::uint8_t, 64 * 1024> kZeros{};
     while (offset < end) {
-        const auto count = std::min(end - offset, static_cast<std::int64_t>(kZeros.size()));
+        const auto count   = std::min(end - offset, static_cast<std::int64_t>(kZeros.size()));
         const auto written = file.WriteAtBestEffort(
             offset, std::span(kZeros).first(static_cast<std::size_t>(count)));
         if (written.error_) {
@@ -136,7 +134,10 @@ std::size_t FileMappingAlignment() noexcept {
  * @return Empty status or a native error.
  */
 std::error_code AllocateFileView(
-    File& file, std::int64_t offset, std::int64_t end, std::int64_t currentLength) noexcept {
+    File&        file,
+    std::int64_t offset,
+    std::int64_t end,
+    std::int64_t currentLength) noexcept {
 #if defined(__linux__)
     const auto fd = static_cast<int>(file.GetNativeHandle());
     if (RetryInterrupted([&] { return fallocate(fd, 0, offset, end - offset); }) == 0) {
@@ -148,7 +149,7 @@ std::error_code AllocateFileView(
     }
 #elif defined(__FreeBSD__)
     const auto fd = static_cast<int>(file.GetNativeHandle());
-    int status;
+    int        status;
     do {
         status = posix_fallocate(fd, offset, end - offset);
     } while (status == EINTR);
@@ -163,7 +164,7 @@ std::error_code AllocateFileView(
     // Preallocate contiguous logical growth from EOF. A disjoint range can keep the gap sparse.
     if (offset <= currentLength && end > currentLength) {
         const auto fd = static_cast<int>(file.GetNativeHandle());
-        fstore_t allocation{F_ALLOCATEALL, F_PEOFPOSMODE, 0, end - currentLength, 0};
+        fstore_t   allocation{F_ALLOCATEALL, F_PEOFPOSMODE, 0, end - currentLength, 0};
         if (RetryInterrupted([&] { return fcntl(fd, F_PREALLOCATE, &allocation); }) == 0) {
             return file.SetLength(end);
         }
@@ -185,7 +186,10 @@ std::error_code AllocateFileView(
  * @return Native base address or a filesystem error.
  */
 View MapNativeFile(
-    File::Native handle, std::int64_t offset, std::size_t size, MappedFile::Access access) noexcept {
+    File::Native       handle,
+    std::int64_t       offset,
+    std::size_t        size,
+    MappedFile::Access access) noexcept {
 #if defined(_WIN32) || defined(__APPLE__) || defined(__unix__)
     using Access = MappedFile::Access;
 #endif
@@ -205,21 +209,31 @@ View MapNativeFile(
         return View::Failure(ViewError(GetLastError()));
     }
     const ScopeExit close([mapping]() noexcept { CloseHandle(mapping); });
-    const auto position = static_cast<std::uint64_t>(offset);
-    auto* address = MapViewOfFile(
-        mapping, viewAccess, static_cast<DWORD>(position >> 32), static_cast<DWORD>(position), size);
+    const auto      position = static_cast<std::uint64_t>(offset);
+    auto*           address  = MapViewOfFile(
+        mapping,
+        viewAccess,
+        static_cast<DWORD>(position >> 32),
+        static_cast<DWORD>(position),
+        size);
     return address ? View::Success(address) : View::Failure(ViewError(GetLastError()));
 #elif defined(__APPLE__) || defined(__unix__)
     static_assert(sizeof(off_t) >= sizeof(std::int64_t));
     const bool writable = access != Access::READ_ONLY;
-    const bool shared = writable && access != Access::READ_WRITE_COPY;
-    auto* address = mmap(nullptr, size, PROT_READ | (writable ? PROT_WRITE : 0),
-                         shared ? MAP_SHARED : MAP_PRIVATE, static_cast<int>(handle), offset);
+    const bool shared   = writable && access != Access::READ_WRITE_COPY;
+    auto*      address  = mmap(
+        nullptr,
+        size,
+        PROT_READ | (writable ? PROT_WRITE : 0),
+        shared ? MAP_SHARED : MAP_PRIVATE,
+        static_cast<int>(handle),
+        offset);
     if (address == MAP_FAILED) {
         const std::error_code error(errno, std::generic_category());
-        return View::Failure(error == std::errc::no_such_device
-                                 ? std::make_error_code(std::errc::operation_not_supported)
-                                 : NormalizeUnsupported(error));
+        return View::Failure(
+            error == std::errc::no_such_device
+                ? std::make_error_code(std::errc::operation_not_supported)
+                : NormalizeUnsupported(error));
     }
     if (!address) {
         munmap(address, size);

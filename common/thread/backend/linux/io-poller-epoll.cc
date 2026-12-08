@@ -109,9 +109,9 @@ std::error_code IoPoller::RegisterNative(std::uint64_t id, int fd, short mask) n
 /**
  * @brief Remove the interest before releasing the duplicate.
  * @param fd Registered descriptor.
- * @param mask Originally requested interest flags.
+ * @param mask Original interest flags. epoll removes all interests for the descriptor.
  */
-void IoPoller::RemoveNative(int fd, short /*mask*/) noexcept {
+void IoPoller::RemoveNative(int fd, [[maybe_unused]] short mask) noexcept {
     // Another duplicate can keep the open file description alive after close().
     CHECK(ChangeInterest(wait_fd_, EPOLL_CTL_DEL, fd, nullptr) == 0);
 }

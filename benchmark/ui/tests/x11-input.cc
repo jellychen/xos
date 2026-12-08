@@ -8,8 +8,11 @@
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
+#include "ui/view/container/list-view.h"
+#include "ui/view/controller/label.h"
 #include "ui/view/controller/text-field.h"
 
+#include <X11/extensions/XTest.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -23,6 +26,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <unistd.h>
 
 namespace XOS::UI {
@@ -187,6 +191,210 @@ bool CheckX11Input() {
         return false;
     }
     return true;
+}
+
+/**
+ * @brief Verify the native wheel stream against a real list and an isolated X11 display.
+ * @param mode Empty for button scrolling, or precise or touchpad for a virtual evdev device.
+ * @return True when deltas arrived once and the selected gesture follows the native frame clock.
+ */
+bool CheckX11Scroll(std::string_view mode) {
+    using namespace std::chrono_literals;
+    using Source = PointerEvent::ScrollSource;
+    auto app     = Application::Create(BackendKind::X11);
+    if (!app) {
+        return false;
+    }
+    const auto title  = "NXR X11 scroll " + std::to_string(getpid());
+    const auto window = app->OpenWindow(
+        {.title_       = title,
+         .width_       = 400,
+         .height_      = 320,
+         .vsync_       = !mode.empty(),
+         .render_mode_ = RenderMode::CPU});
+    const auto list = std::make_shared<ListView>();
+    const auto host = ElementHost::Attach(window, list);
+    if (!host ||
+        !list->SetItems(
+            50000, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {})) {
+        return false;
+    }
+    list->SetSmoothScrolling(false);
+    list->ScrollTo(mode == "touchpad" ? 800 : 300);
+    std::vector<PointerEvent> scrolling;
+    int                       presses = 0;
+    bool                      entered = false;
+    list->SetPointerHandler([&](const PointerEvent& event) {
+        if (event.type_ == PointerEvent::Type::SCROLL) {
+            scrolling.push_back(event);
+        } else if (event.type_ == PointerEvent::Type::DOWN) {
+            ++presses;
+        } else if (
+            event.type_ == PointerEvent::Type::MOVE && std::abs(event.x_ - 60) < 1 &&
+            std::abs(event.y_ - 80) < 1) {
+            entered = true;
+        }
+        return false;
+    });
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!connection || !PumpUntil(*app, [&] { return !list->GetBounds().isEmpty(); })) {
+        return false;
+    }
+    auto*      display = connection.get();
+    const auto root    = DefaultRootWindow(display);
+    const auto target  = FindWindow(display, root, title);
+    if (target == None) {
+        return false;
+    }
+    const auto scale = window->GetMetrics().scale_;
+    const auto x     = static_cast<int>(std::lround(60 * scale));
+    const auto y     = static_cast<int>(std::lround(80 * scale));
+    XWarpPointer(display, None, target, 0, 0, 0, 0, x, y);
+    XSync(display, False);
+    if (!PumpUntil(*app, [&] { return entered; })) {
+        std::cerr << "X11 scroll fixture never received pointer entry\n";
+        return false;
+    }
+
+    if (mode == "touchpad") {
+        if (!window->HasVSync()) {
+            return false;
+        }
+        list->SetSmoothScrolling(true);
+        const auto released = [&] {
+            return !scrolling.empty() && scrolling.back().scroll_source_ == Source::FINGER_END;
+        };
+        std::cout << "X11 touchpad fixture ready" << std::endl;
+        if (!PumpUntil(*app, released)) {
+            std::cerr << "X11 did not report the paused touchpad release\n";
+            return false;
+        }
+        double held = 800;
+        for (const auto& event : scrolling) {
+            held += event.scroll_y_;
+        }
+        if (scrolling.size() < 4 || !scrolling.front().scroll_begin_ || held >= 800 ||
+            std::abs(held - list->GetScrollOffset()) > 0.01 || list->IsScrollAnimating()) {
+            std::cerr << "A paused touchpad gesture moved beyond its contact deltas\n";
+            return false;
+        }
+        scrolling.clear();
+        std::cout << "X11 touchpad fling fixture ready" << std::endl;
+        if (!PumpUntil(*app, released) || !list->IsScrollAnimating() || scrolling.size() < 4 ||
+            !scrolling.front().scroll_begin_ || list->GetScrollOffset() <= held) {
+            std::cerr << "The opposite-direction touchpad gesture did not start inertia\n";
+            return false;
+        }
+        const auto  releasedAt  = list->GetScrollOffset();
+        std::size_t pacedFrames = 0;
+        window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+            if (frame.display_paced_ && list->GetScrollOffset() > releasedAt) {
+                ++pacedFrames;
+            }
+        });
+        const bool settled = PumpUntil(*app, [&] { return !list->IsScrollAnimating(); });
+        window->SetFrameSubmissionCallback({});
+        std::cout << "XI2 finger release advanced " << list->GetScrollOffset() - releasedAt
+                  << " pixels across " << pacedFrames << " paced frames\n";
+        return settled && pacedFrames > 1 && list->GetRealizedCount() < 32;
+    }
+
+    if (mode == "precise") {
+        std::cout << "X11 scroll fixture ready" << std::endl;
+        if (!PumpUntil(*app, [&] { return scrolling.size() >= 6; })) {
+            std::cerr << "Expected six fractional samples, received " << scrolling.size() << '\n';
+            for (const auto& sample : scrolling) {
+                std::cerr << "Sample x " << sample.scroll_x_ << ", y " << sample.scroll_y_ << '\n';
+            }
+            return false;
+        }
+        for (int index = 0; index < 5; ++index) {
+            app->Pump(20ms);
+        }
+        float dx = 0;
+        float dy = 0;
+        for (const auto& event : scrolling) {
+            if (event.scroll_source_ != PointerEvent::ScrollSource::WHEEL_FRACTION ||
+                std::abs(event.scroll_x_) >= 48 || std::abs(event.scroll_y_) >= 48) {
+                std::cerr << "Unexpected compatibility wheel or coarse axis event\n";
+                return false;
+            }
+            dx += event.scroll_x_;
+            dy += event.scroll_y_;
+        }
+        std::cout << "XI2 fractional scroll: " << scrolling.size() << " events, x " << dx << ", y "
+                  << dy << ", list offset " << list->GetScrollOffset() << '\n';
+        if (scrolling.size() != 6 || std::abs(std::abs(dx) - 24) >= 0.05f ||
+            std::abs(dy - 72) >= 0.05f || std::abs(list->GetScrollOffset() - (300 + dy)) >= 0.05) {
+            return false;
+        }
+
+        if (!window->HasVSync()) {
+            std::cerr << "X11 scroll fixture has no native Present clock\n";
+            return false;
+        }
+        list->SetSmoothScrolling(true);
+        const auto initial      = list->GetScrollOffset();
+        const auto expected     = initial + 24;
+        bool       intermediate = false;
+        bool       settled      = false;
+        window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+            if (frame.display_paced_) {
+                const auto offset = list->GetScrollOffset();
+                intermediate |= offset > initial && offset < expected - 0.05;
+                settled |= std::abs(offset - expected) < 0.05 && !list->IsScrollAnimating();
+            }
+        });
+        std::cout << "X11 paced scroll fixture ready" << std::endl;
+        const bool animated = PumpUntil(*app, [&] { return settled; }) && intermediate;
+        window->SetFrameSubmissionCallback({});
+        if (!animated || scrolling.size() != 7 || list->IsScrollAnimating()) {
+            std::cerr << "X11 fractional wheel pacing: intermediate " << intermediate
+                      << ", settled " << settled << ", events " << scrolling.size() << '\n';
+            return false;
+        }
+        std::cout << "XI2 fractional wheel advanced on native Present ticks and settled at "
+                  << list->GetScrollOffset() << '\n';
+        return true;
+    }
+
+    for (const auto button : {1, 5, 7}) {
+        if (!XTestFakeButtonEvent(display, button, True, CurrentTime) ||
+            !XTestFakeButtonEvent(display, button, False, CurrentTime)) {
+            return false;
+        }
+    }
+    XEvent legacy{};
+    legacy.xbutton.type        = ButtonPress;
+    legacy.xbutton.display     = display;
+    legacy.xbutton.window      = target;
+    legacy.xbutton.root        = root;
+    legacy.xbutton.x           = x;
+    legacy.xbutton.y           = y;
+    legacy.xbutton.button      = 4;
+    legacy.xbutton.same_screen = True;
+    if (!XSendEvent(display, target, False, ButtonPressMask, &legacy)) {
+        return false;
+    }
+    XSync(display, False);
+    if (!PumpUntil(*app, [&] { return scrolling.size() >= 3; })) {
+        std::cerr << "Expected three discrete samples, received " << scrolling.size() << '\n';
+        return false;
+    }
+    for (int index = 0; index < 5; ++index) {
+        app->Pump(20ms);
+    }
+    std::cout << "X11 native buttons: " << presses << " primary presses, " << scrolling.size()
+              << " wheel events, list offset " << list->GetScrollOffset() << '\n';
+    return presses == 1 && scrolling.size() == 3 && scrolling[0].scroll_y_ == 48 &&
+           scrolling[1].scroll_x_ == 48 && scrolling[2].scroll_y_ == -48 &&
+           std::ranges::all_of(
+               scrolling,
+               [](const auto& event) {
+                   return event.scroll_source_ == PointerEvent::ScrollSource::WHEEL;
+               }) &&
+           list->GetScrollOffset() == 300;
 }
 
 /**

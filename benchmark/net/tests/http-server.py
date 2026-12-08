@@ -578,18 +578,13 @@ def run_android_download(args, port, tls_port, ca_path):
         with ExitStack() as mappings:
             host = "127.0.0.1" if args.android_reverse else "10.0.2.2"
             if args.android_reverse:
-                def forward(host_port):
-                    assigned = subprocess.run(
-                        [*adb, "reverse", "tcp:0", f"tcp:{host_port}"],
-                        check=True, capture_output=True, text=True, timeout=10,
-                    ).stdout.strip()
-                    if not re.fullmatch(r"[0-9]{1,5}", assigned) or not 0 < int(assigned) <= 65535:
-                        raise RuntimeError("adb reverse did not report a valid port")
-                    mappings.callback(subprocess.run, [*adb, "reverse", "--remove", f"tcp:{assigned}"],
+                # ADB tracks reverse bindings by the requested device endpoint.
+                for fixture_port in (port, tls_port):
+                    endpoint = f"tcp:{fixture_port}"
+                    subprocess.run([*adb, "reverse", "--no-rebind", endpoint, endpoint],
+                                   check=True, timeout=10)
+                    mappings.callback(subprocess.run, [*adb, "reverse", "--remove", endpoint],
                                       timeout=10, check=False)
-                    return int(assigned)
-
-                port, tls_port = forward(port), forward(tls_port)
             command = shlex.join([
                 "env", f"LD_LIBRARY_PATH={uploaded}", f"TMPDIR={uploaded}",
                 f"NO_PROXY={host}", f"no_proxy={host}",

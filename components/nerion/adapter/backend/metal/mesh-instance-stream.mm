@@ -12,7 +12,7 @@ namespace XOS::Nerion::Detail {
 namespace {
 
 /**
- * @brief Align constant-buffer bindings for macOS and iOS and keep a batch within one page.
+ * @brief Align mapped ranges and amortize allocations for small batches.
  */
 constexpr std::size_t kAlignment = 256;
 constexpr std::size_t kPageBytes = 512 * 1024;
@@ -21,7 +21,6 @@ constexpr std::size_t kPageBytes = 512 * 1024;
  * @brief Retain inline bindings for small lists to avoid allocating a page for those scenes.
  */
 constexpr std::size_t kInlineCount = 4096 / sizeof(RasterInstance);
-static_assert(kPageBytes >= MetalMeshInstanceStream::batch_capacity_ * sizeof(RasterInstance));
 static_assert(MetalMeshInstanceStream::morph_capacity_ * sizeof(glm::uvec4) == 4096);
 
 }  // namespace
@@ -58,12 +57,15 @@ bool MetalMeshInstanceStream::Bind(id<MTLDevice> device, id<MTLRenderCommandEnco
                                          morph);
         [encoder setVertexBytes:records.data() length:bytes atIndex:14];
     } else {
-        if (bytes > kPageBytes - offset_) {
+        const auto alignedBytes = (bytes + kAlignment - 1) & ~(kAlignment - 1);
+        // Existing page indices still identify their previously published bytes. Skip a short
+        // page instead of replacing it when a larger batch needs its own contiguous allocation.
+        while (page_ < pages_.size() && alignedBytes > pages_[page_].length - offset_) {
             ++page_;
             offset_ = 0;
         }
         if (page_ == pages_.size()) {
-            id<MTLBuffer> page = [device newBufferWithLength:kPageBytes
+            id<MTLBuffer> page = [device newBufferWithLength:std::max(kPageBytes, alignedBytes)
                                                     options:MTLResourceStorageModeShared];
             if (!page) {
                 throw std::runtime_error("Could not allocate a Metal mesh instance page");
@@ -83,7 +85,7 @@ bool MetalMeshInstanceStream::Bind(id<MTLDevice> device, id<MTLRenderCommandEnco
         previous = {page_, offset_, draws.size()};
         [encoder setVertexBuffer:page offset:offset_ atIndex:14];
         // Earlier ranges in a command buffer must stay intact until it completes.
-        offset_ += (bytes + kAlignment - 1) & ~(kAlignment - 1);
+        offset_ += alignedBytes;
     }
     const auto written = upload.modified_ * sizeof(RasterInstance);
     stats.uploaded_bytes_ += written;

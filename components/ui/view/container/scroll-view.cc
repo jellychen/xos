@@ -14,9 +14,9 @@
 namespace XOS::UI {
 
 /**
- * @brief Allow children to measure beyond the viewport on the vertical axis.
+ * @brief Set up vertical overflow, the overlay scrollbar and the display-frame hook.
  */
-ScrollView::ScrollView() : scrollbar_(std::make_shared<ScrollBar>()) {
+ScrollView::ScrollView() : ElementGroup(true), scrollbar_(std::make_shared<ScrollBar>()) {
     EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
         YGNodeStyleSetOverflow(node, YGOverflowScroll);
@@ -158,23 +158,23 @@ bool ScrollView::OnPointer(const PointerEvent& event) {
         }
         return false;
     }
-    const auto target = std::clamp(offset_ + event.scroll_y_, 0.f, maximum_);
-    if (!std::isfinite(event.scroll_y_) || target == offset_) {
+    const auto target = scroll_motion_.Handle(
+        event, offset_, maximum_, HasDisplayClock(), Window::Clock::now(), GetBounds().height());
+    if (!target) {
         return false;
     }
-    if (scroll_motion_.IsEnabled() && event.scroll_source_ == PointerEvent::ScrollSource::WHEEL &&
-        HasDisplayClock()) {
-        if (scroll_motion_.Queue(offset_, event.scroll_y_, maximum_, Window::Clock::now())) {
-            Invalidate();
-            return true;
-        }
-        return false;
+    ApplyScrollOffset(static_cast<float>(*target));
+    if (scroll_motion_.IsActive()) {
+        Invalidate();
     }
-    if (!scroll_motion_.IsEnabled() && event.scroll_source_ == PointerEvent::ScrollSource::MOMENTUM) {
-        return true;
-    }
-    ScrollTo(target);
     return true;
+}
+
+/**
+ * @brief Discard the viewport's inertia and pending contact samples.
+ */
+void ScrollView::OnScrollCancelled() noexcept {
+    scroll_motion_.Cancel();
 }
 
 /**

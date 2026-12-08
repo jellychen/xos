@@ -51,6 +51,26 @@ constexpr std::size_t kConfigureResizeSteps = 80;
 constexpr std::size_t kConfigureFrames = kConfigureWarmup.size() + kConfigureResizeSteps;
 
 /**
+ * @brief Logical row count reused by resize and native finger scrolling.
+ */
+constexpr std::size_t kConfigureRows = 50000;
+
+/**
+ * @brief Fixed row height installed before checking exact scroll offsets.
+ */
+constexpr int kScrollRowHeight = 24;
+
+/**
+ * @brief Distance of one of the two successive native finger scroll deltas.
+ */
+constexpr int kFingerStep = 24;
+
+/**
+ * @brief Interval between device samples and between compositor frame callbacks.
+ */
+constexpr int kScrollFrameMs = 16;
+
+/**
  * @brief Hold all output buffers for this many milliseconds after the latest configure is acked.
  */
 constexpr int kConfigureHoldMs = 30;

@@ -6,8 +6,8 @@
 #ifndef NXR_NET_PROTOCOL_CAPTURE_PACKET_SNIFFER_H
 #define NXR_NET_PROTOCOL_CAPTURE_PACKET_SNIFFER_H
 
-#include "../../core/stop-token.h"
-#include "captured-packet.h"
+#include "core/stop-token.h"
+#include "packet.h"
 
 #include <chrono>
 #include <filesystem>
@@ -86,7 +86,16 @@ public:
         std::chrono::milliseconds timeout = std::chrono::milliseconds{1000},
         Net::StopToken           stop    = {});
 
-    /** @brief Read one packet asynchronously without consuming the capture object. */
+    /**
+     * @brief Read one observation without transferring ownership of the capture.
+     * @param timeout Positive live read deadline in milliseconds, ignored for offline sources.
+     * @param stop Optional token to stop waiting or searching for a packet.
+     * @return Future for an observation or an empty result on timeout, cancellation or EOF.
+     * @details An offline source is an in-memory snapshot and can produce a ready future.
+     * @throws Error If the source is busy or a live read cannot be admitted.
+     * @throws std::logic_error If the capture has been moved.
+     * @throws std::invalid_argument If the live timeout is invalid.
+     */
     [[nodiscard]] std::future<std::optional<CapturedPacket>> NextAsync(
         std::chrono::milliseconds timeout = std::chrono::milliseconds{1000},
         Net::StopToken            stop    = {});
@@ -111,11 +120,13 @@ public:
      * @param stop Optional token to stop reading early.
      * @return Future for capture completion or failure. Final handler release may follow it.
      * @throws Error If another reader is using the capture or admission fails.
+     * @details On admission failure, the capture remains available for retry unless another move
+     * has replaced the source.
      */
     [[nodiscard]] std::future<void> CaptureAsync(
         Callback                  callback,
         std::chrono::milliseconds duration,
-        Net::StopToken           stop = {}) &&;
+        Net::StopToken            stop = {}) &&;
 
 private:
 

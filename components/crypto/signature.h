@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_SIGNATURE_H
 #define XOS_CRYPTO_SIGNATURE_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_SIGNATURE
 #include "key-object.h"
 #include "signature-options.h"
 
@@ -41,6 +44,7 @@ namespace XOS::Crypto {
     ByteView                signature,
     const SignatureOptions& options = {});
 
+#if XOS_CRYPTO_HAS_HASH
 namespace Detail {
 
 /**
@@ -74,7 +78,9 @@ namespace Detail {
     const SignatureOptions& options);
 
 }  // namespace Detail
+#endif
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

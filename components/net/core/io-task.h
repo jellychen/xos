@@ -8,7 +8,9 @@
 
 #include "io-state.h"
 
+#include <functional>
 #include <future>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -31,11 +33,13 @@ template <typename T>
 class IoTask final {
 public:
 
+    using Value = std::conditional_t<std::is_void_v<T>, std::monostate, T>;
+    using Handler = std::function<void(std::optional<Value>, std::exception_ptr)>;
+
     /**
      * @brief Coroutine promise owning the operation's result and suspension metadata.
      */
     struct promise_type : IoState {
-        using Value = std::conditional_t<std::is_void_v<T>, std::monostate, T>;
         using Frame = std::coroutine_handle<promise_type>;
 
         /**
@@ -44,6 +48,7 @@ public:
         std::promise<T>      completion_;
         std::optional<Value> value_;
         std::exception_ptr   exception_;
+        std::unique_ptr<Handler> handler_;
 
         /**
          * @brief Create the wrapper and initialize its type-erased completion routine.
@@ -94,6 +99,7 @@ public:
         static void Finish(IoState& state, std::exception_ptr failure) noexcept {
             auto& task       = static_cast<promise_type&>(state);
             auto  completion = std::move(task.completion_);
+            auto  handler    = std::move(task.handler_);
             if (!failure) {
                 failure = std::move(task.exception_);
             }
@@ -108,7 +114,9 @@ public:
             const auto frame = task.frame_;
             frame.destroy();
             try {
-                if (failure) {
+                if (handler) {
+                    (*handler)(std::move(value), std::move(failure));
+                } else if (failure) {
                     completion.set_exception(std::move(failure));
                 } else if constexpr (std::is_void_v<T>) {
                     completion.set_value();
@@ -158,11 +166,35 @@ public:
         IoState::Clock::time_point deadline = IoState::Clock::time_point::max(),
         Net::StopToken            stop     = {},
         IoAffinity                 affinity = IoAffinity::ANY) && {
+        auto result = frame_.promise().completion_.get_future();
+        Submit(deadline, std::move(stop), affinity);
+        return result;
+    }
+
+    /**
+     * @brief Submit a task with an internal handler for its result or reactor failure.
+     * @param handler Function invoked after frame teardown, including for early cancellation.
+     * @param stop Optional cancellation token.
+     * @details The handler runs on the I/O reactor and must dispatch user callbacks separately.
+     */
+    void StartWithHandler(Handler handler, Net::StopToken stop) && {
+        frame_.promise().handler_ = std::make_unique<Handler>(std::move(handler));
+        Submit(IoState::Clock::time_point::max(), std::move(stop), IoAffinity::ANY);
+    }
+
+private:
+
+    /**
+     * @brief Transfer the coroutine to an I/O reactor.
+     * @param deadline Total reactor deadline, including admission time.
+     * @param stop Optional cancellation token.
+     * @param affinity Scheduling constraint for the protocol's library.
+     */
+    void Submit(IoState::Clock::time_point deadline, Net::StopToken stop, IoAffinity affinity) {
         auto& state       = frame_.promise();
         state.deadline_   = deadline;
-        state.stop_       = stop;
+        state.stop_       = std::move(stop);
         state.affinity_   = affinity;
-        auto       result = state.completion_.get_future();
         const auto owned  = std::exchange(frame_, {});
         try {
             SubmitIo(state);
@@ -170,10 +202,7 @@ public:
             owned.destroy();
             throw;
         }
-        return result;
     }
-
-private:
 
     /**
      * @brief Take ownership of a newly allocated coroutine frame.

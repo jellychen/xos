@@ -109,15 +109,39 @@ struct AppleRunLoop::Impl {
     const std::uint64_t owning_thread_;
 
     // The adapter keeps one owned reference to the host loop, the registered source and its timer.
-    CFRunLoopRef       loop_;
+
+    /**
+     * @brief Retained Core Foundation loop captured on the owner thread.
+     */
+    CFRunLoopRef loop_;
+
+    /**
+     * @brief Owned run loop source that delivers task queue wakeups.
+     */
     CFRunLoopSourceRef source_ = nullptr;
-    CFRunLoopTimerRef  timer_  = nullptr;
+
+    /**
+     * @brief Owned Core Foundation timer used for delayed work.
+     */
+    CFRunLoopTimerRef timer_ = nullptr;
 
     // These fields are accessed on the owner only and track timer registration and callback
     // nesting.
+
+    /**
+     * @brief Monotonic deadline currently reflected by the native timer.
+     */
     std::optional<Deadline::TimePoint> armed_deadline_;
-    bool                               timer_added_ = false;
-    bool                               dispatching_ = false;
+
+    /**
+     * @brief Whether the timer is registered in the host loop's common modes.
+     */
+    bool timer_added_ = false;
+
+    /**
+     * @brief Guards owner-thread dispatch against nested runs.
+     */
+    bool dispatching_ = false;
 };
 
 /**

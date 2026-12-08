@@ -60,6 +60,7 @@ int main() {
 
 - `IsPortOccupied(port)` 只查端口是否占用。`GetPortUsage(port)` 同时返回可见的占用 PID，涵盖当前网络命名空间的 IPv4 和 IPv6。`owners_complete_ == false` 时，仍可使用已经识别的 PID。受保护进程、内核套接字或尚未出现在系统所有权表中的套接字可能没有可返回的 PID。
 - 同一进程内可并发查询端口。查询仍是瞬时快照，后续绑定时应检查系统返回值。Linux 在内核开放套接字诊断时，也可识别已绑定、尚未开始监听或连接的 TCP 套接字。诊断不可用时，系统仍可报告已确认的占用状态和其他可见的 PID。
+- Linux 容器缺少 `/proc`，或挂载的 `/proc` 使用外层 PID 命名空间时，进程枚举和父进程查询返回 `unsupported`。查询自身仍可读取基础 CPU 和峰值常驻内存。端口查询保留已确认的占用状态，归属标记为不完整。
 - `ListProcesses()` 返回当前有权限看到的进程快照，按 PID 排序。`GetProcessInfo(pid)` 查询名称、可执行路径、父 PID、启动时间、线程数、内存、累计 CPU 时间、I/O 和其他可读资源。内存以字节计，权限不足或平台缺少的字段返回空 `optional`。
 - `GetParentProcessInfo(pid)` 根据子进程 PID 返回其当前父进程的详情。只需父 PID 时可读 `GetProcessInfo(pid)` 结果中的 `parent_pid_`。
 - `ForceTerminateProcess(pid)` 强制结束一个正 PID 对应的进程。系统接受请求后立即返回，退出可能稍后完成。PID 会被系统复用，使用旧列表中的 PID 前应重新核对进程身份。

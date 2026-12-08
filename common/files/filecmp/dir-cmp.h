@@ -120,15 +120,28 @@ private:
     [[nodiscard]] const std::filesystem::path& RightName(const std::filesystem::path& name) const;
 
     /**
-     * @brief Compared directories and shared comparison settings.
+     * @brief Path to the left directory in this comparison.
      */
-    std::filesystem::path             left_, right_;
+    std::filesystem::path left_;
+
+    /**
+     * @brief Path to the right directory in this comparison.
+     */
+    std::filesystem::path right_;
+
+    /**
+     * @brief Immutable comparison options shared by the root comparison and its descendants.
+     */
     std::shared_ptr<const DirOptions> options_;
 
     /**
-     * @brief Immediate snapshot and right-side spellings for case-only differences.
+     * @brief Sorted names and classifications captured from the immediate directories.
      */
-    DirLists                                               lists_;
+    DirLists lists_;
+
+    /**
+     * @brief Exact right-directory spelling of each name matched to the left directory.
+     */
     std::map<std::filesystem::path, std::filesystem::path> right_names_;
 };
 

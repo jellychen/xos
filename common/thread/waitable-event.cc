@@ -63,10 +63,26 @@ public:
 private:
 
     // The condition variable and result share a lock, including the decision to stop accepting.
-    std::mutex                 mutex_;
-    std::condition_variable    ready_;
+
+    /**
+     * @brief Protects the selected event index and the waiting state.
+     */
+    std::mutex mutex_;
+
+    /**
+     * @brief Notifies the waiting thread after a registration claims the signal.
+     */
+    std::condition_variable ready_;
+
+    /**
+     * @brief Index of the first registration that successfully claims the signal.
+     */
     std::optional<std::size_t> winner_;
-    bool                       waiting_ = true;
+
+    /**
+     * @brief Whether a registration may still claim this wait.
+     */
+    bool waiting_ = true;
 };
 
 }  // namespace Detail

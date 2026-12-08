@@ -1,6 +1,6 @@
 /**
  * @file mesh-instance-block.h
- * @brief Reuse one context-local GLES instance uniform block with a CPU copy for comparison.
+ * @brief Reuse one context-local GLES instance allocation with a CPU copy for comparison.
  */
 
 #ifndef NXR_ADAPTER_GLES_MESH_INSTANCE_BLOCK_H
@@ -17,9 +17,9 @@ namespace XOS::Nerion::Detail {
  */
 struct GlesMeshInstanceBlock {
     /**
-     * @brief Buffer name owned and explicitly released by the context's device.
+     * @brief Name in the buffer or texture namespace as selected by the owning store.
      */
-    GLuint buffer_{};
+    GLuint name_{};
 
     /**
      * @brief CPU copy of the block, including the prefix last published to the device.

@@ -605,6 +605,34 @@ Result<std::vector<std::string>> DecodeAndroidInventory(JNIEnv* env, jobjectArra
 }
 
 /**
+ * @brief Reads the selected input method component through the application's JNI host.
+ * @return Current input method identity or a bridge or permission error.
+ */
+Result<InputMethodStatus> AndroidInputMethod() {
+    const auto     current = CurrentHost();
+    const JniScope scope(current.vm_);
+    auto*          env = scope.Local();
+    if (!env) {
+        return Unavailable("The Android host is not initialized");
+    }
+    const auto method = env->GetStaticMethodID(
+        current.provider_, "inputMethod", "(Landroid/content/Context;)[[B");
+    if (!method) {
+        env->ExceptionClear();
+        return Unsupported();
+    }
+    auto result = DecodeAndroidInventory(env, static_cast<jobjectArray>(env->CallStaticObjectMethod(
+        current.provider_, method, current.context_)));
+    if (auto* fields = std::get_if<std::vector<std::string>>(&result)) {
+        if (fields->size() == 1 && !fields->front().empty()) {
+            return InputMethodStatus{.id_ = std::move(fields->front())};
+        }
+        return Unavailable("The Android host returned an invalid input method identifier");
+    }
+    return std::get<Error>(std::move(result));
+}
+
+/**
  * @brief Reads UTF-8 hardware inventory fields supplied by the initialized JNI host.
  * @param cameras True to read cameras, false to read attached input devices.
  * @return Validated fields or a bridge or service error.
@@ -1448,6 +1476,7 @@ ObservationSource AndroidObservationSource(StatusTopic topic) {
     case StatusTopic::CAMERAS:
     case StatusTopic::INPUT_DEVICES:
     case StatusTopic::NETWORK_INTERFACES:
+    case StatusTopic::INPUT_METHOD:
     case StatusTopic::CALENDAR:      return ObservationSource::NATIVE_AND_SAMPLED;
     case StatusTopic::POINTER:       return ObservationSource::SAMPLED;
     }
@@ -1475,6 +1504,11 @@ bool AndroidSupportsStatus(StatusTopic topic) {
     }
     if (topic == StatusTopic::NETWORK_INTERFACES &&
         !env->GetStaticMethodID(current.provider_, "networkInterfaceInventory", "()[[B")) {
+        env->ExceptionClear();
+        return false;
+    }
+    if (topic == StatusTopic::INPUT_METHOD && !env->GetStaticMethodID(
+            current.provider_, "inputMethod", "(Landroid/content/Context;)[[B")) {
         env->ExceptionClear();
         return false;
     }
@@ -1561,7 +1595,8 @@ const Internal::StatusAdapter& Internal::NativeStatusAdapter() {
         .supports_status_          = AndroidSupportsStatus,
         .cameras_                  = AndroidCameras,
         .input_devices_            = AndroidInputDevices,
-        .network_interfaces_       = AndroidNetworkInterfaces};
+        .network_interfaces_       = AndroidNetworkInterfaces,
+        .input_method_             = AndroidInputMethod};
     return adapter;
 }
 
@@ -1667,7 +1702,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_nxr_platform_PlatformBackendProvider_
     jint reason) {
     if (topic < static_cast<jint>(StatusTopic::TRASH) ||
         topic == static_cast<jint>(StatusTopic::POINTER) ||
-        topic > static_cast<jint>(StatusTopic::NETWORK_INTERFACES)) {
+        topic > static_cast<jint>(StatusTopic::INPUT_METHOD)) {
         return;
     }
     const auto signal = reason == 1   ? Internal::StatusSignal::CLOCK_ADJUSTED

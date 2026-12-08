@@ -7,14 +7,13 @@
 
 #include "catalog.h"
 
+#include "common/format/format.h"
 #include "common/strings/ascii.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/platform/application.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
-
-#include <fmt/format.h>
 
 #include <array>
 #include <utility>
@@ -89,11 +88,11 @@ std::string DescribeEvent(ViewEvent& event, bool redact) {
     } else if (const auto* checked = std::get_if<bool>(&value)) {
         text += *checked ? " · true" : " · false";
     } else if (const auto* fraction = std::get_if<float>(&value)) {
-        text += fmt::format(" · {:.3f}", *fraction);
+        text += Common::Format(" · {:.3f}", *fraction);
     } else if (const auto* number = std::get_if<double>(&value)) {
-        text += fmt::format(" · {:.3f}", *number);
+        text += Common::Format(" · {:.3f}", *number);
     } else if (const auto* pointer = std::get_if<PointerEvent>(&value)) {
-        text += fmt::format(" · {:.0f}, {:.0f}", pointer->x_, pointer->y_);
+        text += Common::Format(" · {:.0f}, {:.0f}", pointer->x_, pointer->y_);
     }
     return text;
 }
@@ -162,7 +161,7 @@ bool Gallery::SelectByName(std::string_view name, std::string& error) {
             return Select(index, true, error);
         }
     }
-    error = fmt::format("Unknown component {}", name);
+    error = Common::Format("Unknown component {}", name);
     return false;
 }
 
@@ -286,7 +285,7 @@ void Gallery::RefreshGeometry(float scale) {
     if (size != measured_ || scale != measured_scale_) {
         measured_       = size;
         measured_scale_ = scale;
-        geometry_->SetText(fmt::format(
+        geometry_->SetText(Common::Format(
             "{:g} × {:g} logical px · {:g}× scale", size.width(), size.height(), scale));
     }
 }
@@ -327,7 +326,7 @@ void Gallery::Filter(std::string_view query) {
         }
     }
     Find<Label>("matches")->SetText(
-        fmt::format("{} of {} components", visible_.size(), catalog.size()));
+        Common::Format("{} of {} components", visible_.size(), catalog.size()));
     static_cast<void>(navigation_->SetItems(
         visible_.size(),
         [] {
@@ -440,13 +439,14 @@ bool Gallery::ConfigureSample(Element& target) {
                 auto& row = static_cast<Button&>(view);
                 row.SetAttribute("text-align", "left");
                 row.SetAttribute("min-height", "0");
-                row.SetText(fmt::format("Record {:05}", index + 1));
+                row.SetText(Common::Format("Record {:05}", index + 1));
                 row.SetTextColor(dark ? 0xffedf4ff : 0xff172236);
                 row.SetAttribute(
                     "button-color",
                     dark ? (index % 2 ? "#19273B" : "#243551")
                          : (index % 2 ? "#FFFFFF" : "#EDF3FB"));
-                row.SetOnClick([this, index] { Log(fmt::format("row-click · {}", index + 1)); });
+                row.SetOnClick(
+                    [this, index] { Log(Common::Format("row-click · {}", index + 1)); });
             });
     } else if (dynamic_cast<ActivityIndicator*>(&target)) {
         indicator_running_ = true;
@@ -469,7 +469,7 @@ void Gallery::ApplySize() {
     requested_size_.emplace(width, height);
     status->SetTextColor(0xff365f50);
     status->SetText("Size applied.");
-    Log(fmt::format("resize · {} × {}", width, height));
+    Log(Common::Format("resize · {} × {}", width, height));
 }
 
 /**
@@ -535,7 +535,7 @@ void Gallery::OpenOverlay(std::string_view action, Element& anchor) {
         options.cancel_button_       = 0;
         options.theme_               = dark_preview_ ? &dark_ : &light_;
         opened = static_cast<bool>(MessageBox::Show(*app_, options, [this](auto result) {
-            Log(result ? fmt::format("message-result · {}", *result) : "message-dismissed");
+            Log(result ? Common::Format("message-result · {}", *result) : "message-dismissed");
         }));
     } else {
         std::string error;

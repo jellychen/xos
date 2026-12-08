@@ -112,9 +112,17 @@ struct FileStat {
      * @brief Access and modification times and POSIX status change or Windows creation time,
      *        all in seconds since the Unix epoch.
      */
-    double access_time_       = 0;
+    double access_time_ = 0;
+
+    /**
+     * @brief Last content modification time in seconds since the Unix epoch.
+     */
     double modification_time_ = 0;
-    double change_time_       = 0;
+
+    /**
+     * @brief Metadata change time on POSIX or creation time on Windows, in Unix seconds.
+     */
+    double change_time_ = 0;
 };
 
 /**

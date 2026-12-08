@@ -157,9 +157,15 @@ Resolution Resolve(std::string_view text, RealPathMode mode) {
  */
 struct Frame {
     /**
-     * @brief Owned target and source link for nested frames. The first frame borrows the input.
+     * @brief Owned symlink target for a nested expansion. The first frame borrows the input.
      */
-    std::string target_, source_;
+    std::string target_;
+
+    /**
+     * @brief Symlink whose active-expansion marker is removed when this frame completes.
+     */
+    std::string source_;
+
     /**
      * @brief Offset of the next component, with npos indicating completion.
      */

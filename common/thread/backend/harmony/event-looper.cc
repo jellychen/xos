@@ -21,7 +21,10 @@ namespace XOS::Common::Detail {
  */
 struct HarmonyDispatchContext {
     class HarmonyHostEventLooper*
-        backend_;  ///< Borrowed adapter, only accessed on the host thread.
+        /**
+         * @brief Borrowed adapter, only accessed on the host thread.
+         */
+        backend_;
 };
 
 /**
@@ -254,16 +257,46 @@ private:
         context_ = nullptr;
     }
 
-    PosixIoRunLoop                        loop_;                  ///< Owner's task dispatcher.
-    const std::shared_ptr<TaskQueueState> queue_;                 ///< State observed by the waiter.
-    const napi_env                        env_;                   ///< Borrowed host environment.
-    napi_threadsafe_function              wake_    = nullptr;     ///< Asynchronous host entry.
-    HarmonyDispatchContext*               context_ = nullptr;     ///< Owned by the wake finalizer.
-    std::thread                           waiter_;                ///< Only waits and queues wakes.
-    bool                                  wake_pending_ = false;  ///< Protected by queue_->mutex_.
-    bool wake_closing_       = false;  ///< Read after joining the waiter.
-    bool cleanup_registered_ = false;  ///< Owner-thread hook state.
-    bool dispatching_        = false;  ///< True during an ArkTS callback.
+    /**
+     * @brief Owner's task dispatcher.
+     */
+    PosixIoRunLoop loop_;
+    /**
+     * @brief State observed by the waiter.
+     */
+    const std::shared_ptr<TaskQueueState> queue_;
+    /**
+     * @brief Borrowed host environment.
+     */
+    const napi_env env_;
+    /**
+     * @brief Asynchronous host entry.
+     */
+    napi_threadsafe_function wake_ = nullptr;
+    /**
+     * @brief Owned by the wake finalizer.
+     */
+    HarmonyDispatchContext* context_ = nullptr;
+    /**
+     * @brief Only waits and queues wakes.
+     */
+    std::thread waiter_;
+    /**
+     * @brief Protected by queue_->mutex_.
+     */
+    bool wake_pending_ = false;
+    /**
+     * @brief Read after joining the waiter.
+     */
+    bool wake_closing_ = false;
+    /**
+     * @brief Owner-thread hook state.
+     */
+    bool cleanup_registered_ = false;
+    /**
+     * @brief True during an ArkTS callback.
+     */
+    bool dispatching_ = false;
 };
 
 }  // namespace XOS::Common::Detail

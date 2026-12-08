@@ -42,8 +42,8 @@ void InitializeCurl() {
 }
 
 /**
- * @brief Validate the libcurl version and asynchronous DNS support.
- * @throws Error If the linked libcurl lacks the required version or DNS support.
+ * @brief Validate the libcurl version and c-ares resolver support.
+ * @throws Error If the linked libcurl lacks the required version or resolver.
  */
 void RequireAsyncDns() {
     InitializeCurl();
@@ -51,21 +51,33 @@ void RequireAsyncDns() {
         const auto* version = curl_version_info(CURLVERSION_NOW);
 #ifdef NXR_NET_PRODUCTION
         if (version->version_num < 0x081700) {
-            throw Error(ErrorKind::TRANSPORT, "Net production builds require libcurl 8.23.0 or newer");
+            throw Error(
+                ErrorKind::TRANSPORT, "Net production builds require libcurl 8.23.0 or newer");
         }
         if (!(version->features & CURL_VERSION_SSL)) {
             throw Error(ErrorKind::TRANSPORT, "Net production builds require libcurl with TLS");
         }
+#if NXR_NET_HAS_HTTP || NXR_NET_HAS_DNS
         RequireProtocol("https");
+#endif
+#if NXR_NET_HAS_WEBSOCKET
         RequireProtocol("wss");
+#endif
 #else
         if (version->version_num < 0x081000) {
             throw Error(ErrorKind::TRANSPORT, "Net requires libcurl 8.16 or newer");
         }
 #endif
-        if (!(version->features & CURL_VERSION_ASYNCHDNS)) {
+        if (!(version->features & CURL_VERSION_ASYNCHDNS) || !version->ares) {
             throw Error(
-                ErrorKind::TRANSPORT, "Net requires libcurl with an asynchronous DNS resolver");
+                ErrorKind::TRANSPORT, "Net requires libcurl built with c-ares for DNS resolution");
+        }
+        for (auto* feature = version->feature_names; feature && *feature; ++feature) {
+            if (std::string_view(*feature) == "asyn-rr") {
+                throw Error(
+                    ErrorKind::TRANSPORT,
+                    "Net requires libcurl to use c-ares for ordinary DNS lookups");
+            }
         }
         return true;
     }();

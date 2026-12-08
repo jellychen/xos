@@ -26,26 +26,6 @@
 
 namespace XOS::UI {
 
-/**
- * @brief Deliver an Enter or Escape command through the AppKit text input adapter.
- * @param title Window title unique to the fixture.
- * @param enter True to submit, false to cancel.
- * @return True when the target window received the selector.
- */
-bool SendAppKitDialogCommand(std::string_view title, bool enter) {
-    NSString* name = [[NSString alloc] initWithBytes:title.data()
-                                              length:title.size()
-                                            encoding:NSUTF8StringEncoding];
-    for (NSWindow* window in NSApp.windows) {
-        if (window.isVisible && [window.title isEqualToString:name]) {
-            const SEL command = enter ? @selector(insertNewline:) : @selector(cancelOperation:);
-            [window.contentView doCommandBySelector:command];
-            return true;
-        }
-    }
-    return false;
-}
-
 namespace {
 
 /**
@@ -386,6 +366,27 @@ bool FocusAppKitIntegrationWindow(Application& app) {
 }
 
 /**
+ * @brief Deliver an Enter or Escape command to the actual AppKit keyboard recipient.
+ * @param app Application pumping native activation.
+ * @param title Window title unique to the fixture.
+ * @param enter True to submit, false to cancel.
+ * @return True when the target window obtained focus and received the selector.
+ */
+bool SendAppKitDialogCommand(Application& app, std::string_view title, bool enter) {
+    NSString* name = [[NSString alloc] initWithBytes:title.data()
+                                              length:title.size()
+                                            encoding:NSUTF8StringEncoding];
+    for (NSWindow* window in NSApp.windows) {
+        if (window.isVisible && [window.title isEqualToString:name] && FocusWindow(app, window)) {
+            const SEL command = enter ? @selector(insertNewline:) : @selector(cancelOperation:);
+            [window.contentView doCommandBySelector:command];
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Deliver native marked text and a committed Chinese candidate through AppKit.
  * @param app Application driving the native keyboard focus transition.
  * @param field Focused input view attached to the active test window.
@@ -599,12 +600,13 @@ bool CheckAppKitLargeInputQueries(Application& app, std::ostream& output) {
         for (int index = 0; index < 500000; ++index) {
             tail += "文";
         }
-        const auto document  = "A😎Z" + tail;
-        const auto committed = "A字Z" + tail;
-        const auto elapsed   = [](Window::Clock::time_point start) {
+        const auto document = "A😎Z" + tail;
+        const auto elapsed  = [](Window::Clock::time_point start) {
             return std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
         };
         for (const bool full : {true, false}) {
+            // Commit distinct display text so each first geometry query needs a new shape.
+            const auto committed = (full ? "A字Z" : "A文Z") + tail;
             field->SetFullSnapshots(full);
             if (!field->SetText(document)) {
                 return false;
@@ -631,7 +633,7 @@ bool CheckAppKitLargeInputQueries(Application& app, std::ostream& output) {
             const auto nearby      = [view attributedSubstringForProposedRange:NSMakeRange(0, 5)
                                                               actualRange:&returned];
             const auto commitStart = Window::Clock::now();
-            [view insertText:@"字" replacementRange:range];
+            [view insertText:full ? @"字" : @"文" replacementRange:range];
             const auto commitMs       = elapsed(commitStart);
             const auto selected       = view.selectedRange;
             const auto candidateStart = Window::Clock::now();
@@ -647,6 +649,50 @@ bool CheckAppKitLargeInputQueries(Application& app, std::ostream& output) {
                    << selection[selection.size() / 2] << ", commit callback " << commitMs
                    << ", immediate candidate " << candidateMs << '\n';
         }
+        if (!field->SetText(document)) {
+            return false;
+        }
+        field->SetSelection(1, 3);
+        const auto rect = [&] {
+            return [view firstRectForCharacterRange:view.selectedRange actualRange:nullptr];
+        };
+        const auto original = rect();
+        [view setMarkedText:@"候補候"
+               selectedRange:NSMakeRange(3, 0)
+            replacementRange:NSMakeRange(1, 2)];
+        const auto markedRange = view.markedRange;
+        const auto preview     = rect();
+        if (!view.hasMarkedText || !NSEqualRanges(markedRange, NSMakeRange(1, 3)) ||
+            field->GetText() != document || preview.size.height <= 1) {
+            return false;
+        }
+        const auto confirmStart = Window::Clock::now();
+        [view insertText:@"候補候" replacementRange:markedRange];
+        const auto confirmed     = rect();
+        const auto confirmMs     = elapsed(confirmStart);
+        const auto confirmedText = "A候補候Z" + tail;
+        if (view.hasMarkedText || !NSEqualRanges(view.selectedRange, NSMakeRange(4, 0)) ||
+            !NSEqualRects(confirmed, preview) || field->GetText() != confirmedText) {
+            return false;
+        }
+        const auto undoStart = Window::Clock::now();
+        [view doCommandBySelector:@selector(undo:)];
+        const auto undone = rect();
+        const auto undoMs = elapsed(undoStart);
+        if (!NSEqualRanges(view.selectedRange, NSMakeRange(1, 2)) ||
+            !NSEqualRects(undone, original) || field->GetText() != document) {
+            return false;
+        }
+        const auto redoStart = Window::Clock::now();
+        [view doCommandBySelector:@selector(redo:)];
+        const auto redone = rect();
+        const auto redoMs = elapsed(redoStart);
+        if (!NSEqualRanges(view.selectedRange, NSMakeRange(4, 0)) ||
+            !NSEqualRects(redone, preview) || field->GetText() != confirmedText) {
+            return false;
+        }
+        output << "Previously measured AppKit editor geometry (ms), confirm " << confirmMs
+               << ", undo " << undoMs << ", redo " << redoMs << '\n';
         window->Close();
         return true;
     }

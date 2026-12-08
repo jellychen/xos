@@ -1,7 +1,8 @@
 #include <net/net.h>
 
 #include "http-download-test.h"
-#include "../../../components/net/protocol/http/http-completion.h"
+#include "../../../components/net/protocol/http/completion.h"
+#include "../../../components/net/protocol/ping/pending-ping.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -212,6 +213,14 @@ void TestConnectivity(std::string_view origin) {
             Expect(ip.IsReachable() && ip.http_status_ == 0, "Loopback ICMP ping failed");
         }
     }
+    if (std::getenv("NET_REQUIRE_ICMP")) {
+        const std::vector<std::string_view> targets(64, "127.0.0.1");
+        auto requests = ping.PingAllAsync(targets, 3s);
+        for (auto& request : requests) {
+            Expect(Take(request, "Concurrent ICMP ping did not settle").IsReachable(),
+                   "Concurrent ICMP ping rejected an Echo");
+        }
+    }
 
     std::thread::id dispatcher;
     Client http;
@@ -297,6 +306,48 @@ void TestPingCallbackBackpressure() {
 }
 
 /**
+ * @brief Verify that transport ownership cannot keep completed Ping captures alive.
+ */
+void TestPingCallbackOwnership() {
+    using Net::Detail::PendingPing;
+    const auto dispatcher = std::make_shared<std::promise<std::thread::id>>();
+    auto       expected   = dispatcher->get_future();
+    auto       marker = PingClient{}.PingAsync("unsupported://marker", [dispatcher](PingResult) {
+        dispatcher->set_value(std::this_thread::get_id());
+    });
+    Take(marker, "Ping callback thread marker did not settle");
+    const auto dispatcherThread = Take(expected, "Ping callback thread was not recorded");
+
+    for (const bool failed : {false, true}) {
+        const auto retired  = std::make_shared<std::promise<std::thread::id>>();
+        auto       thread   = retired->get_future();
+        auto       owner    = std::shared_ptr<int>(new int{}, [retired](int* value) {
+            delete value;
+            retired->set_value(std::this_thread::get_id());
+        });
+        const auto delivery = std::make_shared<PendingPing::Delivery>(
+            [owner = std::move(owner)](PingResult) { static_cast<void>(owner); },
+            PendingPing::Delivery::Reserve(1));
+        auto        result = delivery->promise_.get_future();
+        PendingPing pending({}, delivery);
+        if (failed) {
+            pending.Fail(std::make_exception_ptr(std::logic_error("Probe setup failed")));
+            ExpectJsonError<std::logic_error>(
+                [&] { Take(result, "Failed Ping did not settle"); },
+                "Failed Ping lost its exception");
+        } else {
+            pending.Complete(PingStatus::REACHABLE);
+            Take(result, "Ping callback did not finish");
+        }
+        Expect(
+            thread.wait_for(1s) == std::future_status::ready,
+            "Completed Ping retained application state while owned by the transport");
+        Expect(
+            thread.get() == dispatcherThread, "Ping retired application state on the wrong thread");
+    }
+}
+
+/**
  * @brief Confirm that finished HTTP dispatch returns its slot before publishing completion.
  */
 void TestHttpCallbackAdmissionRecovery() {
@@ -341,6 +392,7 @@ int main(int argc, char** argv) {
         TestUploadLimits(argv[1]);
         TestConnectivity(argv[1]);
         TestPingCallbackBackpressure();
+        TestPingCallbackOwnership();
         TestHttpCallbackAdmissionRecovery();
         if (argc == 5) {
             const std::string_view endpoint = argv[3];

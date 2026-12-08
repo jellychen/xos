@@ -41,7 +41,9 @@ Result<std::filesystem::path, std::error_code> NextTemporaryPath(
  * @return Candidate path or a validation, encoding or entropy error.
  */
 Result<std::filesystem::path, std::error_code> NextTemporaryPath(
-    const std::filesystem::path& parent, std::string_view prefix, std::string_view suffix) {
+    const std::filesystem::path& parent,
+    std::string_view             prefix,
+    std::string_view             suffix) {
     using Candidate = Result<std::filesystem::path, std::error_code>;
     if (prefix == ".nxr-tmp-" && suffix.empty()) {
         return NextTemporaryPath(parent);

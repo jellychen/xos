@@ -5,8 +5,10 @@
 
 #include "arch/platform.h"
 
+#include "arch/alarm.h"
 #include "arch/entry.h"
 #include "drivers/uart16550.h"
+#include "kernel/alarm.h"
 
 extern "C" {
 
@@ -14,6 +16,11 @@ extern "C" {
  * @brief Enters the COM1 interrupt handler using the CPU's interrupt frame.
  */
 void MiniOSX86SerialVector();
+
+/**
+ * @brief Enters the PIT interrupt handler using the CPU's interrupt frame.
+ */
+void MiniOSX86TimerVector();
 
 /**
  * @brief Enters the fatal exception path for every other vector.
@@ -34,6 +41,13 @@ constexpr uint8_t kPicVectorBase     = 0x20;
 constexpr uint8_t kCom1Irq           = 4;
 constexpr uint8_t kSerialVector      = kPicVectorBase + kCom1Irq;
 constexpr uint8_t kPicEndOfInterrupt = 0x20;
+constexpr uint8_t kTimerVector       = kPicVectorBase;
+constexpr uint8_t kConsoleOnlyMask   = static_cast<uint8_t>(~(1u << kCom1Irq));
+
+// The PIT's channel zero drives IRQ0. Its 16-bit count holds about 54 milliseconds.
+constexpr uint16_t kPitCounter   = 0x40;
+constexpr uint16_t kPitControl   = 0x43;
+constexpr unsigned kPitFrequency = 1193182;
 
 // IDT gate size and code selector match the execution mode selected by the boot shim.
 #if defined(__x86_64__)
@@ -69,6 +83,17 @@ alignas(16) constinit uint8_t g_idt[kVectorCount][kGateBytes]{};
  */
 void WritePort(uint16_t port, uint8_t value) noexcept {
     asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+/**
+ * @brief Reads an x86 I/O port.
+ * @param port Port number on the hardware bus.
+ * @return Byte read from the port.
+ */
+uint8_t ReadPort(uint16_t port) noexcept {
+    uint8_t value;
+    asm volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
 }
 
 /**
@@ -111,10 +136,7 @@ void SetGate(unsigned vector, uintptr_t entry) noexcept {
  * @return Raw register byte.
  */
 uint8_t ReadUartRegister(uint8_t index) noexcept {
-    // IN reads the requested port into the accumulator.
-    uint8_t value;
-    asm volatile("inb %1, %0" : "=a"(value) : "Nd"(static_cast<uint16_t>(kCom1 + index)));
-    return value;
+    return ReadPort(kCom1 + index);
 }
 
 /**
@@ -127,14 +149,15 @@ void WriteUartRegister(uint8_t index, uint8_t value) noexcept {
 }
 
 /**
- * @brief Installs interrupt gates and routes only COM1 through the legacy PIC.
+ * @brief Installs console and timer gates and unmasks COM1 on the legacy PIC.
  */
 void InitializePlatform() noexcept {
-    // Default gates make synchronous faults safe before exposing IRQ4.
+    // Install the fatal path before exposing the hardware interrupt gates.
     for (unsigned vector = 0; vector < kVectorCount; ++vector) {
         SetGate(vector, reinterpret_cast<uintptr_t>(MiniOSX86FaultVector));
     }
     SetGate(kSerialVector, reinterpret_cast<uintptr_t>(MiniOSX86SerialVector));
+    SetGate(kTimerVector, reinterpret_cast<uintptr_t>(MiniOSX86TimerVector));
 
     // The descriptor itself can be discarded once LIDT has copied it.
     const IdtPointer descriptor{sizeof(g_idt) - 1, reinterpret_cast<uintptr_t>(g_idt)};
@@ -150,7 +173,7 @@ void InitializePlatform() noexcept {
     WritePic(kSlavePic + 1, 2);
     WritePic(kMasterPic + 1, 1);
     WritePic(kSlavePic + 1, 1);
-    WritePic(kMasterPic + 1, static_cast<uint8_t>(~(1u << kCom1Irq)));
+    WritePic(kMasterPic + 1, kConsoleOnlyMask);
     WritePic(kSlavePic + 1, 0xff);
 }
 
@@ -178,6 +201,22 @@ void ArmConsoleInterrupt() noexcept {
 }
 
 /**
+ * @brief Starts PIT channel zero in interrupt-on-terminal-count mode.
+ * @param milliseconds Requested interval.
+ * @return Milliseconds scheduled in this one-shot.
+ */
+unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
+    constexpr unsigned limit    = UINT16_MAX * 1000u / kPitFrequency;
+    const unsigned     interval = milliseconds < limit ? milliseconds : limit;
+    const unsigned     ticks    = (interval * kPitFrequency + 999) / 1000;
+    WritePort(kPitControl, 0x30);  // Channel zero, low/high byte, mode zero.
+    WritePort(kPitCounter, static_cast<uint8_t>(ticks));
+    WritePort(kPitCounter, static_cast<uint8_t>(ticks >> 8));
+    WritePort(kMasterPic + 1, kConsoleOnlyMask & ~1u);
+    return interval;
+}
+
+/**
  * @brief Disables maskable interrupts and halts the CPU.
  */
 [[noreturn]] void HaltCpu() noexcept {
@@ -192,9 +231,24 @@ void ArmConsoleInterrupt() noexcept {
 /**
  * @brief Disables the UART source before acknowledging IRQ4 at the master PIC.
  */
-extern "C" void MiniOSConsoleInterrupt() noexcept {
+extern "C" void MiniOSPlatformInterrupt() noexcept {
     using namespace XOS::MiniOS::Detail;
 
     SetUart16550ReceiveInterrupt(false);
+    WritePort(kMasterPic, kPicEndOfInterrupt);
+}
+
+/**
+ * @brief Completes IRQ0 only if the programmed PIT interval reached terminal count.
+ */
+extern "C" void MiniOSX86TimerInterrupt() noexcept {
+    using namespace XOS::MiniOS::Detail;
+
+    // A PIC request latched before programming can arrive while the new output is low.
+    WritePort(kPitControl, 0xe2);  // Read back the status of channel zero.
+    if ((ReadPort(kPitCounter) & 0x80) != 0) {
+        WritePort(kMasterPic + 1, kConsoleOnlyMask);
+        CompleteKernelAlarm();
+    }
     WritePort(kMasterPic, kPicEndOfInterrupt);
 }

@@ -5,13 +5,16 @@
 
 #include "kernel/shell.h"
 
+#include "kernel/alarm.h"
 #include "kernel/console.h"
 #include "kernel/page-pool.h"
 #include "kernel/ram-fs.h"
 #include "kernel/text.h"
 #include "arch/platform.h"
 #if defined(MINIOS_HAS_POSIX)
+#include "graphics/session.h"
 #include "process/process.h"
+#include "arch/arm64/smp.h"
 #endif
 
 namespace XOS::MiniOS::Detail {
@@ -19,6 +22,7 @@ namespace {
 
 // The buffer includes space for the final NUL. Input beyond it is discarded as one line.
 constexpr size_t kLineCapacity = 256;
+constexpr unsigned kMaximumSleep = 60000;
 
 /**
  * @brief Skips command delimiters without consuming any printable text.
@@ -94,6 +98,28 @@ void RunFileCommand(char* arguments, bool remove) noexcept {
 }
 
 /**
+ * @brief Checks a decimal interval and waits for the timer interrupt.
+ * @param argument Milliseconds from the kernel command line.
+ */
+void RunSleep(const char* argument) noexcept {
+    if (*argument == '\0') {
+        WriteText("usage: sleep MILLISECONDS (0-60000)\n");
+        return;
+    }
+    unsigned milliseconds = 0;
+    for (; *argument != '\0'; ++argument) {
+        const unsigned digit = static_cast<unsigned>(*argument - '0');
+        if (digit > 9 || milliseconds > (kMaximumSleep - digit) / 10) {
+            WriteText("usage: sleep MILLISECONDS (0-60000)\n");
+            return;
+        }
+        milliseconds = milliseconds * 10 + digit;
+    }
+    SleepKernel(milliseconds);
+    WriteText("slept\n");
+}
+
+/**
  * @brief Dispatches a complete, bounded command line.
  * @param line Writable, NUL-terminated serial input.
  */
@@ -103,13 +129,31 @@ void RunCommand(char* line) noexcept {
         return;
     }
     if (MatchesText(command, "help")) {
-        WriteText("help, info, mem, echo [TEXT], ls, write NAME [TEXT], cat NAME, rm NAME, halt\n");
+        WriteText(
+            "help, info, mem, sleep MILLISECONDS, echo [TEXT], ls, write NAME [TEXT], cat NAME, "
+            "rm NAME, halt\n");
 #if defined(MINIOS_HAS_POSIX)
-        WriteText("posix, sh, net, tcp, tcp-connect PORT, disk-save, disk-update, disk-read\n");
+        WriteText(
+            "posix, sh, desktop, cpus, net, tcp, tcp-connect PORT, disk-save, disk-update, "
+            "disk-read\n");
     } else if (MatchesText(command, "posix") && *line == '\0') {
         RunPosixProgram("/bin/check");
     } else if (MatchesText(command, "sh") && *line == '\0') {
         RunPosixProgram("/bin/sh");
+    } else if (MatchesText(command, "desktop") && *line == '\0') {
+        if (HasGraphicalSession()) {
+            RunPosixProgram("/bin/desktop");
+        } else {
+            WriteText("desktop: start MiniOS with --desktop\n");
+        }
+    } else if (MatchesText(command, "cpus") && *line == '\0') {
+        unsigned online = 0;
+        for (unsigned cpu = 0; cpu < CpuCount(); ++cpu) {
+            online += IsCpuOnline(cpu);
+        }
+        WriteText("online cpus ");
+        WriteNumber(online);
+        WriteCharacter('\n');
     } else if (MatchesText(command, "net") && *line == '\0') {
         RunPosixProgram("/bin/udp-echo");
     } else if (MatchesText(command, "tcp") && *line == '\0') {
@@ -125,6 +169,8 @@ void RunCommand(char* line) noexcept {
 #endif
     } else if (MatchesText(command, "info")) {
         WriteText("arch " MINIOS_ARCH_NAME "\n");
+    } else if (MatchesText(command, "sleep")) {
+        RunSleep(line);
     } else if (MatchesText(command, "mem")) {
         WriteText("free pages ");
         WriteNumber(CountFreePages());

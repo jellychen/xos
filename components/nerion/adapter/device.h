@@ -11,6 +11,7 @@
 #include "../isolated-options.h"
 #include "frame.h"
 #include "present-result.h"
+#include "readback-profile.h"
 
 #include <memory>
 #include <string_view>
@@ -90,8 +91,11 @@ public:
 
     /**
      * @brief Encode the frame offscreen and return top-down RGBA8 pixels after GPU completion.
+     * @param frame Compositor plan to encode into the offscreen output.
+     * @param profile Optional telemetry destination. Null uses the ordinary readback path.
+     * @return Owned, top-down RGBA8 image.
      */
-    [[nodiscard]] virtual Image Readback(const Frame& frame) = 0;
+    [[nodiscard]] virtual Image Readback(const Frame& frame, ReadbackProfile* profile = nullptr) = 0;
 };
 
 #if defined(NXR_HAS_METAL)

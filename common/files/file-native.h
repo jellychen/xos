@@ -81,10 +81,8 @@ ReadNativeFile(File::Native handle, std::int64_t offset, std::span<std::uint8_t>
  * @param lastModified Wall-clock content modification time.
  * @return Empty status or an error.
  */
-[[nodiscard]] std::error_code SetNativeFileTimes(
-    File::Native handle,
-    FileTime     lastAccessed,
-    FileTime     lastModified) noexcept;
+[[nodiscard]] std::error_code
+SetNativeFileTimes(File::Native handle, FileTime lastAccessed, FileTime lastModified) noexcept;
 
 /**
  * @brief Resize an open regular file.

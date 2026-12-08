@@ -15,11 +15,29 @@ namespace XOS::Common::Detail {
  */
 struct TaskDispatch {
     // Taken callback, optional sequence lifetime, and whether this execution blocks shutdown.
-    TaskQueue::Task                    callback_;
+
+    /**
+     * @brief Callback whose ownership was transferred out of the queue for dispatch.
+     */
+    TaskQueue::Task callback_;
+
+    /**
+     * @brief Logical sequence retained for serial dispatch, empty for unsequenced tasks.
+     */
     std::shared_ptr<TaskSequenceState> sequence_;
-    TaskShutdownBehavior               shutdown_behavior_ = TaskShutdownBehavior::BLOCK_SHUTDOWN;
-    void* timer_context_           = nullptr;  ///< Borrowed owner-loop timer source.
-    void (*timer_dispatch_)(void*) = nullptr;  ///< Owner-thread timer invocation.
+
+    /**
+     * @brief Policy controlling how completion is accounted for during shutdown.
+     */
+    TaskShutdownBehavior shutdown_behavior_ = TaskShutdownBehavior::BLOCK_SHUTDOWN;
+    /**
+     * @brief Borrowed owner-loop timer source.
+     */
+    void* timer_context_ = nullptr;
+    /**
+     * @brief Owner-thread timer invocation.
+     */
+    void (*timer_dispatch_)(void*) = nullptr;
 
     /**
      * @brief Check whether a pending callback was removed.

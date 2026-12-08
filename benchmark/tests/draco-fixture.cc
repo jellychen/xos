@@ -4,6 +4,7 @@
  */
 
 #include "draco-fixture.h"
+#include "skin-state-fixture.h"
 
 #include "nerion/animation/mixer.h"
 #include "nerion/asset/model/loader.h"
@@ -123,9 +124,12 @@ void VerifyRepeatedTimes() {
  * @brief Draw two skinned nodes sharing decoded geometry while animating only the first.
  * @param renderer Device used for the offscreen forward PBR draw.
  * @param filename Fixture container with the authored mesh and clip.
+ * @param skinStates Optional paths for the rest and posed skin inputs and vertex data.
  * @return Rest and animated images sampled 0.75 seconds apart.
  */
-std::array<Image, 2> CaptureDraco(Isolated& renderer, std::string_view filename) {
+std::array<Image, 2> CaptureDraco(
+    Isolated& renderer, std::string_view filename,
+    const std::array<std::filesystem::path, 2>& skinStates) {
     const auto asset  = ModelLoader{}.Load(Fixture(filename));
     const auto meshes = asset.MorphMeshes();
     if (meshes.size() != 2 || meshes[0]->GetGeometry() != meshes[1]->GetGeometry() ||
@@ -155,8 +159,14 @@ std::array<Image, 2> CaptureDraco(Isolated& renderer, std::string_view filename)
     AnimationMixer      mixer;
     mixer.ClipAction(asset.animations_.front()).Play();
     auto rest = renderer.RenderToImage(view, kSize);
+    if (!skinStates[0].empty()) {
+        WriteSkinState(scene, camera, kSize, skinStates[0]);
+    }
     mixer.SetTime(0.75);
     auto posed = renderer.RenderToImage(view, kSize);
+    if (!skinStates[1].empty()) {
+        WriteSkinState(scene, camera, kSize, skinStates[1]);
+    }
     if (meshes[0]->GetMorphWeights()->Values()[0] != 0.75f ||
         meshes[1]->GetMorphWeights()->Values()[0] != 0 || rest.pixels_ == posed.pixels_) {
         throw std::runtime_error("The Draco animation failed to change the visible Morph pose");

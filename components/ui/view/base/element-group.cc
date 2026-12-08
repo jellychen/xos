@@ -110,6 +110,7 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     YGNodeRemoveChild(node_, detached->node_);
     ChangeFrameSources(detached->frame_sources_, false);
     detached->InvalidateAccessibilityTree();
+    detached->CancelScrollInSubtree();
     detached->parent_ = nullptr;
     detached->RefreshEnabled(true);
     detached->available_.reset();

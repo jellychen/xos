@@ -303,7 +303,7 @@ public:
      * @param frame Recorded frame and the resources referenced by its passes.
      * @return Owning image containing the requested pixels.
      */
-    [[nodiscard]] Image Readback(const Frame& frame) override;
+    [[nodiscard]] Image Readback(const Frame& frame, ReadbackProfile* profile) override;
 
     /**
      * @brief Drain available native graphics command timings without blocking on GPU completion.
@@ -334,6 +334,13 @@ private:
      * @brief Read completed timestamp pairs in graphics submission order.
      */
     void CollectGpuTiming();
+
+    /**
+     * @brief Read a completed pair without introducing another queue wait.
+     * @param slot Completed submission slot containing the pair.
+     * @return GPU duration in milliseconds, or empty if no timestamp is available.
+     */
+    [[nodiscard]] std::optional<double> ReadGpuTiming(const VulkanFrameSlot& slot) const;
 
     /**
      * @brief Reset and start a slot's timestamp pair inside its new command buffer.
@@ -830,28 +837,37 @@ void VulkanDevice::CollectGpuTiming() {
         if (!earliest || vkGetFenceStatus(context_.device_, earliest->complete_) != VK_SUCCESS) {
             break;
         }
-        std::array<std::uint64_t, 2> values{};
-        const auto                   result = vkGetQueryPoolResults(
-            context_.device_,
-            timing_pool_,
-            earliest->timing_query_,
-            values.size(),
-            sizeof(values),
-            values.data(),
-            sizeof(values[0]),
-            VK_QUERY_RESULT_64_BIT);
+        const auto duration = ReadGpuTiming(*earliest);
         earliest->timing_sequence_ = 0;
-        if (result == VK_SUCCESS) {
-            const auto ticks = (values[1] - values[0]) & timing_mask_;
-            timing_updates_ += static_cast<float>(double(ticks) * timing_scale_);
+        if (duration) {
+            timing_updates_ += static_cast<float>(*duration);
         }
         if (earliest->timing_present_) {
-            if (result == VK_SUCCESS) {
+            if (duration) {
                 timing_frames_.Record(timing_updates_);
             }
             timing_updates_ = 0;
         }
     }
+}
+
+/**
+ * @brief Convert completed timestamps from the graphics queue's native clock to milliseconds.
+ * @param slot Completed submission slot containing the pair.
+ * @return Elapsed execution time when both queries are valid.
+ */
+std::optional<double> VulkanDevice::ReadGpuTiming(const VulkanFrameSlot& slot) const {
+    if (!timing_pool_) {
+        return std::nullopt;
+    }
+    std::array<std::uint64_t, 2> values{};
+    const auto status = vkGetQueryPoolResults(context_.device_, timing_pool_, slot.timing_query_,
+        values.size(), sizeof(values), values.data(), sizeof(values[0]), VK_QUERY_RESULT_64_BIT);
+    if (status == VK_SUCCESS) {
+        // Valid bits describe the portion of the queue counter that can wrap.
+        return double((values[1] - values[0]) & timing_mask_) * timing_scale_;
+    }
+    return std::nullopt;
 }
 
 /**
@@ -1066,6 +1082,16 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
         std::memcpy(slot.canvas_->Bytes().data(), instances.data(), instances.size_bytes());
     }
 
+    // Settle actual batch sizes before requesting pipelines. Keep 2D-only submissions free of
+    // scene layout initialization until a pass needs geometry.
+    if (!scene_pipeline_ && std::ranges::any_of(frame.passes_, [](const auto& operation) {
+            return std::holds_alternative<DrawPass>(operation);
+        })) {
+        scene_pipeline_ = std::make_unique<VulkanScenePipeline>(context_);
+    }
+    if (scene_pipeline_) {
+        scene_pipeline_->Prepare(frame, slot);
+    }
     slot.transmissions_.clear();
     slot.reflection_inputs_.clear();
     VkRenderPass shadowPass    = VK_NULL_HANDLE;
@@ -1095,11 +1121,6 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
             auto& target = *slot.targets_[canvas->target_];
             target.PrepareColor(canvas_pipeline_->PrepareRaster(target.hdr_));
         } else if (const auto* draw = std::get_if<DrawPass>(&operation)) {
-            // Delay scene PSO and layout creation until a 3D draw occurs, so Skia-only frames avoid
-            // geometry setup.
-            if (!scene_pipeline_) {
-                scene_pipeline_ = std::make_unique<VulkanScenePipeline>(context_);
-            }
             auto&      target     = *slot.targets_[draw->target_];
             const auto draws      = std::span{frame.draws_}.subspan(draw->first_, draw->count_);
             const bool ambient    = draw->screen_lighting_ && draw->screen_lighting_->occlusion_;
@@ -1115,7 +1136,8 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
                     *draw,
                     draw->transmission_start_.has_value() || guideMode != 0,
                     draws.subspan(opaque),
-                    target.samples_));
+                    target.samples_,
+                    slot.deformation_.get()));
             if (guideMode) {
                 // Only the opaque prefix records guide images; glass and alpha blending resume
                 // the normal color/depth framebuffer after the AO resolve.
@@ -1129,6 +1151,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
                         false,
                         draws.first(opaque),
                         target.samples_,
+                        slot.deformation_.get(),
                         guideMode),
                     fullResponse);
             }
@@ -1200,7 +1223,6 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
             frame, slot.transmissions_, shadowPass, scene_pipeline_->SceneInputsLayout());
     }
     if (scene_pipeline_) {
-        scene_pipeline_->Prepare(frame, slot);
         if (std::ranges::any_of(frame.draws_, [](const Draw& draw) { return draw.reflection_.has_value(); })) {
             if (!slot.planar_) {
                 slot.planar_ = std::make_unique<VulkanPlanarFrame>(context_.device_);
@@ -1210,7 +1232,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
                 scene_pipeline_->DepthMirrorLayout());
         }
         const bool lighting = std::ranges::any_of(
-            frame.draws_, [](const Draw& draw) { return draw.material_.UsesSurfaceShader(); });
+            frame.draws_, [](const Draw& draw) { return draw.Material().UsesSurfaceShader(); });
         if (!frame.lighting_.empty()) {
             if (!slot.lighting_) {
                 slot.lighting_ = std::make_unique<VulkanLitFrame>(context_);
@@ -1219,7 +1241,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot) {
                                     slot.deformation_.get());
         }
         if (!texture_cache_ && (lighting || std::ranges::any_of(frame.draws_, [](const Draw& draw) {
-                                    return draw.material_.map_ || draw.points_.alpha_map_;
+                                    return draw.Material().map_ || draw.points_.alpha_map_;
                                 }))) {
             texture_cache_ = std::make_unique<VulkanTextureCache>(context_);
         }
@@ -2153,9 +2175,11 @@ void VulkanDevice::Update(const Frame& frame) {
 /**
  * @brief Return top-down RGBA bytes copied from a native Vulkan image.
  * @param frame Recorded frame and the resources referenced by its passes.
+ * @param profile Optional timings with the final buffer copy outside the render timestamps.
  * @return Owning image containing the requested pixels.
  */
-Image VulkanDevice::Readback(const Frame& frame) {
+Image VulkanDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
+    const auto start = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
     const auto& clear = InitialClear(frame);
     SetupCommands();
     static_cast<void>(CanBegin(readback_slot_, true));
@@ -2180,6 +2204,9 @@ Image VulkanDevice::Readback(const Frame& frame) {
     DrawSkiaLayers(frame, readback_slot_);
 #endif
     Begin(readback_slot_);
+    if (profile) {
+        BeginGpuTiming(readback_slot_);
+    }
     const auto commands = readback_slot_.commands_;
     const auto image = draws ? readback_slot_.targets_[0]->color_.image_ : readback_image_->image_;
     if (draws) {
@@ -2191,6 +2218,9 @@ Image VulkanDevice::Readback(const Frame& frame) {
             image,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+    if (profile) {
+        EndGpuTiming(readback_slot_);
     }
     const VkBufferImageCopy copy{
         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -2214,15 +2244,20 @@ Image VulkanDevice::Readback(const Frame& frame) {
         nullptr,
         0,
         nullptr);
+    const auto submitted = profile ? ReadbackProfile::Clock::now() : start;
     Submit(readback_slot_);
     if (draws && readback_slot_.textures_) {
         texture_cache_->CommitUploads(*readback_slot_.textures_);
     }
     static_cast<void>(CanBegin(readback_slot_, true));
     const auto bytes = readback_bytes_->Bytes().first(byteCount);
-    return {
-        size, {bytes.begin(), bytes.end()}
-    };
+    Image result{size, {bytes.begin(), bytes.end()}};
+    if (profile) {
+        profile->encode_ms_ = std::chrono::duration<double, std::milli>(submitted - start).count();
+        profile->complete_ms_ = ReadbackProfile::Elapsed(submitted);
+        profile->gpu_render_ms_ = ReadGpuTiming(readback_slot_);
+    }
+    return result;
 }
 
 }  // namespace

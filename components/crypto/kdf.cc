@@ -15,6 +15,7 @@
 
 namespace XOS::Crypto {
 
+#if XOS_CRYPTO_HAS_HKDF || XOS_CRYPTO_HAS_ARGON2
 namespace {
 
 /**
@@ -54,7 +55,9 @@ Bytes Derive(const char* algorithm, const OSSL_PARAM* parameters, std::size_t le
 }
 
 }  // namespace
+#endif
 
+#if XOS_CRYPTO_HAS_PBKDF2
 /**
  * @brief Validates PBKDF2 inputs and derives with the caller's digest.
  * @param password Password bytes.
@@ -94,7 +97,9 @@ Bytes Pbkdf2Sync(
         "derive PBKDF2 key");
     return output;
 }
+#endif
 
+#if XOS_CRYPTO_HAS_HKDF
 /**
  * @brief Enforces the RFC 5869 block limit before allocating the output.
  * @param digest Digest name.
@@ -139,7 +144,9 @@ Bytes HkdfSync(
     }
     return output;
 }
+#endif
 
+#if XOS_CRYPTO_HAS_SCRYPT
 /**
  * @brief Passes scrypt cost limits to the same provider that allocates the work memory.
  * @param password Password bytes.
@@ -172,7 +179,9 @@ Bytes ScryptSync(
         "derive scrypt key");
     return output;
 }
+#endif
 
+#if XOS_CRYPTO_HAS_ARGON2
 /**
  * @brief Derives an Argon2 tag using one worker and the requested number of lanes.
  * @param algorithm Argon2 variant.
@@ -206,5 +215,6 @@ Bytes Argon2Sync(std::string_view algorithm, const Argon2Parameters& parameters)
     };
     return Derive(name.c_str(), params, parameters.tag_length_);
 }
+#endif
 
 }  // namespace XOS::Crypto

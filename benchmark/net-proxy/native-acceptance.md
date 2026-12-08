@@ -6,6 +6,8 @@
 
 从仓库根目录运行 `python3 benchmark/net-proxy/release-check.py`，验证构建、安装目录迁移、下游运行和卸载。Linux 隔离环境可加 `--native`，同时验证真实 TUN 的描述符接入、IPv4 回包、IPv6 地址、流量统计和吞吐。Windows 隔离会话可加 `--native --wintun <DLL>`，同时验证 WinINet 恢复和真实 Wintun 收发。
 
+0.2 的 Linux 原生冒烟程序已通过 `AsyncVirtualNetwork` 反射实际 TUN 流量。Windows、Android、iOS 和 HarmonyOS 的 VPN 探针也调用这套异步接口。macOS 已验证迁移后 SDK 的 kqueue 分发、操作取消和 Apple 回调桥接。Windows x64 测试已在 Wine 中通过接收事件到 IOCP 的通知验证。签名后的 Packet Tunnel 授权和 Wintun 真机测试仍分别按下方步骤执行。
+
 每次发行记录操作系统、架构、SDK 或驱动版本，以及各项测试的实际结果。签名、授权、原生网卡收发及代理恢复应在对应环境验证。以下是目前的验证范围。
 
 - **Linux ARM64** 已在隔离虚拟机验证真实 TUN 和批量回退，迁移后的 SDK 也已通过交叉链接。

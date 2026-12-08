@@ -18,6 +18,7 @@ namespace XOS::UI::Detail {
 
 class X11Window;
 class X11Clipboard;
+class X11PointerInput;
 
 /**
  * @brief Owns one X11 connection and its cached RandR monitor geometry.
@@ -137,12 +138,28 @@ public:
     [[nodiscard]] X11Clipboard& Clipboard() noexcept;
 
     /**
+     * @brief Select the precise native pointer stream on an owned window.
+     * @param window Newly created native XID.
+     * @return True if XI2 replaces the core pointer stream on this window.
+     */
+    [[nodiscard]] bool SelectPointerInput(xcb_window_t window);
+
+    /**
      * @brief Lazily initialize EGL on the X11 display used by these native windows.
      * @return Borrowed EGL display, or EGL_NO_DISPLAY when unsupported.
      */
     [[nodiscard]] EGLDisplay GetEglDisplay() noexcept;
 
 private:
+
+    friend class X11PointerInput;
+
+    /**
+     * @brief Resolve and retain a native window across one input callback.
+     * @param window Native target XID.
+     * @return Live registered window or empty.
+     */
+    [[nodiscard]] std::shared_ptr<X11Window> FindWindow(xcb_window_t window) const;
 
     /**
      * @brief Refresh RandR monitor modes and update attached window metrics.
@@ -159,6 +176,11 @@ private:
      * @brief One clipboard selection owner and transfer adapter for the X11 session.
      */
     std::unique_ptr<X11Clipboard> clipboard_;
+
+    /**
+     * @brief XI2 selection and device baselines for this display connection.
+     */
+    std::unique_ptr<X11PointerInput> pointer_input_;
 
     /**
      * @brief EGL window-system display retired before the owned Xlib connection.

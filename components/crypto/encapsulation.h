@@ -6,10 +6,13 @@
 #ifndef XOS_CRYPTO_ENCAPSULATION_H
 #define XOS_CRYPTO_ENCAPSULATION_H
 
+#include "crypto-features.h"
+
 #include "key-object.h"
 
 namespace XOS::Crypto {
 
+#if XOS_CRYPTO_HAS_KEM
 /**
  * @brief Result of encapsulating a fresh shared key.
  */
@@ -32,7 +35,9 @@ struct Encapsulation {
  * @return Shared secret.
  */
 [[nodiscard]] Bytes Decapsulate(const KeyObject& key, ByteView ciphertext);
+#endif
 
+#if XOS_CRYPTO_HAS_KEY_AGREEMENT
 /**
  * @brief Derives a shared secret using DH, ECDH, X25519 or X448 key objects.
  * @param privateKey Local private key.
@@ -40,6 +45,7 @@ struct Encapsulation {
  * @return Derived shared secret.
  */
 [[nodiscard]] Bytes DeriveSharedSecret(const KeyObject& privateKey, const KeyObject& publicKey);
+#endif
 
 }  // namespace XOS::Crypto
 

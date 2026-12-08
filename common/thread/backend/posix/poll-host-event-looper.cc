@@ -142,10 +142,22 @@ private:
         armed_ = next;
     }
 
-    PosixIoRunLoop                     loop_;        ///< Bounded task queue and epoll instance.
-    int                                timer_ = -1;  ///< Owned descriptor for the GUI deadline.
-    std::optional<Deadline::TimePoint> armed_;       ///< Owner-thread deadline currently armed.
-    std::atomic<bool> stopped_{false};               ///< Stops further host polling after Quit().
+    /**
+     * @brief Bounded task queue and epoll instance.
+     */
+    PosixIoRunLoop loop_;
+    /**
+     * @brief Owned descriptor for the GUI deadline.
+     */
+    int timer_ = -1;
+    /**
+     * @brief Owner-thread deadline currently armed.
+     */
+    std::optional<Deadline::TimePoint> armed_;
+    /**
+     * @brief Stops further host polling after Quit().
+     */
+    std::atomic<bool> stopped_{false};
 };
 
 /**

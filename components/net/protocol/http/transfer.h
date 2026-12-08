@@ -6,15 +6,15 @@
 #ifndef NXR_NET_PROTOCOL_HTTP_TRANSFER_H
 #define NXR_NET_PROTOCOL_HTTP_TRANSFER_H
 
-#include "../../core/stop-token.h"
+#include "core/stop-token.h"
 #include "client-options.h"
-#include "../../core/curl-support.h"
+#include "core/curl-support.h"
 #include "method.h"
-#include "../../core/payload-reservation.h"
+#include "core/payload-reservation.h"
 #include "request-options.h"
 #include "request-url.h"
 #include "response.h"
-#include "common/files/atomic-file-writer.h"
+#include <common/files/atomic-file-writer.h>
 
 #include <array>
 #include <exception>

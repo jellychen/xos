@@ -29,9 +29,9 @@ struct ScanResult {
 };
 
 /**
- * @brief Check whether this build includes a native UDP multicast backend.
- * @return True if a native backend is present. Network availability and permissions are checked
- *     separately when publishing or scanning.
+ * @brief Check whether the build and runtime can provide a native UDP multicast backend.
+ * @return True if a native backend and its required runtime interfaces are present. Network
+ * availability and permissions are checked separately when publishing or scanning.
  */
 [[nodiscard]] bool IsSupported() noexcept;
 

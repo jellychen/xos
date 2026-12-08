@@ -20,7 +20,7 @@ namespace XOS::Nerion::Detail {
  */
 struct alignas(16) SceneLighting {
     /**
-     * @brief Number of punctual lights that fit in a view's forward lighting block.
+     * @brief Combined capacity for punctual and rectangular lights in one View.
      */
     static constexpr int capacity_ = 64;
 
@@ -40,22 +40,25 @@ struct alignas(16) SceneLighting {
     glm::vec4 ambient_{};
 
     /**
-     * @brief Environment intensity and cosine/sine of its world-Y rotation.
+     * @brief Environment intensity, cosine and sine of its rotation, and rectangle count.
      */
     glm::vec4 environment_{};
 
     /**
-     * @brief Toward-light unit direction with W=-1, or point position with cutoff range in W.
+     * @brief Toward-light direction with W=-1, point position with range, or rectangle position.
+     * @details Punctual sources grow from the beginning. Rectangles grow from the end and
+     * store half-width X in W.
      */
     std::array<glm::vec4, capacity_> lights_{};
 
     /**
-     * @brief Linear RGB light intensity at each corresponding index.
+     * @brief Linear RGB light intensity. Rectangles store half-width Y in W.
      */
     std::array<glm::vec4, capacity_> energy_{};
 
     /**
-     * @brief Spotlight outward axis and outer cone cosine. Energy W stores the inner cosine.
+     * @brief Spotlight outward axis and outer cosine, or rectangle half-height and half-width Z.
+     * @details Spotlight inner cosine is kept in the corresponding energy vector's W.
      */
     std::array<glm::vec4, capacity_> cones_{};
 

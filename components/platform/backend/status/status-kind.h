@@ -84,6 +84,11 @@ enum class StatusTopic {
     NETWORK_INTERFACES,
 
     /**
+     * @brief Selected keyboard input source or input method.
+     */
+    INPUT_METHOD,
+
+    /**
      * @name Source compatibility with earlier enum spellings
      */
     /// @{

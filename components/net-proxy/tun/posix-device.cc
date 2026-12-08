@@ -147,6 +147,16 @@ std::string_view PosixDevice::GetName() const noexcept {
 }
 
 /**
+ * @brief Expose the borrowed descriptor for readiness-driven I/O.
+ * @param write Direction to watch.
+ * @return Descriptor for both directions.
+ */
+std::intptr_t PosixDevice::GetReadinessSource(bool write) const noexcept {
+    static_cast<void>(write);
+    return descriptor_.Get();
+}
+
+/**
  * @brief Read one packet, retrying transient failures until the deadline.
  * @param buffer Destination for IP bytes.
  * @param deadline Latest time to wait for input.

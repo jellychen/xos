@@ -3,6 +3,7 @@
  * @brief Links the public audio API and checks playback on a target platform.
  */
 
+#include <common/files/temporary-directory.h>
 #include <components/audio/audio.h>
 
 #include <algorithm>
@@ -12,8 +13,10 @@
 #include <cstddef>
 #include <exception>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -26,13 +29,16 @@ using State = XOS::AudioProgress::State;
 /**
  * @brief Decode a generated clip or a short HTTP resource and observe its terminal playhead.
  * @param device Whether to submit the generated clip to the default output at zero gain.
+ * @param file Whether to write the generated clip to a local file before playing it.
  * @param url Optional HTTP(S) source for the offline mix.
  */
-void CheckPlayback(bool device, std::string_view url) {
-    constexpr auto     kFrames   = XOS::kAudioSampleRate / 5;
-    constexpr auto     kDuration = static_cast<double>(kFrames) / XOS::kAudioSampleRate;
-    XOS::AudioProgress progress;
-    XOS::AudioContext  audio(1);
+void CheckPlayback(bool device, bool file, std::string_view url) {
+    constexpr auto kFrames   = XOS::kAudioSampleRate / 5;
+    constexpr auto kDuration = static_cast<double>(kFrames) / XOS::kAudioSampleRate;
+
+    XOS::AudioProgress                             progress;
+    std::optional<XOS::Common::TemporaryDirectory> directory;
+    XOS::AudioContext                              audio(1);
     if (device) {
         audio.StartAsync().get();
     }
@@ -41,7 +47,19 @@ void CheckPlayback(bool device, std::string_view url) {
         .on_progress_ = [&](const XOS::AudioProgress& update) { progress = update; },
     };
     auto voice = XOS::kInvalidAudioVoice;
-    if (url.empty()) {
+    if (file) {
+        auto result = XOS::Common::TemporaryDirectory::Create();
+        if (!result) {
+            throw std::system_error(result.GetError(), "Create playback fixture directory");
+        }
+        directory.emplace(std::move(result).GetValue());
+        const auto         path = directory->Path() / u8"音频.wav";
+        std::vector<float> samples(kFrames * XOS::kAudioChannelCount, 0.25f);
+        XOS::AudioWriter   writer(path);
+        writer.Write(samples);
+        writer.Finish();
+        voice = audio.PlayFile(path, options);
+    } else if (url.empty()) {
         std::vector<float>     samples(kFrames * XOS::kAudioChannelCount, 0.25f);
         std::vector<std::byte> wav;
         XOS::AudioWriter       writer(wav, {.format_ = "wav"});
@@ -59,14 +77,18 @@ void CheckPlayback(bool device, std::string_view url) {
     const auto deadline       = std::chrono::steady_clock::now() + 5s;
     while (progress.state_ != State::FINISHED && progress.state_ != State::STOPPED &&
            progress.state_ != State::FAILED && std::chrono::steady_clock::now() < deadline) {
+        const auto previousPosition = progress.position_;
         if (!device) {
-            std::array<float, 512> output{};
+            std::array<float, 2048 * XOS::kAudioChannelCount> output{};
             audio.Mixer().Render(output);
             renderedSignal |= std::any_of(
                 output.begin(), output.end(), [](float sample) { return sample > 0.24f; });
         }
         audio.DispatchProgress();
-        std::this_thread::sleep_for(5ms);
+        // Run an offline mix as fast as PCM is available. Only wait for I/O or a native callback.
+        if (device || progress.position_ == previousPosition) {
+            std::this_thread::sleep_for(5ms);
+        }
     }
     if (progress.error_) {
         std::rethrow_exception(progress.error_);
@@ -91,19 +113,20 @@ void CheckPlayback(bool device, std::string_view url) {
 /**
  * @brief Run the SDK playback check with an optional native device or HTTP source.
  * @param argc Number of command-line arguments.
- * @param argv Optional --device or --url URL arguments.
+ * @param argv Optional --device, --file or --url URL arguments.
  * @return Zero when playback reaches its expected terminal state.
  */
 int main(int argc, char** argv) {
     const bool device = argc == 2 && std::string_view(argv[1]) == "--device";
+    const bool file   = argc == 2 && std::string_view(argv[1]) == "--file";
     const auto url = argc == 3 && std::string_view(argv[1]) == "--url" ? std::string_view(argv[2])
                                                                        : std::string_view{};
-    if (argc != 1 && !device && url.empty()) {
-        std::cerr << "Usage: audio_playback_smoke [--device | --url URL]\n";
+    if (argc != 1 && !device && !file && url.empty()) {
+        std::cerr << "Usage: audio_playback_smoke [--device | --file | --url URL]\n";
         return 2;
     }
     try {
-        CheckPlayback(device, url);
+        CheckPlayback(device, file, url);
         std::cout << (device ? "Native playback passed\n" : "Offline playback passed\n");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

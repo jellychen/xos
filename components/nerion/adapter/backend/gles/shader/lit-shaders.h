@@ -11,6 +11,7 @@
 #include "../../../matcap-shading.h"
 #include "../../../toon-shading.h"
 #include "../../../punctual-light-shading.h"
+#include "../../../rect-area-shading.h"
 #include "../../../pbr-shading.h"
 #include "../../../transmission-shading.h"
 #include "../../../glsl-environment-radiance.h"
@@ -32,9 +33,11 @@ namespace XOS::Nerion::Detail {
 /**
  * @brief Transform the mesh position and surface frame into clip and world coordinates.
  * @param instanceCapacity Native instance block capacity, or zero for individual draws.
+ * @param instanceTexture Whether to use a texture-backed instance stream.
  */
-inline std::string GlesLitVertex(unsigned instanceCapacity = 0) {
-    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanceCapacity) +
+inline std::string GlesLitVertex(unsigned instanceCapacity = 0, bool instanceTexture = false) {
+    return "#version 300 es\n" + GlesDeformationSource() +
+        GlesMeshInstances(instanceCapacity, instanceTexture) +
         glslTextureUv + R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
@@ -65,7 +68,7 @@ void main() {
     vec3 localNormal = normal;
     vec3 localTangent = tangent.xyz;
 #ifdef NXR_MESH_INSTANCES
-    NxrRasterInstance instance = instances[gl_InstanceID];
+    NxrRasterInstance instance = NxrLoadInstance(gl_InstanceID, true);
     mat4 transform = instance.transform;
     mat4 model = instance.model;
     mat4 normalMatrix = instance.normal;
@@ -133,9 +136,15 @@ precision highp sampler2DShadow;
 #define float2 vec2
 #define float3 vec3
 #define float4 vec4
+#define float3x3 mat3
 #define float4x4 mat4
 #define int2 ivec2
 #define NXR_CONSTANT const
+#define NXR_AREA_BINDING(slot) layout(std140)
+#define NXR_AREA_PARAMETERS
+#define NXR_AREA_ARGUMENTS
+#define NXR_AREA_VIEW
+#define NXR_AREA_ACCUMULATOR inout float3
 #define NXR_DX dFdx
 #define NXR_DY dFdy
 #define rsqrt inversesqrt
@@ -244,6 +253,9 @@ layout(location=2) out uvec4 guideResponse;
         .append(matcapShading)
         .append(toonShading)
         .append(punctualLightShading)
+        .append(glslRectAreaTables)
+        .append(rectAreaShading)
+        .append(rectAreaContribution)
         .append(glslEnvironmentRadiance)
         .append(glslScreenResponse)
         .append(shadowLightingFunctions)

@@ -115,7 +115,7 @@ private:
  * @brief Open the Linux readiness backend.
  * @return Owned epoll queue.
  */
-std::unique_ptr<Readiness> CreateReadiness() {
+std::unique_ptr<Readiness> CreateNativeReadiness() {
     return std::make_unique<Epoll>();
 }
 

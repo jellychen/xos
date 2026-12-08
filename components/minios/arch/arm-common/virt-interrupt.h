@@ -20,6 +20,19 @@ constexpr unsigned kVirtConsoleInterrupt = 33;
 void EnableVirtInterrupt(unsigned interrupt) noexcept;
 
 /**
+ * @brief Enables this CPU's interrupt interface.
+ * @return True when the CPU can receive interrupts.
+ */
+[[nodiscard]] bool InitializeVirtCpuInterface() noexcept;
+
+/**
+ * @brief Sends an SGI to a logical CPU.
+ * @param interrupt Software interrupt ID between zero and fifteen.
+ * @param cpu Destination logical CPU.
+ */
+void SendVirtSgi(unsigned interrupt, unsigned cpu) noexcept;
+
+/**
  * @brief Reads the active interrupt token from the GIC CPU interface.
  * @return Acknowledge token containing an interrupt ID in the low ten bits.
  */

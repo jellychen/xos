@@ -21,9 +21,21 @@ namespace Detail {
  */
 struct WaitableEventRegistration {
     // Optional source event for grouped waits, delivery context, and original input index.
-    WaitableEvent* event_   = nullptr;
-    void*          context_ = nullptr;
-    std::size_t    index_   = 0;
+
+    /**
+     * @brief Borrowed event whose wait list contains this registration.
+     */
+    WaitableEvent* event_ = nullptr;
+
+    /**
+     * @brief Borrowed state passed to the notification callback.
+     */
+    void* context_ = nullptr;
+
+    /**
+     * @brief Position of this event in the caller's input set.
+     */
+    std::size_t index_ = 0;
 
     /**
      * @brief Attempt delivery to this entry's consumer.
@@ -31,8 +43,16 @@ struct WaitableEventRegistration {
     bool (*deliver_)(void*, std::size_t) = nullptr;
 
     // Neighboring entries accessed only under the owner event's mutex.
+
+    /**
+     * @brief Previous registration in the event's intrusive wait list.
+     */
     WaitableEventRegistration* previous_ = nullptr;
-    WaitableEventRegistration* next_     = nullptr;
+
+    /**
+     * @brief Next registration in the event's intrusive wait list.
+     */
+    WaitableEventRegistration* next_ = nullptr;
 };
 
 }  // namespace Detail

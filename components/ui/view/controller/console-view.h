@@ -175,6 +175,11 @@ protected:
      */
     bool OnPointer(const PointerEvent& event) override;
 
+    /**
+     * @brief Discard the transcript motion started over the prompt.
+     */
+    void OnScrollCancelled() noexcept override;
+
 private:
 
     /**

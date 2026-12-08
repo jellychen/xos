@@ -71,12 +71,12 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
 [[nodiscard]] inline bool CanBatchRasterInstance(const Draw& draw) noexcept {
     // Keep depth-sorted blending and glass in forward order. Object-space normal maps read a
     // per-draw matrix in the fragment stage. Skinning uses the individual joint stream.
-    if (!draw.instance_group_ || draw.material_.Transparent() || draw.material_.Transmissive() ||
-        draw.material_.Shadow() || draw.material_.SpriteSettings() || !draw.material_.DepthWrite() ||
+    if (!draw.instance_group_ || draw.Material().Transparent() || draw.Material().Transmissive() ||
+        draw.Material().Shadow() || draw.Material().SpriteSettings() || !draw.Material().DepthWrite() ||
         !draw.Palette().empty() || draw.reflection_ || draw.world_emitter_) {
         return false;
     }
-    const auto* surface = draw.material_.Surface();
+    const auto* surface = draw.Material().Surface();
     return !surface || !surface->normal_map_ ||
            surface->normal_map_space_ != NormalMapSpace::OBJECT;
 }
@@ -108,12 +108,18 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
     for (; count < end; ++count) {
         const auto& candidate = draws[count];
         if (candidate.instance_group_ != first.instance_group_ ||
-            candidate.geometry_ != first.geometry_ || !CanBatchRasterInstance(candidate) ||
+            candidate.geometry_ != first.geometry_ || !candidate.Palette().empty() ||
+            candidate.reflection_ || candidate.world_emitter_ ||
             candidate.range_ != first.range_ ||
-            candidate.material_.depth_func_ != first.material_.depth_func_ ||
-            candidate.material_.color_write_ != first.material_.color_write_ ||
-            candidate.DepthBias() != bias ||
             (glm::determinant(glm::mat3(candidate.model_)) < 0) != mirrored) {
+            break;
+        }
+        // A shared immutable snapshot has already passed the first record's material checks.
+        if (!candidate.material_.Shares(first.material_) &&
+            (!CanBatchRasterInstance(candidate) ||
+             candidate.Material().depth_func_ != first.Material().depth_func_ ||
+             candidate.Material().color_write_ != first.Material().color_write_ ||
+             candidate.DepthBias() != bias)) {
             break;
         }
         // Consecutive placements borrowing one snapshot can use the same influence records.
@@ -140,7 +146,7 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
 [[nodiscard]] inline bool StoreRasterInstance(
     const Draw& draw, glm::vec2 shift, std::uint32_t morphFirst,
     std::byte* destination, bool initialized) noexcept {
-    const auto&    rgb = draw.material_.color_;
+    const auto&    rgb = draw.MaterialColor();
     const glm::vec4 tint{rgb.r_, rgb.g_, rgb.b_, 1};
     const auto     transform = ShiftClip(draw.transform_, shift);
     const auto     count     = static_cast<std::uint32_t>(draw.Morph().size());

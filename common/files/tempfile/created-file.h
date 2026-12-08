@@ -17,7 +17,11 @@ struct CreatedFile {
     /**
      * @brief Owned read-write file and its absolute path.
      */
-    File                  file_;
+    File file_;
+
+    /**
+     * @brief Absolute name of the created file, which the caller is responsible for deleting.
+     */
     std::filesystem::path path_;
 };
 

@@ -59,8 +59,11 @@ public:
      * @return Directory owner or a system error.
      */
     [[nodiscard]] static Result<TemporaryDirectory, std::error_code> Create(
-        const std::filesystem::path& parent, std::string_view prefix, std::string_view suffix,
-        bool deleteOnDestruction = true, bool ignoreCleanupErrors = false);
+        const std::filesystem::path& parent,
+        std::string_view             prefix,
+        std::string_view             suffix,
+        bool                         deleteOnDestruction = true,
+        bool                         ignoreCleanupErrors = false);
 
     /**
      * @brief Borrow the owned absolute directory path.
@@ -97,6 +100,10 @@ private:
      * @brief Cleanup policy retained after moves.
      */
     bool delete_on_destruction_ = true;
+
+    /**
+     * @brief Whether cleanup suppresses errors when removing the owned tree.
+     */
     bool ignore_cleanup_errors_ = false;
 };
 

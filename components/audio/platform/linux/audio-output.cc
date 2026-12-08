@@ -115,12 +115,13 @@ private:
         auto                                             offset = kFrames;
         while (!stopping_.load(std::memory_order_relaxed)) {
             if (offset == kFrames) {
-                Render(samples);
+                Mix(samples);
                 offset = 0;
             }
             const auto frames = snd_pcm_writei(
                 pcm_, samples.data() + offset * kAudioChannelCount, kFrames - offset);
             if (frames > 0) {
+                ReportSubmission();
                 offset += static_cast<std::size_t>(frames);
             } else if (frames == -EPIPE) {
                 // Recover an underrun without re-rendering the outstanding part of the block.

@@ -3,8 +3,8 @@
  * @brief Integrates bounded Common tasks into the owning Apple run loop.
  */
 
-#ifndef COMMON_THREAD_APPLE_RUN_LOOP_H
-#define COMMON_THREAD_APPLE_RUN_LOOP_H
+#ifndef COMMON_THREAD_BACKEND_APPLE_RUN_LOOP_H
+#define COMMON_THREAD_BACKEND_APPLE_RUN_LOOP_H
 
 #include "../../sequenced-task-runner.h"
 
@@ -114,4 +114,4 @@ private:
 
 }  // namespace XOS::Common
 
-#endif  // COMMON_THREAD_APPLE_RUN_LOOP_H
+#endif  // COMMON_THREAD_BACKEND_APPLE_RUN_LOOP_H

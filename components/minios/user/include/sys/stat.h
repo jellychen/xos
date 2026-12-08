@@ -13,9 +13,13 @@
 
 #define S_IFMT 0170000
 #define S_IFDIR 0040000
+#define S_IFCHR 0020000
 #define S_IFREG 0100000
+#define S_IFLNK 0120000
+#define S_ISCHR(mode) (((mode) & S_IFMT) == S_IFCHR)
 #define S_ISDIR(mode) (((mode) & S_IFMT) == S_IFDIR)
 #define S_ISREG(mode) (((mode) & S_IFMT) == S_IFREG)
+#define S_ISLNK(mode) (((mode) & S_IFMT) == S_IFLNK)
 
 /**
  * @brief File attributes copied from the kernel's filesystem object.
@@ -96,6 +100,14 @@ int mkdir(const char* path, mode_t mode) MINIOS_POSIX_NOEXCEPT;
  * @return Zero or -1 with errno set.
  */
 int stat(const char* path, struct stat* output) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Retrieves pathname metadata without following its final symbolic link.
+ * @param path NUL-terminated pathname.
+ * @param output Writable stat record.
+ * @return Zero or -1 with errno set.
+ */
+int lstat(const char* path, struct stat* output) MINIOS_POSIX_NOEXCEPT;
 
 /**
  * @brief Retrieves metadata from an open file description.

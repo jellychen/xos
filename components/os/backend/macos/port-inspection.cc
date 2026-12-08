@@ -106,14 +106,16 @@ bool OwnsPort(
  * @return An occupancy snapshot or the native probe error.
  */
 Result<PortUsage> InspectNativePort(std::uint16_t port, PortProtocol protocol, bool includeOwners) {
-    const auto probe = ProbePort(port, protocol);
-    if (!probe) {
+    const auto probe      = ProbePort(port, protocol);
+    const bool restricted = !probe && (probe.GetError() == std::errc::permission_denied ||
+                                       probe.GetError() == std::errc::operation_not_permitted);
+    if (!probe && !(restricted && includeOwners)) {
         return Result<PortUsage>::Failure(probe.GetError());
     }
     PortUsage usage;
-    usage.occupied_        = probe.GetValue();
+    usage.occupied_        = probe && probe.GetValue();
     usage.owners_complete_ = !usage.occupied_;
-    if (usage.occupied_ && includeOwners) {
+    if ((usage.occupied_ || restricted) && includeOwners) {
         const auto pids = ListMacPids();
         if (pids) {
             std::vector<proc_fdinfo> scratch;
@@ -124,8 +126,12 @@ Result<PortUsage> InspectNativePort(std::uint16_t port, PortProtocol protocol, b
                 }
             }
             std::ranges::sort(usage.process_ids_);
-            usage.owners_complete_ = complete && !usage.process_ids_.empty();
+            usage.occupied_ |= !usage.process_ids_.empty();
+            usage.owners_complete_ = !restricted && complete && !usage.process_ids_.empty();
         }
+    }
+    if (restricted && !usage.occupied_) {
+        return Result<PortUsage>::Failure(probe.GetError());
     }
     return Result<PortUsage>::Success(std::move(usage));
 }

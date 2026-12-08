@@ -82,10 +82,11 @@ public:
             state_->callbacks_.erase(*callback_->position_);
         } else {
             // A callback can release its own registration without waiting for itself.
-            const auto self = std::this_thread::get_id();
-            state_->finished_.wait(lock, [&] {
+            const auto self     = std::this_thread::get_id();
+            const auto finished = [&]() noexcept {
                 return callback_->caller_ == std::thread::id{} || callback_->caller_ == self;
-            });
+            };
+            state_->mutex_.Await(Condition(&finished));
         }
     }
 

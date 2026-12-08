@@ -15,6 +15,10 @@ if standalone then
     option_end()
 end
 
+includes("xmake.config.lua")
+
+local use = CRYPTO_ALGORITHMS
+local configdir = "$(builddir)/$(plat)/$(arch)/$(mode)/crypto-include"
 local openssl_root = get_config("crypto_openssl_root")
 if not openssl_root or openssl_root == "" then
     add_requires("openssl3 >=3.6.0", {alias = "xos_crypto_openssl"})
@@ -29,7 +33,43 @@ target("crypto")
     set_exceptions("cxx")
     add_includedirs("..", {public = true})
     add_headerfiles("(*.h)|key-access.h|openssl-support.h", {prefixdir = "crypto"})
-    add_files("*.cc")
+    set_configdir(configdir)
+    add_configfiles("crypto-features.h.in", {prefixdir = "crypto"})
+    add_headerfiles(configdir .. "/(crypto/crypto-features.h)")
+    add_includedirs(configdir .. "/crypto", {public = true})
+    for name, enabled in pairs(use) do
+        set_configvar("XOS_CRYPTO_HAS_" .. name:upper(), enabled and 1 or 0)
+    end
+
+    add_files("certificate.cc", "constants.cc", "jwk.cc", "key-object.cc", "key-pair.cc",
+        "openssl-support.cc", "pkcs12.cc", "provider.cc", "random.cc", "system-support.cc",
+        "x509-certificate.cc")
+    local sources = {
+        hash = "hash.cc",
+        mac = "mac.cc",
+        signature = "signature.cc",
+        rsa_cipher = "rsa.cc",
+        diffie_hellman = "diffie-hellman.cc",
+        ecdh = "ecdh.cc",
+        prime = "prime.cc",
+    }
+    for name, source in pairs(sources) do
+        if use[name] then
+            add_files(source)
+        end
+    end
+    if use.cipher then
+        add_files("cipher-context.cc", "aead.cc")
+    end
+    if use.mac or use.cipher then
+        add_files("factories.cc")
+    end
+    if use.pbkdf2 or use.hkdf or use.scrypt or use.argon2 then
+        add_files("kdf.cc")
+    end
+    if use.key_agreement or use.kem then
+        add_files("encapsulation.cc")
+    end
     if openssl_root and openssl_root ~= "" then
         add_includedirs(path.join(openssl_root, "include"))
         add_linkdirs(path.join(openssl_root, "lib"), {public = true})

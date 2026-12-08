@@ -143,25 +143,25 @@ struct LitDraw {
      * @param draw Draw that owns the source material for the lifetime of this packet.
      */
     explicit LitDraw(const Draw& draw)
-        : material_data_(draw.material_.Standard()),
-          displacement_map_(draw.material_.ForwardSurface().displacement_map_) {
+        : material_data_(draw.Material().Standard()),
+          displacement_map_(draw.Material().ForwardSurface().displacement_map_) {
         // MeshMaterial represents exactly one model, selected before this packet is constructed.
-        const auto* standard = draw.material_.Standard();
-        const auto* phong    = draw.material_.Phong();
-        const auto* lambert  = draw.material_.Diffuse();
-        const auto* toon     = draw.material_.Toon();
-        const auto* normal   = draw.material_.Normal();
-        const auto* matcap   = draw.material_.Matcap();
-        const auto* shadow   = draw.material_.Shadow();
-        const auto* depth    = draw.material_.Depth();
-        const auto* sprite   = draw.material_.SpriteSettings();
-        const auto& surface  = draw.material_.ForwardSurface();
+        const auto* standard = draw.Material().Standard();
+        const auto* phong    = draw.Material().Phong();
+        const auto* lambert  = draw.Material().Diffuse();
+        const auto* toon     = draw.Material().Toon();
+        const auto* normal   = draw.Material().Normal();
+        const auto* matcap   = draw.Material().Matcap();
+        const auto* shadow   = draw.Material().Shadow();
+        const auto* depth    = draw.Material().Depth();
+        const auto* sprite   = draw.Material().SpriteSettings();
+        const auto& surface  = draw.Material().ForwardSurface();
         // Nonuniform scaling requires the inverse-transpose for vertex normals.
         const glm::mat3 basis{draw.model_};
         normal_matrix_ = RasterNormalMatrix(draw.model_);
 
         // Float4 packing uses the same column stride on each backend.
-        const auto  color    = draw.material_.color_;
+        const auto  color    = draw.MaterialColor();
         const auto  emission = surface.emissive_;
         const float normalSource =
             surface.normal_map_
@@ -180,12 +180,12 @@ struct LitDraw {
             surface.displacement_scale_,
             surface.displacement_bias_,
             displacement_map_ ? 1.0f : 0.0f};
-        parameters_[5] = {draw.material_.transparent_ ? 1.0f : 0.0f, 0, 0, 0};
+        parameters_[5] = {draw.Material().transparent_ ? 1.0f : 0.0f, 0, 0, 0};
 
         // Keep uniform opacity separate from coverage so it cannot move alpha cutout edges.
-        parameters_[7].w = draw.material_.Opacity();
+        parameters_[7].w = draw.Material().Opacity();
         maps_            = {
-            (normal || shadow) ? nullptr : &draw.material_.map_,
+            (normal || shadow) ? nullptr : &draw.Material().map_,
             nullptr,
             surface.normal_map_ ? &surface.normal_map_ : &surface.bump_map_,
             &surface.emissive_map_,
@@ -251,7 +251,7 @@ struct LitDraw {
                     0,
                     0};
             }
-            if (draw.material_.Transmissive()) {
+            if (draw.Material().Transmissive()) {
                 // Thickness is measured before node scaling, absorption after it.
                 const float distance = standard->attenuation_distance_;
                 const auto  color    = standard->attenuation_color_;
@@ -332,7 +332,7 @@ struct LitDraw {
             parameters_[5].y = -static_cast<float>(depth->depth_packing_);
             maps_[4]         = &depth->alpha_map_;
         } else if (sprite) {
-            parameters_[5].x = draw.material_.Transparent() ? 1.0f : 0.0f;
+            parameters_[5].x = draw.Material().Transparent() ? 1.0f : 0.0f;
             parameters_[5].y = sprite_output_;
             maps_[4]         = &sprite->alpha_map_;
         } else if (shadow) {
@@ -345,9 +345,9 @@ struct LitDraw {
         } else {
             // Basic uses the existing AO, green alpha and baked-light bindings. Keep the
             // authored tint alpha available for the shadow fragment and camera mask.
-            const auto& basic = draw.material_.unlit_;
+            const auto& basic = draw.Material().unlit_;
             // The optional raster coverage block can be empty on a regular blended draw.
-            parameters_[3].x = draw.material_.RasterBlendMode() != MaterialBlendMode::NONE ? 1.0f : 0.0f;
+            parameters_[3].x = draw.Material().RasterBlendMode() != MaterialBlendMode::NONE ? 1.0f : 0.0f;
             parameters_[3].z = basic.alpha_mode_ == MeshBasicOptions::AlphaMode::MASK &&
                                        basic.alpha_cutoff_ > 0.0f ? basic.alpha_cutoff_ : 0.0f;
             parameters_[3].w = basic.ao_map_intensity_;
@@ -356,10 +356,10 @@ struct LitDraw {
                 basic_output_, 0, basic.light_map_ ? 64.0f : 0.0f};
             parameters_[9].x = basic.light_map_intensity_;
             maps_[1] = basic.ao_map_intensity_ != 0.0f ? &basic.ao_map_ : nullptr;
-            maps_[4] = &draw.material_.AlphaMap();
+            maps_[4] = &draw.Material().AlphaMap();
             specular_or_light_map_ = &basic.light_map_;
         }
-        if (const auto* environment = draw.material_.EnvironmentParameters();
+        if (const auto* environment = draw.Material().EnvironmentParameters();
             environment && environment->env_map_) {
             // An explicit cube overrides scene irradiance even at zero reflectivity.
             parameters_[10] = {
@@ -398,7 +398,7 @@ struct LitDraw {
         if (draw.world_emitter_) {
             parameters_[5].w += static_cast<float>(world_emitter_bit_);
         }
-        if (!draw.material_.fog_) {
+        if (!draw.Material().fog_) {
             parameters_[5].w += static_cast<float>(no_fog_bit_);
         }
         if (draw.Wireframe()) {

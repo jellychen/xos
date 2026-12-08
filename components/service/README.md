@@ -55,7 +55,9 @@ int main() {
 }
 ```
 
-同时运行多个服务时，在同一个 `EventLoop` 上调用多个 `Listen…()`，逐个检查结果，最后调用一次 `Run()`。已有主循环时用 `Poll()`，用 `Stop()` 结束 `Run()`，用 `Close(result.id_)` 关闭一个监听器。除 `Stop()` 外，操作与回调都在事件循环所属线程执行。
+同时运行多个服务时，在同一个 `EventLoop` 上调用多个 `Listen…()`，逐个检查结果，最后调用一次 `Run()`。已有主循环时用 `Poll()`，用 `Close(result.id_)` 关闭一个监听器。可以从其他线程调用 `Stop()`，唤醒阻塞的 `Poll()` 并让 `Run()` 返回。其余操作与回调都在事件循环所属线程执行。
+
+TCP 接受连接、UDP 收发、TLS 握手和协议读写由同一个事件循环推进。Windows 提交重叠 I/O 后从 IOCP 取完成事件，POSIX 在 epoll、kqueue 或 poll 报告就绪后操作非阻塞套接字。库无需为 I/O 创建工作线程。`Run()` 会等待就绪事件，`Poll()` 默认只处理已就绪事件。回调在循环线程内执行，需要访问慢速存储或外部服务的业务逻辑应使用应用自己的异步 I/O。
 
 `{端口}` 默认绑定 IPv4 回环 `127.0.0.1`。传 `{0}` 可以让系统分配端口，通过 `result.port_` 读取实际端口。传 `{8080, "::1"}` 可绑定 IPv6 回环，传 `{8080, "0.0.0.0"}` 可绑定所有本机 IPv4 地址。以下示例均使用回环地址。
 
@@ -74,6 +76,17 @@ openssl pkcs12 -export -inkey localhost.key -in localhost.crt \
 ```
 
 业务环境中将示例容器替换为实际的服务器私钥和证书链。Windows 如果已经在当前用户的个人证书存储中配置了服务器身份，可以改用 `TlsOptions{.windows_thumbprint_ = "证书指纹"}`。有些 Schannel 配置要求使用证书存储中的持久私钥。[Microsoft Schannel 文档](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting)
+
+下文使用文件路径的示例会在 `Listen…()` 配置监听器时同步读取一次凭据。应用已有异步文件 I/O 时，可以把读完的二进制 PKCS#12 数据传给 `identity_bytes_`。监听器会在调用返回前导入身份，缓冲区只需在调用期间有效。
+
+```cpp
+const auto server = loop.ListenHttps(
+    {8443},
+    {.password_ = "demo-password", .identity_bytes_ = pkcs12},
+    [](const HttpRequest&) { return HttpResponse::Text("Hello over TLS!\n"); });
+```
+
+`pkcs12` 是应用已读取的 `std::string` 或 `std::string_view`，保留数据内的零字节。WSS、SMTPS、IMAPS 和 POP3S 用同一个参数。SSH/SFTP 也接受内存中的 SEC1 PEM 或 PKCS#12 主机密钥。传入字节时将文件路径和 Windows 证书指纹留空。
 
 ## HTTP、HTTPS 与 WebSocket
 
@@ -114,10 +127,11 @@ curl --cacert localhost.crt https://127.0.0.1:8443/
 先在 `main()` 内准备事件回调。回调会收到连接 ID、事件类型和借用的数据。可用 `SendWebSocket()` 发送文本或二进制消息，第三个参数为 `true` 时发送二进制。
 
 ```cpp
+std::error_code lastSendError;
 const auto echo = [&](std::uintptr_t id, WebSocketEvent event, std::string_view data) {
     if (event == WebSocketEvent::TEXT || event == WebSocketEvent::BINARY) {
         if (const auto error = loop.SendWebSocket(id, data, event == WebSocketEvent::BINARY)) {
-            std::cerr << error.message() << '\n';
+            lastSendError = error;
         }
     }
 };
@@ -228,11 +242,11 @@ mosquitto_pub -h 127.0.0.1 -p 1883 -V mqttv311 -t demo/status -m ready
 收件人检查可选。完整邮件交给投递回调，其中 `sender_` 和 `recipients_` 是 SMTP 信封，`data_` 是完整的 RFC 5322 消息。回调返回 `true` 确认接收，业务应用可以在保存成功后再确认。
 
 ```cpp
+MailMessage lastMail;
 const auto server = loop.ListenSmtp(
     {2525},
-    [](const MailMessage& mail) {
-        std::cout << "Received a message from " << mail.sender_ << '\n';
-        std::cout << mail.data_;
+    [&](const MailMessage& mail) {
+        lastMail = mail;
         return true;
     },
     [](std::string_view address) { return address == "alice@example.test"; });
@@ -251,11 +265,12 @@ with SMTP("127.0.0.1", 2525, timeout=3) as client:
 `ListenSmtps()` 使用隐式 TLS，客户端连接后立即进行 TLS 握手。投递和收件人回调与 SMTP 相同。
 
 ```cpp
+MailMessage lastMail;
 const auto server = loop.ListenSmtps(
     {2465},
     {"localhost.p12", "demo-password"},
-    [](const MailMessage& mail) {
-        std::cout << mail.data_;
+    [&](const MailMessage& mail) {
+        lastMail = mail;
         return true;
     },
     [](std::string_view address) { return address == "alice@example.test"; });
@@ -420,10 +435,10 @@ xmake build service
 
 ## 平台和协议范围
 
-- Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。其他已列入构建的 POSIX 平台走 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，具备 BSD 套接字和 `poll` 的其他系统可指定 `--target_os=posix`。
+- Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。运行环境没有提供或禁止创建 epoll 或 kqueue 时，服务会改用 `poll`。其他已列入构建的 POSIX 平台直接使用 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，具备 BSD 套接字和 `poll` 的其他系统可指定 `--target_os=posix`。
 - TLS 1.2 在 macOS 15+、iOS/iPadOS 和 tvOS 18+、watchOS 11+、visionOS 2+ 使用 Apple Security，在 Windows 使用 Schannel。SSH 和 SFTP 在这些 Apple 目标使用 Apple Security，在 Windows 8.1 及以上使用 CNG。Apple 移动和嵌入式目标的监听受系统权限和前后台策略限制。缺少加密后端的 Linux、Android 等构建，以及缺少入站套接字的 Wasm 运行时，会在对应监听调用中返回 `operation_not_supported`。
 - HTTP 每连接处理一个请求，支持分块请求体和 `100 Continue`。DNS 提供非递归的单问题应答。邮件服务提供 SMTP 接收及 IMAP/POP3 只读访问。NTP 使用宿主系统时钟。MQTT 支持清理会话、通配订阅、取消订阅、入站 QoS 0/1 和出站 QoS 0。SSH 支持密码认证和由应用处理的 exec，SFTP v3 支持列目录和下载。
-- 默认最多保留 1024 个 TCP 会话，空闲超时 60 秒。HTTP 请求体和 WebSocket 单条消息上限为 1 MiB。SMTP 单封 10 MiB，最多 100 个收件人。
+- 默认最多保留 1024 个 TCP 会话，空闲超时 60 秒。分段发送时，每次成功发送都会刷新空闲计时。HTTP 请求体和 WebSocket 单条消息上限为 1 MiB。SMTP 单封 10 MiB，最多 100 个收件人。MQTT 支持最长 65,535 字节的主题过滤器。每个会话最多保存 128 条订阅，过滤器文本合计最多 64 KiB，取消订阅后可重新使用释放的额度。
 
 协议参考 [HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html)、[WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html)、[DNS over TCP](https://www.rfc-editor.org/rfc/rfc7766.html)、[SMTP](https://www.rfc-editor.org/rfc/rfc5321.html)、[NTP](https://www.rfc-editor.org/rfc/rfc5905.html)、[MQTT](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html) 和 [SSH](https://www.rfc-editor.org/rfc/rfc4253.html)。
 

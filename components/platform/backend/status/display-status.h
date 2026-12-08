@@ -24,7 +24,7 @@ struct DisplayStatus {
      */
     std::optional<std::string> display_;
     /**
-     * @brief True when brightness applies only to the foreground application.
+     * @brief True when the native provider exposes brightness through the application environment.
      */
     bool application_scope_ = false;
 

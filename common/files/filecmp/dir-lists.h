@@ -16,19 +16,44 @@ namespace XOS::Common::FileCmp {
  */
 struct DirLists {
     /**
-     * @brief Visible names listed on the left and right.
+     * @brief Visible names from the left directory in sorted order.
      */
-    std::vector<std::filesystem::path> left_list_, right_list_;
+    std::vector<std::filesystem::path> left_list_;
 
     /**
-     * @brief Names only on the left and only on the right, and names common to both.
+     * @brief Visible names from the right directory in sorted order.
      */
-    std::vector<std::filesystem::path> left_only_, right_only_, common_;
+    std::vector<std::filesystem::path> right_list_;
 
     /**
-     * @brief Common directories, regular files and entries with incompatible or unavailable types.
+     * @brief Visible names found only in the left directory.
      */
-    std::vector<std::filesystem::path> common_dirs_, common_files_, common_funny_;
+    std::vector<std::filesystem::path> left_only_;
+
+    /**
+     * @brief Visible names found only in the right directory.
+     */
+    std::vector<std::filesystem::path> right_only_;
+
+    /**
+     * @brief Names with entries on both sides, kept in their left-directory spelling.
+     */
+    std::vector<std::filesystem::path> common_;
+
+    /**
+     * @brief Common names whose entries are both directories.
+     */
+    std::vector<std::filesystem::path> common_dirs_;
+
+    /**
+     * @brief Common names whose entries are both regular files.
+     */
+    std::vector<std::filesystem::path> common_files_;
+
+    /**
+     * @brief Common names with unsupported, unavailable, or mismatched entry types.
+     */
+    std::vector<std::filesystem::path> common_funny_;
 };
 
 }  // namespace XOS::Common::FileCmp

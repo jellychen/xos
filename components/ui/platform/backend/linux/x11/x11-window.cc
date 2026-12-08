@@ -18,6 +18,7 @@
 #include "include/core/SkPixmap.h"
 
 #include <xcb/present.h>
+#include <X11/extensions/XInput2.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
 #include <X11/Xutil.h>
@@ -79,6 +80,7 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     }
 
     xid_ = xid;
+    xi_pointer_ = backend_.SelectPointerInput(xid_);
     gc_  = xcb_generate_id(native);
     xcb_create_gc(native, gc_, xid_, 0, nullptr);
     if (options.render_mode_ == RenderMode::GPU) {
@@ -312,47 +314,96 @@ void X11Window::Dispatch(XEvent& event) {
         }
         break;
     case MotionNotify:
-        DispatchPointer(
-            {PointerEvent::Type::MOVE,
-             event.xmotion.x / metrics_.scale_,
-             event.xmotion.y / metrics_.scale_});
+        if (!xi_pointer_ || event.xmotion.send_event) {
+            ForwardPointer(
+                {PointerEvent::Type::MOVE,
+                 static_cast<float>(event.xmotion.x),
+                 static_cast<float>(event.xmotion.y)});
+        }
         break;
     case EnterNotify:
-        DispatchPointer(
-            {PointerEvent::Type::MOVE,
-             event.xcrossing.x / metrics_.scale_,
-             event.xcrossing.y / metrics_.scale_});
+        if (!xi_pointer_ || event.xcrossing.send_event) {
+            ForwardPointer(
+                {PointerEvent::Type::MOVE,
+                 static_cast<float>(event.xcrossing.x),
+                 static_cast<float>(event.xcrossing.y)});
+        }
         break;
-    case LeaveNotify:   DispatchPointerLeave(); break;
+    case LeaveNotify:
+        if (!xi_pointer_ || event.xcrossing.send_event) {
+            ForwardPointerLeave();
+        }
+        break;
     case ButtonPress:
     case ButtonRelease: {
-        const auto&  button = event.xbutton;
-        PointerEvent input{
-            PointerEvent::Type::DOWN, button.x / metrics_.scale_, button.y / metrics_.scale_};
-        if (button.button == 1) {
-            if (event.type == ButtonPress) {
-                press_x_    = button.x_root;
-                press_y_    = button.y_root;
-                press_time_ = button.time;
-            }
-            input.type_ =
-                event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP;
-            DispatchPointer(input);
-        } else if (event.type == ButtonPress && button.button >= 4 && button.button <= 7) {
-            constexpr float kWheelStep = 48;
-            input.type_                = PointerEvent::Type::SCROLL;
-            input.scroll_source_       = PointerEvent::ScrollSource::WHEEL;
-            switch (button.button) {
-            case 4: input.scroll_y_ = -kWheelStep; break;
-            case 5: input.scroll_y_ = kWheelStep; break;
-            case 6: input.scroll_x_ = -kWheelStep; break;
-            case 7: input.scroll_x_ = kWheelStep; break;
-            }
-            DispatchPointer(input);
+        if (!xi_pointer_ || event.xbutton.send_event) {
+            const auto& button = event.xbutton;
+            ForwardButton(
+                {event.type == ButtonPress ? PointerEvent::Type::DOWN : PointerEvent::Type::UP,
+                 static_cast<float>(button.x),
+                 static_cast<float>(button.y)},
+                button.button,
+                button.x_root,
+                button.y_root,
+                button.time);
         }
         break;
     }
     }
+}
+
+/**
+ * @brief Preserve fractional client coordinates while applying the window's DPI ratio.
+ * @param event Portable event with physical coordinates and logical scroll distance.
+ */
+void X11Window::ForwardPointer(PointerEvent event) {
+    event.x_ /= metrics_.scale_;
+    event.y_ /= metrics_.scale_;
+    DispatchPointer(event);
+}
+
+/**
+ * @brief Convert button actions from either native input protocol.
+ * @param event Press or release positioned in physical client pixels.
+ * @param button Native button number.
+ * @param rootX Horizontal root coordinate in physical pixels.
+ * @param rootY Vertical root coordinate in physical pixels.
+ * @param time Timestamp to release the primary pointer grab.
+ * @param device Master device to release, or zero for a core grab.
+ */
+void X11Window::ForwardButton(
+    PointerEvent    event,
+    unsigned        button,
+    int             rootX,
+    int             rootY,
+    xcb_timestamp_t time,
+    int             device) {
+    if (button == 1) {
+        if (event.type_ == PointerEvent::Type::DOWN) {
+            press_x_      = rootX;
+            press_y_      = rootY;
+            press_time_   = time;
+            press_device_ = device;
+        }
+        ForwardPointer(event);
+    } else if (event.type_ == PointerEvent::Type::DOWN && button >= 4 && button <= 7) {
+        event.type_          = PointerEvent::Type::SCROLL;
+        event.scroll_source_ = PointerEvent::ScrollSource::WHEEL;
+        switch (button) {
+        case 4: event.scroll_y_ = -kWheelStep; break;
+        case 5: event.scroll_y_ = kWheelStep; break;
+        case 6: event.scroll_x_ = -kWheelStep; break;
+        case 7: event.scroll_x_ = kWheelStep; break;
+        }
+        ForwardPointer(event);
+    }
+}
+
+/**
+ * @brief Clear the hosted pointer position after a native crossing.
+ */
+void X11Window::ForwardPointerLeave() {
+    DispatchPointerLeave();
 }
 
 /**
@@ -617,7 +668,12 @@ bool X11Window::BeginNativeMove() {
     std::array<char, 32> wire{};
     static_assert(sizeof(request) == sizeof(wire));
     std::memcpy(wire.data(), &request, sizeof(request));
-    xcb_ungrab_pointer(connection, press_time_);
+    if (press_device_) {
+        XIUngrabDevice(backend_.display_, press_device_, press_time_);
+        XFlush(backend_.display_);
+    } else {
+        xcb_ungrab_pointer(connection, press_time_);
+    }
     xcb_send_event(
         connection,
         false,

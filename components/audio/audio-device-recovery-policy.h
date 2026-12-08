@@ -20,7 +20,7 @@ struct AudioDeviceRecoveryPolicy {
     std::chrono::milliseconds poll_interval_{100};
 
     /**
-     * @brief Time without a nonempty render submission before treating the output as stalled.
+     * @brief Time without a nonempty native submission before treating the output as stalled.
      */
     std::chrono::milliseconds stall_timeout_{3000};
 
@@ -30,7 +30,7 @@ struct AudioDeviceRecoveryPolicy {
     std::chrono::milliseconds retry_delay_{250};
 
     /**
-     * @brief Time with steady render activity before resetting the consecutive retry budget.
+     * @brief Time with steady device submissions before resetting the consecutive retry budget.
      */
     std::chrono::milliseconds healthy_interval_{10000};
 

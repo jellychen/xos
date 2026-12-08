@@ -46,6 +46,7 @@ def Build() -> None:
         library = work / "libxos_net_proxy_smoke.so"
         Run(compiler, "-std=c++20", "-O1", "-shared", "-fPIC", "-static-libstdc++", "-I.", "-Icomponents",
             "components/net-proxy/tun/packet-device.cc", "components/net-proxy/tun/virtual-network.cc",
+            "components/net-proxy/tun/async-virtual-network.cc", "components/net-proxy/tun/packet-event-queue.cc",
             "components/net-proxy/tun/posix-device.cc",
             "components/net-proxy/tun/network-unsupported.cc", source.parent / "udp-probe.cc",
             source / "smoke-jni.cc", "-o", library)

@@ -10,6 +10,7 @@
 #include "ui/view/controller/text-field.h"
 
 #include <iostream>
+#include <string>
 
 namespace XOS::UI {
 
@@ -65,6 +66,23 @@ bool CheckWaylandInput() {
         std::cerr << "Wayland local Compose did not commit the complete sequence\n";
         return false;
     }
+
+    std::string expected = "\xc3\xa9";
+    for (int index = 0; index < 12; ++index) {
+        expected += "0123456789";
+    }
+    expected += "abcde🙂终";
+    std::cout << "wayland-input: compose-long" << std::endl;
+    if (!waitUntil([&] { return second->GetText() == expected; })) {
+        std::cerr << "Wayland local Compose truncated the long Unicode replacement\n";
+        return false;
+    }
+    std::cout << "wayland-input: undo-compose" << std::endl;
+    if (!waitUntil([&] { return second->GetText() == "\xc3\xa9"; })) {
+        std::cerr << "Wayland Ctrl+Z did not undo the long Compose result as one edit\n";
+        return false;
+    }
+
     std::cout << "wayland-input: switch" << std::endl;
     if (!waitUntil([&] { return first->GetText().size() > 1; }) || first->GetText() != "ae" ||
         second->GetText() != "\xc3\xa9") {

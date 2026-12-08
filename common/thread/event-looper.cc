@@ -50,9 +50,24 @@ struct EventLooper::Impl {
             // One timer callback consumes one turn of the native dispatch batch.
             timer.Tick(1);
         };
-        timer_.BindWake(this, [](void* context, std::uint64_t delay) noexcept {
-            static_cast<Impl*>(context)->ArmTimer(delay);
-        });
+        timer_.BindWake(
+            this,
+            [](void* context, std::uint64_t delay) noexcept {
+                static_cast<Impl*>(context)->ArmTimer(delay);
+            },
+            [](void* context) noexcept {
+                return static_cast<const Impl*>(context)->AcceptsTimers();
+            });
+    }
+
+    /**
+     * @brief Check the shared queue for a shutdown request before accepting timer work.
+     * @return True while the queue remains open.
+     */
+    [[nodiscard]] bool AcceptsTimers() const noexcept {
+        const auto            queue = runner_.queue_.lock();
+        const std::lock_guard lock(queue->mutex_);
+        return !queue->closed_after_;
     }
 
     /**
@@ -97,11 +112,26 @@ struct EventLooper::Impl {
         timer_.Close();
     }
 
-    const std::unique_ptr<Detail::EventLooperBackend> backend_;  ///< Selected event dispatcher.
-    const SequencedTaskRunner runner_;           ///< The backend's borrowed submission queue.
-    Timer                     timer_;            ///< Thread-local timeout and interval queue.
-    const Mode                mode_;             ///< Whether a host is responsible for dispatch.
-    bool                      running_ = false;  ///< Owner-thread guard against recursive Run().
+    /**
+     * @brief Selected event dispatcher.
+     */
+    const std::unique_ptr<Detail::EventLooperBackend> backend_;
+    /**
+     * @brief The backend's borrowed submission queue.
+     */
+    const SequencedTaskRunner runner_;
+    /**
+     * @brief Thread-local timeout and interval queue.
+     */
+    Timer timer_;
+    /**
+     * @brief Whether a host is responsible for dispatch.
+     */
+    const Mode mode_;
+    /**
+     * @brief Owner-thread guard against recursive Run().
+     */
+    bool running_ = false;
 };
 
 /**
@@ -151,9 +181,8 @@ EventLooper::CreateResult EventLooper::Adopt(
     if (!backend) {
         return CreateResult::Failure(Unsupported());
     }
-    return CreateResult::Success(
-        std::unique_ptr<EventLooper>(
-            new EventLooper(std::make_unique<Impl>(mode, std::move(backend)))));
+    return CreateResult::Success(std::unique_ptr<EventLooper>(
+        new EventLooper(std::make_unique<Impl>(mode, std::move(backend)))));
 }
 
 /**

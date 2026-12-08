@@ -10,6 +10,7 @@ if common_posix_io or common_windows then
         set_default(false)
         add_deps("common")
         add_files("tests/main.cc", "tests/*/test-*.cc")
+        add_files("../timer/timer-tests.cc", {defines = "COMMON_TEST_EMBED_TIMER_SUITE"})
         if common_apple then
             add_files("tests/thread/apple/test-run-loop.mm")
         end

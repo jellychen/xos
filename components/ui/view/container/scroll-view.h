@@ -78,6 +78,11 @@ protected:
     bool OnPointer(const PointerEvent& event) override;
 
     /**
+     * @brief Stop ongoing motion when the viewport loses finger scroll ownership.
+     */
+    void OnScrollCancelled() noexcept override;
+
+    /**
      * @brief Advance scrolling from the current native display frame.
      * @param timestamp Current display frame time.
      * @return True if another display tick is needed.

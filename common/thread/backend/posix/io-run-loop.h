@@ -3,8 +3,8 @@
  * @brief Dispatches bounded tasks and native POSIX descriptor readiness on one thread.
  */
 
-#ifndef COMMON_THREAD_POSIX_IO_RUN_LOOP_H
-#define COMMON_THREAD_POSIX_IO_RUN_LOOP_H
+#ifndef COMMON_THREAD_BACKEND_POSIX_IO_RUN_LOOP_H
+#define COMMON_THREAD_BACKEND_POSIX_IO_RUN_LOOP_H
 
 #include "../../sequenced-task-runner.h"
 #include "../../../types/result.h"
@@ -34,27 +34,54 @@ public:
      * @brief Controls how many callbacks a registration can dispatch.
      */
     enum class WatchMode {
-        PERSISTENT,  ///< Keep the registration until cancellation or shutdown.
-        ONCE,        ///< Remove the registration before delivering its first event.
+        /**
+         * @brief Keep the registration until cancellation or shutdown.
+         */
+        PERSISTENT,
+        /**
+         * @brief Remove the registration before delivering its first event.
+         */
+        ONCE,
     };
 
     /**
      * @brief Readiness of interest to a descriptor callback.
      */
     enum class Interest {
-        READ,        ///< Readable data or end of stream.
-        WRITE,       ///< Available space for writing.
-        READ_WRITE,  ///< Either readable or writable.
+        /**
+         * @brief Readable data or end of stream.
+         */
+        READ,
+        /**
+         * @brief Available space for writing.
+         */
+        WRITE,
+        /**
+         * @brief Either readable or writable.
+         */
+        READ_WRITE,
     };
 
     /**
      * @brief Readiness and terminal conditions returned by the OS.
      */
     struct Events {
-        bool readable_;  ///< Data can be read, or a read may report end of stream.
-        bool writable_;  ///< Writing may make progress.
-        bool hangup_;    ///< The OS reported peer disconnect or write shutdown.
-        bool error_;     ///< The kernel reported an error condition.
+        /**
+         * @brief Data can be read, or a read may report end of stream.
+         */
+        bool readable_;
+        /**
+         * @brief Writing may make progress.
+         */
+        bool writable_;
+        /**
+         * @brief The OS reported peer disconnect or write shutdown.
+         */
+        bool hangup_;
+        /**
+         * @brief The kernel reported an error condition.
+         */
+        bool error_;
     };
 
     /**
@@ -221,4 +248,4 @@ private:
 
 }  // namespace XOS::Common
 
-#endif  // COMMON_THREAD_POSIX_IO_RUN_LOOP_H
+#endif  // COMMON_THREAD_BACKEND_POSIX_IO_RUN_LOOP_H

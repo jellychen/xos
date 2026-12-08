@@ -29,11 +29,26 @@ public:
      * @brief Protection and persistence policy for a mapping.
      */
     enum class Access {
-        READ_ONLY,          ///< Borrow read-only mapped bytes.
-        READ_WRITE,         ///< Share changes with the backing file.
-        READ_WRITE_COPY,    ///< Modify private copies of touched pages.
-        READ_WRITE_EXTEND,  ///< Extend the file as needed and map pages shared with it.
-        READ_CODE_IMAGE,    ///< View a whole Windows PE image in virtual layout for prefetching.
+        /**
+         * @brief Borrow read-only mapped bytes.
+         */
+        READ_ONLY,
+        /**
+         * @brief Share changes with the backing file.
+         */
+        READ_WRITE,
+        /**
+         * @brief Modify private copies of touched pages.
+         */
+        READ_WRITE_COPY,
+        /**
+         * @brief Extend the file as needed and map pages shared with it.
+         */
+        READ_WRITE_EXTEND,
+        /**
+         * @brief View a whole Windows PE image in virtual layout for prefetching.
+         */
+        READ_CODE_IMAGE,
     };
 
     /**
@@ -88,10 +103,8 @@ public:
      * @details READ_CODE_IMAGE measures maxBytes against the virtual image size and requires
      *          a native non-executable image view. Unavailable platforms return unsupported.
      */
-    [[nodiscard]] static Result<MappedFile, std::error_code> Open(
-        const std::filesystem::path& path,
-        std::size_t                  maxBytes,
-        Access                       access);
+    [[nodiscard]] static Result<MappedFile, std::error_code>
+    Open(const std::filesystem::path& path, std::size_t maxBytes, Access access);
 
     /**
      * @brief Consume an open file and map its complete contents.
@@ -101,10 +114,8 @@ public:
      * @return Owned mapping or an error.
      * @details READ_CODE_IMAGE maps a non-executable PE image in its virtual layout.
      */
-    [[nodiscard]] static Result<MappedFile, std::error_code> Map(
-        File        file,
-        std::size_t maxBytes,
-        Access      access = Access::READ_ONLY) noexcept;
+    [[nodiscard]] static Result<MappedFile, std::error_code>
+    Map(File file, std::size_t maxBytes, Access access = Access::READ_ONLY) noexcept;
 
     /**
      * @brief Consume an open file and map the specified byte range.
@@ -115,10 +126,8 @@ public:
      * @details A nonempty extending range may grow the file even if mapping later fails.
      *          The caller must serialize extension with other writes and size changes.
      */
-    [[nodiscard]] static Result<MappedFile, std::error_code> Map(
-        File   file,
-        Region region,
-        Access access = Access::READ_ONLY) noexcept;
+    [[nodiscard]] static Result<MappedFile, std::error_code>
+    Map(File file, Region region, Access access = Access::READ_ONLY) noexcept;
 
     /**
      * @brief Borrow the mapped range without copying its contents.
@@ -164,8 +173,8 @@ private:
      * @param access Protection and persistence policy.
      * @return Owned mapping or a validation or native error.
      */
-    static Result<MappedFile, std::error_code> MapImpl(
-        File file, std::optional<Region> region, std::size_t maxBytes, Access access) noexcept;
+    static Result<MappedFile, std::error_code>
+    MapImpl(File file, std::optional<Region> region, std::size_t maxBytes, Access access) noexcept;
 
     /**
      * @brief Unmap the nonempty region, if any.
@@ -180,9 +189,17 @@ private:
     /**
      * @brief Native aligned base address, raw prefix size and exposed byte count.
      */
-    void*       address_      = nullptr;
+    void* address_ = nullptr;
+
+    /**
+     * @brief Byte offset from the aligned native view to the requested region.
+     */
     std::size_t displacement_ = 0;
-    std::size_t size_         = 0;
+
+    /**
+     * @brief Number of bytes exposed to callers starting at the requested offset.
+     */
+    std::size_t size_ = 0;
 
     /**
      * @brief Protection and persistence policy of the active mapping.

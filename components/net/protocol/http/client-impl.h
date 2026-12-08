@@ -8,7 +8,7 @@
 
 #include "client.h"
 #include "cookie-store.h"
-#include "../../core/curl-support.h"
+#include "core/curl-support.h"
 #include "transfer.h"
 
 #include <condition_variable>

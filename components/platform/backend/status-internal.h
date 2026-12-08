@@ -93,6 +93,10 @@ struct StatusAdapter {
      * @brief Reads locally visible network interfaces and their address records.
      */
     Result<NetworkInterfacesStatus> (*network_interfaces_)() = nullptr;
+    /**
+     * @brief Reads the selected keyboard input source exposed to the current session.
+     */
+    Result<InputMethodStatus> (*input_method_)() = nullptr;
 };
 
 /**

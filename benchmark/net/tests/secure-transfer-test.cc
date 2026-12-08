@@ -4,9 +4,9 @@
  */
 
 #include "../../../components/net/core/error.h"
-#include "../../../components/net/protocol/file-transfer/file-transfer-client.h"
-#include "../../../components/net/protocol/smb/smb-client.h"
-#include "../../../components/net/protocol/ssh/ssh-client.h"
+#include "../../../components/net/protocol/file-transfer/client.h"
+#include "../../../components/net/protocol/smb/client.h"
+#include "../../../components/net/protocol/ssh/client.h"
 
 #include <algorithm>
 #include <iostream>
@@ -237,11 +237,45 @@ void TestSmb(std::uint16_t port, std::uint16_t quietPort) {
     ExpectError(std::move(pending), ErrorKind::CANCELLED);
 }
 
+/**
+ * @brief Exercise the default encrypted client against an SMB3 share that requires encryption.
+ * @param port Loopback port of the SMB3 fixture.
+ */
+void TestEncryptedSmb(std::uint16_t port) {
+    const TransferOptions options{.username_ = "fixture", .password_ = "fixture-password"};
+    Expect(options.require_tls_, "SMB no longer requires encryption by default");
+    const SmbClient smb("127.0.0.1", "FIXTURE", options, port);
+
+    // Cross the client's transfer chunk boundary and preserve embedded NUL bytes.
+    std::string data(512 * 1024 + 17, '\0');
+    for (std::size_t index = 0; index < data.size(); ++index) {
+        data[index] = static_cast<char>((index + index / 65536) % 251);
+    }
+    smb.Upload("encrypted-sync", data);
+    smb.UploadAsync("encrypted-async", data).get();
+    Expect(
+        smb.Download("encrypted-sync") == data &&
+            smb.DownloadAsync("encrypted-async").get() == data,
+        "SMB3 encrypted upload or download changed the file");
+    const auto files = smb.ListAsync().get();
+    Expect(
+        std::find(files.begin(), files.end(), "encrypted-sync") != files.end() &&
+            std::find(files.begin(), files.end(), "encrypted-async") != files.end(),
+        "SMB3 encrypted directory listing omitted uploaded files");
+
+    auto denied = options;
+    denied.password_ = "rejected";
+    ExpectError(SmbClient("127.0.0.1", "FIXTURE", denied, port).ListAsync(), ErrorKind::TRANSPORT);
+    Expect(
+        smb.Download("encrypted-async") == data,
+        "SMB3 did not recover after rejected authentication");
+}
+
 }  // namespace
 }  // namespace Net
 
 /**
- * @brief Run authenticated SSH/SFTP or SMB2 tests against a fixture.
+ * @brief Run authenticated SSH, SFTP, SMB2 or SMB3 tests against a fixture.
  * @param argc Number of arguments.
  * @param argv Protocol mode, service and silent ports, and optional SSH key paths.
  * @return Zero on success.
@@ -259,6 +293,8 @@ int main(int argc, char** argv) {
             Net::TestSmb(
                 static_cast<std::uint16_t>(std::stoi(argv[2])),
                 static_cast<std::uint16_t>(std::stoi(argv[3])));
+        } else if (argc == 3 && std::string_view(argv[1]) == "smb3") {
+            Net::TestEncryptedSmb(static_cast<std::uint16_t>(std::stoi(argv[2])));
         } else {
             return 2;
         }

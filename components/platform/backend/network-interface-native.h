@@ -23,7 +23,7 @@ namespace XOS::Platform::Internal {
 inline std::optional<std::string> FormatMacAddress(std::span<const unsigned char> bytes) {
     constexpr std::size_t kMacBytes = 6;
     if (bytes.size() != kMacBytes ||
-        std::ranges::all_of(bytes, [](auto byte) { return byte == 0; })) {
+        std::all_of(bytes.begin(), bytes.end(), [](auto byte) { return byte == 0; })) {
         return std::nullopt;
     }
     constexpr char kHex[] = "0123456789abcdef";

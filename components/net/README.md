@@ -88,33 +88,45 @@ auto response = client.Get("https://example.com/");
 
 如需同时构建渲染器，使用 `xmake f --net_only=n --net=y`。自动构建固定使用 libcurl 8.23.0，启用异步 DNS、HTTP/2、HTTPS、WSS、MQTTS 和 SFTP。自带 libcurl 时通过 `--libcurl_root=/path/to/libcurl` 指定目标平台和 ABI 的安装目录。
 
-接入静态 libcurl SDK 时，用 `--libcurl_static=y` 启用静态声明，并通过 `--libcurl_links` 传入按顺序排列的库名。将 SDK 的依赖库放在同一 `lib/` 目录，系统库由目标 SDK 提供。链接列表取决于 libcurl 的编译选项。例如 HarmonyOS 上启用了 OpenSSL、libssh2 和 zlib 的 SDK 可用 `--libcurl_links=curl,ssh2,ssl,crypto,z,dl`。用 `xmake build net_http_api_test` 验证应用端链接。
+接入静态 libcurl SDK 时，用 `--libcurl_static=y` 启用静态声明，并通过 `--libcurl_links` 传入按顺序排列的库名。将 SDK 的依赖库放在同一 `lib/` 目录，系统库由目标 SDK 提供。链接列表取决于 libcurl 的编译选项。例如 HarmonyOS 上启用了 c-ares、OpenSSL、libssh2 和 zlib 的 SDK 可用 `--libcurl_links=curl,cares,ssh2,ssl,crypto,z,dl`。用 `xmake build net_http_api_test` 验证应用端链接。
 
-`--net_production=y` 会在编译时要求 libcurl 8.23.0 或更新版本，并在网络初始化时检查实际链接版本、异步 DNS、TLS、HTTPS 和 WSS。常规构建接入外部 libcurl 的 API 兼容下限为 8.16。[curl 安全公告](https://curl.se/docs/security.html)
+libcurl 后端要求使用 c-ares 解析普通域名，启动时会检查实际链接的库。接入外部 SDK 时使用 `-DENABLE_ARES=ON` 构建 libcurl，常规构建的版本下限为 8.16。`--net_production=y` 还要求 8.23.0 或更新版本以及 TLS 支持，并按启用的协议检查 HTTPS 和 WSS。[curl 安全公告](https://curl.se/docs/security.html)
 
-交付静态库给其他项目时，可以安装库和公开头文件。消费端链接 `net`、`common`、`link-probe` 和启用的协议依赖。
+交付静态库给其他项目时，将库和公开头文件安装到新的 SDK 目录。在消费端加入 SDK 的 `include` 和 `include/net` 头文件搜索路径。链接 `net`、`common` 和启用的协议依赖。启用 Ping 时还需安装并链接 `link-probe`。手动集成裁剪过的 SDK 时，可用对应的 `NXR_NET_HAS_*=0` 编译定义隐藏共享头文件中被关闭的接口。
 
 ```sh
 xmake install -o ./net-sdk common
 xmake install -o ./net-sdk net
+xmake install -o ./net-sdk link-probe  # If Ping is enabled
 ```
+
+## 配置协议
+
+修改 [xmake.config.lua](xmake.config.lua) 中的 `NET_PROTOCOLS`。配置项默认都是 `true`。把不使用的协议改为 `false`，再运行 `xmake f -c -y --net_only=y` 和 `xmake build net`。例如 `smb = false` 会排除 SMB 客户端和 libsmb2 依赖。使用 `add_deps("net")` 的目标由 Xmake 继承 `NXR_NET_HAS_*=0/1` 编译定义。
+
+- DNS over HTTPS 会保留内部 HTTP 传输。禁用 HTTP 时，公共 HTTP 客户端和下载器被排除，Ping 仍可检查 IP 字面量。关闭 HTTP 的构建无法用于依赖 HTTP 流播放的 Audio。
+- FTP 和 SFTP 共用文件传输 API。SMTP、IMAP 和 POP3 各自控制 `MailClient` 中对应的方法。关闭 SSH 命令执行后，启用的 SFTP 仍会通过 libcurl 使用 libssh2。
+- 关闭抓包后，仍可按需启用 ARP 或 ICMP 解码器。两种解码器都关闭时，抓包也随之关闭。URLSession 配置支持 HTTP、Ping 以及 ARP 和 ICMP 解码。
+- Xmake 托管的 libcurl 按所选协议构建。自带 SDK 保留其原有功能，Net 只编译这里选中的客户端。关闭 DoH 不影响 libcurl 使用 c-ares 解析域名。旧的 `--net_ssh`、`--net_smb` 和 `--net_capture` 参数仍可覆盖对应配置。
 
 ## 协议目录
 
-协议入口与实现位于 `components/net/protocol/`。HTTP、WebSocket、DNS、NTP、DHCP、SNMP、MQTT、SSH 和 SMB 各自有独立目录。SMTP、IMAP、POP3 分别位于 `smtp/`、`imap/`、`pop3/`，对外统一使用 `mail/mail-client.h`。FTP 与 SFTP 分别位于 `ftp/` 和 `sftp/`，使用 `file-transfer/file-transfer-client.h`。抓包入口位于 `capture/`，ARP 和 ICMP 的解析各有独立目录。
+协议入口与实现位于 `components/net/protocol/`。HTTP、WebSocket、DNS、NTP、DHCP、SNMP、SSDP、MQTT、SSH 和 SMB 各自有独立目录。SMTP、IMAP、POP3 分别位于 `smtp/`、`imap/`、`pop3/`，对外统一使用 `mail/client.h`。FTP 与 SFTP 分别位于 `ftp/` 和 `sftp/`，使用 `file-transfer/client.h`。抓包入口位于 `capture/`，平台实现放在 `capture/backend/`。ARP 和 ICMP 的解析各有独立目录。
 
-`<net/net.h>` 集中提供 HTTP、WebSocket 和 DNS 入口。其他协议按需包含 `net/protocol/` 下各自的头文件。各协议共用的类型、传输、回调派发和 I/O 调度位于 `components/net/core/`。已有代码可将 `<net/client.h>`、`<net/url.h>` 等旧路径统一换成 `<net/net.h>`。
+协议目录已经表明所属协议，文件名使用 `client.h`、`options.h` 等职责名称。Net 源码使用引号包含头文件。同目录和子目录从当前目录引用，跨目录从 Net 根目录引用，例如 `#include "core/error.h"`。
 
-启用 SSH、SMB 或实时及离线抓包后，分别包含 `<net/protocol/ssh/ssh-client.h>`、`<net/protocol/smb/smb-client.h>` 或 `<net/protocol/capture/packet-sniffer.h>`。Android DNS 初始化入口位于 `<net/protocol/dns/android/dns-runtime.h>`。
+`<net/net.h>` 集中提供 HTTP、WebSocket、DNS、Ping 和 SSDP 入口。其他协议按需包含 `net/protocol/` 下各自的头文件。各协议共用的类型、传输、回调派发和 I/O 调度位于 `components/net/core/`。已有代码可将 `<net/client.h>`、`<net/url.h>` 等旧路径统一换成 `<net/net.h>`。
+
+启用 SSH、SMB 或实时及离线抓包后，分别包含 `<net/protocol/ssh/client.h>`、`<net/protocol/smb/client.h>` 或 `<net/protocol/capture/packet-sniffer.h>`。Android DNS 初始化入口位于 `<net/protocol/dns/android/runtime.h>`。
 
 ## 平台接入
 
-- macOS、Windows、Linux 使用各自的 Xmake 平台配置。Windows 原生套接字走 Winsock。包含 Windows SDK 头文件的代码可用 `Net::Method::Delete` 发起 DELETE 请求。实时抓包在 Windows 使用 Npcap，在其他桌面系统使用 libpcap 和系统授予的抓包权限。
+- macOS、Windows、Linux 使用各自的 Xmake 平台配置。Windows 原生套接字走 Winsock。包含 Windows SDK 头文件的代码可用 `Net::Method::Delete` 发起 DELETE 请求。实时抓包使用各平台的原生接口，需要系统授予对应权限。
 - iOS arm64 从 `xmake f -p iphoneos -a arm64 --target_minver=16.3 --net_only=y --libcurl_root=/path/to/ios-curl` 配置。启用独立 SSH 时通过 `--libssh2_root` 指定同 ABI 的 libssh2。应用访问局域网时需要配置 `NSLocalNetworkUsageDescription`，DHCP 广播还需要 Apple 授予的 multicast entitlement。[Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 - Android 与 Wear OS 使用同一 NDK 构建。ARM64 示例为 `xmake f -p android -a arm64-v8a --ndk=/path/to/ndk --ndk_sdkver=26 --net_only=y`。应用在清单声明 `android.permission.INTERNET` 和 `android.permission.ACCESS_NETWORK_STATE`，打包时带上同 ABI 的动态依赖和 `libc++_shared.so`。使用默认的 c-ares 依赖时，从应用的 JNI 初始化方法调用 `Net::InitializeAndroidDns(env, connectivityManager)`，随后创建 Net 客户端。使用外部 Android libcurl 时，传入它所使用的 `--cares_root` 可启用同一入口。使用托管的 OpenSSL 版本时，为 TLS 客户端通过 `ca_file_` 提供应用信任的 PEM 证书包。[c-ares Android 初始化](https://c-ares.org/docs/ares_library_init_android.html) · [Android 网络权限](https://developer.android.com/develop/connectivity/network-ops/connecting) · [Wear OS 网络通信](https://developer.android.com/training/wearables/data/network-communication)
 - HarmonyOS NEXT arm64 的构建配置为 `xmake f -p harmony -a arm64-v8a --toolchain=hdk --sdk=/path/to/native --net_only=y --libcurl_root=/path/to/ohos-curl`。Net 为缺少 `<stop_token>` 的 C++20 SDK 提供兼容取消令牌。启用独立 SSH 时通过 `--libssh2_root` 指定同 ABI 的 libssh2。应用在模块清单声明 `ohos.permission.INTERNET`。[HarmonyOS 网络权限](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/permissions-for-all/)
 - watchOS 默认通过 URLSession 提供 `Client` 和 `HttpDownloader`，可以发起 HTTP(S) 请求并下载到文件。网络连接受系统策略和当前应用状态约束。[Apple watchOS 网络限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)
-- SSH、SMB2/3 和 PCAP 后端分别由 `--net_ssh=y`、`--net_smb=y` 和 `--net_capture=y` 启用。移动端启用 PCAP 时需通过 `--pcap_root` 提供目标 libpcap。普通移动应用可以解析已有以太网帧，实时读取物理网卡的 ARP 帧需要系统提供二层采集权限。iOS 和 Android 的 VPN 接口提供 IP 包，可送入 `PacketDecoder::DecodeIp()`。[iOS Packet Tunnel](https://developer.apple.com/documentation/networkextension/nepackettunnelflow) · [Android VpnService](https://developer.android.com/reference/android/net/VpnService)
+- iOS、tvOS、visionOS 和 HarmonyOS 的 libcurl 配置使用同 ABI 的外部 SDK。启用 SMB 时可用 `--libsmb2_root` 提供目标库。普通移动应用可以解析已有以太网帧，实时读取物理网卡的 ARP 帧需要系统提供二层采集权限。iOS 和 Android 的 VPN 接口提供 IP 包，可送入 `PacketDecoder::DecodeIp()`。[iOS Packet Tunnel](https://developer.apple.com/documentation/networkextension/nepackettunnelflow) · [Android VpnService](https://developer.android.com/reference/android/net/VpnService)
 - DHCPv4 接口用于报文交换和读取租约。标准广播还受系统权限、网卡路由和本机 DHCP 服务的端口占用限制。
 
 Android 配置可用 `xmake build net_android_jni_link_test` 验证含 c-ares 初始化入口的 JNI 共享库能否链接。供设备运行的下载验收程序由 `xmake build net_download_test` 构建。
@@ -155,7 +167,7 @@ URLSession 默认使用 Apple 系统证书，可用 `ca_file_` 指定应用的 P
 
 包含 `<net/net.h>`，用 `Net::PingClient` 检查业务实际依赖的目标。`Ping(target)` 同步返回，`PingAsync(target)` 返回 future，两者的结果都用 `IsReachable()` 判断。默认每个目标等 1.5 秒，末尾可传入 `std::chrono::milliseconds` 自定义超时。
 
-`PingAll({ip, url})` 同时提交多个目标，完成后按输入顺序返回结果。`PingAllAsync({ip, url})` 可继续使用 future 读取结果。`PingAsync(target, callback)` 和 `PingAllAsync({ip, url}, callback)` 则在每项完成时直接交付结果。批量回调收到输入序号及结果，调用顺序由完成时机决定。回调版本返回的 future 可用于等待派发结束或接收异常，也可以直接忽略。ICMP 复用现有 Link Probe 调度，没有空闲诊断工作线程时返回 `PingStatus::BUSY`。
+`PingAll({ip, url})` 同时提交多个目标，完成后按输入顺序返回结果。`PingAllAsync({ip, url})` 可继续使用 future 读取结果。`PingAsync(target, callback)` 和 `PingAllAsync({ip, url}, callback)` 则在每项完成时直接交付结果。批量回调收到输入序号及结果，调用顺序由完成时机决定。回调版本返回的 future 可用于等待派发结束或接收异常，也可以直接忽略。ICMP 通过 Link Probe 的共享 I/O 反应器等待套接字或原生完成事件。IP 字面量会直接进入该反应器。达到并发和队列容量上限时返回 `PingStatus::BUSY`。
 
 裸 IPv4 或 IPv6 使用 ICMP Echo，带 `http://` 或 `https://` 的目标使用 HEAD。收到 HTTP 响应即代表目标可达，具体状态码在 `http_status_`。需要判断服务健康时，可继续检查状态码。HTTPS 验证证书链和主机名，使用私有 CA 时可在构造客户端时传入 PEM 文件路径。HTTP 会话在首次 URL 探测时初始化，裸 IP 探测可独立运行。
 
@@ -236,7 +248,7 @@ pageRequests.request_stop();
 ### HTTP 同步与异步下载
 
 ```cpp
-#include <net/protocol/http/http-downloader.h>
+#include <net/protocol/http/downloader.h>
 
 Net::HttpDownloader downloader;
 auto response = downloader.DownloadToMemory("https://example.com/icon.png",
@@ -341,7 +353,7 @@ HTTPS 和 WSS 都校验证书链和主机名。从 HTTPS 发起的请求只跟�
 `MailClient` 提供 SMTP 提交、IMAP 邮箱列表和按 UID 读取、POP3 列表和按邮件编号读取。发送接受完整的 RFC 5322 或 MIME 邮件，正文和附件由调用方组装。收取返回原始邮件，可直接写成 `.eml`。IMAP Fetch 可能让服务器把邮件标为已读。
 
 ```cpp
-#include <net/protocol/mail/mail-client.h>
+#include <net/protocol/mail/client.h>
 #include <array>
 
 Net::MailClient mail({
@@ -363,10 +375,14 @@ sent.get();
 
 ## ARP 和 ICMP 抓包
 
-`PacketSniffer` 支持实时接口和离线 PCAP/PCAPNG 文件，解码 Ethernet/IPv4 ARP、ICMPv4 和 ICMPv6，并保留时间戳和包长。支持以太网 VLAN、回环、原始 IP 和 Linux cooked 链路。抓包通过 libpcap 运行，构建时配置 `--net_capture=y`。Linux/BSD 需要系统 libpcap 开发包，Windows 需要 Npcap 驱动和 SDK，并使用 `--npcap_root=PATH` 指定 SDK。实时采集需要系统授予对应网卡的抓包权限。
+`PacketSniffer` 直接读取 PCAP 和 PCAPNG 文件，支持以太网 VLAN、回环、原始 IP 和 Linux cooked 链路，并保留时间戳和包长。实时采集依赖操作系统的抓包权限，所有平台都使用同一个 `Open` 接口。
+
+- macOS 和 BSD 使用 BPF 设备。Linux、Android 和 HarmonyOS 使用 AF_PACKET，需有系统授予的原始套接字权限。
+- Windows 使用 Winsock 采集网卡上的 IPv4，需管理员权限。以太网 ARP 和 IPv6 可通过离线文件或应用提供的包解析。
+- iOS、tvOS 和 visionOS 的 libcurl 构建可以读取离线文件。普通应用可使用获授权的 VPN 接口提供 IP 包，通过 `PacketDecoder::DecodeIp()` 解码。
 
 ```sh
-xmake f --net_only=y --net_capture=y
+xmake f --net_only=y
 xmake build net_protocol_test
 NET_REQUIRE_TLS=1 xmake run net_protocol_test
 ```
@@ -390,9 +406,9 @@ auto completed = std::move(capture).CaptureAsync(
 completed.get();
 ```
 
-`Interfaces()` 返回可传给 `Open()` 的接口名。`OpenFile()` 同步载入有内存上限的快照，随后关闭文件。`Next()` 和 `NextAsync()` 都读取一条记录，实时来源可以设置单次等待超时。`Capture()` 在调用线程逐条交付，`CaptureAsync()` 接管抓包对象，在 Net 共用的回调线程按每批最多 32 条调度，同一来源仍按顺序逐条调用处理函数。回调批次完成后会直接唤醒 I/O 线程。达到期限或收到停止请求时，尚未开始的回调会被跳过，已开始的处理函数返回后再结束抓包。异步处理函数持有的对象在共用回调线程释放，释放可以晚于抓包 future 完成。同一抓包来源已经在读取时，并发读取或回调内再次读取会报告 `BACKPRESSURE`。回调参数在回调期间有效。
+`Interfaces()` 返回可传给 `Open()` 的接口名。`OpenFile()` 同步载入有内存上限的快照，随后关闭文件。`Next()` 和 `NextAsync()` 都读取一条记录，实时来源可以设置单次等待超时，离线快照的 `NextAsync()` 直接返回就绪的 future。`Capture()` 在调用线程逐条交付，`CaptureAsync()` 成功提交后接管抓包对象。提交失败可用原对象重试。异步回调在 Net 共用的回调线程分批调度，每批最多 32 条，同一来源仍按顺序逐条调用处理函数。回调批次完成后会直接唤醒 I/O 线程。达到期限或收到停止请求时，尚未开始的回调会被跳过，已开始的处理函数返回后再结束抓包。异步处理函数持有的对象在共用回调线程释放，释放可以晚于抓包 future 完成。同一抓包来源已经在读取时，并发读取或回调内再次读取会报告 `BACKPRESSURE`。回调参数在回调期间有效。
 
-`PacketDecoder::DecodeEthernet()` 和 `DecodeIp()` 直接处理应用提供的帧或 IP 包，使用 `std::span` 借用输入，返回拥有字段的结果。两者随 Net 默认构建，无需 libpcap。
+`PacketDecoder::DecodeEthernet()` 和 `DecodeIp()` 直接处理应用提供的帧或 IP 包，使用 `std::span` 借用输入，返回拥有字段的结果。对应的解码器随 Net 默认构建。
 
 ## DNS over HTTPS
 
@@ -409,9 +425,9 @@ auto reply = pending.get();
 ## 文件传输、SSH 和消息
 
 - `FileTransferClient` 提供 FTP、FTPS 和 SFTP 的 `Download`、`Upload` 和 `List`，对应方法加 `Async` 后从后台执行。FTP 默认要求 TLS，SFTP 需要 `TransferOptions::known_hosts_`。下载返回二进制字符串，列表返回服务端文件名，上传会写入指定文件。SFTP 要求 libcurl 启用 SSH 后端。
-- `SshClient::Execute()` 和 `ExecuteAsync()` 使用 libssh2，一次执行一条调用方提供的命令并返回 stdout、stderr 和退出码。启用 `--net_ssh=y`，可用 `--libssh2_root=PATH` 指向现有依赖。连接校验 OpenSSH `known_hosts`，支持密码或私钥。
+- `SshClient::Execute()` 和 `ExecuteAsync()` 使用 libssh2，一次执行一条调用方提供的命令并返回 stdout、stderr 和退出码。可用 `--libssh2_root=PATH` 指向现有依赖。连接校验 OpenSSH `known_hosts`，支持密码或私钥。
 - `MqttClient` 提供 MQTT 3.1.1 QoS 0 的 `Publish` 和 `Receive`。`Receive` 订阅后返回第一条完整消息；两者都有 `Async` 对应方法。URL 路径保留字面主题层级，订阅通配符可用 `%23` 和 `%2B` 编码。发布只接受具体主题，收到的消息须匹配订阅过滤器。默认要求 `mqtts://`，所链接的 libcurl 必须包含对应 MQTT 和 TLS 支持。
-- `SmbClient` 提供签名 SMB2/3 共享的下载、上传和目录列表，每项都有 `Async` 方法。传输块由 SMB 协商结果和协议额度决定，每块最多 256 KiB。目录列表逐页检查 `max_bytes_`，超限时停止请求后续页面。启用 `--net_smb=y`，并安装 libsmb2 开发包或使用 `--libsmb2_root=PATH`。使用 `TransferOptions::require_tls_` 要求 SMB3 加密，默认开启。
+- `SmbClient` 提供签名 SMB2/3 共享的下载、上传和目录列表，每项都有 `Async` 方法。传输块由 SMB 协商结果和协议额度决定，每块最多 256 KiB。目录列表逐页检查 `max_bytes_`，超限时停止请求后续页面。可用 `--libsmb2_root=PATH` 指向现有依赖。使用 `TransferOptions::require_tls_` 要求 SMB3 加密，默认开启。
 
 Xmake 管理的 SSH 和 SFTP 共用固定的 libssh2 上游提交。首次安装下载该提交的源码归档并验证 SHA-256。外部依赖也应使用通过 AES-GCM 堆检查与已知主机密钥校验的版本。macOS 堆检查复现了原版 1.11.1 在 AES-GCM 握手中的逐连接泄漏。[libssh2 构建版本](https://github.com/libssh2/libssh2/tree/dd1546700d0ed8ff7138bc1ccc288286fb3ab2b4)
 
@@ -425,6 +441,14 @@ Xmake 管理的 SSH 和 SFTP 共用固定的 libssh2 上游提交。首次安装
 
 这三个客户端接受数字 IP、可配置端口、单次期限和停止令牌。DHCPv4 使用 IPv4，NTP 和 SNMP 支持 IPv4 及 IPv6。
 
+## SSDP 设备发现
+
+`Net::SsdpClient::Discover()` 在本地 IPv4 链路发现 UPnP 设备。`DiscoverAsync()` 可返回结果 future，也可以接收形如 `void(SsdpClient::Devices, std::exception_ptr)` 的完成回调。回调在 Net 共用的后台回调线程执行，返回的 `std::future<void>` 可用于等待回调结束。两种调用都支持 `Net::StopToken`。在搜索期限内没有收到匹配的回复时，返回空列表。
+
+用 `SsdpOptions::search_target_` 选择设备或服务，用 `timeout_` 和 `max_results_` 控制搜索上限。设置 `ipv4_interface_` 可选择出站网卡的 IPv4 地址，设置 `ipv6_interface_` 可按系统网卡索引进行 IPv6 链路本地组播。已知设备的数字 IP 可填入 `address_` 直接查询。结果包含 USN、ST 和设备描述 URL，应用可自行决定是否访问该 URL。[UPnP 设备架构](https://upnp.org/specs/arch/UPnP-arch-DeviceArchitecture-v1.1.pdf#page=37)
+
+SSDP 使用系统 UDP 和 Net 共用的 I/O 反应器。使用仅启用 URLSession 的 Apple 构建配置时，该协议不可用。测试入口是 `xmake run net_ssdp_test`，本地网络允许回环组播时可设置 `NET_TEST_SSDP_MULTICAST=1` 验证 IPv4 组播收发。
+
 ## 桌面发布验收
 
 ```sh
@@ -432,7 +456,7 @@ python3 -m pip install -r benchmark/net/tests/requirements.txt
 python3 benchmark/net/run.py release
 ```
 
-在测试用 Python 环境中执行。Windows 使用 `py -3`，并向 `release` 传入 `--npcap-root PATH`。脚本在构建前检查 Python 依赖和 `openssl`，再启用生产配置、SSH、SMB 和 PCAP，运行 HTTP API 回归与四套协议用例。发布检查要求加密传输及 IPv6 回环，任一用例失败都会使命令返回非零状态。
+在测试用 Python 环境中执行。Windows 使用 `py -3`。脚本在构建前检查 Python 依赖和 `openssl`，再启用生产配置，运行 HTTP API 回归与五套协议用例。发布检查要求启用全部协议，并验证加密传输及 IPv6 回环。任一用例失败都会使命令返回非零状态。
 
 也可以用 `xmake f -c -y --net_only=y --net_full=y -m release` 配置当前 Xmake 项目，再运行 `xmake run net_release_verify` 或下面的单套验收。此配置会重新解析依赖并复用匹配的已安装包。直接用 Xmake 时，可用 `NET_TEST_PYTHON` 指定装有测试依赖的 Python。
 
@@ -441,18 +465,21 @@ NET_REQUIRE_TLS=1 xmake run net_http_test
 NET_REQUIRE_TLS=1 xmake run net_protocol_test
 NET_REQUIRE_TLS_TRANSPORT=1 NET_REQUIRE_IPV6=1 xmake run net_transport_test
 xmake run net_secure_transfer_test
+NET_REQUIRE_IPV6=1 xmake run net_ssdp_test
 ```
 
 - HTTP、HTTPS、WS、WSS 和 DoH 用例覆盖响应截断、WebSocket 非法帧、DNS 问题不匹配、超时取消和故障后重连。HTTP 另用独立进程检查后台线程退出时能及时取消进行中和排队的请求。
 - SMTP、IMAP、POP3 同时覆盖隐式 TLS 与 STARTTLS/STLS，验证鉴权失败、证书主机名错误、强制 TLS、传输超时和取消。IMAP 额外验证 TLS 内的 `LOGINDISABLED` 会阻止凭据发送，托管 libcurl 还验证升级后启用 `LOGIN`。ARP 与 ICMP 使用逐字节截断的包及离线 pcap 样本，覆盖 VLAN、IPv6 扩展头和抓包回调异常。
 - FTP、隐式及显式 FTPS、MQTT、MQTTS 用例覆盖接收上限、传输停顿、取消和故障后再次收发。NTP 与 SNMP 同时覆盖 IPv4 和 IPv6 回环。丢包用例覆盖 DHCPv4 的 DISCOVER 与 REQUEST，以及 SNMP 首次 GET 和短期限。
-- SSH、SFTP 与签名 SMB2 用例覆盖错误凭据、接收上限、超时取消和并行操作。SMB 用例额外验证服务端只读写部分请求数据时能续传、空文件、多页 Unicode 目录、超限后停止分页、等待下一页超时，以及要求加密时拒绝 SMB2。实际部署使用 SMB3 时，需要在目标服务上验收加密后的读写。
+- SSH、SFTP 与签名 SMB2 用例覆盖错误凭据、接收上限、超时取消和并行操作。SMB 用例额外验证服务端只读写部分请求数据时能续传、空文件、多页 Unicode 目录、超限后停止分页、等待下一页超时，以及要求加密时拒绝 SMB2。
+- SSDP 用例覆盖 IPv4 与 IPv6 单播、回复去重、非法数据报、无回复时到期、搜索提前停止及取消。通过与 Ping 对照检查异步完成回调使用同一共用线程。
+- 设置 `NET_SMB3_TEST_PORT` 可将加密 SMB3 用例加入发布测试。该端口须连接一个启用强制加密的本地测试服务器，提供可写的 `FIXTURE` 共享和仅供测试的 `fixture`／`fixture-password` 凭据。用例验证同步与异步传输、目录列表，以及失败认证后重新连接。[Samba 加密配置](https://www.samba.org/samba/docs/current/man-html/smb.conf.5#SERVERSMBENCRYPT)
 
 在文件描述符额度至少为 8,192 的环境中，使用 `NET_TRANSPORT_STRESS=1 xmake run net_transport_test` 运行三轮 4,000 个同时挂起的 UDP 请求。每轮检查健康查询仍能完成、超时和取消类型正确，以及 macOS 上的 FD 和线程数均回到预热基线。
 
 ## 并发压测
 
-HTTP 客户端按分片共享四个 libcurl Multi I/O 工作线程，各实例保留自己的 Cookie。异步 WebSocket 使用另外四个 I/O 线程统一轮询套接字。应用回调共用一个后台线程。
+HTTP 客户端按分片共享四个 libcurl Multi I/O 工作线程，各实例保留自己的 Cookie。异步 WebSocket 使用另外四个 I/O 线程轮询套接字。每条连接或请求只向现有 I/O 调度器登记工作，应用回调共用一个后台线程。
 
 压测服务逐批确认 HTTP 请求到达，等待超时的短期限请求在其余连接就绪后开始。服务在峰值处确认 HTTP 连接仍然打开，直到每条 WebSocket 都完成一次消息交换才放行 HTTP 响应。默认使用 3,000 个独立 HTTP 客户端和 400 条 WebSocket，每条连接验证五次往返。
 

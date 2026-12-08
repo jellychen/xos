@@ -16,6 +16,16 @@ constexpr Common::Deadline kNoWait(Common::Deadline::TimePoint::min());
 }  // namespace
 
 /**
+ * @brief Report that the default packet device has no native readiness source.
+ * @param write Direction whose source was requested.
+ * @return -1 for either direction.
+ */
+std::intptr_t PacketDevice::GetReadinessSource(bool write) const noexcept {
+    static_cast<void>(write);
+    return -1;
+}
+
+/**
  * @brief Read an available prefix using the backend's single-packet operation.
  * @param slots Initialized output destinations in receive order.
  * @param deadline Maximum wait for the first packet.

@@ -107,26 +107,44 @@ Result<PowerStatus> AppleMobilePower() {
 
 #if !TARGET_OS_VISION
 std::atomic<int> app_brightness{-1};
+std::atomic<bool> can_set_brightness{false};
+std::atomic<bool> brightness_refresh_pending{false};
 
 /**
- * @brief Finds the screen associated with an active foreground window scene.
- * @return The active foreground screen or nil if no suitable scene exists.
+ * @brief Resolves the only UIKit screen that supports system brightness, even without a scene.
+ * @return The main screen or nil when UIKit cannot provide one.
  */
-UIScreen* ForegroundScreen() {
+UIScreen* MainBrightnessScreen() {
+    // A window scene can refer to an external screen, which does not support this property.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return UIScreen.mainScreen;
+#pragma clang diagnostic pop
+}
+
+/**
+ * @brief Checks whether an active foreground window scene is on the main brightness display.
+ * @param disconnected Optional scene already leaving the application.
+ * @return The main screen when an active scene uses it, or nil otherwise.
+ */
+UIScreen* ForegroundScreen(UIScene* disconnected = nil) {
+    UIScreen* main = MainBrightnessScreen();
     for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
-        if (scene.activationState == UISceneActivationStateForegroundActive &&
-            [scene isKindOfClass:UIWindowScene.class]) {
-            return ((UIWindowScene*)scene).screen;
+        if (scene != disconnected && scene.activationState == UISceneActivationStateForegroundActive &&
+            [scene isKindOfClass:UIWindowScene.class] && ((UIWindowScene*)scene).screen == main) {
+            return main;
         }
     }
     return nil;
 }
 
 /**
- * @brief Caches the foreground brightness and wakes subscribers when it changes.
+ * @brief Reads the main display and refreshes subscribers without requiring window focus.
+ * @param disconnected Optional scene that has just detached from the app.
  */
-void UpdateBrightness() {
-    UIScreen* screen = ForegroundScreen();
+void UpdateBrightness(UIScene* disconnected = nil) {
+    can_set_brightness.store(ForegroundScreen(disconnected) != nil);
+    UIScreen* screen = MainBrightnessScreen();
     const int value  = screen ? static_cast<int>(std::lround(screen.brightness * 100)) : -1;
     if (app_brightness.exchange(value) != value) {
         PublishStatusSignal(StatusTopic::DISPLAY);
@@ -147,19 +165,21 @@ void StartDisplayMonitoring() {
                                usingBlock:^(NSNotification*) {
                                  UpdateBrightness();
                                }];
-        [notifications addObserverForName:UISceneDidActivateNotification
-                                   object:nil
-                                    queue:NSOperationQueue.mainQueue
-                               usingBlock:^(NSNotification*) {
-                                 UpdateBrightness();
-                               }];
+        for (NSString* name in @[UISceneWillConnectNotification, UISceneDidActivateNotification,
+                                UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification]) {
+            [notifications addObserverForName:name
+                                       object:nil
+                                        queue:NSOperationQueue.mainQueue
+                                   usingBlock:^(NSNotification* notice) {
+                                     UpdateBrightness([notice.name isEqualToString:UISceneDidDisconnectNotification]
+                                                          ? notice.object : nil);
+                                   }];
+        }
         [notifications addObserverForName:UISceneWillDeactivateNotification
                                    object:nil
                                     queue:NSOperationQueue.mainQueue
                                usingBlock:^(NSNotification*) {
-                                 if (app_brightness.exchange(-1) != -1) {
-                                     PublishStatusSignal(StatusTopic::DISPLAY);
-                                 }
+                                 can_set_brightness.store(false);
                                }];
         UpdateBrightness();
       });
@@ -175,10 +195,16 @@ Result<DisplayStatus> IOSDisplay() {
         StartDisplayMonitoring();
         if (NSThread.isMainThread) {
             UpdateBrightness();
+        } else if (!brightness_refresh_pending.exchange(true)) {
+            // Reconcile missed UIKit notifications without tying cancellation to the main queue.
+            dispatch_async(dispatch_get_main_queue(), ^{
+              UpdateBrightness();
+              brightness_refresh_pending.store(false);
+            });
         }
         const auto level = ValidPercent(app_brightness.load());
         return level ? Result<DisplayStatus>(DisplayStatus{level, std::nullopt, true})
-                     : Result<DisplayStatus>(Unavailable("No active iOS display scene"));
+                     : Result<DisplayStatus>(Unavailable("The iOS main display is unavailable"));
     }
 }
 
@@ -197,7 +223,8 @@ ActionResult IOSSetBrightness(int percent) {
             screen.brightness = percent / 100.0;
             UpdateBrightness();
         } else {
-            if (!std::holds_alternative<DisplayStatus>(IOSDisplay())) {
+            StartDisplayMonitoring();
+            if (!can_set_brightness.load()) {
                 return Unavailable("No active iOS display scene");
             }
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -218,8 +245,11 @@ ActionResult IOSSetBrightness(int percent) {
 Availability AppleMobileControl(SystemControl control) {
 #if !TARGET_OS_VISION
     if (control == SystemControl::BRIGHTNESS) {
-        return std::holds_alternative<DisplayStatus>(IOSDisplay()) ? Availability::AVAILABLE
-                                                                   : Availability::UNAVAILABLE;
+        StartDisplayMonitoring();
+        if (NSThread.isMainThread) {
+            return ForegroundScreen() ? Availability::AVAILABLE : Availability::UNAVAILABLE;
+        }
+        return can_set_brightness.load() ? Availability::AVAILABLE : Availability::UNAVAILABLE;
     }
 #endif
     return control == SystemControl::REQUEST_BLUETOOTH_ACCESS ? AppleBluetoothAccess()
@@ -238,7 +268,7 @@ ObservationSource AppleMobileObservationSource(StatusTopic topic) {
 #if !TARGET_OS_VISION
     case StatusTopic::DISPLAY:
 #endif
-    case StatusTopic::CLIPBOARD:     return ObservationSource::NATIVE;
+    case StatusTopic::CLIPBOARD:
     case StatusTopic::CLOCK:
     case StatusTopic::BLUETOOTH:
     case StatusTopic::AUDIO:

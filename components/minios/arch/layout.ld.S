@@ -61,6 +61,7 @@ SECTIONS
     }
 
 #ifdef __aarch64__
+    ASSERT(_start == __image_start, "Arm64 flat image must begin at _start")
     ASSERT(__image_end <= __image_start + 0x200000, "Arm64 kernel mapping exceeds 2 MiB")
     ASSERT(__image_end <= MINIOS_SYSTEM_BASE, "Arm64 kernel overlaps the system image")
 #endif

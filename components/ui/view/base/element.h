@@ -659,6 +659,12 @@ protected:
     virtual bool OnPointer(const PointerEvent& event);
 
     /**
+     * @brief Discard sampled touchpad velocity and queued scroll motion without dispatching input.
+     * @details Only clear gesture state. The parent may be changing the tree during cancellation.
+     */
+    virtual void OnScrollCancelled() noexcept;
+
+    /**
      * @brief Indicate whether the component participates in keyboard focus navigation.
      * @return True for a focusable component.
      */
@@ -870,6 +876,11 @@ private:
         const AnimationValues&,
         const AnimationOptions&,
         std::function<void(Element&)>);
+
+    /**
+     * @brief Cancel scrolling owned by this branch before hiding or detaching it.
+     */
+    void CancelScrollInSubtree() noexcept;
 
     /**
      * @brief Register a track with an optional empty span at the start of its logical time.

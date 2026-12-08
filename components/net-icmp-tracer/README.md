@@ -27,12 +27,12 @@ void TraceHost() {
     PrintTrace(Trace("example.com", options));
 
     if (!TraceAsync("example.com", [](TraceResult result) { PrintTrace(result); }, options)) {
-        std::cerr << "Missing trace callback\n";
+        std::cerr << "Trace submission rejected\n";
     }
 }
 ```
 
-`Trace()` 同步返回结果。`TraceAsync()` 复制目标和选项，在后台线程完成，并调用一次回调。没有原生后端的平台会直接在调用线程交付 `UNSUPPORTED`。回调不能抛出异常，调用方要保证回调访问的数据在完成前有效。
+`Trace()` 同步返回结果。`TraceAsync()` 将探测提交到 Link Probe 的共享 I/O 事件循环。调用成功时交付一次回调，队列无法接收时返回 `false`。输入无效或没有原生后端时，接口会在调用线程交付结果。回调应快速返回并且不能抛出异常，调用方要保证回调访问的数据在完成前有效。
 
 `hops_` 按探测顺序包含跳数、应答地址、状态和有应答时的往返耗时。超时条目保留跳数，地址为空。地址是 ICMP 应答的源 IP，只有返回应答的三层节点才会显示地址。每跳发送一个探测包，实际业务流量可能走不同路径。`status_` 区分到达目标、达到最大跳数、不可达、不支持、权限受限以及其他错误。
 

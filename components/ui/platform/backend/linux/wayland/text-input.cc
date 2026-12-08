@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <string>
+#include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <utility>
@@ -684,7 +686,7 @@ void WaylandTextInput::DispatchKey(
         return;
     }
 
-    char text[128]{};
+    bool composed = false;
     if (compose_ && xkb_compose_state_feed(compose_, symbol) == XKB_COMPOSE_FEED_ACCEPTED) {
         const auto status = xkb_compose_state_get_status(compose_);
         if (status == XKB_COMPOSE_COMPOSING) {
@@ -692,21 +694,41 @@ void WaylandTextInput::DispatchKey(
             repeat_.Cancel();
             return;
         }
-        if (status == XKB_COMPOSE_COMPOSED) {
-            xkb_compose_state_get_utf8(compose_, text, sizeof(text));
-            ResetCompose();
-        } else if (status == XKB_COMPOSE_CANCELLED) {
+        if (status == XKB_COMPOSE_CANCELLED) {
             ResetCompose();
             return;
         }
+        composed = status == XKB_COMPOSE_COMPOSED;
     }
-    if (!text[0]) {
-        xkb_state_key_get_utf8(keys_, code, text, sizeof(text));
+
+    const auto readText = [&](char* buffer, std::size_t capacity) {
+        return composed ? xkb_compose_state_get_utf8(compose_, buffer, capacity)
+                        : xkb_state_key_get_utf8(keys_, code, buffer, capacity);
+    };
+    char local[128]{};
+    auto size = readText(local, sizeof(local));
+    if (composed && size == 0) {
+        ResetCompose();
+        composed = false;
+        size     = readText(local, sizeof(local));
     }
-    if (static_cast<unsigned char>(text[0]) >= 32 && text[0] != 127) {
+    const char* text = local;
+    std::string overflow;
+    if (size >= static_cast<int>(sizeof(local))) {
+        // XKB reports the full size even after truncating the supplied UTF-8 buffer.
+        overflow.resize(static_cast<std::size_t>(size) + 1);
+        if (readText(overflow.data(), overflow.size()) != size) {
+            size = 0;
+        }
+        text = overflow.data();
+    }
+    if (composed) {
+        ResetCompose();
+    }
+    if (size > 0 && static_cast<unsigned char>(text[0]) >= 32 && text[0] != 127) {
         TextInputEvent event;
         event.type_ = TextInputEvent::Type::COMMIT;
-        event.text_ = ToUtf16(text);
+        event.text_ = ToUtf16(std::string_view(text, static_cast<std::size_t>(size)));
         view.ForwardTextInput(event);
     }
 }

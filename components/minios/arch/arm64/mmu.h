@@ -56,6 +56,12 @@ class AddressSpace {
 public:
 
     /**
+     * @brief Binds a process slot to an ASID for the lifetime of the slot.
+     * @param identifier Unique nonzero eight-bit identifier assigned before the slot can run.
+     */
+    void BindIdentifier(uint8_t identifier) noexcept;
+
+    /**
      * @brief Installs shared kernel mappings and links the selected user aperture.
      * @param base Beginning of the native or Linux user aperture.
      */
@@ -183,7 +189,7 @@ public:
     Write(uintptr_t address, const void* input, size_t length, bool initializing = false) noexcept;
 
     /**
-     * @brief Selects this translation root and invalidates local stale translations.
+     * @brief Selects this translation root with its process ASID.
      */
     void Activate() const noexcept;
 
@@ -205,12 +211,22 @@ private:
      * @brief Selected user aperture, or zero before initialization.
      */
     uintptr_t base_;
+
+    /**
+     * @brief Stable process slot ASID, or zero for the inactive exec staging space.
+     */
+    uint8_t identifier_;
 };
 
 /**
  * @brief Turns on EL1 address translation using the kernel root.
  */
 void InitializeMemory() noexcept;
+
+/**
+ * @brief Installs the previously prepared kernel translation tables on this CPU.
+ */
+void InitializeCpuMemory() noexcept;
 
 /**
  * @brief Restores the kernel-only translation root.

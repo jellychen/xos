@@ -6,6 +6,8 @@
 #ifndef XOS_CRYPTO_FACTORIES_H
 #define XOS_CRYPTO_FACTORIES_H
 
+#include "crypto-features.h"
+
 #include "cipheriv.h"
 #include "decipheriv.h"
 #include "diffie-hellman-group.h"
@@ -18,6 +20,7 @@
 
 namespace XOS::Crypto {
 
+#if XOS_CRYPTO_HAS_HASH
 /**
  * @brief Creates an incremental digest.
  * @param algorithm Digest name.
@@ -29,7 +32,9 @@ namespace XOS::Crypto {
     std::optional<std::size_t> outputLength = {}) {
     return Hash(algorithm, outputLength);
 }
+#endif
 
+#if XOS_CRYPTO_HAS_MAC
 /**
  * @brief Creates an incremental HMAC with byte-oriented key material.
  * @param algorithm Digest name.
@@ -69,7 +74,9 @@ namespace XOS::Crypto {
     std::optional<std::size_t> outputLength = {}) {
     return Mac(algorithm, key, digest, cipher, iv, custom, outputLength);
 }
+#endif
 
+#if XOS_CRYPTO_HAS_CIPHER
 /**
  * @brief Creates a cipher with an explicit key and IV.
  * @param algorithm Cipher name.
@@ -129,7 +136,9 @@ namespace XOS::Crypto {
     const KeyObject&           key,
     ByteView                   iv,
     std::optional<std::size_t> tagLength = {});
+#endif
 
+#if XOS_CRYPTO_HAS_SIGNATURE && XOS_CRYPTO_HAS_HASH
 /**
  * @brief Creates an incremental signing object.
  * @param algorithm Digest name.
@@ -147,7 +156,9 @@ namespace XOS::Crypto {
 [[nodiscard]] inline Verify CreateVerify(std::string_view algorithm) {
     return Verify(algorithm);
 }
+#endif
 
+#if XOS_CRYPTO_HAS_ECDH
 /**
  * @brief Creates an elliptic-curve key agreement instance.
  * @param curve OpenSSL group name.
@@ -156,7 +167,9 @@ namespace XOS::Crypto {
 [[nodiscard]] inline ECDH CreateECDH(std::string_view curve) {
     return ECDH(curve);
 }
+#endif
 
+#if XOS_CRYPTO_HAS_DIFFIE_HELLMAN
 /**
  * @brief Creates finite-field key agreement with provided parameters.
  * @param prime Unsigned big-endian prime.
@@ -194,6 +207,7 @@ namespace XOS::Crypto {
 [[nodiscard]] inline DiffieHellmanGroup GetDiffieHellman(std::string_view group) {
     return CreateDiffieHellmanGroup(group);
 }
+#endif
 
 }  // namespace XOS::Crypto
 

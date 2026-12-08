@@ -818,6 +818,11 @@ inline constexpr auto litShadingBody = R"shader(
         NXR_DISCARD();
     }
     float3 reflected = indirect;
+    if (standard) {
+        NxrAddAreaLights(areaWords, lighting, worldPosition, normal, view, roughness, f0, f90,
+            diffuse * (diffuseWeight / nxrInvPi),
+            nxrHasClearcoat && coatCoverage > 0.0, coatNormal, coatRoughness, coatRadiance, reflected);
+    }
     for (int index = 0; index < int(lighting.camera.w); ++index) {
         float4 light = lighting.lights[index];
         NxrPunctualSample directLight = NxrEvaluatePunctualLight(

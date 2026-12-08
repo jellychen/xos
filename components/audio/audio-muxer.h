@@ -7,12 +7,14 @@
 #define NXR_COMPONENTS_AUDIO_AUDIO_MUXER_H
 
 #include "audio-byte-io.h"
-#include "../../common/files/temporary-directory.h"
 #include "ffmpeg.h"
+#include "../../common/files/file.h"
+#include "../../common/files/temporary-directory.h"
 #include <net/core/stop-token.h>
 
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -119,9 +121,10 @@ private:
     /**
      * @brief File paths and sandbox for a destination staged alongside the final file.
      */
-    std::filesystem::path                          destination_;
+    std::filesystem::path                           destination_;
     std::optional<XOS::Common::TemporaryDirectory> staging_;
-    std::filesystem::path                          temporary_;
+    std::filesystem::path                           temporary_;
+    Common::File                                    file_;
 
     /**
      * @brief Optional in-memory destination and its private staging buffer.
@@ -133,13 +136,13 @@ private:
      * @brief Callback destination, logical offsets, and last callback failure.
      */
     AudioWriteBytes    write_;
-    std::int64_t       limit_{};
+    std::int64_t       limit_{std::numeric_limits<std::int64_t>::max()};
     std::int64_t       cursor_{};
     std::int64_t       length_{};
     std::exception_ptr write_error_;
 
     /**
-     * @brief Format and custom AVIO handles. File AVIO is owned by the destructor.
+     * @brief Format and custom AVIO handles owned by the muxer.
      */
     std::unique_ptr<AVFormatContext, decltype(&avformat_free_context)> format_{
         nullptr,

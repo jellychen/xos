@@ -4,10 +4,10 @@
  */
 
 #include "client-impl.h"
-#include "http-completion.h"
-#include "http-reactor.h"
+#include "completion.h"
+#include "reactor.h"
 #include "request-url.h"
-#include "common/files/util.h"
+#include <common/files/util.h>
 
 #include <algorithm>
 

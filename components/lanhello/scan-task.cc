@@ -53,6 +53,13 @@ ScanTask::ScanTask(
     [[maybe_unused]] std::string_view          excludeId)
     : state_(std::make_unique<State>()) {
 #if defined(XOS_LANHELLO_NATIVE)
+    if (!IsSupported()) {
+        std::promise<std::vector<Device>> result;
+        state_->result_ = result.get_future();
+        result.set_exception(std::make_exception_ptr(
+            std::system_error(std::make_error_code(std::errc::operation_not_supported))));
+        return;
+    }
     if (timeout < std::chrono::milliseconds::zero()) {
         throw std::invalid_argument("LanHello: discovery timeout cannot be negative");
     }

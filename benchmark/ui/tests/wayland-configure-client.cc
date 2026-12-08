@@ -37,6 +37,123 @@ void PrintResizePhase(std::string_view phase, std::span<double> times) {
               << times[(times.size() * 95 + 99) / 100 - 1] << " max " << times.back() << '\n';
 }
 
+/**
+ * @brief Verify contact, release, interruption and clamping on real Wayland callbacks.
+ * @param app Native event pump.
+ * @param window Configured window used by the pointer fixture.
+ * @param list Existing list whose geometry was validated by the resize fixture.
+ * @return True when the native gesture reaches and stops its intended scroll container.
+ */
+bool CheckNativeScroll(Application& app, Window& window, ListView& list) {
+    using namespace std::chrono_literals;
+    using namespace Test;
+    if (!list.SetRowHeight(kScrollRowHeight) ||
+        !list.SetItems(
+            kConfigureRows,
+            [] { return std::make_shared<Label>(); },
+            [](Element& row, std::size_t index) {
+                static_cast<Label&>(row).SetText(std::to_string(index + 1));
+            })) {
+        return false;
+    }
+    window.SetVSyncEnabled(true);
+    list.ScrollToIndex(kConfigureRows / 2);
+    std::size_t paced = 0;
+    std::size_t peak  = 0;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        paced += frame.display_paced_;
+        peak = std::max(peak, list.GetRealizedCount());
+    });
+    const auto wait = [&](const char* phase, const auto& ready) {
+        const auto deadline = Window::Clock::now() + 2s;
+        while (!ready() && Window::Clock::now() < deadline && app.Pump(20ms)) {
+        }
+        if (!ready()) {
+            std::cerr << "Wayland native scroll stalled at " << phase << ", offset "
+                      << list.GetScrollOffset() << ", paced submissions " << paced << '\n';
+            return false;
+        }
+        return true;
+    };
+    const auto check = [&] {
+        const auto contact = list.GetScrollOffset() + 2 * kFingerStep;
+        window.SetTitle("scroll:contact");
+        if (!wait("direct contact", [&] { return list.GetScrollOffset() == contact; }) ||
+            list.IsScrollAnimating()) {
+            return false;
+        }
+
+        const auto beforeRelease = paced;
+        window.SetTitle("scroll:release");
+        if (!wait(
+                "paced fling after leaving the list",
+                [&] { return paced > beforeRelease && list.GetScrollOffset() > contact; }) ||
+            !list.IsScrollAnimating()) {
+            return false;
+        }
+        window.SetTitle("scroll:interrupt");
+        if (!wait("native press interrupts the fling", [&] { return !list.IsScrollAnimating(); }) ||
+            list.GetScrollOffset() >= contact + kFingerStep * 10) {
+            return false;
+        }
+        const auto stopped = list.GetScrollOffset();
+        bool       tick    = false;
+        if (!window.RequestDisplayTick([&](Window::Clock::time_point) { tick = true; }) ||
+            !wait("clock after interruption", [&] { return tick; }) ||
+            list.GetScrollOffset() != stopped) {
+            return false;
+        }
+
+        const auto renewed = stopped + 2 * kFingerStep;
+        window.SetTitle("scroll:restart");
+        if (!wait("new contact", [&] { return list.GetScrollOffset() == renewed; })) {
+            return false;
+        }
+        const auto beforeReplacement = paced;
+        window.SetTitle("scroll:restart-release");
+        if (!wait(
+                "paced second fling",
+                [&] { return paced > beforeReplacement && list.GetScrollOffset() > renewed; }) ||
+            !list.IsScrollAnimating()) {
+            return false;
+        }
+        window.SetTitle("scroll:replace");
+        if (!wait(
+                "contact outside the list interrupts inertia",
+                [&] { return !list.IsScrollAnimating(); }) ||
+            list.GetScrollOffset() >= renewed + kFingerStep * 10) {
+            return false;
+        }
+
+        const auto limit = kConfigureRows * kScrollRowHeight - list.GetBounds().height();
+        list.ScrollTo(limit - 2 * kFingerStep - 3);
+        window.SetTitle("scroll:edge");
+        if (!wait(
+                "contact near the final row",
+                [&] { return list.GetScrollOffset() == limit - 3; }) ||
+            list.IsScrollAnimating()) {
+            return false;
+        }
+        const auto beforeClamp = paced;
+        window.SetTitle("scroll:edge-release");
+        return wait(
+                   "fling stops at the final row",
+                   [&] {
+                       return paced > beforeClamp && list.GetScrollOffset() == limit &&
+                              !list.IsScrollAnimating();
+                   }) &&
+               peak > 0 && peak < 64;
+    };
+    const bool passed = check();
+    window.SetFrameSubmissionCallback({});
+    if (passed) {
+        std::cout << "Wayland finger inertia passed, " << paced << " paced submissions, peak "
+                  << peak << " realized rows\n";
+        window.SetTitle("scroll:done");
+        app.Pump(20ms);
+    }
+    return passed;
+}
 }
 
 /**
@@ -59,7 +176,7 @@ bool CheckWaylandConfigure(RenderMode renderer) {
     if (!marker->SetAttribute("height", "32") || !list->SetAttribute("flex-grow", "1") ||
         !root->AddChild(marker) || !root->AddChild(list) ||
         !list->SetMeasuredItems(
-            50000,
+            kConfigureRows,
             32,
             [] {
                 auto label = std::make_shared<Label>();
@@ -147,7 +264,6 @@ bool CheckWaylandConfigure(RenderMode renderer) {
     }
     window->SetFrameSubmissionCallback({});
     marker->SetDrawHandler({});
-    window->Close();
     if (!tick || !valid || submitted != kConfigureFrames) {
         std::cerr << "Wayland configure sequence failed after " << submitted << " submissions and "
                   << draws << " draw calls\n";
@@ -166,7 +282,9 @@ bool CheckWaylandConfigure(RenderMode renderer) {
     if (getrusage(RUSAGE_SELF, &usage) == 0) {
         std::cout << "Peak process resident size (MiB) " << usage.ru_maxrss / 1024.0 << '\n';
     }
-    return true;
+    const bool scrolled = CheckNativeScroll(*app, *window, *list);
+    window->Close();
+    return scrolled;
 }
 
 }

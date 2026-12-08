@@ -326,6 +326,30 @@ enum class Syscall : uint64_t {
      * @brief Controls a serial terminal using the fixed AArch64 ioctl records.
      */
     TERMINAL,
+    /**
+     * @brief Acquires the graphical devices for one process.
+     */
+    DISPLAY_ACQUIRE,
+    /**
+     * @brief Presents a rectangle from a caller-owned pixel buffer.
+     */
+    DISPLAY_PRESENT,
+    /**
+     * @brief Waits for input from the graphical session.
+     */
+    DISPLAY_INPUT,
+    /**
+     * @brief Creates a symbolic link relative to a directory descriptor.
+     */
+    SYMLINKAT,
+    /**
+     * @brief Copies a symbolic link's target without dereferencing the final link.
+     */
+    READLINKAT,
+    /**
+     * @brief Waits on or wakes a word in the calling process.
+     */
+    FUTEX,
 };
 
 // Positive error values returned negated by syscalls.
@@ -361,6 +385,7 @@ constexpr int kDeadlock            = 35;
 constexpr int kNameTooLong         = 36;
 constexpr int kNotImplemented      = 38;
 constexpr int kNotEmpty            = 39;
+constexpr int kLinkLoop            = 40;
 constexpr int kOverflow            = 75;
 constexpr int kDestinationRequired = 89;
 constexpr int kMessageSize         = 90;

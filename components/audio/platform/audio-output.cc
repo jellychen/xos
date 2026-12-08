@@ -27,10 +27,10 @@ AudioOutput::~AudioOutput() = default;
 
 /**
  * @brief Read the latest device heartbeat from the device control thread.
- * @return Counter incremented by nonempty native render submissions.
+ * @return Counter incremented by nonempty native submissions.
  */
-unsigned AudioOutput::RenderedBlocks() const noexcept {
-    return rendered_blocks_.load(std::memory_order_relaxed);
+unsigned AudioOutput::SubmittedBlocks() const noexcept {
+    return submitted_blocks_.load(std::memory_order_relaxed);
 }
 
 /**
@@ -54,7 +54,7 @@ void AudioOutput::ReportFailure(int code) noexcept {
  * @brief Fill the device's floating-point PCM buffer.
  * @param samples Destination holding complete stereo frames.
  */
-void AudioOutput::Render(std::span<float> samples) noexcept {
+void AudioOutput::Mix(std::span<float> samples) noexcept {
     if (samples.empty()) {
         return;
     }
@@ -64,14 +64,13 @@ void AudioOutput::Render(std::span<float> samples) noexcept {
         return;
     }
     mixer_.RenderDevice(samples);
-    rendered_blocks_.fetch_add(1, std::memory_order_relaxed);
 }
 
 /**
  * @brief Quantize mixer samples for devices that consume signed 16-bit PCM.
  * @param samples Destination holding complete stereo frames.
  */
-void AudioOutput::Render(std::span<std::int16_t> samples) noexcept {
+void AudioOutput::Mix(std::span<std::int16_t> samples) noexcept {
     if (samples.size() % kAudioChannelCount != 0) {
         std::fill(samples.begin(), samples.end(), std::int16_t{0});
         return;
@@ -82,13 +81,20 @@ void AudioOutput::Render(std::span<std::int16_t> samples) noexcept {
         // Use whole frames so each block advances the mixer by an integral frame count.
         const auto count = std::min(samples.size(), scratch.size());
         const auto block = std::span(scratch).first(count);
-        Render(block);
+        Mix(block);
         std::transform(block.begin(), block.end(), samples.begin(), [](float sample) {
             // Map the negative and positive peaks to the two asymmetric PCM endpoints.
             return static_cast<std::int16_t>(sample * (sample < 0 ? 32768.0f : 32767.0f));
         });
         samples = samples.subspan(count);
     }
+}
+
+/**
+ * @brief Publish a successful transfer of PCM to the native backend.
+ */
+void AudioOutput::ReportSubmission() noexcept {
+    submitted_blocks_.fetch_add(1, std::memory_order_relaxed);
 }
 
 }  // namespace XOS::Detail

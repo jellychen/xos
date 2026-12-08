@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_DIFFIE_HELLMAN_GROUP_H
 #define XOS_CRYPTO_DIFFIE_HELLMAN_GROUP_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_DIFFIE_HELLMAN
 #include "diffie-hellman.h"
 
 namespace XOS::Crypto {
@@ -33,5 +36,6 @@ public:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

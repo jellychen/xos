@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include <openssl/err.h>
+#include <openssl/obj_mac.h>
 
 /* The public headers never expose a libcrypto type or macro. */
 #if OPENSSL_VERSION_NUMBER < 0x30600000L
@@ -75,6 +76,27 @@ std::string Name(std::string_view value) {
 }
 
 /**
+ * @brief Excludes the ML-DSA helper that must be initialized with a signing key.
+ * @param digest Fetched OpenSSL digest.
+ * @return True if the implementation accepts ordinary digest calls.
+ */
+bool IsMessageDigest(const EVP_MD* digest) noexcept {
+    return EVP_MD_is_a(digest, "ML-DSA-MU") != 1;
+}
+
+/**
+ * @brief Excludes ciphers that require an external TLS record and MAC-key setup.
+ * @param cipher Fetched OpenSSL cipher.
+ * @return True for general-purpose message ciphers.
+ */
+bool IsMessageCipher(const EVP_CIPHER* cipher) noexcept {
+    constexpr auto kRecordFlags = EVP_CIPH_FLAG_ENC_THEN_MAC | EVP_CIPH_FLAG_TLS1_1_MULTIBLOCK;
+    // The legacy RC4/HMAC construction handles TLS records without advertising either flag.
+    return (EVP_CIPHER_get_flags(cipher) & kRecordFlags) == 0 &&
+           EVP_CIPHER_get_nid(cipher) != NID_rc4_hmac_md5;
+}
+
+/**
  * @brief Maps aliases such as RSA-SHA256 to a fetchable provider name.
  * @param algorithm Digest name to resolve.
  * @return Provider digest.
@@ -90,6 +112,9 @@ DigestAlgorithm FetchDigest(const char* algorithm) {
     }
     if (!digest) {
         Fail("fetch digest");
+    }
+    if (!IsMessageDigest(digest.get())) {
+        throw std::invalid_argument("digest requires an algorithm-specific key");
     }
     return digest;
 }

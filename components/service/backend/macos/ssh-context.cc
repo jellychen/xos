@@ -4,6 +4,7 @@
  */
 
 #include "identity.h"
+#include "../../identity-bytes.h"
 #include "../../protocol/ssh/native-crypto.h"
 #include "../../protocol/ssh/pem-key.h"
 
@@ -103,7 +104,7 @@ SecKeyRef LoadHostKey(const TlsOptions& identity, std::error_code& error) {
     if (bytes.empty()) {
         return nullptr;
     }
-    Common::ScopeExit clear([&]() noexcept { ClearHostKey(bytes.data(), bytes.size()); });
+    Common::ScopeExit clear([&]() noexcept { ClearIdentityBytes(bytes.data(), bytes.size()); });
     const auto        data =
         CFDataCreateWithBytesNoCopy(nullptr, bytes.data(), bytes.size(), kCFAllocatorNull);
     const void* keys[]{kSecAttrKeyType, kSecAttrKeyClass};

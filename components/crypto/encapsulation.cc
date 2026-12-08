@@ -29,6 +29,7 @@ Detail::KeyContext NewContext(const KeyObject& key) {
     return context;
 }
 
+#if XOS_CRYPTO_HAS_KEM
 /**
  * @brief Selects the KEM operation required by each key family.
  * @param key Managed KEM key.
@@ -65,9 +66,11 @@ void InitKem(EVP_PKEY_CTX* context, const KeyObject& key, bool encrypt) {
                                : EVP_PKEY_decapsulate_init(context, params);
     Detail::Check(result, "initialize KEM operation");
 }
+#endif
 
 }  // namespace
 
+#if XOS_CRYPTO_HAS_KEM
 /**
  * @brief Generates encapsulation bytes and the corresponding shared secret.
  * @param key KEM public or private key.
@@ -124,7 +127,9 @@ Bytes Decapsulate(const KeyObject& key, ByteView ciphertext) {
     output.resize(length);
     return output;
 }
+#endif
 
+#if XOS_CRYPTO_HAS_KEY_AGREEMENT
 /**
  * @brief Validates the peer key and derives a shared secret.
  * @param privateKey Local key.
@@ -151,5 +156,6 @@ Bytes DeriveSharedSecret(const KeyObject& privateKey, const KeyObject& publicKey
     output.resize(length);
     return output;
 }
+#endif
 
 }  // namespace XOS::Crypto

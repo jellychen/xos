@@ -12,7 +12,7 @@
 
 ## 构建
 
-需要 C++20、xmake 3.0 或更新版本、{fmt} 10.0 或更新版本，以及同一版本的 Skia 头文件和库。SDK 需包含 SVG、Skottie、SkParagraph、SkShaper、SkUnicode ICU 和目标系统的字体后端。可使用 `--ui_skia_libs` 与 `--skia_libs` 按链接顺序配置 SDK 拆出的静态库。通过 `--ui_fmt_root` 可以使用已安装的 {fmt} SDK。 [fmt 文档](https://fmt.dev/latest/api/)
+需要 C++20、xmake 3.0 或更新版本，以及同一版本的 Skia 头文件和库。SDK 需包含 SVG、Skottie、SkParagraph、SkShaper、SkUnicode ICU 和目标系统的字体后端。可使用 `--ui_skia_libs` 与 `--skia_libs` 按链接顺序配置 SDK 拆出的静态库。UI 使用 Common 随附的 {fmt}。[fmt 文档](https://fmt.dev/latest/api/)
 
 ```sh
 xmake f --ui_only=y --skia_root=/path/to/skia --skia_libdir=/path/to/skia/out/Release
@@ -24,7 +24,7 @@ xmake run ui_tests --native
 
 UI 链接的 Common JSON 模块需要 `nlohmann/json.hpp`。可安装 nlohmann/json 开发头文件，或在 `common/json/nlohmann/` 提供单头文件版本。
 
-Linux 链接 Xlib、Xlib-xcb、XCB、XCB RandR、XCB Present、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
+Linux 链接 Xlib、Xlib-xcb、XInput（libXi）、XCB、XCB RandR、XCB Present、XCB Render、EGL、GLESv2、Wayland client、Wayland cursor、Wayland EGL、xkbcommon、Fontconfig、FreeType 和 Expat。Ubuntu 的 UI 构建需要 `libxi-dev`，Linux 的 `ui_tests` 还需要 `libxtst-dev`。通过 `ui_demo --x11` 或 `ui_demo --wayland` 可强制使用指定后端。Windows 可通过 `--ui_expat_root` 使用已有的 Expat SDK。将 `--ui_only=y` 换成 `--ui=y` 可在完整项目内构建 `ui`。
 
 ## 组件调试台
 
@@ -102,6 +102,8 @@ Windows 下设置 `WindowOptions::layered_ = true` 可启用无边框逐像素�
 Win32 在 `WM_PAINT` 中布局、绘制和提交普通或分层窗口。尺寸变化立即使客户区失效，系统可以在拖动缩放循环中重绘。普通窗口的 WGL 像素格式设置在独立子窗口上，主窗口保留 GDI 绘制能力。GPU 上下文或绘制表面失效时，先释放子窗口，再请求一轮新的 `WM_PAINT`，由 CPU 绘制到原有主窗口。常规动画仍由 DXGI 的垂直空白信号驱动。应用定时器和帧调度接入 `common/thread/backend/windows/run-loop.h`，因此只分发 Win32 消息的宿主循环也能推进应用工作。绘制前检查逻辑视口、方向和 Yoga 的布局脏标记，纯绘制更新跳过布局。 [Win32 像素格式规则](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setpixelformat)
 
 Windows 下可以用 `xmake run ui_tests --native-win32-window` 单独验证普通窗口、分层窗口、宿主消息循环和焦点切换。有 WGL 直呈时，测试会销毁 GPU 子窗口并验证同一个主窗口下一轮能以 CPU 提交。有 DXGI 输出时，测试会让一次垂直空白等待报告失败，只分发 Win32 消息，验证待重绘画面能通过 `WM_PAINT` 提交、失效回调及时释放，以及 `WM_DISPLAYCHANGE` 后能重新取得 DXGI 节拍。完整的 `xmake run ui_tests --native` 还会校验 DXGI 正常显示回调。`xmake run ui_tests --native-gpu` 另外验证在 GPU 绘制中关闭所有者并进入嵌套事件循环时，原生绘制资源会保留到当前帧退出，随后按子窗口、所有者的顺序释放。 [DXGI 垂直空白等待](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgioutput-waitforvblank)
+
+`--native-win32-window` 也会验证滚轮位置从屏幕坐标转换到逻辑坐标、取消捕获后丢弃对应的抬键，以及自定义拖动区域把原始按下坐标交给系统标题栏。滚轮测试读取当前系统设置。 [Win32 鼠标捕获状态](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-capturechanged)
 
 自绘标题栏可在 XML 中加 `window-drag="true"`。内部控件优先处理点击，未消费的主键按下才会进入平台的窗口移动操作。自定义拖动代码也可在同一个按下事件中直接调用 `Window::BeginMove()`。`draggable_ = false` 关闭应用提供的拖动。支持调整尺寸的无边框 Wayland 窗口会把边缘按下交给合成器。Wayland 工具窗通过 xdg-shell 所属关系实现，未显式给出所属窗口时使用本应用最近打开的普通窗口。合成器仍决定服务端装饰、系统快捷动作及任务栏显示。
 
@@ -203,9 +205,11 @@ xmake run ui_demo --borderless
                 gutter-background="#151D2A" string-color="#AEE3C1" />
 ```
 
-行号和垂直滚动条默认打开。可用 `line-numbers="false"` 或 `SetLineNumbersVisible(false)` 隐藏行号。滚动条随视口和文档高度更新，可拖动滑块或点击轨道。可用 `vertical-scrollbar="false"` 关闭，颜色由 `scrollbar-track-color` 和 `scrollbar-thumb-color` 配置。普通滚轮默认随原生显示节拍减速，触控板使用系统提供的精细滚动和惯性。可用 `smooth-scrolling="false"` 或 `SetSmoothScrolling(false)` 关闭缓动与惯性。
+行号和垂直滚动条默认打开。可用 `line-numbers="false"` 或 `SetLineNumbersVisible(false)` 隐藏行号。滚动条随视口和文档高度更新，可拖动滑块或点击轨道。可用 `vertical-scrollbar="false"` 关闭，颜色由 `scrollbar-track-color` 和 `scrollbar-thumb-color` 配置。滚轮和触控板默认支持缓动与惯性，可用 `smooth-scrolling="false"` 或 `SetSmoothScrolling(false)` 关闭。
 
 桌面样例用 `xmake run ui_sublime_editor` 打开，默认打开独立的 C++ 编辑器。启动时可追加 `--no-line-numbers` 隐藏行号。默认样式来自样例的 `sublime-editor-theme.xml`，配色参考 VS Code 自带的 Monokai 主题。复制该 XML 并替换资源值后，可通过 `xmake run ui_sublime_editor --theme /path/to/theme.xml` 加载。性能基准使用 `xmake run ui_tests --benchmark-sublime-editor`，追加 `--cpp` 可测量带 C++ 高亮的长文档。 大文档的原生滚轮回归使用 `xmake run ui_tests --native-editor-scroll`，验证惯性、精细位移及禁用惯性，并报告重复滚动时的提交率和绘制耗时。在 30 Hz 的 AppKit Metal 输出上，611,831 字符的 C++ 样例每秒提交 30.04 帧，提交间隔 p95 为 33.63 ms，绘制 p95 为 0.59 ms。
+
+提交编辑、撤销或重做时，行号和 C++ 跨行高亮从受影响的物理行更新，后续位置按编辑长度差平移。注释或字符串跨过重新扫描的边界时，词法索引重新识别完整上下文。`xmake run ui_tests --benchmark-sublime-editor --cpp --5m` 用 5,078,631 个字符验证这条路径。macOS ARM64 Release 在 2× CPU 绘制下，同机交替对照两轮，插入并绘制中位耗时从 19.00–22.05 ms 降到 1.91–2.12 ms，p95 从 31.96–35.95 ms 降到 6.13–10.80 ms。撤销中位耗时从 20.83–21.03 ms 降到 3.93–4.36 ms。回归核对 CRLF 合并与拆分、Unicode 换行、跨行字符串和注释、撤销及 AppKit 输入法会话。
 
 调试控制台使用 `<ConsoleView>` 或 `<Console>`。回车提交命令，上下方向键浏览历史并可回到未提交的草稿。输入区支持原生输入法、文本选择、剪贴板和撤销。用 `on-command` 绑定 XML 事件，事件值是 UTF-8 命令。C++ 可用 `SetOnCommand` 接收提交，并用 `AppendOutput`、`AppendLine` 或 `ClearOutput` 更新输出。命令由应用解释，后台日志先投递到 UI 线程再追加。
 
@@ -528,11 +532,11 @@ Apple M4 在 1960×1340、2×、60 Hz 下按窗口级、屏幕级、屏幕级、
 
 AppKit 在暂时拿不到 Metal drawable 时，合并恢复请求并通过下一次原生显示回调重试。Metal 初始化或提交失效时，同一个窗口改用 CPU 重新绘制，保留 AppKit 内容视图、焦点和原生子视图。`xmake run ui_tests --native-appkit-metal-recovery` 在一帧临时缺失后检查真实的 Metal 呈现，再使 GPU 路径失效并验证 CPU 画面及随后到达的原生显示回调。 [Metal drawable 获取接口](https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable%28%29)
 
-在有活动显示输出的 macOS 图形会话中运行。将 `SKIA_SDK` 指向已解压的 macOS Release ARM64 包，将 `FMT_SDK` 指向已安装的 {fmt} SDK。下列命令会在同一个临时 Release 构建中逐一验证 Metal 和 CPU，并在任何一项超出性能阈值时返回失败。标准输出包含后端、像素尺寸、刷新率、帧与输入延迟以及峰值常驻内存。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
+在有活动显示输出的 macOS 图形会话中运行。将 `SKIA_SDK` 指向已解压的 macOS Release ARM64 包。下列命令会在同一个临时 Release 构建中逐一验证 Metal 和 CPU，并在任何一项超出性能阈值时返回失败。标准输出包含后端、像素尺寸、刷新率、帧与输入延迟以及峰值常驻内存。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
 
 ```sh
 python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
-    --skia_libdir="$SKIA_SDK/out/Release-arm64" --ui_fmt_root="$FMT_SDK" \
+    --skia_libdir="$SKIA_SDK/out/Release-arm64" \
     --skia_libs=skia,skcms,bentleyottmann,dng_sdk,expat,freetype2,harfbuzz,icu,jpeg,jpeg12,jpeg16,jsonreader,piex,png,webp,webp_sse41,wuffs,zlib \
     -- sh -c '
         xmake build ui_tests && xmake build ui_chat_demo && xmake run ui_tests || exit
@@ -552,13 +556,13 @@ python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
 
 ### Windows 原生回归
 
-在带显示输出的 Windows 桌面会话中运行。`SKIA_SDK`、`SKIA_LIBDIR`、`FMT_SDK` 和 `EXPAT_SDK` 指向同一目标架构已有的 SDK，`SKIA_LIBS` 填入 Skia 发布包对应的库列表。该入口在一次临时构建中验证 `WM_PAINT`、DXGI、输入、UI Automation 和 WGL，再分别以 CPU 和 GPU 跑 5 万条滚动更新。各项测试独立报告，任何一项失败都会使入口返回非零。`--verify-performance` 同时检查实际渲染模式、刷新率和帧时间预算。
+在带显示输出的 Windows 桌面会话中运行。`SKIA_SDK`、`SKIA_LIBDIR` 和 `EXPAT_SDK` 指向同一目标架构已有的 SDK，`SKIA_LIBS` 填入 Skia 发布包对应的库列表。该入口在一次临时构建中验证 `WM_PAINT`、DXGI、输入、UI Automation 和 WGL，再分别以 CPU 和 GPU 跑 5 万条滚动更新。各项测试独立报告，任何一项失败都会使入口返回非零。`--verify-performance` 同时检查实际渲染模式、刷新率和帧时间预算。
 
 ```powershell
 $config = @(
     '-m', 'release', '--ui_only=y',
     "--skia_root=$env:SKIA_SDK", "--skia_libdir=$env:SKIA_LIBDIR",
-    "--ui_fmt_root=$env:FMT_SDK", "--ui_expat_root=$env:EXPAT_SDK",
+    "--ui_expat_root=$env:EXPAT_SDK",
     "--skia_libs=$env:SKIA_LIBS"
 )
 py -3 benchmark/run-clean.py @config -- py -3 benchmark/ui/tests/win32-native-suite.py --verify-performance
@@ -566,11 +570,12 @@ py -3 benchmark/run-clean.py @config -- py -3 benchmark/ui/tests/win32-native-su
 
 ### Linux 原生回归
 
-Ubuntu 24.04 ARM64 的 Release 验证使用 GCC 13.3、xmake 3.0.7 和 {fmt} 12.1.0。将 `SKIA_SDK` 指向解压后的 Linux Release ARM64 包，将 `FMT_SDK` 指向安装好的 {fmt} SDK。以下静态库顺序适用本次验证使用的 Skia 发布包。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
+Ubuntu 24.04 ARM64 的 Release 验证使用 GCC 13.3 和 xmake 3.0.7。将 `SKIA_SDK` 指向解压后的 Linux Release ARM64 包，将 `ABSEIL_SDK` 指向使用 C++20 构建并安装的 Abseil 20260817.0。以下静态库顺序适用于该 Skia 发布包。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
 
 ```sh
-python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
-    --skia_libdir="$SKIA_SDK/out/Release-arm64" --ui_fmt_root="$FMT_SDK" \
+python3 benchmark/run-clean.py -m release --ui_only=y --abseil_root="$ABSEIL_SDK" \
+    --skia_root="$SKIA_SDK" \
+    --skia_libdir="$SKIA_SDK/out/Release-arm64" \
     --skia_libs=skia,skcms,bentleyottmann,dng_sdk,expat,freetype2,harfbuzz,icu,jpeg,jpeg12,jpeg16,jsonreader,piex,png,webp,webp_sse41,wuffs,zlib,GL,EGL \
     -- sh -c '
         xmake build ui_tests && xmake build ui_chat_demo && xmake run ui_tests || exit
@@ -608,6 +613,8 @@ X11 在独立的 Xorg dummy 输出上通过 60.01 Hz 严格验收。三项并发
 python3 benchmark/ui/tests/chat-native-keys.py --private-display /path/to/ui_chat_demo x11 --verify-performance
 ```
 
+X11 触控板松手修复后，Ubuntu 24.04.5 ARM64 虚拟机通过完整 Linux 原生套件和两种后端的 `--rolling --verify-performance` 检查。5 万行触控板用例验证了双指停顿、反向滚动和松手惯性，快速松手后移动约 600 个逻辑像素，经过 25 次原生帧提交。聊天基准中两张列表各 5 万条，滚动期间追加并淘汰 35,904 条记录并处理真实键盘事件。X11 和 Wayland 分别达到每秒 59.98 和 59.44 次提交，提交间隔 p95 为 18.98 和 19.33 ms，按键分发到提交 p95 为 16.20 和 16.40 ms，进程峰值常驻内存为 204.45 和 207.03 MiB。X11 连续 80 次缩放的请求到提交 p95 为 6.18 ms，独立 Wayland CPU 用例的配置接收到提交 p95 为 1.26 ms。聊天基准使用 Mesa 软件驱动执行 Skia GPU 路径，滚动 GPU 回读为零。
+
 当前动画接口和列表更新实现在 Ubuntu 24.04.5 ARM64 Release 上通过完整的 X11 与 Wayland 原生功能回归。两个后端都验证了原生显示节拍上的交错动画、50,000 行列表批量移除和追加后的滚动锚点、输入法和 EGL 故障恢复。独立 Wayland CPU 测试中，80 次缩放的配置到提交 p95 为 1.16 ms，最多实例化 23 行。
 
 在同一台四核虚拟机上，Weston 13.0 的 60.00 Hz 输出通过严格门槛。两张列表各 50,000 条，滚动、批量更新和打字并发时每秒提交 59.14 帧，输入到提交 p95 为 16.22 ms，进程峰值常驻内存为 193.48 MiB。Xorg dummy 的 59.88 Hz 输出三轮默认配置有两轮通过。通过的两轮每秒提交 60.05–60.07 帧，80 次缩放到提交的 p95 为 4.69–4.77 ms，峰值常驻内存为 191.07–194.60 MiB。未通过的一轮纯滚动和批量更新的提交间隔 p95 分别为 30.80 和 31.56 ms，该轮批量更新的应用工作 p95 为 5.70 ms。独立 XCB 客户端连续请求 240 个相邻 Present 计数，收到通知的间隔最高为 33.25 ms。上述 EGL 测量使用 Mesa 25.2.8 软件驱动，记录到的滚动 GPU 回读为零。物理 Linux 显示设备上的稳定性仍待验证。
@@ -634,6 +641,12 @@ xmake run ui_chat_demo --benchmark-native wayland
 
 `--native-x11-window` 覆盖窗口状态、在 Present 回调中启动嵌套事件循环并关闭窗口，以及缩放和切换 VSync 后由 X Server 实际返回的像素。
 
+`xvfb-run -a /path/to/ui_tests --native-x11-scroll` 检查主键点击、传统滚轮和兼容的 Core 事件。高分辨率滚轮可在隔离 Linux 虚拟机中运行 `python3 benchmark/ui/tests/x11-scroll-uinput.py /path/to/ui_tests`，加上 `--touchpad` 切换到双指滚动。Linux 原生测试套件的 `--x11-high-resolution-wheel` 会运行这两项。虚拟机需要 `uinput` 和 `evdev` 内核支持，并允许访问 `/dev/uinput` 和创建的 `/dev/input/event*`。测试使用 Python evdev、Xorg dummy 和 libinput 驱动，检查兼容事件去重、手指停顿、反向滑动和松手后的原生 Present 减速。触控板回归用 5 万行列表核对位移和已实例化的行数。
+
+Ubuntu 24.04 ARM64 的 Xorg 回归中，6 次半格输入产生 6 次高精度事件，累计位移为水平 −24、垂直 +72 逻辑像素。5 万行列表的偏移从 300 到 372。开启平滑滚动后再输入半格，测试观察到原生 Present 节拍上的中间位移，列表最终停在 396。Xvfb 同轮通过了传统滚轮、键盘组合输入、12 次缩放合为一帧，以及 5 万行列表的原生帧合并回归。
+
+同一轮 Wayland CPU 协议回归中，5 万行列表在 80 次连续缩放期间最多实现 23 行。配置到帧提交的 p95 为 2.91 ms，峰值进程常驻内存为 49.15 MiB。触控板松手后继续产生了 4 次显示节拍驱动的提交，滚动期间最多实现 31 行。
+
 Wayland 的帧统计记录合成器在 `wl_callback.done` 中发送的毫秒时间戳。框架处理 32 位回绕，跳过时钟中断的一个样本，并在基准里报告相邻原生通知的间隔。该时间用于比较合成器回调节拍，事件循环和帧调度继续使用本地单调时钟。 [Wayland 帧回调协议](https://raw.githubusercontent.com/wayland-mirror/wayland/main/protocol/wayland.xml)
 
 Ubuntu 24.04.5 ARM64 虚拟机通过 X11 和 Wayland 原生回归。Wayland 输入法单测连续三轮均核对了 5 次会话激活和 22 次上下文提交。80 次 Wayland 连续缩放从配置到提交的 p95 为 1.61 ms，模拟 GPU 初始化受限并回退到 CPU 时为 1.88 ms。Mesa 软件驱动下，两张各 5 万条数据的列表在滚动、批量更新和打字并发时，X11 和 Weston 分别每秒提交 59.88 帧和 59.84 帧。Weston 原生回调间隔的 p95 为 17 ms，帧统计来自嵌套合成器。
@@ -645,7 +658,7 @@ xvfb-run -a -s '-noreset -screen 0 1900x1200x24 -nolisten tcp' \
     xmake run ui_tests --native-x11-resize-burst
 ```
 
-键盘回归可在项目根目录运行 `benchmark/ui/tests/linux-native-input.sh`。它在独立 Xvfb 会话中测试 X11，在嵌套 Weston 会话中测试 Wayland。两条路径都通过原生键盘事件检查输入、Tab 焦点遍历、Ctrl+Z、完整 Compose 序列和切换文本框时的组合取消。X11 还验证窗口失去原生键盘焦点时会清除未完成的组合。需要 Xvfb、xauth、setxkbmap、Weston 和 xdotool。
+键盘回归可在项目根目录运行 `benchmark/ui/tests/linux-native-input.sh`。它在独立 Xvfb 会话中测试 X11，在嵌套 Weston 会话中测试 Wayland。两条路径都通过原生键盘事件检查输入、Tab 焦点遍历、Ctrl+Z、完整 Compose 序列和切换文本框时的组合取消。X11 还验证窗口失去原生键盘焦点时会清除未完成的组合。Wayland 使用自定义 Compose 规则提交 132 字节的 UTF-8 文本，核对 emoji 和汉字完整保留，并验证一次 Ctrl+Z 撤销整次提交。需要 Xvfb、xauth、setxkbmap、Weston 和 xdotool。
 
 Wayland 合成器输入法可在独立协议服务中复跑。需要 `wayland-scanner`、Wayland 服务端和 xkbcommon 的开发文件，以及 `wayland-protocols` 的协议 XML。
 
@@ -665,6 +678,8 @@ Wayland 的长按输入使用合成器下发的重复延迟和速率，并遵守
 引入长按重复后，Ubuntu 24.04 ARM64 的 Release 构建通过 `ui_tests`，并连续三次通过 `wayland-ime.sh`。每次在真实 `TextField` 上核对了五次编辑会话激活和 22 次上下文提交。同轮 CPU 缩放回归使用 5 万条逻辑数据，80 次缩放从收到配置到提交的 p95 为 1.88 ms，最多实例化 23 行，峰值常驻内存为 49.34 MiB。测量使用独立测试合成器。
 
 `sh benchmark/ui/tests/wayland-configure.sh /path/to/ui_tests /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml gpu` 启动独立的 Wayland 协议测试服务。该服务使用 v3 表面，验证 GPU 请求会回退到 CPU 绘制。末尾可用 `cpu` 验证显式的 CPU 路径。客户端挂载 5 万条动态行高列表。测试占满三个共享缓冲区，在切换到 2× 后释放一个缓冲并检查恢复的画面，然后进行 80 次连续缩放，中途切回 1×。服务端验证每批最新尺寸、缓冲区标记像素、在释放前一直保持的像素内容和共享内存池分配次数。客户端检查最后一个 `wl_surface.frame` 回调，并报告各阶段耗时和峰值常驻内存。
+
+缩放结束后，同一测试用 5 万条固定行高数据核对精确的滚动位移。合成器发送触控板滚动和纵向 `axis_stop`。测试验证跟手滚动、指针移出列表后松手仍能触发惯性、点击和新手势均可中断滑行，以及滑到最后一行时准确停住。合成器按 16 ms 间隔交付帧回调。Ubuntu 24.04 ARM64 上的 CPU 和 GPU 请求回退路径均通过，滚动期间最多实例化 31 行。两条路径各完成 80 次缩放，配置到提交的 p95 分别为 1.21 和 1.26 ms。
 
 在 ARM64 Linux 虚拟机单独运行上述测试，以新实现、对照、对照、新实现的顺序交替运行。对照逐尺寸分配新池，GPU 读回先进入中转光栅，并使用原始 Ganesh 预算。CPU 和 GPU 均提交了 84 个预期缓冲，池分配从 84 次减至 4 次，列表最多实例化 23 行。80 次缩放从收到配置到提交的 p95 在 CPU 下从 2.90–2.94 ms 降到 1.13–1.39 ms，在 GPU 下从 5.77–5.82 ms 降到 3.90–3.91 ms。GPU 路径的峰值常驻内存从 415.26–415.42 MiB 降到 171.47–180.93 MiB。宿主同时运行其他测试时，新实现有一轮 GPU 缩放 p95 为 9.70 ms。
 
@@ -698,7 +713,15 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 
 `ListView::SetItems` 接收行工厂和数据绑定回调。列表适合固定行高的超大数据集，滚动位置用双精度表示。可见行范围不变时，滚动只更新绘制和命中坐标。离开可见范围的行由复用池回收，仍有焦点或在处理指针输入的行会直接退役。固定行高的数据源可以用 `SetUniformItemCount(count, dropped)` 报告追加和头部淘汰。仍在视口内的条目保留原组件、编辑焦点和相对位置，绑定回调会收到新索引。行回调里可以请求替换数据源，新数据源会在当前回调返回后生效。`ScrollView` 和 `ListView` 提供比例滚动条，支持拖动、轨道点击和主题颜色。
 
-`ScrollView` 和 `ListView` 默认支持平滑滚动。离散滚轮刻度会随原生 VSync 减速，AppKit 触控板使用系统提供的细粒度滚动和惯性。可在 XML 设置 `smooth-scrolling="false"`，也可调用 `SetSmoothScrolling(false)`。拖动滚动条和调用 `ScrollTo()` 会直接设置位置。
+`ScrollView`、`ListView`、多行编辑器和控制台默认支持惯性滚动。普通滚轮和无手势阶段的高分辨率滚轮随原生 VSync 减速。触控板在手指移动时直接跟随输入。AppKit 使用系统提供的惯性阶段，Wayland 和 X11 的 libinput 触控板在收到原生松手信号后按最近速度减速。手指停在触控板上或松手前已经停稳时，内容保持静止。触及边界或被下一次操作接管时，惯性停止。可在 XML 设置 `smooth-scrolling="false"`，也可调用 `SetSmoothScrolling(false)`。拖动滚动条和调用 `ScrollTo()` 会直接设置位置。 [Wayland 指针滚动协议](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_pointer) · [libinput 滚动](https://wayland.freedesktop.org/libinput/doc/latest/scrolling.html)
+
+AppKit 的惯性位移由接收触控板手势的组件处理。指针移到相邻组件时，惯性留在原组件内，沿该组件的事件路径派发。组件被移除、隐藏或禁用后，后续惯性输入结束。可运行 `xmake run ui_tests --native-appkit-scroll-routing` 验证原生事件转换和跨组件路由。 [AppKit 滚动惯性阶段](https://developer.apple.com/documentation/appkit/nsevent/momentumphase)
+
+X11 通过 XInput 2.1 的滚动轴保留两个方向的分数位移，并过滤已由滚动轴表示的兼容按钮事件。传统滚轮沿用每格 48 逻辑像素和原生显示节拍减速。XInput2 的滚动轴不提供触控板松手阶段。 [XInput2 协议](https://xorg.freedesktop.org/archive/current/doc/inputproto/XI2proto.txt)
+
+Win32 分别读取纵向滚动行数和横向字符数，并在 `WM_SETTINGCHANGE` 后刷新缓存。设为零时该轴不滚动。整页和每格上限由接收控件使用自己的视口计算，自定义控件可调用 `PointerEvent::ResolveScrollDistance()`。同向的分数滚轮位移会累加到尚在减速的整格位移中。 [Win32 滚轮设置](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-mouse-input)
+
+新的 Wayland 触控板手势会停止上一段滑行，包括从另一个列表开始滚动。禁用、隐藏或卸载组件，以及切换弹出层时，宿主清除相关控件的待用速度。控制台从提示行转发给输出列表的手势，在提示行移出视口后仍能收到松手事件。
 
 `ListView::SetSizedItems` 接收已知的不等行高。树状数组以 `O(log n)` 定位行和更新单个行高。视口上方的行高变化会保留当前阅读位置。`SetItemHeights(first, heights)` 以 `O(k + log n)` 时间更新连续的 `k` 行，整批验证通过后只协调一次视口。`AppendSizedItem` 追加行高，`RefreshItem` 和 `RefreshItems(first, count)` 只重新绑定已实例化的受影响行。
 
@@ -718,9 +741,11 @@ AppKit CPU 对超过 32 MiB 的帧使用独立虚拟内存映射。尺寸相近�
 
 大缓冲池在原有 Core Graphics 位图提交路径上使进程峰值常驻内存从约 429 MiB 降至约 394 MiB。该路径在 4160×2260、每张列表 5 万条时每秒提交约 44–45 帧。帧耗时分解中，Skia 绘制 p95 为 3.89 ms，原生提交 p95 为 18.65 ms。
 
-AppKit CPU 从 16 MiB 起将 Skia 光栅输出直接绘制到 IOSurface，并把已经结束 CPU 写入的共享图像交给 Core Animation。每个已发布的共享图像保留独立像素。小窗口和共享缓冲不可用时仍走 Core Graphics 位图路径。 [Apple 在 Core Animation 中使用 IOSurface](https://developer.apple.com/videos/play/wwdc2023/10181/?time=1398)
+AppKit CPU 从 16 MiB 起将 Skia 光栅输出直接绘制到 IOSurface，并把已经结束 CPU 写入的共享图像交给 Core Animation。每个窗口最多缓存三个同尺寸缓冲，缓存合计不超过 128 MiB。复用前需要确认上一轮交付取得了系统使用计数、缓冲已从当前图层换下、系统已结束读取，而且 Skia 已释放对像素的引用。小窗口和共享缓冲不可用时使用 Core Graphics 位图路径。 [Apple 在 Core Animation 中使用 IOSurface](https://developer.apple.com/videos/play/wwdc2023/10181/?time=1398) · [IOSurface 全局使用状态](https://developer.apple.com/documentation/iosurface/iosurfaceisinuse%28_%3A%29)
 
 同机 4160×2260、60 Hz、每张列表 5 万条的两轮 CPU 严格验收均通过。提交耗时 p95 降至 0.91–1.26 ms，并发阶段每秒提交 60.12–60.18 帧，间隔 p95 为 17.36–17.98 ms，进程峰值常驻内存约 217 MiB。相同尺寸的 Metal 对照每秒提交 59.97 帧。1960×1340 的 20 万条 CPU 场景也通过严格验收，最大化后恢复阶段的进程峰值常驻内存由约 407 MiB 降至 302 MiB。测试统计应用提交，最终显示时刻由系统合成器决定。
+
+同尺寸下，启用 IOSurface 复用的两轮 CPU 原生键盘严格验收均通过。滚动、批量更新和输入并发时每秒提交 59.83–59.88 帧，连续 80 次缩放均在对应显示节拍提交。空闲按键分发到提交的 p95 为 23.12–26.40 ms，临时关闭复用的两轮为 23.27–28.99 ms。启用复用的进程峰值常驻内存约 235–236 MiB。随后三轮测试分别遇到未获得键盘焦点或未收到输入后的有效提交。原生缩放回归另行验证了系统仍持有缓冲、图层仍安装缓冲和 Skia 仍引用像素时的复用限制。
 
 固定负载交替测量两轮 `REBIND` 和两轮 `KEEP`，只切换消息列表的保留行绑定策略。每批列表更新和锚点检查的中位耗时由 0.04 ms 降到 0.01–0.02 ms，p95 由 0.07 ms 降到 0.05 ms。四轮均通过严格性能门槛。
 
@@ -832,6 +857,10 @@ AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输�
 
 `xmake run ui_tests --benchmark-appkit-input-context` 在真实 NSTextInputClient 上对比完整快照和按需快照，检查 50 万字文档中包含表情的替换范围、候选、选区和周边文本。一次同机测量中，Cocoa 提交回调从 134 ms 降至 0.038 ms，随后立刻请求候选坐标仍花费 147 ms。该成本来自超长单段落的排版。
 
+超长单段落也使用编辑器的分块缓存，首次遇到新内容仍交给 Skia 完整排版。确认已显示的候选、撤销和重做可以复用文本、样式及排版上下文完全匹配的结果。每个编辑器在超长段落源文本合计不超过 1,048,576 个 UTF-16 代码单元时最多保留两个结果，单段超过预算时只保留当前结果。滚动、绘制和光标查询复用同一个块的排版时按块索引查找。超长文档的光标对齐从已知字素边界开始分段，遇到未完整包含的字素时使用完整文本分段。
+
+macOS ARM64 Release 的 50 万字单段落回归中，确认已显示候选并立即读取坐标从 119.49 ms 降到 0.59 ms，撤销从 175.03 ms 降到 0.19 ms，重做从 121.81 ms 降到 0.18 ms。三个操作均核对了候选位置、选区和完整正文。首次排版不同的提交结果约需 123 ms。独立的持续编辑基准中，50 万字单段落的进程峰值常驻内存从 524 MiB 增至 754 MiB。500 万字单段落的滚动并绘制中位耗时为 0.17 ms，首次插入新内容并绘制约需 2.02 秒。
+
 AppKit 的原生键盘基准会在开始编辑采样前取得键盘焦点，并在基准窗口内限定采样按键的来源。两张各 5 万条数据的列表同时滚动、更新和处理输入时，本轮 Metal 和 CPU 分别每秒提交 59.98 和 60.23 帧，按键分发到提交的 p95 分别为 1.18 和 2.63 ms。
 
 macOS 的控件无障碍树由 AppKit 原生接口提供，覆盖标签、按钮、复选框、单选按钮、开关、单行与多行输入框、密码输入框和虚拟列表。组件可以通过 XML 的 `accessibility-label` 或 `SetAttribute("accessibility-label", …)` 设置名称。无障碍操作走现有按钮事件与编辑器撤销路径，密码字段仅暴露安全输入框的角色。 [Apple 自绘控件无障碍接口](https://developer.apple.com/documentation/Accessibility/integrating-accessibility-into-your-app)
@@ -850,7 +879,7 @@ AppKit 的无障碍位置查询优先交给命中的原生子视图。Skia 控�
 
 AppKit 和 Win32 在成功提交界面后发布无障碍树更新。控件增删、显隐、名称变化以及虚拟列表换数据等同一帧内的修改合并为一次通知。提交失败时保留待发更新，正常滚动复用行视图时保留原有逻辑行标识。Win32 的原生测试订阅 UI Automation 结构事件，并检查模型替换后旧行句柄已失效。
 
-Win32 在切换编辑器或丢失原生键盘焦点时取消原有 IMM 组合，并丢弃尚未配对的 UTF-16 代理项。IMM 仅报告候选光标变化时，编辑器保留候选文字并更新 UTF-16 选区。读取不到结果时保留已提交文本和选区。Win32 窗口回归使用独立 IMM 上下文检查缺失结果、仅游标变化以及焦点丢失后清除预编辑。 [Microsoft 的 IMM 组合消息说明](https://learn.microsoft.com/en-us/windows/win32/intl/wm-ime-composition)
+Win32 在切换编辑器或丢失原生键盘焦点时取消原有 IMM 组合，并丢弃尚未配对的 UTF-16 代理项。退出旧编辑器后，晚到的 IMM 更新、结束和字符消息不会修改新编辑器。新的组合开始或 IME 按键可以恢复输入。同一编辑器仍可处理在组合结束消息之后到达的确认字符。IMM 仅报告候选光标变化时，编辑器保留候选文字并更新 UTF-16 选区。读取不到结果时保留已提交文本和选区。Win32 窗口回归使用独立 IMM 上下文检查这些顺序，也在失焦回调中派发旧消息，验证嵌套分发期间的焦点隔离。 [Microsoft 的 IMM 组合消息说明](https://learn.microsoft.com/en-us/windows/win32/intl/wm-ime-composition)
 
 X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的序列绑定到发起组合的编辑器，独立于合成器的 text-input-v3 会话。
 
@@ -870,7 +899,7 @@ X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的
 
 macOS 通过 `common/thread/backend/apple/run-loop.h` 将应用定时器和帧调度接入 AppKit 主循环。AppKit 在原生显示回调内执行 CPU 和 Metal 的布局、Skia 绘制及提交。CPU 窗口仍通过 `updateLayer` 处理需要独立绘制的尺寸变化，事件跟踪模式下也会重排。X11 在 Expose 和 Present 完成事件中绘制，Wayland 在配置与合成器帧回调中绘制。窗口尺寸变化允许立即重排，已注册的 VSync 回调仍由原生显示信号触发。
 
-AppKit 的 CPU 路径用 Core Graphics 数据提供器保留不可变的 Skia 快照。后续绘制可直接替换整张光栅背板，旧帧的像素由数据提供器保留到渲染系统释放。
+AppKit 的 Core Graphics 位图回退路径用数据提供器保留不可变的 Skia 快照，旧帧的像素保留到渲染系统释放。
 
 Wayland 在合成器支持 xdg-decoration 时请求服务端装饰，并使用整数倍输出缩放。GPU 帧通过 EGL 窗口缓冲提交。CPU 窗口保留最多三个共享内存槽，只在收到 `wl_buffer.release` 后才重新写入对应的存储。尺寸变化时复用已释放的共享池，必要时扩大池，大幅缩小时重新分配较小的池。 [Wayland 共享内存池与缓冲区释放协议](https://wayland.freedesktop.org/docs/html/apa.html)
 

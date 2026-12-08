@@ -4,11 +4,14 @@
  */
 
 #include "../../desktop-internal.h"
+#include "../../backend-internal.h"
 
 #import <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 
 #include <array>
+#include <chrono>
+#include <future>
 
 namespace XOS::Platform::Internal {
 namespace {
@@ -99,28 +102,15 @@ OSStatus ReceiveShortcut(EventHandlerCallRef, EventRef event, void* context) {
     return noErr;
 }
 
-}  // namespace
-
 /**
- * @brief Checks whether the current system can register a global shortcut.
- * @return Availability of the service in the current session.
- */
-Availability QueryNativeGlobalShortcut() {
-    return Availability::AVAILABLE;
-}
-
-/**
- * @brief Registers one combination with the operating system.
+ * @brief Registers one combination on the main application event target.
  * @param shortcut Exact combination.
  * @param signal Thread-safe worker wake callback.
  * @return The owning native token or a registration error.
  */
-Result<std::shared_ptr<void>> RegisterNativeGlobalShortcut(
+Result<std::shared_ptr<void>> RegisterOnMainThread(
     GlobalShortcut   shortcut,
     ShortcutCallback signal) {
-    if (!NSThread.isMainThread) {
-        return Error{ErrorCode::INVALID_ARGUMENT, "Register a macOS shortcut on the main thread"};
-    }
     UInt32 modifiers = 0;
     if (HasModifier(shortcut.modifiers_, ShortcutModifier::SHIFT)) {
         modifiers |= shiftKey;
@@ -160,6 +150,46 @@ Result<std::shared_ptr<void>> RegisterNativeGlobalShortcut(
         return Error{ErrorCode::SYSTEM_ERROR, "Unable to install the macOS shortcut handler"};
     }
     return std::shared_ptr<void>(std::move(watch));
+}
+
+}  // namespace
+
+/**
+ * @brief Checks whether the current system can register a global shortcut.
+ * @return Availability of the service in the current session.
+ */
+Availability QueryNativeGlobalShortcut() {
+    return Availability::AVAILABLE;
+}
+
+/**
+ * @brief Registers a system shortcut without requiring a focused application or main-thread caller.
+ * @param shortcut Exact combination to register.
+ * @param signal Worker callback invoked on activation.
+ * @return A native token or a registration error, including when the main run loop is blocked.
+ */
+Result<std::shared_ptr<void>> RegisterNativeGlobalShortcut(
+    GlobalShortcut   shortcut,
+    ShortcutCallback signal) {
+    if (NSThread.isMainThread) {
+        return RegisterOnMainThread(shortcut, std::move(signal));
+    }
+    auto completion = std::make_shared<std::promise<Result<std::shared_ptr<void>>>>();
+    auto ready = completion->get_future();
+    const auto request = dispatch_block_create(dispatch_block_flags_t{}, ^{
+      try {
+          completion->set_value(RegisterOnMainThread(shortcut, signal));
+      } catch (...) {
+          completion->set_exception(std::current_exception());
+      }
+    });
+    dispatch_async(dispatch_get_main_queue(), request);
+    if (ready.wait_for(std::chrono::seconds(1)) != std::future_status::ready) {
+        // If registration has already begun, its unclaimed result owns and removes the hotkey.
+        dispatch_block_cancel(request);
+        return Unavailable("The main run loop did not service the macOS shortcut registration");
+    }
+    return ready.get();
 }
 
 }  // namespace XOS::Platform::Internal

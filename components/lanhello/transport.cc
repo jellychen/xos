@@ -3,11 +3,16 @@
  * @brief Multicast group setup and bounded I/O for Winsock and POSIX.
  */
 
+#if defined(__APPLE__) && !defined(__APPLE_USE_RFC_3542) && !defined(__APPLE_USE_RFC_2292)
+#define __APPLE_USE_RFC_3542
+#endif
+
 #include "transport.h"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstring>
 #include <system_error>
 #include <utility>
 
@@ -264,13 +269,13 @@ std::vector<Transport> Transport::Open(const std::vector<Interface>& interfaces)
  * @brief Poll for and deliver complete, standard mDNS datagrams.
  * @param sockets Up to one socket per family.
  * @param wait Maximum time to wait in milliseconds.
- * @param receive Consumer of each valid datagram and its IPv6 scope.
+ * @param receive Consumer of each datagram, its scope and source address bytes.
  * @throws std::system_error If polling fails other than on interruption.
  */
 void Transport::Receive(
-    std::span<Transport>                                   sockets,
-    std::chrono::milliseconds                              wait,
-    const std::function<void(std::string_view, unsigned)>& receive) {
+    std::span<Transport>                                                     sockets,
+    std::chrono::milliseconds                                                wait,
+    const std::function<void(std::string_view, unsigned, std::string_view)>& receive) {
     std::array<PollDescriptor, 2> descriptors{};
     for (std::size_t i = 0; i < sockets.size(); ++i) {
         descriptors[i].fd     = sockets[i].handle_;
@@ -313,14 +318,8 @@ void Transport::Receive(
         }
         std::array<char, kPacketLimit + 1> bytes;
         sockaddr_storage                   source{};
-        AddressLength                      size  = sizeof(source);
-        const auto                         count = recvfrom(
-            sockets[i].handle_,
-            bytes.data(),
-            static_cast<int>(bytes.size()),
-            0,
-            reinterpret_cast<sockaddr*>(&source),
-            &size);
+        unsigned                           scope = 0;
+        const auto                         count = sockets[i].ReadDatagram(bytes, source, scope);
         if (count < 0) {
             const auto error = SocketError();
 #ifdef _WIN32
@@ -337,13 +336,26 @@ void Transport::Receive(
         if (count == 0 || count > static_cast<int>(kPacketLimit)) {
             continue;
         }
+        if (source.ss_family != AF_INET && source.ss_family != AF_INET6) {
+            continue;
+        }
         const bool ipv6 = source.ss_family == AF_INET6;
         const auto port = ipv6 ? reinterpret_cast<const sockaddr_in6&>(source).sin6_port
                                : reinterpret_cast<const sockaddr_in&>(source).sin_port;
         if (port == htons(kPort)) {
-            const auto scope =
-                ipv6 ? reinterpret_cast<const sockaddr_in6&>(source).sin6_scope_id : 0;
-            receive({bytes.data(), static_cast<std::size_t>(count)}, scope);
+            if (ipv6 && scope == 0) {
+                // Older providers may only report a zone on the sender address.
+                scope = reinterpret_cast<const sockaddr_in6&>(source).sin6_scope_id;
+            }
+            const auto* address =
+                ipv6 ? static_cast<const void*>(
+                           &reinterpret_cast<const sockaddr_in6&>(source).sin6_addr)
+                     : static_cast<const void*>(
+                           &reinterpret_cast<const sockaddr_in&>(source).sin_addr);
+            receive(
+                {bytes.data(), static_cast<std::size_t>(count)},
+                scope,
+                {static_cast<const char*>(address), ipv6 ? 16u : 4u});
         }
     }
 }
@@ -354,6 +366,11 @@ void Transport::Receive(
  */
 Transport::Transport(Transport&& other) noexcept
     : handle_(std::exchange(other.handle_, kInvalidSocket)),
+#ifdef _WIN32
+      receive_message_(other.receive_message_),
+#else
+      packet_info_(other.packet_info_),
+#endif
       interfaces_(std::move(other.interfaces_)) {
 }
 
@@ -418,6 +435,104 @@ Transport::Transport(int family) {
         Close(handle_);
         throw std::system_error(error, "LanHello: configure mDNS socket");
     }
+
+    if (family == AF_INET6) {
+#ifdef _WIN32
+        if (SetOption(handle_, IPPROTO_IPV6, IPV6_PKTINFO, DWORD{1})) {
+            GUID  extension = WSAID_WSARECVMSG;
+            DWORD written   = 0;
+            if (WSAIoctl(
+                    handle_,
+                    SIO_GET_EXTENSION_FUNCTION_POINTER,
+                    &extension,
+                    sizeof(extension),
+                    &receive_message_,
+                    sizeof(receive_message_),
+                    &written,
+                    nullptr,
+                    nullptr) != 0) {
+                receive_message_ = nullptr;
+            }
+        }
+#elif defined(IPV6_RECVPKTINFO)
+        packet_info_ = SetOption(handle_, IPPROTO_IPV6, IPV6_RECVPKTINFO, 1);
+#endif
+    }
+}
+
+/**
+ * @brief Read one packet and use ancillary data to identify its IPv6 link.
+ * @param buffer Datagram payload storage.
+ * @param source Output socket address of the sender.
+ * @param scope Output local interface index for an IPv6 packet, if available.
+ * @return Number of payload bytes received, or a negative value with a native socket error.
+ */
+std::ptrdiff_t Transport::ReadDatagram(
+    std::span<char>   buffer,
+    sockaddr_storage& source,
+    unsigned&         scope) const noexcept {
+    // A global IPv6 source has no zone in sockaddr_in6. Link-local records in the
+    // same response still need the local receiving interface index.
+#ifdef _WIN32
+    if (receive_message_) {
+        alignas(WSACMSGHDR) std::array<char, WSA_CMSG_SPACE(sizeof(IN6_PKTINFO))> control;
+        WSABUF payload{static_cast<ULONG>(buffer.size()), buffer.data()};
+        WSAMSG message{};
+        message.name          = reinterpret_cast<sockaddr*>(&source);
+        message.namelen       = sizeof(source);
+        message.lpBuffers     = &payload;
+        message.dwBufferCount = 1;
+        message.Control       = {static_cast<ULONG>(control.size()), control.data()};
+        DWORD count           = 0;
+        if (receive_message_(handle_, &message, &count, nullptr, nullptr) != 0) {
+            return -1;
+        }
+        // This socket requests only IPv6 packet information and reserves space for one message.
+        const auto* item = WSA_CMSG_FIRSTHDR(&message);
+        if (item && item->cmsg_level == IPPROTO_IPV6 && item->cmsg_type == IPV6_PKTINFO &&
+            item->cmsg_len >= WSA_CMSG_LEN(sizeof(IN6_PKTINFO))) {
+            IN6_PKTINFO info{};
+            std::memcpy(&info, WSA_CMSG_DATA(item), sizeof(info));
+            scope = info.ipi6_ifindex;
+        }
+        return count;
+    }
+#elif defined(IPV6_RECVPKTINFO)
+    if (packet_info_) {
+        alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(in6_pktinfo))> control;
+        iovec  payload{buffer.data(), buffer.size()};
+        msghdr message{};
+        message.msg_name       = &source;
+        message.msg_namelen    = sizeof(source);
+        message.msg_iov        = &payload;
+        message.msg_iovlen     = 1;
+        message.msg_control    = control.data();
+        message.msg_controllen = control.size();
+        const auto count       = recvmsg(handle_, &message, 0);
+        if (count < 0) {
+            return count;
+        }
+        const auto* item = CMSG_FIRSTHDR(&message);
+        if (item && item->cmsg_level == IPPROTO_IPV6 && item->cmsg_type == IPV6_PKTINFO &&
+            item->cmsg_len >= CMSG_LEN(sizeof(in6_pktinfo))) {
+            in6_pktinfo info{};
+            std::memcpy(&info, CMSG_DATA(item), sizeof(info));
+            scope = info.ipi6_ifindex;
+        }
+        return count;
+    }
+#else
+    static_cast<void>(scope);
+#endif
+
+    AddressLength size = sizeof(source);
+    return recvfrom(
+        handle_,
+        buffer.data(),
+        static_cast<int>(buffer.size()),
+        0,
+        reinterpret_cast<sockaddr*>(&source),
+        &size);
 }
 
 /**

@@ -4,6 +4,7 @@
  */
 
 #include "lanhello.h"
+#include "browse-cache.h"
 #include "dns-wire.h"
 #include "transport.h"
 #include <common/strings/utf8.h>
@@ -12,7 +13,6 @@
 #include <algorithm>
 #include <atomic>
 #include <exception>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -84,47 +84,6 @@ std::error_code SendOnLinks(
     return sent ? std::error_code{} : error;
 }
 
-/**
- * @brief Merge an endpoint into the scan snapshot or withdraw its announced addresses.
- * @param devices Results keyed by case-folded DNS-SD instance ID.
- * @param incoming Device or goodbye received on one link.
- */
-void UpdateDevice(std::map<std::string, Device, std::less<>>& devices, Device&& incoming) {
-    auto position = devices.find(incoming.id_);
-    if (incoming.port_ == 0) {
-        if (position != devices.end()) {
-            auto& addresses = position->second.addresses_;
-            std::erase_if(addresses, [&](const std::string& address) {
-                return std::find(incoming.addresses_.begin(), incoming.addresses_.end(), address) !=
-                       incoming.addresses_.end();
-            });
-            if (addresses.empty()) {
-                devices.erase(position);
-            }
-        }
-        return;
-    }
-    if (position == devices.end()) {
-        auto id = incoming.id_;
-        devices.emplace(std::move(id), std::move(incoming));
-        return;
-    }
-
-    auto& peer = position->second;
-    if (peer.port_ != incoming.port_) {
-        // A changed service port invalidates the combination of old addresses and port.
-        peer = std::move(incoming);
-        return;
-    }
-    peer.name_ = std::move(incoming.name_);
-    for (auto& address : incoming.addresses_) {
-        if (std::find(peer.addresses_.begin(), peer.addresses_.end(), address) ==
-            peer.addresses_.end()) {
-            peer.addresses_.push_back(std::move(address));
-        }
-    }
-}
-
 }  // namespace
 
 /**
@@ -179,13 +138,13 @@ struct Advertiser::State {
                                        (static_cast<unsigned char>(device_.id_[0]) * 17 +
                                         static_cast<unsigned char>(device_.id_[1])) %
                                        81);
-        std::optional<Clock::time_point>                      reply;
-        const std::function<void(std::string_view, unsigned)> receive = [&](std::string_view wire,
-                                                                            unsigned) {
-            if (!reply && Detail::WantsAnswer(wire, device_)) {
-                reply = Clock::now() + jitter;
-            }
-        };
+        std::optional<Clock::time_point>                                        reply;
+        const std::function<void(std::string_view, unsigned, std::string_view)> receive =
+            [&](std::string_view wire, unsigned, std::string_view) {
+                if (!reply && Detail::WantsAnswer(wire, device_)) {
+                    reply = Clock::now() + jitter;
+                }
+            };
         while (!stopping_.load(std::memory_order_relaxed)) {
             const auto now = Clock::now();
             try {
@@ -256,6 +215,9 @@ Advertiser::Advertiser(std::string_view name, std::uint16_t port) : Advertiser(n
  */
 Advertiser::Advertiser(std::string_view name, std::uint16_t port, bool retryNetwork)
     : state_(std::make_unique<State>()) {
+    if (!IsSupported()) {
+        throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
+    }
     state_->device_ = MakeDevice(name, port);
     std::promise<void> startup;
     auto               ready = startup.get_future();
@@ -338,6 +300,9 @@ std::vector<Device> Discover(
     std::chrono::milliseconds timeout,
     std::string_view          excludeId,
     const Cancellation*       cancellation) {
+    if (!IsSupported()) {
+        throw std::system_error(std::make_error_code(std::errc::operation_not_supported));
+    }
     if (timeout < 0ms) {
         throw std::invalid_argument("LanHello: discovery timeout cannot be negative");
     }
@@ -349,20 +314,17 @@ std::vector<Device> Discover(
         return timeout -
                std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
     };
-    const auto                                            query = Detail::MakeQuery();
-    std::vector<Interface>                                interfaces;
-    std::vector<Transport>                                sockets;
-    std::map<std::string, Device, std::less<>>            devices;
-    const std::function<void(std::string_view, unsigned)> receive = [&](std::string_view wire,
-                                                                        unsigned         scope) {
-        for (auto& device : Detail::ReadAnswer(wire, scope)) {
-            if (device.id_ != excludeId) {
-                UpdateDevice(devices, std::move(device));
-            }
-        }
-    };
+    const auto             query = Detail::MakeQuery();
+    std::vector<Interface> interfaces;
+    std::vector<Transport> sockets;
+    Detail::BrowseCache    cache;
+    const std::function<void(std::string_view, unsigned, std::string_view)> receive =
+        [&](std::string_view wire, unsigned scope, std::string_view source) {
+            cache.Accept(wire, scope, source, Clock::now());
+        };
 
     auto               nextQuery = start;
+    auto               resolve   = start + 150ms;
     auto               refresh   = start;
     auto               spacing   = 1s;
     std::exception_ptr networkError;
@@ -384,7 +346,7 @@ std::vector<Device> Discover(
                     spacing    = 1s;
                     if (changed) {
                         // Addresses scoped to the old interface inventory may no longer be usable.
-                        devices.clear();
+                        cache = {};
                     }
                 }
             }
@@ -404,7 +366,13 @@ std::vector<Device> Discover(
                 nextQuery    = now + spacing;
                 spacing      = std::min(spacing * 2, 60s);
             }
-            const auto wake = std::min(nextQuery, refresh);
+            if (now >= resolve) {
+                resolve = now + 150ms;
+                for (const auto& question : cache.Questions(now, excludeId)) {
+                    static_cast<void>(SendOnLinks(sockets, question));
+                }
+            }
+            const auto wake = std::min({nextQuery, refresh, resolve});
             const auto untilWork =
                 std::chrono::ceil<std::chrono::milliseconds>(wake - Clock::now());
             Transport::Receive(
@@ -423,13 +391,7 @@ std::vector<Device> Discover(
     if (networkError && (!cancellation || !cancellation->IsCanceled())) {
         std::rethrow_exception(networkError);
     }
-    std::vector<Device> result;
-    result.reserve(devices.size());
-    for (auto& [id, device] : devices) {
-        std::sort(device.addresses_.begin(), device.addresses_.end());
-        result.push_back(std::move(device));
-    }
-    return result;
+    return cache.Devices(Clock::now(), excludeId);
 }
 
 /**

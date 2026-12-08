@@ -131,26 +131,78 @@ struct WindowsRunLoop::Impl {
     OnMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
 
     // The queue is shared with producers. Thread and wake identities are stable for this adapter.
-    TaskQueue           queue_;
+
+    /**
+     * @brief Queue of callbacks admitted for dispatch on the window's thread.
+     */
+    TaskQueue queue_;
+
+    /**
+     * @brief Physical thread token that owns the native window and dispatch state.
+     */
     const std::uint64_t owning_thread_ = Detail::CurrentThreadToken();
+
+    /**
+     * @brief Unique token that lets the window ignore messages from an earlier instance.
+     */
     const std::uint64_t wake_identity_ = Detail::AllocateSequenceToken();
 
     // Native resources are immutable after construction and live until both timers are joined.
-    HMODULE   instance_            = nullptr;
-    ATOM      window_class_        = 0;
-    HWND      window_              = nullptr;
-    PTP_TIMER deadline_timer_      = nullptr;
+
+    /**
+     * @brief Process module handle used to register and release the window class.
+     */
+    HMODULE instance_ = nullptr;
+
+    /**
+     * @brief Atom of the registered message-window class, or zero before registration.
+     */
+    ATOM window_class_ = 0;
+
+    /**
+     * @brief Owned message-only window used to deliver wake and deadline messages.
+     */
+    HWND window_ = nullptr;
+
+    /**
+     * @brief Owned thread pool timer for the nearest task or timer deadline.
+     */
+    PTP_TIMER deadline_timer_ = nullptr;
+
+    /**
+     * @brief Owned thread pool timer for yielding or retrying a wake post.
+     */
     PTP_TIMER deferred_wake_timer_ = nullptr;
 
     // At most one posted, deferred or currently dispatching wake owns the slot.
+
+    /**
+     * @brief Whether a wake has already been posted or is pending retry.
+     */
     std::atomic<bool> wake_pending_{false};
 
     // Serializes native posting and retry rearming with timer cancellation during teardown.
+
+    /**
+     * @brief Guards native posting against concurrent shutdown of the message window.
+     */
     std::mutex post_mutex_;
-    bool       stopping_ = false;
+
+    /**
+     * @brief Whether native wake posts are disabled during teardown.
+     */
+    bool stopping_ = false;
 
     // These fields are touched on the owning thread only.
-    bool dispatching_    = false;
+
+    /**
+     * @brief Prevents nested message loops from reentering the task dispatch batch.
+     */
+    bool dispatching_ = false;
+
+    /**
+     * @brief Whether a deadline is currently represented by the native timer.
+     */
     bool deadline_armed_ = false;
 };
 

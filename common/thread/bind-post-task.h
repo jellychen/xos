@@ -109,8 +109,16 @@ private:
     }
 
     // The destination is weakly linked to its owner; callback captures have independent lifetime.
+
+    /**
+     * @brief Copyable endpoint to which invocations are posted.
+     */
     SequencedTaskRunner runner_;
-    Callback            callback_;
+
+    /**
+     * @brief Stored callable whose invocation is redirected to the target sequence.
+     */
+    Callback callback_;
 };
 
 }  // namespace Detail

@@ -17,14 +17,21 @@ namespace XOS::Common {
 namespace {
 
 /**
- * @brief Determine the shortest UTF-8 encoding width of a Unicode scalar.
+ * @brief Check whether a code point can be represented by UTF-8.
  * @param scalar Candidate Unicode code point.
- * @return Width in bytes, or zero for an invalid scalar.
+ * @return True for code points in the Unicode range outside the surrogate block.
+ */
+bool IsUnicodeScalar(char32_t scalar) noexcept {
+    return scalar <= 0x10ffff && (scalar < 0xd800 || scalar > 0xdfff);
+}
+
+/**
+ * @brief Determine the shortest UTF-8 encoding width after validating the scalar.
+ * @param scalar Candidate Unicode code point.
+ * @return Width in bytes from one to four.
+ * @pre The caller has validated the scalar.
  */
 unsigned int Utf8Width(char32_t scalar) noexcept {
-    if ((scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff) {
-        return 0;
-    }
     if (scalar < 0x80) {
         return 1;
     }
@@ -93,7 +100,7 @@ std::optional<char32_t> ConsumeUtf8(std::string_view& text) noexcept {
         }
         scalar = (scalar << 6) | (byte & 0x3f);
     }
-    if (scalar < minimum || (scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff) {
+    if (scalar < minimum || !IsUnicodeScalar(scalar)) {
         return std::nullopt;
     }
     text.remove_prefix(count);
@@ -195,11 +202,10 @@ SliceUtf8(std::string_view text, std::ptrdiff_t start, std::ptrdiff_t end) noexc
  * @throws std::bad_alloc If destination storage cannot grow.
  */
 bool AppendUtf8(std::string& output, char32_t scalar) {
-    const auto width = Utf8Width(scalar);
-    if (width == 0) {
+    if (!IsUnicodeScalar(scalar)) {
         return false;
     }
-    AppendEncoded(output, scalar, width);
+    AppendEncoded(output, scalar, Utf8Width(scalar));
     return true;
 }
 
@@ -214,11 +220,10 @@ std::optional<std::string> EncodeUtf8(std::span<const char32_t> scalars) {
     // Compute the exact result width and validate before allocating.
     std::size_t length = 0;
     for (const auto scalar : scalars) {
-        const auto width = Utf8Width(scalar);
-        if (width == 0) {
+        if (!IsUnicodeScalar(scalar)) {
             return std::nullopt;
         }
-        const auto updated = CheckedAdd(length, static_cast<std::size_t>(width));
+        const auto updated = CheckedAdd(length, static_cast<std::size_t>(Utf8Width(scalar)));
         if (!updated) {
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
             throw std::length_error("UTF-8 output is too large");

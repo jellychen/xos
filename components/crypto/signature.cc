@@ -113,6 +113,7 @@ void Configure(EVP_PKEY_CTX* context, const SignatureOptions& options) {
     }
 }
 
+#if XOS_CRYPTO_HAS_HASH
 /**
  * @brief Initializes a key context for a precomputed digest.
  * @param sign True to initialize signing, false for verification.
@@ -140,6 +141,7 @@ Detail::KeyContext DigestOperation(
         EVP_PKEY_CTX_set_signature_md(context.get(), digest.get()), "set signature digest");
     return context;
 }
+#endif
 
 /**
  * @brief Initializes one-shot message signing or verification.
@@ -245,6 +247,7 @@ bool VerifyData(
     return result == 1;
 }
 
+#if XOS_CRYPTO_HAS_HASH
 /**
  * @brief Signs an incremental digest without retaining the original message.
  * @param algorithm Digest name.
@@ -303,5 +306,6 @@ bool Detail::VerifyDigest(
     Begin();
     return result == 1;
 }
+#endif
 
 }  // namespace XOS::Crypto

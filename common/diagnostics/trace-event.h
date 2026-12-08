@@ -37,18 +37,34 @@ struct TraceEvent {
     };
 
     /**
-     * @brief Event name and category copied into fixed-size buffers.
+     * @brief Inline storage for the event name, sized in UTF-8 bytes.
      */
     std::array<char, 96> name_{};
+
+    /**
+     * @brief Inline storage for the event category, sized in UTF-8 bytes.
+     */
     std::array<char, 48> category_{};
 
-    // Lengths designate filled bytes in the corresponding inline UTF-8 buffers.
-    std::uint8_t name_bytes_     = 0;
+    /**
+     * @brief Number of bytes occupied by the event name.
+     */
+    std::uint8_t name_bytes_ = 0;
+
+    /**
+     * @brief Number of bytes occupied by the event category.
+     */
     std::uint8_t category_bytes_ = 0;
 
-    // The timestamp and slice duration are microseconds relative to the recorder's steady origin.
+    /**
+     * @brief Event start in microseconds relative to the recorder's steady origin.
+     */
     std::int64_t timestamp_us_ = 0;
-    std::int64_t duration_us_  = 0;
+
+    /**
+     * @brief Elapsed microseconds for a completed slice.
+     */
+    std::int64_t duration_us_ = 0;
 
     /**
      * @brief Integral value used by counter events.

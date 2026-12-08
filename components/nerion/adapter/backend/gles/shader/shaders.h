@@ -35,9 +35,11 @@ inline std::string GlesSceneFragment(std::string source) {
 /**
  * @brief Assemble the unlit vertex stage with the same deformation as the lit stage.
  * @param instanceCapacity Native instance block capacity, or zero for individual draws.
+ * @param instanceTexture Whether to use a texture-backed instance stream.
  */
-inline std::string GlesMeshVertex(unsigned instanceCapacity = 0) {
-    return "#version 300 es\n" + GlesDeformationSource() + GlesMeshInstances(instanceCapacity) +
+inline std::string GlesMeshVertex(unsigned instanceCapacity = 0, bool instanceTexture = false) {
+    return "#version 300 es\n" + GlesDeformationSource() +
+        GlesMeshInstances(instanceCapacity, instanceTexture) +
         glslTextureUv + R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
@@ -53,7 +55,7 @@ out vec3 hashPosition;
 void main() {
     hashPosition = position;
 #ifdef NXR_MESH_INSTANCES
-    NxrRasterInstance instance = instances[gl_InstanceID];
+    NxrRasterInstance instance = NxrLoadInstance(gl_InstanceID, false);
     vec3 displaced = position;
     vec3 normal = vec3(0.0), tangent = vec3(0.0);
     interpolatedColor = vertexColor;

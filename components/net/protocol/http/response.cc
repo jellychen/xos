@@ -4,8 +4,8 @@
  */
 
 #include "response.h"
-#include "http-fields.h"
-#include "../../core/error.h"
+#include "fields.h"
+#include "core/error.h"
 
 #include <common/json/codec.h>
 #include <utility>

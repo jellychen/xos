@@ -7,6 +7,7 @@
 #include "timer-heap.h"
 #include "timer-wheel.h"
 #include "../functional/scope-exit.h"
+#include "../synchronization/mutex.h"
 
 #include <algorithm>
 #include <atomic>
@@ -142,7 +143,8 @@ struct TimerState {
     [[nodiscard]] TimerHandle
     Schedule(Timer::Callback&& callback, std::uint64_t delay, std::uint64_t interval) {
         const std::lock_guard lock(mutex_);
-        if (!callback || closed_ || id_ == 0 || last_order_ == kMaxValue) {
+        if (!callback || closed_ || id_ == 0 || last_order_ == kMaxValue ||
+            (accepting_ && !accepting_(wake_context_))) {
             return {};
         }
 
@@ -211,7 +213,7 @@ struct TimerState {
      * @param lock Current scheduler lock, reacquired before returning or throwing.
      * @throws Any exception raised by the callback.
      */
-    void Invoke(TimerIndex index, std::uint64_t repeatBase, std::unique_lock<std::mutex>& lock) {
+    void Invoke(TimerIndex index, std::uint64_t repeatBase, std::unique_lock<Mutex>& lock) {
         auto&      entry    = storage_[index];
         const auto interval = entry.interval_;
         const auto handle   = TimerHandle(id_, index, entry.generation_);
@@ -327,7 +329,7 @@ struct TimerState {
 
         dispatching_ = true;
         const ScopeExit resetDispatch([this]() noexcept { dispatching_ = false; });
-        while (remaining > 0 && !closed_) {
+        while (remaining > 0 && !closed_ && (!accepting_ || accepting_(wake_context_))) {
             const auto index =
                 wheel_ ? wheel_->Take(floor, cutoff, remaining) : heap_.Take(floor, cutoff);
             if (index == kNoTimer) {
@@ -345,30 +347,77 @@ struct TimerState {
     /**
      * @brief Clock source, queue identity, and monotonic time bounds.
      */
-    const Timer::Clock                      clock_;
-    const std::uint64_t                     id_ = NextQueueId();
+    const Timer::Clock clock_;
+
+    /**
+     * @brief Process-local queue identity embedded in handles to prevent cross-queue cancellation.
+     */
+    const std::uint64_t id_ = NextQueueId();
+
+    /**
+     * @brief Nondecreasing floor and ceiling of observed timer time, in milliseconds.
+     */
     std::pair<std::uint64_t, std::uint64_t> latest_time_;
 
     /**
      * @brief Scheduler lock, slot storage, and deadline backends.
      */
-    std::mutex                  mutex_;
-    TimerStorage                storage_;
-    TimerHeap                   heap_;
+    Mutex mutex_;
+
+    /**
+     * @brief Owns timer slots and callbacks until dispatch, cancellation, or shutdown.
+     */
+    TimerStorage storage_;
+
+    /**
+     * @brief Deadline-ordered index used by the heap scheduling strategy.
+     */
+    TimerHeap heap_;
+
+    /**
+     * @brief Timing-wheel index allocated only for the wheel scheduling strategy.
+     */
     std::unique_ptr<TimerWheel> wheel_;
 
     /**
      * @brief Live registration count, enqueue order, dispatch flag, and owner closure flag.
      */
-    std::size_t   active_      = 0;
-    std::uint64_t last_order_  = 0;
-    bool          dispatching_ = false;
-    bool          closed_      = false;
+    std::size_t active_ = 0;
 
-    // Installed before publishing the timer. Notification may lock the native task queue.
-    void* wake_context_                            = nullptr;
+    /**
+     * @brief Most recently assigned insertion order for equal-deadline dispatch.
+     */
+    std::uint64_t last_order_ = 0;
+
+    /**
+     * @brief Prevents nested ticks from entering an active dispatch pass.
+     */
+    bool dispatching_ = false;
+
+    /**
+     * @brief Whether shutdown has permanently disabled timer creation and dispatch.
+     */
+    bool closed_ = false;
+
+    /**
+     * @brief Borrowed event loop installed before the timer becomes visible to callers.
+     */
+    void* wake_context_ = nullptr;
+
+    /**
+     * @brief Updates the owner's deadline while preserving timer-to-task queue lock order.
+     */
     void (*notify_)(void*, std::uint64_t) noexcept = nullptr;
-    std::optional<std::uint64_t> published_deadline_;  ///< Last absolute deadline sent to the host.
+
+    /**
+     * @brief Checks whether the owner can accept timer work without invoking user code.
+     */
+    bool (*accepting_)(void*) noexcept = nullptr;
+
+    /**
+     * @brief Last absolute deadline sent to the host.
+     */
+    std::optional<std::uint64_t> published_deadline_;
 };
 
 }  // namespace Detail
@@ -404,10 +453,15 @@ Timer* Timer::Current() noexcept {
  * @brief Install a wake destination before the owner exposes the timer.
  * @param context Owner retaining the callback context.
  * @param notify Callback publishing the next relative deadline.
+ * @param accepting Callback checking whether the owner can accept new timer work.
  */
-void Timer::BindWake(void* context, void (*notify)(void*, std::uint64_t) noexcept) noexcept {
+void Timer::BindWake(
+    void* context,
+    void (*notify)(void*, std::uint64_t) noexcept,
+    bool (*accepting)(void*) noexcept) noexcept {
     state_->wake_context_ = context;
     state_->notify_       = notify;
+    state_->accepting_    = accepting;
 }
 
 /**

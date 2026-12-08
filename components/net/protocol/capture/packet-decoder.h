@@ -6,7 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_CAPTURE_PACKET_DECODER_H
 #define NXR_NET_PROTOCOL_CAPTURE_PACKET_DECODER_H
 
-#include "captured-packet.h"
+#include "packet.h"
 
 #include <optional>
 #include <span>

@@ -7,6 +7,7 @@
 
 #include "openssl-support.h"
 
+#include <functional>
 #include <limits>
 #include <stdexcept>
 
@@ -23,14 +24,16 @@ struct CipherContext::State {
     std::size_t                                 tag_length_ = 0;   // Selected tag length for AEAD.
     std::optional<std::size_t>                  ccm_length_;       // Declared CCM payload size.
     bool                                        encrypt_ = false;  // Direction of the transform.
-    bool aead_       = false;  // Whether the cipher requires a tag.
-    bool ccm_failed_ = false;  // CCM provider rejection to report at finalization.
-    bool ccm_        = false;  // Whether the payload must be supplied in one update.
-    bool gcm_        = false;  // Whether variable GCM tag lengths are supported.
-    bool fixed_tag_  = false;  // Whether a tag length was specified by the caller.
-    bool started_    = false;  // Whether any payload has been supplied.
-    bool finalized_  = false;  // Whether the context can accept no further input.
-    bool succeeded_  = false;  // Whether finalization completed.
+    std::size_t update_headroom_ = 0;      // Fixed maximum expansion for a provider update.
+    bool        aead_            = false;  // Whether the cipher requires a tag.
+    bool        ccm_failed_      = false;  // CCM provider rejection to report at finalization.
+    bool        ccm_             = false;  // Whether the payload must be supplied in one update.
+    bool        gcm_             = false;  // Whether variable GCM tag lengths are supported.
+    bool        wrap_            = false;  // Whether wrapping can add up to two blocks.
+    bool        fixed_tag_       = false;  // Whether a tag length was specified by the caller.
+    bool        started_         = false;  // Whether any payload has been supplied.
+    bool        finalized_       = false;  // Whether the context can accept no further input.
+    bool        succeeded_       = false;  // Whether finalization completed.
 };
 
 namespace {
@@ -70,12 +73,16 @@ CipherContext::CipherContext(
     if (!cipher || !context) {
         Fail("fetch cipher");
     }
+    if (!IsMessageCipher(cipher.get())) {
+        throw std::invalid_argument("cipher requires TLS record controls");
+    }
 
     const int  mode    = EVP_CIPHER_get_mode(cipher.get());
     const bool ocb     = mode == EVP_CIPH_OCB_MODE;
     state_->aead_      = (EVP_CIPHER_get_flags(cipher.get()) & EVP_CIPH_FLAG_AEAD_CIPHER) != 0;
     state_->ccm_       = mode == EVP_CIPH_CCM_MODE;
     state_->gcm_       = mode == EVP_CIPH_GCM_MODE;
+    state_->wrap_      = mode == EVP_CIPH_WRAP_MODE;
     state_->fixed_tag_ = tagLength.has_value();
     state_->encrypt_   = encrypt;
     if ((state_->ccm_ || ocb) && !tagLength) {
@@ -113,6 +120,9 @@ CipherContext::CipherContext(
         EVP_CipherInit_ex2(
             context, nullptr, Data(key), iv.empty() ? nullptr : iv.data(), encrypt, nullptr),
         "set cipher key and IV");
+    const auto blockSize = static_cast<std::size_t>(EVP_CIPHER_CTX_get_block_size(context));
+    // CMS 3DES wrap adds an IV and checksum. Padded AES wrap may also add two blocks.
+    state_->update_headroom_ = state_->wrap_ ? 2 * blockSize : blockSize;
 }
 
 /**
@@ -162,19 +172,60 @@ void CipherContext::ConfigureCcm(std::size_t length) {
 }
 
 /**
- * @brief Submits a payload fragment and returns provider output.
+ * @brief Computes the provider's maximum output including buffered block overhead.
+ * @param inputSize Input size in bytes.
+ * @return Required output capacity.
+ */
+std::size_t CipherContext::UpdateBufferSize(std::size_t inputSize) const {
+    RequireActive();
+    const auto     headroom   = state_->update_headroom_;
+    constexpr auto kMaxOutput = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (headroom > kMaxOutput || inputSize > kMaxOutput - headroom) {
+        throw std::length_error("cipher update exceeds the output size limit");
+    }
+    return inputSize + headroom;
+}
+
+/**
+ * @brief Submits a payload fragment with an internally owned destination.
  * @param data Payload bytes.
  * @return Output for the fragment.
  */
 Bytes CipherContext::Update(ByteView data) {
-    RequireActive();
-    const int  inputLength = IntSize(data.size());
-    auto*      context     = state_->context_.get();
-    const auto blockSize   = static_cast<std::size_t>(EVP_CIPHER_CTX_get_block_size(context));
-    if (data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - blockSize) {
-        throw std::length_error("cipher update exceeds the output size limit");
+    Bytes output(UpdateBufferSize(data.size()));
+    output.resize(WriteUpdate(data, output));
+    return output;
+}
+
+/**
+ * @brief Checks the caller buffer before mutating the provider context.
+ * @param data Payload bytes.
+ * @param output Destination buffer.
+ * @return Number of bytes written.
+ */
+std::size_t CipherContext::UpdateInto(ByteView data, std::span<std::uint8_t> output) {
+    const auto size = UpdateBufferSize(data.size());
+    if (output.size() < size) {
+        throw std::length_error("buffer is too small for the cipher update");
     }
-    Bytes output(data.size() + blockSize);
+    auto                                 destination = output.first(size);
+    const std::less<const std::uint8_t*> before;
+    if (!data.empty() && !destination.empty() &&
+        before(data.data(), destination.data() + destination.size()) &&
+        before(destination.data(), data.data() + data.size())) {
+        throw std::invalid_argument("cipher input and output overlap");
+    }
+    return WriteUpdate(data, destination);
+}
+
+/**
+ * @brief Transforms a payload fragment into a checked destination.
+ * @param data Payload bytes.
+ * @param output Validated destination.
+ * @return Number of bytes written.
+ */
+std::size_t CipherContext::WriteUpdate(ByteView data, std::span<std::uint8_t> output) {
+    auto* context = state_->context_.get();
     Begin();
     if (state_->ccm_) {
         if (state_->started_) {
@@ -184,19 +235,24 @@ Bytes CipherContext::Update(ByteView data) {
     }
     state_->started_ = true;
     int written      = 0;
-    if (EVP_CipherUpdate(context, output.data(), &written, Data(data), inputLength) != 1) {
+    if (EVP_CipherUpdate(
+            context, output.data(), &written, Data(data), static_cast<int>(data.size())) != 1) {
         OPENSSL_cleanse(output.data(), output.size());
         if (state_->ccm_ && !state_->encrypt_) {
             // CCM authenticates in Update; expose decryption failures at Final.
             state_->ccm_failed_ = true;
             Begin();
-            return {};
+            return 0;
         }
         state_->finalized_ = true;
         Fail("update cipher");
     }
-    output.resize(static_cast<std::size_t>(written));
-    return output;
+    if (written < 0 || static_cast<std::size_t>(written) > output.size()) {
+        state_->finalized_ = true;
+        OPENSSL_cleanse(output.data(), output.size());
+        Fail("cipher update returned an invalid output size");
+    }
+    return static_cast<std::size_t>(written);
 }
 
 /**
@@ -218,11 +274,16 @@ Bytes CipherContext::Final() {
         state_->finalized_ = true;
         Fail("authenticate CCM ciphertext");
     }
-    Bytes output(static_cast<std::size_t>(EVP_CIPHER_CTX_get_block_size(context)));
-    state_->finalized_ = true;
-    int written        = 0;
-    if (EVP_CipherFinal_ex(context, output.data(), &written) != 1) {
-        OPENSSL_cleanse(output.data(), output.size());
+    const auto blockSize = static_cast<std::size_t>(EVP_CIPHER_CTX_get_block_size(context));
+    // A stream-mode provider commonly reports a one-byte block and writes nothing at final.
+    // Keep that path on the stack and retain a full buffer for modes with pending blocks.
+    std::uint8_t singleByte = 0;
+    Bytes        output(blockSize > 1 ? blockSize : 0);
+    auto*        destination = output.empty() ? &singleByte : output.data();
+    state_->finalized_       = true;
+    int written              = 0;
+    if (EVP_CipherFinal_ex(context, destination, &written) != 1) {
+        OPENSSL_cleanse(destination, output.empty() ? 1 : output.size());
         Fail("finalize cipher or authenticate ciphertext");
     }
     if (state_->aead_ && state_->encrypt_) {
@@ -232,8 +293,11 @@ Bytes CipherContext::Final() {
                 context, EVP_CTRL_AEAD_GET_TAG, IntSize(state_->tag_.size()), state_->tag_.data()),
             "get encryption tag");
     }
-    output.resize(static_cast<std::size_t>(written));
     state_->succeeded_ = true;
+    if (output.empty()) {
+        return written == 0 ? Bytes{} : Bytes{singleByte};
+    }
+    output.resize(static_cast<std::size_t>(written));
     return output;
 }
 

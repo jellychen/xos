@@ -92,6 +92,7 @@ public:
 private:
 
     friend class TaskRunner;
+    friend class TaskThread;
     friend class AppleRunLoop;
     friend class EventLooper;
     friend class PosixIoRunLoop;
@@ -146,9 +147,22 @@ private:
     Post(Task&& task, std::optional<Deadline::TimePoint> due, TaskTicket* ticket) const;
 
     // The queue is borrowed. A pooled sequence owns sequence state; a loop uses its thread token.
-    std::weak_ptr<Detail::TaskQueueState>      queue_;
+
+    /**
+     * @brief Weak reference to the queue that owns admission and dispatch.
+     */
+    std::weak_ptr<Detail::TaskQueueState> queue_;
+
+    /**
+     * @brief Shared logical sequence state for pooled serial execution, empty for thread-bound
+     * runners.
+     */
     std::shared_ptr<Detail::TaskSequenceState> sequence_;
-    std::uint64_t                              owning_thread_ = 0;
+
+    /**
+     * @brief Owner's physical thread token for a thread-bound runner, or zero otherwise.
+     */
+    std::uint64_t owning_thread_ = 0;
 };
 
 }  // namespace XOS::Common

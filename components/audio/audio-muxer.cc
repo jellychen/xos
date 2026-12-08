@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace XOS::Detail {
@@ -80,7 +81,7 @@ AudioMuxer::AudioMuxer(std::vector<std::byte>& bytes, const std::string& format,
  * @param format Requested muxer name.
  */
 AudioMuxer::AudioMuxer(AudioWriteBytes write, const std::string& format)
-    : write_(std::move(write)), limit_(std::numeric_limits<std::int64_t>::max()) {
+    : write_(std::move(write)) {
     if (!write_) {
         throw std::invalid_argument("Audio write callback is empty");
     }
@@ -95,8 +96,6 @@ AudioMuxer::~AudioMuxer() {
         av_freep(&io_->buffer);
         avio_context_free(&io_);
         format_->pb = nullptr;
-    } else if (format_ && format_->pb) {
-        avio_closep(&format_->pb);
     }
 }
 
@@ -141,23 +140,30 @@ void AudioMuxer::WriteHeader() {
             throw std::system_error(staging.GetError(), "Stage audio output");
         }
         staging_.emplace(std::move(staging).GetValue());
-        temporary_     = staging_->Path() / "audio";
-        const auto url = "file:" + PathString(temporary_);
-        Check(avio_open(&format_->pb, url.c_str(), AVIO_FLAG_WRITE), "Open audio output");
-    } else {
-        constexpr int kBufferBytes = 16 * 1024;
-        auto*         buffer       = static_cast<std::uint8_t*>(av_malloc(kBufferBytes));
-        if (!buffer) {
-            throw std::bad_alloc();
+        temporary_ = staging_->Path() / "audio";
+        auto file  = Common::File::Open(
+            temporary_,
+            {.access_      = Common::FileAccess::WRITE,
+              .disposition_ = Common::FileDisposition::CREATE_EXCLUSIVE});
+        if (!file) {
+            throw std::system_error(file.GetError(), "Open staged audio output file");
         }
-        io_ = avio_alloc_context(buffer, kBufferBytes, 1, this, nullptr, WriteBytes, SeekBytes);
-        if (!io_) {
-            av_free(buffer);
-            throw std::bad_alloc();
-        }
-        format_->pb = io_;
-        format_->flags |= AVFMT_FLAG_CUSTOM_IO;
+        file_ = std::move(file).GetValue();
     }
+
+    // All destinations use positional I/O, including with FFmpeg builds that omit file protocols.
+    constexpr int kBufferBytes = 16 * 1024;
+    auto*         buffer       = static_cast<std::uint8_t*>(av_malloc(kBufferBytes));
+    if (!buffer) {
+        throw std::bad_alloc();
+    }
+    io_ = avio_alloc_context(buffer, kBufferBytes, 1, this, nullptr, WriteBytes, SeekBytes);
+    if (!io_) {
+        av_free(buffer);
+        throw std::bad_alloc();
+    }
+    format_->pb = io_;
+    format_->flags |= AVFMT_FLAG_CUSTOM_IO;
     Check(avformat_write_header(format_.get(), nullptr), "Write audio container header");
     Check(format_->pb->error, "Write audio output");
 }
@@ -182,8 +188,8 @@ void AudioMuxer::Finish(Net::StopToken stop) {
     Check(av_write_trailer(format_.get()), "Write audio container trailer");
     avio_flush(format_->pb);
     Check(format_->pb->error, "Flush audio output");
-    if (!io_) {
-        Check(avio_closep(&format_->pb), "Close audio output");
+    if (const auto error = file_.Close()) {
+        throw std::system_error(error, "Close audio output file");
     }
     if (stop.stop_requested()) {
         CheckAudioStatus(AVERROR_EXIT, "Publish audio output");
@@ -233,7 +239,8 @@ int AudioMuxer::WriteBytes(
         return 0;
     }
     try {
-        const auto end = muxer.cursor_ + count;
+        const auto end   = muxer.cursor_ + count;
+        const auto block = std::span(data, static_cast<std::size_t>(count));
         if (muxer.result_) {
             const auto size   = static_cast<std::size_t>(end);
             auto&      buffer = muxer.bytes_;
@@ -246,11 +253,14 @@ int AudioMuxer::WriteBytes(
             if (end > muxer.length_) {
                 buffer.resize(size);
             }
-            std::memcpy(buffer.data() + muxer.cursor_, data, static_cast<std::size_t>(count));
+            std::memcpy(buffer.data() + muxer.cursor_, block.data(), block.size());
+        } else if (muxer.file_) {
+            const auto result = muxer.file_.WriteAtBestEffort(muxer.cursor_, block);
+            if (result.error_) {
+                throw std::system_error(result.error_, "Write audio output file");
+            }
         } else {
-            muxer.write_(
-                static_cast<std::uint64_t>(muxer.cursor_),
-                std::as_bytes(std::span(data, static_cast<std::size_t>(count))));
+            muxer.write_(static_cast<std::uint64_t>(muxer.cursor_), std::as_bytes(block));
         }
         muxer.cursor_ = end;
         muxer.length_ = std::max(muxer.length_, end);

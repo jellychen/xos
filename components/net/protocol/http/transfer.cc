@@ -4,11 +4,11 @@
  */
 
 #include "transfer.h"
-#include "../../core/error.h"
+#include "core/error.h"
 #include "curl-headers.h"
-#include "http-completion.h"
-#include "http-fields.h"
-#include "http-reactor.h"
+#include "completion.h"
+#include "fields.h"
+#include "reactor.h"
 
 #include <algorithm>
 #include <cstdint>

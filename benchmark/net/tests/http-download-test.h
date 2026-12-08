@@ -1,7 +1,7 @@
 #ifndef NXR_NET_TEST_HTTP_DOWNLOAD_TEST_H
 #define NXR_NET_TEST_HTTP_DOWNLOAD_TEST_H
 
-#include "../../../components/net/protocol/http/http-downloader.h"
+#include "../../../components/net/protocol/http/downloader.h"
 #include <common/diagnostics/source-location.h>
 #include <common/files/temporary-directory.h>
 #include <common/functional/scope-exit.h>

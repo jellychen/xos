@@ -1,11 +1,13 @@
 /**
  * @file mmu.cc
- * @brief Single-CPU stage-1 translation and ownership of anonymous user frames.
+ * @brief Shared-kernel stage-1 translation and ownership of anonymous user frames.
  */
 
 #include "arch/arm64/mmu.h"
 
 #include "arch/arm64/boot-system.h"
+#include "arch/arm64/virt-topology.h"
+#include "kernel/page-slots.h"
 
 extern "C" {
 extern char __image_start[];
@@ -16,7 +18,7 @@ extern char __data_start[];
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// AArch64 stage-1 descriptor bits for a 4 KiB granule and a 32-bit physical address space.
+// AArch64 stage-1 descriptor bits for a 4 KiB granule.
 constexpr uint64_t kValid                  = 1;
 constexpr uint64_t kTable                  = 3;
 constexpr uint64_t kAttrDevice             = 1 << 2;
@@ -33,6 +35,8 @@ constexpr uint64_t kFrameMask   = 0xfffff000;
 constexpr uint64_t kKernelRam   = 0x40000000;
 constexpr uint64_t kBlockSize   = kUserAperture;
 constexpr unsigned kFrameCount  = 128;
+// Both TTBR0_EL1 and TLBI use bits 55:48 when TCR_EL1 selects eight-bit ASIDs.
+constexpr unsigned kAsidShift = 48;
 
 // Shared kernel tables and a fixed pool of pages independently owned by each address space.
 alignas(kUserPage) constinit uint64_t g_kernelRoot[kPageEntries]{};
@@ -40,22 +44,28 @@ alignas(kUserPage) constinit uint64_t g_kernelDevices[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelRam[kPageEntries]{};
 alignas(kUserPage) constinit uint64_t g_kernelImage[kPageEntries]{};
 alignas(kUserPage) constinit unsigned char g_frames[kFrameCount][kUserPage]{};
-constinit bool g_owned[kFrameCount]{};
+constinit PageSlots<kFrameCount> g_freeFrames;
 
 /**
- * @brief Flushes all EL1 translations after publishing table changes.
+ * @brief Invalidates the process's non-global translations on every online core.
+ * @param identifier Eight-bit ASID, or zero when the table has never been active.
  */
-void Flush() noexcept {
-    asm volatile("dsb ishst; tlbi vmalle1is; dsb ish; isb" ::: "memory");
+void InvalidateSpace(uint8_t identifier) noexcept {
+    if (identifier != 0) {
+        const uint64_t operand = static_cast<uint64_t>(identifier) << kAsidShift;
+        asm volatile("dsb ishst; tlbi aside1is, %0; dsb ish; isb" : : "r"(operand) : "memory");
+    }
 }
 
 /**
- * @brief Installs a translation root before invalidating stale address-space entries.
+ * @brief Selects a translation root without displacing translations of other ASIDs.
  * @param root Identity-mapped translation root.
+ * @param identifier Eight-bit ASID stored in TTBR0_EL1 bits 55 through 48.
  */
-void SelectRoot(const uint64_t* root) noexcept {
-    asm volatile("dsb ishst; msr ttbr0_el1, %0; isb" : : "r"(root) : "memory");
-    Flush();
+void SelectRoot(const uint64_t* root, uint8_t identifier) noexcept {
+    const uint64_t value =
+        reinterpret_cast<uintptr_t>(root) | (static_cast<uint64_t>(identifier) << kAsidShift);
+    asm volatile("dsb ishst; msr ttbr0_el1, %0; isb" : : "r"(value) : "memory");
 }
 
 /**
@@ -78,20 +88,12 @@ uint64_t UserFlags(MemoryAccess access) noexcept {
 }
 
 /**
- * @brief Allocates and clears a frame before exposing it to the next process.
+ * @brief Claims an uninitialized frame for a caller that will fill it before publishing a leaf.
  * @return Kernel alias of the physical frame, or zero on pool exhaustion.
  */
 uintptr_t ClaimFrame() noexcept {
-    for (unsigned index = 0; index < kFrameCount; ++index) {
-        if (!g_owned[index]) {
-            g_owned[index] = true;
-            for (unsigned char& byte : g_frames[index]) {
-                byte = 0;
-            }
-            return reinterpret_cast<uintptr_t>(g_frames[index]);
-        }
-    }
-    return 0;
+    const size_t index = g_freeFrames.Claim();
+    return index == kFrameCount ? 0 : reinterpret_cast<uintptr_t>(g_frames[index]);
 }
 
 /**
@@ -100,7 +102,26 @@ uintptr_t ClaimFrame() noexcept {
  */
 void FreeFrame(uint64_t descriptor) noexcept {
     const uintptr_t first = reinterpret_cast<uintptr_t>(g_frames);
-    g_owned[((descriptor & kFrameMask) - first) / kUserPage] = false;
+    g_freeFrames.Release(((descriptor & kFrameMask) - first) / kUserPage);
+}
+
+/**
+ * @brief Identity maps high GIC redistributors in the privileged first-level table.
+ * @param base Physical start of the MMIO region.
+ * @param size Byte count of the region.
+ */
+void MapRedistributors(uintptr_t base, size_t size) noexcept {
+    // The low redistributor already uses the device map below RAM. QEMU places an
+    // additional region at 256 GiB when its low register space is exhausted.
+    constexpr uintptr_t block = 1ull << 30;
+    constexpr uintptr_t limit = 1ull << 39;
+    if (base < 2 * block || base >= limit || size > limit - base) {
+        return;
+    }
+    for (uintptr_t address = base & ~(block - 1); address < base + size; address += block) {
+        g_kernelRoot[address / block] = address | kValid | kAttrDevice | kAccessed |
+                                        kPrivilegedNeverExecute | kUserNeverExecute;
+    }
 }
 
 /**
@@ -129,7 +150,12 @@ void InitializeMemory() noexcept {
     g_kernelRoot[0] = reinterpret_cast<uintptr_t>(g_kernelDevices) | kTable;
     g_kernelRoot[1] = reinterpret_cast<uintptr_t>(g_kernelRam) | kTable;
     for (unsigned index = 0; index < kPageEntries; ++index) {
-        g_kernelDevices[index] = index * kBlockSize | kValid | kAttrDevice | kAccessed | noExec;
+        const uintptr_t device = index * kBlockSize;
+        // A low Linux aperture can replace these blocks. A global device translation would
+        // continue to match there even after entering a process with a different ASID.
+        const uint64_t deviceScope =
+            device >= kCompatLowFirst && device < kCompatLowEnd ? kNotGlobal : 0;
+        g_kernelDevices[index] = device | kValid | kAttrDevice | kAccessed | noExec | deviceScope;
         g_kernelRam[index] =
             (kKernelRam + index * kBlockSize) | kValid | kInnerShareable | kAccessed | noExec;
 
@@ -154,11 +180,27 @@ void InitializeMemory() noexcept {
         g_kernelRam[(address - kKernelRam) / kBlockSize] |= kReadOnly;
     }
 
-    // 39-bit TTBR0 addresses, 4 KiB granule, 32-bit PA, TTBR1 disabled.
-    constexpr uint64_t tcr =
+    if (HasVirtGicV3()) {
+        VisitVirtRedistributors(MapRedistributors);
+    }
+    InitializeCpuMemory();
+}
+
+/**
+ * @brief Programs this CPU's EL1 translation control using the shared root.
+ */
+void InitializeCpuMemory() noexcept {
+    // Keep 39-bit TTBR0 addresses and allow the CPU to address high QEMU MMIO.
+    uint64_t features;
+    asm volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(features));
+    const uint64_t range = (features & 15) > 5 ? 5 : features & 15;
+    // TCR.AS and TCR.A1 are zero: portable eight-bit ASIDs are selected by TTBR0.
+    constexpr uint64_t layout =
         25 | (1u << 8) | (1u << 10) | (3u << 12) | (25u << 16) | (1u << 23) | (2ull << 30);
+    const uint64_t tcr = layout | (range << 32);
     asm volatile("msr mair_el1, %0; msr tcr_el1, %1; isb" : : "r"(0xffull), "r"(tcr) : "memory");
     ActivateKernelMemory();
+    asm volatile("tlbi vmalle1; dsb nsh; isb" ::: "memory");
 
     uint64_t control;
     asm volatile("mrs %0, sctlr_el1" : "=r"(control));
@@ -170,7 +212,15 @@ void InitializeMemory() noexcept {
  * @brief Returns to privileged-only mappings.
  */
 void ActivateKernelMemory() noexcept {
-    SelectRoot(g_kernelRoot);
+    SelectRoot(g_kernelRoot, 0);
+}
+
+/**
+ * @brief Assigns the permanent identifier associated with one concurrent process slot.
+ * @param identifier Unique nonzero ASID.
+ */
+void AddressSpace::BindIdentifier(uint8_t identifier) noexcept {
+    identifier_ = identifier;
 }
 
 /**
@@ -178,12 +228,10 @@ void ActivateKernelMemory() noexcept {
  * @param base Starting user address of the selected ABI.
  */
 void AddressSpace::Initialize(uintptr_t base) noexcept {
-    if (base_ != 0) {
-        root_[base_ >> 30] = 0;
+    base_ = base;
+    for (unsigned index = 0; index < kPageEntries; ++index) {
+        root_[index] = g_kernelRoot[index];
     }
-    base_    = base;
-    root_[0] = g_kernelRoot[0];
-    root_[1] = g_kernelRoot[1];
 
     // Low ELF images share a first-level entry with devices. Copy the privileged block
     // descriptors and replace only the selected 2 MiB image range.
@@ -223,9 +271,7 @@ bool AddressSpace::CopyFrom(const AddressSpace& source) noexcept {
         }
         const auto* input  = reinterpret_cast<const unsigned char*>(leaf & kFrameMask);
         auto*       output = reinterpret_cast<unsigned char*>(frame);
-        for (size_t byte = 0; byte < kUserPage; ++byte) {
-            output[byte] = input[byte];
-        }
+        __builtin_memcpy(output, input, kUserPage);
         leaves_[index] = frame | (leaf & ~kFrameMask);
     }
     return true;
@@ -241,6 +287,7 @@ void AddressSpace::ReplaceWith(AddressSpace& staged) noexcept {
         leaves_[index]        = staged.leaves_[index];
         staged.leaves_[index] = 0;
     }
+    InvalidateSpace(staged.identifier_);
     Initialize(staged.base_);
 }
 
@@ -276,12 +323,13 @@ bool AddressSpace::Map(
             Unmap(address, index);
             return false;
         }
+        __builtin_memset(reinterpret_cast<void*>(frame), 0, kUserPage);
         leaves_[first + index] = frame | flags;
     }
     for (size_t index = backedPages; index < pages; ++index) {
         leaves_[first + index] = kFilePastEnd;
     }
-    Flush();
+    InvalidateSpace(identifier_);
     return true;
 }
 
@@ -308,7 +356,7 @@ bool AddressSpace::Protect(uintptr_t address, size_t pages, MemoryAccess access)
         uint64_t& leaf = leaves_[first + index];
         leaf           = (leaf & kFrameMask) | flags;
     }
-    Flush();
+    InvalidateSpace(identifier_);
     return true;
 }
 
@@ -336,7 +384,7 @@ void AddressSpace::Unmap(uintptr_t address, size_t pages) noexcept {
         }
         leaf = 0;
     }
-    Flush();
+    InvalidateSpace(identifier_);
 }
 
 /**
@@ -395,8 +443,14 @@ bool AddressSpace::Read(void* output, uintptr_t address, size_t length) const no
         return false;
     }
     auto* bytes = static_cast<unsigned char*>(output);
-    for (size_t index = 0; index < length; ++index, ++address) {
-        bytes[index] = *PhysicalByte(leaves_[(address - base_) / kUserPage], address);
+    while (length != 0) {
+        const size_t available = kUserPage - address % kUserPage;
+        const size_t chunk     = length < available ? length : available;
+        const auto*  frame     = PhysicalByte(leaves_[(address - base_) / kUserPage], address);
+        __builtin_memcpy(bytes, frame, chunk);
+        bytes += chunk;
+        address += chunk;
+        length -= chunk;
     }
     return true;
 }
@@ -419,8 +473,14 @@ bool AddressSpace::Write(
         return false;
     }
     const auto* bytes = static_cast<const unsigned char*>(input);
-    for (size_t index = 0; index < length; ++index, ++address) {
-        *PhysicalByte(leaves_[(address - base_) / kUserPage], address) = bytes[index];
+    while (length != 0) {
+        const size_t available = kUserPage - address % kUserPage;
+        const size_t chunk     = length < available ? length : available;
+        auto*        frame     = PhysicalByte(leaves_[(address - base_) / kUserPage], address);
+        __builtin_memcpy(frame, bytes, chunk);
+        bytes += chunk;
+        address += chunk;
+        length -= chunk;
     }
     return true;
 }
@@ -429,7 +489,7 @@ bool AddressSpace::Write(
  * @brief Installs this process's user entries alongside the shared kernel mappings.
  */
 void AddressSpace::Activate() const noexcept {
-    SelectRoot(root_);
+    SelectRoot(root_, identifier_);
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -1,9 +1,12 @@
 /**
  * @file terminal.cc
- * @brief Serial line discipline for canonical input, timed reads and POSIX job signals.
+ * @brief Shared terminal discipline for canonical input, timed reads and POSIX job signals.
  */
 
 #include "process/terminal.h"
+
+#include "process/terminal-state.h"
+#include "process/pty.h"
 
 #include "abi/file.h"
 #include "abi/signal.h"
@@ -25,210 +28,178 @@ namespace {
 using namespace Abi;
 
 // Extra queue bits record canonical line boundaries and one-shot empty EOF.
-constexpr unsigned kLineEnd       = 0x100;
-constexpr unsigned kEmptyEof      = 0x200;
-constexpr unsigned kInputCapacity = 1024;
-constexpr unsigned kTransferSize  = 256;
-constexpr unsigned kSigInterrupt  = 2;
-constexpr unsigned kSigQuit       = 3;
-constexpr unsigned kSigSuspend    = 20;
-constexpr unsigned kSigTtin       = 21;
-constexpr unsigned kSigTtou       = 22;
-constexpr uint32_t kLineControl   = 0010002 | 0000060 | 0000200;
-
-/**
- * @brief State of the single PL011 terminal.
- */
-struct Terminal {
-    /**
-     * @brief Active software line settings.
-     */
-    TerminalAttributes attributes_;
-    /**
-     * @brief Controlling session, or zero outside EL0.
-     */
-    unsigned session_;
-    /**
-     * @brief Foreground process group.
-     */
-    unsigned foreground_;
-    /**
-     * @brief First readable queue entry.
-     */
-    unsigned head_;
-    /**
-     * @brief Readable entries, including EOF markers.
-     */
-    unsigned count_;
-    /**
-     * @brief Current uncommitted canonical line length.
-     */
-    unsigned pending_;
-    /**
-     * @brief Monotonic tick of the latest queued raw byte.
-     */
-    uint64_t input_tick_;
-    /**
-     * @brief Readable terminal input.
-     */
-    uint16_t input_[kInputCapacity];
-    /**
-     * @brief Current canonical line before commit.
-     */
-    uint8_t line_[kInputCapacity];
-};
+constexpr unsigned kLineEnd      = 0x100;
+constexpr unsigned kEmptyEof     = 0x200;
+constexpr unsigned kTransferSize = 256;
+constexpr unsigned kSigInterrupt = 2;
+constexpr unsigned kSigQuit      = 3;
+constexpr unsigned kSigSuspend   = 20;
+constexpr unsigned kSigTtin      = 21;
+constexpr unsigned kSigTtou      = 22;
+constexpr uint32_t kLineControl  = 0010002 | 0000060 | 0000200;
 
 constinit Terminal g_terminal{};
 
 /**
  * @brief Drops readable input and the uncommitted line.
  */
-void FlushInput() noexcept {
-    g_terminal.head_       = 0;
-    g_terminal.count_      = 0;
-    g_terminal.pending_    = 0;
-    g_terminal.input_tick_ = 0;
+void FlushInput(Terminal& terminal) noexcept {
+    terminal.head_       = 0;
+    terminal.count_      = 0;
+    terminal.pending_    = 0;
+    terminal.input_tick_ = 0;
 }
 
 /**
  * @brief Tests a local mode.
+ * @param terminal Target line discipline.
  * @param mask Terminal local flag.
  * @return True when the flag is set.
  */
-bool HasMode(unsigned mask) noexcept {
-    return (g_terminal.attributes_.local_ & mask) != 0;
+bool HasMode(const Terminal& terminal, unsigned mask) noexcept {
+    return (terminal.attributes_.local_ & mask) != 0;
 }
 
 /**
  * @brief Enqueues a data byte or line delimiter after checking capacity.
+ * @param terminal Target line discipline.
  * @param entry Byte with optional input record flags.
  */
-void Queue(unsigned entry) noexcept {
-    if (g_terminal.count_ < kInputCapacity) {
-        const unsigned index     = (g_terminal.head_ + g_terminal.count_) % kInputCapacity;
-        g_terminal.input_[index] = static_cast<uint16_t>(entry);
-        ++g_terminal.count_;
-        g_terminal.input_tick_ = CounterNow();
+void Queue(Terminal& terminal, unsigned entry) noexcept {
+    if (terminal.count_ < kInputCapacity) {
+        const unsigned index   = (terminal.head_ + terminal.count_) % kInputCapacity;
+        terminal.input_[index] = static_cast<uint16_t>(entry);
+        ++terminal.count_;
+        terminal.input_tick_ = CounterNow();
     }
 }
 
 /**
  * @brief Completes a canonical record or makes the current line readable in raw mode.
+ * @param terminal Target line discipline.
  * @param boundary True to finish one canonical line.
  * @param eof True for the canonical EOF control character.
  */
-void CommitLine(bool boundary, bool eof = false) noexcept {
-    if (g_terminal.pending_ == 0 && eof) {
-        Queue(kEmptyEof);
+void CommitLine(Terminal& terminal, bool boundary, bool eof = false) noexcept {
+    if (terminal.pending_ == 0 && eof) {
+        Queue(terminal, kEmptyEof);
     }
-    for (unsigned index = 0; index < g_terminal.pending_; ++index) {
-        const bool last = boundary && index == g_terminal.pending_ - 1;
-        Queue(g_terminal.line_[index] | (last ? kLineEnd : 0));
+    for (unsigned index = 0; index < terminal.pending_; ++index) {
+        const bool last = boundary && index == terminal.pending_ - 1;
+        Queue(terminal, terminal.line_[index] | (last ? kLineEnd : 0));
     }
-    g_terminal.pending_ = 0;
+    terminal.pending_ = 0;
 }
 
 /**
  * @brief Writes a terminal byte with optional newline translation.
+ * @param terminal Target line discipline.
+ * @param terminal Destination line discipline.
  * @param byte Byte to transmit.
+ * @return True if the sink accepted the complete sequence.
  */
-void Put(uint8_t byte) noexcept {
+bool Put(const Terminal& terminal, uint8_t byte) noexcept {
     constexpr unsigned translate = kOutputPost | kOutputNlToCrNl;
-    if (byte == '\n' && (g_terminal.attributes_.output_ & translate) == translate) {
-        WriteConsoleByte('\r');
+    const uint8_t      bytes[]   = {'\r', byte};
+    if (byte == '\n' && (terminal.attributes_.output_ & translate) == translate) {
+        return terminal.emit_(terminal.sink_, bytes, 2);
     }
-    WriteConsoleByte(byte);
+    return terminal.emit_(terminal.sink_, bytes + 1, 1);
 }
 
 /**
  * @brief Detects configured editing or signal characters. Zero is disabled.
+ * @param terminal Target line discipline.
  * @param index Control character index.
  * @param byte Received byte.
  * @return True for a non-disabled character match.
  */
-bool IsChar(unsigned index, uint8_t byte) noexcept {
-    return byte != 0 && g_terminal.attributes_.chars_[index] == byte;
+bool IsChar(const Terminal& terminal, unsigned index, uint8_t byte) noexcept {
+    return byte != 0 && terminal.attributes_.chars_[index] == byte;
 }
 
 /**
  * @brief Handles a line-generated signal before the character can enter the input queue.
+ * @param terminal Target line discipline.
  * @param byte Transformed input byte.
  * @return True if the line discipline consumed a signal character.
  */
-bool InterpretSignal(uint8_t byte) noexcept {
-    if (!HasMode(kLocalSignals)) {
+bool InterpretSignal(Terminal& terminal, uint8_t byte) noexcept {
+    if (!HasMode(terminal, kLocalSignals)) {
         return false;
     }
     unsigned signal = 0;
-    if (IsChar(kInterruptChar, byte)) {
+    if (IsChar(terminal, kInterruptChar, byte)) {
         signal = kSigInterrupt;
-    } else if (IsChar(kQuitChar, byte)) {
+    } else if (IsChar(terminal, kQuitChar, byte)) {
         signal = kSigQuit;
-    } else if (IsChar(kSuspendChar, byte)) {
+    } else if (IsChar(terminal, kSuspendChar, byte)) {
         signal = kSigSuspend;
     }
     if (signal == 0) {
         return false;
     }
-    if (!HasMode(kLocalNoFlush)) {
-        FlushInput();
+    if (!HasMode(terminal, kLocalNoFlush)) {
+        FlushInput(terminal);
     }
-    SignalTerminalGroup(g_terminal.session_, g_terminal.foreground_, signal);
+    SignalTerminalGroup(terminal.session_, terminal.foreground_, signal);
     return true;
 }
 
 /**
  * @brief Applies canonical erase, kill, EOF and end-of-line rules.
+ * @param terminal Target line discipline.
  * @param byte Input not consumed by a signal character.
  */
-void ReceiveCanonical(uint8_t byte) noexcept {
-    if (IsChar(kEraseChar, byte)) {
-        if (g_terminal.pending_ != 0) {
-            --g_terminal.pending_;
-            if (HasMode(kLocalEcho)) {
-                if (HasMode(kLocalEchoErase)) {
-                    Put('\b');
-                    Put(' ');
-                    Put('\b');
+void ReceiveCanonical(Terminal& terminal, uint8_t byte) noexcept {
+    if (IsChar(terminal, kEraseChar, byte)) {
+        if (terminal.pending_ != 0) {
+            --terminal.pending_;
+            if (HasMode(terminal, kLocalEcho)) {
+                if (HasMode(terminal, kLocalEchoErase)) {
+                    Put(terminal, '\b');
+                    Put(terminal, ' ');
+                    Put(terminal, '\b');
                 } else {
-                    Put(byte);
+                    Put(terminal, byte);
                 }
             }
         }
         return;
     }
-    if (IsChar(kKillChar, byte)) {
-        g_terminal.pending_ = 0;
-        if (HasMode(kLocalEcho)) {
-            Put(HasMode(kLocalEchoKill) ? '\n' : byte);
+    if (IsChar(terminal, kKillChar, byte)) {
+        terminal.pending_ = 0;
+        if (HasMode(terminal, kLocalEcho)) {
+            Put(terminal, HasMode(terminal, kLocalEchoKill) ? '\n' : byte);
         }
         return;
     }
-    if (IsChar(kEofChar, byte)) {
-        CommitLine(true, true);
+    if (IsChar(terminal, kEofChar, byte)) {
+        CommitLine(terminal, true, true);
         return;
     }
-    const bool end = byte == '\n' || IsChar(kEolChar, byte) ||
-                     (HasMode(kLocalExtended) && IsChar(kSecondEolChar, byte));
+    const bool end = byte == '\n' || IsChar(terminal, kEolChar, byte) ||
+                     (HasMode(terminal, kLocalExtended) && IsChar(terminal, kSecondEolChar, byte));
     // Leave room for the line terminator even when the user types a full line.
-    if (g_terminal.count_ + g_terminal.pending_ >= kInputCapacity - (end ? 0 : 1)) {
+    if (terminal.count_ + terminal.pending_ >= kInputCapacity - (end ? 0 : 1)) {
         return;
     }
-    g_terminal.line_[g_terminal.pending_++] = byte;
-    if (HasMode(kLocalEcho) || (byte == '\n' && HasMode(kLocalEchoNl))) {
-        Put(byte);
+    terminal.line_[terminal.pending_++] = byte;
+    if (HasMode(terminal, kLocalEcho) || (byte == '\n' && HasMode(terminal, kLocalEchoNl))) {
+        Put(terminal, byte);
     }
     if (end) {
-        CommitLine(true);
+        CommitLine(terminal, true);
     }
 }
 
 /**
  * @brief Applies input translations and routes one byte through the configured discipline.
- * @param byte Received UART byte.
+ * @param terminal Target line discipline.
+ * @param byte Received serial or pseudoterminal input byte.
  */
-void ReceiveByte(uint8_t byte) noexcept {
-    const unsigned input = g_terminal.attributes_.input_;
+void ReceiveByte(Terminal& terminal, uint8_t byte) noexcept {
+    const unsigned input = terminal.attributes_.input_;
     if ((input & kInputStrip) != 0) {
         byte &= 0x7f;
     }
@@ -242,28 +213,29 @@ void ReceiveByte(uint8_t byte) noexcept {
     } else if (byte == '\n' && (input & kInputNlToCr) != 0) {
         byte = '\r';
     }
-    if (InterpretSignal(byte)) {
+    if (InterpretSignal(terminal, byte)) {
         return;
     }
-    if (HasMode(kLocalCanonical)) {
-        ReceiveCanonical(byte);
+    if (HasMode(terminal, kLocalCanonical)) {
+        ReceiveCanonical(terminal, byte);
     } else {
-        Queue(byte);
-        if (HasMode(kLocalEcho)) {
-            Put(byte);
+        Queue(terminal, byte);
+        if (HasMode(terminal, kLocalEcho)) {
+            Put(terminal, byte);
         }
     }
 }
 
 /**
  * @brief Enforces controlling-terminal access when the caller is in a background group.
+ * @param terminal Target line discipline.
  * @param thread Thread requesting terminal I/O or a settings change.
  * @param signal SIGTTIN or SIGTTOU.
  * @return Zero when allowed, EIO or the internal I/O wait marker.
  */
-int BackgroundAccess(Thread& thread, unsigned signal) noexcept {
+int BackgroundAccess(const Terminal& terminal, Thread& thread, unsigned signal) noexcept {
     const Process& process = *thread.process_;
-    if (process.session_ != g_terminal.session_ || process.group_ == g_terminal.foreground_) {
+    if (process.session_ != terminal.session_ || process.group_ == terminal.foreground_) {
         return 0;
     }
     if ((thread.signal_mask_ & SignalBit(signal)) != 0 || IgnoresSignal(process, signal)) {
@@ -278,15 +250,16 @@ int BackgroundAccess(Thread& thread, unsigned signal) noexcept {
 
 /**
  * @brief Applies the four POSIX noncanonical completion rules.
+ * @param terminal Target line discipline.
  * @param thread Caller holding the current deadline.
  * @param limit Greatest number of bytes this read can return.
  * @return True when a raw read can complete now.
  */
-bool RawReadReady(Thread& thread, size_t limit) noexcept {
-    const auto&    chars       = g_terminal.attributes_.chars_;
+bool RawReadReady(const Terminal& terminal, Thread& thread, size_t limit) noexcept {
+    const auto&    chars       = terminal.attributes_.chars_;
     const unsigned minimum     = chars[kMinChar] < limit ? chars[kMinChar] : limit;
     const unsigned deciseconds = chars[kTimeChar];
-    const unsigned count       = g_terminal.count_;
+    const unsigned count       = terminal.count_;
     if (deciseconds == 0) {
         return count >= minimum;
     }
@@ -302,78 +275,128 @@ bool RawReadReady(Thread& thread, size_t limit) noexcept {
     const uint64_t interval = (CounterInterval(deciseconds) + 9) / 10;
     if (thread.deadline_ == 0) {
         thread.deadline_ = now + interval;
-    } else if (minimum != 0 && g_terminal.input_tick_ + interval > thread.deadline_) {
-        thread.deadline_ = g_terminal.input_tick_ + interval;
+    } else if (minimum != 0 && terminal.input_tick_ + interval > thread.deadline_) {
+        thread.deadline_ = terminal.input_tick_ + interval;
     }
     return now >= thread.deadline_;
 }
 
 /**
  * @brief Counts bytes visible through the current input mode.
+ * @param terminal Target line discipline.
  * @return Readable data byte count, excluding empty EOF records.
  */
-unsigned ReadableBytes() noexcept {
+unsigned ReadableBytes(const Terminal& terminal) noexcept {
     unsigned bytes = 0;
-    for (unsigned index = 0; index < g_terminal.count_; ++index) {
-        bytes += g_terminal.input_[(g_terminal.head_ + index) % kInputCapacity] != kEmptyEof;
+    for (unsigned index = 0; index < terminal.count_; ++index) {
+        bytes += terminal.input_[(terminal.head_ + index) % kInputCapacity] != kEmptyEof;
     }
     return bytes;
 }
 
 /**
  * @brief Installs new terminal settings without discarding unread data implicitly.
+ * @param terminal Target line discipline.
  * @param attributes Validated attributes.
  * @param flush True when TCSETSF requested input discard.
  */
-void SetAttributes(const TerminalAttributes& attributes, bool flush) noexcept {
+void SetAttributes(Terminal& terminal, const TerminalAttributes& attributes, bool flush) noexcept {
     if (flush) {
-        FlushInput();
-    } else if (HasMode(kLocalCanonical) && (attributes.local_ & kLocalCanonical) == 0) {
-        CommitLine(false);
+        FlushInput(terminal);
+    } else if (HasMode(terminal, kLocalCanonical) && (attributes.local_ & kLocalCanonical) == 0) {
+        CommitLine(terminal, false);
         // A canonical EOF is an input action, not a byte that survives into raw mode.
         unsigned retained = 0;
-        for (unsigned index = 0; index < g_terminal.count_; ++index) {
-            const unsigned entry = g_terminal.input_[(g_terminal.head_ + index) % kInputCapacity];
+        for (unsigned index = 0; index < terminal.count_; ++index) {
+            const unsigned entry = terminal.input_[(terminal.head_ + index) % kInputCapacity];
             if (entry != kEmptyEof) {
-                g_terminal.input_[(g_terminal.head_ + retained++) % kInputCapacity] =
+                terminal.input_[(terminal.head_ + retained++) % kInputCapacity] =
                     static_cast<uint8_t>(entry);
             }
         }
-        g_terminal.count_ = retained;
+        terminal.count_ = retained;
     }
-    g_terminal.attributes_ = attributes;
+    terminal.attributes_ = attributes;
     WakeIo();
 }
 
 }  // namespace
 
 /**
- * @brief Resets software settings and gives the first user group the terminal.
- * @param leader Session and foreground group ID.
+ * @brief Initializes default serial byte mode or interactive pseudoterminal mode.
+ * @param terminal Line discipline to reset.
+ * @param pseudo True for a pseudoterminal.
  */
-void BeginTerminalSession(unsigned leader) noexcept {
-    FlushInput();
-    g_terminal.session_    = leader;
-    g_terminal.foreground_ = leader;
-    // The bundled shell does its own raw input and echo. Programs can opt into canonical mode.
-    g_terminal.attributes_ = {
-        0,
+void InitializeLine(Terminal& terminal, bool pseudo) noexcept {
+    FlushInput(terminal);
+    terminal.session_     = 0;
+    terminal.foreground_  = 0;
+    terminal.geometry_[0] = 24;
+    terminal.geometry_[1] = 80;
+    terminal.geometry_[2] = 0;
+    terminal.geometry_[3] = 0;
+    terminal.attributes_  = {
+        pseudo ? kInputCrToNl : 0,
         kOutputPost | kOutputNlToCrNl,
         kLineControl,
-        0,
+        pseudo ? kLocalSignals | kLocalCanonical | kLocalEcho | kLocalEchoErase | kLocalEchoKill |
+                     kLocalExtended
+               : 0,
         0,
         {3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26}
+    };
+}
+
+/**
+ * @brief Attaches the UART to an initial user process and its foreground group.
+ * @param leader Session leader and initial foreground group ID.
+ */
+void BeginTerminalSession(unsigned leader) noexcept {
+    InitializeLine(g_terminal, false);
+    g_terminal.session_    = leader;
+    g_terminal.foreground_ = leader;
+    g_terminal.emit_       = [](void*, const uint8_t* bytes, size_t count) noexcept {
+        for (size_t index = 0; index < count; ++index) {
+            WriteConsoleByte(bytes[index]);
+        }
+        return true;
     };
     ArmConsoleInterrupt();
 }
 
 /**
- * @brief Discards session-owned input when returning to the kernel shell.
+ * @brief Gets the session controlling the serial console.
+ * @return Session ID or zero when the kernel shell owns the console.
+ */
+unsigned SerialSession() noexcept {
+    return g_terminal.session_;
+}
+
+/**
+ * @brief Receives a device byte and applies the active line settings.
+ * @param terminal Destination line discipline.
+ * @param byte Byte from the input device or master.
+ */
+void ReceiveLineByte(Terminal& terminal, uint8_t byte) noexcept {
+    ReceiveByte(terminal, byte);
+}
+
+/**
+ * @brief Tests whether at least one input byte can be accepted.
+ * @param terminal Destination line discipline.
+ * @return True when input has queue space.
+ */
+bool LineAcceptsInput(const Terminal& terminal) noexcept {
+    return terminal.count_ < kInputCapacity;
+}
+
+/**
+ * @brief Releases the terminal before the kernel shell resumes.
  */
 void EndTerminalSession() noexcept {
     g_terminal.session_    = 0;
     g_terminal.foreground_ = 0;
-    FlushInput();
+    FlushInput(g_terminal);
 }
 
 /**
@@ -389,7 +412,7 @@ void ReceiveTerminalInterrupt() noexcept {
         if (value < 0) {
             break;
         }
-        ReceiveByte(static_cast<uint8_t>(value));
+        ReceiveByte(g_terminal, static_cast<uint8_t>(value));
     }
     ArmConsoleInterrupt();
     if (received != 0) {
@@ -398,39 +421,46 @@ void ReceiveTerminalInterrupt() noexcept {
 }
 
 /**
- * @brief Reports read readiness for select and poll.
- * @return True for a complete canonical record or enough noncanonical data.
+ * @brief Checks canonical records or noncanonical read thresholds.
+ * @param terminal Source line discipline.
+ * @return True when a read is ready.
  */
-bool TerminalReadable() noexcept {
-    ReceiveTerminalInterrupt();
-    if (HasMode(kLocalCanonical)) {
-        return g_terminal.count_ != 0;
+bool LineReadable(const Terminal& terminal) noexcept {
+    if (HasMode(terminal, kLocalCanonical)) {
+        return terminal.count_ != 0;
     }
-    const auto&    chars     = g_terminal.attributes_.chars_;
+    const auto&    chars     = terminal.attributes_.chars_;
     const unsigned threshold = chars[kTimeChar] == 0 && chars[kMinChar] != 0 ? chars[kMinChar] : 1;
-    return g_terminal.count_ >= threshold;
+    return terminal.count_ >= threshold;
 }
 
 /**
- * @brief Reads one record or a bounded raw byte sequence.
- * @param thread Current process and timeout owner.
+ * @brief Reads from a terminal's input queue.
+ * @param terminal Source line discipline.
+ * @param thread Calling thread and timeout state.
  * @param output User destination.
- * @param size Requested byte count.
+ * @param size Requested bytes.
  * @param nonblocking True for O_NONBLOCK.
- * @return Number of bytes copied, zero at EOF or timeout, an error or the I/O wait marker.
+ * @param hungUp True when no further input can arrive.
+ * @return Read byte count, EOF, a negative error or the I/O wait marker.
  */
-int64_t ReadTerminal(Thread& thread, uintptr_t output, size_t size, bool nonblocking) noexcept {
-    if (size == 0) {
+int64_t ReadLineInput(
+    Terminal& terminal,
+    Thread&   thread,
+    uintptr_t output,
+    size_t    size,
+    bool      nonblocking,
+    bool      hungUp) noexcept {
+    if (size == 0 || (hungUp && terminal.count_ == 0)) {
         return 0;
     }
-    if (const int status = BackgroundAccess(thread, kSigTtin); status != 0) {
+    if (const int status = BackgroundAccess(terminal, thread, kSigTtin); status != 0) {
         return status;
     }
-    ReceiveTerminalInterrupt();
-    const bool   canonical = HasMode(kLocalCanonical);
+    const bool   canonical = HasMode(terminal, kLocalCanonical);
     const size_t limit     = size < kTransferSize ? size : kTransferSize;
-    const bool   ready =
-        canonical || nonblocking ? g_terminal.count_ != 0 : RawReadReady(thread, limit);
+    const bool   ready     = canonical || nonblocking || hungUp ? terminal.count_ != 0
+                                                                : RawReadReady(terminal, thread, limit);
     if (!ready) {
         return nonblocking ? -kAgain : kWaitForIo;
     }
@@ -438,8 +468,8 @@ int64_t ReadTerminal(Thread& thread, uintptr_t output, size_t size, bool nonbloc
     uint8_t  bytes[kTransferSize];
     size_t   copied = 0;
     unsigned used   = 0;
-    while (used < g_terminal.count_ && copied < limit) {
-        const unsigned entry = g_terminal.input_[(g_terminal.head_ + used) % kInputCapacity];
+    while (used < terminal.count_ && copied < limit) {
+        const unsigned entry = terminal.input_[(terminal.head_ + used) % kInputCapacity];
         if (entry == kEmptyEof) {
             used += copied == 0;
             break;
@@ -453,21 +483,31 @@ int64_t ReadTerminal(Thread& thread, uintptr_t output, size_t size, bool nonbloc
     if (!thread.process_->space_.Write(output, bytes, copied)) {
         return -kFault;
     }
-    g_terminal.head_ = (g_terminal.head_ + used) % kInputCapacity;
-    g_terminal.count_ -= used;
+    terminal.head_ = (terminal.head_ + used) % kInputCapacity;
+    terminal.count_ -= used;
     return copied;
 }
 
 /**
- * @brief Emits user bytes subject to background output policy.
- * @param thread Calling process.
- * @param input User input bytes.
- * @param size Requested byte count.
- * @return Count, error or blocking marker.
+ * @brief Routes user output through the terminal settings.
+ * @param terminal Destination line discipline.
+ * @param thread Calling thread.
+ * @param input User source.
+ * @param size Requested bytes.
+ * @param nonblocking True for O_NONBLOCK.
+ * @return Consumed byte count, a negative error or the I/O wait marker.
  */
-int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size) noexcept {
-    if (size != 0 && HasMode(kLocalStopOutput)) {
-        if (const int status = BackgroundAccess(thread, kSigTtou); status != 0) {
+int64_t WriteLineOutput(
+    Terminal& terminal,
+    Thread&   thread,
+    uintptr_t input,
+    size_t    size,
+    bool      nonblocking) noexcept {
+    if (size == 0) {
+        return 0;
+    }
+    if (HasMode(terminal, kLocalStopOutput)) {
+        if (const int status = BackgroundAccess(terminal, thread, kSigTtou); status != 0) {
             return status;
         }
     }
@@ -476,54 +516,101 @@ int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size) noexcept {
     if (!thread.process_->space_.Read(bytes, input, length)) {
         return -kFault;
     }
-    for (size_t index = 0; index < length; ++index) {
-        Put(bytes[index]);
+    size_t index = 0;
+    while (index < length && Put(terminal, bytes[index])) {
+        ++index;
     }
-    return length;
+    return index != 0 ? static_cast<int64_t>(index) : (nonblocking ? -kAgain : kWaitForIo);
 }
 
 /**
- * @brief Checks ioctl arguments and transfers terminal state.
- * @param thread Calling thread and owner of the user buffers.
- * @param args File descriptor, operation and pointer or integer.
- * @return Signed syscall result.
+ * @brief Queries whether a terminal descriptor can be read.
+ * @return Readable byte sequence or canonical EOF is pending.
  */
-int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
-    Process&             process    = *thread.process_;
-    const DescriptorKind descriptor = GetDescriptor(process, args[0]);
-    if (descriptor == DescriptorKind::FREE) {
-        return -kBadDescriptor;
-    }
-    if (descriptor != DescriptorKind::CONSOLE_IN && descriptor != DescriptorKind::CONSOLE_OUT) {
-        return -kNotTty;
-    }
+bool TerminalReadable() noexcept {
+    ReceiveTerminalInterrupt();
+    return LineReadable(g_terminal);
+}
 
-    AddressSpace&   space   = process.space_;
-    const uint64_t  request = args[1];
-    const uintptr_t value   = args[2];
+/**
+ * @brief Routes a process descriptor's read to the terminal.
+ * @param thread Calling thread and owner of the restartable timeout.
+ * @param output Writable user buffer.
+ * @param size Requested byte count.
+ * @param nonblocking True for a descriptor with O_NONBLOCK.
+ * @return Bytes copied, EOF, a negative error or the internal I/O wait marker.
+ */
+int64_t ReadTerminal(Thread& thread, uintptr_t output, size_t size, bool nonblocking) noexcept {
+    ReceiveTerminalInterrupt();
+    return ReadLineInput(g_terminal, thread, output, size, nonblocking);
+}
+
+/**
+ * @brief Sends process bytes through the terminal output discipline.
+ * @param thread Calling thread.
+ * @param input Source user buffer.
+ * @param size Number of bytes to send.
+ * @return Bytes consumed, an error or the internal I/O wait marker.
+ */
+int64_t WriteTerminal(Thread& thread, uintptr_t input, size_t size) noexcept {
+    return WriteLineOutput(g_terminal, thread, input, size, false);
+}
+
+/**
+ * @brief Applies line discipline and window ioctls.
+ * @param terminal Target line discipline.
+ * @param thread Calling thread.
+ * @param request Terminal ioctl number.
+ * @param value User pointer or immediate argument.
+ * @param master True when invoked through the pseudoterminal master.
+ * @return Zero, a negative error or the I/O wait marker.
+ */
+int64_t ControlLine(
+    Terminal& terminal,
+    Thread&   thread,
+    uint64_t  request,
+    uintptr_t value,
+    bool      master) noexcept {
+    Process&      process = *thread.process_;
+    AddressSpace& space   = process.space_;
     if (request == kTcGet) {
-        return space.Write(value, &g_terminal.attributes_, sizeof(TerminalAttributes)) ? 0
-                                                                                       : -kFault;
+        return space.Write(value, &terminal.attributes_, sizeof(TerminalAttributes)) ? 0 : -kFault;
     }
     if (request == kTtyGetSize) {
-        constexpr uint16_t geometry[] = {24, 80, 0, 0};
-        return space.Write(value, geometry, sizeof(geometry)) ? 0 : -kFault;
+        return space.Write(value, terminal.geometry_, sizeof(terminal.geometry_)) ? 0 : -kFault;
+    }
+    if (request == kTtySetSize) {
+        uint16_t geometry[4];
+        if (!space.Read(geometry, value, sizeof(geometry))) {
+            return -kFault;
+        }
+        bool changed = false;
+        for (unsigned index = 0; index < 4; ++index) {
+            changed |= terminal.geometry_[index] != geometry[index];
+            terminal.geometry_[index] = geometry[index];
+        }
+        if (changed && terminal.session_ != 0) {
+            constexpr unsigned kSigWinch = 28;
+            SignalTerminalGroup(terminal.session_, terminal.foreground_, kSigWinch);
+        }
+        return 0;
     }
     if (request == kTtyBytes) {
-        ReceiveTerminalInterrupt();
-        const int bytes = static_cast<int>(ReadableBytes());
+        const int bytes = static_cast<int>(ReadableBytes(terminal));
         return space.Write(value, &bytes, sizeof(bytes)) ? 0 : -kFault;
     }
     if (request == kTtyGetGroup || request == kTtyGetSession || request == kTtySetGroup) {
-        if (process.session_ != g_terminal.session_ || g_terminal.session_ == 0) {
+        if (terminal.session_ == 0 || (!master && process.session_ != terminal.session_)) {
             return -kNotTty;
         }
         if (request != kTtySetGroup) {
-            const unsigned id =
-                request == kTtyGetGroup ? g_terminal.foreground_ : g_terminal.session_;
+            const unsigned id = request == kTtyGetGroup ? terminal.foreground_ : terminal.session_;
             return space.Write(value, &id, sizeof(id)) ? 0 : -kFault;
         }
-        if (const int status = BackgroundAccess(thread, kSigTtou); status != 0) {
+        if (process.session_ != terminal.session_) {
+            return -kNotTty;
+        }
+        if (const int status = BackgroundAccess(terminal, thread, kSigTtou); status != 0) {
             return status;
         }
         int group;
@@ -533,10 +620,10 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
         if (group <= 0) {
             return -kInvalid;
         }
-        if (!TerminalGroupExists(g_terminal.session_, static_cast<unsigned>(group))) {
+        if (!TerminalGroupExists(terminal.session_, static_cast<unsigned>(group))) {
             return -kPermission;
         }
-        g_terminal.foreground_ = static_cast<unsigned>(group);
+        terminal.foreground_ = static_cast<unsigned>(group);
         WakeIo();
         return 0;
     }
@@ -545,7 +632,7 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
         request != kTcFlush && request != kTcBreak) {
         return -kNotTty;
     }
-    if (const int status = BackgroundAccess(thread, kSigTtou); status != 0) {
+    if (const int status = BackgroundAccess(terminal, thread, kSigTtou); status != 0) {
         return status;
     }
     if (request == kTcFlush) {
@@ -553,8 +640,8 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
             return -kInvalid;
         }
         if (value != 1) {
-            ReceiveTerminalInterrupt();
-            FlushInput();
+            FlushInput(terminal);
+            WakeIo();
         }
         return 0;
     }
@@ -562,7 +649,9 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
         if (value != 1) {
             return -kUnsupported;
         }
-        DrainVirtConsole();
+        if (&terminal == &g_terminal) {
+            DrainVirtConsole();
+        }
         return 0;
     }
 
@@ -570,15 +659,42 @@ int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
     if (!space.Read(&attributes, value, sizeof(attributes))) {
         return -kFault;
     }
-    if (attributes.line_ != 0 || attributes.control_ != kLineControl) {
+    if (attributes.line_ != 0 ||
+        (&terminal == &g_terminal && attributes.control_ != kLineControl)) {
         return -kUnsupported;
     }
-    if (request != kTcSet) {
+    if (request != kTcSet && &terminal == &g_terminal) {
         DrainVirtConsole();
     }
-    ReceiveTerminalInterrupt();
-    SetAttributes(attributes, request == kTcSetFlush);
+    SetAttributes(terminal, attributes, request == kTcSetFlush);
     return 0;
+}
+
+/**
+ * @brief Handles native and Linux-compatible serial terminal requests.
+ * @param thread Calling thread.
+ * @param args Descriptor number, request and scalar value or user pointer.
+ * @return Zero, a negative ABI error or the internal I/O wait marker.
+ */
+int64_t ControlTerminal(Thread& thread, const uint64_t* args) noexcept {
+    const Descriptor* slot = ResolveDescriptor(*thread.process_, args[0]);
+    if (slot == nullptr) {
+        return -kBadDescriptor;
+    }
+    const OpenDescription& description = *slot->Get();
+    if (description.kind_ == DescriptorKind::PTY_MASTER ||
+        description.kind_ == DescriptorKind::PTY_SLAVE) {
+        return ControlPty(thread, description, args[1], args[2]);
+    }
+    if (description.kind_ != DescriptorKind::CONSOLE_IN &&
+        description.kind_ != DescriptorKind::CONSOLE_OUT) {
+        return -kNotTty;
+    }
+    if (args[1] == kTtyBytes || args[1] == kTcFlush || args[1] == kTcSet ||
+        args[1] == kTcSetDrain || args[1] == kTcSetFlush) {
+        ReceiveTerminalInterrupt();
+    }
+    return ControlLine(g_terminal, thread, args[1], args[2], false);
 }
 
 }  // namespace XOS::MiniOS::Detail

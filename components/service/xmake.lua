@@ -89,6 +89,9 @@ target("service")
     end
     add_defines("XOS_SERVICE_NATIVE_SSH=" .. (ssh and "1" or "0"))
     add_defines("XOS_SERVICE_NATIVE_TLS=" .. (tls and "1" or "0"))
+    if tls or ssh then
+        add_files("identity-bytes.cc")
+    end
     if apple_security and (tls or ssh) then
         add_files("backend/macos/identity.cc")
         add_frameworks("Security", "CoreFoundation", {public = true})
@@ -126,13 +129,13 @@ target("service")
         add_syslinks("ws2_32", {public = true})
         add_files("backend/windows/iocp.cc")
     elseif epoll or kqueue or posix then
-        add_files("backend/posix/backend.cc")
+        add_files("backend/posix/backend.cc", "backend/posix/poll.cc")
         if epoll then
+            add_defines("XOS_SERVICE_NATIVE_READINESS")
             add_files("backend/linux/epoll.cc")
         elseif kqueue then
+            add_defines("XOS_SERVICE_NATIVE_READINESS")
             add_files("backend/macos/kqueue.cc")
-        else
-            add_files("backend/posix/poll.cc")
         end
         if targets_os("solaris", "illumos") then
             add_syslinks("socket", "nsl", {public = true})

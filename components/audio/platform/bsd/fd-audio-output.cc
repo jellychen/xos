@@ -169,11 +169,12 @@ private:
                 continue;
             }
             if (pending.empty()) {
-                Render(samples);
+                Mix(samples);
                 pending = std::as_bytes(std::span(samples));
             }
             const auto submitted = write(device_, pending.data(), pending.size());
             if (submitted > 0) {
+                ReportSubmission();
                 pending = pending.subspan(static_cast<std::size_t>(submitted));
             } else if (submitted == 0) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));

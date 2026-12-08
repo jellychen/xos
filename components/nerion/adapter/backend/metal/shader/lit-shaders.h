@@ -7,12 +7,14 @@
 #define NXR_ADAPTER_METAL_LIT_SHADERS_H
 
 #include "lit-shading.h"
+#include "normal-shaders.h"
 #include "lit-varying-msl.h"
 #include "shadow-shading.h"
 #include "../../../scene-lighting.h"
 #include "../../../matcap-shading.h"
 #include "../../../toon-shading.h"
 #include "../../../punctual-light-shading.h"
+#include "../../../rect-area-shading.h"
 #include "../../../pbr-shading.h"
 #include "../../../transmission-shading.h"
 #include "../../../shadow-uniforms.h"
@@ -35,6 +37,10 @@ inline std::string MetalLitShaderSource() {
 #include <metal_interpolate>
 #endif
 #define NXR_CONSTANT constant
+#define NXR_AREA_PARAMETERS constant uint* areaWords,
+#define NXR_AREA_ARGUMENTS areaWords,
+#define NXR_AREA_VIEW constant Lighting& lighting,
+#define NXR_AREA_ACCUMULATOR thread float3&
 #define NXR_DX dfdx
 #define NXR_DY(value) (-dfdy(value))
 #define NXR_SAMPLE(map,coord) (map.sample(map##Sampler,coord))
@@ -111,6 +117,19 @@ constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
         .append(matcapShading)
         .append(toonShading)
         .append(punctualLightShading)
+        .append(R"msl(
+float4 NxrAreaMatrix(constant uint* areaWords, int index) {
+    int word = index * 2;
+    return float4(float2(as_type<half2>(areaWords[word])),
+                  float2(as_type<half2>(areaWords[word + 1])));
+}
+
+float2 NxrAreaFresnel(constant uint* areaWords, int index) {
+    return float2(as_type<half2>(areaWords[8192 + index]));
+}
+)msl")
+        .append(rectAreaShading)
+        .append(rectAreaContribution)
         .append(shadowLightingFunctions)
         .append(kShadowMaterialShading)
         .append(kDepthMaterialShading)
@@ -138,8 +157,8 @@ using LitFragmentVarying = LitVarying;
 // Emit the same world frame for either rigid instances or deformed standalone meshes.
 inline LitVarying NxrLitVertexOutput(
     float3 sourcePosition, float3 displaced, float3 normal, float3 tangent, float tangentSign,
-    float4 vertexColor, float4 uv01, float4 uv23, constant float4x4& transform,
-    constant float4x4& model, constant float4x4& normalMatrix, constant float4& heightControls,
+    float4 vertexColor, float4 uv01, float4 uv23, float4x4 transform,
+    float4x4 model, float4x4 normalMatrix, constant float4& heightControls,
     constant float4* uvRows, texture2d<float> displacementMap, sampler displacementSampler) {
     if (heightControls.w > 0.0 && dot(normal, normal) > 0.0) {
         float2 displacementUv = NxrTextureUv(uv01, uv23, uvRows[10], uvRows[11]);
@@ -209,11 +228,11 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
                             device const packed_float2* secondary [[buffer(11)]],
                             device const packed_float4* colors [[buffer(12)]],
                             constant float4* uvRows [[buffer(13)]],
-                            constant NxrRasterInstance* instances [[buffer(14)]],
+                            device const NxrRasterInstance* instances [[buffer(14)]],
                             texture2d<float> displacementMap [[texture(0)]],
                             sampler displacementSampler [[sampler(0)]]) {
     const Vertex v = vertices[index];
-    constant NxrRasterInstance& placement = instances[instance];
+    device const NxrRasterInstance& placement = instances[instance];
     float3 position = float3(v.position);
     float3 normal = float3(v.normal);
     float3 tangent = float3(v.tangent.xyz);
@@ -259,6 +278,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
 }
 
 )msl");
+    source.append(metalNormalShaders);
     // Both entry points evaluate the same textures, deformed normals, and lighting.
     constexpr std::string_view fragmentParameters = R"msl(
 (LitFragmentVarying input [[stage_in]], bool front [[front_facing]],
@@ -267,6 +287,7 @@ fragment void ShadowMask(LitVarying input [[stage_in]],
                             constant NxrRasterMaterial& rasterMaterial [[buffer(5)]],
                             constant float4x4& normalMatrix [[buffer(2)]],
                             constant ShadowData& shadowData [[buffer(3), function_constant(nxrReceiveShadows)]],
+                            constant uint* areaWords [[buffer(6)]],
                             texture2d<float> baseMap [[texture(0)]],
                             texture2d<float> propertyMap [[texture(1)]],
                             texture2d<float> surfaceMap [[texture(2)]],

@@ -313,7 +313,8 @@ TemporaryDirectory(const NameOptions& options, bool ignoreCleanupErrors, bool de
                         options.suffix_,
                         deleteOnDestruction,
                         ignoreCleanupErrors)
-                  : Result<XOS::Common::TemporaryDirectory, std::error_code>::Failure(parent.GetError());
+                  : Result<XOS::Common::TemporaryDirectory, std::error_code>::Failure(
+                        parent.GetError());
 }
 
 /**

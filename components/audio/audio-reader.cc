@@ -9,8 +9,9 @@
 #include "audio-task.h"
 #include "ffmpeg.h"
 #include "http-audio-source.h"
+#include "../../common/files/file.h"
 #include <net/core/error.h>
-#include <net/protocol/http/http-downloader.h>
+#include <net/protocol/http/downloader.h>
 #if !defined(NXR_NET_NATIVE_DOWNLOADS)
 #include <net/protocol/http/client.h>
 #endif
@@ -23,10 +24,10 @@ extern "C" {
 #include <cmath>
 #include <cstring>
 #include <exception>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <stdexcept>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 
@@ -220,15 +221,17 @@ public:
      * @param stop Signal that can interrupt subsequent probing and reads.
      */
     Impl(const std::filesystem::path& path, Net::StopToken stop) : length_(-1), stop_(stop) {
-        // Local media uses seekable files. Avoid opening special files that can block indefinitely.
-        std::error_code error;
-        if (std::filesystem::is_regular_file(path, error)) {
-            file_.open(path, std::ios::binary | std::ios::ate);
-            length_ = file_.tellg();
-            if (length_ > 0) {
-                file_.seekg(0);
-            }
+        // Check the opened handle so a path change cannot turn a regular file into a blocking pipe.
+        auto file = Common::File::Open(path);
+        if (!file) {
+            throw std::system_error(file.GetError(), "Open audio input file");
         }
+        file_       = std::move(file).GetValue();
+        auto length = file_.GetLength();
+        if (!length) {
+            throw std::system_error(length.GetError(), "Get audio input file length");
+        }
+        length_ = length.GetValue();
     }
 
     /**
@@ -1033,17 +1036,23 @@ private:
             return AVERROR_EOF;
         }
 
+        const auto block = bytes.first(count);
         if (http_) {
-            count = http_->Read(cursor_, bytes.first(count));
+            count = http_->Read(cursor_, block);
         } else if (read_) {
-            const auto copied = read_(static_cast<std::uint64_t>(cursor_), bytes.first(count));
+            const auto copied = read_(static_cast<std::uint64_t>(cursor_), block);
             if (copied == 0 || copied > count) {
                 throw std::runtime_error("Audio byte source returned an invalid read size");
             }
             count = copied;
-        } else if (file_.is_open()) {
-            if (!file_.read(
-                    reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(count))) {
+        } else if (file_) {
+            const auto result = file_.ReadAtBestEffort(
+                cursor_, std::span(reinterpret_cast<std::uint8_t*>(block.data()), count));
+            if (result.error_) {
+                throw std::system_error(result.error_, "Read audio input file");
+            }
+            // The source changed after its size was recorded.
+            if (!result.IsComplete(count)) {
                 return AVERROR(EIO);
             }
         } else {
@@ -1078,23 +1087,15 @@ private:
             return AVERROR(EINVAL);
         }
 
-        // Net and memory sources only need a cursor. Files also need their stream repositioned.
-        const auto position = base + offset;
-        if (reader.file_.is_open()) {
-            reader.file_.clear();
-            reader.file_.seekg(position);
-            if (!reader.file_) {
-                return AVERROR(EIO);
-            }
-        }
-        reader.cursor_ = position;
-        return position;
+        // All sources are read at explicit offsets.
+        reader.cursor_ = base + offset;
+        return reader.cursor_;
     }
 
     /**
      * @brief The active source: local file, borrowed memory, or a Net byte window.
      */
-    std::ifstream                            file_;
+    Common::File                             file_;
     std::span<const std::byte>               data_;
     std::unique_ptr<Detail::HttpAudioSource> http_;
     AudioReadBytes                           read_;

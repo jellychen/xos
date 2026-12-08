@@ -13,11 +13,11 @@
 namespace XOS::Service::Detail {
 
 /**
- * @brief Reports one completed operation, with ownership of received bytes.
+ * @brief Reports a transport completion or partial progress, with ownership of received bytes.
  */
 struct IoEvent {
     /**
-     * @brief Distinguishes timeouts from completed socket operations.
+     * @brief Distinguishes timeouts, progress, and completed socket operations.
      */
     enum class Kind {
         /**
@@ -32,6 +32,10 @@ struct IoEvent {
          * @brief A stream or datagram socket received data.
          */
         READ,
+        /**
+         * @brief A stream sent some bytes and still owns the submitted write.
+         */
+        WRITE_PROGRESS,
         /**
          * @brief The complete submitted payload was sent.
          */

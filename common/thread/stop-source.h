@@ -147,9 +147,8 @@ public:
             callback->Invoke();
             lock.lock();
             callback->caller_ = {};
-            state->finished_.notify_all();
 
-            // Destroy the callable outside the mutex in case it owns other registrations.
+            // Publish completion on unlock, then dispose captures outside the state mutex.
             lock.unlock();
             callback.reset();
             lock.lock();

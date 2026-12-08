@@ -18,6 +18,15 @@
 #include <unwind.h>
 #endif
 
+// Preserve the frame skipped by each capture function across optimization levels.
+#if defined(_MSC_VER)
+#define COMMON_STACK_TRACE_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define COMMON_STACK_TRACE_NOINLINE [[gnu::noinline]]
+#else
+#define COMMON_STACK_TRACE_NOINLINE
+#endif
+
 namespace XOS::Common {
 namespace {
 
@@ -31,9 +40,18 @@ constexpr std::size_t kMaxFrames = 128;
  * @brief Holds the caller's output and skip count during native unwinding.
  */
 struct StackCapture {
-    std::span<std::uintptr_t> output_;   ///< Writable range supplied by the caller.
-    std::size_t               to_skip_;  ///< Leading native frames to omit.
-    std::size_t               written_;  ///< Number of addresses already stored.
+    /**
+     * @brief Writable range supplied by the caller.
+     */
+    std::span<std::uintptr_t> output_;
+    /**
+     * @brief Leading native frames to omit.
+     */
+    std::size_t to_skip_;
+    /**
+     * @brief Number of addresses already stored.
+     */
+    std::size_t written_;
 };
 
 /**
@@ -65,13 +83,8 @@ _Unwind_Reason_Code VisitFrame(_Unwind_Context* context, void* argument) noexcep
  * @param skip Additional frames to omit.
  * @return Number of valid addresses stored.
  */
-#if defined(_MSC_VER)
-__declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
-[[gnu::noinline]]
-#endif
-std::size_t
-CaptureStackTrace(std::span<std::uintptr_t> output, std::size_t skip) noexcept {
+COMMON_STACK_TRACE_NOINLINE
+std::size_t CaptureStackTrace(std::span<std::uintptr_t> output, std::size_t skip) noexcept {
     if (output.empty() || skip >= kMaxFrames - 1) {
         return 0;
     }
@@ -113,13 +126,10 @@ CaptureStackTrace(std::span<std::uintptr_t> output, std::size_t skip) noexcept {
  * @param skip Additional frames to omit.
  * @return Frame count or operation_not_supported.
  */
-#if defined(_MSC_VER)
-__declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
-[[gnu::noinline]]
-#endif
-Result<std::size_t, std::errc>
-TryCaptureStackTrace(std::span<std::uintptr_t> output, std::size_t skip) noexcept {
+COMMON_STACK_TRACE_NOINLINE
+Result<std::size_t, std::errc> TryCaptureStackTrace(
+    std::span<std::uintptr_t> output,
+    std::size_t               skip) noexcept {
     using CaptureResult = Result<std::size_t, std::errc>;
 #if defined(_WIN32) || defined(COMMON_USE_UNWIND_BACKTRACE) || defined(COMMON_USE_EXECINFO)
     // Omit the adapter as well as the native capture routine.
@@ -132,3 +142,5 @@ TryCaptureStackTrace(std::span<std::uintptr_t> output, std::size_t skip) noexcep
 }
 
 }  // namespace XOS::Common
+
+#undef COMMON_STACK_TRACE_NOINLINE

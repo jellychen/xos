@@ -6,6 +6,9 @@
 #ifndef COMMON_TIME_CLOCK_H
 #define COMMON_TIME_CLOCK_H
 
+#include <absl/time/clock.h>
+#include <absl/time/time.h>
+
 #include <chrono>
 #include <cstdint>
 
@@ -21,7 +24,7 @@ using SystemTime = std::chrono::sys_time<std::chrono::milliseconds>;
  * @return System clock instant. Clock corrections can move this time backwards.
  */
 [[nodiscard]] inline SystemTime GetSystemTime() noexcept {
-    return std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+    return SystemTime(std::chrono::milliseconds(absl::ToUnixMillis(absl::Now())));
 }
 
 /**

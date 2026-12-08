@@ -105,20 +105,20 @@ static_assert(sizeof(WideLineUniforms) == 128);
     const auto&    style = draw.wide_line_;
     const auto&    tint  = style.color_;
     // Analytic coverage needs blending even on an opaque stroke. Keep authored alpha policy separate.
-    const bool     authoredAlpha = style.transparent_ || draw.material_.Opacity() < 1;
+    const bool     authoredAlpha = style.transparent_ || draw.Material().Opacity() < 1;
     const unsigned flags = unsigned(style.dashed_) | (unsigned(style.world_units_) << 1) |
                            (unsigned(style.vertex_colors_) << 2) |
                            (unsigned(authoredAlpha) << 3) |
                            (unsigned(lighting.eye_direction_.w != 0) << 4) |
                            (unsigned(style.antialias_) << 5) |
-                           (unsigned(!draw.material_.fog_) << 6) |
+                           (unsigned(!draw.Material().fog_) << 6) |
                            (unsigned(WideLineCanUseQuad(draw)) << 7) |
                            (unsigned(!draw.geometry_->WideLineHasJoins()) << 8) |
                            (unsigned(singleSample) << 9);
     const float width = style.world_units_ ? style.width_ : style.width_ * pass.pixel_ratio_;
     return {
         ShiftClip(draw.transform_, pass.clip_shift_),
-        {           tint.r_,             tint.g_,          tint.b_, tint.a_ * draw.material_.Opacity()},
+        {           tint.r_,             tint.g_,          tint.b_, tint.a_ * draw.Material().Opacity()},
         {1.0f / size.width_, 1.0f / size.height_,            width,                       float(flags)},
         { style.dash_scale_,  style.dash_offset_, style.dash_size_,                    style.gap_size_},
         lighting.line_projection_

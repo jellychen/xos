@@ -11,10 +11,26 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
 namespace Net::Detail {
+
+/**
+ * @brief Selects the interface for a link-local multicast request.
+ */
+struct DatagramMulticast {
+    /**
+     * @brief Optional numeric IPv4 address of the sending interface.
+     */
+    std::string_view ipv4_interface_;
+
+    /**
+     * @brief Native interface index for an IPv6 link-local destination.
+     */
+    std::uint32_t ipv6_interface_ = 0;
+};
 
 /**
  * @brief Owns a UDP socket for one numeric peer or one DHCP broadcast transaction.
@@ -28,12 +44,14 @@ public:
      * @param port Destination port.
      * @param localPort Optional local port, or zero to let the OS choose.
      * @param broadcast Whether to enable IPv4 broadcast and receive replies from any sender.
+     * @param multicast Optional route for a multicast request that accepts unicast replies.
      */
     Datagram(
-        std::string_view address,
-        std::uint16_t    port,
-        std::uint16_t    localPort = 0,
-        bool             broadcast = false);
+        std::string_view         address,
+        std::uint16_t            port,
+        std::uint16_t            localPort = 0,
+        bool                     broadcast = false,
+        const DatagramMulticast* multicast = nullptr);
 
     /**
      * @brief Release the socket.
@@ -53,6 +71,16 @@ public:
      * @throws Error If the socket fails.
      */
     [[nodiscard]] std::optional<std::string> TryReceive();
+
+    /**
+     * @brief Read one datagram into reusable caller storage without waiting.
+     * @param buffer Nonempty storage of at most 65,536 bytes.
+     * @return Borrowed payload until buffer reuse, an empty view for an empty or discarded
+     * oversized datagram, or an empty optional when more readiness is needed.
+     * @throws std::invalid_argument If the buffer size is invalid.
+     * @throws Error If the socket fails.
+     */
+    [[nodiscard]] std::optional<std::string_view> TryReceive(std::span<char> buffer);
 
     /**
      * @brief Borrow the native socket descriptor for polling.

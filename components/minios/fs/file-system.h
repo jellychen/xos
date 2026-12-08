@@ -32,7 +32,7 @@ DispatchFile(Process& process, Abi::Syscall call, const uint64_t* args) noexcept
  * @brief Borrows readable regular-file bytes for a private mapping.
  * @param process Owner of the descriptor.
  * @param fd File descriptor number.
- * @param bytes Borrowed contents. Use before returning to user mode.
+ * @param bytes Borrowed contents. Copy before mutating the file arena or returning to user mode.
  * @param size Readable extent in bytes.
  * @return Zero or a negated ABI error.
  */
@@ -43,7 +43,7 @@ GetFileMapping(const Process& process, uint64_t fd, const uint8_t*& bytes, size_
  * @brief Opens a regular executable through filesystem path resolution.
  * @param origin Starting directory inode for relative paths.
  * @param path NUL-terminated executable path.
- * @param executable Borrowed file view valid through the synchronous ELF load.
+ * @param executable Borrowed view for synchronous ELF loading before file mutations.
  * @return Zero or a negative ABI error.
  */
 [[nodiscard]] int FindExecutable(unsigned origin, const char* path, RomFile& executable) noexcept;

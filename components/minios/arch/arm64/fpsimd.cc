@@ -1,6 +1,7 @@
 /**
  * @file fpsimd.cc
- * @brief Ownership of the live FP/SIMD register bank on the single Arm64 CPU.
+ * @brief Ownership of the live FP/SIMD register bank on the boot Arm64 CPU and explicit worker
+ * handoff.
  */
 
 #include "arch/arm64/fpsimd.h"
@@ -12,6 +13,12 @@ extern "C" {
  * @param context Aligned writable context.
  */
 void MiniOSSaveFpsimd(XOS::MiniOS::Detail::FpsimdContext* context) noexcept;
+
+/**
+ * @brief Reads the hardware FPCR and FPSR into a new thread's saved state.
+ * @param context Writable context.
+ */
+void MiniOSReadFloatingEnvironment(XOS::MiniOS::Detail::FpsimdContext* context) noexcept;
 
 /**
  * @brief Loads saved user FP/SIMD registers from kernel memory.
@@ -58,7 +65,7 @@ void DiscardFpsimd(const FpsimdContext& context) noexcept {
  * @param child Context of the new thread.
  */
 void InheritFloatingEnvironment(FpsimdContext& child) noexcept {
-    asm volatile("mrs %0, fpcr; mrs %1, fpsr" : "=r"(child.fpcr_), "=r"(child.fpsr_));
+    MiniOSReadFloatingEnvironment(&child);
 }
 
 /**
@@ -67,6 +74,25 @@ void InheritFloatingEnvironment(FpsimdContext& child) noexcept {
  */
 void CaptureFpsimd(FpsimdContext& child) noexcept {
     MiniOSSaveFpsimd(&child);
+}
+
+/**
+ * @brief Saves the live boot CPU owner before another CPU consumes it.
+ * @param context Context to transfer.
+ */
+void SaveMigratingFpsimd(FpsimdContext& context) noexcept {
+    if (g_owner == &context) {
+        MiniOSSaveFpsimd(&context);
+        g_owner = nullptr;
+    }
+}
+
+/**
+ * @brief Installs the explicit mailbox state on this worker CPU.
+ * @param context Saved vector state.
+ */
+void InstallFpsimd(const FpsimdContext& context) noexcept {
+    MiniOSLoadFpsimd(&context);
 }
 
 }  // namespace XOS::MiniOS::Detail

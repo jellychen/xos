@@ -51,7 +51,7 @@ static_assert(sizeof(PointUniforms) == 128);
  * @return True when at least one active map uses a per-point UV.
  */
 [[nodiscard]] inline bool HasPointMapCoordinates(const Draw& item) noexcept {
-    return (item.material_.map_ || item.points_.alpha_map_) && !item.geometry_->PointUvs().empty();
+    return (item.Material().map_ || item.points_.alpha_map_) && !item.geometry_->PointUvs().empty();
 }
 
 /**
@@ -79,7 +79,7 @@ static_assert(sizeof(PointUniforms) == 128);
     if (diameter <= 1) {
         // A mapped unit sprite retains the original quad's subpixel sampling convention.
         const bool spriteMap =
-            (item.material_.map_ || style.alpha_map_) && !HasPointMapCoordinates(item);
+            (item.Material().map_ || style.alpha_map_) && !HasPointMapCoordinates(item);
         return spriteMap ? 0 : 1;
     }
     // Size snapping and sample rules vary across devices. Restrict the wider path to
@@ -134,23 +134,23 @@ static_assert(sizeof(PointUniforms) == 128);
     const SceneLighting& lighting,
     float                hardwareDiameter) noexcept {
     const auto& style = item.points_;
-    const auto& tint  = item.material_.color_;
-    auto        uv    = PackTextureUv(item.material_.map_, false);
+    const auto& tint  = item.MaterialColor();
+    auto        uv    = PackTextureUv(item.Material().map_, false);
     uv[0].w           = style.alpha_test_;
-    const bool mapped = item.material_.map_ || style.alpha_map_;
+    const bool mapped = item.Material().map_ || style.alpha_map_;
     const bool authoredUv = HasPointMapCoordinates(item);
     const bool nativeSpriteUv = hardwareDiameter > 1 && mapped && !authoredUv;
     uv[1].w           = float(
-        unsigned(style.vertex_colors_) | (unsigned(item.material_.Transparent()) << 1) |
+        unsigned(style.vertex_colors_) | (unsigned(item.Material().Transparent()) << 1) |
         (unsigned(mapped) << 2) | (unsigned(authoredUv) << 3) |
-        (unsigned(!item.material_.fog_) << 4) | (unsigned(nativeSpriteUv) << 5));
+        (unsigned(!item.Material().fog_) << 4) | (unsigned(nativeSpriteUv) << 5));
     // Orthographic cameras retain a fixed sprite size even when attenuation is requested.
     const float scale =
         style.attenuate_ && lighting.eye_direction_.w == 0 ? pass.logical_height_ * 0.5f : 0.0f;
     const float diameter = hardwareDiameter > 0 ? hardwareDiameter : pass.pixel_ratio_ * style.size_;
     return {
         ShiftClip(item.transform_, pass.clip_shift_),
-        {           tint.r_,             tint.g_, tint.b_, tint.a_ * item.material_.Opacity()},
+        {           tint.r_,             tint.g_, tint.b_, tint.a_ * item.Material().Opacity()},
         {1.0f / size.width_, 1.0f / size.height_,   scale,    diameter},
         uv
     };

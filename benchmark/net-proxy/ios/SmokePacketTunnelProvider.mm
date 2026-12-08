@@ -78,9 +78,15 @@ NSError* MakeError(std::error_code failure) {
                            completionHandler(MakeError(adopted.GetError()));
                            return;
                        }
-                       // A shared owner keeps the flow alive until the serial probe ends.
-                       auto network = std::make_shared<XOS::NetProxy::VirtualNetwork>(
-                           std::move(adopted).GetValue());
+                       auto channel =
+                           XOS::NetProxy::AsyncVirtualNetwork::Adopt(std::move(adopted).GetValue());
+                       if (!channel) {
+                           completionHandler(MakeError(channel.GetError()));
+                           return;
+                       }
+                       // The test drives the native queue until the single probe completes.
+                       auto network = std::make_shared<XOS::NetProxy::AsyncVirtualNetwork>(
+                           std::move(channel).GetValue());
                        dispatch_async(provider->probe_queue_, ^{
                          const auto result = XOS::NetProxy::Benchmark::ReflectUdpProbe(
                              *network, XOS::Common::Deadline::After(std::chrono::seconds(10)));

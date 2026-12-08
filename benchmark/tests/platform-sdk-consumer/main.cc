@@ -6,13 +6,14 @@
 #include <platform/adapter.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <future>
 #include <iostream>
 #include <memory>
+#include <string_view>
 
 #if defined(__wasi__)
-#include <string_view>
 #include <utility>
 #include <unistd.h>
 #endif
@@ -87,7 +88,6 @@ bool CheckDirectoryEntryPoints(const Backend& backend) {
         }
         const auto& error        = std::get<Error>(result);
         const bool  hostSpecific = backend.System() == OperatingSystem::WASI ||
-                                  backend.System() == OperatingSystem::EMSCRIPTEN_RUNTIME ||
                                   backend.System() == OperatingSystem::HARMONYOS ||
                                   backend.System() == OperatingSystem::HARMONYOS_WEARABLE ||
                                   backend.System() == OperatingSystem::UNKNOWN;
@@ -121,6 +121,49 @@ bool CheckDirectoryEntryPoints(const Backend& backend) {
     default: return true;
     }
 }
+
+#if defined(__EMSCRIPTEN__)
+/**
+ * @brief Checks a default guest home and an app data directory inside a host-selected base.
+ * @return Zero if the data directory can be written and invalid bases are rejected.
+ */
+int CheckEmscriptenDirectories() {
+    constexpr std::string_view kAppId  = "org.nxr.platform-sdk-test";
+    const auto                 backend = CreateBackend({.application_id_ = std::string(kAppId)});
+    const auto                 home    = backend->GetDirectory(Directory::HOME);
+    const auto*                profile = std::get_if<std::filesystem::path>(&home);
+    if (!profile || !std::filesystem::is_directory(*profile)) {
+        std::cerr << "Emscripten did not resolve its virtual home directory\n";
+        return 1;
+    }
+
+    const auto  temporary = backend->GetDirectory(Directory::TEMPORARY);
+    const auto* temp      = std::get_if<std::filesystem::path>(&temporary);
+    if (!temp) {
+        return 1;
+    }
+    const auto      fixture = *temp / "nxr-platform-emscripten-directories";
+    std::error_code error;
+    if (!std::filesystem::create_directory(fixture, error) ||
+        setenv("XDG_DATA_HOME", fixture.c_str(), 1) != 0) {
+        return 1;
+    }
+    const auto  data    = backend->GetDirectory(Directory::DATA);
+    const auto* storage = std::get_if<std::filesystem::path>(&data);
+    const bool  wrote   = storage && *storage == fixture / kAppId &&
+                       std::filesystem::create_directory(*storage, error) &&
+                       CheckTemporaryWrite(*storage);
+    std::filesystem::remove_all(fixture, error);
+
+    if (setenv("XDG_DATA_HOME", "relative", 1) != 0 || !wrote || error ||
+        backend->Query(Directory::DATA) != Availability::UNAVAILABLE ||
+        backend->Query(Directory::DESKTOP) != Availability::UNSUPPORTED) {
+        std::cerr << "Emscripten guest directory contract failed\n";
+        return 1;
+    }
+    return 0;
+}
+#endif
 
 #if defined(__wasi__)
 /**
@@ -318,6 +361,27 @@ bool CheckNetworkInterfaces(const Backend& backend) {
 }
 
 /**
+ * @brief Checks the installed input method API and its unsupported behavior.
+ * @param backend Installed platform backend.
+ * @return True when the observable query and typed result follow the portable contract.
+ */
+bool CheckInputMethodEntryPoints(const Backend& backend) {
+    const auto method = backend.GetInputMethod();
+    const auto read   = backend.Query(StatusTopic::INPUT_METHOD, StatusOperation::READ);
+    if (const auto* snapshot = std::get_if<InputMethodStatus>(&method)) {
+        return !snapshot->id_.empty() && !read.observation_ &&
+               read.availability_ != Availability::UNSUPPORTED;
+    }
+    if (std::get<Error>(method).code_ == ErrorCode::UNSUPPORTED) {
+        const auto subscription = backend.SubscribeInputMethod([](const StatusEvent&) {});
+        const auto* error = std::get_if<Error>(&subscription);
+        return read.availability_ == Availability::UNSUPPORTED && !read.observation_ && error &&
+               error->code_ == ErrorCode::UNSUPPORTED;
+    }
+    return read.availability_ != Availability::UNSUPPORTED && !read.observation_;
+}
+
+/**
  * @brief Checks the public desktop entry points without changing any system state.
  * @param backend Installed platform backend.
  * @return True when invalid registrations fail and unsupported file watches report their status.
@@ -419,7 +483,8 @@ int RunPlatformSdkConsumer() {
         const auto backend = CreateBackend({.application_id_ = "org.nxr.platform-sdk-test"});
         if (!backend ||
             (round == 1 &&
-             (!CheckHardwareEntryPoints(*backend) || !CheckNetworkInterfaces(*backend))) ||
+             (!CheckHardwareEntryPoints(*backend) || !CheckNetworkInterfaces(*backend) ||
+              !CheckInputMethodEntryPoints(*backend))) ||
             !CheckDirectoryEntryPoints(*backend) || !CheckEnvironmentEntryPoints(*backend) ||
             !CheckDesktopEntryPoints(*backend) || !CheckClockSubscription(*backend)) {
             std::cerr << "Platform SDK lifecycle failed in round " << round << '\n';
@@ -434,13 +499,17 @@ int RunPlatformSdkConsumer() {
 /**
  * @brief Runs the SDK checks from a command-line host.
  * @param argc Argument count.
- * @param argv Optional WASI directory expectation supplied by the host test.
+ * @param argv Optional WebAssembly directory test selector.
  * @return Status of the SDK checks.
  */
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
 #if defined(__wasi__)
     if (argc == 2) {
         return CheckWasiDirectories(argv[1]);
+    }
+#elif defined(__EMSCRIPTEN__)
+    if (argc == 2 && std::string_view(argv[1]) == "--guest-directories") {
+        return CheckEmscriptenDirectories();
     }
 #endif
     return RunPlatformSdkConsumer();

@@ -488,11 +488,18 @@ CreatePublicKey(ByteView key, std::string_view format, std::string_view type, By
     }
     if (type.empty()) {
         Detail::Begin();
-        auto                                  bio = Detail::ReadBio(key);
-        const Detail::Handle<X509, X509_free> certificate(
-            std::string_view(encoding) == "PEM"
-                ? PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr)
-                : d2i_X509_bio(bio.get(), nullptr));
+        Detail::Handle<X509, X509_free> certificate;
+        if (std::string_view(encoding) == "PEM") {
+            auto bio = Detail::ReadBio(key);
+            certificate.reset(PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr));
+        } else {
+            const auto* cursor = Detail::Data(key);
+            certificate.reset(d2i_X509(nullptr, &cursor, Detail::IntSize(key.size())));
+            // Require the same complete DER consumption as raw key import and X509Certificate.
+            if (certificate && cursor != Detail::Data(key) + key.size()) {
+                throw std::invalid_argument("unexpected data after DER certificate");
+            }
+        }
         if (certificate) {
             Detail::Key publicKey(X509_get_pubkey(certificate.get()));
             if (publicKey) {

@@ -1,0 +1,65 @@
+/**
+ * @file pty.h
+ * @brief Unix98 pseudoterminal devices for independent user sessions.
+ */
+
+#ifndef MINIOS_PROCESS_PTY_H
+#define MINIOS_PROCESS_PTY_H
+
+#include <stdint.h>
+
+namespace XOS::MiniOS::Detail {
+
+struct OpenDescription;
+struct Process;
+struct Thread;
+
+/**
+ * @brief Opens a Unix98 pseudoterminal device or reports an unrelated path.
+ * @param process Descriptor owner.
+ * @param path Absolute candidate path.
+ * @param flags Open flags.
+ * @param result Descriptor or negative error for a recognized path.
+ * @return True for a recognized device path.
+ */
+bool OpenPtyDevice(Process& process, const char* path, unsigned flags, int& result) noexcept;
+
+/**
+ * @brief Transfers data through a master or slave descriptor.
+ * @param thread Calling thread and user address space.
+ * @param args Descriptor number, user buffer and byte count.
+ * @param reading True for read, false for write.
+ * @return Byte count, negative error or I/O wait marker.
+ */
+[[nodiscard]] int64_t TransferPty(Thread& thread, const uint64_t* args, bool reading) noexcept;
+
+/**
+ * @brief Returns pending read, write and hangup events for a pseudoterminal descriptor.
+ * @param description Master or slave open description.
+ * @return Poll event bits.
+ */
+[[nodiscard]] uint16_t PtyEvents(const OpenDescription& description) noexcept;
+
+/**
+ * @brief Handles pseudoterminal and shared line ioctls.
+ * @param thread Calling thread.
+ * @param description Pseudoterminal open description.
+ * @param request Terminal ioctl number.
+ * @param value User pointer or immediate value.
+ * @return Ioctl result, negative error or I/O wait marker.
+ */
+[[nodiscard]] int64_t ControlPty(
+    Thread&                thread,
+    const OpenDescription& description,
+    uint64_t               request,
+    uintptr_t              value) noexcept;
+
+/**
+ * @brief Releases the controlling pseudoterminal when its session leader exits.
+ * @param leader Exiting process ID.
+ */
+void ReleasePtySession(unsigned leader) noexcept;
+
+}  // namespace XOS::MiniOS::Detail
+
+#endif

@@ -13,6 +13,7 @@
 #include "nerion/scene/light/directional.h"
 #include "nerion/scene/material/normal.h"
 #include "nerion/scene/scene.h"
+#include "../../components/nerion/adapter/device.h"
 #include "../../components/nerion/adapter/morph-deltas.h"
 #include "../../components/nerion/scene/instance-culling.h"
 
@@ -25,6 +26,10 @@
 
 namespace XOS::Nerion::test {
 namespace {
+
+// Match the framebuffer and number of visible placements in BenchmarkDenseMorphs in Three.js.
+constexpr PixelSize   kDenseSize{384, 256};
+constexpr std::size_t kDenseCount = 12000;
 
 /**
  * @brief Configure linear output shared by the native and browser fixtures.
@@ -64,6 +69,26 @@ std::shared_ptr<const Geometry> BuildBenchmarkPanel() {
     shift.positions_.assign(vertices.size(), Vec3{0.25f, 0, 0});
     return std::make_shared<const Geometry>(std::move(vertices), std::move(indices),
         std::vector<SkinVertex>{}, std::vector{std::move(shift)});
+}
+
+/**
+ * @brief Place a separately visible, tessellated Morph panel at each grid location.
+ * @return Instanced normal material mesh shared by the profiling and readback benchmarks.
+ */
+std::shared_ptr<InstancedMesh> BuildDenseMorphGrid() {
+    constexpr std::size_t kColumns = 120;
+    const auto mesh = std::make_shared<InstancedMesh>(
+        BuildBenchmarkPanel(), MeshNormalMaterial{}, kDenseCount);
+    mesh->SetMorphWeight(0, 1);
+    for (std::size_t slot = 0; slot < kDenseCount; ++slot) {
+        auto matrix = mesh->GetMatrixAt(slot);
+        // The target adds half of a pixel to X, centering a distinct one-pixel footprint.
+        matrix[0] = matrix[5] = 0.0625f;
+        matrix[12] = float(10 + 3 * (slot % kColumns)) / 32.0f - 6.0f;
+        matrix[13] = (28.5f + 2.0f * float(slot / kColumns)) / 32.0f - 4.0f;
+        mesh->SetMatrixAt(slot, matrix);
+    }
+    return mesh;
 }
 
 /**
@@ -207,8 +232,16 @@ void VerifySharedMorphBake(Isolated& renderer) {
     const SceneView view{scene, camera};
     Detail::Compositor planner;
     const auto& first = planner.Build(view, kSize, 1, {});
+    if (first.draws_.size() != 2 * kCount) {
+        throw std::runtime_error("Shared Morph fixture did not record both material groups");
+    }
+    // A different pose still uses the same material, while the other group owns its settings.
+    if (&first.draws_.front().Material() != &first.draws_[kOverride].Material() ||
+        &first.draws_.front().Material() == &first.draws_[kCount].Material()) {
+        throw std::runtime_error("Instance packets lost their shared material identity");
+    }
     const auto cached = first.draws_.front().geometry_;
-    if (first.draws_.size() != 2 * kCount || cached == source ||
+    if (cached == source ||
         first.draws_[kOverride].geometry_ != source || first.draws_[kCount].geometry_ != cached ||
         !first.draws_.front().Morph().empty() || first.draws_[kOverride].Morph().empty() ||
         first.draws_.front().range_.first_ != 3 ||
@@ -538,27 +571,70 @@ Image BenchmarkMorphCulling(Isolated& renderer) {
 }
 
 /**
+ * @brief Verify that a shared opaque run cannot change neighboring transforms or blend order.
+ */
+void VerifyMixedInstanceProjection() {
+    constexpr std::size_t kCount = 256;
+    const auto geometry = Geometry::Plane(0.4f, 0.4f);
+    const auto first    = std::make_shared<Mesh>(geometry, MeshBasicMaterial{});
+    const auto batch    = std::make_shared<InstancedMesh>(geometry, MeshBasicMaterial{}, kCount);
+    const auto last     = std::make_shared<Mesh>(geometry, MeshBasicMaterial{});
+    const auto parent   = std::make_shared<Group>();
+    auto far            = batch->GetMatrixAt(kCount - 1);
+    far[14]             = -1.0f;
+    batch->SetMatrixAt(kCount - 1, far);
+    parent->Add(batch);
+    first->position_.x_ = -0.6f;
+    last->position_.x_  = 0.6f;
+
+    Scene scene;
+    scene.Add(first);
+    scene.Add(parent);
+    scene.Add(last);
+    OrthographicCamera camera{-2, 2, 2, -2, 0.1f, 20};
+    camera.position_.z_ = 4;
+    const SceneView view{scene, camera};
+    Detail::Compositor planner;
+
+    const auto& opaque = planner.Build(view, {96, 96}, 1, {});
+    // The two independent meshes bound the opaque run, so both projection gaps must be filled.
+    if (opaque.draws_.size() != kCount + 2 || opaque.draws_.front().object_ != first.get() ||
+        opaque.draws_.back().object_ != last.get()) {
+        throw std::runtime_error("A shared placement run changed opaque traversal order");
+    }
+    for (const auto& draw : opaque.draws_) {
+        if (draw.transform_ != opaque.lighting_.front().world_to_clip_ * draw.model_) {
+            throw std::runtime_error("A shared placement run changed its camera projection");
+        }
+    }
+    planner.Finish(true);
+
+    // Only the ancestor changes. Its effective opacity must still sort every placement by depth.
+    parent->SetOpacity(0.5f);
+    const auto& blended = planner.Build(view, {96, 96}, 1, {});
+    if (blended.draws_.size() != kCount + 2 ||
+        blended.draws_[1].object_ != last.get() ||
+        blended.draws_[2].object_ != batch.get() ||
+        !blended.draws_[2].Material().Transparent() ||
+        blended.draws_[2].model_[3].z != -1 ||
+        blended.draws_.back().model_[3].z != 0) {
+        throw std::runtime_error("Inherited opacity did not sort the shared placements");
+    }
+    planner.Finish(true);
+}
+
+/**
  * @brief Measure the same dense grid of lit triangle meshes as the WebGL reference.
  * @param renderer Backend used for synchronized offscreen sampling and pixel validation.
  * @return Stable pixels showing each panel's view-space normal.
  */
 Image BenchmarkDenseMorphs(Isolated& renderer) {
-    constexpr PixelSize   kSize{384, 256};
-    constexpr std::size_t kCount   = 12000;
-    constexpr std::size_t kColumns = 120;
+    VerifyMixedInstanceProjection();
+    constexpr auto kSize  = kDenseSize;
+    constexpr auto kCount = kDenseCount;
     constexpr std::size_t kWarm    = 4;
     constexpr std::size_t kSamples = 16;
-    const auto mesh = std::make_shared<InstancedMesh>(
-        BuildBenchmarkPanel(), MeshNormalMaterial{}, kCount);
-    mesh->SetMorphWeight(0, 1);
-    for (std::size_t slot = 0; slot < kCount; ++slot) {
-        auto matrix = mesh->GetMatrixAt(slot);
-        // The target adds half of a pixel to X, centering a distinct one-pixel footprint.
-        matrix[0] = matrix[5] = 0.0625f;
-        matrix[12] = float(10 + 3 * (slot % kColumns)) / 32.0f - 6.0f;
-        matrix[13] = (28.5f + 2.0f * float(slot / kColumns)) / 32.0f - 4.0f;
-        mesh->SetMatrixAt(slot, matrix);
-    }
+    const auto mesh = BuildDenseMorphGrid();
     Scene scene;
     scene.Add(mesh);
     OrthographicCamera camera{-6, 6, 4, -4, 0.1f, 20};
@@ -578,6 +654,9 @@ Image BenchmarkDenseMorphs(Isolated& renderer) {
     }
     if (panels != kCount || stats.placements_ != kCount) {
         throw std::runtime_error("Dense Morph grid did not cover all placement centers");
+    }
+    if (stats.draw_calls_ != 1) {
+        throw std::runtime_error("A dense compatible mesh group must fit one native draw");
     }
     if (!cold.uploaded_bytes_ || stats.uploaded_bytes_ ||
         stats.reused_bytes_ != cold.uploaded_bytes_ + cold.reused_bytes_) {
@@ -644,6 +723,90 @@ Image BenchmarkDenseMorphs(Isolated& renderer) {
     if (original.pixels_ != reference.pixels_ || shifted.pixels_ != direct.pixels_ ||
         shifted.pixels_ == original.pixels_) {
         throw std::runtime_error("Queued dense Morph views did not retain their own instance data");
+    }
+    return reference;
+}
+
+/**
+ * @brief Compare a full redraw with composing the same retained pixels before synchronous export.
+ * @param options Backend and EGL settings for the profiling device.
+ * @return Validated full-scene capture in linear color.
+ */
+Image ProfileDenseMorphs(const IsolatedOptions& options) {
+    using Detail::ReadbackProfile;
+    using Clock = ReadbackProfile::Clock;
+    constexpr Color kClear{0.0625f, 0.125f, 0.25f, 1};
+    constexpr unsigned kWarm = 4;
+    constexpr unsigned kSamples = 24;
+    auto profileOptions = options;
+    profileOptions.enable_gpu_timing_ = true;
+    const auto device = Detail::MakeDevice(profileOptions);
+    Detail::Compositor planner;
+    Scene scene;
+    scene.Add(BuildDenseMorphGrid());
+    OrthographicCamera camera{-6, 6, 4, -4, 0.1f, 20};
+    camera.position_.z_ = 4;
+    const SceneView view{scene, camera};
+
+    // Render both modes through the same attachment plan and keep timings independent of QA.
+    const auto capture = [&](bool update, ReadbackProfile& profile, double& planning) {
+        const auto start = Clock::now();
+        const auto& frame = planner.Build(view, kDenseSize, 1, kClear, {}, update);
+        planning = ReadbackProfile::Elapsed(start);
+        auto image = device->Readback(frame, &profile);
+        const auto& stats = frame.mesh_instance_stats_;
+        if (stats.draw_calls_ != unsigned(update) ||
+            stats.placements_ != (update ? kDenseCount : 0)) {
+            throw std::runtime_error("Readback profiling did not preserve the requested workload");
+        }
+        planner.Finish(true);
+        return image;
+    };
+    ReadbackProfile warmup;
+    double ignored = 0;
+    const auto reference = capture(true, warmup, ignored);
+    for (unsigned index = 1; index < kWarm; ++index) {
+        static_cast<void>(capture(true, warmup, ignored));
+    }
+
+    // Alternate modes so the shorter retained transfer does not systematically run colder.
+    std::array<std::array<std::vector<double>, 5>, 2> samples;
+    for (unsigned index = 0; index < kSamples; ++index) {
+        for (unsigned order = 0; order < 2; ++order) {
+            const auto mode = (index + order) % 2;
+            ReadbackProfile profile;
+            double planning;
+            const auto start = Clock::now();
+            const auto image = capture(mode == 0, profile, planning);
+            const auto wall = ReadbackProfile::Elapsed(start);
+            if (image.pixels_ != reference.pixels_) {
+                throw std::runtime_error("Readback profiling changed the reference pixels");
+            }
+            auto& [plan, encode, gpu, complete, elapsed] = samples[mode];
+            plan.push_back(planning);
+            encode.push_back(profile.encode_ms_);
+            if (profile.gpu_render_ms_) {
+                gpu.push_back(*profile.gpu_render_ms_);
+            }
+            complete.push_back(profile.complete_ms_);
+            elapsed.push_back(wall);
+        }
+    }
+    // Completion includes waiting for the GPU, so it cannot be added to the GPU interval.
+    constexpr std::array labels{"CPU plan", "CPU encode", "GPU render", "CPU completion", "wall"};
+    for (unsigned mode = 0; mode < samples.size(); ++mode) {
+        std::cout << "Dense Morph profile " << (mode == 0 ? "full redraw" : "retained composition")
+                  << '\n';
+        for (unsigned phase = 0; phase < labels.size(); ++phase) {
+            auto& times = samples[mode][phase];
+            std::cout << "  " << labels[phase] << " p50 ";
+            if (times.empty()) {
+                std::cout << "unavailable\n";
+            } else {
+                std::ranges::sort(times);
+                std::cout << times[times.size() / 2] << " ms from " << times.size() << " samples\n";
+            }
+        }
     }
     return reference;
 }

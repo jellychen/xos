@@ -13,6 +13,7 @@
 #include <common/time/deadline.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -25,6 +26,16 @@ namespace XOS::NetProxy {
  */
 class PacketDevice {
 public:
+
+    /**
+     * @brief Return a borrowed native readiness source for the selected direction.
+     * @param write Select write readiness instead of read readiness.
+     * @return POSIX descriptor or Windows event as an integer, or -1 when unavailable.
+     * @details Opt-in devices must honor expired deadlines without blocking and keep their
+     *          readiness source valid until destruction. Windows send backpressure is reported
+     *          immediately when a device has no writable event.
+     */
+    [[nodiscard]] virtual std::intptr_t GetReadinessSource(bool write) const noexcept;
 
     /**
      * @brief Release resources owned by a concrete packet device.

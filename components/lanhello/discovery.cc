@@ -5,6 +5,7 @@
 
 #include "discovery.h"
 #include "lanhello.h"
+#include "system-support.h"
 
 #if defined(XOS_LANHELLO_NATIVE)
 #include <limits>
@@ -38,15 +39,11 @@ struct Discovery::State {
 };
 
 /**
- * @brief Check whether this build has a multicast backend.
- * @return True when native multicast code is linked.
+ * @brief Check whether the current build and operating system can provide discovery.
+ * @return True when the native backend's required interface enumeration is available.
  */
 bool IsSupported() noexcept {
-#if defined(XOS_LANHELLO_NATIVE)
-    return true;
-#else
-    return false;
-#endif
+    return IsCurrentSystemSupported() == SystemSupport::SUPPORTED;
 }
 
 /**
@@ -58,6 +55,9 @@ bool IsSupported() noexcept {
  */
 Discovery::Discovery([[maybe_unused]] std::string_view name, [[maybe_unused]] int port) {
 #if defined(XOS_LANHELLO_NATIVE)
+    if (!IsSupported()) {
+        return;
+    }
     if (port < 1 || port > std::numeric_limits<std::uint16_t>::max()) {
         throw std::invalid_argument("LanHello: port must be between 1 and 65535");
     }
@@ -121,10 +121,11 @@ ScanTask Discovery::ScanAsync(std::chrono::milliseconds timeout) const {
  */
 std::string_view Discovery::Id() const noexcept {
 #if defined(XOS_LANHELLO_NATIVE)
-    return state_->advertiser_.Id();
-#else
-    return {};
+    if (state_) {
+        return state_->advertiser_.Id();
+    }
 #endif
+    return {};
 }
 
 /**
@@ -133,10 +134,11 @@ std::string_view Discovery::Id() const noexcept {
  */
 std::error_code Discovery::PublicationError() const {
 #if defined(XOS_LANHELLO_NATIVE)
-    return state_->advertiser_.Error();
-#else
-    return std::make_error_code(std::errc::operation_not_supported);
+    if (state_) {
+        return state_->advertiser_.Error();
+    }
 #endif
+    return std::make_error_code(std::errc::operation_not_supported);
 }
 
 }  // namespace XOS::LanHello

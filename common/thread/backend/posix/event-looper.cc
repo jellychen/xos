@@ -102,7 +102,10 @@ public:
 
 private:
 
-    PosixIoRunLoop loop_;  ///< Native readiness poller and bounded task queue.
+    /**
+     * @brief Native readiness poller and bounded task queue.
+     */
+    PosixIoRunLoop loop_;
 };
 
 }  // namespace

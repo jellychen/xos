@@ -5,6 +5,8 @@
 
 #include "provider.h"
 
+#include "crypto-features.h"
+
 // ENGINE is available only for builds that retain the OpenSSL 3 compatibility interface.
 #define OPENSSL_SUPPRESS_DEPRECATED
 #include "openssl-support.h"
@@ -23,6 +25,7 @@ namespace XOS::Crypto {
 
 namespace {
 
+#if XOS_CRYPTO_HAS_CIPHER || XOS_CRYPTO_HAS_HASH || XOS_CRYPTO_HAS_MAC
 /**
  * @brief Holds results and defers exceptions until after a C enumeration callback.
  */
@@ -68,14 +71,22 @@ void Append(const char* name, void* data) noexcept {
  * @tparam Algorithm Provider algorithm type.
  * @tparam Enumerate EVP enumeration function.
  * @tparam Names EVP algorithm name enumeration function.
+ * @tparam Accept Optional predicate selecting algorithms available through this API.
  * @return Sorted distinct names.
  */
-template <class Algorithm, auto Enumerate, auto Names>
+template <class Algorithm, auto Enumerate, auto Names, auto Accept = nullptr>
 std::vector<std::string> Gather() {
     Enumeration state;
     Enumerate(
         nullptr,
-        [](Algorithm* algorithm, void* data) noexcept { Names(algorithm, Append, data); },
+        [](Algorithm* algorithm, void* data) noexcept {
+            if constexpr (Accept != nullptr) {
+                if (!Accept(algorithm)) {
+                    return;
+                }
+            }
+            Names(algorithm, Append, data);
+        },
         &state);
     if (state.error_) {
         std::rethrow_exception(state.error_);
@@ -85,7 +96,9 @@ std::vector<std::string> Gather() {
     names.erase(std::unique(names.begin(), names.end()), names.end());
     return std::move(names);
 }
+#endif
 
+#if XOS_CRYPTO_HAS_CIPHER
 /**
  * @brief Translates OpenSSL cipher mode constants to their names.
  * @param mode OpenSSL mode identifier.
@@ -105,9 +118,11 @@ std::string_view Mode(int mode) {
     case EVP_CIPH_WRAP_MODE:     return "wrap";
     case EVP_CIPH_OCB_MODE:      return "ocb";
     case EVP_CIPH_SIV_MODE:      return "siv";
+    case EVP_CIPH_GCM_SIV_MODE:  return "gcm-siv";
     default:                     return "unknown";
     }
 }
+#endif
 
 }  // namespace
 
@@ -116,7 +131,15 @@ std::string_view Mode(int mode) {
  * @return Cipher names and aliases.
  */
 std::vector<std::string> GetCiphers() {
-    return Gather<EVP_CIPHER, EVP_CIPHER_do_all_provided, EVP_CIPHER_names_do_all>();
+#if XOS_CRYPTO_HAS_CIPHER
+    return Gather<
+        EVP_CIPHER,
+        EVP_CIPHER_do_all_provided,
+        EVP_CIPHER_names_do_all,
+        Detail::IsMessageCipher>();
+#else
+    return {};
+#endif
 }
 
 /**
@@ -124,7 +147,11 @@ std::vector<std::string> GetCiphers() {
  * @return Digest names and aliases.
  */
 std::vector<std::string> GetHashes() {
-    return Gather<EVP_MD, EVP_MD_do_all_provided, EVP_MD_names_do_all>();
+#if XOS_CRYPTO_HAS_HASH
+    return Gather<EVP_MD, EVP_MD_do_all_provided, EVP_MD_names_do_all, Detail::IsMessageDigest>();
+#else
+    return {};
+#endif
 }
 
 /**
@@ -132,7 +159,11 @@ std::vector<std::string> GetHashes() {
  * @return MAC names and aliases.
  */
 std::vector<std::string> GetMacs() {
+#if XOS_CRYPTO_HAS_MAC
     return Gather<EVP_MAC, EVP_MAC_do_all_provided, EVP_MAC_names_do_all>();
+#else
+    return {};
+#endif
 }
 
 /**
@@ -140,6 +171,7 @@ std::vector<std::string> GetMacs() {
  * @return Built-in curve names.
  */
 std::vector<std::string> GetCurves() {
+#if XOS_CRYPTO_HAS_ECDH
     std::vector<EC_builtin_curve> curves(EC_get_builtin_curves(nullptr, 0));
     const auto                    count = EC_get_builtin_curves(curves.data(), curves.size());
     std::vector<std::string>      result;
@@ -151,6 +183,9 @@ std::vector<std::string> GetCurves() {
     }
     std::sort(result.begin(), result.end());
     return result;
+#else
+    return {};
+#endif
 }
 
 /**
@@ -162,11 +197,12 @@ std::vector<std::string> GetCurves() {
  */
 std::optional<CipherInfo>
 GetCipherInfo(std::string_view name, std::optional<int> keyLength, std::optional<int> ivLength) {
+#if XOS_CRYPTO_HAS_CIPHER
     Detail::Begin();
     const auto                                        checked = Detail::Name(name);
     const Detail::Handle<EVP_CIPHER, EVP_CIPHER_free> cipher(
         EVP_CIPHER_fetch(nullptr, checked.c_str(), nullptr));
-    if (!cipher) {
+    if (!cipher || !Detail::IsMessageCipher(cipher.get())) {
         Detail::Begin();
         return {};
     }
@@ -196,6 +232,12 @@ GetCipherInfo(std::string_view name, std::optional<int> keyLength, std::optional
         EVP_CIPHER_get_block_size(cipher.get()),
         ivLength.value_or(defaultIv),
         keyLength.value_or(defaultKey)};
+#else
+    static_cast<void>(name);
+    static_cast<void>(keyLength);
+    static_cast<void>(ivLength);
+    return {};
+#endif
 }
 
 /**

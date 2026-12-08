@@ -6,12 +6,13 @@
 #ifndef MINIOS_NET_ENDPOINT_H
 #define MINIOS_NET_ENDPOINT_H
 
+#include "net/ipv4-config.h"
+
 #include <stdint.h>
 
 namespace XOS::MiniOS::Detail {
 
-// Fixed IPv4 addresses on QEMU's default user network and the local route.
-constexpr uint32_t kGuestIpv4    = 0x0a00020f;
+// Independently available local route.
 constexpr uint32_t kLoopbackIpv4 = 0x7f000001;
 
 /**
@@ -34,7 +35,7 @@ struct Endpoint {
  * @return True for a wildcard, the configured NIC address or the local route.
  */
 [[nodiscard]] inline bool IsBindable(uint32_t address) noexcept {
-    return address == 0 || address == kGuestIpv4 || address == kLoopbackIpv4;
+    return address == 0 || address == GetIpv4Config().address_ || address == kLoopbackIpv4;
 }
 
 /**

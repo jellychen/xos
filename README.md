@@ -150,6 +150,10 @@ py -3 benchmark/ipc/try-ipc.py
 
 `common` 是独立的 C++20 静态库，持续以 Chromium `base` 为基础能力与行为的对齐目标。xmake 目标通过 `add_deps("common")` 接入。API 位于 `XOS::Common` 命名空间，渲染、网络和系统平台模块均依赖它。头文件按模块路径包含，例如 `<common/thread/task-runner.h>` 和 `<common/files/util.h>`。
 
+Common 链接目标平台安装的 Abseil LTS `20260817.0`。构建时可将安装前缀加入 `CMAKE_PREFIX_PATH`，或给 xmake 传入 `--abseil_root=<安装前缀>`。Common 的适配接口位于 `XOS::Common`，应用也可以直接包含 `<absl/...>` 使用上游 API。[Abseil LTS 20260817.0](https://github.com/abseil/abseil-cpp/releases/tag/20260817.0)
+
+使用 MinGW 构建 Abseil 时，部分工具链未定义 `O_NONBLOCK`。为这类工具链准备 Abseil 安装包时，请采用 cctz 针对该标志的兼容修复。[cctz 兼容修复示例](https://ceres-solver.googlesource.com/ceres-solver.git/%2B/f9454b9b0230db4daf735bbe3a5813fc444ab4d9)
+
 - `diagnostics/` 提供带源码位置和等级过滤的日志、宿主日志回调、原生栈地址捕获、有容量上限的性能追踪，以及发布版也生效的 `CHECK` 和比较检查。
 - `functional`、`observer` 和 `types` 提供一次性回调、作用域清理、序列内观察者、带类型的操作结果和配置值树。
 - `thread/` 提供有容量限制的任务队列、可取消的延时任务、当前线程任务循环、单线程或多线程执行器和等待事件，以及 Apple 宿主循环与 POSIX 描述符监听。
@@ -165,10 +169,17 @@ py -3 benchmark/ipc/try-ipc.py
 - `strings/` 提供 Python 字节串风格的搜索、切片、拆分、拼接、替换、填充、制表位展开、字节映射、ASCII 大小写处理，以及 UTF-8 码点操作和 Base64 编解码。切片、拆分和分区只返回视图，原字符串需在视图使用期间保持有效。
 - `json`、`process` 和 `feature` 提供 JSON 读写、参数解析、子进程管理和特性开关。
 - JSON 编解码使用随 Common 分发的 nlohmann/json 3.12.0。`<common/json/codec.h>` 提供 `XOS::Common::Value` 的读写接口，使用上游 API 时可直接包含 `<common/json/nlohmann/json.hpp>`。[nlohmann/json 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0)
+- 字符串格式化包含 `<common/format/format.h>` 后可直接调用 `XOS::Common::Format` 或写入输出迭代器的 `format_to`，字面量格式串在编译期检查。通过 `XOS::Common::Fmt` 访问随 SDK 分发的上游接口，按需包含 `<common/format/fmt/chrono.h>` 等扩展头。[{fmt} 12.2.1](https://github.com/fmtlib/fmt/releases/tag/12.2.1)
+- `synchronization/` 直接提供 Abseil 的 `Mutex`、`CondVar`、`Barrier`、`BlockingCounter` 和 `Notification`。
+- `container/` 在 `XOS::Common` 下提供 Abseil 内联向量、固定长度数组、哈希表、B 树和分块队列的类型别名。按需包含 `<common/container/sequence.h>`、`<common/container/swiss-table.h>` 或 `<common/container/btree.h>`。[Abseil 容器指南](https://abseil.io/docs/cpp/guides/container)
 - `threading/` 提供同步的 `ParallelFor`、`ParallelForRanges`、`ParallelForEach` 和 `ParallelInvoke`。包含 `<common/threading/parallel.h>` 后，可在 `XOS::Common::Threading` 使用这些接口。回调和数据按引用借用，调用返回前会完成工作。使用 `--common_onetbb=y` 启用项目的 oneTBB 包，或通过 `--tbb_root=/path/to/oneTBB` 使用已有安装。默认使用串行后端，`HasOneTbb()` 可查询实际后端。
 - `metrics` 提供支持并发采样和一致快照的直方图。
 
 `TaskRunner` 负责工作线程的创建和回收。用 `CreateSequencedTaskRunner()` 创建共享线程池的独立任务序列。同一序列的即时任务按接收顺序执行，两次回调之间可以更换工作线程。不同序列可以并行，共用线程池的待执行任务容量。需要固定线程时可使用单工作线程的 `TaskRunner`。关闭时停止接收任务，取消尚未到期的任务，排空已就绪的工作。`RunLoop` 在创建它的线程上调度任务，支持跨线程投递。`Quit` 丢弃待执行任务，`QuitWhenIdle` 执行完已就绪的任务后退出。
+
+需要固定线程执行任务和定时器时，用 `<common/thread/task-thread.h>` 中的 `TaskThread::Start()`。返回成功后，可通过线程对象投递任务，或把 `GetTaskRunner()` 复制给其他线程。任务和定时器回调运行在同一个工作线程，可通过 `TaskThread::CurrentTaskRunner()` 和 `TaskThread::CurrentTimer()` 取得该线程的入口。定时器指针借用自事件循环，应在工作线程上使用。
+
+`RequestStop()` 关闭队列并唤醒工作线程，默认排空请求时已经就绪的任务。用 `StopMode::DISCARD_PENDING` 可丢弃所有未领取的任务。两种模式都会取消未领取的定时器，并允许当前回调执行完毕。`Stop()` 请求停止后等待线程退出。工作线程可自行请求停止，等待回收由外部线程完成。
 
 `TryPostCancelable` 和 `TryPostCancelableAt` 返回可以跨线程使用的 `TaskTicket`。`Cancel()` 成功后立即归还队列容量，并在队列锁外释放回调捕获。消费者一旦取得任务，取消就会返回 `false`。票据析构时任务继续保留。
 
@@ -276,6 +287,8 @@ Wine 的追加实现会先读取文件长度，再按该偏移写入。为避免
 
 `Process::Launch` 接收可执行文件路径和独立的 UTF-8 参数，直接启动子进程。`WaitUntil` 使用单调时钟，超时返回 `std::errc::timed_out`，正常退出码和 POSIX 终止信号可分别读取。调用 `Detach` 或销毁对象后，子进程可以继续运行，POSIX 后端会回收由它负责的子进程。Apple 移动平台的通用子进程启动返回 `std::errc::operation_not_supported`。Android 后端通过 `fork` 和 `execve` 支持 API 21 起的子进程启动，并将启动错误传回父进程。程序实际退出 127 时仍可通过等待接口读到原始退出码。[Bionic 启动实现](https://android.googlesource.com/platform/bionic/+/main/libc/bionic/spawn.cpp)
 
+进程后端位于 `common/process/backend/`。Windows 的进程句柄、Android 的启动错误回传、Linux 的进程描述符和 macOS 的环境读取分别在各自目录。共享的 POSIX 参数、等待和回收逻辑位于 `posix/`，没有通用子进程启动能力的平台使用 `unsupported/`。
+
 ```cpp
 #include <common/strings/split.h>
 #include <common/strings/transform.h>
@@ -307,7 +320,13 @@ python3 benchmark/run-clean.py --common_only=y -m release -- xmake test common_t
 
 发行验收可用 `python3 benchmark/common/release-check.py`。它运行 Release 回归，安装并移动 SDK，再单独编译每个公开头文件，最后从独立 CMake 工程运行链接测试。
 
-用 `xmake install -o <SDK目录> common` 安装后，把 SDK 目录加入消费工程的 `CMAKE_PREFIX_PATH`。使用交叉工具链时，也可将 `XOSCommon_DIR` 指向目标 SDK 中的 `lib/cmake/XOSCommon`。导入目标提供 C++20、公开头文件、平台宏和系统链接依赖。启用 oneTBB 构建的 SDK 还会查找目标平台的 oneTBB CMake 包。
+使用 Clang 和同版本的 LLVM 工具可运行覆盖率验收。命令生成 `coverage.txt` 和 `coverage.json`，纳入当前构建配置中有覆盖数据的 Common 自维护源码。行、函数或分支未达到 100% 时命令以失败退出。各平台应在自己的构建配置与运行环境中采集数据。
+
+```sh
+python3 benchmark/common/coverage-check.py --output-dir build/common-coverage
+```
+
+用 `xmake install -o <SDK目录> common` 安装后，把 Common SDK 和相同目标平台的 Abseil 安装前缀加入消费工程的 `CMAKE_PREFIX_PATH`。也可以分别设置 `XOSCommon_DIR` 和 `absl_DIR`，指向各自的 CMake 包目录。导入目标提供 C++20、公开头文件、平台宏和链接依赖。启用 oneTBB 构建的 SDK 还会查找目标平台的 oneTBB CMake 包。
 
 ```cmake
 find_package(XOSCommon CONFIG REQUIRED)
@@ -860,6 +879,8 @@ python3 benchmark/run-clean.py -m release --skia_root=/path/to/skia \
 
 以下命令以 macOS 为例，使用同一套 Ganesh SDK 的 Metal、GLES 和 Vulkan 实现。`THREE_R187` 指向 Three.js r187 源码目录，`SKIA_ROOT` 与 `SKIA_LIBDIR` 指向已构建的 Skia SDK，`ANGLE_HEADERS` 和 `ANGLE_DIR` 分别指向 EGL/GLES 头文件和 ANGLE 动态库目录。Vulkan 通过 `VULKAN_SDK` 或等价的 xmake 选项找到头文件和加载器，并通过 `VK_ICD_FILENAMES` 选择 MoltenVK。 [Three.js r187 的 Michelle.glb](https://github.com/mrdoob/three.js/blob/r187/examples/models/gltf/Michelle.glb)
 
+macOS 的 Ganesh SDK 必须包含 GLES 接口才能配合 ANGLE 绘制 Skia。用 GN 构建时启用 Ganesh 和 GL，将 `skia_gl_standard` 设为 `"gles"`，并独立启用 Metal 和 Vulkan。macOS 默认使用桌面 GL。仅保留桌面 GL 接口的 Skia SDK 会在 `GrGLMakeAssembledGLESInterface` 返回空指针。 [Skia 的平台 GL 设置](https://skia.googlesource.com/skia.git/+/e7674fe610de2eaecd4cd5dcacbdcda45f3c8dea/gn/skia.gni)
+
 ```sh
 export MICHELLE="$THREE_R187/examples/models/gltf/Michelle.glb"
 export ANGLE_DIR
@@ -970,7 +991,7 @@ macOS 和 iOS 的宿主在 `Resize(framebufferSize, pixelRatio)` 中传入物理
 
 Vulkan 支持交换链呈现、RGBA8 离屏读回、RGBA16F 场景、Skia 与 Canvas2D 合成、色调映射、FXAA 和可采样深度预览。Canvas2D 按绘制顺序批量绘制矩形，复用 View 颜色附件和提交槽的实例缓冲。材质支持无光照贴图、Phong、金属度／粗糙度 PBR、IBL、透明与 Alpha 裁剪，以及法线、凹凸和顶点位移贴图。蒙皮前应用位置、法线和切线 Morph。屏幕空间透射先捕获当前 View 的不透明颜色，再保留深度绘制玻璃。相同尺寸和格式的捕获纹理在提交槽内复用。
 
-Android API 35 的 ARM64 SwiftShader 模拟器已验证系统 EGL/GLES 与 Vulkan 的 `ANativeWindow` 呈现。两条路径均通过 Canvas2D 和 Skia 与 3D View 合成、离屏读回、同进程重挂后的保留首帧及横竖屏切换。Windows 的 HWND 创建路径已交叉编译检查。Windows 运行与 Android 硬件 GPU 仍待验收。 [Android 样例与复跑方法](benchmark/samples/android/README.md)
+Android API 35 的 ARM64 SwiftShader 模拟器已验证系统 EGL/GLES 与 Vulkan 的 `ANativeWindow` 呈现。两条路径均通过 Canvas2D 和 Skia 与 3D View 合成、离屏读回、同进程重挂后的保留首帧及横竖屏切换。使用 Apple M4 主机 GPU 的模拟器也通过了同样的 Canvas2D 场景检查。Windows 的 HWND 创建路径已交叉编译检查。Windows 运行和 Android 真机仍待验收。 [Android 样例与复跑方法](benchmark/samples/android/README.md)
 
 Vulkan 支持方向光、聚光灯与点光的硬阴影和柔性阴影。阴影绘制沿用场景的蒙皮、Morph、位移与 Alpha 裁剪。一个提交槽内的 View 顺序复用深度图集，各自使用独立的灯光参数，玻璃与不透明材质均可接收阴影。`--vulkan-smoke` 验证阴影开关、接触软边、动态投影和多 View 图集合成。
 
@@ -1024,6 +1045,29 @@ xmake run viewer --physics --fxaa
 ## 模型加载
 
 `XOS::Nerion::ModelLoader{}.Load(path)` 根据扩展名选择 FBX、OBJ、glTF 或 GLB 加载路径。把返回的 `scene_` 加到渲染场景即可，支持的动画通过 `animations_` 交给 `AnimationMixer`。FBX 已支持 7.x 二进制和 ASCII 网格、节点层级、基本材质、嵌入及外部贴图、骨骼绑定、BlendShape 和动画剪辑。BlendShape 导入保留稀疏位置与法线位移、作者设置的 `DeformPercent`、渐进形状和 Blender 的逐控制点权重。同一几何实例的材质拆分共用一组权重。 [FBX BlendShape 数据与渐进形状](https://ufbx.github.io/elements/deformers/)
+
+glTF 和 GLB 的 `KHR_materials_variants` 支持按名称或索引切换同一资产的材质。没有当前变体映射的图元使用原材质，`ResetMaterialVariant()` 恢复整个资产的原材质。切换保留场景对象、几何和动画状态。分别加载的模型各自选择变体。 [Khronos 材质变体规范](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_variants) · [Three.js r187 示例](https://github.com/mrdoob/three.js/blob/r187/examples/webgl_loader_gltf_variants.html)
+
+```cpp
+auto asset = XOS::Nerion::ModelLoader{}.Load("shoe.glb");
+scene.Add(asset.scene_);
+const auto choices = asset.MaterialVariantNames();
+if (!choices.empty()) {
+    const bool selected = asset.SelectMaterialVariant(choices.front());
+    if (!selected) {
+        // A display name can repeat. The authored index is unambiguous.
+        static_cast<void>(asset.SelectMaterialVariant(std::size_t{0}));
+    }
+}
+// Call asset.ResetMaterialVariant() to restore the authored appearance.
+```
+
+材质变体回归同时读取 glTF 和 GLB，包含 PBR 与无光照切换、透明混合、点线材质、无映射回退及重置。在 Apple M4 上，Metal、GLES/ANGLE 与 Vulkan/MoltenVK 的四种状态均与 Three.js r187 逐像素一致。可用 `render_tests --gltf-variants=base --output=base.ppm` 导出基准状态，依次将 `base` 换成 `glaze`、`ink`、`archive` 导出其余状态。
+
+```sh
+node benchmark/tests/three-reference.mjs /path/to/three-r187 --gltf-variants \
+    benchmark/tests/assets/gltf-material-variants.glb base.ppm glaze.ppm ink.ppm archive.ppm
+```
 
 `OBJLoader{}.Load(path)` 加载 Wavefront OBJ，返回可直接加入 Scene 的 Group。导入保留命名分组、相对索引、凹多边形、UV、法线和 RGB 顶点色。MTL 的 `Kd`、`Ks`、`Ke` 按 Three.js r187 的约定从 sRGB 转为线性，`d` 和 `Tr` 写入材质不透明度。每张贴图可有独立的 UV 缩放与偏移，共享同一图像、色彩空间和采样设置的贴图复用像素资源。桌面预览可传入 `--model=/path/to/model.obj`。 [Three.js r187 MTLLoader](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/loaders/MTLLoader.js)
 
@@ -1322,7 +1366,53 @@ scene.Add(std::make_shared<XOS::Nerion::Mesh>(
 
 用 `render_tests --matcap --output=frame.ppm` 采集透视场景，再用 `three-reference.mjs /path/to/three-r187 --matcap frame.ppm` 对照。两边都可换成 `--matcap-ortho` 验证正交相机。macOS Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 与 Three.js r187 的 ANGLE Metal 参考最大单通道差为 1/255。SwiftShader 参考的最大全帧平均 RGB 差为 0.0094/255。原生回归还检查灯光变化和裁剪阴影。
 
+### 矩形面光源
+
+`RectAreaLight` 沿局部负 Z 方向发光。宽度和高度以世界单位表示，节点层级控制位置与朝向。矩形面光为 PBR 材质提供漫反射、随粗糙度变化的镜面高光，以及独立的清漆高光。它与点光、聚光和方向光共用每个 View 的 64 个光源槽，积分表在 GPU 上复用。当前矩形面光的行为与 Three.js r187 一致，投影阴影由其他光源提供。 [Three.js RectAreaLight](https://threejs.org/docs/pages/RectAreaLight.html) [LTC 算法与拟合表](https://github.com/selfshadow/ltc_code)
+
+```cpp
+#include <nerion/scene/light/rect-area.h>
+
+auto window = std::make_shared<XOS::Nerion::RectAreaLight>(
+    XOS::Nerion::Color{1.0f, 0.82f, 0.65f, 1.0f}, 3.0f, 2.5f, 1.1f);
+window->position_.Set(1.0f, 2.0f, 3.0f);
+window->LookAt(0.0f, 0.5f, 0.0f);
+scene.Add(window);
+```
+
+构造函数的强度单位为 `cd/m²`。如需按流明配置，调用 `SetPower()`。设置了父节点时，`LookAt()` 接收父节点坐标系里的目标。Metal、GLES 和 Vulkan 使用同一份内置拟合表。
+
+```sh
+for backend in metal gles vulkan; do
+    xmake run render_tests --backend="$backend" --rect-area-light --output="$reference_dir/rect-$backend.ppm"
+done
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
+    --rect-area-light "$reference_dir"/rect-{metal,gles,vulkan}.ppm
+```
+
+Apple M4 上，四种材质样片在三个原生后端的 RGB 输出逐字节相同。对照 Three.js r187，Chrome ANGLE Metal 的平均通道差为 0.0005/255，SwiftShader 为 0.0041/255，两者的最大单通道差均为 1/255。原生回归另外验证背面、光源宽度、相机图层、父节点旋转、与点光混用及流明换算。
+
 ## Three.js 画面对照
+
+### 官网示例巡检
+
+`benchmark/tests/three-examples-audit.mjs` 按官网清单启动 Chromium，用实际绘制、DOM 渲染与视口截图记录每个示例。可用 `--site` 指向固定版本的本地 Three.js 仓库，或用 `--manifest` 和 `--example-base` 指向官网。浏览器会使用合成摄像头和麦克风输入。示例记录包括加载、绘制和资源异常，Nerion 的图像偏差由各同场景夹具验证。 [Three.js r187 官方清单](https://github.com/mrdoob/three.js/blob/r187/examples/files.json)
+
+```sh
+NXR_PLAYWRIGHT_MODULE=/path/to/node_modules/playwright \
+NXR_CHROMIUM=/path/to/Chrome \
+node benchmark/tests/three-examples-audit.mjs --site "$THREE_R187" --output "$reference_dir"
+```
+
+### 模型和 View 生命周期回归
+
+`render_tests --asset-lifetimes` 反复加载 FBX、OBJ、GLB 和 glTF，间隔送入损坏的导入输入。在 GPU 提交后立即移除上层 View，读回下层 View 验证保留内容一致，并检查导入场景、几何和纹理的所有权在完成后释放。这个回归包含 48 次成功导入和 12 次失败导入。可用 sanitizer 构建执行相同路径，再配合 Metal API 或 Vulkan 对象生命周期验证。
+
+```sh
+xmake run render_tests --backend=metal --asset-lifetimes
+xmake run render_tests --backend=gles --angle-dir="$ANGLE_DIR" --asset-lifetimes
+xmake run render_tests --backend=vulkan --asset-lifetimes
+```
 
 使用 `render_tests --backend=vulkan --hdr-output --output=/tmp/NXR-Vulkan-HDR.ppm` 导出 HDR 对照。同一选项可用于 Metal 和 GLES。`node benchmark/tests/three-reference.mjs /path/to/three-r187 --hdr-output /tmp/NXR-Vulkan-HDR.ppm` 使用 Three.js r187 的 HalfFloat 目标、原生 `OutputPass` 和 FXAA 对比像素。
 
@@ -1700,7 +1790,7 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
 
 #### 密集 Morph 实例基准
 
-Metal 继续内联小批次，大批次使用按提交槽位复用的共享缓冲区。GLES 按设备的 uniform block 上限选择批次容量。Vulkan 只为实际使用的绘制和阴影命令生成材质块，多个实例继承同一姿态时共用姿态绑定。 [Metal 缓冲区绑定指南](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/BufferBindings.html) [OpenGL ES 3.0 规范](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.withchanges.pdf)
+Metal 继续内联小批次，大批次使用按提交槽位复用的共享缓冲区。GLES 小批次使用 uniform block，大批次通过 GLES 3.0 的 `RGBA32UI` 纹理读取实例数据。Vulkan 只为实际使用的绘制和阴影命令生成材质块，多个实例继承同一姿态时共用姿态绑定。 [Metal 缓冲区绑定指南](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/BufferBindings.html) [OpenGL ES 3.0 规范](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.withchanges.pdf)
 
 `--dense-morph-bench` 提交 12,000 个全部可见的实例，共 614.4 万个三角形，以视空间法线作为输出。Apple M4 上在 384 × 256 分辨率下交换顺序测量五轮，每轮预热后采样 16 帧。各轮 p50 的中位数从 7.686、7.990、8.722 ms 降至 7.018、7.771、7.976 ms，依次对应 Metal、GLES/ANGLE 和 Vulkan/MoltenVK。原生绘制数分别从 632 降至 24、从 188 降至 154、保持 1。Chrome 上 Three.js r187 为 2.80 ms。以上均包含离屏渲染和同步读回，画面 RGB 逐字节一致。测试还验证两次连续 `UpdateView()` 使用不同姿态时，各自保留正确内容。
 
@@ -1708,9 +1798,27 @@ Metal 继续内联小批次，大批次使用按提交槽位复用的共享缓�
 
 共享姿态启用前后交替测量七轮。同场景下 Metal 为 11.644 → 11.202 ms，GLES/ANGLE 为 9.492 → 9.222 ms，Vulkan/MoltenVK 为 8.704 → 8.405 ms。同期三次 Chrome 测量中位数为 3.40 ms。当时 Nerion 构建 12,000 条实例绘制记录约需 1.0–1.2 ms，每次提交还要打包约 2.5 MB 的实例记录。Three.js 在静态实例属性版本未变化时继续使用原 GPU 缓冲区。 [Three.js r187 实例缓冲区](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLObjects.js#L21-L40) [Three.js r187 按版本更新](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLAttributes.js#L178-L217)
 
-现在三后端都保留已上传的实例记录。相机或实例矩阵变化时刷新对应数据，Morph 系数单独更新。Metal 和 Vulkan 在同步保护的提交槽位内复用缓冲区。GLES 复用独立 uniform block，改写时让队列中的命令继续读取原存储。Vulkan 主机映射缺少读取缓存时使用有上限的 CPU 副本。 [Vulkan 内存类型标记](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryPropertyFlagBits.html)
+现在三后端都保留已上传的实例记录。相机或实例矩阵变化时刷新对应数据，Morph 系数单独更新。Metal 和 Vulkan 在同步保护的提交槽位内复用缓冲区。GLES 复用独立的 uniform block 或纹理，改写时让队列中的命令继续读取原内容。Vulkan 主机映射缺少读取缓存时使用有上限的 CPU 副本。 [Vulkan 内存类型标记](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryPropertyFlagBits.html)
 
 `LastMeshInstanceStats()` 的 `uploaded_bytes_` 和 `reused_bytes_` 分别统计本次提交中刷新和保留的实例记录字节。密集基准三后端首帧各写入 2,496,000 字节。同一相机与姿态的预热帧写入 0 字节。交错测试通过更改法线调试材质忽略的实例 RGB 强制上传，保证两组像素一致。在 Apple M4 上，Vulkan 的离屏渲染加读回 p50 从 8.81 ms 降到 8.14 ms。Metal 与 GLES 的两组差异均小于 0.06 ms。三后端与同期 4.90 ms 的 Three.js r187 输出逐像素一致。
+
+同一几何材质组内的可见实例共用一份只读材质状态。各实例保留自己的颜色乘数和 Morph 权重。独立网格的材质按页分配，由引用该页的绘制记录持有。Apple arm64 上 `sizeof(Draw)` 从 1,240 字节降到 496 字节。
+
+Apple M4 上交换顺序测量七轮。CPU 规划 p50 的中位数依次为 Metal 1.23 → 0.67 ms、GLES/ANGLE 1.01 → 0.76 ms、Vulkan/MoltenVK 1.43 → 0.83 ms。相同场景的离屏渲染加同步读回分别为 12.29 → 10.77 ms、12.63 → 11.50 ms 和 14.03 → 11.96 ms。同期 Chrome 上 Three.js r187 的中位数为 5.10 ms，三后端输出的 RGB 与它逐像素一致。端到端用时随本机负载波动。Metal 的普通网格基准 `--frustum-bench` 启用剔除时为 2.49 → 2.51 ms，强制记录离屏网格时为 9.02 → 9.74 ms。
+
+Metal 与 GLES 扩大批次后，密集场景的绘制次数从 24 和 154 次分别降到 1 次，Vulkan 保持 1 次。Apple M4 上另做七轮同机交替测试，每轮各采样 16 帧。离屏渲染加同步读回的 p50 中位数为 Metal 6.28 → 6.22 ms、GLES/ANGLE 6.67 → 6.17 ms、Vulkan/MoltenVK 7.31 → 7.29 ms。同期 Chrome 中的 Three.js r187 为 3.90 ms。三后端预热后均上传 0 字节实例记录，密集场景、实例 Morph 与材质覆盖对照的 RGB 逐像素一致。
+
+`--dense-morph-profile` 交替测量完整重画与使用已保留 View 的合成读回，两种模式验证相同的 RGBA 像素。计时分为 CPU 规划、CPU 编码、GPU 渲染和 CPU 等待与像素完成。最后一项包含等待 GPU 的时间。Metal 的分析模式单独提交像素复制，Vulkan 和 GLES 的计时在复制前结束。驱动无法提供有效 GPU 时间时，输出 `unavailable`。
+
+在 Apple M4 上每轮采集 24 对，七轮 p50 的中位数显示，完整重画的 GPU 渲染时间依次为 Metal 4.98 ms、GLES/ANGLE 6.71 ms、Vulkan/MoltenVK 7.89 ms。仅合成已保留 View 并读回的总耗时依次为 0.38、0.55、0.67 ms。同期 Chrome 中的 Three.js r187 GPU 渲染中位数为 4.04 ms。完整重画的 CPU 编码时间依次为 0.24、0.21、1.70 ms。Metal 复用离屏纹理和 staging buffer 后，普通同步读回基准在七轮交替对照中从 9.60 ms 降至 9.13 ms。
+
+Vulkan 先确定实例批次，再按实际绘制准备管线，阶段边界和设备存储限制仍可产生独立绘制。同一 View 中相邻的共享材质复用纹理描述符。Apple M4 上七轮交替测试的 CPU 编码 p50 中位数从 1.45 ms 降到 0.27 ms，完整重画加读回的中位数从 8.84 ms 降到 6.86 ms，逐轮配对的整帧差值中位数为减少 0.53 ms。同期 Three.js r187 完整重画加读回为 3.80 ms。290 个实例的混合纹理基准从 0.95 ms 降到 0.81 ms，与逐物体绘制的 RGBA 一致。玻璃龙的优化前后输出逐字节一致。
+
+Vulkan 为无贴图的 `MeshNormalMaterial` 增加独立的颜色着色器。它在顶点与片元之间只传递世界位置和法线，保留实例 Morph、正反面、裁剪、平面法线及透明度。法线、凹凸或置换贴图以及屏幕空间辅助输出继续走通用着色器。Apple M4 上七轮配对测试中，Vulkan/MoltenVK 完整重画的 GPU p50 中位数从 8.03 ms 降到 4.00 ms，完整重画加读回从 9.51 ms 降到 5.60 ms。同期 Three.js r187 分别为 4.01 ms 和 4.60 ms，密集实例的 RGB 逐像素一致。
+
+Metal 和 GLES 接入同样的法线输出，并与 Vulkan 共用材质和几何选择条件。回归用零振幅置换贴图切回通用着色器，验证裁剪后的平面背面具有相同 RGBA。Apple M4 上进行七轮交替测量，每轮采集 24 个样本。完整重画的 GPU p50 中位数为 Metal 4.55 → 2.06 ms、GLES/ANGLE 4.38 → 2.17 ms，Vulkan/MoltenVK（本轮对照）约 2.02 ms。同期 Chrome 中的 Three.js r187 为 2.03 ms，三后端的密集实例 RGB 与它逐像素一致。计入重画和同步读回后，三后端分别为 3.87、3.83、3.75 ms，Three.js 为 2.80 ms。
+
+当不透明实例的整个可见范围共用一个姿态且无需逐实例剔除时，规划器一次生成共享绘制状态，成批写入最终矩阵。独立 Morph 权重、顶点颜色 Morph 和受继承透明度影响的批次继续逐实例处理。Apple M4 上另做七轮配对测量，每轮采集 24 帧。逐轮规划 p50 的降幅中位数为 Metal 16.5%、GLES/ANGLE 23.9%、Vulkan/MoltenVK 17.7%。同一场景的 RGB 在优化前后及与 Three.js r187 的对照中逐像素一致。
 
 ```sh
 python3 benchmark/run-clean.py -m release -- sh -ec '
@@ -1720,6 +1828,8 @@ python3 benchmark/run-clean.py -m release -- sh -ec '
 node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
     --dense-morph-bench "$reference_dir/dense-morph.ppm"
 ```
+
+把两条命令的 `--dense-morph-bench` 换成 `--dense-morph-profile` 可输出带 GPU 时间戳的同画面对照。
 
 ```cpp
 auto group = std::make_shared<XOS::Nerion::InstancedMesh>(geometry, material, 2);
@@ -2289,7 +2399,7 @@ NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/thre
     --wide-lines-gpu-bench-dashed
 ```
 
-屏幕线宽的 `Line2` 自动跳过确定在 View 外的实例范围。几何构建时每 2,048 条保存一组端点边界，渲染时根据线宽和采样偏移保守地扩展裁剪范围。相邻的可见范围合成一个提交，所有范围按原来的顺序读取同一份 GPU 缓冲，保留透明混合和虚线相位。设置 `line->frustum_culled_ = false` 可关闭实例裁剪。世界线宽仍在 GPU 中做裁剪。
+像素线宽和世界线宽的 `Line2` 都会自动跳过确定在 View 外的实例范围。几何构建时每 2,048 条保存一组端点边界，渲染时按线宽、抗锯齿和采样偏移扩展裁剪范围。世界线宽按着色器的眼空间扩张估算覆盖范围，经近裁剪面后仍使用同一组保守边界。相邻的可见范围合成一个提交，所有范围按原来的顺序读取同一份 GPU 缓冲，保留透明混合和虚线相位。设置 `line->frustum_culled_ = false` 可关闭实例裁剪。
 
 独立屏幕空间实线走解析四边形路径时，三个后端都只上传两个位置，每实例的 GPU 顶点数据为 24 字节。按需使用端点颜色、虚线距离或接边数据的材质仍可从同一份几何生成完整顶点流。
 
@@ -2301,6 +2411,16 @@ NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/thre
 xmake run render_tests --backend=metal --wide-lines-cull-bench
 NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
     --wide-lines-cull-bench
+```
+
+世界线宽基准沿用该场景的端点、颜色、相机和分辨率。默认分布在 16 个区域，加上 `=64` 分布在 64 个区域。原生版本逐帧比较全量和剔除后提交的 RGBA，并分别记录 CPU 场景计划、命令编码、GPU 渲染和含读回的整帧时间。Three.js 使用原版 `LineSegments2` 与单采样 `alphaToCoverage`，故边缘覆盖可能不同。GPU 时间戳与同步读回的整帧采样分别执行，导出 PPM 也在计时之后。
+
+Apple M4 上用 Chrome 的 ANGLE Metal 对照 Three.js r187。每轮预热后测 13 帧，以下取三轮 p50 的中位数。64 区域下，Nerion 提交 32,768 条，三个后端的剔除开关前后各自逐字节匹配。GPU 时间为 Metal 1.05 ms、GLES/ANGLE 1.18 ms、Vulkan/MoltenVK 0.75 ms、Three.js 8.57 ms。含同步读回的整帧时间为 7.99、9.09、12.02、10.40 ms。16 区域下提交 131,072 条，GPU 时间分别为 3.88、4.23、2.93、8.47 ms。整帧采样包含读回和主机线程调度，实际窗口呈现直接使用 GPU 上的内容。两套抗锯齿实现的 RGB 平均通道差在 64 区域下为 `8.001/255`。
+
+```sh
+xmake run render_tests --backend=metal --wide-lines-world-cull-bench=64
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs /path/to/three-r187 \
+    --wide-lines-world-cull-bench=64
 ```
 
 ### 真实无光照贴图模型
@@ -2329,6 +2449,20 @@ NXR_REFERENCE_PPM="$reference_dir/Michelle.ppm" \
 ```
 
 以上命令生成 `Michelle-0.ppm`、`Michelle-1.ppm` 和 `Michelle-2.ppm`，资产按需下载。Three.js 参考端的 `--model` 同样接受 r187 的 `Soldier.glb` 和 `RobotExpressive.glb`，分别覆盖多材质蒙皮和同一骨骼姿势下的面部 Morph。 [Soldier 示例](https://threejs.org/examples/#webgl_animation_skinning_blending) · [RobotExpressive 示例](https://threejs.org/examples/#webgl_animation_skinning_morph)
+
+在原生截图时指定 `--skin-state=FILE`，再用 `NXR_COMPARE_SKIN_STATE=1` 启动对照。脚本先比较蒙皮网格名称、三角形索引、关节顺序与父子关系、逆绑定矩阵、顶点权重、动画矩阵和变形后的世界坐标。通过结构与姿态检查后，脚本才计算像素误差。可以提供一个或多个设备的截图，按设备分组，并在每组内按采样时间排列。
+
+```sh
+for pose in 0.45 1.25 2.10; do
+    frame="$reference_dir/michelle-metal-$pose.ppm"
+    xmake run render_tests --backend=metal --michelle="$reference_dir/Michelle.glb" \
+        --pose="$pose" --output="$frame" --skin-state="$frame.skin"
+done
+NXR_COMPARE_SKIN_STATE=1 node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
+    --model "$reference_dir/Michelle.glb" "$reference_dir"/michelle-metal-{0.45,1.25,2.10}.ppm
+```
+
+同一检查也适用于 `--robot`，可以在 0.55 秒保持步态并切换 `--morph=Angry`。Draco 测试使用 `--draco` 和 `--draco-animated` 记录两帧，参考端使用 `--draco benchmark/tests/assets/gltf-draco.glb`。该夹具让同一网格的顶点先经 Morph 再蒙皮，并检查共享几何的另一个节点能保持独立姿态。
 
 ### 玻璃龙画面对照
 
@@ -2371,6 +2505,28 @@ python3 benchmark/run-clean.py -m release -- sh -ec '
 在 Apple M4 上，以 ANGLE Metal 运行 Three.js r187 时，Metal、GLES/ANGLE 与 Vulkan/MoltenVK 的抛光金属区域平均误差约为 0.088/255，透射开启和关闭两组均通过逐区验收。以 SwiftShader 为参考时，三套后端的抛光金属区域也通过，玻璃龙区仍有约 1.0%–1.1% 的像素超过 8/255。同一份 Three.js r187 在两种参考驱动上的玻璃龙区也出现约 1.07% 的超阈值像素。
 
 原生 NXR 已能在 Metal、ANGLE 和 Vulkan 中播放 Michelle 的桑巴舞。用 `GLTFLoader::Load(path)` 获得 `asset.scene_` 和 `asset.animations_`，将场景加入 `Scene`，通过 `AnimationMixer::ClipAction(clip).Play()` 播放，并在宿主帧循环推进时间。当前加载器支持未压缩三角形、`TEXCOORD_0` 到 `TEXCOORD_3`、金属度／粗糙度材质、IOR、TRS 动画、四权重 GPU 蒙皮和 Morph 权重动画。三个后端支持 glTF 纹理过滤、寻址和 mipmap。
+
+同一 `AnimationMixer` 可以混合多个剪辑。用 `Play()` 启动单剪辑，用 `SetEffectiveWeight(weight).PlayTogether()` 加入另一层。每个属性独立累加权重，权重不足 1 时补入开始播放前的姿态，旋转沿最短四元数弧混合。停止最后一个控制该属性的动作时恢复原值。 [Three.js r187 权重混合](https://github.com/mrdoob/three.js/blob/r187/src/animation/PropertyMixer.js)
+
+```cpp
+XOS::Nerion::AnimationMixer mixer;
+const auto idle = mixer.ClipAction(asset.animations_.at(0));
+const auto reach = mixer.ClipAction(asset.animations_.at(1));
+idle.Play();
+// When the application requests the next action:
+idle.CrossFadeTo(reach, 0.35);
+// Each frame before rendering:
+mixer.Update(deltaSeconds);
+```
+
+交叉淡化保留两个剪辑各自的播放速度，尚未播放的目标剪辑从零开始。`SetTime()` 可按混合器时间回看淡化过程。结束后可调用 `idle.Stop()` 释放旧动作。 [Three.js r187 动作切换](https://github.com/mrdoob/three.js/blob/r187/src/animation/AnimationAction.js)
+
+动画混合夹具在同一个 glTF 网格上同时应用关节变换和 Morph。参考画面依次是单剪辑、双剪辑欠权重混合、淡化中点和终点。Apple M4 上，Metal、GLES/ANGLE 与 Vulkan/MoltenVK 的四帧都与 Three.js r187 的 ANGLE Metal 参考逐像素一致。SwiftShader 对照中，单通道误差超过 8/255 的像素最多占 0.0253%。用 `render_tests --animation-blend=single --output=single.ppm` 导出首帧，把 `single` 换成 `weighted`、`fade`、`end` 导出后续三帧。
+
+```sh
+node benchmark/tests/three-reference.mjs /path/to/three-r187 --animation-blend \
+    benchmark/tests/assets/gltf-animation-blend.gltf single.ppm weighted.ppm fade.ppm end.ppm
+```
 
 `Mesh::SetMorphWeight` 按索引调整实例权重，`GetMorphTargetIndex` 可查询 glTF 的 `extras.targetNames`。单个实例支持最多 128 个 Morph 目标，GPU 只读取本次绘制实际使用的非零权重。glTF 每个节点采用自己的权重，节点下的各个 primitive 同步更新。三个后端的受光材质在蒙皮前应用位置、法线和切线位移，阴影绘制沿用相同的变形数据。
 

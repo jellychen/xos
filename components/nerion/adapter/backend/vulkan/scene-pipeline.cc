@@ -36,6 +36,9 @@
 #include "shader/lit-vertex-spirv.h"
 #include "shader/lit-deformed-vertex-spirv.h"
 #include "shader/lit-fragment-spirv.h"
+#include "shader/normal-vertex-spirv.h"
+#include "shader/instanced-normal-vertex-spirv.h"
+#include "shader/normal-fragment-spirv.h"
 #include "shader/transmission-fragment-spirv.h"
 #include "shader/shadowed-fragment-spirv.h"
 #include "shader/shadowed-transmission-fragment-spirv.h"
@@ -176,6 +179,7 @@ std::optional<std::array<float, 4>> VulkanBlendConstant(const MaterialCustomBlen
  * @param vertexColors Whether the shader reads a vertex color stream.
  * @param instanced Whether matrices are read through native instance ID.
  * @param wireframe Whether the same shader pair rasterizes independent triangle edges.
+ * @param normalOutput Whether this draw encodes normals without full material varyings.
  * @return Cache index for the shader combination and raster facing.
  */
 constexpr unsigned Variant(
@@ -188,7 +192,12 @@ constexpr unsigned Variant(
     unsigned facing,
     bool     vertexColors,
     bool     instanced = false,
-    bool     wireframe = false) noexcept {
+    bool     wireframe = false,
+    bool     normalOutput = false) noexcept {
+    if (normalOutput) {
+        // Reserve a separate family for facing, material blending and native instance ID.
+        return 480u + facing + 4u * unsigned(instanced) + 8u * unsigned(blended);
+    }
     // Unlit shaders specialize by texture presence. Lit shaders specialize by scene inputs.
     const unsigned flags   = unsigned(deformed) | (unsigned(blended) << 1);
     const unsigned shaders = lit ? 8u + (flags | (unsigned(glass) << 2) | (unsigned(shadowed) << 3))
@@ -213,7 +222,7 @@ unsigned MeshFacing(const Draw& draw, MaterialSide side) noexcept {
     const bool cull = side != MaterialSide::DOUBLE;
     // Two-sided lit meshes still need correct front-face orientation for their normals.
     const bool mirrored =
-        (cull || draw.material_.UsesSurfaceShader()) && glm::determinant(glm::mat3(draw.model_)) < 0;
+        (cull || draw.Material().UsesSurfaceShader()) && glm::determinant(glm::mat3(draw.model_)) < 0;
     return unsigned(cull) | (unsigned(mirrored) << 1);
 }
 
@@ -258,6 +267,7 @@ constexpr VkCullModeFlags MeshCullMode(unsigned facing, bool backFaces) noexcept
  * @param biased Whether to enable native depth bias with dynamic factors.
  * @param custom Borrowed blend factors and equations for CUSTOM mode.
  * @param alphaCoverage Whether fragment alpha controls the multisample mask.
+ * @param normalInput Whether to declare only position and normal in the mesh's vertex buffer.
  * @return The pipeline owned by the caller for the requested raster state.
  */
 VkPipeline CreateMeshRaster(
@@ -285,7 +295,8 @@ VkPipeline CreateMeshRaster(
     bool                           colorWrite         = true,
     bool                           biased             = false,
     const MaterialCustomBlend*     custom             = nullptr,
-    bool                           alphaCoverage      = false) {
+    bool                           alphaCoverage      = false,
+    bool                           normalInput        = false) {
     std::array<VkShaderModule, 2> modules{};
     VkPipeline                    native{};
     try {
@@ -327,9 +338,14 @@ VkPipeline CreateMeshRaster(
         static_assert(sizeof(Color) == 4 * sizeof(float));
         // Declare only the input ranges used by this shader variant.
         std::array<VkVertexInputAttributeDescription, 8> vertexAttributes{};
-        std::copy_n(attributes.begin(), attributeCount, vertexAttributes.begin());
-        const bool coordinates          = attributeCount > 1;
-        auto       nativeAttributeCount = attributeCount;
+        if (normalInput) {
+            vertexAttributes[0] = attributes[0];
+            vertexAttributes[1] = attributes[2];
+        } else {
+            std::copy_n(attributes.begin(), attributeCount, vertexAttributes.begin());
+        }
+        const bool coordinates          = !normalInput && attributeCount > 1;
+        auto       nativeAttributeCount = normalInput ? 2u : attributeCount;
         if (coordinates) {
             for (unsigned channel = 0; channel < 3; ++channel) {
                 vertexAttributes[nativeAttributeCount++] = {
@@ -570,9 +586,9 @@ unsigned ShadowVariant(
  * @param threshold Sample alpha cutoff, or a negative rule value for color.
  */
 void PackBasicCoverage(VulkanMeshPush& push, const Draw& draw, float threshold) noexcept {
-    if (draw.material_.map_) {
+    if (draw.Material().map_) {
         const bool secondary = !draw.geometry_->SecondaryUvs().empty();
-        push.base_uv_        = PackTextureUv(draw.material_.map_, secondary);
+        push.base_uv_        = PackTextureUv(draw.Material().map_, secondary);
         // Channel 4 selects zero coordinates without reading the absent secondary attributes.
         if (!secondary && push.base_uv_[0].w > 0.0f) {
             push.base_uv_[0].w = 4.0f;
@@ -677,11 +693,11 @@ constexpr std::array<std::array<std::span<const std::uint32_t>, 2>, 2> litVertic
  * @return Index of the corresponding format-local pipeline.
  */
 unsigned PointVariant(const Draw& draw, bool native) noexcept {
-    const bool mapped = draw.material_.map_ || draw.points_.alpha_map_;
+    const bool mapped = draw.Material().map_ || draw.points_.alpha_map_;
     return unsigned(mapped) | (unsigned(draw.DepthWrite()) << 1) |
            (unsigned(native) << 2) | (unsigned(HasPointMapCoordinates(draw)) << 3) |
-           (unsigned(!draw.Morph().empty()) << 4) | (unsigned(!draw.material_.depth_test_) << 5) |
-           (unsigned(draw.material_.RasterBlendMode()) << 6);
+           (unsigned(!draw.Morph().empty()) << 4) | (unsigned(!draw.Material().depth_test_) << 5) |
+           (unsigned(draw.Material().RasterBlendMode()) << 6);
 }
 
 /**
@@ -691,10 +707,10 @@ unsigned PointVariant(const Draw& draw, bool native) noexcept {
  */
 unsigned LineVariant(const Draw& draw) noexcept {
     return unsigned(draw.geometry_->UsesLineStrip()) | (unsigned(draw.DepthWrite()) << 1) |
-           (unsigned(bool(draw.material_.map_)) << 2) | (unsigned(!draw.Morph().empty()) << 3) |
+           (unsigned(bool(draw.Material().map_)) << 2) | (unsigned(!draw.Morph().empty()) << 3) |
            (unsigned(!draw.geometry_->Colors().empty()) << 4) |
-           (unsigned(!draw.material_.depth_test_) << 5) |
-           (unsigned(draw.material_.RasterBlendMode()) << 6);
+           (unsigned(!draw.Material().depth_test_) << 5) |
+           (unsigned(draw.Material().RasterBlendMode()) << 6);
 }
 
 /**
@@ -704,8 +720,8 @@ unsigned LineVariant(const Draw& draw) noexcept {
  * @return Index of the selected pipeline in the destination format.
  */
 unsigned WideLineVariant(const Draw& draw, bool quad) noexcept {
-    return unsigned(draw.DepthWrite()) | (unsigned(!draw.material_.depth_test_) << 1) |
-           (unsigned(quad) << 2) | (unsigned(draw.material_.RasterBlendMode()) << 3);
+    return unsigned(draw.DepthWrite()) | (unsigned(!draw.Material().depth_test_) << 1) |
+           (unsigned(quad) << 2) | (unsigned(draw.Material().RasterBlendMode()) << 3);
 }
 
 /**
@@ -716,9 +732,9 @@ unsigned WideLineVariant(const Draw& draw, bool quad) noexcept {
  * @return Format-local pipeline slot. The standard state occupies the first four entries.
  */
 unsigned DepthMirrorVariant(const Draw& draw, unsigned facing, bool backFaces) noexcept {
-    const unsigned depth = draw.material_.depth_test_ ? unsigned(!draw.DepthWrite()) : 2u;
+    const unsigned depth = draw.Material().depth_test_ ? unsigned(!draw.DepthWrite()) : 2u;
     return facing + 4 * depth + 12 * unsigned(backFaces) +
-           24 * unsigned(draw.material_.RasterBlendMode());
+           24 * unsigned(draw.Material().RasterBlendMode());
 }
 
 }  // namespace
@@ -771,7 +787,16 @@ VulkanScenePipeline::VulkanScenePipeline(const VulkanContext& context) : context
             VkDescriptorSetLayoutBinding{
                                          3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                                          1, VK_SHADER_STAGE_FRAGMENT_BIT,
-                                         nullptr                                                                                      }
+                                         nullptr                                                                                      },
+            VkDescriptorSetLayoutBinding{
+                                         4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                         1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr                                                     },
+            VkDescriptorSetLayoutBinding{
+                                         5, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                         1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr                                                     },
+            VkDescriptorSetLayoutBinding{
+                                         6, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                         1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr                                                     }
         };
         const VkDescriptorSetLayoutCreateInfo litUniformInfo{
             .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -913,6 +938,7 @@ VulkanScenePipeline::VulkanScenePipeline(const VulkanContext& context) : context
  * @param split Whether the scene is split into opaque and later draws.
  * @param draws Draws in recorded submission order.
  * @param samples Supported scene sample count.
+ * @param deformation Actual instance batches available in the fenced slot.
  * @param guideMode Guide layout selecting no guides, ambient-only or expanded response.
  * @return Borrowed render pass compatible with the selected scene configuration.
  */
@@ -922,12 +948,12 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
     bool                          split,
     std::span<const Detail::Draw> draws,
     VkSampleCountFlagBits         samples,
+    const VulkanDeformationFrame* deformation,
     unsigned                      guideMode) {
     const auto& target = frame.targets_[drawPass.target_];
     const bool hdr = target.hdr_;
     const bool sampleDepth = guideMode || target.sample_depth_;
     const bool shadows = drawPass.shadows_ != nullptr;
-    const bool backFacesOnly = drawPass.transmission_backfaces_only_;
     const bool orthographic = frame.lighting_[drawPass.lighting_].eye_direction_.w > 0;
     const auto raster = RasterIndex(hdr, samples, guideMode);
     auto&      base   = render_passes_[raster];
@@ -966,20 +992,21 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
             VK_ATTACHMENT_LOAD_OP_LOAD,
             samples);
     }
-    // Build only the textured or deformable variants present in this view. Static untextured
-    // geometry keeps its smaller layout.
-    for (const auto& draw : draws) {
-        const bool captureBackface = backFacesOnly && draw.material_.Transmissive();
+    // Walk the same batch starts as command encoding. A split can shorten a run to a singleton.
+    for (std::size_t local = 0; local < draws.size(); ++local) {
+        const auto& draw = draws[local];
+        const auto index = static_cast<std::size_t>(&draw - frame.draws_.data());
+        const bool captureBackface = drawPass.CapturesBackfacesAt(index);
         if (captureBackface && !draw.CapturesTransmissionBackface()) {
             continue;
         }
-        const bool depthTest  = draw.material_.depth_test_;
+        const bool depthTest  = draw.Material().depth_test_;
         const bool depthWrite = draw.DepthWrite();
-        const auto compare    = draw.material_.depth_func_;
-        const bool colorWrite = draw.material_.color_write_;
+        const auto compare    = draw.Material().depth_func_;
+        const bool colorWrite = draw.Material().color_write_;
         const bool  alphaCoverage = samples != VK_SAMPLE_COUNT_1_BIT && draw.AlphaToCoverage();
         const bool biased     = draw.DepthBias().Enabled();
-        const auto* custom    = draw.material_.RasterCustomBlend();
+        const auto* custom    = draw.Material().RasterCustomBlend();
         const bool splitFaces = !captureBackface && draw.SplitsTransparentFaces();
         const auto side       = captureBackface ? MaterialSide::BACK : draw.RasterSide();
         const bool backFaces  = side == MaterialSide::BACK;
@@ -1001,7 +1028,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     1,
                     depth_mirror_layout_,
                     base,
-                    draw.material_.RasterBlendMode(),
+                    draw.Material().RasterBlendMode(),
                     false,
                     MeshCullMode(facing, rear),
                     (facing & 2u) ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE,
@@ -1019,7 +1046,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
             continue;
         }
         if (!draw.geometry_->GaussianInstances().empty()) {
-            const auto blend = draw.material_.RasterBlendMode();
+            const auto blend = draw.Material().RasterBlendMode();
             const auto key = 2 * unsigned(blend) + unsigned(depthTest);
             auto& pipeline = AttachmentPipeline(gaussian_pipelines_[raster][key], draw);
             if (!pipeline) {
@@ -1051,7 +1078,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     quad ? 2u : 0u,
                     layout_,
                     base,
-                    draw.material_.RasterBlendMode(),
+                    draw.Material().RasterBlendMode(),
                     false,
                     VK_CULL_MODE_NONE,
                     VK_FRONT_FACE_COUNTER_CLOCKWISE,
@@ -1111,7 +1138,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     0,
                     morphed ? deformed_point_layout_ : (mapped ? point_layout_ : layout_),
                     base,
-                    draw.material_.RasterBlendMode(),
+                    draw.Material().RasterBlendMode(),
                     false,
                     VK_CULL_MODE_NONE,
                     VK_FRONT_FACE_COUNTER_CLOCKWISE,
@@ -1133,19 +1160,26 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
             }
             continue;
         }
-        const bool deformed     = !draw.Palette().empty() || !draw.Morph().empty();
-        const bool textured     = draw.material_.map_ != nullptr || draw.reflection_.has_value();
-        const bool lit          = draw.material_.UsesSurfaceShader();
-        const auto blendMode    = draw.material_.RasterBlendMode();
+        // The instances are packed once for the frame. Neither phase may draw through its end.
+        const auto boundary = drawPass.OpaqueEnd();
+        const auto rangeEnd = index + (draws.size() - local);
+        const auto end = split && index < boundary ? std::min(boundary, rangeEnd) : rangeEnd;
+        const auto instanceCount = deformation ? deformation->InstanceCount(index, end) : 1;
+        const bool instanced = instanceCount > 1;
+        const bool deformed = !instanced && deformation && deformation->At(index);
+        const bool textured     = draw.Material().map_ != nullptr || draw.reflection_.has_value();
+        const bool lit          = draw.Material().UsesSurfaceShader();
+        const auto blendMode    = draw.Material().RasterBlendMode();
         const bool blended      = blendMode != MaterialBlendMode::NONE;
-        const bool glass        = draw.material_.Transmissive();
-        const bool shadowed     = shadows && draw.material_.ReceivesShadows() && draw.receive_shadow_;
+        const bool glass        = draw.Material().Transmissive();
+        const bool shadowed     = shadows && draw.Material().ReceivesShadows() && draw.receive_shadow_;
         const auto facing       = MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side);
         const bool vertexColors = !draw.geometry_->Colors().empty();
         const bool wireframe    = draw.Wireframe();
+        const bool normalOutput = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
         const auto variant =
             Variant(deformed, textured, lit, blended, glass, shadowed, facing, vertexColors,
-                    false, wireframe);
+                    instanced, wireframe, normalOutput);
         auto& standard = draw.geometry_->IsLine() ? line_pipelines_[raster][LineVariant(draw)]
             : MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, backFaces);
         const auto prepare = [&](VkPipeline& entry, bool rear) {
@@ -1166,13 +1200,14 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
                     depthWrite,
                     entry,
                     guideMode,
-                    false,
+                    instanced,
                     rear,
                     compare,
                     colorWrite,
                     biased,
                     custom,
-                    alphaCoverage);
+                    alphaCoverage,
+                    normalOutput);
             }
         };
         prepare(AttachmentPipeline(standard, draw, biased, alphaCoverage), backFaces);
@@ -1180,46 +1215,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
             auto& rear = MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, true);
             prepare(AttachmentPipeline(rear, draw, biased, alphaCoverage), true);
         }
-        // Keep the regular pipeline available for singleton and resource-limit fallbacks. The
-        // native variant reuses the same render pass and material texture layout.
-        if (CanBatchRasterInstance(draw)) {
-            const auto index = static_cast<std::size_t>(&draw - draws.data());
-            // Pipeline creation needs only two compatible neighbors. Scanning the full suffix
-            // from every draw would square the planning cost of a large instance array.
-            if (RasterInstanceCount(draws.subspan(index), 2) > 1) {
-                const auto batchVariant = Variant(
-                    false, textured, lit, false, false, shadowed, facing, vertexColors,
-                    true, wireframe);
-                auto& baseBatch = MeshColorPipeline(
-                    raster, batchVariant, MaterialBlendMode::NONE, true, true, backFaces);
-                auto& batch = AttachmentPipeline(baseBatch, draw, biased, alphaCoverage);
-                if (!batch) {
-                    CreateRaster(
-                        base,
-                        samples,
-                        false,
-                        textured,
-                        lit,
-                        MaterialBlendMode::NONE,
-                        false,
-                        shadowed,
-                        facing,
-                        vertexColors,
-                        draw.Topology(),
-                        true,
-                        true,
-                        batch,
-                        guideMode,
-                        true,
-                        backFaces,
-                        compare,
-                        colorWrite,
-                        biased,
-                        nullptr,
-                        alphaCoverage);
-                }
-            }
-        }
+        local += instanceCount - 1;
     }
     return pass;
 }
@@ -1248,6 +1244,7 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
  * @param biased Whether to use dynamic polygon offset for this pipeline.
  * @param custom Borrowed blend factors and equations for CUSTOM mode.
  * @param alphaCoverage Whether fragment alpha controls the multisample mask.
+ * @param normalOutput Whether the shader only encodes untextured surface normals.
  */
 void VulkanScenePipeline::CreateRaster(
     VkRenderPass               renderPass,
@@ -1271,7 +1268,8 @@ void VulkanScenePipeline::CreateRaster(
     bool                       colorWrite,
     bool                       biased,
     const MaterialCustomBlend* custom,
-    bool                       alphaCoverage) {
+    bool                       alphaCoverage,
+    bool                       normalOutput) {
     using ShaderWords = std::span<const std::uint32_t>;
     constexpr std::array<std::array<ShaderWords, 2>, 2> unlitFragments{
         {
@@ -1302,11 +1300,13 @@ void VulkanScenePipeline::CreateRaster(
         {kColoredInstancedBasicVertexSpirv, kColoredInstancedTexturedVertexSpirv,
          kColoredInstancedLitVertexSpirv}}};
     const bool varyingColor = vertexColors || instanced;
-    const auto fragment = lit
+    const auto fragment = normalOutput ? ShaderWords{kNormalFragmentSpirv} : lit
         ? (guideMode ? ambientLit[varyingColor][shadowed]
                      : litFragments[varyingColor][2 * unsigned(shadowed) + unsigned(glass)])
         : (guideMode ? ambientUnlit : unlitFragments)[varyingColor][textured];
-    const auto vertex = instanced ? instanceVertices[vertexColors][lit ? 2u : unsigned(textured)]
+    const auto vertex = normalOutput
+        ? (instanced ? ShaderWords{kInstancedNormalVertexSpirv} : ShaderWords{kNormalVertexSpirv})
+        : instanced ? instanceVertices[vertexColors][lit ? 2u : unsigned(textured)]
         : lit ? litVertices[vertexColors][deformed]
               : unlitVertices[vertexColors][unsigned(deformed) + 2 * unsigned(textured)];
     const auto layout = lit ? lit_layout_
@@ -1322,7 +1322,7 @@ void VulkanScenePipeline::CreateRaster(
         false,
         MeshCullMode(facing, backFaces),
         (facing & 2u) ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        vertexColors,
+        vertexColors && !normalOutput,
         false,
         depthWrite,
         false,
@@ -1336,7 +1336,8 @@ void VulkanScenePipeline::CreateRaster(
         colorWrite,
         biased,
         custom,
-        alphaCoverage);
+        alphaCoverage,
+        normalOutput);
 }
 
 /**
@@ -1379,17 +1380,17 @@ VkPipeline& VulkanScenePipeline::AttachmentPipeline(
     bool               biased,
     bool               alphaCoverage) {
     // A disabled depth test never reaches the compare operation, so share that cache entry.
-    const auto compare = DepthFunctionIndex(draw.material_.depth_test_ ? draw.material_.depth_func_
+    const auto compare = DepthFunctionIndex(draw.Material().depth_test_ ? draw.Material().depth_func_
                                                                       : DepthFunction::LESS_EQUAL);
     VkPipeline* slot = &standard;
-    if (alphaCoverage || biased || !draw.material_.color_write_ ||
+    if (alphaCoverage || biased || !draw.Material().color_write_ ||
         compare != unsigned(DepthFunction::LESS_EQUAL)) {
-        const auto variation = unsigned(!draw.material_.color_write_) + 2u * unsigned(biased) +
+        const auto variation = unsigned(!draw.Material().color_write_) + 2u * unsigned(biased) +
                                4u * unsigned(alphaCoverage);
         const auto key = compare + kDepthFunctions * variation;
         slot = &attachment_pipelines_[&standard][key];
     }
-    if (const auto* custom = draw.material_.RasterCustomBlend()) {
+    if (const auto* custom = draw.Material().RasterCustomBlend()) {
         const auto key = MaterialBlendFactors(MaterialBlendMode::CUSTOM, custom).Key();
         return custom_blend_pipelines_[slot][key];
     }
@@ -1411,9 +1412,9 @@ VkRenderPass VulkanScenePipeline::PrepareShadowRaster(const Frame& frame, const 
         const bool       clipped = plan.Clipping(casterIndex) != 0;
         const auto&      draw = frame.draws_[index];
         const ShadowDraw caster{draw};
-        const bool       lit          = draw.material_.UsesSurfaceShader();
+        const bool       lit          = draw.Material().UsesSurfaceShader();
         const bool       deformed     = !draw.Palette().empty() || !draw.Morph().empty();
-        const bool       texturedMask = !lit && caster.alpha_mask_ && draw.material_.map_;
+        const bool       texturedMask = !lit && caster.alpha_mask_ && draw.Material().map_;
         const bool       vertexColors = caster.alpha_mask_ && !draw.geometry_->Colors().empty();
         auto&            pipeline     = shadow_pipelines_[ShadowVariant(
             caster, lit, deformed, texturedMask, vertexColors, clipped, draw.Topology())];
@@ -1656,13 +1657,23 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
         const auto* pass = std::get_if<DrawPass>(&operation);
         return pass && pass->screen_lighting_;
     });
+    const Geometry* previousGeometry = nullptr;
+    bool            previousEndpoints = false;
     // Retain a GPU buffer for each ordered packet so the slot's fence protects even removed scene
     // objects.
     for (std::size_t index = 0; index < frame.draws_.size(); ++index) {
         const auto& draw = frame.draws_[index];
         const bool  quad =
             !draw.geometry_->WideLineSegments().empty() && WideLineUsesIndependentQuad(draw);
-        retained.push_back(GeometryBuffer(draw.geometry_, quad && !hasGuides));
+        const bool endpointsOnly = quad && !hasGuides;
+        if (draw.geometry_.get() == previousGeometry && endpointsOnly == previousEndpoints) {
+            // Adjacent placements keep the same allocation alive without probing the cache again.
+            retained.push_back(retained.back());
+        } else {
+            retained.push_back(GeometryBuffer(draw.geometry_, endpointsOnly));
+            previousGeometry = draw.geometry_.get();
+            previousEndpoints = endpointsOnly;
+        }
         if (const auto edge = draw.LoopClosure()) {
             if (slot.loop_offsets_.empty()) {
                 slot.loop_offsets_.resize(frame.draws_.size());
@@ -1836,7 +1847,7 @@ void VulkanScenePipeline::Draw(
         const bool biased     = bias.Enabled();
         const bool  alphaCoverage =
             target.samples_ != VK_SAMPLE_COUNT_1_BIT && draw.AlphaToCoverage();
-        const auto blendConstant = VulkanBlendConstant(draw.material_.RasterCustomBlend());
+        const auto blendConstant = VulkanBlendConstant(draw.Material().RasterCustomBlend());
         if (draw.reflection_depth_) {
             const auto facing = MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side);
             auto& mirrors = depth_mirror_pipelines_[raster];
@@ -1862,7 +1873,7 @@ void VulkanScenePipeline::Draw(
             currentLayout       = depth_mirror_layout_;
             const auto&    fade = frame.planar_depth_[*draw.reflection_depth_];
             VulkanMeshPush push{
-                ShiftClip(draw.transform_, pass.clip_shift_), draw.material_.UnlitTint()};
+                ShiftClip(draw.transform_, pass.clip_shift_), draw.UnlitTint()};
             // Match the dedicated shader's 128-byte push block without enlarging the core layout.
             push.tint_.a_ *= fade.opacity_;
             push.deformation_ = std::bit_cast<decltype(push.deformation_)>(fade.height_);
@@ -1882,8 +1893,8 @@ void VulkanScenePipeline::Draw(
         }
         const auto gaussians = draw.geometry_->GaussianInstances();
         if (!gaussians.empty()) {
-            const auto key = 2 * unsigned(draw.material_.RasterBlendMode()) +
-                             unsigned(draw.material_.depth_test_);
+            const auto key = 2 * unsigned(draw.Material().RasterBlendMode()) +
+                             unsigned(draw.Material().depth_test_);
             bindPipeline(AttachmentPipeline(gaussian_pipelines_[raster][key], draw), {}, blendConstant);
             if (currentLayout != layout_ || boundClipping != draw.raster_material_) {
                 bindView(layout_, draw.raster_material_);
@@ -1891,7 +1902,7 @@ void VulkanScenePipeline::Draw(
                 boundTexture     = VK_NULL_HANDLE;
                 boundSceneInputs = false;
             }
-            const glm::vec4 controls{pass.clip_shift_, draw.material_.Opacity(), 0};
+            const glm::vec4 controls{pass.clip_shift_, draw.Material().Opacity(), 0};
             vkCmdPushConstants(commands, layout_, meshStages, 0, sizeof(controls), &controls);
             constexpr VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(commands, 0, 1, &buffer->buffer_, &offset);
@@ -1985,20 +1996,22 @@ void VulkanScenePipeline::Draw(
             currentLayout = VK_NULL_HANDLE;
             continue;
         }
-        const bool lit      = draw.material_.UsesSurfaceShader();
-        const bool glass    = draw.material_.Transmissive();
-        const bool shadowed = pass.shadows_ && draw.material_.ReceivesShadows() && draw.receive_shadow_;
-        const auto blendMode = draw.material_.RasterBlendMode();
+        const bool lit      = draw.Material().UsesSurfaceShader();
+        const bool glass    = draw.Material().Transmissive();
+        const bool shadowed = pass.shadows_ && draw.Material().ReceivesShadows() && draw.receive_shadow_;
+        const auto blendMode = draw.Material().RasterBlendMode();
         const bool blended   = blendMode != MaterialBlendMode::NONE;
         const auto instanceCount = deformation ? deformation->InstanceCount(index, end) : 1;
         const bool instanced = instanceCount > 1;
+        const bool deformed = !instanced && animated != nullptr;
+        const bool normalOutput = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
         const auto* wireframe = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index].get();
-        const auto variant = Variant(!instanced && animated != nullptr, texture != VK_NULL_HANDLE,
+        const auto variant = Variant(deformed, texture != VK_NULL_HANDLE,
             lit, blended,
             glass, shadowed, MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side),
             !draw.geometry_->Colors().empty(),
-            instanced, wireframe);
-        const bool depthTest  = draw.material_.depth_test_;
+            instanced, wireframe, normalOutput);
+        const bool depthTest  = draw.Material().depth_test_;
         const bool depthWrite = draw.DepthWrite();
         auto& standard = draw.geometry_->IsLine() ? line_pipelines_[raster][LineVariant(draw)]
             : MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, backFaces);
@@ -2025,7 +2038,7 @@ void VulkanScenePipeline::Draw(
         if (!lit && (layoutChanged || boundClipping != draw.raster_material_)) {
             bindView(layout, draw.raster_material_);
         }
-        VulkanMeshPush push{ShiftClip(draw.transform_, pass.clip_shift_), draw.material_.UnlitTint()};
+        VulkanMeshPush push{ShiftClip(draw.transform_, pass.clip_shift_), draw.UnlitTint()};
         if (instanced) {
             push.tint_ = {1, 1, 1, push.tint_.a_};
             push.deformation_ = {deformation->InstanceOffset(index),
@@ -2036,7 +2049,7 @@ void VulkanScenePipeline::Draw(
                                     0, 1, &descriptor, 0, nullptr);
         }
         if (!lit) {
-            PackBasicCoverage(push, draw, draw.material_.UnlitAlphaThreshold());
+            PackBasicCoverage(push, draw, draw.Material().UnlitAlphaThreshold());
             if (draw.reflection_) {
                 push.base_uv_[0] = {1.0f / size.width_, 1.0f / size.height_, 0, -2};
                 push.base_uv_[1] = {pass.clip_shift_.x * 0.5f, -pass.clip_shift_.y * 0.5f, 0, -1};
@@ -2054,7 +2067,7 @@ void VulkanScenePipeline::Draw(
                 nullptr);
             push.deformation_ = animated->offsets_;
         }
-        if (!lit && !draw.material_.fog_) {
+        if (!lit && !draw.Material().fog_) {
             // The high bit is independent of the morph entry count in the low bits.
             push.deformation_[3] |= 0x80000000u;
         }
@@ -2144,8 +2157,8 @@ void VulkanScenePipeline::DrawShadows(
         const auto&      draw     = frame.draws_[index];
         const auto*      animated = slot.deformation_ ? slot.deformation_->At(index) : nullptr;
         const ShadowDraw caster{draw};
-        const bool       lit          = draw.material_.UsesSurfaceShader();
-        const bool       texturedMask = !lit && caster.alpha_mask_ && draw.material_.map_;
+        const bool       lit          = draw.Material().UsesSurfaceShader();
+        const bool       texturedMask = !lit && caster.alpha_mask_ && draw.Material().map_;
         const bool       vertexColors = caster.alpha_mask_ && !draw.geometry_->Colors().empty();
         const auto       pipeline     = shadow_pipelines_[ShadowVariant(
             caster, lit, animated, texturedMask, vertexColors, clipped, draw.Topology())];
@@ -2156,7 +2169,7 @@ void VulkanScenePipeline::DrawShadows(
             vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             current = pipeline;
         }
-        VulkanMeshPush push{Matrix{1}, draw.material_.color_};
+        VulkanMeshPush push{Matrix{1}, draw.MaterialColor()};
         if (animated) {
             vkCmdBindDescriptorSets(
                 commands,

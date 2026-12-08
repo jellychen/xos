@@ -11,17 +11,22 @@
 namespace XOS::MiniOS::Abi {
 
 // Terminal requests shared by the native libc shim and Linux AArch64.
-constexpr unsigned kTcGet         = 0x5401;
-constexpr unsigned kTcSet         = 0x5402;
-constexpr unsigned kTcSetDrain    = 0x5403;
-constexpr unsigned kTcSetFlush    = 0x5404;
-constexpr unsigned kTcBreak       = 0x5409;
-constexpr unsigned kTcFlush       = 0x540b;
-constexpr unsigned kTtyGetGroup   = 0x540f;
-constexpr unsigned kTtySetGroup   = 0x5410;
-constexpr unsigned kTtyGetSize    = 0x5413;
-constexpr unsigned kTtyBytes      = 0x541b;
-constexpr unsigned kTtyGetSession = 0x5429;
+constexpr unsigned kTcGet             = 0x5401;
+constexpr unsigned kTcSet             = 0x5402;
+constexpr unsigned kTcSetDrain        = 0x5403;
+constexpr unsigned kTcSetFlush        = 0x5404;
+constexpr unsigned kTcBreak           = 0x5409;
+constexpr unsigned kTcFlush           = 0x540b;
+constexpr unsigned kTtySetControlling = 0x540e;
+constexpr unsigned kTtyGetGroup       = 0x540f;
+constexpr unsigned kTtySetGroup       = 0x5410;
+constexpr unsigned kTtyGetSize        = 0x5413;
+constexpr unsigned kTtySetSize        = 0x5414;
+constexpr unsigned kTtyPtyNumber      = 0x80045430;
+constexpr unsigned kTtyPtyLock        = 0x40045431;
+constexpr unsigned kTtyPtyPeer        = 0x5441;
+constexpr unsigned kTtyBytes          = 0x541b;
+constexpr unsigned kTtyGetSession     = 0x5429;
 
 // Implemented input, output and local modes.
 constexpr unsigned kInputStrip      = 0000040;

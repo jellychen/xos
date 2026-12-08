@@ -3,8 +3,8 @@
  * @brief Declares the private Core Foundation driver for an owned EventLooper.
  */
 
-#ifndef COMMON_THREAD_APPLE_EVENT_LOOP_PUMP_H
-#define COMMON_THREAD_APPLE_EVENT_LOOP_PUMP_H
+#ifndef COMMON_THREAD_BACKEND_APPLE_EVENT_LOOP_PUMP_H
+#define COMMON_THREAD_BACKEND_APPLE_EVENT_LOOP_PUMP_H
 
 #include <atomic>
 
@@ -59,12 +59,24 @@ public:
 
 private:
 
-    const std::atomic<bool>& stop_requested_;      ///< Borrowed shutdown flag.
-    __CFRunLoop*             loop_     = nullptr;  ///< Loop borrowed from the creating thread.
-    __CFRunLoopSource*       source_   = nullptr;  ///< Owned stop signal in the default mode.
-    __CFRunLoopObserver*     observer_ = nullptr;  ///< Checks the flag before each native wait.
+    /**
+     * @brief Borrowed shutdown flag.
+     */
+    const std::atomic<bool>& stop_requested_;
+    /**
+     * @brief Loop borrowed from the creating thread.
+     */
+    __CFRunLoop* loop_ = nullptr;
+    /**
+     * @brief Owned stop signal in the default mode.
+     */
+    __CFRunLoopSource* source_ = nullptr;
+    /**
+     * @brief Checks the flag before each native wait.
+     */
+    __CFRunLoopObserver* observer_ = nullptr;
 };
 
 }  // namespace XOS::Common::Detail
 
-#endif  // COMMON_THREAD_APPLE_EVENT_LOOP_PUMP_H
+#endif  // COMMON_THREAD_BACKEND_APPLE_EVENT_LOOP_PUMP_H

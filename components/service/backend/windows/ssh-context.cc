@@ -4,6 +4,7 @@
  */
 
 #include "identity.h"
+#include "../../identity-bytes.h"
 #include "../../protocol/ssh/native-crypto.h"
 #include "../../protocol/ssh/pem-key.h"
 
@@ -111,10 +112,10 @@ std::unique_ptr<SshContext> FromPem(
     if (bytes.empty()) {
         return {};
     }
-    Common::ScopeExit        clear([&]() noexcept { ClearHostKey(bytes.data(), bytes.size()); });
+    Common::ScopeExit        clear([&]() noexcept { ClearIdentityBytes(bytes.data(), bytes.size()); });
     const BCRYPT_ECCKEY_BLOB header{BCRYPT_ECDSA_PRIVATE_P256_MAGIC, 32};
     std::array<unsigned char, sizeof(header) + 96> blob{};
-    Common::ScopeExit clearBlob([&]() noexcept { ClearHostKey(blob.data(), blob.size()); });
+    Common::ScopeExit clearBlob([&]() noexcept { ClearIdentityBytes(blob.data(), blob.size()); });
     std::memcpy(blob.data(), &header, sizeof(header));
     std::memcpy(blob.data() + sizeof(header), bytes.data() + 1, bytes.size() - 1);
     BCRYPT_ALG_HANDLE algorithm = nullptr;

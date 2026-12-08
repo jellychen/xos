@@ -8,6 +8,7 @@
 
 #include "sequenced-task-runner.h"
 #include "task-runner-options.h"
+#include "../synchronization/mutex.h"
 
 #include <cstddef>
 #include <memory>
@@ -248,10 +249,26 @@ private:
 
     // Thread storage can grow from a worker during shutdown. The destructor joins outside this
     // mutex, so the active worker can still request helpers to drain its group's ready work.
-    std::mutex               workers_mutex_;
+
+    /**
+     * @brief Guards worker creation and transfer of thread handles during shutdown.
+     */
+    Mutex workers_mutex_;
+
+    /**
+     * @brief Owned thread handles retained until shutdown joins them.
+     */
     std::vector<std::thread> workers_;
-    std::size_t              ordinary_compensation_count_ = 0;
-    std::size_t              blocking_compensation_count_ = 0;
+
+    /**
+     * @brief Additional ordinary workers started to compensate for blocking scopes.
+     */
+    std::size_t ordinary_compensation_count_ = 0;
+
+    /**
+     * @brief Additional blocking-lane workers started for nested blocking scopes.
+     */
+    std::size_t blocking_compensation_count_ = 0;
 };
 
 }  // namespace XOS::Common

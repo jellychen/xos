@@ -6,8 +6,9 @@
 #ifndef COMMON_THREAD_STOP_STATE_H
 #define COMMON_THREAD_STOP_STATE_H
 
+#include "../synchronization/mutex.h"
+
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <list>
 #include <memory>
@@ -43,7 +44,11 @@ public:
      * mutex.
      */
     std::optional<List::iterator> position_;
-    std::thread::id               caller_;
+
+    /**
+     * @brief Thread that marked the stop request and is dispatching its callbacks.
+     */
+    std::thread::id caller_;
 };
 
 /**
@@ -51,17 +56,24 @@ public:
  */
 struct StopState {
     /**
-     * @brief Lock for registrations, completion condition, and callbacks awaiting cancellation.
+     * @brief Protects registration state and wakes predicate waiters after callback completion.
      */
-    std::mutex              mutex_;
-    std::condition_variable finished_;
-    StopRegistration::List  callbacks_;
+    Mutex mutex_;
+
+    /**
+     * @brief Registrations still eligible for invocation when stop is requested.
+     */
+    StopRegistration::List callbacks_;
 
     /**
      * @brief Number of sources that can request cancellation and the irrevocable stop flag.
      */
     std::atomic<std::size_t> sources_{1};
-    std::atomic<bool>        stopped_{false};
+
+    /**
+     * @brief Published stop flag used by token queries and callback registration.
+     */
+    std::atomic<bool> stopped_{false};
 };
 
 }  // namespace XOS::Common::Detail

@@ -4,7 +4,7 @@
  */
 
 #include "cookie-store.h"
-#include "../../core/error.h"
+#include "core/error.h"
 #include <common/files/util.h>
 
 #include <algorithm>

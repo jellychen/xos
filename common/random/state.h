@@ -26,7 +26,11 @@ struct State {
      * @brief State words and next word index.
      */
     std::array<std::uint32_t, word_count_> words_{};
-    std::size_t                            index_ = word_count_;
+
+    /**
+     * @brief Index of the next MT19937 word, with the word count indicating a required twist.
+     */
+    std::size_t index_ = word_count_;
 
     /**
      * @brief Second result of a paired Gaussian transform, if retained.

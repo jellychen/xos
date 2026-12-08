@@ -1,5 +1,7 @@
 /* Fixed offsets are checked by arch/arm64/fpsimd.h. The kernel uses no compiler-generated SIMD. */
 .section .text.fpsimd, "ax"
+/* Enable the explicit instructions even when the kernel uses -mgeneral-regs-only. */
+.arch_extension fp
 
 .global MiniOSSaveFpsimd
 .type MiniOSSaveFpsimd, %function
@@ -20,6 +22,10 @@ MiniOSSaveFpsimd:
     stp q26, q27, [x0, #416]
     stp q28, q29, [x0, #448]
     stp q30, q31, [x0, #480]
+
+.global MiniOSReadFloatingEnvironment
+.type MiniOSReadFloatingEnvironment, %function
+MiniOSReadFloatingEnvironment:
     mrs x1, fpcr
     mrs x2, fpsr
     str x1, [x0, #512]

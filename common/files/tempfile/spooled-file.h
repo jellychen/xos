@@ -119,19 +119,44 @@ private:
     void CommitDisk(NamedFile&& file) noexcept;
 
     /**
-     * @brief Owned options for future rollover.
+     * @brief Owned parent directory used when creating the disk spool.
      */
     std::filesystem::path dir_;
-    std::string           prefix_, suffix_;
 
     /**
-     * @brief Memory buffer or native temporary storage, plus the memory cursor and threshold.
+     * @brief Owned prefix reused if the in-memory spool rolls over to a named file.
+     */
+    std::string prefix_;
+
+    /**
+     * @brief Owned suffix reused if the in-memory spool rolls over to a named file.
+     */
+    std::string suffix_;
+
+    /**
+     * @brief In-memory data retained until rollover succeeds or the spool closes.
      */
     std::vector<std::uint8_t> data_;
-    std::optional<NamedFile>  disk_;
-    std::size_t               max_size_;
-    std::int64_t              position_ = 0;
-    bool                      closed_   = false;
+
+    /**
+     * @brief Owns the temporary file once rollover has succeeded.
+     */
+    std::optional<NamedFile> disk_;
+
+    /**
+     * @brief Maximum in-memory byte length before a write triggers rollover.
+     */
+    std::size_t max_size_;
+
+    /**
+     * @brief Logical byte offset used for the next read or write.
+     */
+    std::int64_t position_ = 0;
+
+    /**
+     * @brief Whether the spool has released its backing storage and rejects operations.
+     */
+    bool closed_ = false;
 };
 
 /**

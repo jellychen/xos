@@ -1,0 +1,15 @@
+# Test-only provider configuration for the catalog suite.
+openssl_conf = crypto_test_init
+
+[crypto_test_init]
+providers = crypto_test_providers
+
+[crypto_test_providers]
+default = default_provider
+legacy = legacy_provider
+
+[default_provider]
+activate = 1
+
+[legacy_provider]
+activate = 1

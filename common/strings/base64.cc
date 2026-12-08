@@ -5,6 +5,8 @@
 
 #include "base64.h"
 
+#include "escaping.h"
+
 #include <stdexcept>
 #include <utility>
 
@@ -55,35 +57,17 @@ int DecodeSymbol(char byte, std::string_view alphabet) noexcept {
  * @throws std::bad_alloc If output storage cannot be allocated.
  */
 std::string EncodeBase64(std::span<const std::uint8_t> bytes, Base64Alphabet alphabet) {
-    const auto  symbols  = SelectAlphabet(alphabet);
-    const auto  tail     = bytes.size() % 3;
-    const auto  tailSize = tail == 0 ? 0 : (alphabet == Base64Alphabet::STANDARD ? 4 : tail + 1);
-    std::string output;
-    if (tailSize > output.max_size() || bytes.size() / 3 > (output.max_size() - tailSize) / 4) {
+    if (bytes.empty()) {
+        return {};
+    }
+    const auto tail     = bytes.size() % 3;
+    const auto tailSize = tail == 0 ? 0 : (alphabet == Base64Alphabet::STANDARD ? 4 : tail + 1);
+    const auto maxSize  = std::string().max_size();
+    if (tailSize > maxSize || bytes.size() / 3 > (maxSize - tailSize) / 4) {
         throw std::length_error("Base64 text exceeds string capacity");
     }
-    output.reserve(bytes.size() / 3 * 4 + tailSize);
-
-    // The low bits of the accumulator hold the remaining payload. Unsigned wrap discards old bits.
-    std::uint32_t accumulator = 0;
-    unsigned int  bits        = 0;
-    for (const auto byte : bytes) {
-        accumulator = (accumulator << 8) | byte;
-        bits += 8;
-        while (bits >= 6) {
-            bits -= 6;
-            output.push_back(symbols[(accumulator >> bits) & 0x3f]);
-        }
-    }
-
-    // The final partial symbol fills its low bits with zero before any padding is emitted.
-    if (bits != 0) {
-        output.push_back(symbols[(accumulator << (6 - bits)) & 0x3f]);
-        if (alphabet == Base64Alphabet::STANDARD) {
-            output.append(4 - output.size() % 4, '=');
-        }
-    }
-    return output;
+    const std::string_view data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    return alphabet == Base64Alphabet::STANDARD ? Base64Escape(data) : WebSafeBase64Escape(data);
 }
 
 /**

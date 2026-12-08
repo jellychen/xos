@@ -29,12 +29,25 @@ final class AndroidPeripherals {
         return (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
     }
 
-    /** Advances the revision when Android delivers a primary clip notification. */
-    static synchronized void clipboardChanged() {
+    /** Records a native revision and reports whether its current metadata can be read. */
+    static synchronized boolean clipboardChanged(ClipboardManager manager) {
         ++revision;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                ClipDescription description = manager.getPrimaryClipDescription();
+                if (description != null) {
+                    lastTimestamp = description.getTimestamp();
+                } else if (Build.VERSION.SDK_INT >= 29) {
+                    return false;
+                }
+            } catch (SecurityException denied) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    /** Uses clip description metadata to recover changes made while the app lacked focus. */
+    /** Reports a new native revision or the current clip metadata when Android exposes it. */
     static synchronized long[] clipboardRevision(Context context) {
         ClipboardManager manager = clipboard(context);
         if (manager == null) {
@@ -42,6 +55,10 @@ final class AndroidPeripherals {
         }
         if (Build.VERSION.SDK_INT >= 26) {
             ClipDescription description = manager.getPrimaryClipDescription();
+            if (description == null && Build.VERSION.SDK_INT >= 29) {
+                // A null description can also mean Android is withholding the clipboard.
+                return new long[] {UNAVAILABLE};
+            }
             if (description != null && description.getTimestamp() != lastTimestamp) {
                 lastTimestamp = description.getTimestamp();
                 ++revision;

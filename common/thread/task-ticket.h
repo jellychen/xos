@@ -82,9 +82,21 @@ private:
     std::weak_ptr<Detail::TaskQueueState> state_;
 
     // The bucket and key identify the task without retaining its storage.
+
+    /**
+     * @brief Monotonic deadline used in the queued task's lookup key.
+     */
     Deadline::TimePoint due_{};
-    std::uint64_t       sequence_ = 0;
-    std::uint8_t        bucket_   = 0;
+
+    /**
+     * @brief Order component that distinguishes submissions sharing the same deadline.
+     */
+    std::uint64_t sequence_ = 0;
+
+    /**
+     * @brief Priority and shutdown-policy index for the queued callback.
+     */
+    std::uint8_t bucket_ = 0;
 };
 
 }  // namespace XOS::Common

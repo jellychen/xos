@@ -9,7 +9,7 @@
 #include "../core/matrix.h"
 #include "../renderable/line-material.h"
 #include "../scene/geometry.h"
-#include "../scene/material/surface.h"
+#include "draw-material.h"
 #include "draw-pose.h"
 #include "point-draw.h"
 #include "raster-depth-bias.h"
@@ -38,9 +38,9 @@ struct Draw {
     std::shared_ptr<const Geometry> geometry_;
 
     /**
-     * @brief Texture and tint for this draw.
+     * @brief Immutable surface state. Placements of an authored material share this payload.
      */
-    MeshMaterial material_;
+    DrawMaterial material_;
 
     /**
      * @brief Local-to-output-clip transform.
@@ -98,6 +98,11 @@ struct Draw {
     std::size_t instance_group_{};
 
     /**
+     * @brief Per-placement linear RGB multiplier after vertex Morph tint has been resolved.
+     */
+    Vec3 instance_tint_{1, 1, 1};
+
+    /**
      * @brief The world-space emitter integral already accounts for this opaque source.
      */
     bool world_emitter_{};
@@ -129,10 +134,10 @@ struct Draw {
     float sort_depth_{};
 
     /**
-     * @brief One-based index of temporary placement data for a camera material override.
+     * @brief One-based index of the pending material override shared by a camera group.
      * @details Zero keeps the authored material. The scene planner clears this before submission.
      */
-    unsigned override_placement_{};
+    unsigned override_material_{};
 
     /**
      * @brief Stable object creation identifier used at equivalent depths and priorities.
@@ -148,6 +153,40 @@ struct Draw {
      * @brief Authored interval captured before preparing any camera or light pass.
      */
     DrawRange range_{};
+
+    /**
+     * @brief Borrow the packet's material controls without its per-placement RGB multiplier.
+     * @return Immutable material available through the lifetime of this draw.
+     */
+    [[nodiscard]] const MeshMaterial& Material() const noexcept {
+        return material_.Get();
+    }
+
+    /**
+     * @brief Resolve the authored linear tint and preserve its untouched base alpha.
+     * @return Material color modulated by the placement's RGB factors.
+     */
+    [[nodiscard]] Color MaterialColor() const noexcept {
+        return ApplyInstanceTint(Material().color_);
+    }
+
+    /**
+     * @brief Resolve mesh RGB and the unlit material's effective coverage alpha.
+     * @return Straight RGBA for the unlit draw or per-instance color upload.
+     */
+    [[nodiscard]] Color UnlitTint() const noexcept {
+        return ApplyInstanceTint(Material().UnlitTint());
+    }
+
+    /**
+     * @brief Multiply only RGB. Material opacity and coverage remain unchanged by placement tint.
+     * @param color Linear color or unlit coverage selected for this pass.
+     * @return Color with the placement factors applied once.
+     */
+    [[nodiscard]] Color ApplyInstanceTint(Color color) const noexcept {
+        return {color.r_ * instance_tint_.x_, color.g_ * instance_tint_.y_,
+                color.b_ * instance_tint_.z_, color.a_};
+    }
 
     /**
      * @brief Borrow the current snapshot's skin matrices, or an empty range for a rigid pose.
@@ -208,7 +247,7 @@ struct Draw {
      * @details Packed depth uses the alpha channel to store depth bits.
      */
     [[nodiscard]] bool AlphaToCoverage() const noexcept {
-        return material_.alpha_to_coverage_ && !material_.PacksDepth();
+        return Material().alpha_to_coverage_ && !Material().PacksDepth();
     }
 
     /**
@@ -216,7 +255,22 @@ struct Draw {
      * @return True for multisample alpha or stochastic mesh cutouts.
      */
     [[nodiscard]] bool HasRasterCoverage() const noexcept {
-        return AlphaToCoverage() || material_.alpha_hash_;
+        return AlphaToCoverage() || Material().alpha_hash_;
+    }
+
+    /**
+     * @brief Check whether only position and normal are needed to produce this draw's color.
+     * @param auxiliaryOutputs Whether the pass also writes screen-space material guides.
+     * @param individualDeformation Whether a standalone vertex shader evaluates skin or Morph.
+     * @return True for normal-only triangles that can use the smaller shader interface.
+     */
+    [[nodiscard]] bool UsesUntexturedNormalOutput(
+        bool auxiliaryOutputs, bool individualDeformation) const noexcept {
+        const auto& material = Material();
+        const auto* normal   = material.Normal();
+        return normal && !auxiliaryOutputs && !individualDeformation &&
+               Topology() == PrimitiveTopology::TRIANGLES && !normal->normal_map_ &&
+               !normal->bump_map_ && !normal->displacement_map_ && !material.alpha_hash_;
     }
 
     /**
@@ -241,14 +295,14 @@ struct Draw {
      * @return False whenever depth testing is disabled, otherwise the primitive's write policy.
      */
     [[nodiscard]] bool DepthWrite() const noexcept {
-        if (!material_.depth_test_) {
+        if (!Material().depth_test_) {
             return false;
         }
         switch (geometry_->Topology()) {
         case PrimitiveTopology::TRIANGLES:
             // A depth-fading reflector traditionally contributes depth even when blended.
-            return (reflection_depth_.has_value() && !material_.depth_write_override_) ||
-                   material_.DepthWrite();
+            return (reflection_depth_.has_value() && !Material().depth_write_override_) ||
+                   Material().DepthWrite();
         case PrimitiveTopology::POINTS:
             return points_.depth_write_;
         case PrimitiveTopology::WIDE_LINES:
@@ -259,7 +313,7 @@ struct Draw {
         case PrimitiveTopology::LINE_SEGMENTS:
         case PrimitiveTopology::LINE_STRIP:
         case PrimitiveTopology::LINE_LOOP:
-            return material_.depth_write_override_.value_or(line_depth_write_);
+            return Material().depth_write_override_.value_or(line_depth_write_);
         }
         return false;
     }
@@ -269,7 +323,7 @@ struct Draw {
      * @return True only for mesh-material wireframe on triangle geometry.
      */
     [[nodiscard]] bool Wireframe() const noexcept {
-        return material_.wireframe_ && geometry_->Topology() == PrimitiveTopology::TRIANGLES;
+        return Material().wireframe_ && geometry_->Topology() == PrimitiveTopology::TRIANGLES;
     }
 
     /**
@@ -277,7 +331,7 @@ struct Draw {
      * @return The authored side for filled triangles. Point and line commands have no faces.
      */
     [[nodiscard]] MaterialSide RasterSide() const noexcept {
-        return Topology() == PrimitiveTopology::TRIANGLES ? material_.Side() : MaterialSide::DOUBLE;
+        return Topology() == PrimitiveTopology::TRIANGLES ? Material().Side() : MaterialSide::DOUBLE;
     }
 
     /**
@@ -285,9 +339,9 @@ struct Draw {
      * @return True for blended, double-sided triangle surfaces using ordered face rendering.
      */
     [[nodiscard]] bool SplitsTransparentFaces() const noexcept {
-        return material_.Transparent() && !material_.force_single_pass_ &&
+        return Material().Transparent() && !Material().force_single_pass_ &&
                geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
-               !material_.wireframe_ && material_.Side() == MaterialSide::DOUBLE;
+               !Material().wireframe_ && Material().Side() == MaterialSide::DOUBLE;
     }
 
     /**
@@ -295,8 +349,8 @@ struct Draw {
      * @return True for transmissive double-sided triangle surfaces with a filled interior.
      */
     [[nodiscard]] bool CapturesTransmissionBackface() const noexcept {
-        return material_.Transmissive() && geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
-               !material_.wireframe_ && material_.Side() == MaterialSide::DOUBLE;
+        return Material().Transmissive() && geometry_->Topology() == PrimitiveTopology::TRIANGLES &&
+               !Material().wireframe_ && Material().Side() == MaterialSide::DOUBLE;
     }
 
     /**
@@ -312,7 +366,7 @@ struct Draw {
      * @return Finite factor and units for filled polygons, or zero bias for other draws.
      */
     [[nodiscard]] RasterDepthBias DepthBias() const noexcept {
-        if (!material_.polygon_offset_ || !material_.depth_test_) {
+        if (!Material().polygon_offset_ || !Material().depth_test_) {
             return {};
         }
 
@@ -322,8 +376,8 @@ struct Draw {
         if (topology != PrimitiveTopology::TRIANGLES && topology != PrimitiveTopology::WIDE_LINES) {
             return {};
         }
-        const auto factor = material_.polygon_offset_factor_;
-        const auto units  = material_.polygon_offset_units_;
+        const auto factor = Material().polygon_offset_factor_;
+        const auto units  = Material().polygon_offset_units_;
         return {std::isfinite(factor) ? factor : 0.0f, std::isfinite(units) ? units : 0.0f};
     }
 };

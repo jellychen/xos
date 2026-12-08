@@ -759,6 +759,48 @@ void TestWebSocketCallbackPressure(const ClientOptions& options, std::string_vie
 }
 
 /**
+ * @brief Confirm destruction retires WebSocket handlers on the shared dispatcher.
+ * @param options Options for the loopback HTTP fixture.
+ * @param wsOrigin Origin for the loopback WebSocket fixture.
+ */
+void TestWebSocketCallbackOwnership(const ClientOptions& options, std::string_view wsOrigin) {
+    Client     http(options);
+    const auto dispatcher = std::make_shared<std::promise<std::thread::id>>();
+    auto       expected   = dispatcher->get_future();
+    auto       marker     = http.GetWithCallbacks(
+        "/inspect",
+        {
+                      .on_response_ =
+                [dispatcher](const Response&) {
+                    dispatcher->set_value(std::this_thread::get_id());
+                },
+        });
+    Take(marker, "HTTP callback thread marker did not settle");
+    const auto dispatcherThread = Take(expected, "HTTP callback thread was not recorded");
+
+    const auto retired = std::make_shared<std::promise<std::thread::id>>();
+    auto       thread  = retired->get_future();
+    auto       owner   = std::shared_ptr<int>(new int{}, [retired](int* value) {
+        delete value;
+        retired->set_value(std::this_thread::get_id());
+    });
+    {
+        WebSocketClient socket(
+            {.headers_ = {{"X-Test", "websocket"}}, .ca_file_ = options.ca_file_});
+        auto opened = socket.ConnectAsync(
+            std::string(wsOrigin) + "/ws",
+            {
+                .on_message_ = [owner = std::move(owner)](
+                                   const WebSocketMessage&) { static_cast<void>(owner); },
+            });
+        Take(opened, "WebSocket ownership fixture did not connect");
+    }
+    Expect(
+        Take(thread, "WebSocket destruction retained application state") == dispatcherThread,
+        "WebSocket destruction retired application state on the I/O thread");
+}
+
+/**
  * @brief Saturate incomplete WebSocket messages and verify capacity returns on disconnect.
  * @param origin Loopback WS or WSS origin.
  * @param caFile Optional trust bundle for the WSS fixture.
@@ -1991,6 +2033,7 @@ int main(int argc, char** argv) {
         Net::TestHttpCallbackOwner(options);
         Net::TestHttpCallbackPressure(options, ws);
         Net::TestWebSocketCallbackPressure(options, ws);
+        Net::TestWebSocketCallbackOwnership(options, ws);
         Net::TestWebSocketReceiveBudget(ws);
         Net::TestWebSocketMessageTimeout(ws);
         Net::TestWebSocketInvalidFrames(ws);

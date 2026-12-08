@@ -10,6 +10,7 @@
 #include "../../platform/window-client.h"
 #include "element.h"
 
+#include <cstdint>
 #include <memory>
 #include <span>
 
@@ -218,6 +219,31 @@ public:
 private:
 
     /**
+     * @brief Identifies which source can continue the current scroll sequence.
+     */
+    enum class ScrollSequence {
+        /**
+         * @brief There is no active receiver.
+         */
+        NONE,
+
+        /**
+         * @brief A wheel or another source without gesture phases owns the receiver.
+         */
+        DIRECT,
+
+        /**
+         * @brief A client-managed finger gesture can still receive its release.
+         */
+        FINGER,
+
+        /**
+         * @brief A system-managed gesture has begun and may deliver momentum.
+         */
+        NATIVE,
+    };
+
+    /**
      * @brief Select which elements can terminate a geometric hit test.
      */
     enum class HitTestMode { INPUT, INSPECTION, ACCESSIBILITY };
@@ -358,7 +384,13 @@ private:
     void UpdateHoverState(Element* target);
 
     /**
-     * @brief Clear capture, focus and popup ownership when their branch is disabled.
+     * @brief Stop contact or inertia owned by the selected subtree.
+     * @param subtree Scope of cancellation, or null for the whole host.
+     */
+    void CancelScroll(const Element* subtree = nullptr) noexcept;
+
+    /**
+     * @brief Clear scroll, capture, focus and popup ownership when their branch is disabled.
      */
     void RetireDisabledInput();
 
@@ -514,6 +546,21 @@ private:
      * @brief Receiver which consumed the current primary press.
      */
     std::weak_ptr<Element> captured_;
+
+    /**
+     * @brief Receiver of the latest accepted scroll, held weakly across frames.
+     */
+    std::weak_ptr<Element> scroll_target_;
+
+    /**
+     * @brief Current scroll sequence, including native contact before its first accepted delta.
+     */
+    ScrollSequence scroll_sequence_ = ScrollSequence::NONE;
+
+    /**
+     * @brief Invalidates an in-flight scroll dispatch when callbacks cancel its sequence.
+     */
+    std::uint64_t scroll_revision_ = 0;
 
     /**
      * @brief Current native pointer location for refreshing styles during layout or scrolling.

@@ -20,16 +20,28 @@ struct FileEnumerationOptions {
      * @brief Determines how a pattern applies to directories and descendants.
      */
     enum class FolderSearch {
-        MATCH_ONLY,  ///< Match at the root, then return all selected kinds below matched folders.
-        ALL,         ///< Search every traversable folder and match each item's name.
+        /**
+         * @brief Match at the root, then return all selected kinds below matched folders.
+         */
+        MATCH_ONLY,
+        /**
+         * @brief Search every traversable folder and match each item's name.
+         */
+        ALL,
     };
 
     /**
      * @brief Determines whether a directory read or metadata error ends the search.
      */
     enum class ErrorPolicy {
-        STOP,  ///< Return the first error and release the traversal handles.
-        SKIP,  ///< Continue with the next available entry or directory after recoverable errors.
+        /**
+         * @brief Return the first error and release the traversal handles.
+         */
+        STOP,
+        /**
+         * @brief Continue with the next available entry or directory after recoverable errors.
+         */
+        SKIP,
     };
 
     /**

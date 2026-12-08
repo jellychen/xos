@@ -6,7 +6,8 @@
 #ifndef XOS_LINK_PROBE_BACKEND_ECHO_SOCKET_H
 #define XOS_LINK_PROBE_BACKEND_ECHO_SOCKET_H
 
-#include "socket.h"
+#include "io-task.h"
+#include "io-wait.h"
 
 #include <optional>
 
@@ -35,15 +36,17 @@ public:
      * @brief Send one request and wait for the corresponding response.
      * @param address Destination, with the same IP family throughout this diagnostic.
      * @param hopLimit Outgoing hop limit, or zero throughout a direct ping.
-     * @param timeout Reply deadline in milliseconds.
+     * @param deadline Absolute deadline for the reply.
      * @param stop Cancellation token.
+     * @param wait Readiness interest owned by the caller.
      * @return Matching response, timeout, or native failure.
      */
-    [[nodiscard]] Sample Send(
-        const Address&            address,
-        int                       hopLimit,
-        std::chrono::milliseconds timeout,
-        XOS::Common::StopToken    stop);
+    [[nodiscard]] IoTask<Sample> Send(
+        const Address&         address,
+        int                    hopLimit,
+        Clock::time_point      deadline,
+        XOS::Common::StopToken stop,
+        IoWait&                wait);
 
 private:
 

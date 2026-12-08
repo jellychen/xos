@@ -41,7 +41,11 @@ package("nxr_net_curl")
     add_versions("8.23.0", "95b22eb32bf6d1fa6e3e9463bdb61cece3efc56d86576a9b3cbd428246a6d854")
     add_patches("8.23.0", path.join(os.scriptdir(), "patches", "curl-imap-starttls-capabilities.patch"),
                 "6a0114a28633d9059b91883cf532bd0836dfc2c0827663edce87556fa0caf24a")
-    add_deps("cmake", "c-ares", "nghttp2", "openssl3", "zlib", "nxr_net_ssh2 1.11.2-dev")
+    add_deps("cmake", "c-ares", "openssl3", "zlib")
+    for _, protocol in ipairs({"http", "websocket", "ftp", "sftp", "smtp", "imap", "pop3", "mqtt"}) do
+        add_configs(protocol, {description = "Enable " .. protocol .. " in libcurl",
+                               default = true, type = "boolean"})
+    end
 
     if is_plat("macosx") then
         add_frameworks("CoreFoundation", "CoreServices", "Security", "SystemConfiguration")
@@ -53,6 +57,12 @@ package("nxr_net_curl")
     end
 
     on_load(function (package)
+        if package:config("http") then
+            package:add("deps", "nghttp2")
+        end
+        if package:config("sftp") then
+            package:add("deps", "nxr_net_ssh2 1.11.2-dev")
+        end
         if not package:config("shared") then
             package:add("defines", "CURL_STATICLIB")
         end
@@ -62,14 +72,21 @@ package("nxr_net_curl")
         local configs = {
             "-DBUILD_CURL_EXE=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_EXAMPLES=OFF",
             "-DBUILD_LIBCURL_DOCS=OFF", "-DBUILD_MISC_DOCS=OFF", "-DENABLE_CURL_MANUAL=OFF",
-            "-DCURL_USE_OPENSSL=ON", "-DCURL_USE_LIBSSH2=ON", "-DENABLE_ARES=ON",
-            "-DUSE_NGHTTP2=ON", "-DCURL_ZLIB=ON", "-DCURL_USE_LIBPSL=OFF",
-            "-DCURL_DISABLE_WEBSOCKETS=OFF", "-DCURL_DISABLE_MQTT=OFF",
+            "-DCURL_USE_OPENSSL=ON", "-DENABLE_ARES=ON",
+            "-DCURL_USE_LIBSSH2=" .. (package:config("sftp") and "ON" or "OFF"),
+            "-DUSE_NGHTTP2=" .. (package:config("http") and "ON" or "OFF"),
+            "-DCURL_ZLIB=ON", "-DCURL_USE_LIBPSL=OFF",
             "-DCURL_DISABLE_LDAP=ON", "-DCURL_DISABLE_LDAPS=ON",
             "-DCURL_BROTLI=OFF", "-DCURL_ZSTD=OFF", "-DUSE_LIBIDN2=OFF",
             "-DBUILD_SHARED_LIBS=" .. (package:config("shared") and "ON" or "OFF"),
             "-DBUILD_STATIC_LIBS=" .. (package:config("shared") and "OFF" or "ON"),
         }
+        for _, protocol in ipairs({"http", "ftp", "smtp", "imap", "pop3", "mqtt"}) do
+            table.insert(configs, "-DCURL_DISABLE_" .. protocol:upper() .. "=" ..
+                         (package:config(protocol) and "OFF" or "ON"))
+        end
+        table.insert(configs, "-DCURL_DISABLE_WEBSOCKETS=" ..
+                     (package:config("websocket") and "OFF" or "ON"))
         if package:is_plat("macosx") then
             table.insert(configs, "-DUSE_APPLE_SECTRUST=ON")
         elseif package:is_plat("windows", "mingw") then
@@ -79,7 +96,8 @@ package("nxr_net_curl")
     end)
 
     on_test(function (package)
-        assert(package:has_cfuncs("curl_ws_recv", {includes = "curl/curl.h"}))
+        local symbol = package:config("websocket") and "curl_ws_recv" or "curl_easy_init"
+        assert(package:has_cfuncs(symbol, {includes = "curl/curl.h"}))
     end)
 package_end()
 
@@ -90,7 +108,7 @@ package("nxr_net_smb2")
     set_urls("https://github.com/sahlberg/libsmb2/archive/refs/tags/libsmb2-$(version).tar.gz")
     add_versions("6.2", "8e1f9efc6b2e0f6546f0fe121ac0ddf4fc2f0908ae5a6bd1f185be7c9e0bcbb3")
     add_deps("cmake")
-    if is_plat("windows") then
+    if is_plat("windows", "mingw") then
         add_syslinks("ws2_32")
     end
 

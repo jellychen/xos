@@ -24,26 +24,29 @@ namespace XOS::LinkProbe {
 [[nodiscard]] bool IsSupported() noexcept;
 
 /**
- * @brief Resolve a unicast destination and run the requested diagnostic on the caller's thread.
+ * @brief Wait on the caller thread for a diagnostic executed by the native reactor.
  * @param host Borrowed hostname or IP literal, with an optional IPv6 scope.
  * @param options Borrowed diagnostic settings.
- * @param stop Optional cancellation token. Native DNS and Windows ICMP calls may finish first.
- * @return Completed samples and the reason the diagnostic ended.
+ * @param stop Optional cancellation token. Windows waits for native completion before freeing
+ * request buffers.
+ * @return Completed samples and the reason the diagnostic ended. A reactor callback receives BUSY.
+ * @throws std::system_error If the event loop cannot start.
  * @throws std::bad_alloc If input or result storage cannot be allocated.
  */
 [[nodiscard]] Result
 Run(std::string_view host, const Options& options = {}, XOS::Common::StopToken stop = {});
 
 /**
- * @brief Start the same diagnostic on a worker that owns its input.
+ * @brief Submit the same diagnostic to the shared nonblocking I/O loop.
  * @param host Hostname or IP literal copied before this function returns.
  * @param options Settings copied before this function returns.
  * @param stop Optional cancellation token shared with the caller.
  * @return Future that can be released without waiting for the diagnostic.
- * @throws std::system_error If the background workers cannot be started.
+ * @throws std::system_error If the event loop or system resolver cannot start.
  * @throws std::bad_alloc If the input or shared state cannot be allocated.
- * @details Jobs share background workers. A queued job can complete with CANCELLED immediately.
- *          A full queue completes new submissions with BUSY. get() propagates worker exceptions.
+ * @details Socket waits share a readiness loop. The caller may cancel while a hostname is
+ *          resolving. A system lookup already running may continue in the background.
+ *          A full queue reports BUSY. get() propagates asynchronous exceptions.
  */
 [[nodiscard]] std::future<Result>
 RunAsync(std::string_view host, const Options& options = {}, XOS::Common::StopToken stop = {});
@@ -59,7 +62,7 @@ RunAsync(std::string_view host, const Options& options = {}, XOS::Common::StopTo
 }
 
 /**
- * @brief Run the default ICMP Ping on shared background workers.
+ * @brief Run the default ICMP Ping on the shared I/O loop.
  * @param host Hostname or IP literal copied by the asynchronous call.
  * @param stop Optional cancellation token.
  * @return Future containing the same result as Ping.
@@ -81,7 +84,7 @@ RunAsync(std::string_view host, const Options& options = {}, XOS::Common::StopTo
 }
 
 /**
- * @brief Run the default ICMP trace on shared background workers.
+ * @brief Run the default ICMP trace on the shared I/O loop.
  * @param host Hostname or IP literal copied by the asynchronous call.
  * @param stop Optional cancellation token.
  * @return Future containing the same result as Trace.
@@ -106,7 +109,7 @@ CheckTcp(std::string_view host, int port, XOS::Common::StopToken stop = {}) {
 }
 
 /**
- * @brief Check one TCP service port on shared background workers.
+ * @brief Check one TCP service port on the shared I/O loop.
  * @param host Hostname or IP literal copied by the asynchronous call.
  * @param port Remote TCP port, in [1, 65535].
  * @param stop Optional cancellation token.

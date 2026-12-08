@@ -1,6 +1,6 @@
 /**
  * @file tcp.cc
- * @brief TCP connection state, byte-stream flow control and one-shot retransmission.
+ * @brief TCP connection state, sliding windows, stream reassembly and NewReno loss recovery.
  */
 
 #include "net/tcp.h"
@@ -14,12 +14,13 @@ namespace XOS::MiniOS::Detail {
 
 namespace {
 
-// One segment in flight per connection bounds transmit storage and congestion window.
-constexpr unsigned kStreams         = 24;
-constexpr size_t   kReceiveBytes    = 4096;
-constexpr unsigned kSynRetries      = 4;
-constexpr unsigned kDataRetries     = 6;
-constexpr unsigned kTimeWaitSeconds = 60;
+constexpr unsigned kStreams           = 24;
+constexpr size_t   kReceiveBytes      = 4096;
+constexpr size_t   kTransmitBytes     = 8192;
+constexpr unsigned kSynRetries        = 4;
+constexpr unsigned kDataRetries       = 6;
+constexpr unsigned kTimeWaitSeconds   = 60;
+constexpr unsigned kMaximumRtoSeconds = 60;
 
 /**
  * @brief Connection and handshake phases. Each established stream tracks two independent halves.
@@ -94,6 +95,30 @@ struct TcpStream {
      */
     uint64_t orphan_deadline_;
     /**
+     * @brief Retransmission interval in counter ticks, or zero for the initial default.
+     */
+    uint64_t rto_;
+    /**
+     * @brief Smoothed round-trip time in counter ticks.
+     */
+    uint64_t rtt_average_;
+    /**
+     * @brief Smoothed absolute deviation in round-trip time.
+     */
+    uint64_t rtt_variation_;
+    /**
+     * @brief Counter value at which the current sample's segment was sent, or zero.
+     */
+    uint64_t rtt_started_;
+    /**
+     * @brief ACK value that completes the current round-trip measurement.
+     */
+    uint32_t rtt_end_;
+    /**
+     * @brief First byte after the window of data outstanding at the last loss.
+     */
+    uint32_t recovery_end_;
+    /**
      * @brief SND.UNA, first unacknowledged sequence number.
      */
     uint32_t oldest_;
@@ -130,17 +155,41 @@ struct TcpStream {
      */
     uint16_t rx_count_;
     /**
-     * @brief Remaining unacknowledged transmit bytes.
+     * @brief Ring index of the first unacknowledged or queued transmit byte.
+     */
+    uint16_t tx_head_;
+    /**
+     * @brief Total of unacknowledged and unsent transmit bytes.
      */
     uint16_t tx_count_;
     /**
-     * @brief Control flags of the one unacknowledged flight.
+     * @brief Congestion window in bytes.
+     */
+    uint16_t congestion_window_;
+    /**
+     * @brief Slow-start threshold in bytes.
+     */
+    uint16_t slow_start_threshold_;
+    /**
+     * @brief Consecutive duplicate ACKs received while data is in flight.
+     */
+    uint8_t duplicate_acks_;
+    /**
+     * @brief Whether a partial ACK has already restarted the recovery timer.
+     */
+    bool recovery_partial_;
+    /**
+     * @brief SYN or FIN currently awaiting acknowledgment, with its wire flags.
      */
     uint8_t flight_;
     /**
      * @brief Retransmissions for the current flight.
      */
     uint8_t retries_;
+    /**
+     * @brief Exponent for zero-window probe backoff, independent of retransmission retries.
+     */
+    uint8_t persist_shift_;
     /**
      * @brief Maximum pending connections for a listener.
      */
@@ -166,6 +215,14 @@ struct TcpStream {
      */
     bool peer_fin_;
     /**
+     * @brief Whether a FIN is waiting for earlier bytes.
+     */
+    bool fin_pending_;
+    /**
+     * @brief Sequence number of the pending FIN.
+     */
+    uint32_t receive_fin_;
+    /**
      * @brief Local transmit half is set to close.
      */
     bool tx_shutdown_;
@@ -186,9 +243,13 @@ struct TcpStream {
      */
     uint8_t rx_[kReceiveBytes];
     /**
-     * @brief Copy of the one flight for retransmission.
+     * @brief Marks received positions in the ring beyond the contiguous prefix.
      */
-    uint8_t tx_[kTcpMss];
+    uint8_t rx_present_[kReceiveBytes / 8];
+    /**
+     * @brief Send ring, retained until acknowledged.
+     */
+    uint8_t tx_[kTransmitBytes];
 };
 
 namespace {
@@ -311,19 +372,72 @@ void Finish(TcpStream& stream, int error) noexcept {
 }
 
 /**
- * @brief Starts a single reliable SYN, FIN or data flight.
- * @param stream Open connection with no unacknowledged flight.
- * @param flags Control flags, including ACK for data.
- * @param length Payload bytes already copied into the transmit buffer.
+ * @brief Returns the current interval including any timeout backoff.
+ * @param stream Live connection.
+ * @return Retransmission timeout in counter ticks.
+ */
+uint64_t RetransmitInterval(const TcpStream& stream) noexcept {
+    return stream.rto_ == 0 ? CounterInterval(1) : stream.rto_;
+}
+
+/**
+ * @brief Tracks at most one RTT sample at a time.
+ * @param stream Live connection.
+ * @param end First sequence number after the transmitted segment.
+ * @param now Time at which that segment was submitted.
+ */
+void StartRttSample(TcpStream& stream, uint32_t end, uint64_t now) noexcept {
+    if (stream.rtt_started_ == 0 && stream.duplicate_acks_ < 3 && stream.retries_ == 0) {
+        stream.rtt_started_ = now;
+        stream.rtt_end_     = end;
+    }
+}
+
+/**
+ * @brief Updates the smoothed RTT, variation and retransmit interval per RFC 6298.
+ * @param stream Live connection with at most one unambiguous sample.
+ * @param ack Latest cumulative acknowledgment.
+ * @param now Time at which the acknowledgment arrived.
+ */
+void UpdateRtt(TcpStream& stream, uint32_t ack, uint64_t now) noexcept {
+    if (stream.rtt_started_ == 0 || Before(ack, stream.rtt_end_)) {
+        return;
+    }
+    const uint64_t maximum  = CounterInterval(kMaximumRtoSeconds);
+    const uint64_t measured = now - stream.rtt_started_;
+    const uint64_t sample   = measured == 0 ? 1 : measured < maximum ? measured : maximum;
+    stream.rtt_started_     = 0;
+    if (stream.rtt_average_ == 0) {
+        stream.rtt_average_   = sample;
+        stream.rtt_variation_ = sample / 2;
+    } else {
+        const uint64_t average    = stream.rtt_average_;
+        const uint64_t difference = average < sample ? sample - average : average - sample;
+        stream.rtt_variation_     = (3 * stream.rtt_variation_ + difference) / 4;
+        stream.rtt_average_       = (7 * average + sample) / 8;
+    }
+    const uint64_t deviation = 4 * stream.rtt_variation_;
+    const uint64_t interval  = stream.rtt_average_ + (deviation == 0 ? 1 : deviation);
+    const uint64_t minimum   = CounterInterval(1);
+    stream.rto_ = interval < minimum ? minimum : interval < maximum ? interval : maximum;
+}
+
+/**
+ * @brief Starts a reliable SYN or FIN when no payload is in flight.
+ * @param stream Connection undergoing handshake or shutdown.
+ * @param flags SYN or FIN and any accompanying ACK.
  * @return Zero or an unrecoverable route error.
  */
-int StartFlight(TcpStream& stream, uint8_t flags, size_t length) noexcept {
-    stream.flight_   = flags;
-    stream.tx_count_ = static_cast<uint16_t>(length);
-    stream.retries_  = 0;
-    stream.next_ += length + ((flags & (kSyn | kFin)) != 0 ? 1 : 0);
-    stream.deadline_ = CounterNow() + CounterInterval(1);
-    const int status = Emit(stream, stream.oldest_, flags, stream.tx_, length);
+int StartFlight(TcpStream& stream, uint8_t flags) noexcept {
+    stream.flight_  = flags;
+    stream.retries_ = 0;
+    ++stream.next_;
+    const uint64_t now = CounterNow();
+    stream.deadline_   = now + RetransmitInterval(stream);
+    const int status   = Emit(stream, stream.oldest_, flags);
+    if (status == 0) {
+        StartRttSample(stream, stream.next_, now);
+    }
     if (status < 0 && status != -kAgain) {
         Finish(stream, status);
         return status;
@@ -332,13 +446,103 @@ int StartFlight(TcpStream& stream, uint8_t flags, size_t length) noexcept {
 }
 
 /**
+ * @brief Finds the negotiated segment size with the local MTU applied.
+ * @param stream Established connection.
+ * @return Maximum TCP payload.
+ */
+size_t SendMss(const TcpStream& stream) noexcept {
+    return stream.peer_mss_ < kTcpMss ? stream.peer_mss_ : kTcpMss;
+}
+
+/**
+ * @brief Initializes congestion control after learning the peer MSS.
+ * @param stream New connection.
+ */
+void InitializeCongestion(TcpStream& stream) noexcept {
+    const size_t mss = SendMss(stream);
+    // At our MSS, RFC 6928 permits ten segments. The ring can impose a lower limit.
+    const size_t window          = 10 * mss;
+    stream.congestion_window_    = window < kTransmitBytes ? window : kTransmitBytes;
+    stream.slow_start_threshold_ = kTransmitBytes;
+}
+
+/**
+ * @brief Limits the send burst to the advertised sequence window.
+ * @param stream Established connection.
+ * @return Distance to the peer's right window edge, or zero if the edge is reached.
+ */
+size_t PeerRoom(const TcpStream& stream) noexcept {
+    const uint32_t edge = stream.window_ack_ + stream.peer_window_;
+    return Before(stream.next_, edge) ? edge - stream.next_ : 0;
+}
+
+/**
+ * @brief Sends a segment from the circular transmit queue.
+ * @param stream Established connection.
+ * @param offset Byte offset relative to the first unacknowledged byte.
+ * @param size Number of bytes to send.
+ * @return Zero on submission or a negative transport error.
+ */
+int SendBytes(const TcpStream& stream, size_t offset, size_t size) noexcept {
+    uint8_t packet[kTcpMss];
+    for (size_t index = 0; index < size; ++index) {
+        packet[index] = stream.tx_[(stream.tx_head_ + offset + index) % kTransmitBytes];
+    }
+    return Emit(stream, stream.oldest_ + offset, kAck | kPsh, packet, size);
+}
+
+/**
+ * @brief Sends queued data while both the receiver and congestion windows allow it.
+ * @param stream Established connection with an optional backlog.
+ */
+void FlushSend(TcpStream& stream) noexcept {
+    if (stream.state_ != TcpState::ESTABLISHED || stream.flight_ != 0) {
+        return;
+    }
+    size_t in_flight = stream.next_ - stream.oldest_;
+    while (in_flight < stream.tx_count_ && in_flight < stream.congestion_window_) {
+        const size_t peer_room = PeerRoom(stream);
+        if (peer_room == 0) {
+            break;
+        }
+        size_t       size            = stream.tx_count_ - in_flight;
+        const size_t congestion_room = stream.congestion_window_ - in_flight;
+        const size_t mss             = SendMss(stream);
+        size                         = size < mss ? size : mss;
+        size                         = size < congestion_room ? size : congestion_room;
+        size                         = size < peer_room ? size : peer_room;
+        const int status             = SendBytes(stream, in_flight, size);
+        if (status < 0) {
+            if (status != -kAgain) {
+                Finish(stream, status);
+                return;
+            }
+            break;
+        }
+        const uint64_t now = CounterNow();
+        stream.next_ += size;
+        StartRttSample(stream, stream.next_, now);
+        if (in_flight == 0) {
+            stream.deadline_ = now + RetransmitInterval(stream);
+        }
+        in_flight += size;
+    }
+    if (in_flight == 0 && stream.tx_count_ != 0 && stream.deadline_ == 0) {
+        // Retry a submission that could not reach the NIC, or probe a closed window.
+        stream.deadline_ = CounterNow() + (PeerRoom(stream) == 0 ? RetransmitInterval(stream)
+                                                                 : CounterInterval(1));
+    }
+}
+
+/**
  * @brief Initializes the sequence space for a new tuple.
  * @param stream New active or passive connection.
  */
 void InitializeSequence(TcpStream& stream) noexcept {
     g_sequence += 65537;
-    stream.oldest_ = static_cast<uint32_t>(CounterNow()) + g_sequence;
-    stream.next_   = stream.oldest_;
+    stream.oldest_       = static_cast<uint32_t>(CounterNow()) + g_sequence;
+    stream.next_         = stream.oldest_;
+    stream.recovery_end_ = stream.oldest_;
 }
 
 /**
@@ -347,15 +551,15 @@ void InitializeSequence(TcpStream& stream) noexcept {
  */
 void MaybeSendFin(TcpStream& stream) noexcept {
     if (stream.state_ == TcpState::ESTABLISHED && stream.tx_shutdown_ && !stream.fin_sent_ &&
-        stream.flight_ == 0) {
-        if (stream.peer_window_ == 0) {
+        stream.flight_ == 0 && stream.tx_count_ == 0) {
+        if (PeerRoom(stream) == 0) {
             if (stream.deadline_ == 0) {
-                stream.deadline_ = CounterNow() + CounterInterval(2);
+                stream.deadline_ = CounterNow() + RetransmitInterval(stream);
             }
             return;
         }
         stream.fin_sent_ = true;
-        static_cast<void>(StartFlight(stream, kFin | kAck, 0));
+        static_cast<void>(StartFlight(stream, kFin | kAck));
     }
 }
 
@@ -379,13 +583,96 @@ void MaybeRetire(TcpStream& stream) noexcept {
  * @return True when the segment or its endpoint lands in the receive window.
  */
 bool InWindow(const TcpStream& stream, const TcpSegment& segment) noexcept {
-    const uint32_t offset = segment.sequence_ - stream.receive_next_;
-    const size_t   size   = segment.length_ + ((segment.flags_ & (kSyn | kFin)) != 0 ? 1 : 0);
+    const int32_t  offset = static_cast<int32_t>(segment.sequence_ - stream.receive_next_);
+    const int32_t  size   = segment.length_ + ((segment.flags_ & (kSyn | kFin)) != 0 ? 1 : 0);
     const uint16_t window = ReceiveWindow(stream);
     if (window == 0) {
         return size == 0 && offset == 0;
     }
-    return offset < window || (size != 0 && static_cast<uint32_t>(offset + size - 1) < window);
+    if (size == 0) {
+        return offset >= 0 && offset < window;
+    }
+    return offset < window && offset > -size;
+}
+
+/**
+ * @brief Updates the slow-start threshold after observing packet loss.
+ * @param stream Established connection with outstanding payload.
+ */
+void SetLossThreshold(TcpStream& stream) noexcept {
+    const size_t half            = (stream.next_ - stream.oldest_) / 2;
+    const size_t minimum         = 2 * SendMss(stream);
+    stream.slow_start_threshold_ = half > minimum ? half : minimum;
+}
+
+/**
+ * @brief Retransmits the oldest outstanding bytes, bounded by the negotiated MSS.
+ * @param stream Established connection with outstanding payload.
+ */
+void RetransmitBytes(TcpStream& stream) noexcept {
+    // A cumulative ACK after retransmission cannot identify the original delivery.
+    stream.rtt_started_    = 0;
+    const size_t in_flight = stream.next_ - stream.oldest_;
+    const size_t mss       = SendMss(stream);
+    static_cast<void>(SendBytes(stream, 0, in_flight < mss ? in_flight : mss));
+}
+
+/**
+ * @brief Handles duplicate ACKs for TCP NewReno fast retransmit and recovery.
+ * @param stream Established connection with outstanding payload.
+ */
+void DuplicateAck(TcpStream& stream) noexcept {
+    const size_t mss = SendMss(stream);
+    if (stream.duplicate_acks_ == 3) {
+        const size_t window       = stream.congestion_window_ + mss;
+        stream.congestion_window_ = window < kTransmitBytes ? window : kTransmitBytes;
+    } else if (!Before(stream.oldest_, stream.recovery_end_) && ++stream.duplicate_acks_ == 3) {
+        SetLossThreshold(stream);
+        stream.recovery_end_      = stream.next_;
+        stream.recovery_partial_  = false;
+        const size_t window       = stream.slow_start_threshold_ + 3 * mss;
+        stream.congestion_window_ = window < kTransmitBytes ? window : kTransmitBytes;
+        RetransmitBytes(stream);
+        stream.deadline_ = CounterNow() + RetransmitInterval(stream);
+    }
+}
+
+/**
+ * @brief Advances the congestion window after newly acknowledged bytes.
+ * @param stream Connection with a previous congestion window.
+ * @param acknowledged Number of newly acknowledged bytes.
+ */
+void GrowSendWindow(TcpStream& stream, size_t acknowledged) noexcept {
+    const size_t mss       = SendMss(stream);
+    size_t       increment = acknowledged < mss ? acknowledged : mss;
+    if (stream.congestion_window_ >= stream.slow_start_threshold_) {
+        increment = mss * increment / stream.congestion_window_;
+        if (increment == 0) {
+            increment = 1;
+        }
+    }
+    const size_t window       = stream.congestion_window_ + increment;
+    stream.congestion_window_ = window < kTransmitBytes ? window : kTransmitBytes;
+}
+
+/**
+ * @brief Retransmits the next hole when a NewReno ACK covers part of the recovery window.
+ * @param stream Connection with its send head already advanced.
+ * @param acknowledged Newly acknowledged payload size.
+ * @return True if the retransmission timer should restart.
+ */
+bool RecoverPartialAck(TcpStream& stream, size_t acknowledged) noexcept {
+    const size_t mss          = SendMss(stream);
+    const size_t window       = stream.congestion_window_;
+    const size_t deflated     = acknowledged < window ? window - acknowledged : 0;
+    stream.congestion_window_ = deflated + (acknowledged >= mss ? mss : 0);
+    if (stream.congestion_window_ < mss) {
+        stream.congestion_window_ = mss;
+    }
+    RetransmitBytes(stream);
+    const bool restart       = !stream.recovery_partial_;
+    stream.recovery_partial_ = true;
+    return restart;
 }
 
 /**
@@ -395,67 +682,129 @@ bool InWindow(const TcpStream& stream, const TcpSegment& segment) noexcept {
  */
 void UpdateAck(TcpStream& stream, const TcpSegment& segment) noexcept {
     const uint32_t ack = segment.acknowledgment_;
-    if (!Before(ack, stream.oldest_) &&
-        (Before(stream.window_seq_, segment.sequence_) ||
-         (stream.window_seq_ == segment.sequence_ && !Before(ack, stream.window_ack_)))) {
-        const bool unblocked = stream.peer_window_ == 0 && segment.window_ != 0;
-        stream.window_seq_   = segment.sequence_;
-        stream.window_ack_   = ack;
-        stream.peer_window_  = segment.window_;
-        if (unblocked) {
-            if (stream.flight_ == 0) {
-                stream.deadline_ = 0;
-            }
-            g_ready = true;
-        }
-    }
-    if (!Before(stream.oldest_, ack)) {
+    if (Before(ack, stream.oldest_)) {
         return;
     }
-    if (ack == stream.next_) {
-        stream.fin_acked_ |= (stream.flight_ & kFin) != 0;
-        stream.flight_   = 0;
-        stream.tx_count_ = 0;
-        stream.deadline_ = 0;
-        g_ready          = true;
-    } else {
-        // A data flight can be acknowledged in pieces. Retain only its unacknowledged suffix.
-        const size_t consumed = ack - stream.oldest_;
-        for (size_t byte = consumed; byte < stream.tx_count_; ++byte) {
-            stream.tx_[byte - consumed] = stream.tx_[byte];
-        }
-        stream.tx_count_ -= consumed;
-        stream.retries_  = 0;
-        stream.deadline_ = CounterNow() + CounterInterval(1);
+    const uint16_t previous_window = stream.peer_window_;
+    const bool     window_changed  = previous_window != segment.window_;
+    if (Before(stream.window_seq_, segment.sequence_) ||
+        (stream.window_seq_ == segment.sequence_ && !Before(ack, stream.window_ack_))) {
+        stream.window_seq_  = segment.sequence_;
+        stream.window_ack_  = ack;
+        stream.peer_window_ = segment.window_;
     }
-    stream.oldest_ = ack;
+    const bool reopened = previous_window == 0 && stream.peer_window_ != 0;
+    if (reopened) {
+        stream.persist_shift_ = 0;
+    }
+    if (ack == stream.oldest_) {
+        if (reopened && stream.flight_ == 0) {
+            stream.deadline_ = 0;
+            if (ack != stream.next_) {
+                const size_t in_flight    = stream.next_ - ack;
+                const size_t mss          = SendMss(stream);
+                const size_t segment_size = in_flight < mss ? in_flight : mss;
+                const size_t count =
+                    stream.peer_window_ < segment_size ? stream.peer_window_ : segment_size;
+                stream.rtt_started_ = 0;
+                static_cast<void>(SendBytes(stream, 0, count));
+                stream.deadline_ = CounterNow() + RetransmitInterval(stream);
+            }
+        } else if (
+            stream.flight_ == 0 && ack != stream.next_ && !window_changed &&
+            stream.peer_window_ != 0 && segment.length_ == 0 &&
+            (segment.flags_ & (kSyn | kFin)) == 0) {
+            DuplicateAck(stream);
+        }
+        return;
+    }
+    const uint64_t now = CounterNow();
+    UpdateRtt(stream, ack, now);
+    bool restart = true;
+    if (stream.flight_ != 0) {
+        if ((stream.flight_ & kSyn) != 0 && stream.retries_ != 0 &&
+            RetransmitInterval(stream) < CounterInterval(3)) {
+            stream.rto_ = CounterInterval(3);
+        }
+        stream.fin_acked_ |= (stream.flight_ & kFin) != 0;
+        stream.flight_ = 0;
+        stream.oldest_ = ack;
+    } else {
+        const size_t consumed = ack - stream.oldest_;
+        stream.tx_head_       = (stream.tx_head_ + consumed) % kTransmitBytes;
+        stream.tx_count_ -= consumed;
+        stream.oldest_ = ack;
+        if (stream.duplicate_acks_ == 3 && Before(ack, stream.recovery_end_)) {
+            restart = RecoverPartialAck(stream, consumed);
+        } else {
+            if (stream.duplicate_acks_ == 3) {
+                const size_t remaining    = stream.next_ - ack;
+                const size_t mss          = SendMss(stream);
+                const size_t window       = (remaining < mss ? mss : remaining) + mss;
+                const size_t threshold    = stream.slow_start_threshold_;
+                stream.congestion_window_ = window < threshold ? window : threshold;
+            } else {
+                GrowSendWindow(stream, consumed);
+            }
+            stream.duplicate_acks_ = 0;
+            if (!Before(ack, stream.recovery_end_)) {
+                stream.recovery_end_ = ack;
+            }
+        }
+    }
+    stream.retries_ = 0;
+    if (restart) {
+        stream.deadline_ = ack == stream.next_ ? 0 : now + RetransmitInterval(stream);
+    }
+    g_ready = true;
 }
 
 /**
- * @brief Accepts the in-order prefix of a segment within the advertised receive window.
+ * @brief Places a segment in the receive ring and exposes newly contiguous data.
  * @param stream Connected stream.
  * @param segment Incoming segment with a validated ACK.
  */
 void ReceiveBytes(TcpStream& stream, const TcpSegment& segment) noexcept {
-    const uint32_t skipped = stream.receive_next_ - segment.sequence_;
-    const bool     fin     = (segment.flags_ & kFin) != 0;
-    if (stream.peer_fin_ || skipped > segment.length_ || (segment.length_ == 0 && !fin)) {
+    if (stream.peer_fin_) {
         return;
     }
-
-    const size_t   available = segment.length_ - skipped;
-    const uint16_t window    = ReceiveWindow(stream);
-    const size_t   count     = available < window ? available : window;
-    if (!stream.rx_shutdown_) {
-        for (size_t index = 0; index < count; ++index) {
-            stream.rx_[(stream.rx_head_ + stream.rx_count_ + index) % kReceiveBytes] =
-                segment.payload_[skipped + index];
-        }
-        stream.rx_count_ += count;
+    const int32_t start  = static_cast<int32_t>(segment.sequence_ - stream.receive_next_);
+    const int32_t end    = start + static_cast<int32_t>(segment.length_);
+    const int32_t window = ReceiveWindow(stream);
+    if (!stream.fin_pending_ && (segment.flags_ & kFin) != 0 && end >= 0 && end < window) {
+        stream.fin_pending_ = true;
+        stream.receive_fin_ = stream.receive_next_ + end;
     }
-    stream.receive_next_ += count;
-    g_ready |= count != 0;
-    if (fin && count == available && count < window) {
+    const int32_t limit = stream.fin_pending_ ? stream.receive_fin_ - stream.receive_next_ : window;
+    const int32_t stop  = end < limit ? end : limit;
+    for (int32_t offset = start > 0 ? start : 0; offset < stop; ++offset) {
+        const size_t  position = (stream.rx_head_ + stream.rx_count_ + offset) % kReceiveBytes;
+        uint8_t&      present  = stream.rx_present_[position / 8];
+        const uint8_t mask     = 1u << (position % 8);
+        if ((present & mask) == 0) {
+            stream.rx_[position] = segment.payload_[offset - start];
+            present |= mask;
+        }
+    }
+    size_t contiguous = 0;
+    while (contiguous < static_cast<size_t>(limit)) {
+        const size_t  position = (stream.rx_head_ + stream.rx_count_ + contiguous) % kReceiveBytes;
+        uint8_t&      present  = stream.rx_present_[position / 8];
+        const uint8_t mask     = 1u << (position % 8);
+        if ((present & mask) == 0) {
+            break;
+        }
+        present &= ~mask;
+        ++contiguous;
+    }
+    stream.receive_next_ += contiguous;
+    if (stream.rx_shutdown_) {
+        stream.rx_head_ = (stream.rx_head_ + contiguous) % kReceiveBytes;
+    } else {
+        stream.rx_count_ += contiguous;
+        g_ready |= contiguous != 0;
+    }
+    if (stream.fin_pending_ && stream.receive_next_ == stream.receive_fin_) {
         stream.peer_fin_ = true;
         ++stream.receive_next_;
         g_ready = true;
@@ -492,6 +841,7 @@ void ReceiveEstablished(TcpStream& stream, const TcpSegment& segment) noexcept {
         ReceiveBytes(stream, segment);
         Acknowledge(stream);
     }
+    FlushSend(stream);
     MaybeSendFin(stream);
     MaybeRetire(stream);
 }
@@ -539,7 +889,8 @@ void ReceiveSynSent(TcpStream& stream, const TcpSegment& segment) noexcept {
     if ((segment.flags_ & kSyn) == 0) {
         return;
     }
-    stream.peer_mss_     = segment.mss_ == 0 ? 536 : segment.mss_;
+    stream.peer_mss_ = segment.mss_ == 0 ? 536 : segment.mss_;
+    InitializeCongestion(stream);
     stream.receive_next_ = segment.sequence_ + 1;
     stream.state_        = TcpState::ESTABLISHED;
     stream.window_seq_   = segment.sequence_;
@@ -604,8 +955,32 @@ void AcceptSyn(TcpStream& listener, const TcpSegment& segment) noexcept {
     child->receive_next_ = segment.sequence_ + 1;
     child->peer_window_  = segment.window_;
     child->peer_mss_     = segment.mss_ == 0 ? 536 : segment.mss_;
+    InitializeCongestion(*child);
     InitializeSequence(*child);
-    static_cast<void>(StartFlight(*child, kSyn | kAck, 0));
+    static_cast<void>(StartFlight(*child, kSyn | kAck));
+}
+
+/**
+ * @brief Probes a zero receive window and increases the next probe interval.
+ * @param stream Established connection waiting to send data or FIN.
+ * @param now Current counter ticks.
+ */
+void ProbeWindow(TcpStream& stream, uint64_t now) noexcept {
+    if (stream.tx_count_ != 0) {
+        stream.rtt_started_ = 0;
+        if (SendBytes(stream, 0, 1) == 0 && stream.oldest_ == stream.next_) {
+            ++stream.next_;
+        }
+    } else {
+        // No data is queued when a FIN alone is waiting for the window.
+        static_cast<void>(Emit(stream, stream.oldest_ - 1, kAck));
+    }
+    if (stream.persist_shift_ < 6) {
+        ++stream.persist_shift_;
+    }
+    const uint64_t interval = RetransmitInterval(stream) << stream.persist_shift_;
+    const uint64_t maximum  = CounterInterval(kMaximumRtoSeconds);
+    stream.deadline_        = now + (interval < maximum ? interval : maximum);
 }
 
 /**
@@ -625,10 +1000,14 @@ void Tick(TcpStream& stream, uint64_t now) noexcept {
         Finish(stream, 0);
         return;
     }
-    if (stream.flight_ == 0) {
-        // An ACK just outside the peer's window prompts another window advertisement.
-        static_cast<void>(Emit(stream, stream.oldest_ - 1, kAck));
-        stream.deadline_ = now + CounterInterval(2);
+    if (stream.flight_ == 0 && stream.peer_window_ == 0) {
+        ProbeWindow(stream, now);
+        return;
+    }
+    if (stream.flight_ == 0 && stream.oldest_ == stream.next_) {
+        stream.deadline_ = 0;
+        FlushSend(stream);
+        MaybeSendFin(stream);
         return;
     }
     const unsigned limit = (stream.flight_ & kSyn) != 0 ? kSynRetries : kDataRetries;
@@ -636,9 +1015,23 @@ void Tick(TcpStream& stream, uint64_t now) noexcept {
         Finish(stream, -kTimedOut);
         return;
     }
-    static_cast<void>(Emit(stream, stream.oldest_, stream.flight_, stream.tx_, stream.tx_count_));
+    if (stream.flight_ != 0) {
+        stream.rtt_started_ = 0;
+        static_cast<void>(Emit(stream, stream.oldest_, stream.flight_));
+    } else {
+        if (stream.retries_ == 0) {
+            SetLossThreshold(stream);
+        }
+        stream.congestion_window_ = SendMss(stream);
+        stream.duplicate_acks_    = 0;
+        stream.recovery_end_      = stream.next_;
+        RetransmitBytes(stream);
+    }
     ++stream.retries_;
-    stream.deadline_ = now + CounterInterval(1u << stream.retries_);
+    const uint64_t interval = 2 * RetransmitInterval(stream);
+    const uint64_t maximum  = CounterInterval(kMaximumRtoSeconds);
+    stream.rto_             = interval < maximum ? interval : maximum;
+    stream.deadline_        = now + stream.rto_;
 }
 
 /**
@@ -788,7 +1181,11 @@ int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept {
     if (remote.port_ == 0 || remote.address_ == 0 || (remote.address_ >> 28) >= 0xe) {
         return -kInvalid;
     }
-    const uint32_t source = remote.address_ == kLoopbackIpv4 ? kLoopbackIpv4 : kGuestIpv4;
+    const uint32_t source =
+        remote.address_ == kLoopbackIpv4 ? kLoopbackIpv4 : GetIpv4Config().address_;
+    if (source == 0) {
+        return -kNetworkUnreachable;
+    }
     if (stream.local_.address_ != 0 && stream.local_.address_ != source) {
         return -kNetworkUnreachable;
     }
@@ -803,7 +1200,7 @@ int ConnectTcp(TcpStream& stream, Endpoint remote, bool nonblocking) noexcept {
     stream.state_           = TcpState::SYN_SENT;
     stream.active_reported_ = nonblocking;
     InitializeSequence(stream);
-    const int status = StartFlight(stream, kSyn, 0);
+    const int status = StartFlight(stream, kSyn);
     return status == 0 ? -kInProgress : status;
 }
 
@@ -879,18 +1276,12 @@ int TcpSendSpace(TcpStream& stream, size_t requested) noexcept {
     if (requested == 0) {
         return 0;
     }
-    if (stream.flight_ != 0) {
+    const size_t room = kTransmitBytes - stream.tx_count_;
+    if (room == 0) {
         return -kAgain;
     }
-    if (stream.peer_window_ == 0) {
-        if (stream.deadline_ == 0) {
-            stream.deadline_ = CounterNow() + CounterInterval(2);
-        }
-        return -kAgain;
-    }
-    const size_t mss  = stream.peer_mss_ < kTcpMss ? stream.peer_mss_ : kTcpMss;
-    const size_t room = stream.peer_window_ < mss ? stream.peer_window_ : mss;
-    return static_cast<int>(requested < room ? requested : room);
+    const size_t limit = room < kTcpMss ? room : kTcpMss;
+    return static_cast<int>(requested < limit ? requested : limit);
 }
 
 /**
@@ -901,9 +1292,10 @@ int TcpSendSpace(TcpStream& stream, size_t requested) noexcept {
  */
 void WriteTcp(TcpStream& stream, const uint8_t* bytes, size_t size) noexcept {
     for (size_t index = 0; index < size; ++index) {
-        stream.tx_[index] = bytes[index];
+        stream.tx_[(stream.tx_head_ + stream.tx_count_ + index) % kTransmitBytes] = bytes[index];
     }
-    static_cast<void>(StartFlight(stream, kAck | kPsh, size));
+    stream.tx_count_ += size;
+    FlushSend(stream);
 }
 
 /**
@@ -961,6 +1353,7 @@ int ShutdownTcp(TcpStream& stream, unsigned how) noexcept {
     }
     if (how != 1) {
         stream.rx_shutdown_ = true;
+        stream.rx_head_     = (stream.rx_head_ + stream.rx_count_) % kReceiveBytes;
         stream.rx_count_    = 0;
         if (stream.state_ == TcpState::ESTABLISHED) {
             Acknowledge(stream);
@@ -1043,14 +1436,21 @@ void ReceiveTcp(
 }
 
 /**
- * @brief Services retransmissions and installs the earliest remaining protocol deadline.
+ * @brief Services retransmissions and finds the earliest remaining protocol deadline.
+ * @param next Output earliest scheduled deadline, or zero if there is none.
  * @return True when a previously blocked socket may now make progress.
  */
-bool PollTcp() noexcept {
-    const uint64_t now  = CounterNow();
-    uint64_t       next = 0;
+bool PollTcp(uint64_t& next) noexcept {
+    const uint64_t now     = CounterNow();
+    const uint32_t address = GetIpv4Config().address_;
+    next                   = 0;
     for (TcpStream& stream : g_tcp) {
         if (stream.state_ == TcpState::FREE || stream.state_ == TcpState::ENDED) {
+            continue;
+        }
+        if (stream.state_ != TcpState::LISTEN && stream.state_ != TcpState::OPEN &&
+            stream.local_.address_ != kLoopbackIpv4 && stream.local_.address_ != address) {
+            Finish(stream, -kNetworkUnreachable);
             continue;
         }
         Tick(stream, now);
@@ -1061,7 +1461,6 @@ bool PollTcp() noexcept {
             next = stream.orphan_deadline_;
         }
     }
-    SetNetworkDeadline(next);
     const bool ready = g_ready;
     g_ready          = false;
     return ready;

@@ -129,16 +129,43 @@ private:
         return loop->registered_ ? 1 : 0;
     }
 
+    /**
+     * @brief Per-thread bridge attached to the current Android looper.
+     */
     static inline thread_local AndroidHostEventLooper* active_ =
-        nullptr;                                                       ///< Current callback owner.
-    static inline thread_local std::uintptr_t last_registration_ = 0;  ///< Stale callback guard.
+        /**
+         * @brief Current callback owner.
+         */
+        nullptr;
+    /**
+     * @brief Stale callback guard.
+     */
+    static inline thread_local std::uintptr_t last_registration_ = 0;
 
-    ALooper* const                      host_;               ///< Retained Android looper.
-    std::unique_ptr<EventLooperBackend> poll_;               ///< Owns the epoll and timerfd pair.
-    std::uintptr_t                      registration_ = 0;   ///< Token passed to ALooper.
-    int                                 descriptor_   = -1;  ///< Descriptor to detach on teardown.
-    bool dispatching_ = false;                               ///< Guards nested platform callbacks.
-    bool registered_  = true;  ///< Whether ALooper still owns a watch.
+    /**
+     * @brief Retained Android looper.
+     */
+    ALooper* const host_;
+    /**
+     * @brief Owns the epoll and timerfd pair.
+     */
+    std::unique_ptr<EventLooperBackend> poll_;
+    /**
+     * @brief Token passed to ALooper.
+     */
+    std::uintptr_t registration_ = 0;
+    /**
+     * @brief Descriptor to detach on teardown.
+     */
+    int descriptor_ = -1;
+    /**
+     * @brief Guards nested platform callbacks.
+     */
+    bool dispatching_ = false;
+    /**
+     * @brief Whether ALooper still owns a watch.
+     */
+    bool registered_ = true;
 };
 
 }  // namespace

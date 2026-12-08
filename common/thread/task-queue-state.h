@@ -191,45 +191,139 @@ struct TaskQueueState {
      */
     const std::size_t capacity_;
 
-    // Dispatch budgets per round, in ascending priority order.
+    /**
+     * @brief Dispatch credits issued per round in ascending priority order.
+     */
     static constexpr std::array<unsigned, 3> dispatch_weights_{1, 4, 8};
 
-    // One mutex guards both bucket sets, sequence state, credits and shutdown accounting.
-    // The first set drains ready work after shutdown. The second is excluded at the cutoff.
-    std::mutex                                                mutex_;
-    std::condition_variable                                   ready_;
-    std::condition_variable                                   shutdown_progress_;
-    std::array<TaskQueueBucket, 2 * dispatch_weights_.size()> buckets_;
-    std::array<unsigned, dispatch_weights_.size()>            credits_ = dispatch_weights_;
-    std::size_t                                               shutdown_blocking_active_ = 0;
-    std::uint64_t                                             last_sequence_            = 0;
-    std::optional<TaskQueue::TimePoint>                       closed_after_;
-    std::optional<TaskQueue::TimePoint>                       virtual_now_;
-    bool                                                      discard_ready_ = false;
+    /**
+     * @brief Guards queue contents, sequence indexes, and dispatch and shutdown accounting.
+     */
+    std::mutex mutex_;
 
-    // The native adapter owns the context and clears it under mutex_ before teardown.
-    void* native_context_                = nullptr;
+    /**
+     * @brief Wakes idle workers for changes to work, deadlines, or shutdown state.
+     */
+    std::condition_variable ready_;
+
+    /**
+     * @brief Notifies shutdown waiters when blocking tasks or workers finish.
+     */
+    std::condition_variable shutdown_progress_;
+
+    /**
+     * @brief Priority buckets split into work that may drain on shutdown and work that is removed.
+     */
+    std::array<TaskQueueBucket, 2 * dispatch_weights_.size()> buckets_;
+
+    /**
+     * @brief Remaining dispatch credits for each priority in the current scheduling round.
+     */
+    std::array<unsigned, dispatch_weights_.size()> credits_ = dispatch_weights_;
+
+    /**
+     * @brief Number of claimed tasks whose completion participates in shutdown.
+     */
+    std::size_t shutdown_blocking_active_ = 0;
+
+    /**
+     * @brief Last assigned task order key, used to break ties between deadlines.
+     */
+    std::uint64_t last_sequence_ = 0;
+
+    /**
+     * @brief Monotonic cutoff for graceful draining, unset while admission is open.
+     */
+    std::optional<TaskQueue::TimePoint> closed_after_;
+
+    /**
+     * @brief Manual time for deterministic execution, unset to use the system steady clock.
+     */
+    std::optional<TaskQueue::TimePoint> virtual_now_;
+
+    /**
+     * @brief Whether shutdown also discards callbacks eligible at the cutoff.
+     */
+    bool discard_ready_ = false;
+
+    /**
+     * @brief Borrowed native wake context cleared under the queue mutex before teardown.
+     */
+    void* native_context_ = nullptr;
+
+    /**
+     * @brief Native wake callback invoked with the registered context under the queue mutex.
+     */
     void (*native_wake_)(void*) noexcept = nullptr;
 
-    // One owner-thread timer source shares the native wake mechanism without using a task slot.
+    /**
+     * @brief Deadline of the owner-thread timer source, which uses no queue slot.
+     */
     std::optional<TaskQueue::TimePoint> native_timer_due_;
-    void*                               native_timer_context_ = nullptr;
-    void (*native_timer_dispatch_)(void*)                     = nullptr;
-    unsigned native_timer_deferrals_ = 0;  ///< Consecutive turns yielded by a due timer.
 
-    // Capacity includes unpublished tasks. They have separate keys until made ready.
-    TaskQueueBucket::PlainTasks     reserved_tasks_;
+    /**
+     * @brief Borrowed timer source context passed to the owner-thread dispatch callback.
+     */
+    void* native_timer_context_ = nullptr;
+
+    /**
+     * @brief Owner-thread callback for a claimed native timer wake.
+     */
+    void (*native_timer_dispatch_)(void*) = nullptr;
+    /**
+     * @brief Consecutive turns yielded by a due timer.
+     */
+    unsigned native_timer_deferrals_ = 0;
+
+    /**
+     * @brief Preallocated unsequenced callbacks awaiting publication.
+     */
+    TaskQueueBucket::PlainTasks reserved_tasks_;
+
+    /**
+     * @brief Preallocated sequenced callbacks awaiting publication.
+     */
     TaskQueueBucket::SequencedTasks reserved_sequenced_tasks_;
-    std::size_t                     pending_          = 0;
-    std::uint64_t                   last_reservation_ = 0;
 
-    // Limits are immutable after worker creation. The queue mutex guards dispatch accounting.
-    std::size_t        base_worker_limit_ = 0;
-    std::size_t        max_compensation_  = 0;
+    /**
+     * @brief Number of queued and reserved callbacks counted against capacity.
+     */
+    std::size_t pending_ = 0;
+
+    /**
+     * @brief Last issued unpublished reservation identifier.
+     */
+    std::uint64_t last_reservation_ = 0;
+
+    /**
+     * @brief Configured baseline number of workers for dispatch accounting.
+     */
+    std::size_t base_worker_limit_ = 0;
+
+    /**
+     * @brief Configured ceiling on extra workers for blocked callbacks.
+     */
+    std::size_t max_compensation_ = 0;
+
+    /**
+     * @brief Steady delay before a MAY_BLOCK scope qualifies for compensation.
+     */
     Deadline::Duration may_block_threshold_{};
-    std::size_t        active_workers_   = 0;
-    std::size_t        blocking_workers_ = 0;
-    TaskWorkerContext* blockers_         = nullptr;
+
+    /**
+     * @brief Number of workers currently accounted as active by the queue.
+     */
+    std::size_t active_workers_ = 0;
+
+    /**
+     * @brief Number of active workers enrolled as blocked.
+     */
+    std::size_t blocking_workers_ = 0;
+
+    /**
+     * @brief Head of the intrusive list of workers enrolled for blocking compensation.
+     */
+    TaskWorkerContext* blockers_ = nullptr;
 
     /**
      * @brief Locate the earliest dispatchable key at one priority, including delayed work.

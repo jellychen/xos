@@ -7,6 +7,8 @@ add_library(xos_net_proxy_smoke SHARED
     probe-napi.cc ../udp-probe.cc
     "${net_proxy}/tun/packet-device.cc"
     "${net_proxy}/tun/virtual-network.cc"
+    "${net_proxy}/tun/async-virtual-network.cc"
+    "${net_proxy}/tun/packet-event-queue.cc"
     "${net_proxy}/tun/posix-device.cc"
     "${net_proxy}/tun/network-unsupported.cc"
 )

@@ -50,6 +50,10 @@ rule("nxr.platform.linux-tray")
 rule_end()
 
 rule("nxr.platform.sdk")
+    before_build(function (target)
+        -- A cached top-level source can save its dependencies before other sources create this directory.
+        os.mkdir(target:dependir())
+    end)
     after_install(function (target)
         import("core.base.option")
         if not target:installdir() or option.get("libraries") == false then

@@ -35,15 +35,25 @@ struct Registry {
     std::mutex mutex_;
 
     /**
-     * @brief Custom named archive creators and extractors.
+     * @brief Registered archive writers indexed by format name and retained across dispatch.
      */
     std::map<std::string, std::shared_ptr<const Entry<ArchiveWriter>>, std::less<>> writers_;
+
+    /**
+     * @brief Registered archive readers indexed by format name and retained across callback
+     * dispatch.
+     */
     std::map<std::string, std::shared_ptr<const Entry<ArchiveReader>>, std::less<>> readers_;
 
     /**
-     * @brief Built-in entries removed for each direction.
+     * @brief Built-in formats explicitly removed from the writer registry.
      */
-    std::set<std::string, std::less<>> removed_writers_, removed_readers_;
+    std::set<std::string, std::less<>> removed_writers_;
+
+    /**
+     * @brief Built-in formats explicitly removed from the reader registry.
+     */
+    std::set<std::string, std::less<>> removed_readers_;
 };
 
 /**

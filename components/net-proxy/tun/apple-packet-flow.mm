@@ -6,12 +6,16 @@
 #include "apple-packet-flow.h"
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
 #include <string>
 
+#include <fcntl.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #import <Foundation/Foundation.h>
 #import <NetworkExtension/NetworkExtension.h>
@@ -23,6 +27,63 @@ namespace {
  * @brief Retains one system read or one received batch across caller timeouts.
  */
 struct PendingRead {
+    /**
+     * @brief Create a nonblocking notification pipe when the host permits it.
+     */
+    PendingRead() noexcept {
+        if (pipe(notification_.data()) != 0) {
+            notification_.fill(-1);
+            return;
+        }
+        for (const int descriptor : notification_) {
+            if (fcntl(descriptor, F_SETFL, O_NONBLOCK) == -1 ||
+                fcntl(descriptor, F_SETFD, FD_CLOEXEC) == -1) {
+                close(notification_[0]);
+                close(notification_[1]);
+                notification_.fill(-1);
+                return;
+            }
+        }
+    }
+
+    /**
+     * @brief Close the pipe once no callback or packet owner retains this state.
+     */
+    ~PendingRead() {
+        for (const int descriptor : notification_) {
+            if (descriptor != -1) {
+                close(descriptor);
+            }
+        }
+    }
+
+    /**
+     * @brief Publish one byte when the SDK completes a read.
+     */
+    void Signal() const noexcept {
+        if (notification_[1] != -1) {
+            const char ready = 1;
+            while (write(notification_[1], &ready, 1) == -1 && errno == EINTR) {
+            }
+        }
+    }
+
+    /**
+     * @brief Remove the notification after consuming the SDK batch.
+     */
+    void DrainSignal() const noexcept {
+        if (notification_[0] != -1) {
+            char ready;
+            while (read(notification_[0], &ready, 1) == -1 && errno == EINTR) {
+            }
+        }
+    }
+
+    /**
+     * @brief Pipe endpoints for delivering SDK readiness to kqueue.
+     */
+    std::array<int, 2> notification_{-1, -1};
+
     /**
      * @brief Protects the in-flight flag and received batch.
      */
@@ -47,6 +108,11 @@ struct PendingRead {
      * @brief True when an Apple read is already outstanding.
      */
     bool waiting_ = false;
+
+    /**
+     * @brief Indicates that the SDK finished a read without supplying a packet.
+     */
+    bool completed_empty_ = false;
 };
 
 /**
@@ -71,6 +137,15 @@ public:
      */
     [[nodiscard]] std::string_view GetName() const noexcept override {
         return name_;
+    }
+
+    /**
+     * @brief Expose the read notification posted by the native packet-flow callback.
+     * @param write Select write readiness, which the SDK does not expose.
+     * @return Borrowed pipe descriptor or -1 when unavailable.
+     */
+    [[nodiscard]] std::intptr_t GetReadinessSource(bool write) const noexcept override {
+        return write ? -1 : read_->notification_[0];
     }
 
     /**
@@ -107,7 +182,6 @@ public:
         try {
             const auto       state = read_;
             std::unique_lock lock(state->mutex_);
-            bool             submitted = false;
             for (;;) {
                 if (state->next_ < state->packets_.count) {
                     const auto count = std::min(slots.size(), state->packets_.count - state->next_);
@@ -130,32 +204,39 @@ public:
                     if (state->next_ == state->packets_.count) {
                         state->packets_ = nil;
                         state->next_    = 0;
+                        state->DrainSignal();
                     }
                     return PacketResult::Success(count);
                 }
-                if (!state->waiting_ && !submitted) {
+                if (state->completed_empty_) {
+                    state->completed_empty_ = false;
+                    state->DrainSignal();
+                    return PacketResult::Failure(
+                        std::make_error_code(std::errc::resource_unavailable_try_again));
+                }
+                if (!state->waiting_) {
                     // Release the mutex across the SDK call, since a callback can run immediately.
                     state->waiting_ = true;
-                    submitted       = true;
+                    const std::weak_ptr weakState(state);
                     lock.unlock();
                     [flow_ readPacketsWithCompletionHandler:^(
                                NSArray<NSData*>* packets, NSArray<NSNumber*>* protocols) {
                       static_cast<void>(protocols);
-                      const std::lock_guard update(state->mutex_);
-                      state->packets_ = packets;
-                      state->next_    = 0;
-                      state->waiting_ = false;
-                      state->changed_.notify_one();
+                      if (const auto live = weakState.lock()) {
+                          const std::lock_guard update(live->mutex_);
+                          live->packets_         = packets;
+                          live->next_            = 0;
+                          live->waiting_         = false;
+                          live->completed_empty_ = packets.count == 0;
+                          live->Signal();
+                          live->changed_.notify_one();
+                      }
                     }];
                     lock.lock();
                     continue;
                 }
-                if (!state->waiting_) {
-                    // The OS may finish an outstanding read without a packet during teardown.
-                    return PacketResult::Failure(
-                        std::make_error_code(std::errc::resource_unavailable_try_again));
-                }
-                if (!state->changed_.wait_until(
+                if (deadline.IsExpired() ||
+                    !state->changed_.wait_until(
                         lock, deadline.GetTimePoint(), [&state] { return !state->waiting_; })) {
                     return PacketResult::Failure(std::make_error_code(std::errc::timed_out));
                 }

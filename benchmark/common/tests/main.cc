@@ -120,6 +120,10 @@ void TestFeatures();
  */
 void TestJson();
 /**
+ * @brief Verify Common's integration with the bundled formatting library.
+ */
+void TestFormat();
+/**
  * @brief Run the Files regression group.
  */
 void TestFiles();
@@ -190,6 +194,10 @@ void TestDeadline();
  */
 void TestTimers();
 /**
+ * @brief Run the heap and timing-wheel scheduler tests shared with the standalone timer target.
+ */
+void TestTimerSchedulers();
+/**
  * @brief Run the Date regression group.
  */
 void TestDate();
@@ -254,6 +262,10 @@ void TestBindPostTask();
  */
 void TestRunLoop();
 /**
+ * @brief Run the dedicated task thread, timer and shutdown regressions.
+ */
+void TestTaskThread();
+/**
  * @brief Run the unified native loop and timer regression group.
  */
 void TestEventLooper();
@@ -311,7 +323,7 @@ std::filesystem::path ExecutablePath(const char* argvZero) {
 #ifdef _WIN32
     static_cast<void>(argvZero);
     std::wstring buffer(32768, L'\0');
-    const auto count =
+    const auto   count =
         GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
     CHECK(count != 0 && count < buffer.size());
     buffer.resize(count);
@@ -348,6 +360,7 @@ void RunCommonTests(char* executable) {
     XOS::Common::Tests::TestProcesses(executable);
     XOS::Common::Tests::TestFeatures();
     XOS::Common::Tests::TestJson();
+    XOS::Common::Tests::TestFormat();
     XOS::Common::Tests::TestFiles();
     XOS::Common::Tests::TestPath();
     XOS::Common::Tests::TestShutil();
@@ -361,6 +374,7 @@ void RunCommonTests(char* executable) {
     XOS::Common::Tests::TestFileEnumerator();
     XOS::Common::Tests::TestDeadline();
     XOS::Common::Tests::TestTimers();
+    XOS::Common::Tests::TestTimerSchedulers();
     XOS::Common::Tests::TestDate();
     XOS::Common::Tests::TestEvents();
     XOS::Common::Tests::TestWaitableEventMany();
@@ -377,6 +391,7 @@ void RunCommonTests(char* executable) {
     XOS::Common::Tests::TestPostTaskAndReply();
     XOS::Common::Tests::TestBindPostTask();
     XOS::Common::Tests::TestRunLoop();
+    XOS::Common::Tests::TestTaskThread();
     XOS::Common::Tests::TestEventLooper();
     XOS::Common::Tests::TestTaskTickets();
 #ifdef COMMON_HAS_POSIX_IO_RUN_LOOP

@@ -9,6 +9,7 @@
 
 #include "abi/poll.h"
 
+#include "net/dhcp.h"
 #include "net/datagram.h"
 #include "net/socket-address.h"
 #include "net/tcp-socket.h"
@@ -132,7 +133,7 @@ int Bind(Socket& socket, const Process& process, const uint64_t* args) noexcept 
     if (local.port_ == 0) {
         local.port_ = AllocatePort();
     }
-    if (local.port_ == 0 || InUse(local)) {
+    if (local.port_ == 0 || local.port_ == kDhcpClientPort || InUse(local)) {
         return -kAddressInUse;
     }
     socket.local_ = local;

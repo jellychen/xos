@@ -78,7 +78,7 @@ MiniOSWaitForInterrupt:
 3:
     addiu $sp, $sp, -24
     sw $ra, 16($sp)
-    jal MiniOSConsoleInterrupt
+    jal MiniOSPlatformInterrupt
     nop
     lw $ra, 16($sp)
     addiu $sp, $sp, 24

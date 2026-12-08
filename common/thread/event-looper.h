@@ -37,35 +37,77 @@ public:
      * @brief Select who drives the native loop.
      */
     enum class Mode {
-        OWNED,  ///< Run() drives the native loop on the creating thread.
-        HOST,   ///< An existing GUI loop delivers Common work.
-        TASKS,  ///< Wait for tasks and timer deadlines on a dedicated thread.
+        /**
+         * @brief Run() drives the native loop on the creating thread.
+         */
+        OWNED,
+        /**
+         * @brief An existing GUI loop delivers Common work.
+         */
+        HOST,
+        /**
+         * @brief Wait for tasks and timer deadlines on a dedicated thread.
+         */
+        TASKS,
     };
 
     /**
      * @brief Native descriptor conditions, delivered together in one callback.
      */
     struct DescriptorEvents {
-        bool readable_;  ///< Data or end of stream can be read.
-        bool writable_;  ///< A write can make progress.
-        bool hangup_;    ///< The OS reported peer disconnect or write shutdown.
-        bool error_;     ///< The OS reported a descriptor error.
+        /**
+         * @brief Data or end of stream can be read.
+         */
+        bool readable_;
+        /**
+         * @brief A write can make progress.
+         */
+        bool writable_;
+        /**
+         * @brief The OS reported peer disconnect or write shutdown.
+         */
+        bool hangup_;
+        /**
+         * @brief The OS reported a descriptor error.
+         */
+        bool error_;
     };
 
     /**
      * @brief The descriptor conditions to monitor.
      */
     enum class DescriptorInterest {
-        READ,        ///< Notify when reading can proceed.
-        WRITE,       ///< Notify when writing can proceed.
-        READ_WRITE,  ///< Notify when either operation can proceed.
+        /**
+         * @brief Notify when reading can proceed.
+         */
+        READ,
+        /**
+         * @brief Notify when writing can proceed.
+         */
+        WRITE,
+        /**
+         * @brief Notify when either operation can proceed.
+         */
+        READ_WRITE,
     };
 
     using CreateResult =
-        Result<std::unique_ptr<EventLooper>, std::error_code>;  ///< Factory result.
-    using RunResult     = Result<int, std::error_code>;  ///< Native exit code or pump failure.
-    using WatchId       = std::uint64_t;                 ///< Identifier scoped to one looper.
-    using WatchCallback = std::function<void(int, DescriptorEvents)>;  ///< Descriptor notification.
+        /**
+         * @brief Factory result.
+         */
+        Result<std::unique_ptr<EventLooper>, std::error_code>;
+    /**
+     * @brief Native exit code or pump failure.
+     */
+    using RunResult = Result<int, std::error_code>;
+    /**
+     * @brief Identifier scoped to one looper.
+     */
+    using WatchId = std::uint64_t;
+    /**
+     * @brief Descriptor notification.
+     */
+    using WatchCallback = std::function<void(int, DescriptorEvents)>;
 
     /**
      * @brief Check whether this build provides the requested loop mode.

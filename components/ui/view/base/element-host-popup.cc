@@ -99,6 +99,7 @@ bool ElementHost::OpenPopup(
         InvalidateAccessibilityTree();
     }
     popup_ = next;
+    CancelScroll();
     if (auto capture = captured_.lock()) {
         captured_.reset();
         capture->DispatchPointer({PointerEvent::Type::CANCEL});
@@ -139,6 +140,7 @@ void ElementHost::ClosePopup(bool restoreFocus) {
         Invalidate();
         return;
     }
+    CancelScroll(previous->content_.get());
     previous->content_->host_ = nullptr;
     InvalidateAccessibilityTree();
     const auto isInside       = [&](const Element* leaf) {

@@ -302,10 +302,9 @@ SampleResult<std::int64_t>
 Generator::RandRange(std::int64_t start, std::int64_t stop, std::int64_t step) noexcept {
     using Return     = SampleResult<std::int64_t>;
     const auto range = Detail::DescribeRange(start, stop, step);
-    return range.count_
-               ? Return::Success(
-                     Detail::WithOffset(start, Below(range.count_) * range.stride_, step > 0))
-               : Return::Failure(std::errc::invalid_argument);
+    return range.count_ ? Return::Success(Detail::WithOffset(
+                              start, Below(range.count_) * range.stride_, step > 0))
+                        : Return::Failure(std::errc::invalid_argument);
 }
 
 /**

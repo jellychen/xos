@@ -56,8 +56,16 @@ private:
     /**
      * @brief Originating queue, slot index and slot generation.
      */
-    std::uint64_t queue_      = 0;
-    std::uint32_t index_      = 0;
+    std::uint64_t queue_ = 0;
+
+    /**
+     * @brief Slot index in the owning timer queue.
+     */
+    std::uint32_t index_ = 0;
+
+    /**
+     * @brief Slot generation used to reject handles after reuse.
+     */
     std::uint32_t generation_ = 0;
 };
 

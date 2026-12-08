@@ -1,9 +1,12 @@
-/* AArch64 entry for a single boot CPU starting at EL1 or EL2. */
+/* AArch64 entry for the boot CPU starting at EL1 or EL2. */
 .section .text.boot, "ax"
 .global _start
 .type _start, %function
 _start:
     msr daifset, #15
+    mov x19, x0
+    mov x20, x1
+    mov x21, x2
     mrs x0, CurrentEL
     cmp x0, #8
     b.ne 1f
@@ -30,6 +33,10 @@ _start:
     mrs x0, cpacr_el1
     orr x0, x0, #(3 << 20)
     msr cpacr_el1, x0
+    msr tpidrro_el0, xzr
+    mrs x0, cntkctl_el1
+    orr x0, x0, #2
+    msr cntkctl_el1, x0
     isb
     ldr x0, =__stack_top
     mov sp, x0
@@ -44,7 +51,33 @@ _start:
     adr x0, .Lvector_table
     msr vbar_el1, x0
     isb
+    mov x0, x19
+    mov x1, x20
+    mov x2, x21
+    bl MiniOSArm64BootInfo
     bl MiniOSMain
+    b .Lfault
+
+/* PSCI provides the physical boot record in x0. */
+.global MiniOSSecondaryEntry
+.type MiniOSSecondaryEntry, %function
+MiniOSSecondaryEntry:
+    msr daifset, #15
+    msr spsel, #1
+    ldr x1, [x0]
+    mov sp, x1
+    ldr w1, [x0, #8]
+    msr tpidrro_el0, x1
+    mrs x0, cpacr_el1
+    orr x0, x0, #(3 << 20)
+    msr cpacr_el1, x0
+    mrs x0, cntkctl_el1
+    orr x0, x0, #2
+    msr cntkctl_el1, x0
+    adr x0, .Lvector_table
+    msr vbar_el1, x0
+    isb
+    bl MiniOSSecondaryMain
     b .Lfault
 
 .global MiniOSWaitForInterrupt
@@ -87,12 +120,10 @@ MiniOSWaitForInterrupt:
     msr elr_el1, x0
 4:
     str x30, [sp, #-16]!
-    bl MiniOSConsoleInterrupt
+    bl MiniOSPlatformInterrupt
     ldr x30, [sp], #16
     eret
 
 .Lfault:
     msr daifset, #15
-    ldr x0, =__stack_top
-    mov sp, x0
     bl MiniOSFault

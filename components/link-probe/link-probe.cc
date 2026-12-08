@@ -10,8 +10,11 @@
 
 #if defined(XOS_LINK_PROBE_NATIVE)
 #include "backend/echo-socket.h"
+#include "backend/reactor.h"
 #endif
 
+#include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -53,30 +56,26 @@ std::future<Result> MakeReady(Result&& result) {
     return completion.get_future();
 }
 
+}  // namespace
+
 #if defined(XOS_LINK_PROBE_NATIVE)
 /**
- * @brief Resolve a validated input and collect samples in hop order.
- * @param host Validated, NUL-terminated destination.
+ * @brief Collect probe responses in hop order while yielding for network I/O.
+ * @param address Resolved unicast destination.
  * @param options Validated diagnostic settings.
  * @param stop Cancellation token.
- * @return Completed diagnostic or partial result on interruption.
+ * @param wait Readiness interest owned by the execution loop.
+ * @param deadline Absolute deadline shared by all samples.
+ * @return Coroutine with the completed or partial diagnostic.
  */
-Result RunValidated(const std::string& host, const Options& options, XOS::Common::StopToken stop) {
+Detail::IoTask<Result> Detail::ProbeResolved(
+    Address                address,
+    Options                options,
+    XOS::Common::StopToken stop,
+    IoWait&                wait,
+    Clock::time_point      deadline) {
     if (stop.stop_requested()) {
-        return {.status_ = Status::CANCELLED};
-    }
-
-    // System DNS is outside the per-probe deadline.
-    if (const int error = Detail::StartNetwork(); error != 0) {
-        return {.status_ = Detail::SocketError(error).status_, .native_error_ = error};
-    }
-    Detail::Address address;
-    const int       error = Detail::Resolve(host.c_str(), options, address);
-    if (stop.stop_requested()) {
-        return {.status_ = Status::CANCELLED};
-    }
-    if (error != 0) {
-        return {.status_ = Status::RESOLUTION_FAILED, .native_error_ = error};
+        co_return Result{.status_ = Status::CANCELLED};
     }
 
     // A direct probe leaves the socket's default hop limit in effect.
@@ -98,17 +97,26 @@ Result RunValidated(const std::string& host, const Options& options, XOS::Common
         for (int index = 0; index < options.count_; ++index) {
             if (stop.stop_requested()) {
                 result.status_ = Status::CANCELLED;
-                return result;
+                co_return result;
             }
 
-            auto sample = options.mode_ == Mode::TCP_CONNECT
-                              ? Detail::ConnectTcp(address, options.timeout_, stop)
-                              : icmp.Send(address, limit, options.timeout_, stop);
+            const auto now = Clock::now();
+            if (now >= deadline) {
+                result.status_ = Status::TIMEOUT;
+                co_return result;
+            }
+            const auto probeDeadline = std::min(deadline, now + options.timeout_);
+            Sample     sample;
+            if (options.mode_ == Mode::TCP_CONNECT) {
+                sample = co_await ConnectTcp(address, probeDeadline, stop, wait);
+            } else {
+                sample = co_await icmp.Send(address, limit, probeDeadline, stop, wait);
+            }
             if (sample.status_ != Status::TIMEOUT && sample.status_ != Status::HOP_LIMIT &&
                 !sample.rtt_) {
                 result.status_       = sample.status_;
                 result.native_error_ = sample.native_error_;
-                return result;
+                co_return result;
             }
             if (sample.status_ == Status::REACHED ||
                 (best != Status::REACHED &&
@@ -127,7 +135,13 @@ Result RunValidated(const std::string& host, const Options& options, XOS::Common
                 (sample.status_ == Status::REACHED || sample.status_ == Status::REFUSED)) {
                 sample.address_ = result.destination_;
             }
+            const bool deadlineExpired =
+                sample.status_ == Status::TIMEOUT && Clock::now() >= deadline;
             result.hops_.back().samples_.push_back(std::move(sample));
+            if (deadlineExpired) {
+                result.status_ = Status::TIMEOUT;
+                co_return result;
+            }
         }
 
         if (!tracing || best == Status::REACHED || best == Status::UNREACHABLE) {
@@ -136,11 +150,9 @@ Result RunValidated(const std::string& host, const Options& options, XOS::Common
             break;
         }
     }
-    return result;
+    co_return result;
 }
 #endif
-
-}  // namespace
 
 /**
  * @brief Report whether the selected build includes native network diagnostics.
@@ -151,7 +163,7 @@ bool IsSupported() noexcept {
 }
 
 /**
- * @brief Run a diagnostic in the caller's thread.
+ * @brief Wait for a diagnostic driven by the native reactor.
  * @param host Borrowed destination.
  * @param options Borrowed bounds and operation.
  * @param stop Cancellation token.
@@ -159,26 +171,21 @@ bool IsSupported() noexcept {
  * @throws std::bad_alloc If input or result storage cannot be allocated.
  */
 Result Run(std::string_view host, const Options& options, XOS::Common::StopToken stop) {
-    if (!IsValid(host, options)) {
-        return {.status_ = Status::INVALID_ARGUMENT};
-    }
-    if (stop.stop_requested()) {
-        return {.status_ = Status::CANCELLED};
-    }
 #if defined(XOS_LINK_PROBE_NATIVE)
-    return RunValidated(std::string(host), options, stop);
-#else
-    return {};
+    if (Detail::IsReactorThread()) {
+        return {.status_ = Status::BUSY};
+    }
 #endif
+    return RunAsync(host, options, stop).get();
 }
 
 /**
  * @brief Queue an asynchronous diagnostic with owned inputs.
  * @param host Destination copied before dispatch.
  * @param options Diagnostic settings copied before dispatch.
- * @param stop Cancellation token shared with the worker.
- * @return Future completed by a shared worker or ready with a validation result.
- * @throws std::system_error If the workers cannot be started.
+ * @param stop Cancellation token observed by the reactor.
+ * @return Future completed by the reactor or ready with a validation result.
+ * @throws std::system_error If the native reactor cannot start.
  * @throws std::bad_alloc If input or queue storage cannot be allocated.
  */
 std::future<Result>
@@ -191,52 +198,90 @@ RunAsync(std::string_view host, const Options& options, XOS::Common::StopToken s
     }
 
 #if defined(XOS_LINK_PROBE_NATIVE)
-#if defined(_WIN32)
-    // Initialize Winsock first so the worker pool is stopped before Winsock is released.
-    if (const int error = Detail::StartNetwork(); error != 0) {
-        return MakeReady({.status_ = Detail::SocketError(error).status_, .native_error_ = error});
+    const auto completion = std::make_shared<std::promise<Result>>();
+    auto       result     = completion->get_future();
+    if (const auto rejected = Detail::TrySubmitProbe(
+            host, options, stop, [completion](Result&& probe, std::exception_ptr failure) {
+                if (failure) {
+                    completion->set_exception(std::move(failure));
+                } else {
+                    completion->set_value(std::move(probe));
+                }
+            })) {
+        completion->set_value(Result{.status_ = *rejected});
     }
-#endif
-    return Detail::QueueDiagnostic(
-        [target = std::string(host), options, stop](XOS::Common::StopToken shutdown) {
-            if (!stop.stop_possible()) {
-                return RunValidated(target, options, shutdown);
-            }
-
-            // Either the caller or process shutdown can end the same in-flight diagnostic.
-            XOS::Common::StopSource combined;
-            const auto              cancel = [&combined]() noexcept { combined.request_stop(); };
-            const XOS::Common::StopCallback<decltype(cancel)> callerStop(stop, cancel);
-            const XOS::Common::StopCallback<decltype(cancel)> workerStop(shutdown, cancel);
-            return RunValidated(target, options, combined.get_token());
-        },
-        stop);
+    return result;
 #else
     return MakeReady({.status_ = Status::UNSUPPORTED});
 #endif
 }
 
 /**
- * @brief Initialize the platform and schedule a diagnostic without waiting for admission.
- * @param job Owned diagnostic invocation.
- * @param completion Owned handler called after an admitted job leaves the worker.
- * @return Empty on admission, or the status that prevented admission.
+ * @brief Submit a probe without tying up a worker while network I/O is pending.
+ * @param host Borrowed address or hostname, copied when resolution is needed.
+ * @param options Validated diagnostic settings.
+ * @param stop Cancellation token.
+ * @param completion Consumes the completed probe result.
+ * @param immediate Require an available reactor slot.
+ * @param deadline Absolute deadline for name resolution and all probes.
+ * @return Empty on successful admission, or the immediate failure status.
  */
-std::optional<Status> Detail::TryStartDiagnostic(
-    DiagnosticJob        job,
-    DiagnosticCompletion completion) {
+std::optional<Status> Detail::TrySubmitProbe(
+    std::string_view                      host,
+    const Options&                        options,
+    XOS::Common::StopToken                stop,
+    DiagnosticCompletion                  completion,
+    bool                                  immediate,
+    std::chrono::steady_clock::time_point deadline) {
+    if (!IsValid(host, options)) {
+        return Status::INVALID_ARGUMENT;
+    }
+    if (stop.stop_requested()) {
+        return Status::CANCELLED;
+    }
 #if defined(XOS_LINK_PROBE_NATIVE)
-#if defined(_WIN32)
-    // Keep Winsock alive until the shared pool is joined during process shutdown.
     if (const int error = StartNetwork(); error != 0) {
         return SocketError(error).status_;
     }
-#endif
-    if (TryQueueDiagnostic(std::move(job), std::move(completion))) {
-        return std::nullopt;
+
+    auto    target = std::string(host);
+    Address address;
+    auto    numeric       = options;
+    numeric.numeric_only_ = true;
+    const int error       = Resolve(target.c_str(), numeric, address);
+    if (error == 0) {
+        return QueueProbe(address, options, stop, std::move(completion), immediate, deadline);
     }
-    return Status::BUSY;
+    if (options.numeric_only_) {
+        completion(Result{.status_ = Status::RESOLUTION_FAILED, .native_error_ = error}, {});
+        return {};
+    }
+
+    // The reactor owns the deadline even if the asynchronous DNS query is still in flight.
+    const auto resolution = std::make_shared<HostResolution>();
+    if (const auto rejected =
+            QueueHostProbe(resolution, options, stop, std::move(completion), immediate, deadline)) {
+        return rejected;
+    }
+
+    if (deadline <= Clock::now()) {
+        PublishHostResolution(*resolution, Result{.status_ = Status::TIMEOUT});
+        return {};
+    }
+    try {
+        if (!resolution->stop_.stop_requested()) {
+            StartHostResolution(resolution, std::move(target), options);
+        }
+    } catch (...) {
+        PublishHostResolution(
+            *resolution, Result{.status_ = Status::SYSTEM_ERROR}, std::current_exception());
+    }
+    return {};
+
 #else
+    (void)completion;
+    (void)immediate;
+    (void)deadline;
     return Status::UNSUPPORTED;
 #endif
 }

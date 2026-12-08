@@ -42,7 +42,7 @@ void SharedMorphGeometry::Prepare(std::span<Draw> draws) {
     });
     for (std::size_t first = 0; first < draws.size();) {
         const auto& draw = draws[first];
-        if (draw.Morph().empty() || draw.material_.alpha_hash_ ||
+        if (draw.Morph().empty() || draw.Material().alpha_hash_ ||
             !CanBatchRasterInstance(draw) ||
             draw.geometry_->Topology() != PrimitiveTopology::TRIANGLES) {
             ++first;
@@ -54,7 +54,7 @@ void SharedMorphGeometry::Prepare(std::span<Draw> draws) {
         for (; end < draws.size(); ++end) {
             const auto& next = draws[end];
             if (next.instance_group_ != draw.instance_group_ || next.geometry_ != draw.geometry_ ||
-                next.pose_ != draw.pose_ || next.material_.alpha_hash_) {
+                next.pose_ != draw.pose_ || next.Material().alpha_hash_) {
                 break;
             }
         }

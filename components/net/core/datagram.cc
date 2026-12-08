@@ -24,6 +24,11 @@
 namespace Net::Detail {
 namespace {
 
+/**
+ * @brief Buffer capacity sufficient for a complete ordinary UDP datagram.
+ */
+constexpr std::size_t kMaxDatagramSize = 65536;
+
 #ifdef _WIN32
 using Socket                  = SOCKET;
 using Length                  = int;
@@ -126,9 +131,9 @@ struct Datagram::Impl {
     Length           length_ = 0;
 
     /**
-     * @brief True if replies may come from a peer other than the destination.
+     * @brief True if a request is sent to a group and replies come from individual peers.
      */
-    bool broadcast_ = false;
+    bool group_ = false;
 
     /**
      * @brief Release a socket opened during construction or normal use.
@@ -146,14 +151,17 @@ struct Datagram::Impl {
  * @param port Remote port.
  * @param localPort Local port, or zero for an automatically assigned port.
  * @param broadcast Enable IPv4 broadcast and wildcard reception.
+ * @param multicast Optional link-local multicast route borrowed during construction.
  */
 Datagram::Datagram(
-    std::string_view address,
-    std::uint16_t    port,
-    std::uint16_t    localPort,
-    bool             broadcast)
+    std::string_view         address,
+    std::uint16_t            port,
+    std::uint16_t            localPort,
+    bool                     broadcast,
+    const DatagramMulticast* multicast)
     : impl_(std::make_unique<Impl>()) {
-    if (port == 0 || address.empty() || address.find('\0') != std::string_view::npos) {
+    if (port == 0 || address.empty() || address.find('\0') != std::string_view::npos ||
+        (broadcast && multicast != nullptr)) {
         throw std::invalid_argument("Invalid UDP endpoint");
     }
     InitializeSockets();
@@ -168,6 +176,9 @@ Datagram::Datagram(
     } else if (!broadcast && inet_pton(AF_INET6, host.c_str(), &v6.sin6_addr) == 1) {
         v6.sin6_family = AF_INET6;
         v6.sin6_port   = htons(port);
+        if (multicast != nullptr) {
+            v6.sin6_scope_id = multicast->ipv6_interface_;
+        }
         impl_->length_ = sizeof(v6);
         std::memcpy(&impl_->address_, &v6, sizeof(v6));
     } else {
@@ -176,7 +187,11 @@ Datagram::Datagram(
     const auto family = impl_->address_.ss_family;
 #ifdef _WIN32
     impl_->handle_ = WSASocketW(
-        family, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0,
+        family,
+        SOCK_DGRAM,
+        IPPROTO_UDP,
+        nullptr,
+        0,
         WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
 #elif defined(SOCK_CLOEXEC)
     impl_->handle_ = socket(family, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
@@ -186,7 +201,7 @@ Datagram::Datagram(
     if (impl_->handle_ == kInvalid) {
         SocketError("UDP socket");
     }
-    impl_->broadcast_ = broadcast;
+    impl_->group_ = broadcast || multicast != nullptr;
     if (broadcast) {
         const int enable = 1;
         if (setsockopt(
@@ -198,6 +213,60 @@ Datagram::Datagram(
             SocketError("UDP broadcast setup");
         }
     }
+    if (multicast != nullptr) {
+        // A hop limit of one confines discovery to the selected local link.
+        const int hops = 1;
+        if (family == AF_INET) {
+#ifdef _WIN32
+            const DWORD ttl = 1;
+#else
+            const unsigned char ttl = 1;
+#endif
+            const std::string interfaceAddress(multicast->ipv4_interface_);
+            in_addr           selected{};
+            if ((ntohl(v4.sin_addr.s_addr) & 0xf0000000U) != 0xe0000000U ||
+                multicast->ipv6_interface_ != 0 ||
+                interfaceAddress.find('\0') != std::string::npos ||
+                (!interfaceAddress.empty() &&
+                 inet_pton(AF_INET, interfaceAddress.c_str(), &selected) != 1)) {
+                throw std::invalid_argument("Invalid IPv4 multicast route");
+            }
+            if (setsockopt(
+                    impl_->handle_,
+                    IPPROTO_IP,
+                    IP_MULTICAST_IF,
+                    reinterpret_cast<const char*>(&selected),
+                    sizeof(selected)) != 0 ||
+                setsockopt(
+                    impl_->handle_,
+                    IPPROTO_IP,
+                    IP_MULTICAST_TTL,
+                    reinterpret_cast<const char*>(&ttl),
+                    sizeof(ttl)) != 0) {
+                SocketError("UDP IPv4 multicast setup");
+            }
+        } else {
+            const auto index = multicast->ipv6_interface_;
+            if (v6.sin6_addr.s6_addr[0] != 0xff || index == 0 ||
+                !multicast->ipv4_interface_.empty()) {
+                throw std::invalid_argument("Invalid IPv6 multicast route");
+            }
+            if (setsockopt(
+                    impl_->handle_,
+                    IPPROTO_IPV6,
+                    IPV6_MULTICAST_IF,
+                    reinterpret_cast<const char*>(&index),
+                    sizeof(index)) != 0 ||
+                setsockopt(
+                    impl_->handle_,
+                    IPPROTO_IPV6,
+                    IPV6_MULTICAST_HOPS,
+                    reinterpret_cast<const char*>(&hops),
+                    sizeof(hops)) != 0) {
+                SocketError("UDP IPv6 multicast setup");
+            }
+        }
+    }
     if (localPort != 0 || broadcast) {
         sockaddr_in local{};
         local.sin_family = AF_INET;
@@ -207,7 +276,7 @@ Datagram::Datagram(
             SocketError("UDP bind");
         }
     }
-    if (!broadcast &&
+    if (!impl_->group_ &&
         connect(
             impl_->handle_, reinterpret_cast<const sockaddr*>(&impl_->address_), impl_->length_) !=
             0) {
@@ -233,14 +302,14 @@ bool Datagram::TrySend(std::string_view bytes) {
         throw std::invalid_argument("Invalid UDP payload size");
     }
     const auto count = static_cast<int>(bytes.size());
-    const auto sent  = impl_->broadcast_ ? sendto(
-                                               impl_->handle_,
-                                               bytes.data(),
-                                               count,
-                                               0,
-                                               reinterpret_cast<const sockaddr*>(&impl_->address_),
-                                               impl_->length_)
-                                         : send(impl_->handle_, bytes.data(), count, 0);
+    const auto sent  = impl_->group_ ? sendto(
+                                          impl_->handle_,
+                                          bytes.data(),
+                                          count,
+                                          0,
+                                          reinterpret_cast<const sockaddr*>(&impl_->address_),
+                                          impl_->length_)
+                                     : send(impl_->handle_, bytes.data(), count, 0);
     if (sent == count) {
         return true;
     }
@@ -256,12 +325,43 @@ bool Datagram::TrySend(std::string_view bytes) {
  * @return Packet bytes or an empty optional when more readiness is needed.
  */
 std::optional<std::string> Datagram::TryReceive() {
-    std::array<char, 65536> buffer;
+    std::array<char, kMaxDatagramSize> buffer;
+    if (const auto bytes = TryReceive(buffer)) {
+        return std::string(*bytes);
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Read into caller storage and discard an entire datagram if it does not fit.
+ * @param buffer Nonempty reusable storage of at most kMaxDatagramSize bytes.
+ * @return Borrowed bytes, an empty view after discarding, or no result if the socket would block.
+ */
+std::optional<std::string_view> Datagram::TryReceive(std::span<char> buffer) {
+    if (buffer.empty() || buffer.size() > kMaxDatagramSize) {
+        throw std::invalid_argument("Invalid UDP receive buffer size");
+    }
+#ifdef _WIN32
     const auto received = recv(impl_->handle_, buffer.data(), static_cast<int>(buffer.size()), 0);
+#else
+    iovec  payload{buffer.data(), buffer.size()};
+    msghdr message{};
+    message.msg_iov     = &payload;
+    message.msg_iovlen  = 1;
+    const auto received = recvmsg(impl_->handle_, &message, 0);
+    if (received >= 0 && (message.msg_flags & MSG_TRUNC) != 0) {
+        return std::string_view{};
+    }
+#endif
     if (received >= 0) {
-        return std::string(buffer.data(), static_cast<std::size_t>(received));
+        return std::string_view(buffer.data(), static_cast<std::size_t>(received));
     }
     const auto code = LastError();
+#ifdef _WIN32
+    if (code == WSAEMSGSIZE) {
+        return std::string_view{};
+    }
+#endif
     if (code == kInterrupted || code == kWouldBlock) {
         return std::nullopt;
     }

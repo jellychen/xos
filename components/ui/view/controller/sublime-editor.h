@@ -112,6 +112,19 @@ protected:
      */
     [[nodiscard]] std::u16string_view GetParagraphContext(std::size_t offset) const override;
 
+    /**
+     * @brief Update hard-line and syntax indexes around a committed edit.
+     * @param offset Start of the replacement in UTF-16 code units.
+     * @param erased Number of old code units removed.
+     * @param inserted Number of new code units inserted.
+     * @param revision Revision after the replacement.
+     */
+    void OnCommittedTextSpliced(
+        std::size_t   offset,
+        std::size_t   erased,
+        std::size_t   inserted,
+        std::uint64_t revision) noexcept override;
+
 private:
 
     /**

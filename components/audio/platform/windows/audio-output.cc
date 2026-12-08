@@ -117,12 +117,13 @@ private:
             for (std::size_t index = 0; index < headers_.size(); ++index) {
                 auto& header = headers_[index];
                 if ((header.dwFlags & WHDR_INQUEUE) == 0) {
-                    Render(samples_[index]);
+                    Mix(samples_[index]);
                     const auto status = waveOutWrite(device_, &header, sizeof(header));
                     if (status != MMSYSERR_NOERROR) {
                         ReportFailure(static_cast<int>(status));
                         return;
                     }
+                    ReportSubmission();
                 }
             }
 

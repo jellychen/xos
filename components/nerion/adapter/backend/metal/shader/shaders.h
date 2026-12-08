@@ -71,9 +71,9 @@ vertex Varying InstancedMeshVertex(uint index [[vertex_id]], uint instance [[ins
                          device const packed_float2* secondary [[buffer(11)]],
                          device const packed_float4* colors [[buffer(12)]],
                          constant float4* baseUv [[buffer(13)]],
-                         constant NxrRasterInstance* instances [[buffer(14)]]) {
+                         device const NxrRasterInstance* instances [[buffer(14)]]) {
     const Vertex v = vertices[index];
-    constant NxrRasterInstance& placement = instances[instance];
+    device const NxrRasterInstance& placement = instances[instance];
     float3 position = float3(v.position);
     float3 normal(0.0), tangent(0.0);
     float4 color = NxrVertexColor(index, colors, baseUv[1].w);

@@ -107,9 +107,11 @@ private:
             output.ReportFailure(AUDIOSTREAM_ERROR_INVALID_PARAM);
             return 0;
         }
-        output.Render(std::span(
-            static_cast<std::int16_t*>(buffer),
-            static_cast<std::size_t>(length) / sizeof(std::int16_t)));
+        output.Mix(
+            std::span(
+                static_cast<std::int16_t*>(buffer),
+                static_cast<std::size_t>(length) / sizeof(std::int16_t)));
+        output.ReportSubmission();
         return 0;
     }
 

@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    echo 'Usage: linux-native-suite.sh UI_TESTS UI_CHAT_DEMO [--verify-performance] [--x11-display=DISPLAY]' >&2
+    echo 'Usage: linux-native-suite.sh UI_TESTS UI_CHAT_DEMO [--verify-performance] [--x11-display=DISPLAY] [--x11-high-resolution-wheel]' >&2
     exit 2
 }
 
@@ -16,10 +16,12 @@ chat=$(realpath -- "$2")
 shift 2
 verify=
 x11_display=
+x11_high_resolution_wheel=
 for option do
     case "$option" in
         --verify-performance) verify=$option ;;
         --x11-display=?*) x11_display=${option#--x11-display=} ;;
+        --x11-high-resolution-wheel) x11_high_resolution_wheel=yes ;;
         *) usage ;;
     esac
 done
@@ -79,6 +81,14 @@ run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c
 
 run "X11 resize bursts" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-resize-burst
+run "X11 wheel input" xvfb-run -a -s "$display_options" timeout 20s \
+    "$tests" --native-x11-scroll
+if [ -n "$x11_high_resolution_wheel" ]; then
+    run "X11 high-resolution wheel and native Present pacing" \
+        python3 "$sources/x11-scroll-uinput.py" "$tests"
+    run "X11 touchpad release and native Present pacing" \
+        python3 "$sources/x11-scroll-uinput.py" "$tests" --touchpad
+fi
 run "X11 and Wayland native keyboard input" sh "$sources/linux-native-input.sh" "$tests"
 run "Wayland text-input-v3" sh "$sources/wayland-ime.sh" "$tests" "$xdg_shell" "$text_input"
 run "Wayland configure CPU" sh "$sources/wayland-configure.sh" "$tests" "$xdg_shell" cpu

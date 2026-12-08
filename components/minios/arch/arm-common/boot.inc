@@ -47,7 +47,7 @@ MiniOSWaitForInterrupt:
     cmp lr, r0
     addeq lr, lr, #4
     push {r0, lr}
-    bl MiniOSConsoleInterrupt
+    bl MiniOSPlatformInterrupt
     pop {r0, lr}
     subs pc, lr, #4
 

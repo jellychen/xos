@@ -112,6 +112,7 @@ Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
     case StatusTopic::CALENDAR:  return AsStatus(Invoke(adapter.calendar_));
     case StatusTopic::POINTER:   return AsStatus(Invoke(adapter.pointer_));
     case StatusTopic::CLIPBOARD: return AsStatus(Invoke(adapter.clipboard_));
+    case StatusTopic::INPUT_METHOD: return AsStatus(Invoke(adapter.input_method_));
     case StatusTopic::USB:       return AsStatus(ReadUsbStatus());
     case StatusTopic::CAMERAS:   {
         auto result = Invoke(adapter.cameras_);
@@ -126,23 +127,28 @@ Result<StatusValue> Internal::ReadStatusTopic(StatusTopic topic) {
         auto result = Invoke(adapter.network_interfaces_);
         if (auto* snapshot = std::get_if<NetworkInterfacesStatus>(&result)) {
             // Enumeration order can change independently of interface or address state.
-            for (auto& interface : snapshot->interfaces_) {
+            auto& interfaces = snapshot->interfaces_;
+            for (auto& interface : interfaces) {
                 auto& addresses = interface.addresses_;
-                std::ranges::sort(addresses, [](const auto& first, const auto& second) {
-                    return std::tie(
-                               first.family_,
-                               first.address_,
-                               first.scope_id_,
-                               first.prefix_length_) <
-                           std::tie(
-                               second.family_,
-                               second.address_,
-                               second.scope_id_,
-                               second.prefix_length_);
-                });
+                std::sort(
+                    addresses.begin(), addresses.end(), [](const auto& first, const auto& second) {
+                        return std::tie(
+                                   first.family_,
+                                   first.address_,
+                                   first.scope_id_,
+                                   first.prefix_length_) <
+                               std::tie(
+                                   second.family_,
+                                   second.address_,
+                                   second.scope_id_,
+                                   second.prefix_length_);
+                    });
                 addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
             }
-            std::ranges::sort(snapshot->interfaces_, {}, &NetworkInterface::id_);
+            std::sort(
+                interfaces.begin(), interfaces.end(), [](const auto& first, const auto& second) {
+                    return first.id_ < second.id_;
+                });
         }
         return AsStatus(std::move(result));
     }
@@ -194,6 +200,7 @@ bool Internal::HasStatusReader(StatusTopic topic) {
     case StatusTopic::CAMERAS:            return adapter.cameras_ != nullptr;
     case StatusTopic::NETWORK_INTERFACES: return adapter.network_interfaces_ != nullptr;
     case StatusTopic::INPUT_DEVICES:      return adapter.input_devices_ != nullptr;
+    case StatusTopic::INPUT_METHOD:       return adapter.input_method_ != nullptr;
     }
     return false;
 }
@@ -461,12 +468,23 @@ Result<bool> Backend::HasInputDevice(InputDeviceKind kind) const {
     if (const auto* error = std::get_if<Error>(&result)) {
         return *error;
     }
-    const auto& snapshot = std::get<InputDevicesStatus>(result);
-    if (std::ranges::find(snapshot.supported_kinds_, kind) == snapshot.supported_kinds_.end()) {
+    const auto& snapshot  = std::get<InputDevicesStatus>(result);
+    const auto& supported = snapshot.supported_kinds_;
+    if (std::find(supported.begin(), supported.end(), kind) == supported.end()) {
         return Unsupported();
     }
-    return std::ranges::find(snapshot.devices_, kind, &InputDevice::kind_) !=
-           snapshot.devices_.end();
+    const auto& devices = snapshot.devices_;
+    return std::any_of(devices.begin(), devices.end(), [kind](const auto& device) {
+        return device.kind_ == kind;
+    });
+}
+
+/**
+ * @brief Reads the current platform input method without observing keyboard events.
+ * @return The selected input source or the provider's access or support error.
+ */
+Result<InputMethodStatus> Backend::GetInputMethod() const {
+    return Invoke(NativeStatusAdapter().input_method_);
 }
 
 /**

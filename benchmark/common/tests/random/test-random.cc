@@ -227,15 +227,47 @@ void CheckDistributions() {
     CHECK(
         !generator.ParetoVariate(0) && !generator.BinomialVariate(2, 1.1) &&
         !generator.ExpoVariate(0));
+    CHECK(generator.Uniform(3, 3) == 3);
+    const auto uniform = generator.Uniform(9, -5);
+    CHECK(uniform >= -5 && uniform <= 9);
+}
+
+/**
+ * @brief Verify seed byte handling and bounds without relying on particular OS entropy bytes.
+ */
+void CheckSeedAndEntropy() {
+    using namespace XOS::Common::Random;
+    Generator              text;
+    Generator              bytes;
+    const std::string_view input("a\0b", 3);
+    text.Seed(input);
+    bytes.Seed(std::as_bytes(std::span(input.data(), input.size())));
+    CHECK(text.GetRandBits(64).GetValue() == bytes.GetRandBits(64).GetValue());
+    CHECK(&DefaultGenerator() == &DefaultGenerator());
+
     const XOS::Common::Random::SystemRandom system;
     std::array<std::byte, 32>               seed;
-    const auto                              error = system.RandBytes(seed);
+    CHECK(!system.GetRandBits(0, {}));
+    CHECK(system.GetRandBits(9, std::span(seed).first(1)) == std::errc::invalid_argument);
+    CHECK(system.GetRandBits(65).GetError() == std::errc::invalid_argument);
+    CHECK(system.RandInt(5, 4).GetError() == std::errc::invalid_argument);
+    CHECK(system.RandRange(3, 5, 0).GetError() == std::errc::invalid_argument);
+    CHECK(system.RandRange(0).GetError() == std::errc::invalid_argument);
+
+    const auto error = system.RandBytes(seed);
     if (error == std::errc::operation_not_supported) {
         return;
     }
     CHECK(!error);
+    CHECK(!bytes.SeedFromSystem());
+    CHECK(!system.GetRandBits(13, std::span(seed).first(2)));
+    CHECK((std::to_integer<unsigned>(seed[1]) & 0xe0) == 0);
     CHECK(system.RandInt(4, 4).GetValue() == 4 && system.GetRandBits(0).GetValue() == 0);
     CHECK(system.RandRange(4, 5).GetValue() == 4 && system.Random().GetValue() < 1);
+    CHECK(system.RandRange(1).GetValue() == 0);
+    CHECK(system.RandRange(4, 0, -4).GetValue() == 4);
+    CHECK(system.RandInt(
+        std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()));
 }
 
 }  // namespace
@@ -250,6 +282,7 @@ void TestRandom() {
     CheckConcentratedAngles();
     CheckGammaNumericRange();
     CheckDistributions();
+    CheckSeedAndEntropy();
 }
 
 }  // namespace XOS::Common::Tests

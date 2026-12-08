@@ -5,7 +5,10 @@
 
 #include <service/service.h>
 
+#include <chrono>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 
@@ -21,6 +24,31 @@ void CheckThread(std::thread::id owner) {
     }
 }
 
+/**
+ * @brief Verify that a stop from another thread interrupts a long idle poll.
+ * @param loop Event loop before any listeners are registered.
+ * @return True if the wait was interrupted and the stop request was cleared by Run.
+ */
+bool CheckWake(XOS::Service::EventLoop& loop) {
+    using namespace std::chrono_literals;
+    const auto started = std::chrono::steady_clock::now();
+    std::jthread worker([&] {
+        std::this_thread::sleep_for(20ms);
+        loop.Stop();
+    });
+    const auto error = loop.Poll(5s);
+    worker.join();
+    return !error && std::chrono::steady_clock::now() - started < 3s && !loop.Run();
+}
+
+/**
+ * @brief Prepare the fixture's credential bytes before registering its listeners.
+ */
+std::string ReadFixture(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
 }  // namespace
 
 /**
@@ -32,11 +60,15 @@ void CheckThread(std::thread::id owner) {
 int main(int argc, char** argv) {
     namespace Service        = XOS::Service;
     const auto         owner = std::this_thread::get_id();
-    Service::EventLoop loop;
+    Service::EventLoop loop(65);
     std::uintptr_t     activeWebSocket = 0;
     if (!loop.Supports(Service::Protocol::HTTP) || !loop.Supports(Service::Protocol::DNS) ||
         !loop.Supports(Service::Protocol::WEBSOCKET)) {
         return 9;
+    }
+    if (!CheckWake(loop)) {
+        std::cerr << "Stop did not interrupt an idle event loop\n";
+        return 12;
     }
 
     unsigned errors = 0;
@@ -161,12 +193,19 @@ int main(int argc, char** argv) {
         const bool testTls = family != "ssh";
         const bool testSsh = family != "tls";
         if (testTls) {
+            const auto bytes = ReadFixture(identity.identity_);
+            const Service::TlsOptions memory{
+                .password_ = identity.password_, .identity_bytes_ = bytes};
             if (!loop.Supports(Service::Protocol::HTTPS) ||
-                loop.ListenHttps({}, {"missing-cert.p12", {}}, http)) {
+                bytes.empty() || loop.ListenHttps({}, {"missing-cert.p12", {}}, http) ||
+                loop.ListenHttps({}, {.identity_bytes_ = "broken bundle"}, http) ||
+                loop.ListenHttps(
+                    {}, {.identity_ = identity.identity_, .identity_bytes_ = bytes}, http)
+                        .error_ != std::errc::invalid_argument) {
                 return 4;
             }
-            https = loop.ListenHttps({}, identity, http, websocket, filter);
-            wss   = loop.ListenWss({}, identity, websocket, filter);
+            https = loop.ListenHttps({}, memory, http, websocket, filter);
+            wss   = loop.ListenWss({}, memory, websocket, filter);
             smtps = loop.ListenSmtps({}, identity, deliver, recipients);
             if (!https || !wss || !smtps) {
                 std::cerr << https.error_.message() << ' ' << wss.error_.message() << ' '
@@ -179,11 +218,17 @@ int main(int argc, char** argv) {
                 return 10;
             }
             const auto hostKey = argc >= 5 ? Service::TlsOptions{argv[4], {}} : identity;
+            const auto keyBytes = ReadFixture(hostKey.identity_);
+            const Service::TlsOptions memory{
+                .password_ = hostKey.password_, .identity_bytes_ = keyBytes};
+            if (keyBytes.empty()) {
+                return 11;
+            }
             const auto auth    = [](std::string_view user, std::string_view password) {
                 return user == "me" && password == "secret";
             };
             ssh = loop.ListenSsh(
-                {}, hostKey, auth, [&](std::string_view user, std::string_view command) {
+                {}, memory, auth, [&](std::string_view user, std::string_view command) {
                     CheckThread(owner);
                     if (command == "large") {
                         return Service::SshResult{std::string(384 * 1024, 's'), 0};

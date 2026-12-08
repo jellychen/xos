@@ -1,5 +1,5 @@
 local standalone = os.projectdir() == os.scriptdir()
-local version = "0.1.0"
+local version = "0.2.0"
 if standalone then
     set_project("xos_net_proxy")
     set_xmakever("3.0.0")
@@ -94,11 +94,12 @@ target("net-proxy")
     end
     add_includedirs("..", "../..", {public = true})
     add_files("system-support.cc", "proxy/system-proxy.cc", "tun/packet-device.cc",
-        "tun/virtual-network.cc")
+        "tun/virtual-network.cc", "tun/async-virtual-network.cc", "tun/packet-event-queue.cc")
     add_headerfiles("(net-proxy.h)", "(result.h)", "(system-support.h)", "(proxy/proxy-options.h)",
         "(proxy/system-proxy.h)", "(tun/network-options.h)", "(tun/packet-device.h)",
         "(tun/packet-read-slot.h)", "(tun/packet-write-result.h)", "(tun/traffic-stats.h)",
-        "(tun/virtual-network.h)", {prefixdir = "net-proxy"})
+        "(tun/virtual-network.h)", "(tun/async-virtual-network.h)", "(tun/packet-completions.h)",
+        {prefixdir = "net-proxy"})
     add_headerfiles("../../common/(time/deadline.h)", "../../common/(types/result.h)",
         "../../common/(types/system-support.h)",
         {prefixdir = "common"})

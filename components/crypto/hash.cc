@@ -180,6 +180,37 @@ Hash& Hash::Update(ByteView data) {
 }
 
 /**
+ * @brief Reinitializes the existing provider context without fetching an algorithm.
+ * @return This digest.
+ */
+Hash& Hash::Reset() {
+    if (!state_) {
+        throw std::logic_error("digest has been moved");
+    }
+    Detail::Begin();
+    state_->finalized_ = true;
+    Detail::Check(EVP_DigestInit_ex2(state_->context_.get(), nullptr, nullptr), "reset digest");
+    state_->finalized_ = false;
+    return *this;
+}
+
+/**
+ * @brief Processes an independent message with one validation and error-handling scope.
+ * @param data Complete message.
+ * @param output Caller-owned digest storage.
+ * @return Bytes written.
+ */
+std::size_t Hash::ResetAndDigestInto(ByteView data, std::span<std::uint8_t> output) {
+    const auto destination = OutputPrefix(output, DigestSize());
+    auto*      context     = state_->context_.get();
+    Detail::Begin();
+    state_->finalized_ = true;
+    Detail::Check(EVP_DigestInit_ex2(context, nullptr, nullptr), "reset digest");
+    Detail::Check(EVP_DigestUpdate(context, Detail::Data(data), data.size()), "update digest");
+    return Finalize(context, state_->xof_, destination);
+}
+
+/**
  * @brief Duplicates the provider state and optionally changes its XOF length.
  * @param outputLength Optional override.
  * @return Independent digest.

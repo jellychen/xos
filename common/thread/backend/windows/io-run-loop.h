@@ -3,8 +3,8 @@
  * @brief Runs bounded tasks and tracked overlapped I/O through a Win32 completion port.
  */
 
-#ifndef COMMON_THREAD_WINDOWS_IO_RUN_LOOP_H
-#define COMMON_THREAD_WINDOWS_IO_RUN_LOOP_H
+#ifndef COMMON_THREAD_BACKEND_WINDOWS_IO_RUN_LOOP_H
+#define COMMON_THREAD_BACKEND_WINDOWS_IO_RUN_LOOP_H
 
 #include "job-notification.h"
 #include "../../sequenced-task-runner.h"
@@ -253,4 +253,4 @@ private:
 
 }  // namespace XOS::Common
 
-#endif  // COMMON_THREAD_WINDOWS_IO_RUN_LOOP_H
+#endif  // COMMON_THREAD_BACKEND_WINDOWS_IO_RUN_LOOP_H

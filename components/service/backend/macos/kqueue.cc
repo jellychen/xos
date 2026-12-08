@@ -141,7 +141,7 @@ private:
  * @brief Open the Apple or BSD readiness backend.
  * @return Owned kqueue.
  */
-std::unique_ptr<Readiness> CreateReadiness() {
+std::unique_ptr<Readiness> CreateNativeReadiness() {
     return std::make_unique<Kqueue>();
 }
 

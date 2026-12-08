@@ -6,9 +6,10 @@
 #ifndef COMMON_FUNCTIONAL_ONCE_CALLBACK_H
 #define COMMON_FUNCTIONAL_ONCE_CALLBACK_H
 
+#include "any_invocable.h"
+
 #include <concepts>
 #include <functional>
-#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -69,23 +70,16 @@ public:
             !std::same_as<std::decay_t<Callable>, OnceCallback> &&
             std::is_constructible_v<std::decay_t<Callable>, Callable> &&
             Detail::CallbackTarget<R, std::decay_t<Callable> &&, Args...>)
-    explicit OnceCallback(Callable&& callable) {
-        // Use one type-erased allocation and borrow its type through the two function pointers.
-        using Target = std::decay_t<Callable>;
-        if constexpr (std::is_pointer_v<Target> || std::is_member_pointer_v<Target>) {
-            if (callable == nullptr) {
-                return;
-            }
-        }
-        target_ = Storage(new Target(std::forward<Callable>(callable)), &Delete<Target>);
-        invoke_ = &Invoke<Target>;
+    explicit OnceCallback(Callable&& callable) : target_(std::forward<Callable>(callable)) {
     }
 
     /**
      * @brief Transfer the callable and leave the source empty.
      * @param other Callback to move from.
      */
-    OnceCallback(OnceCallback&& other) noexcept = default;
+    OnceCallback(OnceCallback&& other) noexcept : target_(std::move(other.target_)) {
+        other.target_ = nullptr;
+    }
 
     /**
      * @brief Install a transferred callable before releasing the previous target.
@@ -93,10 +87,12 @@ public:
      * @return This instance.
      */
     OnceCallback& operator=(OnceCallback&& other) noexcept {
-        OnceCallback replacement(std::move(other));
-        // A retired capture can invoke or replace this callback during its destruction.
-        target_.swap(replacement.target_);
-        std::swap(invoke_, replacement.invoke_);
+        if (this != &other) {
+            OnceCallback replacement(std::move(other));
+            // A retired capture can reenter this callback after the replacement is installed.
+            Storage retired(std::move(target_));
+            target_ = std::move(replacement.target_);
+        }
         return *this;
     }
 
@@ -121,53 +117,23 @@ public:
         }
         // Keep the target alive locally even if execution destroys the callback owner.
         auto target = std::move(target_);
-        return invoke_(target.get(), std::forward<Args>(args)...);
+        target_     = nullptr;
+        return std::move(target)(std::forward<Args>(args)...);
     }
 
 private:
 
     /**
-     * @brief Erased ownership with a function that destroys the original target type.
+     * @brief Erases the target while forwarding the arguments already owned by Run().
+     * @details The internal signature borrows those arguments so erasure does not introduce
+     *          another move before a cancellation wrapper consumes its generation.
      */
-    using Storage = std::unique_ptr<void, void (*)(void*)>;
+    using Storage = AnyInvocable<R(Args&&...) &&>;
 
     /**
-     * @brief Destroy an erased callable.
-     * @tparam Target Stored concrete type.
-     * @param address Original allocation cast to void.
+     * @brief Move-only target with inline storage for eligible callables.
      */
-    template <class Target>
-    static void Delete(void* address) noexcept {
-        delete static_cast<Target*>(address);
-    }
-
-    /**
-     * @brief Invoke the original callable using its concrete type.
-     * @tparam Target Stored concrete type.
-     * @param address Address of the callable.
-     * @param args Invocation arguments.
-     * @return The target's result, if any.
-     * @throws Any exception emitted by the target.
-     */
-    template <class Target>
-    static R Invoke(void* address, Args&&... args) {
-        if constexpr (std::is_void_v<R>) {
-            std::invoke(std::move(*static_cast<Target*>(address)), std::forward<Args>(args)...);
-        } else {
-            return std::invoke(
-                std::move(*static_cast<Target*>(address)), std::forward<Args>(args)...);
-        }
-    }
-
-    /**
-     * @brief Owned target. An empty target never invokes its deleter.
-     */
-    Storage target_{nullptr, nullptr};
-
-    /**
-     * @brief Type-specific dispatcher consulted only while a target is present.
-     */
-    R (*invoke_)(void*, Args&&...) = nullptr;
+    Storage target_;
 };
 
 }  // namespace XOS::Common

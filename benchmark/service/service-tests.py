@@ -115,12 +115,18 @@ def check_recovery(port: int) -> None:
 
 
 def check_concurrent_http(port: int) -> None:
-    """Exercise kernel readiness batching with simultaneously active clients."""
+    """Fill the connection budget, then serve every admitted client."""
     with ExitStack() as connections:
         streams = [
             connections.enter_context(socket.create_connection(("127.0.0.1", port), timeout=4))
             for _ in range(64)
         ]
+        # The caller also holds one incomplete request open on the same loop.
+        with socket.create_connection(("127.0.0.1", port), timeout=4) as overflow:
+            try:
+                assert overflow.recv(1) == b""
+            except ConnectionResetError:
+                pass
         for stream in streams:
             stream.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         for stream in streams:
@@ -249,8 +255,19 @@ def check_ntp(port: int) -> None:
     assert abs(time.time() - utc) < 5
 
 
+def mqtt_packet(kind: int, payload: bytes) -> bytes:
+    """Encode an MQTT test packet with an arbitrary remaining length."""
+    header = bytearray([kind])
+    remaining = len(payload)
+    while remaining >= 128:
+        header.append(128 | (remaining % 128))
+        remaining //= 128
+    header.append(remaining)
+    return bytes(header) + payload
+
+
 def check_mqtt(port: int) -> None:
-    """Connect two standard MQTT 3.1.1 clients and exchange one publication."""
+    """Exchange a publication and verify that subscription memory is reclaimed."""
     with socket.create_connection(("127.0.0.1", port), timeout=4) as sub, \
          socket.create_connection(("127.0.0.1", port), timeout=4) as pub:
         for stream, name in [(sub, b"sub"), (pub, b"pub")]:
@@ -261,6 +278,30 @@ def check_mqtt(port: int) -> None:
         pub.sendall(b"\x32\x0c\x00\x06demo/a\x00\x02ok")
         assert exact(pub, 4) == b"\x40\x02\x00\x02"
         assert exact(sub, 12) == b"\x30\x0a\x00\x06demo/aok"
+        first = b"a" * (64 * 1024 - len(b"demo/+"))
+        second = b"b" * 40000
+        for packet_id, topic_filter, granted in [
+            (3, first, 0),
+            (4, first, 0),
+            (5, second, 0x80),
+            (6, second, None),
+            (7, second, 0x80),
+            (8, first, None),
+            (9, second, 0),
+            (10, b"demo/+", None),
+            (11, second, None),
+            (12, b"c" * 65535, 0),
+            (13, b"d", 0),
+            (14, b"e", 0x80),
+        ]:
+            packet = struct.pack("!HH", packet_id, len(topic_filter)) + topic_filter
+            if granted is None:
+                sub.sendall(mqtt_packet(0xa2, packet))
+                assert exact(sub, 4) == struct.pack("!BBH", 0xb0, 2, packet_id)
+            else:
+                sub.sendall(mqtt_packet(0x82, packet + b"\x00"))
+                reply = exact(sub, 5)
+                assert reply == struct.pack("!BBHB", 0x90, 3, packet_id, granted), (packet_id, reply)
         sub.sendall(b"\xc0\x00")
         assert exact(sub, 2) == b"\xd0\x00"
 

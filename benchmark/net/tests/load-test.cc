@@ -4,7 +4,7 @@
  */
 
 #include "../../../components/net/protocol/http/client.h"
-#include "../../../components/net/protocol/websocket/websocket-client.h"
+#include "../../../components/net/protocol/websocket/client.h"
 #include <common/functional/scope-exit.h>
 
 #include <algorithm>

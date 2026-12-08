@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_ECDH_H
 #define XOS_CRYPTO_ECDH_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_ECDH
 #include "bytes.h"
 
 #include <memory>
@@ -102,5 +105,6 @@ private:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

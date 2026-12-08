@@ -695,13 +695,27 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         PointerEvent  input{type, static_cast<float>(point.x), static_cast<float>(point.y)};
         if (type == PointerEvent::Type::SCROLL) {
-            const float amount = event.hasPreciseScrollingDeltas ? 1.f : 32.f;
-            input.scroll_x_    = -static_cast<float>(event.scrollingDeltaX) * amount;
-            input.scroll_y_    = -static_cast<float>(event.scrollingDeltaY) * amount;
+            using Phase          = PointerEvent::ScrollPhase;
+            const auto  momentum = event.momentumPhase;
+            const auto  phase    = momentum != NSEventPhaseNone ? momentum : event.phase;
+            const bool  precise  = event.hasPreciseScrollingDeltas;
+            const float amount   = precise ? 1.f : 32.f;
+            input.scroll_x_      = -static_cast<float>(event.scrollingDeltaX) * amount;
+            input.scroll_y_      = -static_cast<float>(event.scrollingDeltaY) * amount;
             input.scroll_source_ =
-                event.momentumPhase != NSEventPhaseNone ? PointerEvent::ScrollSource::MOMENTUM
-                : event.hasPreciseScrollingDeltas       ? PointerEvent::ScrollSource::PRECISE
-                                                        : PointerEvent::ScrollSource::WHEEL;
+                momentum != NSEventPhaseNone ? PointerEvent::ScrollSource::MOMENTUM
+                : !precise                   ? PointerEvent::ScrollSource::WHEEL
+                : phase == NSEventPhaseNone  ? PointerEvent::ScrollSource::WHEEL_FRACTION
+                                             : PointerEvent::ScrollSource::PRECISE;
+            switch (phase) {
+            case NSEventPhaseMayBegin:   return;
+            case NSEventPhaseBegan:      input.scroll_phase_ = Phase::BEGAN; break;
+            case NSEventPhaseChanged:
+            case NSEventPhaseStationary: input.scroll_phase_ = Phase::CHANGED; break;
+            case NSEventPhaseEnded:      input.scroll_phase_ = Phase::ENDED; break;
+            case NSEventPhaseCancelled:  input.scroll_phase_ = Phase::CANCELLED; break;
+            default:                     break;
+            }
         }
         owner_->ForwardPointer(input);
     }

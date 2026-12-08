@@ -15,9 +15,19 @@ namespace XOS::Common::FileCmp {
  */
 struct FileGroups {
     /**
-     * @brief Matching names, differing names and names that could not be compared.
+     * @brief Names whose left and right files compare equal.
      */
-    std::vector<std::filesystem::path> match_, mismatch_, errors_;
+    std::vector<std::filesystem::path> match_;
+
+    /**
+     * @brief Names whose left and right files compare unequal.
+     */
+    std::vector<std::filesystem::path> mismatch_;
+
+    /**
+     * @brief Names that could not be compared because an operation failed.
+     */
+    std::vector<std::filesystem::path> errors_;
 };
 
 /**

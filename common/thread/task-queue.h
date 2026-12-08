@@ -178,6 +178,7 @@ private:
     friend class SequencedTaskRunner;
     friend class TaskEnvironment;
     friend class TaskRunner;
+    friend class TaskThread;
     friend class Detail::TimerScheduler;
 
     /**
@@ -304,10 +305,11 @@ private:
     static void DiscardClosedTasks(const std::shared_ptr<Detail::TaskQueueState>& state);
 
     /**
-     * @brief Close the queue, detach canceled callbacks and notify waiting consumers.
+     * @brief Close a retained queue, detach canceled callbacks and notify consumers.
+     * @param state Queue kept alive throughout shutdown.
      * @param discardReady True to cancel ready tasks as well as tasks with future deadlines.
      */
-    void CloseImpl(bool discardReady);
+    static void CloseState(std::shared_ptr<Detail::TaskQueueState> state, bool discardReady);
 
     /**
      * @brief Wait for a task, optionally accounting for its execution through worker completion.

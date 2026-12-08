@@ -43,8 +43,16 @@ public:
 private:
 
     // Remaining arrivals and the closure accessed only by the final participant.
+
+    /**
+     * @brief Atomic count of arrivals still needed before invoking completion.
+     */
     std::atomic<std::size_t> remaining_;
-    OnceCallback<void()>     done_;
+
+    /**
+     * @brief One-shot closure invoked by the arrival that decrements the count to zero.
+     */
+    OnceCallback<void()> done_;
 };
 
 }  // namespace

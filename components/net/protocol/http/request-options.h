@@ -6,7 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_HTTP_REQUEST_OPTIONS_H
 #define NXR_NET_PROTOCOL_HTTP_REQUEST_OPTIONS_H
 
-#include "../../core/stop-token.h"
+#include "core/stop-token.h"
 #include "headers.h"
 #include "query-params.h"
 

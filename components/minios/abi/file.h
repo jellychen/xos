@@ -17,22 +17,25 @@ constexpr unsigned kFcntlGetFl            = 3;
 constexpr unsigned kFcntlSetFl            = 4;
 constexpr unsigned kFcntlSetFd            = 2;
 constexpr unsigned kFcntlDuplicateCloexec = 1030;
+constexpr unsigned kOpenNoCtty            = 0x100;
 constexpr unsigned kOpenCloseOnExec       = 0x80000;
 constexpr unsigned kOpenNonblock          = 0x800;
 
 // File access and creation flags in the AArch64 MiniOS runtime.
-constexpr unsigned kReadOnly      = 0;
-constexpr unsigned kWriteOnly     = 1;
-constexpr unsigned kReadWrite     = 2;
-constexpr unsigned kAccessMask    = 3;
-constexpr unsigned kCreate        = 0x40;
-constexpr unsigned kExclusive     = 0x80;
-constexpr unsigned kTruncate      = 0x200;
-constexpr unsigned kAppend        = 0x400;
-constexpr unsigned kMutableStatus = kAppend | kOpenNonblock;
-constexpr unsigned kOpenDirectory = 0x10000;
-constexpr unsigned kModeDirectory = 0040000;
-constexpr unsigned kModeRegular   = 0100000;
+constexpr unsigned kReadOnly         = 0;
+constexpr unsigned kWriteOnly        = 1;
+constexpr unsigned kReadWrite        = 2;
+constexpr unsigned kAccessMask       = 3;
+constexpr unsigned kCreate           = 0x40;
+constexpr unsigned kExclusive        = 0x80;
+constexpr unsigned kTruncate         = 0x200;
+constexpr unsigned kAppend           = 0x400;
+constexpr unsigned kMutableStatus    = kAppend | kOpenNonblock;
+constexpr unsigned kOpenDirectory    = 0x10000;
+constexpr unsigned kOpenNoFollow     = 0x20000;
+constexpr unsigned kModeDirectory    = 0040000;
+constexpr unsigned kModeRegular      = 0100000;
+constexpr unsigned kModeSymbolicLink = 0120000;
 
 // Directory-relative syscall flags in the public ABI.
 constexpr int      kAtCurrentDirectory = -100;

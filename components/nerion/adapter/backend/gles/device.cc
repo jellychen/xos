@@ -38,6 +38,7 @@
 #include "../../../postprocess/pass/color-controls.h"
 #include "../../../postprocess/pass/smaa-lookup.h"
 #include "shader/lit-shaders.h"
+#include "shader/normal-shaders.h"
 #include "render-target.h"
 #include "shader/shaders.h"
 #include "shader/wide-line.h"
@@ -54,6 +55,7 @@
 #include "../../wide-line-endpoints.h"
 #include "../../wide-line-uniforms.h"
 #include "../../../scene/ibl/specular-integration.h"
+#include "../../rect-area-tables.h"
 #if defined(NXR_HAS_SKIA)
 #include "skia-context.h"
 #endif
@@ -84,9 +86,31 @@ constexpr unsigned kForwardTextureUnitCount = 19;
 constexpr GLuint kInstanceBinding = 5;
 
 /**
+ * @brief Combined sampler unit after the forward material and deformation maps.
+ */
+constexpr GLuint kInstanceTextureUnit = kForwardTextureUnitCount;
+
+/**
+ * @brief General forward variants for two coating modes, two guide modes and three instance modes.
+ */
+constexpr unsigned kForwardLitProgramCount = 12;
+
+/**
  * @brief Shared binding for sparse material clipping blocks.
  */
 constexpr GLuint kClippingBinding = 6;
+
+/**
+ * @brief Consecutive fragment uniform bindings for the immutable LTC fit.
+ */
+constexpr GLuint kAreaTableBinding = 7;
+
+/**
+ * @brief Uniform names declared by the common GLES rectangle shader.
+ */
+constexpr std::array kAreaTableBlocks{
+    "NxrAreaTransformLowerBlock", "NxrAreaTransformUpperBlock", "NxrAreaFresnelBlock"
+};
 
 /**
  * @brief Select the face to discard without changing the fragment shader's winding classification.
@@ -206,7 +230,7 @@ public:
      * @param frame Recorded frame and the resources referenced by its passes.
      * @return Owning image containing the requested pixels.
      */
-    [[nodiscard]] Image Readback(const Frame& frame) override;
+    [[nodiscard]] Image Readback(const Frame& frame, ReadbackProfile* profile) override;
     /**
      * @brief Paint retained attachments on the shared EGL context without swapping buffers.
      * @param frame Recorded frame and the resources referenced by its passes.
@@ -436,13 +460,14 @@ private:
         GLsizei                          instances = 1);
 
     /**
-     * @brief Fill and bind the active prefix of the GLES instance block.
+     * @brief Fill and bind the active prefix of a native instance allocation.
      * @param draws Consecutive compatible placements in this render pass.
      * @param shift Subpixel offset for the sample being rendered.
+     * @param texture Whether this batch exceeds the uniform block limit.
      * @param stats Counts of instance bytes retained or uploaded by this submission.
      */
     void BindMeshInstances(std::span<const XOS::Nerion::Detail::Draw> draws, glm::vec2 shift,
-                           MeshInstanceStats& stats);
+                           bool texture, MeshInstanceStats& stats);
 
     /**
      * @brief Submit a single batch of wide-line instances.
@@ -532,18 +557,26 @@ private:
      * @brief Find or link the existing or clearcoat forward program and its cached uniforms.
      * @param clearcoat Whether this draw evaluates a separate clearcoat lobe.
      * @param ambientGuides Whether to also emit world normal and ambient radiance.
+     * @param instanced Whether this command binds a placement stream.
+     * @param instanceTexture Whether the stream uses the texture-backed variant.
+     * @param normalOutput Whether to use the untextured normal material shader.
      * @return Cached program for subsequent draws with the same shader features.
      */
     [[nodiscard]] const GlesLitProgram& LitProgram(
-        bool clearcoat, bool ambientGuides = false, bool instanced = false);
+        bool clearcoat, bool ambientGuides = false, bool instanced = false,
+        bool instanceTexture = false, bool normalOutput = false);
 
     /**
      * @brief Find or link the unlit mesh program for the current framebuffer output layout.
      * @param ambientGuides Whether to write zero to the AO guides for surviving fragments.
+     * @param depthMirror Whether this draw uses a planar depth capture.
+     * @param instanced Whether this command binds a placement stream.
+     * @param instanceTexture Whether the stream uses the texture-backed variant.
      * @return Cached mesh program with its native uniform locations.
      */
     [[nodiscard]] const GlesMeshProgram& MeshProgram(
-        bool ambientGuides, bool depthMirror = false, bool instanced = false);
+        bool ambientGuides, bool depthMirror = false, bool instanced = false,
+        bool instanceTexture = false);
 
     /**
      * @brief Draw a custom image shader with the ordered stack's primary and auxiliary textures.
@@ -607,6 +640,11 @@ private:
     std::unique_ptr<GlesFrameTimer> timer_;
 
     /**
+     * @brief Offscreen profiling queries kept separate from application presentation samples.
+     */
+    std::unique_ptr<GlesFrameTimer> readback_timer_;
+
+    /**
      * @brief Request timestamp queries on the successfully initialized context.
      */
     bool gpu_timing_;
@@ -663,7 +701,7 @@ private:
     /**
      * @brief Textured unlit mesh variants indexed by whether their pass has AO guides.
      */
-    std::array<GlesMeshProgram, 5> mesh_programs_{};
+    std::array<GlesMeshProgram, 7> mesh_programs_{};
 
     /**
      * @brief Orphaned fallback block when retention would exceed the instance storage budget.
@@ -682,6 +720,14 @@ private:
     std::size_t                       instance_batch_{};
 
     /**
+     * @brief Retain two large batches per frame and share scratch storage for additional batches.
+     * @details At most three full texture-backed stores are allocated for one context.
+     */
+    std::array<GlesMeshInstanceBlock, 2> instance_textures_;
+    GlesMeshInstanceBlock                instance_texture_scratch_;
+    std::size_t                          instance_texture_batch_{};
+
+    /**
      * @brief Linked custom programs retained independently of each pass's uniforms.
      */
     std::map<const FullscreenShader*, GlesShaderProgram> custom_programs_;
@@ -689,7 +735,7 @@ private:
     /**
      * @brief Forward programs indexed by coating usage and presence of AO guides.
      */
-    std::array<GlesLitProgram, 8> lit_programs_{};
+    std::array<GlesLitProgram, kForwardLitProgramCount + 3> lit_programs_{};
 
     /**
      * @brief Reusable mipmapped backdrop color and its framebuffer.
@@ -748,6 +794,11 @@ private:
      * @brief Immutable GGX lookup for draws that use its texture slot for anisotropy.
      */
     GLuint dfg_buffer_{};
+
+    /**
+     * @brief Immutable rectangular-light fit split at the GLES minimum block size.
+     */
+    std::array<GLuint, kAreaTableBlocks.size()> area_table_buffers_{};
 
     /**
      * @brief Immutable deformation textures keyed by the geometry that owns their deltas.
@@ -1097,6 +1148,15 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
     api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, dfg_buffer_);
     api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(dfg), dfg.data(), GL_STATIC_DRAW);
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 4, dfg_buffer_);
+    const auto& areaTables = RectAreaTables();
+    api_.gl_gen_buffers_(area_table_buffers_.size(), area_table_buffers_.data());
+    for (GLuint index = 0; index < area_table_buffers_.size(); ++index) {
+        const auto buffer = area_table_buffers_[index];
+        const auto& words = areaTables[index];
+        api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, buffer);
+        api_.gl_buffer_data_(GL_UNIFORM_BUFFER, sizeof(words), words.data(), GL_STATIC_DRAW);
+        api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kAreaTableBinding + index, buffer);
+    }
     api_.gl_use_program_(composite_program_);
     api_.gl_uniform1i_(api_.gl_get_uniform_location_(composite_program_, "image"), 0);
     api_.gl_use_program_(output_program_);
@@ -1194,6 +1254,9 @@ void GlesDevice::Reset() noexcept {
             if (timer_) {
                 timer_->Release();
             }
+            if (readback_timer_) {
+                readback_timer_->Release();
+            }
             for (auto& entry : targets_) {
                 Destroy(entry);
             }
@@ -1216,11 +1279,16 @@ void GlesDevice::Reset() noexcept {
                 api_.gl_delete_textures_(1, &entry.second);
             }
             api_.gl_delete_buffers_(1, &morph_buffer_);
-            api_.gl_delete_buffers_(1, &instance_scratch_.buffer_);
+            api_.gl_delete_buffers_(1, &instance_scratch_.name_);
             for (const auto& block : instance_blocks_) {
-                api_.gl_delete_buffers_(1, &block.buffer_);
+                api_.gl_delete_buffers_(1, &block.name_);
+            }
+            api_.gl_delete_textures_(1, &instance_texture_scratch_.name_);
+            for (const auto& block : instance_textures_) {
+                api_.gl_delete_textures_(1, &block.name_);
             }
             api_.gl_delete_buffers_(1, &dfg_buffer_);
+            api_.gl_delete_buffers_(area_table_buffers_.size(), area_table_buffers_.data());
             api_.gl_delete_vertex_arrays_(1, &vao_);
             api_.gl_delete_vertex_arrays_(1, &canvas_vao_);
             api_.gl_delete_buffers_(1, &canvas_buffer_);
@@ -1296,6 +1364,7 @@ void GlesDevice::Reset() noexcept {
     initialized_   = false;
     loaded_        = false;
     timer_.reset();
+    readback_timer_.reset();
     attachments_.clear();
     retained_targets_.clear();
     scene_sample_masks_ = {};
@@ -1320,9 +1389,13 @@ void GlesDevice::Reset() noexcept {
     vao_ = canvas_vao_ = canvas_buffer_ = 0;
     lighting_buffer_ = clipping_buffer_ = palette_buffer_ = morph_buffer_ = white_ = 0;
     dfg_buffer_ = 0;
+    area_table_buffers_ = {};
     instance_scratch_ = {};
     instance_blocks_.clear();
     instance_batch_ = 0;
+    instance_textures_ = {};
+    instance_texture_scratch_ = {};
+    instance_texture_batch_ = 0;
 #if defined(NXR_HAS_SKIA)
     if (skia_) {
         skia_->abandonContext();
@@ -2103,22 +2176,30 @@ void GlesDevice::DrawGeometry(
  * @brief Upload instance transforms without overwriting data still referenced by the GL queue.
  * @param draws Adjacent placements whose raster and material state match.
  * @param shift Current subpixel projection offset.
+ * @param texture Whether to bind a texture-backed batch instead of a uniform block.
  * @param stats Bytes retained or sent through GLES for this command's instance data.
  */
 void GlesDevice::BindMeshInstances(
     std::span<const XOS::Nerion::Detail::Draw> draws,
     glm::vec2                                shift,
+    bool                                     texture,
     MeshInstanceStats&                       stats) {
     constexpr std::size_t kRetainedBytes = 8 * 1024 * 1024;
     const auto blockSize = mesh_instance_capacity_ * sizeof(RasterInstance);
     // Keep one bounded store per batch. Beyond the cap the ordinary orphaning path still works.
-    const bool retained = instance_batch_ < kRetainedBytes / blockSize;
-    if (retained && instance_blocks_.size() == instance_batch_) {
+    const bool retained = texture ? instance_texture_batch_ < instance_textures_.size()
+                                  : instance_batch_ < kRetainedBytes / blockSize;
+    if (!texture && retained && instance_blocks_.size() == instance_batch_) {
         instance_blocks_.emplace_back();
     }
-    auto& block = retained ? instance_blocks_[instance_batch_++] : instance_scratch_;
-    if (block.records_.empty()) {
-        block.records_.resize(mesh_instance_capacity_);
+    auto& block = texture
+        ? (retained ? instance_textures_[instance_texture_batch_++] : instance_texture_scratch_)
+        : (retained ? instance_blocks_[instance_batch_++] : instance_scratch_);
+    const auto rows = (draws.size() + kGlesInstanceRow - 1) / kGlesInstanceRow;
+    const auto records = texture ? rows * kGlesInstanceRow : mesh_instance_capacity_;
+    // The last texture row is padded with unused records. Growing storage keeps the valid prefix.
+    if (block.records_.size() < records) {
+        block.records_.resize(records);
     }
     const auto bytes = std::as_writable_bytes(std::span{block.records_});
     std::array<glm::uvec4, morphRecordCapacity> morph;
@@ -2133,22 +2214,42 @@ void GlesDevice::BindMeshInstances(
         // The stream now holds a batch, so the next individual draw must refresh its block.
         uploaded_morph_ = nullptr;
     }
-    if (!block.buffer_) {
-        api_.gl_gen_buffers_(1, &block.buffer_);
-    }
     const auto liveBytes = draws.size() * sizeof(RasterInstance);
+    if (texture) {
+        api_.gl_active_texture_(GL_TEXTURE0 + kInstanceTextureUnit);
+        api_.gl_bind_sampler_(kInstanceTextureUnit, 0);
+        if (!block.name_) {
+            api_.gl_gen_textures_(1, &block.name_);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, block.name_);
+            // Integer textures are complete only with nearest filtering on this single level.
+            api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        } else {
+            api_.gl_bind_texture_(GL_TEXTURE_2D, block.name_);
+        }
+        if (result.modified_) {
+            // Redefine the image only on a write. Earlier queued draws retain their old contents.
+            api_.gl_tex_image2_d_(GL_TEXTURE_2D, 0, GL_RGBA32UI, kGlesInstanceWidth,
+                static_cast<GLsizei>(rows), 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT, bytes.data());
+        }
+    } else {
+        if (!block.name_) {
+            api_.gl_gen_buffers_(1, &block.name_);
+        }
+        if (result.modified_) {
+            // Orphan data on change, preserving full uniform block addressing for the new draw.
+            api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, block.name_);
+            api_.gl_buffer_data_(GL_UNIFORM_BUFFER, blockSize, nullptr, GL_STREAM_DRAW);
+            api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, liveBytes, bytes.data());
+        }
+        api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kInstanceBinding, block.name_);
+    }
     if (result.modified_) {
-        // Orphan on change so earlier commands can finish with the old storage asynchronously.
-        // The entire declared block remains addressable even though only the active prefix is read.
-        api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, block.buffer_);
-        api_.gl_buffer_data_(GL_UNIFORM_BUFFER, blockSize, nullptr, GL_STREAM_DRAW);
-        api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, liveBytes, bytes.data());
         block.published_      = draws.size();
         stats.uploaded_bytes_ += liveBytes;
     } else {
         stats.reused_bytes_ += liveBytes;
     }
-    api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kInstanceBinding, block.buffer_);
 }
 
 /**
@@ -2255,7 +2356,7 @@ void GlesDevice::DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 
         api_.gl_vertex_attrib_pointer_(attribute, 4, GL_FLOAT, GL_FALSE, sizeof(ProjectedGaussian),
             reinterpret_cast<const void*>(offsets[attribute]));
     }
-    api_.gl_uniform4f_(gaussian_controls_, shift.x, shift.y, draw.material_.Opacity(), 0);
+    api_.gl_uniform4f_(gaussian_controls_, shift.x, shift.y, draw.Material().Opacity(), 0);
     api_.gl_draw_arrays_instanced_(GL_TRIANGLE_STRIP, 0, 4,
         static_cast<GLsizei>(draw.geometry_->GaussianInstances().size()));
     api_.gl_bind_vertex_array_(vao_);
@@ -2417,10 +2518,13 @@ void GlesDevice::PrepareShadowAtlas(PixelSize size) {
  * @param ambientGuides Whether to write empty guide data for each surviving fragment.
  * @param depthMirror Whether a transparent mirror reconstructs height from its captured depth.
  * @param instanced Whether the vertex shader reads per-placement transforms and RGB.
+ * @param instanceTexture Whether those records are stored in an integer texture.
  * @return Device-owned cache entry, valid until the GLES context is closed.
  */
-const GlesMeshProgram& GlesDevice::MeshProgram(bool ambientGuides, bool depthMirror, bool instanced) {
-    auto& program = mesh_programs_[instanced ? 3u + unsigned(ambientGuides)
+const GlesMeshProgram& GlesDevice::MeshProgram(
+    bool ambientGuides, bool depthMirror, bool instanced, bool instanceTexture) {
+    auto& program = mesh_programs_[instanced ? 3u + 2u * unsigned(instanceTexture) +
+                                                  unsigned(ambientGuides)
                                              : depthMirror ? 2u : unsigned(ambientGuides)];
     if (program.name_) {
         return program;
@@ -2433,11 +2537,12 @@ const GlesMeshProgram& GlesDevice::MeshProgram(bool ambientGuides, bool depthMir
     }
     fragment                 = GlesSceneFragment(std::move(fragment));
     program.name_            = Program(
-        GlesMeshVertex(instanced ? mesh_instance_capacity_ : 0u).c_str(), fragment.c_str());
+        GlesMeshVertex(instanced ? mesh_instance_capacity_ : 0u, instanceTexture).c_str(),
+        fragment.c_str());
     api_.gl_uniform_block_binding_(
         program.name_, api_.gl_get_uniform_block_index_(program.name_, "SceneRasterBlock"), 0);
     ConfigureClipping(program.name_);
-    if (instanced) {
+    if (instanced && !instanceTexture) {
         api_.gl_uniform_block_binding_(program.name_,
             api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
     }
@@ -2447,6 +2552,10 @@ const GlesMeshProgram& GlesDevice::MeshProgram(bool ambientGuides, bool depthMir
     program.no_fog_          = api_.gl_get_uniform_location_(program.name_, "noFog");
     program.skinned_         = api_.gl_get_uniform_location_(program.name_, "skinned");
     program.morph_count_     = ConfigureMorphProgram(program.name_);
+    if (instanceTexture) {
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "instanceTexture"),
+                            kInstanceTextureUnit);
+    }
     program.base_uv_         = api_.gl_get_uniform_location_(program.name_, "baseUv[0]");
     api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "image"), 0);
     if (depthMirror) {
@@ -2460,30 +2569,51 @@ const GlesMeshProgram& GlesDevice::MeshProgram(bool ambientGuides, bool depthMir
  * @brief Link forward variants lazily so ordinary materials do not pay for optional shaders.
  * @param clearcoat Whether the draw uses the additional coating samplers.
  * @param ambientGuides Whether the framebuffer accepts normal and ambient outputs.
- * @param instanced Whether the vertex shader reads the native instance block.
+ * @param instanced Whether the vertex shader reads an instance stream.
+ * @param instanceTexture Whether the stream uses integer texture fetches.
+ * @param normalOutput Whether the draw only encodes an untextured normal material.
  * @return Context-owned program and cached uniform locations.
  */
-const GlesLitProgram& GlesDevice::LitProgram(bool clearcoat, bool ambientGuides, bool instanced) {
-    auto& program = lit_programs_[unsigned(clearcoat) + 2 * unsigned(ambientGuides) +
-                                  4 * unsigned(instanced)];
+const GlesLitProgram& GlesDevice::LitProgram(
+    bool clearcoat, bool ambientGuides, bool instanced, bool instanceTexture, bool normalOutput) {
+    const auto instanceMode = unsigned(instanced) + unsigned(instanceTexture);
+    const auto index = normalOutput ? kForwardLitProgramCount + instanceMode
+        : unsigned(clearcoat) + 2 * unsigned(ambientGuides) + 4 * instanceMode;
+    auto& program = lit_programs_[index];
     if (program.name_) {
         return program;
     }
 
-    // Both variants share vertex inputs. The coated fragment path uses one raw depth sampler
-    // instead of two shadow samplers so all maps fit at the GLES 3 minimum of 16 fragment units.
-    program.name_ = Program(GlesLitVertex(instanced ? mesh_instance_capacity_ : 0u).c_str(),
-                            GlesLitFragment(clearcoat, ambientGuides).c_str());
-    if (instanced) {
+    // The coated forward path uses one raw depth sampler so its maps fit within 16 fragment units.
+    const auto instanceCapacity = instanced ? mesh_instance_capacity_ : 0u;
+    const auto vertex = normalOutput ? GlesNormalVertex(instanceCapacity, instanceTexture)
+                                     : GlesLitVertex(instanceCapacity, instanceTexture);
+    const auto fragment = normalOutput ? GlesNormalFragment()
+                                       : GlesLitFragment(clearcoat, ambientGuides);
+    program.name_ = Program(vertex.c_str(), fragment.c_str());
+    if (instanced && !instanceTexture) {
         api_.gl_uniform_block_binding_(program.name_,
             api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
     }
     program.transform_ = api_.gl_get_uniform_location_(program.name_, "transform");
     program.model_     = api_.gl_get_uniform_location_(program.name_, "model");
     program.normal_    = api_.gl_get_uniform_location_(program.name_, "normalMatrix");
-    program.material_  = api_.gl_get_uniform_location_(program.name_, "material[0]");
+    program.material_  = api_.gl_get_uniform_location_(
+        program.name_, normalOutput ? "normalControls" : "material[0]");
     program.skinned_   = api_.gl_get_uniform_location_(program.name_, "skinned");
     api_.gl_use_program_(program.name_);
+    if (instanceTexture) {
+        api_.gl_uniform1i_(api_.gl_get_uniform_location_(program.name_, "instanceTexture"),
+                            kInstanceTextureUnit);
+    }
+    api_.gl_uniform_block_binding_(
+        program.name_, api_.gl_get_uniform_block_index_(program.name_, "SceneLighting"), 0);
+    ConfigureClipping(program.name_);
+    if (normalOutput) {
+        // Normal color uses the camera, clipping and optional instance Morph only.
+        program.morph_count_ = instanced ? ConfigureMorphProgram(program.name_) : -1;
+        return program;
+    }
 
     // The vertex morph texture remains on unit 13. Clearcoat maps use the combined unit space.
     constexpr std::array<const char*, kForwardTextureUnitCount> litSamplers{
@@ -2515,12 +2645,14 @@ const GlesLitProgram& GlesDevice::LitProgram(bool clearcoat, bool ambientGuides,
         }
     }
     api_.gl_uniform_block_binding_(
-        program.name_, api_.gl_get_uniform_block_index_(program.name_, "SceneLighting"), 0);
-    ConfigureClipping(program.name_);
-    api_.gl_uniform_block_binding_(
         program.name_, api_.gl_get_uniform_block_index_(program.name_, "ShadowBlock"), 2);
     api_.gl_uniform_block_binding_(
         program.name_, api_.gl_get_uniform_block_index_(program.name_, "DfgTable"), 4);
+    for (GLuint index = 0; index < kAreaTableBlocks.size(); ++index) {
+        api_.gl_uniform_block_binding_(
+            program.name_, api_.gl_get_uniform_block_index_(program.name_, kAreaTableBlocks[index]),
+            kAreaTableBinding + index);
+    }
     program.morph_count_ = ConfigureMorphProgram(program.name_);
     return program;
 }
@@ -2639,13 +2771,13 @@ void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
         api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.displacement_map_));
         api_.gl_uniform4fv_(program.displacement_, 1, glm::value_ptr(shadow.height_));
         const bool secondaryUvs   = !item.geometry_->SecondaryUvs().empty();
-        const auto baseUv         = PackTextureUv(item.material_.map_, secondaryUvs);
+        const auto baseUv         = PackTextureUv(item.Material().map_, secondaryUvs);
         const auto displacementUv = PackTextureUv(shadow.displacement_map_, secondaryUvs);
         api_.gl_uniform4fv_(program.base_uv_, 2, glm::value_ptr(baseUv.front()));
         api_.gl_uniform4fv_(program.displacement_uv_, 2, glm::value_ptr(displacementUv.front()));
         if (shadow.alpha_mask_) {
             api_.gl_active_texture_(GL_TEXTURE0);
-            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(item.material_.map_));
+            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(item.Material().map_));
             const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0.0f};
             api_.gl_uniform4fv_(program.coverage_, 1, glm::value_ptr(coverage));
             if (shadow.alpha_map_) {
@@ -2971,8 +3103,8 @@ void GlesDevice::DrawScene(
             BindClipping(frame.RasterState(item.raster_material_));
             boundClipping = item.raster_material_;
         }
-        setDepth(item.material_.depth_test_, item.DepthWrite(), item.material_.depth_func_);
-        setColorWrite(item.material_.color_write_);
+        setDepth(item.Material().depth_test_, item.DepthWrite(), item.Material().depth_func_);
+        setColorWrite(item.Material().color_write_);
         if (item.AlphaToCoverage() != alphaCoverage) {
             alphaCoverage = item.AlphaToCoverage();
             if (alphaCoverage) {
@@ -2982,7 +3114,7 @@ void GlesDevice::DrawScene(
             }
         }
         setDepthBias(item.DepthBias());
-        const auto mode = item.material_.RasterBlendMode();
+        const auto mode = item.Material().RasterBlendMode();
         const bool custom = mode == MaterialBlendMode::CUSTOM;
         if (blending != mode || custom) {
             // Adjacent custom materials can change their equations and factors independently.
@@ -2997,7 +3129,7 @@ void GlesDevice::DrawScene(
                     GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA};
                 constexpr std::array<GLenum, kMaterialBlendEquations> kEquations{
                     GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX};
-                const auto state = MaterialBlendFactors(mode, &item.material_.custom_blend_);
+                const auto state = MaterialBlendFactors(mode, &item.Material().custom_blend_);
                 const auto key   = state.Key();
                 const std::array equations{kEquations[unsigned(state.rgb_equation_)],
                                            kEquations[unsigned(state.alpha_equation_)]};
@@ -3017,7 +3149,7 @@ void GlesDevice::DrawScene(
             blending = mode;
         }
         if (custom) {
-            const auto constant = MaterialBlendConstant(item.material_.custom_blend_.constant_);
+            const auto constant = MaterialBlendConstant(item.Material().custom_blend_.constant_);
             if (blendConstant != constant) {
                 api_.gl_blend_color_(constant[0], constant[1], constant[2], constant[3]);
                 blendConstant = constant;
@@ -3118,7 +3250,7 @@ void GlesDevice::DrawScene(
             if (morphed) {
                 BindMorph(program.morph_count_, item);
             }
-            bindMap(0, item.material_.map_);
+            bindMap(0, item.Material().map_);
             bindMap(1, item.points_.alpha_map_);
             setCull(GL_NONE);
             if (native) {
@@ -3150,25 +3282,29 @@ void GlesDevice::DrawScene(
             lastBuffer = name;
         }
         // Cache the advanced program only when a coated material becomes visible.
-        const auto* standard = item.material_.Standard();
+        const auto* standard = item.Material().Standard();
         const bool  coated   = standard && standard->clearcoat_ > 0;
         const auto candidates = std::span{frame.draws_}.subspan(index, end - index);
         const auto instanceCount =
-            RasterInstanceCount(candidates, mesh_instance_capacity_, morphRecordCapacity);
+            RasterInstanceCount(candidates, kGlesLargeMeshInstances, morphRecordCapacity);
         const bool instanced = instanceCount > 1;
-        const auto* lit =
-            item.material_.UsesSurfaceShader() ? &LitProgram(coated, ambientGuides, instanced) : nullptr;
-        const auto* basic =
-            lit ? nullptr : &MeshProgram(ambientGuides, item.reflection_depth_.has_value(), instanced);
+        // Keep short runs in uniform memory. Longer runs amortize material and draw state once.
+        const bool instanceTexture = instanceCount > mesh_instance_capacity_;
+        const bool normalOutput = item.UsesUntexturedNormalOutput(
+            ambientGuides, !instanced && (!item.Palette().empty() || !item.Morph().empty()));
+        const auto* lit = item.Material().UsesSurfaceShader()
+            ? &LitProgram(coated, ambientGuides, instanced, instanceTexture, normalOutput) : nullptr;
+        const auto* basic = lit ? nullptr : &MeshProgram(
+            ambientGuides, item.reflection_depth_.has_value(), instanced, instanceTexture);
         const GLuint program = lit ? lit->name_ : basic->name_;
         if (program != currentProgram) {
             api_.gl_use_program_(program);
             currentProgram = program;
         }
         if (instanced) {
-            BindMeshInstances(candidates.first(instanceCount), pass.clip_shift_,
+            BindMeshInstances(candidates.first(instanceCount), pass.clip_shift_, instanceTexture,
                               frame.mesh_instance_stats_);
-        } else {
+        } else if (!normalOutput) {
             BindSkin(lit ? lit->skinned_ : basic->skinned_, item);
             BindMorph(lit ? lit->morph_count_ : basic->morph_count_, item);
         }
@@ -3176,7 +3312,18 @@ void GlesDevice::DrawScene(
         const auto firstSide = captureBackface || splitFaces ? MaterialSide::BACK : item.RasterSide();
         const GLenum firstCull = GlesCulledFace(firstSide);
         bool mirrored          = false;
-        if (lit) {
+        if (normalOutput) {
+            const auto normal = RasterNormalMatrix(item.model_);
+            mirrored = normal[3][3] < 0;
+            api_.gl_uniform2f_(lit->material_, item.Material().Opacity(),
+                                float(item.Material().Normal()->flat_shaded_));
+            if (!instanced) {
+                api_.gl_uniform_matrix4fv_(lit->transform_, 1, GL_FALSE,
+                    glm::value_ptr(ShiftClip(item.transform_, pass.clip_shift_)));
+                api_.gl_uniform_matrix4fv_(lit->model_, 1, GL_FALSE, glm::value_ptr(item.model_));
+                api_.gl_uniform_matrix4fv_(lit->normal_, 1, GL_FALSE, glm::value_ptr(normal));
+            }
+        } else if (lit) {
             if (!lightingBound) {
                 if (!pass.transmission_start_ || index < *pass.transmission_start_) {
                     api_.gl_active_texture_(GL_TEXTURE10);
@@ -3210,7 +3357,7 @@ void GlesDevice::DrawScene(
             bindMap(5, data ? data : SpecularIntegration());
             bindMap(6, settings.displacement_map_);
             // The cached unit alternates between the view irradiance atlas and authored cubes.
-            const auto& cube = standard ? pass.environment_ : item.material_.EnvironmentAtlas();
+            const auto& cube = standard ? pass.environment_ : item.Material().EnvironmentAtlas();
             bindMap(7, cube ? cube : pass.environment_);
             bindMap(8, standard ? standard->transmission_map_ : nullptr);
             bindMap(9, standard ? standard->thickness_map_ : nullptr);
@@ -3223,18 +3370,18 @@ void GlesDevice::DrawScene(
             }
         } else {
             mirrored = firstCull != GL_NONE && glm::determinant(glm::mat3(item.model_)) < 0;
-            auto tint = item.material_.UnlitTint();
+            auto tint = item.UnlitTint();
             if (instanced) {
                 tint = {1, 1, 1, tint.a_};
             }
             api_.gl_uniform4f_(basic->tint_, tint.r_, tint.g_, tint.b_, tint.a_);
             api_.gl_uniform1f_(
-                basic->alpha_threshold_, item.material_.UnlitAlphaThreshold());
+                basic->alpha_threshold_, item.Material().UnlitAlphaThreshold());
             if (lights.raster_.fog_.color_.w > 0) {
-                api_.gl_uniform1i_(basic->no_fog_, !item.material_.fog_);
+                api_.gl_uniform1i_(basic->no_fog_, !item.Material().fog_);
             }
             auto uv =
-                PackTextureUv(item.material_.map_, !item.geometry_->SecondaryUvs().empty());
+                PackTextureUv(item.Material().map_, !item.geometry_->SecondaryUvs().empty());
             if (item.reflection_) {
                 uv[0] = {1.0f / size.width_, 1.0f / size.height_, 0, -2};
                 uv[1] = {pass.clip_shift_.x * 0.5f, pass.clip_shift_.y * 0.5f, 0, 0};
@@ -3261,7 +3408,7 @@ void GlesDevice::DrawScene(
                     api_.gl_uniform4fv_(basic->planar_depth_, controls.size(), &controls[0].x);
                 }
             } else {
-                bindMap(0, item.material_.map_);
+                bindMap(0, item.Material().map_);
             }
             api_.gl_uniform4fv_(basic->base_uv_, 2, glm::value_ptr(uv.front()));
             api_.gl_uniform_matrix4fv_(
@@ -3541,6 +3688,11 @@ void GlesDevice::RestoreRendererState() {
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 2, shadow_buffer_);
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 3, morph_buffer_);
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 4, dfg_buffer_);
+    // Skia uses the same physical context and can replace these block bindings.
+    for (GLuint index = 0; index < area_table_buffers_.size(); ++index) {
+        api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kAreaTableBinding + index,
+                                 area_table_buffers_[index]);
+    }
     api_.gl_active_texture_(GL_TEXTURE0);
 }
 
@@ -3584,6 +3736,7 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
     uploaded_palette_ = nullptr;
     uploaded_morph_   = nullptr;
     instance_batch_   = 0;
+    instance_texture_batch_ = 0;
     bool drawsAmbient = false;
     for (const auto& operation : frame.passes_) {
         const auto* draw = std::get_if<DrawPass>(&operation);
@@ -3997,6 +4150,9 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
     for (auto& block : instance_blocks_) {
         block.published_ = 0;
     }
+    for (auto& block : instance_textures_) {
+        block.published_ = 0;
+    }
     throw;
 }
 
@@ -4049,11 +4205,32 @@ void GlesDevice::Update(const Frame& frame) {
 /**
  * @brief Render without a window and convert GLES bottom-up pixels to top-down storage.
  * @param frame Recorded frame and the resources referenced by its passes.
+ * @param profile Optional CPU timings and a GPU query ending before pixel readback.
  * @return Owning image containing the requested pixels.
  */
-Image GlesDevice::Readback(const Frame& frame) {
+Image GlesDevice::Readback(const Frame& frame, ReadbackProfile* profile) {
+    const auto start = profile ? ReadbackProfile::Clock::now() : ReadbackProfile::Clock::time_point{};
     MakeCurrent(idle_);
-    Execute(frame, true);
+    if (profile && timer_ && !readback_timer_) {
+        // Wait until the first profiled readback to reserve a dedicated set of queries.
+        auto timer = std::make_unique<GlesFrameTimer>();
+        if (timer->Initialize(api_)) {
+            readback_timer_ = std::move(timer);
+        }
+    }
+    const bool measured = profile && readback_timer_ && readback_timer_->Begin(api_);
+    try {
+        Execute(frame, true);
+    } catch (...) {
+        if (measured) {
+            readback_timer_->End(false);
+        }
+        throw;
+    }
+    if (measured) {
+        readback_timer_->End(true);
+    }
+    const auto submitted = profile ? ReadbackProfile::Clock::now() : start;
     api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, targets_[0].framebuffer_);
     // Extent of the final readback image.
     const auto size = frame.targets_[0].size_;
@@ -4076,6 +4253,15 @@ Image GlesDevice::Readback(const Frame& frame) {
         // Opposite row in the pair.
         const auto bottom = result.pixels_.begin() + (size.height_ - 1 - row) * rowBytes;
         std::swap_ranges(top, top + rowBytes, bottom);
+    }
+    if (profile) {
+        profile->encode_ms_ = std::chrono::duration<double, std::milli>(submitted - start).count();
+        profile->complete_ms_ = ReadbackProfile::Elapsed(submitted);
+        profile->gpu_render_ms_.reset();
+        if (measured) {
+            // The read synchronized the context. Poll only ready timestamps and reject disjoints.
+            profile->gpu_render_ms_ = readback_timer_->TakeSingle(api_);
+        }
     }
     return result;
 }

@@ -57,9 +57,19 @@ private:
  */
 struct Root {
     /**
-     * @brief Windows drive or UNC prefix, root separators, and the remainder.
+     * @brief Windows drive or UNC prefix, empty for drive-free paths.
      */
-    std::string_view drive_, root_, tail_;
+    std::string_view drive_;
+
+    /**
+     * @brief Root separators between the drive prefix and the first relative component.
+     */
+    std::string_view root_;
+
+    /**
+     * @brief Remainder of the original path after the drive and root spans.
+     */
+    std::string_view tail_;
 };
 
 /**

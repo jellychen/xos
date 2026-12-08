@@ -10,6 +10,7 @@
 
 namespace XOS::Nerion {
 class Isolated;
+struct IsolatedOptions;
 }
 
 namespace XOS::Nerion::test {
@@ -33,6 +34,13 @@ void VerifyMorphCulling(Isolated& renderer);
  * @return Verified capture in linear color.
  */
 [[nodiscard]] Image BenchmarkDenseMorphs(Isolated& renderer);
+
+/**
+ * @brief Split the dense benchmark across compositor, encoder, GPU render and readback timings.
+ * @param options Backend and EGL settings selected by the caller.
+ * @return Verified capture in linear color.
+ */
+[[nodiscard]] Image ProfileDenseMorphs(const IsolatedOptions& options);
 
 }  // namespace XOS::Nerion::test
 #endif

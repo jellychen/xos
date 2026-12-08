@@ -7,11 +7,11 @@
 #include "../../../components/net/core/datagram.h"
 #include "../../../components/net/core/io-task.h"
 #include "../../../components/net/core/io-wait.h"
-#include "../../../components/net/protocol/dhcp/dhcp-client.h"
-#include "../../../components/net/protocol/file-transfer/file-transfer-client.h"
-#include "../../../components/net/protocol/mqtt/mqtt-client.h"
-#include "../../../components/net/protocol/ntp/ntp-client.h"
-#include "../../../components/net/protocol/snmp/snmp-client.h"
+#include "../../../components/net/protocol/dhcp/client.h"
+#include "../../../components/net/protocol/file-transfer/client.h"
+#include "../../../components/net/protocol/mqtt/client.h"
+#include "../../../components/net/protocol/ntp/client.h"
+#include "../../../components/net/protocol/snmp/client.h"
 
 #include <cstdlib>
 #include <iostream>

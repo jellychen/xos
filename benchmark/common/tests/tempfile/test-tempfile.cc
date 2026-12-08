@@ -60,8 +60,8 @@ void CheckTemporaryRootFallback(const std::filesystem::path& root) {
     }
 
     // A configured directory can literally have the spelling of an expansion expression.
-    const auto cwd = std::filesystem::current_path();
-    const ScopeExit restoreDirectory([&]() noexcept {
+    const auto                  cwd = std::filesystem::current_path();
+    const ScopeExit             restoreDirectory([&]() noexcept {
         std::error_code error;
         std::filesystem::current_path(cwd, error);
         CHECK(!error);
@@ -171,6 +171,34 @@ void CheckSpool(const std::filesystem::path& root) {
     CHECK(unavailable.Seek(File::Origin::CURRENT, 0).GetValue() == 4);
 }
 
+/**
+ * @brief Check resize, flush and ownership transfer on both sides of spool rollover.
+ * @param root Private temporary directory for the disk backing.
+ */
+void CheckSpoolResizeAndMove(const std::filesystem::path& root) {
+    using namespace XOS::Common::TempFile;
+    auto                              spool = SpooledTemporaryFile(4, {root});
+    const std::array<std::uint8_t, 4> prefix{4, 3, 2, 1};
+    CHECK(spool.Write(prefix).GetValue() == prefix.size());
+    CHECK(!spool.Flush() && !spool.IsRolledOver());
+    CHECK(spool.Seek(File::Origin::BEGIN, 1).GetValue() == 1);
+    CHECK(!spool.Truncate(2) && spool.GetLength().GetValue() == 2);
+    CHECK(spool.Truncate(-1) == std::errc::invalid_argument);
+    CHECK(!spool.Truncate(8) && spool.IsRolledOver() && spool.GetLength().GetValue() == 8);
+    CHECK(spool.Seek(File::Origin::CURRENT, 0).GetValue() == 1);
+    CHECK(!spool.Flush());
+
+    auto moved = std::move(spool);
+    CHECK(spool.Flush() == std::errc::bad_file_descriptor);
+    CHECK(!spool.GetFile());
+    CHECK(moved.IsRolledOver() && moved.Seek(File::Origin::CURRENT, 0).GetValue() == 1);
+    std::array<std::uint8_t, 1> next{};
+    CHECK(moved.Read(next).GetValue() == next.size() && next.front() == 3);
+    CHECK(!moved.Close() && !moved.Close());
+    CHECK(moved.Flush() == std::errc::bad_file_descriptor);
+    CHECK(moved.GetLength().GetError() == std::errc::bad_file_descriptor);
+}
+
 #if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
 /**
  * @brief Verify that a disk write reports the accepted prefix when a later write fails.
@@ -254,6 +282,7 @@ void TestTempFile() {
 #endif
     CheckLifetimes(parent.GetValue().Path());
     CheckSpool(parent.GetValue().Path());
+    CheckSpoolResizeAndMove(parent.GetValue().Path());
 #if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
     CheckShortSpoolWrite(parent.GetValue().Path());
 #endif

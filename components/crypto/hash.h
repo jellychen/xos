@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_HASH_H
 #define XOS_CRYPTO_HASH_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_HASH
 #include "bytes.h"
 
 #include <memory>
@@ -35,6 +38,26 @@ public:
      * @return This digest.
      */
     Hash& Update(ByteView data);
+
+    /**
+     * @brief Starts a new message with the same initialized digest and output length.
+     * @details Any unfinalized input is discarded. Use one thread at a time.
+     * @return This digest.
+     * @throws std::logic_error If this hash has been moved from.
+     */
+    Hash& Reset();
+
+    /**
+     * @brief Reuses this context to digest one complete message into caller-owned storage.
+     * @details Discards pending input after validating the destination. The selected algorithm
+     * and output length are retained. On success the context is finalized.
+     * @param data Complete message to digest.
+     * @param output Destination with capacity of at least DigestSize() bytes.
+     * @return Bytes written. Remaining destination bytes are untouched.
+     * @throws std::logic_error If this hash has been moved from.
+     * @throws std::length_error If the buffer is too small. The hash remains unchanged.
+     */
+    std::size_t ResetAndDigestInto(ByteView data, std::span<std::uint8_t> output);
 
     /**
      * @brief Copies the current state so the two digests can diverge.
@@ -104,5 +127,6 @@ std::size_t HashDataInto(
     std::optional<std::size_t> outputLength = {});
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

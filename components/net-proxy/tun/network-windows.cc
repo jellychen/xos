@@ -192,6 +192,19 @@ public:
     }
 
     /**
+     * @brief Expose Wintun's native receive event.
+     * @param write Select write readiness, which Wintun does not expose.
+     * @return Borrowed event or -1 if this direction has no notification.
+     */
+    [[nodiscard]] std::intptr_t GetReadinessSource(bool write) const noexcept override {
+        if (write) {
+            return -1;
+        }
+        const auto event = wait_event_(session_);
+        return event ? reinterpret_cast<std::intptr_t>(event) : -1;
+    }
+
+    /**
      * @brief Read one complete packet from the driver receive ring.
      * @param buffer Destination for the packet.
      * @param deadline Latest time to wait for an incoming packet.

@@ -481,16 +481,27 @@ SkPoint ConsoleView::GetChildOffset(const Element& child) const noexcept {
 }
 
 /**
- * @brief Scroll the same viewport when the pointer is on the editable line.
+ * @brief Forward input from the editable line and finish the gesture after the prompt moves.
  * @param event Pointer event in console-local coordinates.
  * @return True when the transcript moved or began scrolling.
  */
 bool ConsoleView::OnPointer(const PointerEvent& event) {
+    using Source            = PointerEvent::ScrollSource;
+    const bool continuation = event.scroll_source_ == Source::FINGER_END ||
+                              (event.scroll_source_ == Source::MOMENTUM &&
+                               event.scroll_phase_ != PointerEvent::ScrollPhase::NONE);
     return event.type_ == PointerEvent::Type::SCROLL &&
-           command_row_->GetBounds()
-               .makeOffset(GetChildOffset(*command_row_))
-               .contains(event.x_, event.y_) &&
+           (continuation || command_row_->GetBounds()
+                                .makeOffset(GetChildOffset(*command_row_))
+                                .contains(event.x_, event.y_)) &&
            output_->OnPointer(event);
+}
+
+/**
+ * @brief Retire the scroll motion forwarded to the transcript.
+ */
+void ConsoleView::OnScrollCancelled() noexcept {
+    output_->OnScrollCancelled();
 }
 
 /**

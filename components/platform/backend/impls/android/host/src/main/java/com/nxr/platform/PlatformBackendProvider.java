@@ -1,6 +1,7 @@
 package com.nxr.platform;
 
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
@@ -108,6 +109,22 @@ public final class PlatformBackendProvider extends ContentProvider {
     /** Supplies the current local interface inventory to the native backend. */
     private static byte[][] networkInterfaceInventory() {
         return AndroidNetworkInterfaces.inventory();
+    }
+
+    /** Reads the selected input method component for the app's Android user. */
+    private static byte[][] inputMethod(Context context) {
+        try {
+            String id = Settings.Secure.getString(
+                    context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            ComponentName component = id == null ? null : ComponentName.unflattenFromString(id);
+            if (component == null || component.getPackageName().isEmpty() ||
+                    component.getClassName().isEmpty()) {
+                return new byte[][] {new byte[] {'1'}};
+            }
+            return new byte[][] {new byte[] {'0'}, id.getBytes(StandardCharsets.UTF_8)};
+        } catch (SecurityException denied) {
+            return new byte[][] {new byte[] {'2'}};
+        }
     }
 
     private static long[] snapshot(Context context, int topic) {

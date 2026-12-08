@@ -12,6 +12,7 @@
 #include "arch/platform.h"
 #include "net/socket.h"
 #include "process/pipe.h"
+#include "process/pty.h"
 #include "process/signal.h"
 #include "process/task.h"
 
@@ -51,6 +52,8 @@ uint16_t Readiness(Process& process, const PollEntry& entry, bool& armConsole) n
         break;
     case DescriptorKind::CONSOLE_OUT: events = kPollWriteMask; break;
     case DescriptorKind::FILE:        events = kPollReadMask | kPollWriteMask; break;
+    case DescriptorKind::PTY_MASTER:
+    case DescriptorKind::PTY_SLAVE:   events = PtyEvents(description); break;
     case DescriptorKind::PIPE_READ:
     case DescriptorKind::PIPE_WRITE:  events = PipeEvents(description); break;
     case DescriptorKind::SOCKET:

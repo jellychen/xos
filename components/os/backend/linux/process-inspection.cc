@@ -27,6 +27,9 @@ namespace {
  * @return Parsed value or an empty optional.
  */
 std::optional<std::uint64_t> Number(std::string_view text) {
+    if (text.empty()) {
+        return std::nullopt;
+    }
     std::uint64_t value  = 0;
     const auto    result = std::from_chars(text.data(), text.data() + text.size(), value);
     return result.ec == std::errc{} && result.ptr == text.data() + text.size()
@@ -62,6 +65,51 @@ Result<std::string> ReadFile(int directory, const char* file) {
         text.append(buffer.data(), static_cast<std::size_t>(size));
     }
     return Result<std::string>::Failure(std::make_error_code(std::errc::value_too_large));
+}
+
+/**
+ * @brief Verify that numeric procfs entries use the same PID namespace as getpid and kill.
+ * @return Success for the current PID namespace, unsupported for an absent or foreign procfs,
+ *         or the native error that prevented access.
+ */
+Result<void> CheckProcPidView() {
+    std::array<char, 32> link;
+    const auto           size = readlink("/proc/self", link.data(), link.size());
+    if (size < 0) {
+        return errno == ENOENT || errno == ENOTDIR || errno == EINVAL
+                   ? Unsupported<void>()
+                   : Result<void>::Failure(ErrnoError());
+    }
+    const auto pid = static_cast<std::uint64_t>(getpid());
+    if (static_cast<std::size_t>(size) >= link.size() ||
+        Number(std::string_view(link.data(), static_cast<std::size_t>(size))) != pid) {
+        return Unsupported<void>();
+    }
+
+    // Equal numeric IDs are possible in different namespaces. NSpid includes one column per
+    // nested namespace, starting with the namespace that mounted procfs.
+    const auto directory = open("/proc/self", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (directory < 0) {
+        return errno == ENOENT ? Unsupported<void>() : Result<void>::Failure(ErrnoError());
+    }
+    const XOS::Common::ScopeExit closeDirectory([&]() noexcept { close(directory); });
+    const auto                   status = ReadFile(directory, "status");
+    if (!status) {
+        return status.GetError() == std::errc::no_such_file_or_directory
+                   ? Unsupported<void>()
+                   : Result<void>::Failure(status.GetError());
+    }
+    const auto contents = std::string_view(status.GetValue());
+    const auto entry    = contents.find("\nNSpid:");
+    if (entry != contents.npos) {
+        auto ids         = contents.substr(entry + sizeof("\nNSpid:") - 1);
+        ids              = ids.substr(0, ids.find('\n'));
+        const auto first = NextProcField(ids);
+        if (Number(first) != pid || !NextProcField(ids).empty()) {
+            return Unsupported<void>();
+        }
+    }
+    return Result<void>::Success();
 }
 
 /**
@@ -288,6 +336,9 @@ Result<ProcessInfo> ReadProcess(std::int64_t pid, bool details) {
  * @return The PID snapshot or a procfs access error.
  */
 Result<std::vector<std::int64_t>> ListProcPids() {
+    if (const auto view = CheckProcPidView(); !view) {
+        return Result<std::vector<std::int64_t>>::Failure(view.GetError());
+    }
     auto* directory = opendir("/proc");
     if (!directory) {
         return Result<std::vector<std::int64_t>>::Failure(
@@ -342,11 +393,11 @@ Result<std::vector<ProcessInfo>> ReadProcesses() {
  * @return Data or a native error.
  */
 Result<ProcessInfo> ReadProcessInfo(std::int64_t pid, bool details) {
+    if (const auto view = CheckProcPidView(); !view) {
+        return Result<ProcessInfo>::Failure(view.GetError());
+    }
     auto info = ReadProcess(pid, details);
     if (!info && info.GetError() == std::errc::no_such_file_or_directory) {
-        if (access("/proc/self/stat", F_OK) != 0 && errno == ENOENT) {
-            return Unsupported<ProcessInfo>();
-        }
         return Result<ProcessInfo>::Failure(std::make_error_code(std::errc::no_such_process));
     }
     return info;

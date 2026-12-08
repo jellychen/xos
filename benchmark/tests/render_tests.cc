@@ -41,6 +41,12 @@
 #include "draw-range.h"
 #include "morph-culling.h"
 #include "normal-tangent-fixture.h"
+#include "material-variants-fixture.h"
+#include "animation-blend-fixture.h"
+#include "world-line-benchmark.h"
+#include "rect-area-fixture.h"
+#include "skin-state-fixture.h"
+#include "asset-lifetime-fixture.h"
 #include "avif-fixture.h"
 #include "webp-fixture.h"
 #include "benchmark/samples/desktop/frosted-glass-scene.h"
@@ -1477,6 +1483,7 @@ void WritePpm(const XOS::Nerion::Image& image, const std::filesystem::path& path
  * @param ibl Whether the test scene enables image-based lighting.
  * @param robot Whether to use the walking robot scene configuration.
  * @param morph Requested morph expression or pose in the test scene.
+ * @param skinState Optional destination for the pose's GPU joint palette and mesh data.
  * @return The test frame read back from the renderer.
  */
 XOS::Nerion::Image RenderCharacter(
@@ -1485,7 +1492,8 @@ XOS::Nerion::Image RenderCharacter(
     float                        time,
     bool                         ibl,
     bool                         robot,
-    std::string_view             morph) {
+    std::string_view             morph,
+    const std::filesystem::path& skinState) {
     const auto asset = XOS::Nerion::GLTFLoader{}.Load(model);
     const auto clip  = std::ranges::find_if(asset.animations_, [robot](const auto& animation) {
         return animation->name_ == (robot ? "Walking" : "SambaDance");
@@ -1531,8 +1539,12 @@ XOS::Nerion::Image RenderCharacter(
         camera.position_.Set(0.85f, 1.55f, 3.4f);
         camera.LookAt(0, 0.88f, 0);
     }
+    constexpr XOS::Nerion::PixelSize kSize{384, 384};
+    if (!skinState.empty()) {
+        XOS::Nerion::test::WriteSkinState(scene, camera, kSize, skinState);
+    }
     renderer.SetClearColor({0.035f, 0.055f, 0.08f, 1});
-    return renderer.RenderToImage(XOS::Nerion::SceneView{scene, camera}, {384, 384});
+    return renderer.RenderToImage(XOS::Nerion::SceneView{scene, camera}, kSize);
 }
 
 /**
@@ -9796,11 +9808,27 @@ XOS::Nerion::Image TestMaterialSides(XOS::Nerion::Isolated& renderer) {
         Scene scene;
         MeshNormalMaterial material;
         material.side_ = MaterialSide::BACK;
-        scene.Add(std::make_shared<Mesh>(panels, material));
+        const auto mesh = std::make_shared<Mesh>(panels, material);
+        scene.Add(mesh);
         const auto image = capture(scene);
         ExpectPixel(image, 16, 24, kBlack);
         ExpectPixel(image, 48, 24, {204, 128, 230, 255});
         record(image);
+
+        // A zero-amplitude map forces forward shading without changing the geometry. Compare
+        // clipped, flat back faces against the untextured normal path without altering the sheet.
+        material.flat_shaded_ = true;
+        mesh->material_ = material;
+        scene.SetClippingPlanes(std::array{ClippingPlane{{1, 0, 0}, -0.7f}});
+        const auto flat = capture(scene);
+        ExpectPixel(flat, 43, 24, kBlack);
+        Expect(ReadPixel(flat, 54, 24) != kBlack, "Expected a visible clipped flat normal");
+        material.displacement_scale_ = 0;
+        material.displacement_map_ = std::make_shared<const Texture>(
+            Image{{1, 1}, {255, 255, 255, 255}});
+        mesh->material_ = material;
+        Expect(flat.pixels_ == capture(scene).pixels_,
+               "Normal-only shading changed clipped flat back faces");
     }
     {
         Scene scene;
@@ -10582,7 +10610,7 @@ void TestWideLineCulling(XOS::Nerion::Isolated& renderer) {
     std::vector<LineSegment> segments(4 * kPage + 1, hidden);
     segments[kPage] = {{12, 35.5f, 0}, {106, 35.5f, 0}, {1, 0, 0, 0.6f}, {1, 0, 0, 0.6f}};
     segments[3 * kPage] = {{49, 35.5f, 0}, {81, 35.5f, 0}, {0, 1, 0, 0.6f}, {0, 1, 0, 0.6f}};
-    segments[3 * kPage + 1] = {{-0.5f, 30, 0}, {-0.5f, 76, 0}};
+    segments[2 * kPage] = {{-0.5f, 30, 0}, {-0.5f, 76, 0}};
     segments.back() = {{63, 48, 84}, {67, 49, 0}};
     LineMaterial style;
     style.width_         = 4.5f;
@@ -10625,6 +10653,25 @@ void TestWideLineCulling(XOS::Nerion::Isolated& renderer) {
     scene.SetSsaa({.samples_ = 4});
     PerspectiveCamera perspective{58, 0.1f, 150};
     perspective.position_.Set(64, 48, 83);
+    static_cast<void>(compare(perspective, 2));
+
+    // World-space expansion can reach the image from beyond an endpoint clip plane.
+    line->material_.world_units_ = true;
+    scene.SetSsaa({.samples_ = 1});
+    const auto world = compare(camera, 1);
+    Expect(ReadPixel(world, 0, 40)[0] > 80, "World-width culling lost a visible edge stroke");
+    Detail::Compositor planner;
+    const SceneView worldView{scene, camera};
+    const auto& plan = planner.Build(worldView, kSize, 1, {});
+    Expect(plan.draws_.size() == 1 && !plan.draws_.front().visible_instance_ranges_.empty() &&
+               plan.draws_.front().visible_instance_ranges_.front().first_ >= kPage,
+           "World-width culling submitted a fully hidden first page");
+    planner.Finish(false);
+
+    // Reuse the perspective fixture's near-plane crossing with world widths, dash phase,
+    // and a supersampled target so the shader reconstructs the same projected eye-space box.
+    line->material_.dashed_ = true;
+    scene.SetSsaa({.samples_ = 4});
     static_cast<void>(compare(perspective, 2));
 }
 
@@ -12410,6 +12457,8 @@ int main(int argc, char** argv) {
         std::optional<bool> fogReference;
         // Capture per-light inverse distance, cutoff and cone attenuation.
         bool punctualDecay = false;
+        bool rectAreaLight = false;
+        bool assetLifetimes = false;
         // Select the glTF clearcoat reference and its independent lighting modes.
         std::optional<bool> clearcoatReference;
         // Capture glTF brushed materials under direct or environment light.
@@ -12461,6 +12510,7 @@ int main(int argc, char** argv) {
         bool                  instanceMorphs = false;
         bool                  morphCullingBench = false;
         bool                  denseMorphBench = false;
+        bool                  denseMorphProfile = false;
         bool                  drawRange = false;
         bool                  drawRangeBench = false;
         bool                  pointCullingBench = false;
@@ -12497,6 +12547,8 @@ int main(int argc, char** argv) {
         bool normalTangentBack = false;
         bool normalTangentIbl = false;
         std::optional<unsigned> instancingCapture;
+        std::optional<unsigned> materialVariantCapture;
+        std::optional<unsigned> animationBlendCapture;
         bool instancingGlb = false;
         bool meshInstanceBench = false;
         bool                    gltfCameraGlb = false;
@@ -12509,6 +12561,7 @@ int main(int argc, char** argv) {
         std::filesystem::path   gaussianOrbitBench;
         bool                    gaussianHdr = false;
         std::size_t             wideLineBench{};
+        unsigned                worldLineBands{};
         bool                    wideLineCullBench{};
         bool                    wireframeCapture = false;
         bool                    shadowMaterialCapture = false;
@@ -12555,6 +12608,8 @@ int main(int argc, char** argv) {
         std::filesystem::path sambaShowcase;
         // Use the same reference light and camera as the pinned walking robot fixture.
         std::filesystem::path robot;
+        // Capture the skin state beside a character image for the Three.js comparison.
+        std::filesystem::path skinState;
         std::filesystem::path morphDemo;
         std::string_view      morph;
         // Optional real-world volume fixture captured without opening a window.
@@ -12622,6 +12677,10 @@ int main(int argc, char** argv) {
                 fogReference = argument == "--three-reference-fog-exp2";
             } else if (argument == "--three-reference-punctual-decay") {
                 punctualDecay = true;
+            } else if (argument == "--rect-area-light") {
+                rectAreaLight = true;
+            } else if (argument == "--asset-lifetimes") {
+                assetLifetimes = true;
             } else if (argument == "--clearcoat" || argument == "--clearcoat-ibl") {
                 clearcoatReference = argument == "--clearcoat-ibl";
             } else if (argument == "--anisotropy" || argument == "--anisotropy-ibl") {
@@ -12701,6 +12760,18 @@ int main(int argc, char** argv) {
                 normalTangentIbl = true;
             } else if (argument == "--gltf-instancing" || argument == "--gltf-instancing-edited") {
                 instancingCapture = argument == "--gltf-instancing" ? 0 : 1;
+            } else if (argument.starts_with("--gltf-variants=")) {
+                constexpr std::array<std::string_view, 4> choices{"base", "glaze", "ink", "archive"};
+                const auto choice = argument.substr(std::string_view{"--gltf-variants="}.size());
+                const auto selected = std::ranges::find(choices, choice);
+                Expect(selected != choices.end(), "Unknown glTF variant capture label");
+                materialVariantCapture = static_cast<unsigned>(selected - choices.begin());
+            } else if (argument.starts_with("--animation-blend=")) {
+                constexpr std::array<std::string_view, 4> choices{"single", "weighted", "fade", "end"};
+                const auto choice = argument.substr(std::string_view{"--animation-blend="}.size());
+                const auto selected = std::ranges::find(choices, choice);
+                Expect(selected != choices.end(), "Unknown animation blend capture label");
+                animationBlendCapture = static_cast<unsigned>(selected - choices.begin());
             } else if (argument == "--instancing-glb") {
                 instancingGlb = true;
             } else if (argument == "--mesh-instancing-bench") {
@@ -12724,6 +12795,9 @@ int main(int argc, char** argv) {
             } else if (argument == "--wide-lines-cull-bench") {
                 wideLineBench = 1000000;
                 wideLineCullBench = true;
+            } else if (argument == "--wide-lines-world-cull-bench" ||
+                       argument == "--wide-lines-world-cull-bench=64") {
+                worldLineBands = argument.ends_with("=64") ? 64 : 16;
             } else if (argument == "--wide-lines-spatial" || argument == "--wide-lines-spatial-dashed") {
                 wideLineSpatialCapture = argument == "--wide-lines-spatial-dashed";
             } else if (argument == "--wireframe") {
@@ -12824,6 +12898,8 @@ int main(int argc, char** argv) {
                 morphCullingBench = true;
             } else if (argument == "--dense-morph-bench") {
                 denseMorphBench = true;
+            } else if (argument == "--dense-morph-profile") {
+                denseMorphProfile = true;
             } else if (argument == "--draw-range") {
                 drawRange = true;
             } else if (argument == "--draw-range-bench") {
@@ -12882,6 +12958,8 @@ int main(int argc, char** argv) {
                 sambaShowcase = argument.substr(13);
             } else if (argument.starts_with("--robot=")) {
                 robot = argument.substr(8);
+            } else if (argument.starts_with("--skin-state=")) {
+                skinState = argument.substr(13);
             } else if (argument == "--morph-demo") {
                 morphDemo = std::filesystem::path{NXR_DESKTOP_ASSETS} / "RobotExpressive.glb";
             } else if (argument == "--facecap-demo") {
@@ -12922,7 +13000,25 @@ int main(int argc, char** argv) {
         TestAfterimagePlanning();
         TestGlitchPlanning();
         TestSavePlanning();
+        if (denseMorphProfile) {
+            const auto captured = XOS::Nerion::test::ProfileDenseMorphs(options);
+            if (!output.empty()) {
+                WritePpm(captured, output);
+            }
+            return 0;
+        }
+        if (worldLineBands) {
+            const auto image = XOS::Nerion::test::BenchmarkWorldLines(options, worldLineBands);
+            if (!output.empty()) {
+                WritePpm(image, output);
+            }
+            return 0;
+        }
         XOS::Nerion::Isolated renderer(options);
+        if (assetLifetimes) {
+            XOS::Nerion::test::TestAssetLifetimes(renderer, NXR_TEXTURE_FIXTURES);
+            return 0;
+        }
         if (planarCapture) {
             Expect(!output.empty(), "Planar reflection capture requires --output=FILE");
             WritePpm(CapturePlanarReflection(renderer), output);
@@ -13192,7 +13288,10 @@ int main(int argc, char** argv) {
         }
         if (dracoCapture) {
             Expect(!output.empty(), "Draco capture requires --output=FILE.ppm");
-            WritePpm(XOS::Nerion::test::CaptureDraco(renderer, dracoFixture)[*dracoCapture], output);
+            std::array<std::filesystem::path, 2> states;
+            states[*dracoCapture] = skinState;
+            WritePpm(
+                XOS::Nerion::test::CaptureDraco(renderer, dracoFixture, states)[*dracoCapture], output);
             return 0;
         }
         if (basisCapture) {
@@ -13224,6 +13323,18 @@ int main(int argc, char** argv) {
         if (instancingCapture) {
             Expect(!output.empty(), "Instancing capture requires --output=FILE.ppm");
             WritePpm(CaptureGltfInstancing(renderer, instancingGlb)[*instancingCapture], output);
+            return 0;
+        }
+        if (materialVariantCapture) {
+            Expect(!output.empty(), "Material variant capture requires --output=FILE.ppm");
+            const auto frames = XOS::Nerion::test::CaptureGltfMaterialVariants(renderer, false);
+            WritePpm(frames[*materialVariantCapture], output);
+            return 0;
+        }
+        if (animationBlendCapture) {
+            Expect(!output.empty(), "Animation blend capture requires --output=FILE.ppm");
+            WritePpm(XOS::Nerion::test::CaptureAnimationBlend(renderer)[*animationBlendCapture],
+                     output);
             return 0;
         }
         if (!gaussianReference.empty()) {
@@ -13601,6 +13712,8 @@ int main(int argc, char** argv) {
             XOS::Nerion::test::VerifyWebpTextures(renderer);
             XOS::Nerion::test::VerifyAvifTextures();
             static_cast<void>(CaptureGltfInstancing(renderer, true));
+            XOS::Nerion::test::VerifyGltfMaterialVariants(renderer);
+            static_cast<void>(XOS::Nerion::test::CaptureAnimationBlend(renderer));
             XOS::Nerion::test::VerifyMeshBatches(renderer, false);
             TestLineShadow(renderer);
             static_cast<void>(TestRenderOrder(renderer));
@@ -13716,7 +13829,8 @@ int main(int argc, char** argv) {
             Expect(!output.empty(), "Character capture requires --output=FILE");
             WritePpm(
                 RenderCharacter(
-                    renderer, robot.empty() ? michelle : robot, pose, ibl, !robot.empty(), morph),
+                    renderer, robot.empty() ? michelle : robot, pose, ibl, !robot.empty(), morph,
+                    skinState),
                 output);
             return 0;
         }
@@ -13748,6 +13862,11 @@ int main(int argc, char** argv) {
         if (punctualDecay) {
             Expect(!output.empty(), "The punctual decay reference requires --output=FILE");
             WritePpm(RenderThreePunctualDecay(renderer), output);
+            return 0;
+        }
+        if (rectAreaLight) {
+            Expect(!output.empty(), "The rectangular light reference requires --output=FILE");
+            WritePpm(XOS::Nerion::test::CaptureRectAreaLights(renderer), output);
             return 0;
         }
         if (referenceColorSpace || litReference) {
@@ -13858,6 +13977,8 @@ int main(int argc, char** argv) {
         XOS::Nerion::test::VerifyWebpTextures(renderer);
         XOS::Nerion::test::VerifyAvifTextures();
         static_cast<void>(CaptureGltfInstancing(renderer, false));
+        XOS::Nerion::test::VerifyGltfMaterialVariants(renderer);
+        static_cast<void>(XOS::Nerion::test::CaptureAnimationBlend(renderer));
         XOS::Nerion::test::VerifyMeshBatches(renderer, false);
         TestLineShadow(renderer);
         static_cast<void>(TestRenderOrder(renderer));
@@ -13900,6 +14021,7 @@ int main(int argc, char** argv) {
         static_cast<void>(RenderThreeLightProbe(renderer));
         TestFogCoverage(renderer);
         static_cast<void>(RenderThreePunctualDecay(renderer));
+        static_cast<void>(XOS::Nerion::test::CaptureRectAreaLights(renderer));
         TestEnvironment(renderer);
         TestDirectionalEnvironment(renderer);
         TestOutputTransform(renderer);

@@ -100,18 +100,30 @@ private:
      */
     struct Page {
         /**
-         * @brief Slot metadata and callback arrays share the same within-page indexes.
+         * @brief Timer metadata indexed by each slot's position within the page.
          */
-        std::array<TimerEntry, page_size_>      entries_;
+        std::array<TimerEntry, page_size_> entries_;
+
+        /**
+         * @brief Owned callables indexed alongside their timer metadata.
+         */
         std::array<Timer::Callback, page_size_> callbacks_;
     };
 
     /**
-     * @brief Owned pages, head of the recycled chain, and next fresh slot index.
+     * @brief Owns allocated slot pages without relocating existing callables.
      */
     std::vector<std::unique_ptr<Page>> pages_;
-    TimerIndex                         free_ = kNoTimer;
-    TimerIndex                         next_ = 0;
+
+    /**
+     * @brief Head of the chain of released slot indexes available for reuse.
+     */
+    TimerIndex free_ = kNoTimer;
+
+    /**
+     * @brief Next never-used slot index.
+     */
+    TimerIndex next_ = 0;
 };
 
 }  // namespace XOS::Common::Detail

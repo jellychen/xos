@@ -103,7 +103,15 @@ private:
     std::shared_ptr<const std::vector<std::uint8_t>> storage_;
 
     // Offset and length identify the selected range within storage_.
+
+    /**
+     * @brief Byte offset into the retained backing storage.
+     */
     std::size_t offset_ = 0;
+
+    /**
+     * @brief Number of bytes exposed by this slice.
+     */
     std::size_t length_ = 0;
 };
 

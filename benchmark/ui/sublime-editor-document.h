@@ -6,6 +6,7 @@
 #ifndef NXR_BENCHMARK_UI_SUBLIME_EDITOR_DOCUMENT_H
 #define NXR_BENCHMARK_UI_SUBLIME_EDITOR_DOCUMENT_H
 
+#include <cstddef>
 #include <string>
 
 namespace XOS::UI::Benchmark {
@@ -44,9 +45,10 @@ namespace XOS::UI::Benchmark {
 
 /**
  * @brief Generate readable C++ followed by a large constexpr data table.
- * @return Owned UTF-8 source with over 500,000 ASCII characters.
+ * @param entryCount Number of records in the generated table.
+ * @return Owned UTF-8 source containing the requested number of entries.
  */
-[[nodiscard]] inline std::string BuildCppEditorDocument() {
+[[nodiscard]] inline std::string BuildCppEditorDocument(int entryCount = 8400) {
     std::string text = R"source(/**
  * @file renderer-settings.cc
  * @brief Defaults for the desktop renderer and tile cache.
@@ -92,8 +94,8 @@ struct CacheEntry {
 
 constexpr CacheEntry kEntries[] = {
 )source";
-    text.reserve(540000);
-    for (int index = 0; index < 8400; ++index) {
+    text.reserve(static_cast<std::size_t>(entryCount) * 74);
+    for (int index = 0; index < entryCount; ++index) {
         const auto id = std::to_string(index);
         text += "    {" + id + ", \"workspace/cache/renderer-" + id +
                 ".skp\", \"monokai\", 16384, true},\n";

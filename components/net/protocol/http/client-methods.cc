@@ -4,8 +4,8 @@
  */
 
 #include "client.h"
-#include "http-completion.h"
-#include "http-fields.h"
+#include "completion.h"
+#include "fields.h"
 
 #include <common/json/codec.h>
 

@@ -7,6 +7,7 @@
 #define XOS_CRYPTO_X509_CERTIFICATE_H
 
 #include "certificate-extension.h"
+#include "crypto-features.h"
 #include "distinguished-name.h"
 #include "key-object.h"
 
@@ -113,6 +114,7 @@ public:
         return ToString();
     }
 
+#if XOS_CRYPTO_HAS_HASH
     /**
      * @brief Gets the SHA-1, SHA-256 or SHA-512 fingerprint.
      * @param digest OpenSSL digest name.
@@ -135,6 +137,7 @@ public:
     [[nodiscard]] std::string Fingerprint512() const {
         return Fingerprint("sha512");
     }
+#endif
 
     /**
      * @brief Formats the validity start time in GMT.

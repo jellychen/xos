@@ -46,6 +46,10 @@ python3 benchmark/samples/android/verify.py "$apk_dir/nxr-android-smoke.apk" \
 
 `--skia` 要求应用收到带 GPU `recordingContext()` 的 `SkCanvas`，并验证同尺寸重挂的合成首帧没有重新绘制这个 HUD。
 
+验收脚本会核对重挂和旋转后的驱动名称与首次呈现一致。使用专用 AVD 验证主机 GPU 时，可在启动模拟器时传入 `-gpu host -feature Vulkan`，并在验收命令中加入 `--gles-driver "Apple M4" --vulkan-driver "Apple M4"`，或换成实际要验证的驱动名称。这样可以检测启动后回退到软件驱动的情况。 [Android 模拟器图形加速](https://developer.android.com/studio/run/emulator-acceleration)
+
 Android Vulkan 把方向转换交给系统呈现层。交换链使用宿主窗口的像素尺寸，View 的内容和布局以该尺寸绘制。设备旋转期间，宿主的尺寸变更和 Vulkan 的 `OUT_OF_DATE` 触发交换链重建。 [Android Vulkan 方向处理](https://developer.android.com/games/optimize/vulkan-prerotation)
 
-在 Android API 35 的 ARM64 SwiftShader 模拟器上，GLES 与 Vulkan 均通过 Canvas2D 和 Skia 的完整用例。两种 HUD 模式的窗口都从 360×640 转为 640×360，首次同尺寸重挂直接合成保留内容。横屏中央场景的跨后端平均 RGB 通道差为 `0.0213/255`，Canvas2D 与 Skia 的 HUD 区域分别为 `0.0434/255` 和 `0.0539/255`。Android 硬件 GPU 仍待验收。
+在 Android API 35 的 ARM64 SwiftShader 模拟器上，GLES 与 Vulkan 均通过 Canvas2D 和 Skia 的完整用例。两种 HUD 模式的窗口都从 360×640 转为 640×360，首次同尺寸重挂直接合成保留内容。横屏中央场景的跨后端平均 RGB 通道差为 `0.0213/255`，Canvas2D 与 Skia 的 HUD 区域分别为 `0.0434/255` 和 `0.0539/255`。
+
+Android API 35 ARM64 主机加速模拟器也完成了 Canvas2D 用例。系统 GLES 报告 Apple M4 的 OpenGL ES Translator，Vulkan 报告 Apple M4，并由主机 KosmicKrisp 驱动。两条路径均通过 FBX 导入、首次呈现、离屏保留、同进程重挂和横屏验证。横屏中央场景的平均 RGB 通道差为 `0.0764/255`，HUD 为 `0.0000/255`。结果适用于主机加速模拟器，Android 设备上的原生 GPU 驱动仍待实机验证。

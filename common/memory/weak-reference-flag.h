@@ -48,8 +48,16 @@ private:
     void CheckSequence() const noexcept;
 
     // Zero is unbound. The validity bit can be observed even on a foreign sequence.
+
+    /**
+     * @brief Owning sequence token, or zero until the flag binds to a sequence.
+     */
     mutable std::atomic<std::uint64_t> sequence_{0};
-    std::atomic<bool>                  valid_{true};
+
+    /**
+     * @brief Atomic liveness state visible to off-sequence validity hints.
+     */
+    std::atomic<bool> valid_{true};
 };
 
 }  // namespace XOS::Common::Detail

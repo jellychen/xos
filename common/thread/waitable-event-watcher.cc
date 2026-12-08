@@ -95,9 +95,21 @@ private:
     }
 
     // Weak queue handles and the intrusive entry are accessed by Signal under the event lock.
-    TaskReservation           reservation_;
+
+    /**
+     * @brief Preallocated callback slot held while waiting for the signal.
+     */
+    TaskReservation reservation_;
+
+    /**
+     * @brief Intrusive event registration unlinked when waiting ends.
+     */
     WaitableEventRegistration registration_;
-    TaskTicket                ticket_;
+
+    /**
+     * @brief Cancellation ticket for the callback after publication to the sequence.
+     */
+    TaskTicket ticket_;
 
     /**
      * @brief Retained after event destruction to make detaching independent of its lifetime.

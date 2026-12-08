@@ -9,7 +9,9 @@
 #include "kernel/console.h"
 #include "kernel/shell.h"
 #if defined(MINIOS_HAS_POSIX)
+#include "arch/arm64/boot-info.h"
 #include "process/process.h"
+#include "graphics/session.h"
 #endif
 
 namespace {
@@ -31,6 +33,14 @@ extern "C" [[noreturn]] void MiniOSMain() noexcept {
     InitializeProcesses();
 #endif
     WriteText("MiniOS " MINIOS_ARCH_NAME "\n");
+#if defined(MINIOS_HAS_POSIX)
+    if (IsUefiBoot()) {
+        WriteText("boot: UEFI\n");
+    }
+    if (HasGraphicalSession()) {
+        RunPosixProgram("/bin/desktop");
+    }
+#endif
     RunShell();
 }
 

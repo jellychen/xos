@@ -41,10 +41,10 @@ public:
     virtual ~AudioOutput();
 
     /**
-     * @brief Observe native requests without invoking a platform API.
-     * @return Number of nonempty render submissions, wrapping at the counter limit.
+     * @brief Observe playback progress without invoking a platform API.
+     * @return Number of nonempty native submissions, wrapping at the counter limit.
      */
-    [[nodiscard]] unsigned RenderedBlocks() const noexcept;
+    [[nodiscard]] unsigned SubmittedBlocks() const noexcept;
 
     /**
      * @brief Inspect the active backend for a playback fault on the device control thread.
@@ -68,16 +68,21 @@ protected:
     void ReportFailure(int code) noexcept;
 
     /**
-     * @brief Render floating-point samples in the shared interleaved format.
+     * @brief Mix floating-point samples without recording a device submission.
      * @param samples Destination holding two samples per frame at 48 kHz.
      */
-    void Render(std::span<float> samples) noexcept;
+    void Mix(std::span<float> samples) noexcept;
 
     /**
-     * @brief Render to a native output that requires signed 16-bit PCM.
+     * @brief Mix and convert samples to signed 16-bit PCM.
      * @param samples Destination holding two samples per frame at 48 kHz.
      */
-    void Render(std::span<std::int16_t> samples) noexcept;
+    void Mix(std::span<std::int16_t> samples) noexcept;
+
+    /**
+     * @brief Record progress after filling a driver buffer or writing nonzero PCM to the device.
+     */
+    void ReportSubmission() noexcept;
 
 private:
 
@@ -87,9 +92,9 @@ private:
     AudioMixer& mixer_;
 
     /**
-     * @brief Heartbeat published by the render path for device stall detection.
+     * @brief Heartbeat published by the native submission path for device stall detection.
      */
-    std::atomic<unsigned> rendered_blocks_{0};
+    std::atomic<unsigned> submitted_blocks_{0};
 
     /**
      * @brief Controller status slot that outlives this output and its callbacks.

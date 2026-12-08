@@ -131,20 +131,28 @@ xmake build audio_http_test
 xmake run audio_http_test
 ```
 
-完整工程通过 `--audio=y` 启用。默认使用 xmake 的 FFmpeg 包，也可通过 `--audio_ffmpeg_root=PATH` 指定目标平台的 FFmpeg 6.1 或更新 SDK。支持平台的原生设备实现位于 `platform/` 下。
+独立构建 `--audio_only=y` 只启用 Net 的 HTTP 能力。完整工程通过 `--audio=y` 启用，Net 协议集由工程配置决定。默认使用 xmake 的 FFmpeg 包，也可通过 `--audio_ffmpeg_root=PATH` 指定目标平台的 FFmpeg 6.1 或更新 SDK。支持平台的原生设备实现位于 `platform/` 下。
+
+本地文件读写使用系统文件接口，HTTP(S) 通过 Net。裁剪版 FFmpeg SDK 可以关闭 FFmpeg 的 I/O 协议，只需保留实际使用的封装格式和编解码器。Linux 和 BSD 上，如果库安装在系统默认的 `/usr` 前缀下，可直接将对应的 SDK 路径设置为 `/usr`。
+
+使用包含额外依赖的外部静态 FFmpeg SDK 时，可通过 `--audio_ffmpeg_links` 指定逗号分隔的库名。Apple 和 Android 平台的静态 FFmpeg SDK 会自动链接系统 zlib。
 
 - macOS 使用默认输出 Audio Unit。iOS、tvOS、visionOS 使用 Remote I/O。watchOS 使用 AVAudioEngine，源节点要求 watchOS 6 或更新。移动 Apple 平台由宿主管理 `AVAudioSession` 与音频路由。[Apple AVAudioSourceNode](https://developer.apple.com/documentation/avfaudio/avaudiosourcenode)
 - Windows 使用 WinMM。Linux 使用 ALSA，优先浮点 PCM，设备拒绝时改用 16 位 PCM。Linux 构建需要 ALSA 开发头文件和库。
 - FreeBSD 和 DragonFly BSD 使用 OSS，NetBSD 使用系统 PCM 设备，OpenBSD 使用 sndio。通过 xmake 的 `bsd` 目标选择后端。
 - Android 使用 Oboe。在推荐 AAudio 的系统上优先使用 AAudio，打开、PCM 协商或启动失败时改用 OpenSL ES。旧系统直接使用 OpenSL ES。组件支持工程 Android 宿主的 API 21 部署目标，最终应用的最低版本也取决于 FFmpeg、libcurl 和 NDK 的构建配置。HarmonyOS 通过 OHAudio 播放，使用 API 10 起提供的播放和错误回调。[Oboe](https://github.com/google/oboe/tree/1.10.0) [OpenHarmony 回调接口](https://github.com/openharmony/docs/blob/master/en/application-dev/reference/apis-audio-kit/capi-ohaudio-oh-audiorenderer-callbacks-struct.md)
 
-交叉构建时，`--audio_ffmpeg_root` 应指向对应平台、架构和部署版本的库。使用 libcurl 的构建可用 `--libcurl_root` 指定同一目标的 SDK。watchOS 默认使用系统 URLSession，其他 Apple 目标可通过 `--net_native_downloads=y` 使用同一后端。两种构建的播放、网络探测和转码接口相同。直接集成通过 `xmake install` 导出的 URLSession 构建时，消费者需定义 `NXR_NET_NATIVE_DOWNLOADS`，通过 xmake 的 `add_deps("audio")` 集成时会自动继承该定义。未选择原生设备实现的构建仍可通过 `AudioMixer::Render()` 输出 PCM 给宿主。
+交叉构建时，`--audio_ffmpeg_root` 应指向对应平台、架构和部署版本的库。使用 libcurl 的构建可用 `--libcurl_root` 指定同一目标的 SDK，该 SDK 需启用 c-ares 作为 DNS 解析器。watchOS 默认使用系统 URLSession，其他 Apple 目标可通过 `--net_native_downloads=y` 使用同一后端。两种构建的播放、网络探测和转码接口相同。直接集成通过 `xmake install` 导出的 URLSession 构建时，消费者需定义 `NXR_NET_NATIVE_DOWNLOADS`，通过 xmake 的 `add_deps("audio")` 集成时会自动继承该定义。未选择原生设备实现的构建仍可通过 `AudioMixer::Render()` 输出 PCM 给宿主。
 
-设备故障测试会模拟驱动报错、停止回调、重试耗尽和关闭期间取消恢复。`audio_http_test` 通过本机 HTTP 夹具验证限速起播、卡顿续播、末段重试、Range 回退、跳转、内容变更和取消。测试还会验证整文件缓存达到上限时拒绝新增缓存，关闭读取器后归还容量。可通过 `AUDIO_TEST_PYTHON` 指定 Python 3。附加设备检查可运行 `xmake run audio_tests --device`，或用 `xmake run audio_tests --soak 180` 持续运行静音混音并输出计数。
+设备故障测试会模拟驱动报错、停止接收 PCM、重试耗尽和关闭期间取消恢复。设备监控以驱动缓冲区填充或实际写入为进展依据。`audio_http_test` 通过本机 HTTP 夹具验证限速起播、卡顿续播、末段重试、Range 回退、跳转、内容变更和取消。测试还会验证整文件缓存达到上限时拒绝新增缓存，关闭读取器后归还容量。可通过 `AUDIO_TEST_PYTHON` 指定 Python 3。附加设备检查可运行 `xmake run audio_tests --device`，或用 `xmake run audio_tests --soak 180` 持续运行静音混音并输出计数。
 
 配置目标平台后，用 `xmake build audio_playback_smoke` 链接公开播放接口。直接运行检查内存 WAV 的混音信号和最终帧，传入 `--device` 检查默认设备的静音播放，传入 `--url URL` 检查短 HTTP(S) 音频。移动端在已配置平台音频会话的宿主中运行设备检查。
 
 使用自带的 FFmpeg SDK 打包时需核对实际二进制的构建配置、许可证和传递动态依赖。`xmake install` 导出的音频静态库由宿主链接，宿主还需分发所选 FFmpeg 构建使用的动态库。xmake 的 FFmpeg 依赖使用动态库并关闭 GPL 组件。官方发布指南还说明了非自由组件、动态链接和发行材料的要求。[FFmpeg 发行与许可证说明](https://ffmpeg.org/legal.html)
+
+`audio_playback_smoke --file` 验证写入并异步播放中文路径的 WAV 文件。tvOS 26 模拟器已用关闭 FFmpeg 内置 I/O 协议的 SDK 通过这项回归及原生设备输出测试。
+
+Alpine Linux ARM64 虚拟机使用系统 FFmpeg、libcurl 和 ALSA 通过离线、HTTP、设备恢复及虚拟 PCM 输出回归。Android API 21 ARM64 模拟器通过内存、文件、HTTP 播放与 OpenSL ES 输出回归。iOS 18、tvOS 18 和 visionOS 2.0 的 ARM64 验收程序通过外部静态 FFmpeg SDK 链接检查。
 
 ### 当前验收结果
 

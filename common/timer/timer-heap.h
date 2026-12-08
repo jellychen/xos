@@ -77,9 +77,17 @@ private:
     /**
      * @brief Borrowed slots, reserved positions, and the number of occupied positions.
      */
-    const TimerStorage&    storage_;
+    const TimerStorage& storage_;
+
+    /**
+     * @brief Indexed storage for heap entries, with positions mirrored in timer metadata.
+     */
     std::deque<TimerIndex> entries_;
-    TimerIndex             size_ = 0;
+
+    /**
+     * @brief Number of live heap entries.
+     */
+    TimerIndex size_ = 0;
 };
 
 }  // namespace XOS::Common::Detail

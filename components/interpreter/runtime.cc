@@ -628,6 +628,119 @@ Object Runtime::ResolveObject(std::string_view name, const ObjectHandle* target)
 }
 
 /**
+ * @brief Check a global name without reading its value or invoking a getter.
+ * @param name Global property name.
+ * @return True if the current global owns the property.
+ */
+bool Runtime::HasOwnGlobal(std::string_view name) {
+    /**
+     * @brief Context and result of V8's own-property check.
+     */
+    ContextScope scope(*this);
+    bool         found;
+    if (!scope.context_->Global()
+             ->HasOwnProperty(scope.context_, MakeString(isolate_, name))
+             .To(&found)) {
+        throw std::runtime_error(scope.DescribeError(name, "could not inspect JavaScript global"));
+    }
+    return found;
+}
+
+/**
+ * @brief Stage method adapters on a shallow copy and publish it as a single binding.
+ * @param name Configurable global object to replace.
+ * @param methods Borrowed method names to observe.
+ * @param observer Native callback moved into the staged adapters.
+ */
+void Runtime::ObserveGlobalMethods(
+    std::string_view                  name,
+    std::span<const std::string_view> methods,
+    MethodObserver                    observer) {
+    /**
+     * @brief Entered context, destination and current flags of the global property.
+     */
+    ContextScope scope(*this);
+    const auto   context     = scope.context_;
+    const auto   global      = context->Global();
+    const auto   key         = MakeString(isolate_, name);
+    const auto   globalFlags = global->GetPropertyAttributes(context, key);
+    if (globalFlags.IsNothing() || (globalFlags.FromJust() & v8::DontDelete)) {
+        throw std::runtime_error(
+            "JavaScript global is already installed or reserved: " + std::string(name));
+    }
+
+    /**
+     * @brief Original receiver and private copy with the same properties and prototype.
+     */
+    const auto value = RequireLocal(global->Get(context, key));
+    if (!value->IsNullOrUndefined() && (!value->IsObject() || value->IsProxy())) {
+        throw std::runtime_error(
+            "expected an ordinary JavaScript global object: " + std::string(name));
+    }
+    const auto original = value->IsObject() ? value.As<v8::Object>() : v8::Object::New(isolate_);
+    const auto copy     = original->Clone();
+    const auto receiver = RetainHandle(original);
+
+    /**
+     * @brief Callback storage stays private until the replacement is visible.
+     */
+    CallbackList pending;
+    const auto   observe = std::make_shared<MethodObserver>(std::move(observer));
+    for (const auto method : methods) {
+        /**
+         * @brief Original callable retained for forwarding this method's unconverted arguments.
+         */
+        const auto property = MakeString(isolate_, method);
+        const auto item     = RequireLocal(original->Get(context, property));
+        const auto callable = item->IsFunction() ? RetainHandle(item) : nullptr;
+        const auto function = MakeFunction(
+            context,
+            property,
+            pending,
+            [this, receiver, callable, observe, method = std::string(method)](
+                const CallInfo& info) {
+                if (callable) {
+                    /**
+                     * @brief Original arguments passed to V8 without copying their values.
+                     */
+                    std::vector<v8::Local<v8::Value>> arguments(info.Length());
+                    for (int index = 0; index < info.Length(); ++index) {
+                        arguments[index] = info[index];
+                    }
+                    RequireLocal(OpenObject(callable).As<v8::Function>()->Call(
+                        isolate_->GetCurrentContext(),
+                        OpenObject(receiver),
+                        info.Length(),
+                        arguments.data()));
+                }
+                (*observe)(method, info);
+            });
+
+        /**
+         * @brief Preserve each observed method's original enumerability.
+         */
+        const auto flags = original->GetPropertyAttributes(context, property);
+        if (flags.IsNothing()) {
+            throw std::runtime_error("could not inspect JavaScript method: " + std::string(method));
+        }
+        DefineBinding(
+            context,
+            copy,
+            property,
+            function,
+            static_cast<v8::PropertyAttribute>(flags.FromJust() & v8::DontEnum));
+    }
+    DefineBinding(
+        context,
+        global,
+        key,
+        copy,
+        static_cast<v8::PropertyAttribute>(
+            kBindingAttributes | (globalFlags.FromJust() & v8::DontEnum)));
+    callbacks_.splice(callbacks_.end(), pending);
+}
+
+/**
  * @brief Retain the object selected by a script or a property access.
  * @param value Local handle in the current context.
  * @return C++ handle whose persistent object is cleared during runtime teardown.

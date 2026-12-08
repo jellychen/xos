@@ -122,7 +122,7 @@ Result<void> CheckWintun(const std::filesystem::path& dll) {
         .address_     = std::string(Benchmark::kLocalAddress) + "/30",
         .driver_path_ = dll,
     };
-    auto network = VirtualNetwork::Open(options);
+    auto network = AsyncVirtualNetwork::Open(options);
     if (!network) {
         return Result<void>::Failure(network.GetError());
     }

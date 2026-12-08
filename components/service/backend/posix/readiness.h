@@ -44,11 +44,17 @@ public:
 };
 
 /**
- * @brief Construct the platform readiness queue.
+ * @brief Construct the native epoll or kqueue readiness queue.
  * @return Owned readiness queue.
  * @throws std::system_error If opening the native queue fails.
  */
-[[nodiscard]] std::unique_ptr<Readiness> CreateReadiness();
+[[nodiscard]] std::unique_ptr<Readiness> CreateNativeReadiness();
+
+/**
+ * @brief Construct the portable POSIX readiness queue.
+ * @return Owned poll queue.
+ */
+[[nodiscard]] std::unique_ptr<Readiness> CreatePollReadiness();
 
 }  // namespace XOS::Service::Detail
 

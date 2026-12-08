@@ -15,6 +15,7 @@ exec xvfb-run -a -s '-noreset -screen 0 1600x1000x24' bash -eu -c '
     setxkbmap -layout us -option compose:ralt
     "$@" --native-x11-input
 
+    export XCOMPOSEFILE="$PWD/benchmark/ui/tests/wayland-native.xcompose"
     export XDG_RUNTIME_DIR
     XDG_RUNTIME_DIR=$(mktemp -d)
     export WAYLAND_DISPLAY=nxr-input-test
@@ -74,6 +75,10 @@ exec xvfb-run -a -s '-noreset -screen 0 1600x1000x24' bash -eu -c '
     xdotool key ctrl+z
     await_stage compose
     xdotool key Multi_key apostrophe e
+    await_stage compose-long
+    xdotool key Multi_key o x
+    await_stage undo-compose
+    xdotool key ctrl+z
     await_stage switch
     xdotool key Multi_key apostrophe Tab e
     await_stage word

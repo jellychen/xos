@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_VERIFY_H
 #define XOS_CRYPTO_VERIFY_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_SIGNATURE && XOS_CRYPTO_HAS_HASH
 #include "hash.h"
 #include "signature.h"
 
@@ -53,5 +56,6 @@ private:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

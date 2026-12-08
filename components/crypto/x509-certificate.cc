@@ -6,7 +6,9 @@
 #include "x509-certificate.h"
 
 #include "key-access.h"
+#if XOS_CRYPTO_HAS_HASH
 #include "hash.h"
+#endif
 
 #include <array>
 #include <ctime>
@@ -358,6 +360,7 @@ std::string X509Certificate::ToString() const {
     return Text(bio.get());
 }
 
+#if XOS_CRYPTO_HAS_HASH
 /**
  * @brief Digests the DER certificate and formats an uppercase fingerprint.
  * @param digest Digest name.
@@ -376,6 +379,7 @@ std::string X509Certificate::Fingerprint(std::string_view digest) const {
     }
     return text;
 }
+#endif
 
 /**
  * @brief Renders the notBefore field.

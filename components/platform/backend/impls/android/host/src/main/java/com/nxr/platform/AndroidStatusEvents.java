@@ -35,9 +35,10 @@ final class AndroidStatusEvents {
     private static final int CLIPBOARD = 9, USB = 10, AUDIO_DEVICES = 11;
 
     private static final int CAMERAS = 12, INPUT_DEVICES = 13, NETWORK_INTERFACES = 14;
+    private static final int INPUT_METHOD = 15;
 
     private static final int REFRESH = 0, CLOCK_ADJUSTED = 1, INVALIDATED = 2;
-    private static final Watch[] watches = new Watch[NETWORK_INTERFACES + 1];
+    private static final Watch[] watches = new Watch[INPUT_METHOD + 1];
 
     private AndroidStatusEvents() {}
 
@@ -131,8 +132,9 @@ final class AndroidStatusEvents {
                 if (watches[topic] != this) {
                     return;
                 }
-                if (topic == CLIPBOARD) {
-                    AndroidPeripherals.clipboardChanged();
+                if (topic == CLIPBOARD && !AndroidPeripherals.clipboardChanged(clipboard)) {
+                    // The notification proves a change even if the process lost access before reading it.
+                    reason = INVALIDATED;
                 }
                 PlatformBackendProvider.nativeStatusChanged(topic, reason);
             }
@@ -195,6 +197,10 @@ final class AndroidStatusEvents {
                     break;
                 case NETWORK_INTERFACES:
                     networkInterfaces();
+                    break;
+                case INPUT_METHOD:
+                    content(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
+                            false, REFRESH);
                     break;
                 case AUDIO_DEVICES:
                     audioDevices();

@@ -11,6 +11,50 @@
 static const char kAsset[] = "/bin/external-data";
 static const char kProgram[] = "/bin/external";
 
+static int CheckMappingReuse(void) {
+    char* mapping = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapping == MAP_FAILED) {
+        return 10;
+    }
+    // Pipe transfers exercise both checked kernel copy directions across a page boundary.
+    char* split = mapping + 4095;
+    int ends[2];
+    split[0] = 'a';
+    split[1] = 'b';
+    if (pipe(ends) != 0 || write(ends[1], split, 2) != 2) {
+        return 11;
+    }
+    split[0] = split[1] = 0;
+    if (read(ends[0], split, 2) != 2 || split[0] != 'a' || split[1] != 'b' ||
+        close(ends[0]) != 0 || close(ends[1]) != 0 || munmap(mapping, 8192) != 0) {
+        return 12;
+    }
+
+    // Repeat at the same virtual address and reuse the child's process slot and ASID.
+    for (char pattern = 1; pattern <= 12; ++pattern) {
+        volatile char* renewed = mmap(
+            0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (renewed != mapping || renewed[0] != 0) {
+            return 13;
+        }
+        renewed[0] = pattern;
+        pid_t child = fork();
+        if (child == 0) {
+            if (renewed[0] != pattern) {
+                _exit(14);
+            }
+            renewed[0] = 0;
+            _exit(renewed[0] != 0 ? 15 : 0);
+        }
+        int status;
+        if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status) ||
+            WEXITSTATUS(status) != 0 || renewed[0] != pattern || munmap(mapping, 4096) != 0) {
+            return 16;
+        }
+    }
+    return 0;
+}
+
 static int CheckMapping(void) {
     const int file = open(kAsset, O_RDONLY);
     struct stat attributes;
@@ -66,6 +110,10 @@ _Noreturn void _start(int argc, char** argv, char** envp) {
     const int status = CheckMapping();
     if (status != 0) {
         _exit(status);
+    }
+    const int reuse = CheckMappingReuse();
+    if (reuse != 0) {
+        _exit(reuse);
     }
 
     char argument[] = "fault";

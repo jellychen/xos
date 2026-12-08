@@ -33,6 +33,7 @@ public:
 
     /**
      * @brief Prevent registrations and an active notification from being copied.
+     * @param other Observer list that would otherwise be copied.
      */
     ObserverList(const ObserverList& other) = delete;
 

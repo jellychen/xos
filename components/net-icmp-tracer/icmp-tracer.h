@@ -30,15 +30,16 @@ using TraceCompletion = std::function<void(TraceResult)>;
 [[nodiscard]] TraceResult Trace(std::string_view destination, const TraceOptions& options = {});
 
 /**
- * @brief Resolve and trace a destination on a worker thread when supported.
+ * @brief Resolve and trace a destination using the shared asynchronous I/O loop.
  * @param destination Hostname or unicast IP address copied before returning.
  * @param completion Owned callback invoked exactly once for a successful submission.
  * @param options Probe options copied before returning.
- * @return True if the callback was accepted. False if the callback is empty.
- * @details The callback runs on the worker, or inline on a platform without a backend.
- *          Its captures must remain valid until it runs. On a platform without a backend,
- *          the callback receives the same result that Trace would return.
- * @throws std::system_error If the worker cannot be started.
+ * @return True if accepted. False if the callback is empty or the worker pool cannot admit it.
+ * @details A valid native request usually completes on the I/O loop. Local validation,
+ *          unsupported builds and hostname resolution failures may complete elsewhere.
+ *          The callback must return promptly and its captures must remain valid until it runs.
+ *          Rejected submissions do not invoke the callback.
+ * @throws std::system_error If the event loop or name resolver cannot start.
  * @throws std::bad_alloc If the input cannot be copied.
  */
 [[nodiscard]] bool TraceAsync(

@@ -24,10 +24,8 @@ std::error_code Unsupported() noexcept {
  * @brief Reject opening a file when the platform has no backend.
  * @return operation_not_supported.
  */
-Result<File::Native, std::error_code> OpenRegularFile(
-    const std::filesystem::path&,
-    FileOpenOptions,
-    bool) noexcept {
+Result<File::Native, std::error_code>
+OpenRegularFile(const std::filesystem::path&, FileOpenOptions, bool) noexcept {
     return Result<File::Native, std::error_code>::Failure(Unsupported());
 }
 

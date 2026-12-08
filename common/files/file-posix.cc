@@ -39,7 +39,7 @@ static_assert(sizeof(off_t) >= sizeof(std::int64_t));
 /**
  * @brief The number of microseconds in a second and nanoseconds in a microsecond.
  */
-constexpr std::int64_t kMicrosecondsPerSecond = 1'000'000;
+constexpr std::int64_t kMicrosecondsPerSecond     = 1'000'000;
 constexpr std::int64_t kNanosecondsPerMicrosecond = 1'000;
 
 /**
@@ -93,9 +93,9 @@ std::optional<FileTime> ConvertTimestamp(std::int64_t seconds, std::int64_t nano
  * @return Native timestamp, or an empty value if time_t cannot represent it.
  */
 std::optional<timespec> MakeNativeTimestamp(FileTime time) noexcept {
-    const auto count = time.time_since_epoch().count();
-    auto seconds     = count / kMicrosecondsPerSecond;
-    auto fraction    = count % kMicrosecondsPerSecond;
+    const auto count    = time.time_since_epoch().count();
+    auto       seconds  = count / kMicrosecondsPerSecond;
+    auto       fraction = count % kMicrosecondsPerSecond;
     if (fraction < 0) {
         --seconds;
         fraction += kMicrosecondsPerSecond;
@@ -103,8 +103,8 @@ std::optional<timespec> MakeNativeTimestamp(FileTime time) noexcept {
     if (!std::in_range<time_t>(seconds)) {
         return std::nullopt;
     }
-    return timespec{static_cast<time_t>(seconds),
-                    static_cast<long>(fraction * kNanosecondsPerMicrosecond)};
+    return timespec{
+        static_cast<time_t>(seconds), static_cast<long>(fraction * kNanosecondsPerMicrosecond)};
 }
 #endif
 
@@ -274,29 +274,31 @@ Result<std::int64_t, std::error_code> GetNativeFileLength(File::Native handle) n
  * @return Metadata for the opened object, or a native query or conversion error.
  */
 Result<FileInfo, std::error_code> GetNativeFileInfo(File::Native handle) noexcept {
-    using Metadata = Result<FileInfo, std::error_code>;
+    using Metadata        = Result<FileInfo, std::error_code>;
     const auto descriptor = static_cast<int>(handle);
-    const auto overflow = std::make_error_code(std::errc::value_too_large);
+    const auto overflow   = std::make_error_code(std::errc::value_too_large);
 #if defined(SYS_statx) && defined(AT_EMPTY_PATH) && defined(STATX_BTIME)
     constexpr unsigned kRequired = STATX_SIZE | STATX_ATIME | STATX_MTIME;
-    struct statx extended{};
+    struct statx       extended{};
     if (RetryInterrupted([&] {
-            return syscall(SYS_statx, descriptor, "", AT_EMPTY_PATH,
-                           kRequired | STATX_BTIME, &extended);
-        }) == 0 && (extended.stx_mask & kRequired) == kRequired) {
+            return syscall(
+                SYS_statx, descriptor, "", AT_EMPTY_PATH, kRequired | STATX_BTIME, &extended);
+        }) == 0 &&
+        (extended.stx_mask & kRequired) == kRequired) {
         if (!std::in_range<std::int64_t>(extended.stx_size)) {
             return Metadata::Failure(overflow);
         }
-        FileInfo info{.size_ = static_cast<std::int64_t>(extended.stx_size),
-                      .last_accessed_ = ConvertTimestamp(
-                          extended.stx_atime.tv_sec, extended.stx_atime.tv_nsec),
-                      .last_modified_ = ConvertTimestamp(
-                          extended.stx_mtime.tv_sec, extended.stx_mtime.tv_nsec),
-                      .creation_time_ = std::nullopt};
+        FileInfo info{
+            .size_ = static_cast<std::int64_t>(extended.stx_size),
+            .last_accessed_ =
+                ConvertTimestamp(extended.stx_atime.tv_sec, extended.stx_atime.tv_nsec),
+            .last_modified_ =
+                ConvertTimestamp(extended.stx_mtime.tv_sec, extended.stx_mtime.tv_nsec),
+            .creation_time_ = std::nullopt};
         const bool hasCreationTime = (extended.stx_mask & STATX_BTIME) != 0;
         if (hasCreationTime) {
-            info.creation_time_ = ConvertTimestamp(
-                extended.stx_btime.tv_sec, extended.stx_btime.tv_nsec);
+            info.creation_time_ =
+                ConvertTimestamp(extended.stx_btime.tv_sec, extended.stx_btime.tv_nsec);
         }
         if (!info.last_accessed_ || !info.last_modified_ ||
             (hasCreationTime && !info.creation_time_)) {
@@ -320,10 +322,11 @@ Result<FileInfo, std::error_code> GetNativeFileInfo(File::Native handle) noexcep
     const auto& accessed = status.st_atim;
     const auto& modified = status.st_mtim;
 #endif
-    FileInfo info{.size_ = static_cast<std::int64_t>(status.st_size),
-                  .last_accessed_ = ConvertTimestamp(accessed.tv_sec, accessed.tv_nsec),
-                  .last_modified_ = ConvertTimestamp(modified.tv_sec, modified.tv_nsec),
-                  .creation_time_ = std::nullopt};
+    FileInfo info{
+        .size_          = static_cast<std::int64_t>(status.st_size),
+        .last_accessed_ = ConvertTimestamp(accessed.tv_sec, accessed.tv_nsec),
+        .last_modified_ = ConvertTimestamp(modified.tv_sec, modified.tv_nsec),
+        .creation_time_ = std::nullopt};
     if (!info.last_accessed_ || !info.last_modified_) {
         return Metadata::Failure(overflow);
     }
@@ -347,12 +350,10 @@ Result<FileInfo, std::error_code> GetNativeFileInfo(File::Native handle) noexcep
  * @param lastModified Wall-clock content modification time.
  * @return Empty status, a range error, unsupported, or a native filesystem error.
  */
-std::error_code SetNativeFileTimes(
-    File::Native handle,
-    FileTime lastAccessed,
-    FileTime lastModified) noexcept {
+std::error_code
+SetNativeFileTimes(File::Native handle, FileTime lastAccessed, FileTime lastModified) noexcept {
 #if defined(UTIME_OMIT)
-    const auto access = MakeNativeTimestamp(lastAccessed);
+    const auto access       = MakeNativeTimestamp(lastAccessed);
     const auto modification = MakeNativeTimestamp(lastModified);
     if (!access || !modification) {
         return std::make_error_code(std::errc::value_too_large);

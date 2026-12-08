@@ -70,6 +70,23 @@ enum class ThreadState {
  */
 struct Thread {
     /**
+     * @brief Logical worker CPU currently holding this context, or zero.
+     */
+    unsigned leased_cpu_;
+    /**
+     * @brief True for a synchronous exception published by a secondary CPU.
+     */
+    bool remote_trap_;
+    /**
+     * @brief ESR_EL1 captured by the secondary CPU at the user exception.
+     */
+    uint64_t remote_syndrome_;
+    /**
+     * @brief FAR_EL1 captured on the secondary CPU before migrating to CPU 0.
+     */
+    uintptr_t remote_fault_;
+
+    /**
      * @brief Saved EL0 registers and exception return state.
      */
     UserContext frame_;

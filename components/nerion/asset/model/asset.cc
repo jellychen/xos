@@ -1,9 +1,10 @@
 /**
  * @file asset.cc
- * @brief Finds and edits the morph targets of an imported model instance.
+ * @brief Control authored material choices and Morph targets of an imported model.
  */
 
 #include "asset.h"
+#include "material-variant-set.h"
 #include "../../renderable/line.h"
 #include "../../renderable/points.h"
 #include "../../scene/mesh.h"
@@ -54,6 +55,56 @@ std::vector<std::shared_ptr<Primitive>> FindMorphPrimitives(const std::shared_pt
 }
 
 }  // namespace
+
+/**
+ * @brief Borrow the variant labels from the loader-owned asset data.
+ * @return Authored order of labels, or an empty span for assets without variants.
+ */
+std::span<const std::string> ModelAsset::MaterialVariantNames() const noexcept {
+    return material_variants_ ? material_variants_->Names() : std::span<const std::string>{};
+}
+
+/**
+ * @brief Apply the indexed choice to the imported scene.
+ * @param index Zero-based authored variant index.
+ * @return True when it exists and was applied to the bound primitives.
+ */
+bool ModelAsset::SelectMaterialVariant(std::size_t index) const {
+    if (index >= MaterialVariantNames().size()) {
+        return false;
+    }
+    material_variants_->Apply(index);
+    return true;
+}
+
+/**
+ * @brief Find a unique case-sensitive label before changing material state.
+ * @param name Authored display label.
+ * @return Whether exactly one choice matched and was applied.
+ */
+bool ModelAsset::SelectMaterialVariant(std::string_view name) const {
+    const auto names = MaterialVariantNames();
+    std::optional<std::size_t> selected;
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        if (names[index] == name) {
+            // Labels can repeat. The caller can still choose either authored index explicitly.
+            if (selected) {
+                return false;
+            }
+            selected = index;
+        }
+    }
+    return selected && SelectMaterialVariant(*selected);
+}
+
+/**
+ * @brief Reapply the original material to each primitive bound to the variant set.
+ */
+void ModelAsset::ResetMaterialVariant() const {
+    if (material_variants_) {
+        material_variants_->Apply(std::nullopt);
+    }
+}
 
 /**
  * @brief Return imported triangle primitives with morph targets.

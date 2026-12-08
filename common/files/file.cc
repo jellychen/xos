@@ -79,7 +79,10 @@ std::error_code ValidateRange(std::int64_t start, std::size_t count) noexcept {
  */
 template <class Byte, class Operation>
 FileTransfer TransferBuffer(
-    File::Native handle, std::int64_t offset, std::span<Byte> buffer, Operation operation,
+    File::Native    handle,
+    std::int64_t    offset,
+    std::span<Byte> buffer,
+    Operation       operation,
     std::error_code noProgress) noexcept {
     FileTransfer progress;
     while (!buffer.empty()) {
@@ -187,8 +190,9 @@ Result<File, std::error_code> File::OpenWithSharing(
     }
 #endif
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
-    const auto               opened = Detail::OpenRegularFile(path, options, shareWrite);
-    const bool writeAttributes = options.write_attributes_ || options.access_ == FileAccess::WRITE ||
+    const auto               opened          = Detail::OpenRegularFile(path, options, shareWrite);
+    const bool               writeAttributes = options.write_attributes_ ||
+                                 options.access_ == FileAccess::WRITE ||
                                  options.access_ == FileAccess::READ_WRITE;
     return opened ? Opened::Success(File(opened.GetValue(), options.access_, writeAttributes))
                   : Opened::Failure(opened.GetError());
@@ -241,8 +245,7 @@ Result<File, std::error_code> File::Duplicate() const noexcept {
     }
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     const auto               copy = Detail::DuplicateNativeFile(handle_);
-    return copy ? Duplicated::Success(
-                      File(copy.GetValue(), access_, write_attributes_, position_))
+    return copy ? Duplicated::Success(File(copy.GetValue(), access_, write_attributes_, position_))
                 : Duplicated::Failure(copy.GetError());
 }
 
@@ -359,8 +362,8 @@ FileTransfer File::ReadBestEffort(std::span<std::uint8_t> output) noexcept {
  * @param output Borrowed writable storage.
  * @return Transferred count and any terminal read failure.
  */
-FileTransfer File::ReadAtBestEffort(
-    std::int64_t offset, std::span<std::uint8_t> output) const noexcept {
+FileTransfer File::ReadAtBestEffort(std::int64_t offset, std::span<std::uint8_t> output)
+    const noexcept {
     if (const auto error = ValidateRead(offset, output.size())) {
         return {.error_ = error};
     }
@@ -391,8 +394,8 @@ FileTransfer File::WriteBestEffort(std::span<const std::uint8_t> input) noexcept
  * @param input Borrowed bytes to write.
  * @return Transferred count and any terminal write failure.
  */
-FileTransfer File::WriteAtBestEffort(
-    std::int64_t offset, std::span<const std::uint8_t> input) const noexcept {
+FileTransfer File::WriteAtBestEffort(std::int64_t offset, std::span<const std::uint8_t> input)
+    const noexcept {
     if (const auto error = ValidateWrite(offset, input.size())) {
         return {.error_ = error};
     }
@@ -406,13 +409,18 @@ FileTransfer File::WriteAtBestEffort(
  * @return Transferred count and any terminal write failure.
  */
 FileTransfer File::WriteValidatedBestEffort(
-    std::int64_t offset, std::span<const std::uint8_t> input) const noexcept {
+    std::int64_t                  offset,
+    std::span<const std::uint8_t> input) const noexcept {
     if (input.empty()) {
         return {};
     }
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
-    return TransferBuffer(handle_, offset, input, Detail::WriteNativeFileAt,
-                          std::make_error_code(std::errc::io_error));
+    return TransferBuffer(
+        handle_,
+        offset,
+        input,
+        Detail::WriteNativeFileAt,
+        std::make_error_code(std::errc::io_error));
 }
 
 /**

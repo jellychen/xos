@@ -72,11 +72,31 @@ struct TraceState {
     const std::int64_t process_;
 
     // The mutex protects the record contents and all ring cursors. Ring size never changes.
-    mutable std::mutex      mutex_;
+
+    /**
+     * @brief Serializes ring access, snapshots, and updates to overwrite accounting.
+     */
+    mutable std::mutex mutex_;
+
+    /**
+     * @brief Fixed-size backing storage for recorded events.
+     */
     std::vector<TraceEvent> ring_;
-    std::size_t             next_        = 0;
-    std::size_t             count_       = 0;
-    std::int64_t            overwritten_ = 0;
+
+    /**
+     * @brief Slot used for the next append, wrapping at the end of the ring.
+     */
+    std::size_t next_ = 0;
+
+    /**
+     * @brief Number of records currently available to snapshot.
+     */
+    std::size_t count_ = 0;
+
+    /**
+     * @brief Cumulative number of records replaced after the ring filled.
+     */
+    std::int64_t overwritten_ = 0;
 };
 
 /**

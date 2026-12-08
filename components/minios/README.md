@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 freestanding C++20 和各架构的启动汇编。各目标默认以 **8 MiB 客体 RAM** 在 QEMU 启动。AArch64 是首个具备 EL0 用户态、抢占调度、虚拟内存、磁盘文件系统和网络的目标。内核与只读系统镜像独立构建，用户态 Shell 可以从系统镜像按路径启动静态 ELF。
+MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 freestanding C++20 和各架构的启动汇编。各目标通常以 **8 MiB 虚拟机 RAM** 在 QEMU 启动。AArch64 读取设备树并启用所有可用 CPU，启动器会在 CPU 数量需要时增加 RAM。AArch64 是首个具备 EL0 用户态、抢占调度、虚拟内存、磁盘文件系统和网络的目标。内核与只读系统镜像独立构建，用户态 Shell 可以从系统镜像按路径启动静态 ELF。
 
 项目参考 vibeOS 的单体内核分层、静态 ELF 装载、用户指针检查、一次性调度定时器、网络协议分层和传输定时器，以及交替提交的磁盘镜像。MiniOS 使用固定容量资源池，提供原生 POSIX 运行库和可执行静态 musl 程序的 Linux AArch64 ABI。 [vibeOS 源码](https://github.com/DimitriFourny/vibeOS) · [调度器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/sched/mod.rs) · [ELF 装载器](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/proc/elf.rs) · [进程启动](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/proc/spawn.rs) · [磁盘格式](https://github.com/DimitriFourny/vibeOS/blob/main/libs/fs/src/lib.rs) · [网络栈](https://github.com/DimitriFourny/vibeOS/blob/main/libs/net/src/stack.rs) · [TCP](https://github.com/DimitriFourny/vibeOS/blob/main/libs/net/src/tcp.rs)
 
@@ -13,13 +13,16 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 每个目标拥有自己的 `arch/<ARCH>/boot.S` 和 `config.mk`。板级硬件放在 `arch/` 和 `drivers/`，调度、信号及 ELF 装载位于 `process/`，AArch64 用户 ABI 适配位于 `compat/aarch64/`，文件系统和协议栈分别位于 `fs/` 和 `net/`。源码统一以 `components/minios` 为 include 根，项目头文件使用 `arch/platform.h` 这样的根目录相对路径。七个非 AArch64 目标当前可进入内核串口 Shell，沿用原有中断驱动和诊断用 RAM 文件系统。
 
+八个目标共用固定时间的页槽分配和回收、分配时清零，以及前台内核的一次性定时器等待。串口进入 `mini>` 后运行 `sleep 120` 可验证定时器到期唤醒。Arm 使用 SP804 或通用定时器，PC 使用 PIT，MIPS Malta 使用 CP0 Count／Compare。休眠期间 CPU 通过中断唤醒，短计数器可以分段覆盖较长等待。
+
 ## AArch64 功能
 
-- **进程与线程**。装载静态 AArch64 ELF，进程分别拥有页表和描述符表。启动子进程及复制描述符时，共享底层打开对象和文件偏移。线程共享进程地址空间，各有自己的寄存器、带保护页的栈及 `errno`。同一个 CPU 以一次性定时器作抢占式轮转调度。AArch64 在线程切换时保存和恢复 V0–V31、FPCR、FPSR。新 pthread 继承创建者的浮点环境，`execve` 重置浮点环境。浮点寄存器的所有权和保存时机参考 Linux arm64。 [Linux arm64 FPSIMD](https://github.com/torvalds/linux/blob/master/arch/arm64/kernel/fpsimd.c)
+- **进程与线程**。装载静态 AArch64 ELF，进程分别拥有页表和描述符表。启动子进程及复制描述符时，共享底层打开对象和文件偏移。线程共享进程地址空间，各有自己的寄存器、带保护页的栈及 `errno`。AArch64 按设备树给出的完整硬件亲和性通过 PSCI 启动次级核，并动态分配每核内核栈和调度邮箱。内核通过 GICv3 发送跨簇中断，也支持 GICv2 配置。调度器以每核一次性定时器支持同一进程的线程或独立进程并行运行。CPU 0 统一处理系统调用和设备中断，次级核通过 GIC 软件中断提交上下文。内核修改地址空间或处理可能结束进程的信号前，会先暂停相关次级核。AArch64 在线程切换时保存和恢复 V0–V31、FPCR、FPSR。新 pthread 继承创建者的浮点环境，`execve` 重置浮点环境。浮点寄存器的所有权和保存时机参考 Linux arm64。 [vibeOS GICv3](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/gic/v3.rs) · [Linux arm64 FPSIMD](https://github.com/torvalds/linux/blob/master/arch/arm64/kernel/fpsimd.c) · [Arm PSCI](https://documentation-service.arm.com/static/5f905b78f86e16515cdc1fca#page=43)
 - **虚拟内存**。用户页拥有独立访问权限，EL0 无权读写内核页。ELF 映射执行页与写入页分离。匿名映射使用分配时清零的页，解除映射后回收。非法访问终止对应进程，系统调用先检查用户指针。
-- **文件系统**。用户态支持目录、普通文件、顺序读写、定位、追加、打开后删除、原子重命名与 `fsync`。重命名可以替换现有文件，已打开的旧文件描述符仍保留原 inode。挂载 256 KiB 数据盘时，以两个带 CRC 的快照交替提交，重启后选择最新完整快照。最多 15 个根目录之外的条目，每个可写普通文件最多 4 KiB。独立的 `system.img` 挂载为只读 `/bin`，可枚举文件、读取资产并执行标有执行权限的静态 ELF。镜像上限为 2 MiB。
-- **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls`、`env`、`pwd`、`mkdir` 与 `mv` 随启动镜像提供。Shell 支持 `cd [DIRECTORY]`、引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。
-- **网络**。VirtIO 网卡支持以太网、ARP、IPv4、ICMP Echo、UDP 和 TCP。UDP 和 TCP 均支持回环及阻塞收发。TCP 支持主动和被动连接、独立关闭读写方向、窗口流控、超时重传与 TIME-WAIT。当前采用单段在途发送和固定容量接收环。QEMU user 网络使用静态地址 `10.0.2.15/24`、网关 `10.0.2.2`。演示端口只在宿主机 `127.0.0.1` 上监听。
+- **地址空间切换**。AArch64 为每个进程槽固定分配一个 ASID，切换进程时保留其他进程的 TLB 条目。映射、权限或进程镜像变化时，按对应 ASID 同步失效。系统调用仍检查整个用户缓冲区，再按页复制数据。 [vibeOS 的地址空间切换](https://github.com/DimitriFourny/vibeOS/blob/main/kernel/src/arch/aarch64/mmu.rs)
+- **文件系统**。用户态支持目录、普通文件、符号链接、顺序读写、定位、追加、打开后删除、原子重命名与 `fsync`。重命名可以替换现有文件，已打开的旧文件描述符仍保留原 inode。默认 1 MiB 数据盘使用带 CRC 的双槽快照，支持根目录之外 63 个条目和 256 KiB 总文件数据，单文件可用满剩余容量。独立的 `system.img` 挂载为只读 `/bin`，可枚举文件、读取资产并执行标有执行权限的静态 ELF。系统卷上限为 2 MiB。
+- **用户空间**。独立的 `sh`、`echo`、`cat`、`wc -c`、`ls`、`env`、`pwd`、`mkdir`、`mv` 和 `host` 随启动镜像提供。Shell 支持 `cd [DIRECTORY]`、引号、管道与 `<`、`>`、`>>`，每条管道最多四个程序。串口和图形交互模式提供作业控制。
+- **网络**。VirtIO 网卡支持以太网、ARP、IPv4、ICMP Echo、UDP 和 TCP。UDP 和 TCP 均支持回环及阻塞收发。TCP 支持主动和被动连接、独立关闭读写方向、滑动窗口与 TIME-WAIT。每条连接使用 8 KiB 发送环和 4 KiB 接收环，支持多段在途、乱序重组、零窗口探测、NewReno 多段丢包恢复与按往返时间调整重传间隔。DHCPv4 从网卡获取 IPv4 地址、子网掩码、默认网关和最多两台 DNS 服务器，并以一次性定时器处理续租、重绑定和租约到期。默认 QEMU 网络从 `10.0.2.15/24` 开始分配，网关为 `10.0.2.2`。演示端口只在宿主机 `127.0.0.1` 上监听。 [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html) · [RFC 6298](https://www.rfc-editor.org/rfc/rfc6298.html) · [RFC 6582](https://www.rfc-editor.org/rfc/rfc6582.html)
 
 ## POSIX 运行库范围
 
@@ -27,18 +30,19 @@ MiniOS 是以小于 **10 MB** 为整机镜像预算的类 Unix 系统，使用 f
 
 - 进程和线程提供 `fork`、`posix_spawn`、`execve`、`waitpid`、`getpid`、`getppid`、`_exit`、`sched_yield`、`pthread_create`、`pthread_join` 和 `pthread_exit`。程序启动使用明确的 `argv` 与 `envp`。Spawn 文件动作支持 `addclose`、`adddup2` 和 `addopen`，进程创建属性使用默认值。
 - 信号支持 `sigaction`、`sigprocmask`、`sigpending`、`sigsuspend`、`sigaltstack`、`kill`、`raise`、`pthread_sigmask` 和 `pthread_kill`。信号返回恢复整数及 FP/SIMD 上下文。阻塞读写按 `SA_RESTART` 行为恢复或返回 `EINTR`。管道断开时会发出 `SIGPIPE`。原生运行库和 Linux ABI 支持 `sigqueue`、`sigwait`、`sigwaitinfo` 和 `sigtimedwait`。每个待决队列可保存 32 个实时信号，按编号优先，同一编号按入队顺序交付并保留 `sigval`。 [实时信号与同步等待](https://man7.org/linux/man-pages/man7/signal.7.html)
-- 进程组和会话支持 `setpgid`、`getpgid`、`getpgrp`、`setsid`、`getsid`，以及按组发信号和等待子进程。父进程可通过 `waitpid` 的 `WUNTRACED`、`WCONTINUED` 观察停止和继续。串口可作为控制终端，通过 `tcgetpgrp`、`tcsetpgrp` 和 `tcgetsid` 查询或切换同一会话的前台组。
-- 串口终端提供 `isatty`、`tcgetattr`、`tcsetattr`、`tcdrain` 和 `tcflush`，原生运行库与 Linux AArch64 ABI 共用同一行规程。规范模式支持回显、擦除、整行清除、EOF 和完整行就绪。非规范模式支持 `VMIN`／`VTIME` 的四种组合。启用 `ISIG` 后，串口控制字符可向前台组发送信号。后台读入使用 SIGTTIN，启用 `TOSTOP` 后后台写入使用 SIGTTOU。内置 Shell 启动时沿用它的字符输入模式，终端硬件速率保持 115200。 [termios 接口](https://man7.org/linux/man-pages/man3/termios.3.html)
+- 进程组和会话支持 `setpgid`、`getpgid`、`getpgrp`、`setsid`、`getsid`，以及按组发信号和等待子进程。父进程可通过 `waitpid` 的 `WUNTRACED`、`WCONTINUED` 观察停止和继续。串口和图形伪终端可作为控制终端，通过 `tcgetpgrp`、`tcsetpgrp` 和 `tcgetsid` 查询或切换同一会话的前台组。
+- 串口和伪终端提供 `isatty`、`tcgetattr`、`tcsetattr`、`tcdrain` 和 `tcflush`，原生运行库与 Linux AArch64 ABI 共用同一行规程。规范模式支持回显、擦除、整行清除、EOF 和完整行就绪。非规范模式支持 `VMIN`／`VTIME` 的四种组合。启用 `ISIG` 后，终端控制字符可向前台组发送信号。后台读入使用 SIGTTIN，启用 `TOSTOP` 后后台写入使用 SIGTTOU。内置 Shell 启动时沿用它的字符输入模式，终端硬件速率保持 115200。 [termios 接口](https://man7.org/linux/man-pages/man3/termios.3.html)
+- 内核支持 4 对独立的 Unix98 PTY。原生和静态 musl 程序可使用 `/dev/ptmx`、`/dev/pts/N`、`posix_openpt`、`grantpt`、`unlockpt`、`ptsname_r` 和终端 `ioctl`。PTY 控制会话可通过 `/dev/tty` 打开控制终端。窗口尺寸变化会向前台作业发送 SIGWINCH，主端关闭时会向前台组发送 SIGHUP 和 SIGCONT。 [Linux PTY](https://man7.org/linux/man-pages/man7/pty.7.html)
 - 描述符提供 `dup`、`dup2`、`FD_CLOEXEC`，以及 `fcntl` 的描述符操作和 `F_GETFL`、`F_SETFL`。访问模式和 `O_NONBLOCK`、`O_APPEND` 由同一个打开文件描述共享，`FD_CLOEXEC` 保持每个描述符独立。匿名 `pipe`／`pipe2` 支持阻塞、非阻塞、最后写端关闭后的 EOF、以及 512 字节的原子写入范围。
-- `poll`、`ppoll`、`select` 和 `pselect` 可等待串口、常规文件、管道和 IPv4 socket。`poll` 每次最多检查 32 个条目。`select` 可检查 `FD_SETSIZE` 范围内的集合，遇到无效描述符返回 `EBADF`。`ppoll` 和 `pselect` 在等待时原子地安装临时信号掩码，正常返回或从信号处理程序返回时恢复原掩码。有限超时在收到无关事件后保留原期限。 [POSIX pselect](https://man7.org/linux/man-pages/man3/pselect.3p.html)
+- `poll`、`ppoll`、`select` 和 `pselect` 可等待串口、伪终端、常规文件、管道和 IPv4 socket。`poll` 每次最多检查 32 个条目。`select` 可检查 `FD_SETSIZE` 范围内的集合，遇到无效描述符返回 `EBADF`。`ppoll` 和 `pselect` 在等待时原子地安装临时信号掩码，正常返回或从信号处理程序返回时恢复原掩码。有限超时在收到无关事件后保留原期限。 [POSIX pselect](https://man7.org/linux/man-pages/man3/pselect.3p.html)
 - `clock_gettime` 和 `clock_getres` 提供单调时钟及秒精度的 PL031 实时时钟。`nanosleep` 和 `clock_nanosleep` 支持相对休眠，后者也支持单调绝对期限。线程超时和网络重传共用一个一次性物理定时器，调度时间片使用独立的虚拟定时器。
 - 虚拟内存提供只读和读写的匿名或文件私有 `mmap`，以及 `munmap`。文件映射支持页对齐偏移，关闭描述符后仍有效。最后一个有效文件页的尾部清零，访问完全超出 EOF 的页触发 `SIGBUS`。
-- 文件提供 `open`、`read`、`write`、`pread`、`pwrite`、`truncate`、`ftruncate`、`lseek`、`close`、`mkdir`、`rmdir`、`unlink`、`stat`、`fstat`、`fsync`、`fdatasync`、`opendir`、`readdir` 和 `closedir`。每个进程有自己的工作目录，子进程继承它，`execve` 保留它。支持 `chdir`、`fchdir`、`getcwd`、`openat`、`mkdirat`、`fstatat`、`unlinkat`、`rename` 和 `renameat`。工作目录及目录描述符以 inode 为基准，重命名父目录后仍可使用。文件权限位用于记录元数据。定位 I/O 和截断不移动打开文件描述中的共享偏移，延长后的区间读作零。
+- 文件提供 `open`、`read`、`write`、`pread`、`pwrite`、`truncate`、`ftruncate`、`lseek`、`close`、`mkdir`、`rmdir`、`unlink`、`stat`、`fstat`、`fsync`、`fdatasync`、`opendir`、`readdir` 和 `closedir`。`symlink`、`symlinkat`、`readlink`、`readlinkat`、`lstat` 和 `O_NOFOLLOW` 支持符号链接。每个进程有自己的工作目录，子进程继承它，`execve` 保留它。支持 `chdir`、`fchdir`、`getcwd`、`openat`、`mkdirat`、`fstatat`、`unlinkat`、`rename` 和 `renameat`。工作目录及目录描述符以 inode 为基准，重命名父目录后仍可使用。文件权限位用于记录元数据。定位 I/O 和截断不移动打开文件描述中的共享偏移，延长后的区间读作零。
 - Socket 提供 IPv4 的 `socket`、`bind`、`getsockname`、`getsockopt` 和 `close`。UDP 支持 `sendto`、`recvfrom`、`recv` 和 `read`。TCP 还支持 `connect`、`listen`、`accept`、`send`、`recv`、`read`、`write`、`getpeername` 和 `shutdown`，并支持 `setsockopt(SO_REUSEADDR)`。创建时接受 `SOCK_NONBLOCK`、`SOCK_CLOEXEC`，收发接受 `MSG_DONTWAIT`。TCP 非阻塞连接使用 `poll` 等待，再读 `SO_ERROR` 获取并清除待处理错误。 [Linux connect](https://man7.org/linux/man-pages/man2/connect.2.html) · [共享文件状态标志](https://man7.org/linux/man-pages/man2/F_SETFL.2const.html)
 
-完整 POSIX.1-2024 和运行 CPython 仍是验收目标。符合性还包括标准 C 接口、Shell 与实用程序，当前用例覆盖已实现的运行路径。 [POSIX.1-2024](https://standards.ieee.org/ieee/1003.1/7700/)
+MicroPython 已通过端到端运行验证。完整 POSIX.1-2024 和运行 CPython 仍是验收目标。符合性还包括标准 C 接口、Shell 与实用程序，当前用例覆盖已实现的运行路径。 [POSIX.1-2024](https://standards.ieee.org/ieee/1003.1/7700/)
 
-后续范围包括 Shell 作业表及 `jobs`／`fg`／`bg`、多终端和 PTY、动态链接、完整的线程取消和完整的标准测试套件。网络方面，IPv6、TCP 拥塞控制和乱序重组也还未实现。
+后续范围包括完整的 devpts 目录枚举、动态链接、完整的线程取消和完整的标准测试套件。网络后续范围包括 IPv6、IP 分片重组和 TCP SACK。
 
 ## 静态 musl 用户程序
 
@@ -60,6 +64,42 @@ xmake test-minios --arch=arm64 --musl-sysroot=/path/to/aarch64-musl
 
 同一份信号用例会以原生运行库和 musl 各编译一遍，验证待决掩码、备用信号栈、进程组和停止/继续、`select`／`pselect`／`ppoll` 的返回值和信号掩码，以及实时信号排序、队列耗尽和同步等待。它也分别检查从原生 Shell 创建 Linux 子进程、原生 Shell 用 Linux ELF 替换自身、以及 Linux 程序执行原生 ELF。同一份串口终端用例也会分别针对原生运行库与未修改的 musl 编译运行，检查规范输入、终端信号、非规范超时和后台进程组恢复。测试同时检查系统镜像和数据盘的 10 MB 上限。
 
+## 运行 MicroPython
+
+AArch64 可运行以静态 musl 链接的 MicroPython 1.27.0 Unix minimal 版本。构建启用文件 I/O 和 `sys`，随附的验收会在 QEMU 中运行 `-c`、执行系统镜像中的脚本、导入同目录模块，以及读取和写入 MiniOS 文件。 [MicroPython Unix 构建说明](https://github.com/micropython/micropython/blob/v1.27.0/ports/unix/README.md)
+
+准备 MicroPython 1.27.0 源码、AArch64 musl sysroot 和同架构的 compiler-rt builtins 静态库。构建脚本使用 `CLANG`、`LD_LLD` 和 `LLVM_SIZE` 指定工具。以下命令从仓库根目录运行。
+
+```sh
+python3 components/minios/tools/build-micropython.py \
+  --source /path/to/micropython-1.27.0 \
+  --sysroot /path/to/aarch64-musl \
+  --builtins /path/to/libclang_rt.builtins-aarch64.a \
+  --output components/minios/build/arm64/micropython.elf
+make -C components/minios ARCH=arm64 run-micropython
+```
+
+在 `mini>` 输入 `sh`，然后运行以下命令。当前用 `-X heapsize=64K` 将 GC 堆设为适合 MiniOS 页池的大小。
+
+```text
+sh$ micropython -X heapsize=64K -c "print(6 * 7)"
+42
+```
+
+图形桌面也可以运行同一份解释器。打包后将系统镜像传给桌面启动器，在终端按 F3 后输入上面的 MicroPython 命令。
+
+```sh
+make -C components/minios ARCH=arm64 micropython-image
+make -C components/minios ARCH=arm64 run-desktop SYSTEM_IMAGE=build/arm64/micropython-system.img
+```
+
+用 `micropython-image` 可只打包镜像，通过 `MICROPYTHON_ELF` 可指定已有的静态解释器。以下命令执行集成验收，测试镜像和数据盘按 10 MB 预算检查。
+
+```sh
+python3 benchmark/minios/smoke.py arm64 --desktop \
+  --micropython-elf=components/minios/build/arm64/micropython.elf
+```
+
 ## 构建、启动与验证
 
 依赖支持对应架构的 Clang、ELF 版 LLD、`llvm-objcopy`、GNU Make 和 `qemu-system-*`。AArch64 系统镜像打包和测试使用 Python 3，构建用户 SDK 还需要 `llvm-ar`。可用 `CLANGXX`、`LD_LLD`、`LLVM_OBJCOPY`、`LLVM_AR` 和 `PYTHON` 指定工具路径。
@@ -67,9 +107,25 @@ xmake test-minios --arch=arm64 --musl-sysroot=/path/to/aarch64-musl
 ```sh
 make -C components/minios matrix
 xmake minios --arch=arm64 --system
+SMP=16 xmake minios --arch=arm64 --system
 xmake test-minios
 xmake test-minios --arch=arm64 --network
 ```
+
+QEMU AArch64 启动器默认使用宿主机报告的物理核数，无法读取时使用在线 CPU 数量。`SMP` 可覆盖虚拟 CPU 数量，`GIC=2` 可用于旧版中断控制器配置。`cpus` 显示已上线的逻辑 CPU 数量。当前 AArch64 SMP 支持 QEMU `virt` 平台。 [QEMU Arm virt](https://www.qemu.org/docs/master/system/arm/virt.html)
+
+`--desktop` 在 QEMU arm64 `virt` 上开启 800×600 用户态桌面，并挂载 1 MiB 数据盘。内核通过 `ramfb` 提供帧缓冲，VirtIO 键盘和平板中断唤醒等待输入的桌面进程。桌面使用小块像素缓冲合成变更区域。文件浏览器可打开目录和预览文本，便笺编辑器使用 POSIX 文件 API 将 `/notes.txt` 保存到数据盘。图形终端启动独立的 `/bin/sh` 会话，三个标准流接到同一 PTY 从端。内核控制终端模式与前台进程组，桌面解析 ANSI 光标定位、清屏、前景色、备用屏幕和光标显示控制，并把窗口尺寸和方向键传给应用。终端渲染目前覆盖 ASCII 和一部分 ANSI 控制序列。
+
+桌面参考 Ubuntu 的顶栏、左侧应用栏和应用总览。窗口支持焦点切换、拖动、最小化、最大化、恢复和关闭。 [Ubuntu Desktop](https://ubuntu.com/desktop) · [GNOME 桌面交互](https://help.gnome.org/gnome-help/shell-introduction.html) · [vibeOS 终端核心](https://github.com/DimitriFourny/vibeOS/tree/main/libs/term)
+
+```sh
+xmake minios --arch=arm64 --desktop
+xmake test-minios --arch=arm64 --desktop
+```
+
+从应用栏打开窗口，或按 F1 打开文件浏览器、F2 打开便笺、F3 打开终端。单按 Super 或点击 Apps 打开应用总览，用方向键和 Enter 选择，Esc 返回。Super+Tab 切换应用。Super+↑ 最大化，Super+↓ 恢复或最小化。点击前台应用的图标也可最小化，最小化的终端继续读取 Shell 输出。终端支持前台与后台命令、管道和重定向。Ctrl+C 中断输入或前台命令，Ctrl+Z 暂停前台作业，可用 `fg` 或 `bg` 恢复，Ctrl+D 提交规范模式 EOF 或在空提示符退出 Shell。Shell 退出后可按 Enter 重新启动。便笺支持 US 键盘布局和最多 1024 个 ASCII 字节，Ctrl+S 保存。F10 或顶栏的 Console 返回串口。图形程序由独立静态 ELF `/bin/desktop` 提供，当前窗口均由同一桌面进程管理。显示和输入为 MiniOS 原生 ABI，键鼠和 PTY 输出共用一次阻塞等待。 [QEMU fw_cfg](https://www.qemu.org/docs/master/specs/fw_cfg.html) · [VirtIO 输入设备](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-5030008)
+
+图形终端最多同时打开三个标签，每个标签都有独立的 Shell、工作目录、作业和最多 64 行的屏幕及历史缓冲。点击标题栏的加号或按 Ctrl+Shift+T 新建标签，点击标签或按 Ctrl+PageUp／Ctrl+PageDown 切换，按 Ctrl+Shift+W 关闭当前标签。Shift+PageUp／Shift+PageDown 回看输出，重新输入时回到最新一行。切走标签或最小化窗口后，各会话仍会继续读取输出。
 
 `--system` 同时挂载 VirtIO 网卡和数据盘。内核串口提示符 `mini>` 下输入 `sh`，即可进入用户态提示符 `sh$`。
 
@@ -88,6 +144,22 @@ sh$ pwd
 sh$ exit
 ```
 
+串口和图形 Shell 用独立进程组管理每条管道，并在前台启动时把终端交给对应进程组。Ctrl+Z 挂起前台作业，Ctrl+C 发送 SIGINT。命令末尾的 `&` 启动后台作业。`jobs` 显示状态，`bg %1` 在后台继续，`fg %1` 交还终端并继续，`wait %1` 等待指定作业的结束或暂停。省略 `fg` 和 `bg` 的编号时选择最近的活动作业。退出交互 Shell 时会通知仍活动的作业。 [GNU libc 作业控制](https://sourceware.org/glibc/manual/2.23/html_node/Launching-Jobs.html)
+
+联网时可用 `cat /etc/network` 查询租约，`cat /etc/resolv.conf` 查看系统提供的 DNS 服务器。系统默认提供只读 `/etc`，已有数据盘上的同名目录优先。没有网卡或租约时显示 `unconfigured`，IPv4 回环仍可用。
+
+```text
+sh$ cat /etc/network
+address 10.0.2.15
+netmask 255.255.255.0
+router 10.0.2.2
+sh$ cat /etc/resolv.conf
+nameserver 10.0.2.3
+sh$ host example.org
+```
+
+`host NAME [SERVER [PORT]]` 查询 IPv4 A 记录，识别压缩名称和 CNAME，UDP 响应截断时以 TCP 重试。它使用 VirtIO RNG 生成 DNS 事务号。QEMU 测试可通过 `NETWORK_CIDR`、`NETWORK_GATEWAY`、`NETWORK_DNS` 和 `NETWORK_LEASE` 更改子网、网关、DNS 和初始租约。
+
 在内核串口 Shell 中运行 `posix`，会执行线程、进程、虚拟内存、UDP/TCP 回环和文件系统自检。`net` 在客体端口 7000 回显一个 UDP 数据包，QEMU 将宿主机 `127.0.0.1:17000` 转发到这个端口。`UDP_PORT` 可以覆盖宿主机端口。`tcp` 在客体端口 7002 回显一个 TCP 连接，宿主机默认转发端口为 `127.0.0.1:17002`，可通过 `TCP_PORT` 覆盖。`tcp-connect PORT` 则使用 QEMU 的宿主机别名 `10.0.2.2`，与本机测试服务交换一段 TCP 数据。`disk-save`、`disk-update` 和 `disk-read` 可演示 `fsync`、更新与重启读取。
 
 ```sh
@@ -95,6 +167,28 @@ make -C components/minios run ARCH=x64
 make -C components/minios run-disk ARCH=arm64
 make -C components/minios size-check ARCH=arm64
 ```
+
+### 数据盘与兼容性
+
+默认数据盘为 1 MiB。普通文件和符号链接共享 256 KiB 数据空间。持久化时，内核将已链接文件的数据按 inode 顺序写入备用槽，先刷新文件数据和元数据，再发布并刷新带 CRC 的提交记录。重启时，内核校验两份快照，恢复最近一份完整提交。 [vibeOS 的写时复制提交设计](https://github.com/DimitriFourny/vibeOS/tree/main/libs/fs)
+
+原有的 256 KiB 数据盘仍可按旧格式读写，容量保持 15 个根目录之外的条目和单文件 4 KiB。将旧磁盘镜像扩展至 1 MiB 后挂载，首次修改并成功执行 `fsync` 时提交新格式。旧快照所在的前 290 个扇区会保留，以便在新格式没有完整提交时恢复旧数据。
+
+## AArch64 UEFI 启动
+
+MiniOS 提供 QEMU 直载和 EDK2 固件启动。UEFI 启动器从独立的 GPT/FAT16 EFI 系统分区读取内核和只读系统卷，通过 CRC 检查内核载荷，保存有效设备树并退出 EFI Boot Services。内核经由同一 AArch64 入口接管机器。图形桌面、网络设备和持久化数据盘可以在此启动方式下使用。 [vibeOS 的 EFI 启动器](https://github.com/DimitriFourny/vibeOS/tree/main/boot/efi) · [AArch64 启动约定](https://www.kernel.org/doc/html/latest/arch/arm64/booting.html)
+
+```sh
+make -C components/minios ARCH=arm64 uefi-image
+xmake minios -P . --arch=arm64 --uefi
+xmake minios -P . --arch=arm64 --uefi --desktop
+xmake minios -P . --arch=arm64 --uefi --system
+xmake test-minios -P . --arch=arm64 --uefi --desktop
+```
+
+构建依赖支持 AArch64 COFF 的 Clang 和 `lld-link`，可通过 `LLD_LINK` 指定路径。默认固件名为 `edk2-aarch64-code.fd`，可通过 `UEFI_FIRMWARE` 指定本机固件文件。启动器使用 QEMU `virt,acpi=off` 接收设备树，默认分配 128 MiB 供固件和虚拟机使用。直载启动仍沿用原有内存配置。
+
+`build/arm64/minios-uefi.img` 包含 `EFI/BOOT/BOOTAA64.EFI`、内核和系统卷。启动盘以只读方式挂载，应用数据保存在独立 VirtIO 数据盘中。EDK2 固件是独立的 QEMU 启动依赖。`uefi-size-check` 验证启动盘与数据盘的总和小于 10,000,000 字节。
 
 ## 加入独立用户程序
 
@@ -119,4 +213,4 @@ make ARCH=arm64 SYSTEM_IMAGE=build/arm64/custom.img run
 
 产物位于 `components/minios/build/`。AArch64 默认使用 `arm64/minios.elf` 和单独的 `arm64/system.img`。各用户 ELF 可在 `arm64/user/` 检查。`size-check` 按内核、系统镜像和原始数据盘的逻辑字节数执行 **10,000,000 字节**上限。
 
-测试覆盖八个启动目标、线程抢占、进程隔离、描述符、用户态 Shell 和磁盘快照恢复。AArch64 验收还会在同一个内核上加载含独立 C17 程序的替换镜像，验证私有文件映射、SIGBUS 和损坏镜像拒载。另一个独立 C17 测试程序会校验抢占和主动让出 CPU 后的浮点寄存器与向量寄存器、休眠、管道事件、串口唤醒、TCP 非阻塞连接及连接被拒后的 `SO_ERROR`。`--network` 通过本地 UDP 与 TCP 端口验证 VirtIO 网卡，包含 TCP 主动连接、被动监听、多段传输、半关闭和重新监听。交互模式按 Ctrl+C 退出 QEMU。
+八个目标共用启动、IRQ 休眠唤醒、串口输入和页池回收测试。AArch64 额外验证单核线程抢占、进程隔离、描述符、用户态 Shell 和磁盘快照恢复，并用 2 核 GICv2 和 4 核 GICv3 测试同一进程的 pthread 并行共享内存握手，并在 129 核 GICv3 配置上确认每个逻辑核都实际执行了用户代码。Shell 测试通过串口控制字符验证整条管道的停止和恢复、前台 SIGINT、后台作业和等待结果。AArch64 验收还会在同一个内核上加载含独立 C17 程序的替换镜像，验证跨页读写、虚拟地址和进程槽重用、私有文件映射、SIGBUS 和损坏镜像拒载。同一份 PTY 用例分别使用原生和静态 musl 运行库，验证会话隔离、规范模式、窗口信号和挂断。另一个独立 C17 测试程序会校验抢占和主动让出 CPU 后的浮点寄存器与向量寄存器、休眠、管道事件、串口唤醒、TCP 非阻塞连接及连接被拒后的 `SO_ERROR`。`--network` 通过本地 UDP 与 TCP 端口验证 VirtIO 网卡，包含 TCP 主动连接、被动监听、多段传输、半关闭和重新监听。它还验证非默认子网上的 DHCP、DNS 压缩 CNAME 和 TCP 回退，并使用可控计时器检查续租、重绑定和到期。可控链路测试验证 TCP 序列号回绕、乱序和重叠、零窗口重开、连续两处丢包恢复、超时退避，以及重传数据不参与往返时间采样。可控链路与计时器用例使用宿主机 C++20 编译器，可用 `HOST_CXX` 覆盖。`--desktop` 使用 QMP 验证实际画面、键鼠输入、ANSI 全屏定位和图形作业控制，再重启验证便笺及终端输出。串口模式按 Ctrl+C 退出 QEMU，图形模式也可关闭 QEMU 窗口。

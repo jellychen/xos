@@ -10,17 +10,40 @@
 
 namespace XOS::Common::Detail {
 
+struct ProcessLaunchSettings;
+
 /**
  * @brief Holds child identity, native resources and the cached exit result.
  */
 struct ProcessState {
-    Process::Id    id_           = 0;                ///< Child identifier assigned at launch.
-    std::uintptr_t handle_       = 0;                ///< Windows process handle.
-    int            readiness_fd_ = -1;               ///< Linux pidfd, if supported.
-    bool           needs_reap_   = false;            ///< True while a POSIX child needs waitpid.
-    std::optional<Process::ExitStatus> status_;      ///< Completed status for repeated waits.
-    std::error_code                    wait_error_;  ///< Terminal loss of POSIX wait ownership.
-    std::unique_ptr<ProcessState>      reap_next_;  ///< Intrusive queue link for detached children.
+    /**
+     * @brief Child identifier assigned at launch.
+     */
+    Process::Id id_ = 0;
+    /**
+     * @brief Windows process handle.
+     */
+    std::uintptr_t handle_ = 0;
+    /**
+     * @brief Linux pidfd, if supported.
+     */
+    int readiness_fd_ = -1;
+    /**
+     * @brief True while a POSIX child needs waitpid.
+     */
+    bool needs_reap_ = false;
+    /**
+     * @brief Completed status for repeated waits.
+     */
+    std::optional<Process::ExitStatus> status_;
+    /**
+     * @brief Terminal loss of POSIX wait ownership.
+     */
+    std::error_code wait_error_;
+    /**
+     * @brief Intrusive queue link for detached children.
+     */
+    std::unique_ptr<ProcessState> reap_next_;
 };
 
 /**
@@ -39,13 +62,15 @@ using ProcessExitResult = Result<Process::ExitStatus, std::error_code>;
  * @param state Empty state reserved by the caller before launch.
  * @param executable Validated absolute target path.
  * @param arguments Validated UTF-8 arguments after argv[0].
+ * @param settings Prepared child configuration, or null for standard inheritance.
  * @return Empty status or the native launch error.
  * @details On failure, a POSIX child with needs_reap_ set is still owned by the caller.
  */
 [[nodiscard]] std::error_code LaunchNative(
     ProcessState&                     state,
     const std::filesystem::path&      executable,
-    std::span<const std::string_view> arguments);
+    std::span<const std::string_view> arguments,
+    const ProcessLaunchSettings* settings);
 
 /**
  * @brief Observe exit using the platform clock and process wait primitive.

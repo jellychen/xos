@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_DIFFIE_HELLMAN_H
 #define XOS_CRYPTO_DIFFIE_HELLMAN_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_DIFFIE_HELLMAN
 #include "bytes.h"
 
 #include <memory>
@@ -116,5 +119,6 @@ private:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

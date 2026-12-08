@@ -44,7 +44,7 @@ if is_plat("linux") then
         set_exceptions("cxx")
         set_default(false)
         add_deps("net-proxy")
-        add_files("linux-tun-smoke.cc")
+        add_files("linux-tun-smoke.cc", "udp-probe.cc")
     target_end()
 
     target("net_proxy_linux_tun_bench")

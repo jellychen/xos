@@ -6,9 +6,9 @@
 #ifndef NXR_NET_PROTOCOL_PING_PENDING_PING_H
 #define NXR_NET_PROTOCOL_PING_PENDING_PING_H
 
-#include "ping-client.h"
-#include "../../core/payload-reservation.h"
-#include "../../core/stop-token.h"
+#include "client.h"
+#include "core/payload-reservation.h"
+#include "core/stop-token.h"
 
 #include <atomic>
 #include <exception>
@@ -47,6 +47,11 @@ public:
          * @param failure Exception to deliver, or empty after a successful callback.
          */
         void Finish(std::exception_ptr failure = {});
+
+        /**
+         * @brief Retire an unused handler and release its admission slot on the dispatcher.
+         */
+        void RetireHandler() noexcept;
 
         /**
          * @brief Owned handler and promise that records dispatch success or failure.
@@ -97,6 +102,12 @@ public:
     void Fail(std::exception_ptr failure);
 
 private:
+
+    /**
+     * @brief Publish a failed dispatch immediately and retire its handler off the transport thread.
+     * @param failure Exception to deliver through the callback completion future.
+     */
+    void FailDelivery(std::exception_ptr failure);
 
     /**
      * @brief Measure the total duration from creation of this operation.

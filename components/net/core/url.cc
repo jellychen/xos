@@ -5,7 +5,7 @@
 
 #include "url.h"
 #include "curl-support.h"
-#include "../protocol/http/request-url.h"
+#include "protocol/http/request-url.h"
 #include <common/strings/ascii.h>
 
 #include <curl/curl.h>

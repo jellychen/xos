@@ -16,9 +16,14 @@ namespace XOS::Common::Random::Detail {
  */
 struct Range {
     /**
-     * @brief Number of values and magnitude of the step.
+     * @brief Number of sampleable values before the exclusive endpoint.
      */
-    std::uint64_t count_, stride_;
+    std::uint64_t count_;
+
+    /**
+     * @brief Unsigned magnitude of the signed step, including the minimum signed value.
+     */
+    std::uint64_t stride_;
 };
 
 /**

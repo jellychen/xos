@@ -117,8 +117,11 @@ Result<TemporaryDirectory, std::error_code> TemporaryDirectory::Create(
  * @return New owner or the system error.
  */
 Result<TemporaryDirectory, std::error_code> TemporaryDirectory::Create(
-    const std::filesystem::path& parent, std::string_view prefix, std::string_view suffix,
-    bool deleteOnDestruction, bool ignoreCleanupErrors) {
+    const std::filesystem::path& parent,
+    std::string_view             prefix,
+    std::string_view             suffix,
+    bool                         deleteOnDestruction,
+    bool                         ignoreCleanupErrors) {
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     if (!IsValidFilePath(parent)) {
         return DirectoryResult::Failure(std::make_error_code(std::errc::invalid_argument));

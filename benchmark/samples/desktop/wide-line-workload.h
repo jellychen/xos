@@ -37,11 +37,12 @@ inline constexpr float kWideLineWorkloadWidth = 1.75f;
  * @brief Add the deterministic instanced workload in a single scene node.
  * @param scene Destination scene reused by all frames of a measurement.
  * @param count Number of authored instances. Small runs use longer and wider strokes.
- * @param spread Distribute contiguous groups across sixteen View-width bands.
+ * @param spread Distribute contiguous groups across multiple View-width bands.
+ * @param bands Number of bands to use when spread is enabled.
  * @return The added line node, so tests can compare material variants on the same geometry.
  */
 [[nodiscard]] inline std::shared_ptr<Line2>
-AddWideLineWorkload(Scene& scene, std::size_t count, bool spread) {
+AddWideLineWorkload(Scene& scene, std::size_t count, bool spread, unsigned bands = 16) {
     const bool               dense  = count >= kWideLineWorkloadCount;
     const float              length = dense ? 2.25f : 26.25f;
     const float              rise   = dense ? 1.75f : 11.75f;
@@ -49,7 +50,7 @@ AddWideLineWorkload(Scene& scene, std::size_t count, bool spread) {
     segments.reserve(count);
     // Keep placement and submission order in sync with three-wide-lines-bench.mjs.
     for (std::size_t i = 0; i < count; ++i) {
-        const auto  band = spread ? (i / 8192) % 16 : 0;
+        const auto  band = spread ? (i / 8192) % bands : 0;
         const float x =
             float(band * kWideLineWorkloadSize.width_ + (i * 73 + i / 488) % 738) + 0.25f;
         const float y = float((i * 53 + i / 738) % 488) + 0.25f;

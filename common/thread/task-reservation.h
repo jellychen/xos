@@ -71,8 +71,16 @@ private:
         decltype(TaskSequenceState::pending_)::node_type sequenceKey) noexcept;
 
     // The queue owns the callback. Zero denotes a moved-from or published reservation.
+
+    /**
+     * @brief Weak queue reference used to publish or release the reserved callback.
+     */
     std::weak_ptr<TaskQueueState> state_;
-    std::uint64_t                 id_;
+
+    /**
+     * @brief Unpublished reservation identifier, distinct from a dispatch order key.
+     */
+    std::uint64_t id_;
 
     /**
      * @brief Preallocated sequence key, present only for pooled sequences.

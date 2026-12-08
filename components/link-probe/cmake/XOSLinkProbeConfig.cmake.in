@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+if(@link_probe_with_threads@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+    find_dependency(c-ares 1.34.9 CONFIG)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/XOSLinkProbeTargets.cmake")
+check_required_components(XOSLinkProbe)

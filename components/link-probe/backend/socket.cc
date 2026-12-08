@@ -1,21 +1,27 @@
 /**
  * @file backend/socket.cc
- * @brief Implements address resolution, readiness waits and TCP connection probes.
+ * @brief Implements numeric address parsing, socket ownership and asynchronous TCP probes.
  */
 
 #include "socket.h"
 
+#include "io-task.h"
+#include "io-wait.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <limits>
 #include <memory>
+
+#if defined(_WIN32)
+#include <mswsock.h>
+#include <windows.h>
+#endif
 
 #if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
-#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -23,25 +29,21 @@ namespace XOS::LinkProbe::Detail {
 namespace {
 
 #if defined(_WIN32)
-constexpr int kRefused     = WSAECONNREFUSED;
-constexpr int kInterrupted = WSAEINTR;
+constexpr int kRefused = WSAECONNREFUSED;
 #else
-constexpr int kRefused     = ECONNREFUSED;
-constexpr int kInterrupted = EINTR;
+constexpr int kRefused = ECONNREFUSED;
 #endif
 
+#if !defined(_WIN32)
 /**
- * @brief Check whether a nonblocking connect still has an outstanding handshake.
- * @param error Native connect error.
- * @return True when completion must be collected later.
+ * @brief Identify a nonblocking connection that still awaits a socket result.
+ * @param error Native error returned by connect.
+ * @return True for an outstanding handshake.
  */
 bool IsConnectPending(int error) noexcept {
-#if defined(_WIN32)
-    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;
-#else
     return error == EINPROGRESS || error == EINTR;
-#endif
 }
+#endif
 
 /**
  * @brief Filter out unspecified and broadcast or multicast destinations.
@@ -212,15 +214,17 @@ Sample SocketError(int code) {
     Status status = Status::SYSTEM_ERROR;
     switch (code) {
 #if defined(_WIN32)
-    case WSAEACCES:          status = Status::PERMISSION_DENIED; break;
+    case ERROR_ACCESS_DENIED:
+    case WSAEACCES:           status = Status::PERMISSION_DENIED; break;
     case WSAEAFNOSUPPORT:
     case WSAEPROTONOSUPPORT:
     case WSAESOCKTNOSUPPORT:
-    case WSAEOPNOTSUPP:      status = Status::UNSUPPORTED; break;
+    case ERROR_NOT_SUPPORTED:
+    case WSAEOPNOTSUPP:       status = Status::UNSUPPORTED; break;
     case WSAEHOSTUNREACH:
     case WSAEHOSTDOWN:
-    case WSAENETUNREACH:     status = Status::UNREACHABLE; break;
-    case WSAETIMEDOUT:       status = Status::TIMEOUT; break;
+    case WSAENETUNREACH:      status = Status::UNREACHABLE; break;
+    case WSAETIMEDOUT:        status = Status::TIMEOUT; break;
 #else
     case EACCES:
     case EPERM:           status = Status::PERMISSION_DENIED; break;
@@ -247,71 +251,30 @@ int SetNonblocking(SocketHandle socket) noexcept {
     u_long enabled = 1;
     return ioctlsocket(socket, FIONBIO, &enabled) == 0 ? 0 : GetSocketError();
 #else
+    // Keep descriptors private even on systems that lack an atomic close-on-exec socket flag.
     const int flags = fcntl(socket, F_GETFL);
-    return flags >= 0 && fcntl(socket, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : errno;
+    if (flags < 0 || fcntl(socket, F_SETFL, flags | O_NONBLOCK) != 0 ||
+        fcntl(socket, F_SETFD, FD_CLOEXEC) != 0) {
+        return errno;
+    }
+    return 0;
 #endif
 }
 
 /**
- * @brief Wait for socket readiness without extending the monotonic deadline on interruption.
- * @param socket Borrowed native descriptor.
- * @param write Select writable readiness for an outstanding connect.
- * @param deadline Deadline for this probe.
- * @param stop Cancellation token.
- * @param error Receives the platform error on failure.
- * @return Readiness, timeout, cancellation or failure.
+ * @brief Validate and copy one native unicast address.
+ * @param source Borrowed native resolver result.
+ * @param size Number of available native address bytes.
+ * @param address Receives a complete usable endpoint.
+ * @return True if the address can be probed.
  */
-WaitStatus WaitSocket(
-    SocketHandle           socket,
-    bool                   write,
-    Clock::time_point      deadline,
-    XOS::Common::StopToken stop,
-    int&                   error) noexcept {
-    using namespace std::chrono;
-    while (!stop.stop_requested()) {
-        // Slice cancelable waits without adding a wake-up descriptor per probe.
-        auto remaining = ceil<milliseconds>(deadline - Clock::now());
-        if (remaining <= milliseconds::zero()) {
-            return WaitStatus::TIMEOUT;
-        }
-        if (stop.stop_possible()) {
-            remaining = std::min(remaining, milliseconds(25));
-        }
-        const auto ms = static_cast<int>(
-            std::min(remaining, milliseconds(std::numeric_limits<int>::max())).count());
-
-#if defined(_WIN32)
-        // Winsock marks refused nonblocking connections in the exception set.
-        fd_set ready{};
-        fd_set failed{};
-        FD_SET(socket, &ready);
-        FD_SET(socket, &failed);
-        timeval   interval{ms / 1000, (ms % 1000) * 1000};
-        const int result =
-            select(0, write ? nullptr : &ready, write ? &ready : nullptr, &failed, &interval);
-#else
-        pollfd    descriptor{socket, static_cast<short>(write ? POLLOUT : POLLIN), 0};
-        const int result = poll(&descriptor, 1, ms);
-        if (result > 0 && (descriptor.revents & POLLNVAL) != 0) {
-            error = EBADF;
-            return WaitStatus::POLL_FAILED;
-        }
-#endif
-        if (result > 0) {
-            if (stop.stop_requested()) {
-                return WaitStatus::CANCELLED;
-            }
-            // The OS may wake this thread after rounding the poll interval up to milliseconds.
-            return Clock::now() < deadline ? WaitStatus::READY : WaitStatus::TIMEOUT;
-        }
-        if (result < 0) {
-            error = GetSocketError();
-            if (error != kInterrupted) {
-                return WaitStatus::POLL_FAILED;
-            }
-        }
+bool CopyResolvedAddress(const sockaddr* source, std::size_t size, Address& address) noexcept {
+    if (!source || size < sizeof(sockaddr) || size > sizeof(address.storage_)) {
+        return false;
     }
-    return WaitStatus::CANCELLED;
+    std::memcpy(&address.storage_, source, size);
+    address.size_ = static_cast<AddressSize>(size);
+    return address.IsIp() && IsUnicast(address.Data());
 }
 
 /**
@@ -326,13 +289,16 @@ int Resolve(const char* host, const Options& options, Address& address) {
         return *numeric;
     }
 
-    // Let the system resolve names and scoped IPv6 literals.
+    // Only scoped numeric literals need the OS interface-name parser, with DNS disabled.
+    if (!std::strchr(host, ':') || !std::strchr(host, '%')) {
+        return EAI_NONAME;
+    }
     addrinfo hints{};
     hints.ai_family   = options.family_ == AddressFamily::IPV4   ? AF_INET
                         : options.family_ == AddressFamily::IPV6 ? AF_INET6
                                                                  : AF_UNSPEC;
     hints.ai_socktype = options.mode_ == Mode::TCP_CONNECT ? SOCK_STREAM : SOCK_DGRAM;
-    hints.ai_flags    = AI_NUMERICSERV | (options.numeric_only_ ? AI_NUMERICHOST : 0);
+    hints.ai_flags    = AI_NUMERICSERV | AI_NUMERICHOST;
     const auto service =
         options.mode_ == Mode::TCP_CONNECT ? std::to_string(options.port_) : std::string{};
     addrinfo* entries = nullptr;
@@ -344,13 +310,7 @@ int Resolve(const char* host, const Options& options, Address& address) {
     const std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> result(entries, freeaddrinfo);
 
     for (auto* entry = result.get(); entry != nullptr; entry = entry->ai_next) {
-        if (entry->ai_addr == nullptr || entry->ai_addrlen < sizeof(sockaddr) ||
-            entry->ai_addrlen > sizeof(address.storage_)) {
-            continue;
-        }
-        std::memcpy(&address.storage_, entry->ai_addr, entry->ai_addrlen);
-        address.size_ = static_cast<AddressSize>(entry->ai_addrlen);
-        if (address.IsIp() && IsUnicast(address.Data())) {
+        if (CopyResolvedAddress(entry->ai_addr, entry->ai_addrlen, address)) {
             return 0;
         }
     }
@@ -391,55 +351,145 @@ std::string FormatAddress(const Address& address) {
 /**
  * @brief Attempt and time a TCP handshake on a dedicated nonblocking socket.
  * @param address Resolved target with its service port.
- * @param timeout Per-attempt deadline in milliseconds.
+ * @param deadline Absolute deadline for the attempt.
  * @param stop Cancellation token.
+ * @param wait Readiness interest owned by the caller.
  * @return Outcome and measured latency when a response was observed.
  */
-Sample
-ConnectTcp(const Address& address, std::chrono::milliseconds timeout, XOS::Common::StopToken stop) {
-    // A fresh descriptor keeps connection attempts independent.
-    const Socket socket(::socket(address.GetFamily(), SOCK_STREAM, IPPROTO_TCP));
-    if (socket.Get() == kInvalidSocket) {
-        return SocketError(GetSocketError());
+IoTask<Sample> ConnectTcp(
+    const Address&         address,
+    Clock::time_point      deadline,
+    XOS::Common::StopToken stop,
+    IoWait&                wait) {
+#if defined(_WIN32)
+    // This event also permits safe retirement if the completion port itself reports failure.
+    const std::unique_ptr<void, decltype(&CloseHandle)> event(
+        CreateEventW(nullptr, TRUE, FALSE, nullptr), CloseHandle);
+    if (!event) {
+        co_return SocketError(static_cast<int>(GetLastError()));
     }
-    if (const int error = SetNonblocking(socket.Get()); error != 0) {
-        return SocketError(error);
+    DWORD flags = WSA_FLAG_OVERLAPPED;
+#if defined(WSA_FLAG_NO_HANDLE_INHERIT)
+    flags |= WSA_FLAG_NO_HANDLE_INHERIT;
+#endif
+    const Socket socket(
+        WSASocketW(address.GetFamily(), SOCK_STREAM, IPPROTO_TCP, nullptr, 0, flags));
+#elif defined(SOCK_CLOEXEC)
+    const Socket socket(::socket(address.GetFamily(), SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP));
+#else
+    const Socket socket(::socket(address.GetFamily(), SOCK_STREAM, IPPROTO_TCP));
+#endif
+    if (socket.Get() == kInvalidSocket) {
+        co_return SocketError(GetSocketError());
     }
 
-    if (stop.stop_requested()) {
-        return {.status_ = Status::CANCELLED};
+#if defined(_WIN32)
+    const auto native = reinterpret_cast<HANDLE>(socket.Get());
+    if (!CreateIoCompletionPort(native, wait.port_, 0, 0)) {
+        co_return SocketError(static_cast<int>(GetLastError()));
     }
-    const auto start    = Clock::now();
-    const auto deadline = start + timeout;
-    int        error    = 0;
+
+    // ConnectEx requires a local bind even when the operating system chooses the endpoint.
+    sockaddr_in  local4{};
+    sockaddr_in6 local6{};
+    local4.sin_family  = AF_INET;
+    local6.sin6_family = AF_INET6;
+    const bool  ipv6   = address.GetFamily() == AF_INET6;
+    const auto* local  = ipv6 ? reinterpret_cast<const sockaddr*>(&local6)
+                              : reinterpret_cast<const sockaddr*>(&local4);
+    if (bind(socket.Get(), local, ipv6 ? sizeof(local6) : sizeof(local4)) != 0) {
+        co_return SocketError(GetSocketError());
+    }
+
+    GUID           extension = WSAID_CONNECTEX;
+    LPFN_CONNECTEX connectEx = nullptr;
+    DWORD          bytes     = 0;
+    if (WSAIoctl(
+            socket.Get(),
+            SIO_GET_EXTENSION_FUNCTION_POINTER,
+            &extension,
+            sizeof(extension),
+            &connectEx,
+            sizeof(connectEx),
+            &bytes,
+            nullptr,
+            nullptr) != 0) {
+        co_return SocketError(GetSocketError());
+    }
+    if (!connectEx) {
+        co_return Sample{.status_ = Status::UNSUPPORTED};
+    }
+    OVERLAPPED overlapped{};
+    overlapped.hEvent = event.get();
+#else
+    if (const int error = SetNonblocking(socket.Get()); error != 0) {
+        co_return SocketError(error);
+    }
+#endif
+
+    if (stop.stop_requested()) {
+        co_return Sample{.status_ = Status::CANCELLED};
+    }
+    const auto start = Clock::now();
+    if (start >= deadline) {
+        co_return Sample{.status_ = Status::TIMEOUT};
+    }
+
+    int error = 0;
+#if defined(_WIN32)
+    const bool started =
+        connectEx(socket.Get(), address.Data(), address.size_, nullptr, 0, nullptr, &overlapped) !=
+        0;
+    error = started ? 0 : GetSocketError();
+    if (started || error == WSA_IO_PENDING) {
+        // Inline success still queues completion. Retain the OVERLAPPED until it is collected.
+        const auto ready = co_await wait.Ready(event.get(), true, deadline, native, &overlapped);
+#else
     if (connect(socket.Get(), address.Data(), address.size_) != 0) {
         error = GetSocketError();
     }
     if (IsConnectPending(error)) {
-        const auto ready = WaitSocket(socket.Get(), true, deadline, stop, error);
+        const auto ready = co_await wait.Ready(socket.Get(), true, deadline);
+#endif
         switch (ready) {
-        case WaitStatus::TIMEOUT:     return {.status_ = Status::TIMEOUT};
-        case WaitStatus::CANCELLED:   return {.status_ = Status::CANCELLED};
-        case WaitStatus::POLL_FAILED: return SocketError(error);
+        case WaitStatus::TIMEOUT:     co_return Sample{.status_ = Status::TIMEOUT};
+        case WaitStatus::CANCELLED:   co_return Sample{.status_ = Status::CANCELLED};
+        case WaitStatus::POLL_FAILED: co_return SocketError(wait.error_);
         case WaitStatus::READY:       break;
         }
+#if defined(_WIN32)
+        DWORD resultFlags = 0;
+        error = WSAGetOverlappedResult(socket.Get(), &overlapped, &bytes, FALSE, &resultFlags)
+                    ? 0
+                    : GetSocketError();
+#else
         // Writability marks both success and failure. Only SO_ERROR distinguishes them.
         AddressSize length = sizeof(error);
         if (getsockopt(
                 socket.Get(), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) !=
             0) {
-            return SocketError(GetSocketError());
+            co_return SocketError(GetSocketError());
         }
+#endif
     }
-    if (error != 0 && error != kRefused) {
-        return SocketError(error);
+
+#if defined(_WIN32)
+    const bool refused = error == kRefused || error == ERROR_CONNECTION_REFUSED;
+#else
+    const bool refused = error == kRefused;
+#endif
+    if (error != 0 && !refused) {
+        co_return SocketError(error);
     }
     const auto finished = Clock::now();
+    if (stop.stop_requested()) {
+        co_return Sample{.status_ = Status::CANCELLED};
+    }
     if (finished >= deadline) {
-        return {.status_ = Status::TIMEOUT};
+        co_return Sample{.status_ = Status::TIMEOUT};
     }
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(finished - start);
-    return {
+    co_return Sample{
         .status_       = error == 0 ? Status::REACHED : Status::REFUSED,
         .rtt_          = elapsed,
         .native_error_ = error,

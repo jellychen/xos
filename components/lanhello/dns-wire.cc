@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace XOS::LanHello::Detail {
 namespace {
@@ -56,6 +57,11 @@ struct Record {
     std::uint32_t ttl_ = 0;
 
     /**
+     * @brief Whether the record has the mDNS cache-flush flag.
+     */
+    bool flush_ = false;
+
+    /**
      * @brief RDATA range so compressed names can refer to the enclosing packet.
      */
     std::size_t first_ = 0;
@@ -98,13 +104,22 @@ void WriteNumber(std::string& packet, unsigned value) {
  * @param name Period-delimited DNS name without a trailing period.
  */
 void WriteName(std::string& packet, std::string_view name) {
-    while (!name.empty()) {
-        const auto dot   = name.find('.');
-        const auto label = name.substr(0, dot);
-        packet.push_back(static_cast<char>(label.size()));
-        packet.append(label);
-        name.remove_prefix(dot == name.npos ? name.size() : dot + 1);
+    // Use the same escaped label representation as ReadName for follow-up questions.
+    auto label = packet.size();
+    packet.push_back(0);
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        if (name[i] == '.' && i + 1 < name.size()) {
+            packet[label] = static_cast<char>(packet.size() - label - 1);
+            label         = packet.size();
+            packet.push_back(0);
+            continue;
+        }
+        if (name[i] == '\\' && i + 1 < name.size()) {
+            ++i;
+        }
+        packet.push_back(name[i]);
     }
+    packet[label] = static_cast<char>(packet.size() - label - 1);
     packet.push_back(0);
 }
 
@@ -260,7 +275,7 @@ std::optional<std::vector<Record>> ReadRecords(std::string_view packet, std::siz
             return std::nullopt;
         }
         const auto type     = Number(packet, offset);
-        const auto dnsClass = Number(packet, offset + 2) & ~kFlush;
+        const auto dnsClass = Number(packet, offset + 2);
         const auto ttl      = static_cast<std::uint32_t>(Number(packet, offset + 4)) << 16 |
                          Number(packet, offset + 6);
         const auto length = Number(packet, offset + 8);
@@ -268,9 +283,10 @@ std::optional<std::vector<Record>> ReadRecords(std::string_view packet, std::siz
         if (length > packet.size() - offset) {
             return std::nullopt;
         }
-        if (dnsClass == kInternet &&
+        if ((dnsClass & ~kFlush) == kInternet &&
             (type == kPtr || type == kSrv || type == kTxt || type == kA || type == kAaaa)) {
-            records.push_back({std::move(*owner), type, ttl, offset, offset + length});
+            records.push_back(
+                {std::move(*owner), type, ttl, (dnsClass & kFlush) != 0, offset, offset + length});
         }
         offset += length;
     }
@@ -278,33 +294,15 @@ std::optional<std::vector<Record>> ReadRecords(std::string_view packet, std::siz
 }
 
 /**
- * @brief Find a record with the given owner name and type.
- * @param records Parsed resource records.
- * @param owner DNS owner name.
- * @param type Type code to find.
- * @return Borrowed record, or nullptr when absent.
- */
-const Record*
-FindRecord(const std::vector<Record>& records, std::string_view owner, unsigned type) {
-    const auto found = std::find_if(records.begin(), records.end(), [&](const Record& record) {
-        return record.owner_ == owner && record.type_ == type;
-    });
-    return found == records.end() ? nullptr : &*found;
-}
-
-/**
  * @brief Read the optional UTF-8 display name from TXT character strings.
  * @param packet Complete DNS message.
- * @param record TXT record, or nullptr when absent.
+ * @param record TXT record with validated data bounds.
  * @return Borrowed display name or an empty view.
  */
-std::string_view DisplayName(std::string_view packet, const Record* record) {
-    if (!record) {
-        return {};
-    }
-    for (auto cursor = record->first_; cursor < record->end_;) {
+std::string_view DisplayName(std::string_view packet, const Record& record) {
+    for (auto cursor = record.first_; cursor < record.end_;) {
         const auto length = Byte(packet, cursor++);
-        if (length > record->end_ - cursor) {
+        if (length > record.end_ - cursor) {
             return {};
         }
         const auto field = packet.substr(cursor, length);
@@ -316,6 +314,54 @@ std::string_view DisplayName(std::string_view packet, const Record* record) {
     }
     return {};
 }
+
+/**
+ * @brief Normalize one relevant wire record for caching beyond this packet.
+ * @param packet Full response containing any compressed names.
+ * @param record Structurally validated record.
+ * @param scope Local IPv6 zone.
+ * @return A relevant record, or an empty result when the payload cannot be used.
+ */
+std::optional<DnsRecord> DecodeRecord(std::string_view packet, Record&& record, unsigned scope) {
+    const auto length = record.end_ - record.first_;
+    DnsRecord  result{
+        static_cast<DnsType>(record.type_),
+        std::move(record.owner_),
+         {},
+        record.ttl_,
+        0,
+        record.flush_};
+    if (record.type_ == kPtr && result.owner_ == kService) {
+        auto offset = record.first_;
+        auto target = ReadName(packet, offset, record.end_);
+        if (!target || offset != record.end_ || ReadInstanceId(*target).empty()) {
+            return std::nullopt;
+        }
+        result.value_ = std::move(*target);
+    } else if (record.type_ == kSrv && length >= 7 && !ReadInstanceId(result.owner_).empty()) {
+        auto offset  = record.first_ + 6;
+        auto target  = ReadName(packet, offset, record.end_);
+        result.port_ = static_cast<std::uint16_t>(Number(packet, record.first_ + 4));
+        if (!target || !target->ends_with(".local") || offset != record.end_ || result.port_ == 0) {
+            return std::nullopt;
+        }
+        result.value_ = std::move(*target);
+    } else if (record.type_ == kTxt && !ReadInstanceId(result.owner_).empty()) {
+        result.value_ = DisplayName(packet, record);
+    } else if (
+        result.owner_.ends_with(".local") &&
+        ((record.type_ == kA && length == 4) || (record.type_ == kAaaa && length == 16))) {
+        result.value_ = FormatAddress(packet.substr(record.first_, length), scope);
+        if (result.value_.empty()) {
+            return std::nullopt;
+        }
+    } else {
+        return std::nullopt;
+    }
+    return result;
+}
+
+}  // namespace
 
 /**
  * @brief Recover the single instance label from a normalized, escaped DNS-SD name.
@@ -352,71 +398,24 @@ std::string ReadInstanceId(std::string_view name) {
 }
 
 /**
- * @brief Resolve a LanHello PTR record using SRV, TXT and addresses in the same packet.
- * @param packet Complete DNS message.
- * @param records Parsed records from that message.
- * @param pointer PTR pointing at a LanHello instance.
- * @param scope IPv6 link-local zone of the sender.
- * @return Complete device or empty optional if required records are absent or invalid.
- */
-std::optional<Device> Resolve(
-    std::string_view           packet,
-    const std::vector<Record>& records,
-    const Record&              pointer,
-    unsigned                   scope) {
-    auto       offset   = pointer.first_;
-    const auto instance = ReadName(packet, offset, pointer.end_);
-    if (!instance || offset != pointer.end_) {
-        return std::nullopt;
-    }
-    auto id = ReadInstanceId(*instance);
-    if (id.empty()) {
-        return std::nullopt;
-    }
-    const auto* service = FindRecord(records, *instance, kSrv);
-    if (!service || service->end_ - service->first_ < 7) {
-        return std::nullopt;
-    }
-    offset          = service->first_ + 6;
-    const auto host = ReadName(packet, offset, service->end_);
-    const auto port = Number(packet, service->first_ + 4);
-    if (!host || host->empty() || offset != service->end_ || port == 0) {
-        return std::nullopt;
-    }
-    Device device;
-    device.id_         = std::move(id);
-    const auto display = DisplayName(packet, FindRecord(records, *instance, kTxt));
-    device.name_       = display.empty() ? device.id_ : std::string(display);
-    device.port_ = pointer.ttl_ == 0 || service->ttl_ == 0 ? 0 : static_cast<std::uint16_t>(port);
-    for (const auto& address : records) {
-        const auto length = address.end_ - address.first_;
-        if (address.owner_ != *host ||
-            !((address.type_ == kA && length == 4) || (address.type_ == kAaaa && length == 16)) ||
-            (device.port_ != 0 && address.ttl_ == 0)) {
-            continue;
-        }
-        auto text = FormatAddress(packet.substr(address.first_, length), scope);
-        if (!text.empty()) {
-            device.addresses_.push_back(std::move(text));
-        }
-    }
-    if (device.addresses_.empty()) {
-        return std::nullopt;
-    }
-    return device;
-}
-
-}  // namespace
-
-/**
  * @brief Build a standard multicast PTR query.
  * @return Packet with one question.
  */
 std::string MakeQuery() {
+    return MakeQuery(kService, DnsType::PTR);
+}
+
+/**
+ * @brief Build a follow-up question using an escaped DNS name decoded from the wire.
+ * @param name Owner of the requested resource.
+ * @param type Resource type.
+ * @return Packet with one multicast question.
+ */
+std::string MakeQuery(std::string_view name, DnsType type) {
     std::string packet(kHeaderBytes, '\0');
     packet[5] = 1;
-    WriteName(packet, kService);
-    WriteNumber(packet, kPtr);
+    WriteName(packet, name);
+    WriteNumber(packet, static_cast<unsigned>(type));
     WriteNumber(packet, kInternet);
     return packet;
 }
@@ -485,12 +484,12 @@ bool WantsAnswer(std::string_view packet, const Device& device) {
 }
 
 /**
- * @brief Decode complete service bundles from an authoritative successful response.
+ * @brief Decode relevant records from an authoritative successful response.
  * @param packet Received datagram.
  * @param scope Local interface index for IPv6 link-local addresses.
- * @return Devices or withdrawals present in the packet.
+ * @return Owned records safe to keep after the next receive.
  */
-std::vector<Device> ReadAnswer(std::string_view packet, unsigned scope) {
+std::vector<DnsRecord> ReadResponse(std::string_view packet, unsigned scope) {
     if (packet.size() < kHeaderBytes || (Number(packet, 2) & 0xff8f) != 0x8400) {
         return {};
     }
@@ -498,19 +497,17 @@ std::vector<Device> ReadAnswer(std::string_view packet, unsigned scope) {
     if (!ReadQuestions(packet, offset, {}, {})) {
         return {};
     }
-    const auto records = ReadRecords(packet, offset);
+    auto records = ReadRecords(packet, offset);
     if (!records) {
         return {};
     }
-    std::vector<Device> devices;
-    for (const auto& record : *records) {
-        if (record.type_ == kPtr && record.owner_ == kService) {
-            if (auto device = Resolve(packet, *records, record, scope)) {
-                devices.push_back(std::move(*device));
-            }
+    std::vector<DnsRecord> decoded;
+    for (auto& record : *records) {
+        if (auto result = DecodeRecord(packet, std::move(record), scope)) {
+            decoded.push_back(std::move(*result));
         }
     }
-    return devices;
+    return decoded;
 }
 
 }  // namespace XOS::LanHello::Detail

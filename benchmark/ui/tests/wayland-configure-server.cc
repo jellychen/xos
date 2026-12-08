@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <linux/input-event-codes.h>
 #include <string_view>
 
 namespace {
@@ -43,6 +44,16 @@ struct Scenario {
     wl_resource* xdg_surface_ = nullptr;
 
     /**
+     * @brief Main surface receiving finger input and paced frames after resize.
+     */
+    wl_resource* surface_ = nullptr;
+
+    /**
+     * @brief Native pointer bound by the UI backend.
+     */
+    wl_resource* pointer_ = nullptr;
+
+    /**
      * @brief Output which changes to scale two before the final buffer.
      */
     wl_resource* output_ = nullptr;
@@ -56,6 +67,16 @@ struct Scenario {
      * @brief Callback to signal only after the expected buffer sequence.
      */
     wl_resource* frame_ = nullptr;
+
+    /**
+     * @brief Timer delivering display-paced callbacks during the scroll scenario.
+     */
+    wl_event_source* scroll_tick_ = nullptr;
+
+    /**
+     * @brief Monotonic simulated display timestamp in milliseconds.
+     */
+    std::uint32_t scroll_ms_ = 1000;
 
     /**
      * @brief Three buffers kept busy until the final configure is acknowledged.
@@ -93,7 +114,12 @@ struct Scenario {
     int buffer_scale_ = 1;
 
     /**
-     * @brief Whether the client performed a compositor-paced frame after the resize sequence.
+     * @brief Whether the resize sequence arrived at its final clock-only callback.
+     */
+    bool resized_ = false;
+
+    /**
+     * @brief Whether the client verified native scroll input and signaled completion.
      */
     bool completed_ = false;
 };
@@ -165,11 +191,106 @@ int ReleaseFirst(void* data) {
 }
 
 /**
+ * @brief Deliver the next frame callback for the scrolling surface.
+ * @param data Fixture awaiting a native tick.
+ * @return Zero after advancing the simulated 60 Hz output.
+ */
+int ScrollTick(void* data) {
+    auto& scenario = *static_cast<Scenario*>(data);
+    if (scenario.frame_) {
+        scenario.scroll_ms_ += kScrollFrameMs;
+        wl_callback_send_done(scenario.frame_, scenario.scroll_ms_);
+        wl_resource_destroy(scenario.frame_);
+        scenario.frame_ = nullptr;
+    }
+    return 0;
+}
+
+/**
+ * @brief Send scroll samples and releases in response to in-band title checkpoints.
+ * @param scenario Fixture with a mapped surface and bound pointer.
+ * @param phase Next scroll checkpoint observed on the client connection.
+ * @return Zero when the request was handled.
+ */
+int Scroll(Scenario& scenario, std::string_view phase) {
+    if (!scenario.pointer_) {
+        std::fputs("No native pointer for Wayland scroll fixture\n", stderr);
+        wl_display_terminate(scenario.display_);
+        return 0;
+    }
+    auto*      pointer    = scenario.pointer_;
+    const auto coordinate = [](int x) { return wl_fixed_from_int(x); };
+    const auto serial     = [&] { return wl_display_next_serial(scenario.display_); };
+    if (phase == "scroll:contact" || phase == "scroll:restart" || phase == "scroll:edge") {
+        const std::uint32_t first = phase == "scroll:contact"   ? 1000
+                                    : phase == "scroll:restart" ? 2000
+                                                                : 3000;
+        if (phase == "scroll:contact") {
+            wl_pointer_send_enter(
+                pointer, serial(), scenario.surface_, coordinate(40), coordinate(120));
+        } else {
+            wl_pointer_send_motion(pointer, first - 10, coordinate(40), coordinate(120));
+        }
+        for (const auto time : {first, first + kScrollFrameMs}) {
+            wl_pointer_send_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+            wl_pointer_send_axis(
+                pointer, time, WL_POINTER_AXIS_VERTICAL_SCROLL, coordinate(kFingerStep));
+            wl_pointer_send_frame(pointer);
+        }
+    } else if (
+        phase == "scroll:release" || phase == "scroll:restart-release" ||
+        phase == "scroll:edge-release") {
+        const std::uint32_t time = phase == "scroll:release"           ? 1020
+                                   : phase == "scroll:restart-release" ? 2020
+                                                                       : 3020;
+        // End the gesture above the list to check that it retains ownership of the release.
+        wl_pointer_send_motion(pointer, time, coordinate(40), coordinate(10));
+        wl_pointer_send_axis_stop(pointer, time, WL_POINTER_AXIS_VERTICAL_SCROLL);
+        wl_pointer_send_frame(pointer);
+    } else if (phase == "scroll:interrupt") {
+        wl_pointer_send_button(pointer, serial(), 1036, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+        wl_pointer_send_frame(pointer);
+        wl_pointer_send_button(pointer, serial(), 1036, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+        wl_pointer_send_frame(pointer);
+    } else if (phase == "scroll:replace") {
+        wl_pointer_send_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+        wl_pointer_send_axis(
+            pointer, 2036, WL_POINTER_AXIS_VERTICAL_SCROLL, coordinate(kFingerStep));
+        wl_pointer_send_frame(pointer);
+        wl_pointer_send_axis_stop(pointer, 2040, WL_POINTER_AXIS_VERTICAL_SCROLL);
+        wl_pointer_send_frame(pointer);
+    } else if (phase == "scroll:done") {
+        scenario.completed_ = true;
+    }
+    return 0;
+}
+
+/**
  * @brief Validate attached buffers and advance the server's scripted sequence.
  * @param scenario Current test window.
  * @param surface Native surface receiving the commit.
  */
 void Commit(Scenario& scenario, wl_resource* surface) {
+    if (surface != scenario.surface_) {
+        return;
+    }
+    if (scenario.resized_) {
+        if (scenario.attached_) {
+            wl_buffer_send_release(scenario.attached_);
+            scenario.attached_ = nullptr;
+        }
+        if (scenario.frame_) {
+            if (!scenario.scroll_tick_) {
+                scenario.scroll_tick_ = wl_event_loop_add_timer(
+                    wl_display_get_event_loop(scenario.display_), ScrollTick, &scenario);
+            }
+            if (!scenario.scroll_tick_ ||
+                wl_event_source_timer_update(scenario.scroll_tick_, kScrollFrameMs) != 0) {
+                wl_display_terminate(scenario.display_);
+            }
+        }
+        return;
+    }
     if (!scenario.attached_) {
         if (!scenario.serial_) {
             // Deliver an entire burst before accepting the first client buffer.
@@ -177,8 +298,8 @@ void Commit(Scenario& scenario, wl_resource* surface) {
         } else if (scenario.frames_ == kConfigureFrames && scenario.frame_) {
             wl_callback_send_done(scenario.frame_, 1);
             wl_resource_destroy(scenario.frame_);
-            scenario.frame_     = nullptr;
-            scenario.completed_ = true;
+            scenario.frame_   = nullptr;
+            scenario.resized_ = true;
         }
         return;
     }
@@ -254,7 +375,7 @@ int Dispatch(
         }
         return result;
     };
-    if (name == "destroy") {
+    if (name == "destroy" || name == "release") {
         wl_resource_destroy(resource);
     } else if (name == "create_surface") {
         auto* surface = wl_resource_create(client, &wl_surface_interface, 3, arguments[0].n);
@@ -264,12 +385,19 @@ int Dispatch(
         }
         wl_resource_set_dispatcher(surface, Dispatch, nullptr, &scenario, nullptr);
     } else if (name == "get_xdg_surface") {
+        scenario.surface_     = reinterpret_cast<wl_resource*>(arguments[1].o);
         scenario.xdg_surface_ = create(xdg_surface_interface);
     } else if (name == "get_toplevel") {
         scenario.toplevel_ = create(xdg_toplevel_interface);
-    } else if (name == "attach") {
+    } else if (name == "get_pointer") {
+        scenario.pointer_ = wl_resource_create(client, &wl_pointer_interface, 5, arguments[0].n);
+        if (!scenario.pointer_) {
+            return -1;
+        }
+        wl_resource_set_dispatcher(scenario.pointer_, Dispatch, nullptr, &scenario, nullptr);
+    } else if (name == "attach" && resource == scenario.surface_) {
         scenario.attached_ = reinterpret_cast<wl_resource*>(arguments[0].o);
-    } else if (name == "set_buffer_scale") {
+    } else if (name == "set_buffer_scale" && resource == scenario.surface_) {
         scenario.buffer_scale_ = arguments[0].i;
     } else if (name == "frame") {
         scenario.frame_ = create(wl_callback_interface);
@@ -283,6 +411,8 @@ int Dispatch(
                 return -1;
             }
         }
+    } else if (name == "set_title" && scenario.resized_) {
+        return Scroll(scenario, arguments[0].s);
     } else if (name == "commit") {
         Commit(scenario, resource);
     }
@@ -305,7 +435,8 @@ int RunServer() {
             if (direction == WL_PROTOCOL_LOGGER_REQUEST &&
                 std::string_view(entry->message->name) == "create_pool" &&
                 std::string_view(wl_resource_get_class(entry->resource)) == "wl_shm") {
-                ++static_cast<Scenario*>(data)->pools_;
+                auto& state = *static_cast<Scenario*>(data);
+                state.pools_ += !state.resized_;
             }
         },
         &scenario);
@@ -342,11 +473,20 @@ int RunServer() {
             wl_client_post_no_memory(client);
         }
     };
+    const auto seat = [](wl_client* client, void* data, std::uint32_t version, std::uint32_t id) {
+        if (auto* resource = wl_resource_create(client, &wl_seat_interface, version, id)) {
+            wl_resource_set_dispatcher(resource, Dispatch, nullptr, data, nullptr);
+            wl_seat_send_capabilities(resource, WL_SEAT_CAPABILITY_POINTER);
+        } else {
+            wl_client_post_no_memory(client);
+        }
+    };
     const bool opened =
         logger && wl_display_init_shm(display) == 0 &&
         wl_global_create(display, &wl_compositor_interface, 3, &scenario, compositor) &&
         wl_global_create(display, &xdg_wm_base_interface, 1, &scenario, shell) &&
         wl_global_create(display, &wl_output_interface, 2, &scenario, output) &&
+        wl_global_create(display, &wl_seat_interface, 5, &scenario, seat) &&
         wl_display_add_socket(display, "nxr-configure") == 0;
     if (opened) {
         // The shell runner bounds the process wait if a client stops responding.
@@ -355,6 +495,9 @@ int RunServer() {
     wl_display_destroy_clients(display);
     if (logger) {
         wl_protocol_logger_destroy(logger);
+    }
+    if (scenario.scroll_tick_) {
+        wl_event_source_remove(scenario.scroll_tick_);
     }
     wl_display_destroy(display);
     if (scenario.completed_) {
@@ -365,7 +508,6 @@ int RunServer() {
     }
     return opened && scenario.completed_ ? 0 : 1;
 }
-
 }
 
 /**

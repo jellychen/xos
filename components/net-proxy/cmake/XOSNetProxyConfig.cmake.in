@@ -11,6 +11,8 @@ set(_xos_net_proxy_archive "${_xos_net_proxy_lib}/@ARCHIVE@")
 foreach(_xos_net_proxy_file IN ITEMS
         "${_xos_net_proxy_archive}"
         "${_xos_net_proxy_include}/net-proxy/net-proxy.h"
+        "${_xos_net_proxy_include}/net-proxy/tun/async-virtual-network.h"
+        "${_xos_net_proxy_include}/net-proxy/tun/packet-completions.h"
         "${_xos_net_proxy_include}/net-proxy/tun/packet-read-slot.h"
         "${_xos_net_proxy_include}/net-proxy/tun/packet-write-result.h"
         "${_xos_net_proxy_include}/common/time/deadline.h")

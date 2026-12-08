@@ -236,6 +236,43 @@ int fchdir(int fd) MINIOS_POSIX_NOEXCEPT;
 char* getcwd(char* buffer, size_t size) MINIOS_POSIX_NOEXCEPT;
 
 /**
+ * @brief Creates a symbolic link whose target is resolved when subsequently accessed.
+ * @param target Literal pathname stored in the link.
+ * @param path NUL-terminated name of the new link.
+ * @return Zero or -1 with errno set.
+ */
+int symlink(const char* target, const char* path) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Creates a symbolic link relative to an open directory.
+ * @param target Literal pathname stored in the link.
+ * @param dirfd Directory descriptor or AT_FDCWD for the new link name.
+ * @param path NUL-terminated name of the new link.
+ * @return Zero or -1 with errno set.
+ */
+int symlinkat(const char* target, int dirfd, const char* path) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads a link target without adding a terminating NUL.
+ * @param path NUL-terminated symbolic link pathname.
+ * @param output Writable destination bytes.
+ * @param capacity Maximum number of bytes to copy.
+ * @return Byte count or -1 with errno set.
+ */
+ssize_t readlink(const char* path, char* output, size_t capacity) MINIOS_POSIX_NOEXCEPT;
+
+/**
+ * @brief Reads a link target relative to an open directory.
+ * @param dirfd Directory descriptor or AT_FDCWD.
+ * @param path NUL-terminated symbolic link pathname.
+ * @param output Writable destination bytes.
+ * @param capacity Maximum number of bytes to copy.
+ * @return Byte count or -1 with errno set.
+ */
+ssize_t readlinkat(int dirfd, const char* path, char* output, size_t capacity)
+    MINIOS_POSIX_NOEXCEPT;
+
+/**
  * @brief Unlinks a file or removes a directory relative to a directory descriptor.
  * @param dirfd Directory descriptor or AT_FDCWD.
  * @param path Pathname to remove.

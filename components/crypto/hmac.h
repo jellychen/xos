@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_HMAC_H
 #define XOS_CRYPTO_HMAC_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_MAC
 #include "mac.h"
 
 namespace XOS::Crypto {
@@ -53,5 +56,6 @@ private:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

@@ -48,7 +48,11 @@ struct TreeOptions {
      * @brief Optional filter for directory entries and override for copying regular files.
      */
     IgnoreCallback ignore_;
-    CopyCallback   copy_function_;
+
+    /**
+     * @brief Optional replacement for the default copy operation on regular files.
+     */
+    CopyCallback copy_function_;
 };
 
 }  // namespace XOS::Common::Shutil

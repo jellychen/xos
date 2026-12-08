@@ -4,7 +4,7 @@
  */
 
 #include "audio-task.h"
-#include <net/protocol/http/http-downloader.h>
+#include <net/protocol/http/downloader.h>
 
 namespace XOS::Detail {
 

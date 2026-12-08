@@ -8,6 +8,7 @@
 
 #include "system-support.h"
 #include "proxy/system-proxy.h"
+#include "tun/async-virtual-network.h"
 #include "tun/virtual-network.h"
 
 #endif  // XOS_NET_PROXY_NET_PROXY_H

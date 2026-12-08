@@ -7,6 +7,8 @@
 #include "readiness.h"
 #include "socket-state.h"
 
+#include "../../../../common/functional/scope-exit.h"
+
 #include <array>
 #include <cerrno>
 #include <unordered_map>
@@ -18,14 +20,47 @@
 namespace XOS::Service::Detail {
 namespace {
 
+constexpr std::uintptr_t kWakeId = 1;
+
+/**
+ * @brief Select the native queue when available in the current runtime.
+ * @return Owned epoll, kqueue or poll queue.
+ */
+std::unique_ptr<Readiness> CreateReadiness() {
+#ifdef XOS_SERVICE_NATIVE_READINESS
+    try {
+        return CreateNativeReadiness();
+    } catch (const std::system_error& error) {
+        const auto code = error.code();
+        if (code != std::errc::function_not_supported && code != std::errc::operation_not_supported &&
+            code != std::errc::operation_not_permitted && code != std::errc::permission_denied) {
+            throw;
+        }
+    }
+#endif
+    return CreatePollReadiness();
+}
+
+/**
+ * @brief Configure a new socket or pipe descriptor for the event loop.
+ * @param fd Open descriptor.
+ * @return Empty on success or a native error.
+ */
+std::error_code PrepareDescriptor(int fd) noexcept {
+    if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        return {errno, std::generic_category()};
+    }
+    return {};
+}
+
 /**
  * @brief Set descriptor flags and suppress SIGPIPE where it is a socket option.
  * @param fd Open socket descriptor.
  * @return Empty on success or a native error.
  */
-std::error_code Prepare(int fd) noexcept {
-    if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
-        return {errno, std::generic_category()};
+std::error_code PrepareSocket(int fd) noexcept {
+    if (const auto error = PrepareDescriptor(fd)) {
+        return error;
     }
 #ifdef SO_NOSIGPIPE
     const int enabled = 1;
@@ -41,6 +76,36 @@ std::error_code Prepare(int fd) noexcept {
  */
 class PosixBackend final : public Backend {
 public:
+
+    /**
+     * @brief Register a nonblocking pipe to interrupt a wait from another thread.
+     */
+    PosixBackend() {
+        if (pipe(wake_.data()) < 0) {
+            throw std::system_error(errno, std::generic_category(), "service wake pipe");
+        }
+        Common::ScopeExit rollback([&]() noexcept {
+            close(wake_[0]);
+            close(wake_[1]);
+        });
+        for (const int fd : wake_) {
+            if (const auto error = PrepareDescriptor(fd)) {
+                throw std::system_error(error, "service wake pipe");
+            }
+        }
+        if (const auto error = queue_->Update(kWakeId, wake_[0], 0, 1U)) {
+            throw std::system_error(error, "service wake pipe");
+        }
+        rollback.Release();
+    }
+
+    /**
+     * @brief Release both ends of the wake pipe.
+     */
+    ~PosixBackend() override {
+        close(wake_[0]);
+        close(wake_[1]);
+    }
 
     /**
      * @brief Bind an IPv4 or IPv6 TCP listener or UDP socket.
@@ -78,7 +143,7 @@ public:
         if (state->fd_ < 0) {
             return {errno, std::generic_category()};
         }
-        if (const auto error = Prepare(state->fd_)) {
+        if (const auto error = PrepareSocket(state->fd_)) {
             return error;
         }
 
@@ -139,6 +204,12 @@ public:
         if (const auto error = queue_->Wait(timeoutMs, id, mask)) {
             return error;
         }
+        if (id == kWakeId) {
+            std::array<char, 64> bytes;
+            while (read(wake_[0], bytes.data(), bytes.size()) < 0 && errno == EINTR) {
+            }
+            return {};
+        }
         const auto found = sockets_.find(id);
         if (found == sockets_.end()) {
             return {};
@@ -152,7 +223,7 @@ public:
         } else if (mask & 1U) {
             Receive(state, event);
         }
-        if (event.kind_ == IoEvent::Kind::NONE) {
+        if (event.kind_ == IoEvent::Kind::NONE || event.kind_ == IoEvent::Kind::WRITE_PROGRESS) {
             return {};
         }
         if (const auto error = Arm(id, state, state.interest_ & ((mask & 2U) ? 1U : 2U))) {
@@ -163,6 +234,15 @@ public:
             return error;
         }
         return {};
+    }
+
+    /**
+     * @brief Make the next readiness wait return. A full pipe already signals a wake.
+     */
+    void Wake() noexcept override {
+        constexpr char signal = 0;
+        while (write(wake_[1], &signal, sizeof(signal)) < 0 && errno == EINTR) {
+        }
     }
 
     /**
@@ -210,11 +290,14 @@ private:
     void Receive(SocketState& state, IoEvent& event) {
         if (state.listener_) {
             auto client = std::make_unique<SocketState>();
-#if defined(__linux__)
+            bool needsPrepare = true;
+#if defined(__linux__) && (!defined(__ANDROID_API__) || __ANDROID_API__ >= 21)
             client->fd_ = accept4(state.fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
-#else
-            client->fd_ = accept(state.fd_, nullptr, nullptr);
+            needsPrepare = client->fd_ < 0 && errno == ENOSYS;
 #endif
+            if (needsPrepare) {
+                client->fd_ = accept(state.fd_, nullptr, nullptr);
+            }
             if (client->fd_ < 0) {
                 if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR &&
                     errno != ECONNABORTED) {
@@ -224,12 +307,12 @@ private:
                 return;
             }
             event.kind_ = IoEvent::Kind::ACCEPT;
-#if !defined(__linux__)
-            if (const auto error = Prepare(client->fd_)) {
-                event.error_ = error;
-                return;
+            if (needsPrepare) {
+                if (const auto error = PrepareSocket(client->fd_)) {
+                    event.error_ = error;
+                    return;
+                }
             }
-#endif
             event.accepted_ = ++generation_;
             sockets_.emplace(event.accepted_, std::move(client));
             return;
@@ -256,9 +339,9 @@ private:
     }
 
     /**
-     * @brief Send some pending bytes and report completion only when all were sent.
+     * @brief Send some pending bytes and keep the write armed until completion.
      * @param state Socket with a nonempty send buffer.
-     * @param event Receives a final result when the write finishes.
+     * @param event Receives partial progress or the completed write.
      */
     void Send(SocketState& state, IoEvent& event) {
 #ifdef MSG_NOSIGNAL
@@ -286,6 +369,7 @@ private:
         } else {
             state.sent_ += static_cast<std::size_t>(bytes);
             if (!state.datagram_ && bytes > 0 && state.sent_ < state.output_.size()) {
+                event.kind_ = IoEvent::Kind::WRITE_PROGRESS;
                 return;
             }
             if (state.sent_ != state.output_.size()) {
@@ -301,13 +385,17 @@ private:
      */
     std::unique_ptr<Readiness> queue_ = CreateReadiness();
     /**
+     * @brief Read and write ends of the wake pipe.
+     */
+    std::array<int, 2> wake_;
+    /**
      * @brief Live sockets.
      */
     std::unordered_map<std::uintptr_t, std::unique_ptr<SocketState>> sockets_;
     /**
      * @brief Last issued socket identity.
      */
-    std::uintptr_t generation_ = 0;
+    std::uintptr_t generation_ = kWakeId;
     /**
      * @brief Shared scratch buffer for one nonblocking receive.
      */

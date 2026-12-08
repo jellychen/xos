@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <charconv>
 
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
 #include <cerrno>
 #include <cstdlib>
 #include <sys/stat.h>
@@ -93,15 +93,15 @@ Error Internal::FileError(const std::error_code& code) {
     return {ErrorCode::SYSTEM_ERROR, code.message()};
 }
 
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
 /**
- * @brief Checks the path through the WASI host before returning it to the caller.
+ * @brief Checks the path through the guest filesystem before returning it to the caller.
  * @param path Configured operation path in the guest filesystem.
  * @return The visible absolute directory or its access or availability error.
  */
-Result<std::filesystem::path> Internal::CheckWasiDirectory(std::filesystem::path path) {
+Result<std::filesystem::path> Internal::CheckGuestDirectory(std::filesystem::path path) {
     if (!path.is_absolute()) {
-        return Internal::Unavailable("WASI requires an absolute guest directory path");
+        return Internal::Unavailable("An absolute guest directory path is required");
     }
     struct stat info{};
     if (stat(path.c_str(), &info) != 0) {
@@ -115,7 +115,7 @@ Result<std::filesystem::path> Internal::CheckWasiDirectory(std::filesystem::path
         return Internal::FileError({code, std::generic_category()});
     }
     if (!S_ISDIR(info.st_mode)) {
-        return Internal::Unavailable("The WASI path is not a directory");
+        return Internal::Unavailable("The guest path is not a directory");
     }
     return path;
 }
@@ -208,7 +208,7 @@ Result<std::filesystem::path> Backend::GetDirectory(Directory directory) const {
     }
 #if defined(__wasi__)
     const char* configured = std::getenv("TMPDIR");
-    return Internal::CheckWasiDirectory(configured && *configured ? configured : "/tmp");
+    return Internal::CheckGuestDirectory(configured && *configured ? configured : "/tmp");
 #else
     std::error_code error;
     auto            path = std::filesystem::temp_directory_path(error);

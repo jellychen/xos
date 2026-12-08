@@ -1,5 +1,5 @@
 #include "curl-headers.h"
-#include "http-fields.h"
+#include "fields.h"
 
 namespace Net::Detail {
 

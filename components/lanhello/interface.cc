@@ -13,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <tuple>
+#include <utility>
 
 #ifdef _WIN32
 #include <iphlpapi.h>
@@ -22,8 +23,32 @@
 #include <net/if.h>
 #endif
 
+#if defined(__ANDROID__) && __ANDROID_API__ < 24
+#include <dlfcn.h>
+#endif
+
 namespace XOS::LanHello::Detail {
 namespace {
+
+#ifndef _WIN32
+/**
+ * @brief Resolve the POSIX interface enumeration functions for this runtime.
+ * @return Enumeration and release functions, possibly null on older Android releases.
+ */
+auto AddressListFunctions() noexcept {
+#if defined(__ANDROID__) && __ANDROID_API__ < 24
+    using List    = int (*)(ifaddrs**);
+    using Release = void (*)(ifaddrs*);
+    // A binary built for API 21 can run on API 24 or later where these symbols exist.
+    static const std::pair functions{
+        reinterpret_cast<List>(dlsym(RTLD_DEFAULT, "getifaddrs")),
+        reinterpret_cast<Release>(dlsym(RTLD_DEFAULT, "freeifaddrs"))};
+    return functions;
+#else
+    return std::pair{&getifaddrs, &freeifaddrs};
+#endif
+}
+#endif
 
 /**
  * @brief Copy an address into an interface snapshot.
@@ -80,6 +105,19 @@ auto InterfaceKey(const Interface& entry) noexcept {
 }  // namespace
 
 /**
+ * @brief Detect the interface enumeration API without touching the network.
+ * @return False only when the required runtime functions are missing.
+ */
+bool HasInterfaceEnumeration() noexcept {
+#if defined(__ANDROID__) && __ANDROID_API__ < 24
+    const auto [list, release] = AddressListFunctions();
+    return list != nullptr && release != nullptr;
+#else
+    return true;
+#endif
+}
+
+/**
  * @brief Collect and normalize addresses on multicast-capable, non-loopback interfaces.
  * @return One address per family and link.
  * @throws std::system_error If the operating system cannot list interfaces.
@@ -132,8 +170,14 @@ std::vector<Interface> GetInterfaces() {
     }
 #else
     // Scope guards release the platform list even when the output vector cannot grow.
+    const auto [listAddresses, releaseAddresses] = AddressListFunctions();
+    if (!HasInterfaceEnumeration()) {
+        throw std::system_error(
+            std::make_error_code(std::errc::operation_not_supported),
+            "LanHello: interface enumeration unavailable");
+    }
     ifaddrs* addresses = nullptr;
-    if (getifaddrs(&addresses) != 0) {
+    if (listAddresses(&addresses) != 0) {
         const std::error_code error(errno, std::generic_category());
         throw std::system_error(
             error == std::errc::function_not_supported
@@ -141,7 +185,7 @@ std::vector<Interface> GetInterfaces() {
                 : error,
             "LanHello: getifaddrs");
     }
-    const std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> list(addresses, freeifaddrs);
+    const std::unique_ptr<ifaddrs, decltype(releaseAddresses)> list(addresses, releaseAddresses);
     for (const auto* entry = list.get(); entry; entry = entry->ifa_next) {
         constexpr unsigned kRequired = IFF_UP | IFF_RUNNING | IFF_MULTICAST;
         if ((entry->ifa_flags & (kRequired | IFF_LOOPBACK)) == kRequired) {

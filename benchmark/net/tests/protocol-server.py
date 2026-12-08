@@ -206,6 +206,38 @@ def save_capture(path, link_type, frames):
             stream.write(frame)
 
 
+def pcapng_block(order, kind, body):
+    """Frame a padded PCAPNG body with matching lengths."""
+    body += bytes(-len(body) % 4)
+    length = 12 + len(body)
+    return struct.pack(order + "II", kind, length) + body + struct.pack(order + "I", length)
+
+
+def save_native_capture_fixtures(directory, v4):
+    """Write portable records that exercise formats outside the basic Ethernet fixture."""
+    nano = struct.pack(">IHHIIII", 0xa1b23c4d, 2, 4, 0, 0, 65535, 101)
+    nano += struct.pack(">IIII", 21, 987654321, len(v4), len(v4) + 10) + v4
+    (directory / "nano.pcap").write_bytes(nano)
+    (directory / "truncated.pcap").write_bytes(nano[:-1])
+
+    def section(order):
+        return pcapng_block(order, 0x0a0d0d0a, struct.pack(order + "IHHq", 0x1a2b3c4d, 1, 0, -1))
+
+    lx = struct.pack("<HHB3xHHqHH", 9, 1, 9, 14, 8, -2, 0, 0)
+    capture = section("<")
+    capture += pcapng_block("<", 1, struct.pack("<HHI", 105, 0, 65535))
+    capture += pcapng_block("<", 1, struct.pack("<HHI", 101, 0, 0) + lx)
+    capture += pcapng_block("<", 0xbad, b"metadata")
+    capture += pcapng_block("<", 6, struct.pack("<5I", 0, 0, 0, len(v4), len(v4)) + v4)
+    capture += pcapng_block("<", 6, struct.pack("<5I", 1, 0, 3250123000, len(v4), len(v4) + 10) + v4)
+    capture += section(">")
+    capture += pcapng_block(">", 1, struct.pack(">HHIHHB3x", 101, 0, 0, 9, 1, 0x8a))
+    capture += pcapng_block(">", 2, struct.pack(">HH4I", 0, 0, 0, 512, len(v4), len(v4)) + v4)
+    capture += pcapng_block(">", 3, struct.pack(">I", len(v4)) + v4)
+    (directory / "mixed.pcapng").write_bytes(capture)
+    (directory / "bad-block.pcapng").write_bytes(capture[:-1] + bytes([capture[-1] + 1]))
+
+
 def capture_files(directory):
     ethernet = bytes(12)
     arp = (bytes.fromhex("0001080006040001aabbccddeeffc0000201") + bytes(6)
@@ -227,6 +259,7 @@ def capture_files(directory):
         struct.pack("<I", 2) + v4[:-2] + struct.pack("!H", sequence)
         for sequence in range(16385)
     ))
+    save_native_capture_fixtures(directory, v4)
     return path, loopback
 
 
@@ -234,10 +267,14 @@ def main():
     with ExitStack() as stack:
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         capture, loopback = capture_files(directory)
+        binary = str(Path(sys.argv[1]).resolve())
+        if sys.argv[2:] == ["--capture-files"]:
+            return subprocess.run([binary, "--capture-files", str(directory)], timeout=25).returncode
+        shutil.copyfile(capture, directory / "-")
         programs = ("smtp", "imap", "pop3")
         plain = [str(stack.enter_context(server(protocol))) for protocol in programs]
         stall = str(stack.enter_context(server("stall")))
-        command = [sys.argv[1], *plain, stall, str(capture), str(loopback)]
+        command = [binary, *plain, stall, str(capture), str(loopback)]
         forbidden_auth = threading.Event()
         openssl = shutil.which("openssl")
         if openssl:
@@ -253,7 +290,7 @@ def main():
         elif os.environ.get("NET_REQUIRE_TLS") == "1":
             raise RuntimeError("openssl is required for TLS mail tests")
         env = dict(os.environ, NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
-        result = subprocess.run(command, env=env, timeout=25)
+        result = subprocess.run(command, cwd=directory, stdin=subprocess.DEVNULL, env=env, timeout=25)
         if forbidden_auth.is_set():
             raise RuntimeError("IMAP attempted prohibited authentication")
         return result.returncode

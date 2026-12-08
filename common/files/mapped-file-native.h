@@ -32,7 +32,8 @@ struct CodeImageView {
  * @return Native view, unsupported, or a format, size or filesystem error.
  */
 Result<CodeImageView, std::error_code> MapNativeCodeImage(
-    const File& file, std::size_t maxBytes) noexcept;
+    const File& file,
+    std::size_t maxBytes) noexcept;
 
 /**
  * @brief Query the minimum alignment of a native view's file offset.
@@ -49,7 +50,10 @@ std::size_t FileMappingAlignment() noexcept;
  * @return Empty status or a filesystem error.
  */
 std::error_code AllocateFileView(
-    File& file, std::int64_t offset, std::int64_t end, std::int64_t currentLength) noexcept;
+    File&        file,
+    std::int64_t offset,
+    std::int64_t end,
+    std::int64_t currentLength) noexcept;
 
 /**
  * @brief Create a view with an aligned base and validated nonempty length.
@@ -60,7 +64,10 @@ std::error_code AllocateFileView(
  * @return Native base address or a system error.
  */
 Result<void*, std::error_code> MapNativeFile(
-    File::Native handle, std::int64_t offset, std::size_t size, MappedFile::Access access) noexcept;
+    File::Native       handle,
+    std::int64_t       offset,
+    std::size_t        size,
+    MappedFile::Access access) noexcept;
 
 /**
  * @brief Release a native mapped view.

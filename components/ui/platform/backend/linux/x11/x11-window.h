@@ -44,6 +44,34 @@ public:
     void Dispatch(XEvent& event);
 
     /**
+     * @brief Deliver a pointer event after converting native coordinates to logical pixels.
+     * @param event Pointer event whose position is in native client pixels.
+     */
+    void ForwardPointer(PointerEvent event);
+
+    /**
+     * @brief Forward a native primary press or a discrete wheel step.
+     * @param event Press or release with native client position.
+     * @param button Native button number.
+     * @param rootX Horizontal root-window coordinate in physical pixels.
+     * @param rootY Vertical root-window coordinate in physical pixels.
+     * @param time X server timestamp for handing pointer grabs to the window manager.
+     * @param device XI2 master pointer, or zero for the core pointer.
+     */
+    void ForwardButton(
+        PointerEvent    event,
+        unsigned        button,
+        int             rootX,
+        int             rootY,
+        xcb_timestamp_t time,
+        int             device = 0);
+
+    /**
+     * @brief Clear hover after the native pointer leaves this window.
+     */
+    void ForwardPointerLeave();
+
+    /**
      * @brief Resolve the display and redraw exposures once after an ordinary event batch.
      */
     void DispatchPendingUpdates() noexcept;
@@ -66,6 +94,13 @@ public:
     xcb_window_t xid_ = XCB_WINDOW_NONE;
 
 private:
+
+    friend class X11PointerInput;
+
+    /**
+     * @brief Logical pixel distance of one core or XI2 wheel increment.
+     */
+    static constexpr float kWheelStep = 48;
 
     /**
      * @brief Retire the previous output's clock so new ticks can be requested.
@@ -323,6 +358,16 @@ private:
      * @brief Server timestamp of the current primary-button press.
      */
     xcb_timestamp_t press_time_ = XCB_CURRENT_TIME;
+
+    /**
+     * @brief XI2 master pointer holding the implicit press grab, or zero for a core press.
+     */
+    int press_device_ = 0;
+
+    /**
+     * @brief True when XI2 supplies the window's native pointer events.
+     */
+    bool xi_pointer_ = false;
 
     /**
      * @brief True while the window is mapped to an X11 drawable.

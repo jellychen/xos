@@ -7,8 +7,11 @@
 #include "user/include/errno.h"
 #include "user/include/fcntl.h"
 #include "user/include/spawn.h"
+#include "user/include/signal.h"
+#include "user/include/sys/ioctl.h"
 #include "user/include/sys/wait.h"
 #include "user/program-io.h"
+#include "user/shell/jobs.h"
 
 namespace {
 
@@ -17,9 +20,9 @@ using XOS::MiniOS::Detail::MatchesText;
 using XOS::MiniOS::User::Print;
 using XOS::MiniOS::User::WriteAll;
 
-constexpr unsigned kStages = 4;
-constexpr unsigned kWords  = 12;
-constexpr size_t   kLine   = 256;
+using namespace XOS::MiniOS::User::Shell;
+constexpr unsigned kWords = 12;
+constexpr size_t   kLine  = 256;
 
 /**
  * @brief One parsed program invocation and its optional file redirections.
@@ -98,7 +101,7 @@ public:
      */
     char* Word() noexcept {
         const char next = Next();
-        if (next == '\0' || next == '|' || next == '<' || next == '>') {
+        if (next == '\0' || next == '|' || next == '<' || next == '>' || next == '&') {
             return nullptr;
         }
 
@@ -106,8 +109,8 @@ public:
         char  quote = '\0';
         while (*input_ != '\0') {
             char byte = *input_;
-            if (quote == '\0' &&
-                (byte == ' ' || byte == '\t' || byte == '|' || byte == '<' || byte == '>')) {
+            if (quote == '\0' && (byte == ' ' || byte == '\t' || byte == '|' || byte == '<' ||
+                                  byte == '>' || byte == '&')) {
                 break;
             }
             ++input_;
@@ -153,9 +156,10 @@ private:
  * @brief Parses a bounded pipeline with optional per-stage redirections.
  * @param lexer Command line reader.
  * @param stages Writable command records.
+ * @param background Set when an unquoted ampersand terminates the pipeline.
  * @return Number of stages, zero for blank input, or -1 for malformed input.
  */
-int Parse(Lexer& lexer, Command (&stages)[kStages]) noexcept {
+int Parse(Lexer& lexer, Command (&stages)[kStages], bool& background) noexcept {
     if (lexer.Next() == '\0') {
         return 0;
     }
@@ -168,6 +172,12 @@ int Parse(Lexer& lexer, Command (&stages)[kStages]) noexcept {
             }
             lexer.Advance();
             ++stage;
+        } else if (token == '&') {
+            lexer.Advance();
+            if (lexer.Next() != '\0') {
+                return -1;
+            }
+            background = true;
         } else if (token == '<' || token == '>') {
             lexer.Advance();
             const bool append = token == '>' && lexer.ConsumeAppend();
@@ -280,13 +290,233 @@ int SpawnStage(
 }
 
 /**
+ * @brief Redirects an inherited terminal or pipe descriptor inside a forked child.
+ * @param target Standard descriptor being replaced.
+ * @param source Previous or next pipeline descriptor, or -1 when absent.
+ * @param path Explicit redirection path, or null to use the pipe or inherited descriptor.
+ * @param flags Open flags for an explicit path.
+ * @return Zero or the saved POSIX error.
+ */
+int Redirect(int target, int source, const char* path, int flags) noexcept {
+    if (path != nullptr) {
+        source = open(path, flags, 0644);
+        if (source < 0) {
+            return errno;
+        }
+    }
+    if (source < 0 || source == target) {
+        return 0;
+    }
+    const int error = dup2(source, target) < 0 ? errno : 0;
+    if (path != nullptr) {
+        static_cast<void>(close(source));
+    }
+    return error;
+}
+
+/**
+ * @brief Waits for the parent to establish the process group and foreground terminal.
+ * @param program Command with borrowed paths and arguments.
+ * @param input Previous pipeline descriptor, or -1.
+ * @param output Following pipeline descriptor, or -1.
+ * @param environment Inherited environment vector.
+ * @param release Shared EOF gate controlled by the shell.
+ * @param ready Shared pipe that reports each child's installed signal dispositions.
+ */
+[[noreturn]] void StartChild(
+    const Command& program,
+    int            input,
+    int            output,
+    char**         environment,
+    const int (&release)[2],
+    const int (&ready)[2]) noexcept {
+    static_cast<void>(close(release[1]));
+    static_cast<void>(close(ready[0]));
+    ResetJobSignals();
+    if (!WriteAll(ready[1], "R", 1)) {
+        _exit(126);
+    }
+    static_cast<void>(close(ready[1]));
+
+    // EOF releases every stage only after all stages have joined the group.
+    char byte;
+    if (read(release[0], &byte, 1) != 0) {
+        _exit(126);
+    }
+    static_cast<void>(close(release[0]));
+
+    char path[128];
+    int  error = !Path(program.args_[0], path)
+                     ? ENAMETOOLONG
+                     : Redirect(STDIN_FILENO, input, program.input_, O_RDONLY);
+    if (error == 0) {
+        const int flags = O_WRONLY | O_CREAT | (program.append_ ? O_APPEND : O_TRUNC);
+        error           = Redirect(STDOUT_FILENO, output, program.output_, flags);
+    }
+    if (error == 0) {
+        static_cast<void>(execve(path, program.args_, environment));
+        error = errno;
+    }
+    Report(program.args_[0], error);
+    _exit(error == ENOENT ? 127 : 126);
+}
+
+/**
+ * @brief Forks the whole pipeline into its own process group while holding the release gate.
+ * @param job Reserved table slot.
+ * @param stages Parsed pipeline.
+ * @param count Number of stages.
+ * @param pipes Data pipes between pipeline stages.
+ * @param environment Environment shared by each stage.
+ * @param release Shared startup gate.
+ * @param ready Shared child-ready notification pipe.
+ * @return Zero or the saved POSIX error.
+ */
+int ForkPipeline(
+    Job& job,
+    const Command (&stages)[kStages],
+    unsigned count,
+    const int (&pipes)[kStages - 1][2],
+    char** environment,
+    const int (&release)[2],
+    const int (&ready)[2]) noexcept {
+    for (unsigned index = 0; index < count; ++index) {
+        const int   input  = index == 0 ? -1 : pipes[index - 1][0];
+        const int   output = index + 1 == count ? -1 : pipes[index][1];
+        const pid_t child  = fork();
+        if (child < 0) {
+            return errno;
+        }
+        if (child == 0) {
+            StartChild(stages[index], input, output, environment, release, ready);
+        }
+        if (index == 0) {
+            job.group_ = child;
+        }
+        job.children_[job.count_++] = child;
+        if (setpgid(child, job.group_) != 0) {
+            return errno;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Listens for one readiness byte from each newly forked stage.
+ * @param fd Read end of the startup notification pipe.
+ * @param count Expected stage count.
+ * @return Zero or a POSIX failure if a child died before becoming ready.
+ */
+int AwaitChildren(int fd, unsigned count) noexcept {
+    unsigned ready = 0;
+    while (ready < count) {
+        char          bytes[kStages];
+        const ssize_t amount = read(fd, bytes, count - ready);
+        if (amount < 0 && errno == EINTR) {
+            continue;
+        }
+        if (amount <= 0) {
+            return amount == 0 ? ECHILD : errno;
+        }
+        ready += static_cast<unsigned>(amount);
+    }
+    return 0;
+}
+
+/**
+ * @brief Kills and collects a partially launched pipeline before its gate can release.
+ * @param job Reserved slot containing each forked child.
+ */
+void AbortJob(Job& job) noexcept {
+    for (unsigned index = 0; index < job.count_; ++index) {
+        static_cast<void>(kill(job.children_[index], SIGKILL));
+    }
+    for (unsigned index = 0; index < job.count_; ++index) {
+        while (waitpid(job.children_[index], nullptr, 0) < 0 && errno == EINTR) {
+        }
+    }
+    ReleaseJob(job);
+}
+
+/**
+ * @brief Closes the shell's copies of initialized pipeline descriptors.
+ * @param pipes Data pipes.
+ * @param count Number of initialized pipe pairs.
+ */
+void ClosePipes(const int (&pipes)[kStages - 1][2], unsigned count) noexcept {
+    for (unsigned index = 0; index < count; ++index) {
+        static_cast<void>(close(pipes[index][0]));
+        static_cast<void>(close(pipes[index][1]));
+    }
+}
+
+/**
+ * @brief Starts a gated job and waits only when it is foreground.
+ * @param stages Parsed pipeline.
+ * @param count Number of stages.
+ * @param pipes Ready data pipes. This function closes the parent's ends.
+ * @param environment Inherited environment.
+ * @param line Original command text for the jobs listing.
+ * @param background Whether the shell should retain its foreground terminal.
+ * @return Program or shell error status.
+ */
+int RunJob(
+    const Command (&stages)[kStages],
+    unsigned count,
+    const int (&pipes)[kStages - 1][2],
+    char**      environment,
+    const char* line,
+    bool        background) noexcept {
+    Job* job = ReserveJob(line);
+    if (job == nullptr) {
+        ClosePipes(pipes, count - 1);
+        Report("job table is full");
+        return 1;
+    }
+
+    int release[2] = {-1, -1};
+    int ready[2]   = {-1, -1};
+    int error      = pipe2(release, O_CLOEXEC) == 0 && pipe2(ready, O_CLOEXEC) == 0
+                         ? ForkPipeline(*job, stages, count, pipes, environment, release, ready)
+                         : errno;
+    ClosePipes(pipes, count - 1);
+    static_cast<void>(close(release[0]));
+    static_cast<void>(close(ready[1]));
+    if (error == 0) {
+        error = AwaitChildren(ready[0], count);
+    }
+    static_cast<void>(close(ready[0]));
+    if (error == 0 && !background && !GiveTerminal(*job)) {
+        error = errno;
+    }
+    if (error != 0) {
+        AbortJob(*job);
+        static_cast<void>(close(release[1]));
+        Report("start pipeline", error);
+        return 1;
+    }
+    if (background) {
+        PrintStarted(*job);
+    }
+    static_cast<void>(close(release[1]));
+    return background ? 0 : WaitForeground(*job);
+}
+
+/**
  * @brief Spawns all pipeline stages before waiting, dropping unused descriptors on error.
  * @param stages Parsed commands in pipeline order.
  * @param count Number of stages.
  * @param environment Inherited shell environment.
+ * @param line Original command text.
+ * @param background True for a trailing ampersand.
  * @return Exit status of the last stage, or a shell error code.
  */
-int RunPipeline(const Command (&stages)[kStages], unsigned count, char** environment) noexcept {
+int RunPipeline(
+    const Command (&stages)[kStages],
+    unsigned    count,
+    char**      environment,
+    const char* line,
+    bool        background) noexcept {
     int      pipes[kStages - 1][2];
     unsigned created = 0;
     int      error   = 0;
@@ -296,6 +526,10 @@ int RunPipeline(const Command (&stages)[kStages], unsigned count, char** environ
             break;
         }
         ++created;
+    }
+
+    if (error == 0 && (background || HasJobs())) {
+        return RunJob(stages, count, pipes, environment, line, background);
     }
 
     pid_t    children[kStages];
@@ -314,14 +548,15 @@ int RunPipeline(const Command (&stages)[kStages], unsigned count, char** environ
         Report("pipe", error);
     }
 
-    for (unsigned index = 0; index < created; ++index) {
-        static_cast<void>(close(pipes[index][0]));
-        static_cast<void>(close(pipes[index][1]));
-    }
+    ClosePipes(pipes, created);
     int result = error == 0 ? 0 : 127;
     for (unsigned index = 0; index < started; ++index) {
-        int status;
-        if (waitpid(children[index], &status, 0) != children[index]) {
+        int   status;
+        pid_t child;
+        do {
+            child = waitpid(children[index], &status, 0);
+        } while (child < 0 && errno == EINTR);
+        if (child != children[index]) {
             result = 1;
         } else if (index + 1 == count) {
             result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
@@ -356,11 +591,15 @@ const char* HomeDirectory(char* const* environment) noexcept {
  * @param finished Set when exit terminates the interactive loop.
  * @return Command exit status.
  */
-int RunLine(const char* line, char** environment, bool& finished) noexcept {
+int RunLine(
+    const char* line,
+    char**      environment,
+    bool&       finished) noexcept {
     char      storage[kLine * 2];
     Command   commands[kStages]{};
     Lexer     lexer(line, storage);
-    const int count = Parse(lexer, commands);
+    bool      background = false;
+    const int count      = Parse(lexer, commands, background);
     if (count <= 0) {
         if (count < 0) {
             Report("invalid command or pipeline");
@@ -369,7 +608,7 @@ int RunLine(const char* line, char** environment, bool& finished) noexcept {
     }
 
     Command& first = commands[0];
-    if (count == 1 && first.input_ == nullptr && first.output_ == nullptr) {
+    if (!background && count == 1 && first.input_ == nullptr && first.output_ == nullptr) {
         if (MatchesText(first.args_[0], "cd")) {
             if (first.count_ > 2) {
                 Report("usage: cd [DIRECTORY]");
@@ -390,32 +629,59 @@ int RunLine(const char* line, char** environment, bool& finished) noexcept {
             finished = true;
             return 0;
         }
+        const bool foreground = MatchesText(first.args_[0], "fg");
+        if (foreground || MatchesText(first.args_[0], "bg")) {
+            if (!HasJobs() || first.count_ > 2) {
+                Report(foreground ? "usage: fg [%JOB]" : "usage: bg [%JOB]");
+                return 2;
+            }
+            return ResumeJob(first.count_ == 2 ? first.args_[1] : nullptr, foreground);
+        }
+        if (MatchesText(first.args_[0], "wait")) {
+            if (first.count_ > 2) {
+                Report("usage: wait [%JOB]");
+                return 2;
+            }
+            return WaitJobs(first.count_ == 2 ? first.args_[1] : nullptr);
+        }
+        if (MatchesText(first.args_[0], "jobs") && first.count_ == 1) {
+            PrintJobs();
+            return 0;
+        }
         if (MatchesText(first.args_[0], "exec") && first.count_ > 1) {
             char path[128];
             if (!Path(first.args_[1], path)) {
                 Report("executable path is too long");
                 return 127;
             }
+            PrepareJobExec();
             static_cast<void>(execve(path, first.args_ + 1, environment));
-            Report(first.args_[1], errno);
+            const int error = errno;
+            RestoreJobShell();
+            Report(first.args_[1], error);
             return 127;
         }
     }
-    return RunPipeline(commands, count, environment);
+    return RunPipeline(commands, count, environment, line, background);
 }
 
 /**
- * @brief Reads one line with echo and backspace on the raw serial descriptor.
+ * @brief Reads one line with echo and backspace from the controlling terminal.
  * @param line Writable line buffer.
  * @param previousCr Persists CRLF handling across calls.
- * @return One for a complete line, zero for EOF, or -1 for a line that was too long.
+ * @return One for a complete line, zero for EOF, -1 for overflow or -2 on SIGINT.
  */
 int ReadLine(char (&line)[kLine], bool& previousCr) noexcept {
-    size_t used     = 0;
-    bool   overflow = false;
+    size_t   used     = 0;
+    bool     overflow = false;
+    unsigned escape   = 0;
     for (;;) {
-        char byte;
-        if (read(STDIN_FILENO, &byte, 1) != 1 || byte == '\x04') {
+        char          byte;
+        const ssize_t size = read(STDIN_FILENO, &byte, 1);
+        if (size < 0 && errno == EINTR) {
+            return -2;
+        }
+        if (size != 1 || byte == '\x04') {
             line[used] = '\0';
             return overflow ? -1 : (used == 0 ? 0 : 1);
         }
@@ -429,6 +695,21 @@ int ReadLine(char (&line)[kLine], bool& previousCr) noexcept {
             line[used] = '\0';
             return overflow ? -1 : 1;
         }
+        if (byte == '\x1b') {
+            escape = 1;
+            continue;
+        }
+        if (escape == 1 && byte == '[') {
+            escape = 2;
+            continue;
+        }
+        if (escape == 2 && byte >= ' ') {
+            if (byte >= '@' && byte <= '~') {
+                escape = 0;
+            }
+            continue;
+        }
+        escape = 0;
         if (overflow) {
             continue;
         }
@@ -462,11 +743,19 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
     if (argc == 3 && MatchesText(argv[1], "-c")) {
         return RunLine(argv[2], envp, finished);
     }
-    if (argc > 1) {
+    const bool desktopSession = argc == 2 && MatchesText(argv[1], "--desktop-session");
+    if (argc > 1 && !desktopSession) {
         Report("usage: sh [-c COMMAND]");
         return 2;
     }
-
+    if (desktopSession && (setsid() < 0 || ioctl(STDIN_FILENO, TIOCSCTTY, 0) != 0)) {
+        Report("cannot start terminal session", errno);
+        return 1;
+    }
+    if (!InitializeJobs() && desktopSession) {
+        Report("cannot start job control", errno);
+        return 1;
+    }
     char line[kLine];
     bool previousCr = false;
     int  result     = 0;
@@ -475,11 +764,16 @@ int UserMain(int argc, char** argv, char** envp) noexcept {
         if (status == 0) {
             break;
         }
-        if (status < 0) {
+        if (status == -2) {
+            static_cast<void>(Print(STDOUT_FILENO, "\n"));
+            previousCr = false;
+            result     = 130;
+        } else if (status < 0) {
             Report("line too long");
         } else {
             result = RunLine(line, envp, finished);
         }
     }
+    FinishJobs();
     return result;
 }

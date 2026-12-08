@@ -281,6 +281,8 @@ async def main():
         if status != 0:
             print(f"Keep-alive fixture: {fixture.resource_waves} complete waves, "
                   f"{fixture.resource_arrived}/{http_count} arrivals in the next wave", flush=True)
+            print(f"Cancellation fixture: {fixture.resource_cancel_arrived}/"
+                  f"{fixture.resource_cancel_expected} arrivals in the current wave", flush=True)
         return status
     print(f"Observed peaks: {fixture.http_peak} simultaneous HTTP requests, "
           f"{fixture.ws_peak} open WebSockets, {fixture.overlap} WebSockets exchanging data "

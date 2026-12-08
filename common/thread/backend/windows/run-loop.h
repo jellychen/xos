@@ -3,8 +3,8 @@
  * @brief Integrates bounded Common tasks into the owning Win32 message loop.
  */
 
-#ifndef COMMON_THREAD_WINDOWS_RUN_LOOP_H
-#define COMMON_THREAD_WINDOWS_RUN_LOOP_H
+#ifndef COMMON_THREAD_BACKEND_WINDOWS_RUN_LOOP_H
+#define COMMON_THREAD_BACKEND_WINDOWS_RUN_LOOP_H
 
 #include "../../sequenced-task-runner.h"
 
@@ -116,4 +116,4 @@ private:
 
 }  // namespace XOS::Common
 
-#endif  // COMMON_THREAD_WINDOWS_RUN_LOOP_H
+#endif  // COMMON_THREAD_BACKEND_WINDOWS_RUN_LOOP_H

@@ -9,7 +9,7 @@
 #include "../../../components/audio/audio-voice-slot.h"
 #include "../../../components/audio/http-audio-source.h"
 #include <net/core/error.h>
-#include <net/protocol/http/http-downloader.h>
+#include <net/protocol/http/downloader.h>
 #include <net/protocol/http/request-options.h>
 
 #include <algorithm>
@@ -492,7 +492,7 @@ void TestConcurrentControls(const std::filesystem::path& directory) {
  */
 void TestFiles(const std::filesystem::path& directory) {
     // Encode multiple chunks across an output frame boundary and request mono resampling.
-    const auto input   = directory / "音频.wav";
+    const auto input   = directory / u8"音频.wav";
     const auto samples = MakeTone(24000);
     {
         XOS::AudioWriter writer(

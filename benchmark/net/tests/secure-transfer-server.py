@@ -271,9 +271,17 @@ def run_smb(binary, directory):
 
 
 def main():
+    binary = sys.argv[1]
+    smb3_port = os.environ.get("NET_SMB3_TEST_PORT")
+    if smb3_port is not None:
+        if not smb3_port.isascii() or not smb3_port.isdecimal() or not 1 <= int(smb3_port) <= 65535:
+            raise ValueError("NET_SMB3_TEST_PORT must be a valid loopback TCP port")
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
-        return run_ssh(sys.argv[1], directory) or run_smb(sys.argv[1], directory)
+        result = run_ssh(binary, directory) or run_smb(binary, directory)
+        if result == 0 and smb3_port is not None:
+            result = subprocess.run([binary, "smb3", smb3_port], timeout=30).returncode
+        return result
 
 
 if __name__ == "__main__":

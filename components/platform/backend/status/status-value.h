@@ -21,6 +21,7 @@
 #include "camera-status.h"
 #include "input-devices-status.h"
 #include "network-interfaces-status.h"
+#include "input-method-status.h"
 
 #include <variant>
 
@@ -44,7 +45,8 @@ using StatusValue = std::variant<
     AudioDevicesStatus,
     CameraStatus,
     InputDevicesStatus,
-    NetworkInterfacesStatus>;
+    NetworkInterfacesStatus,
+    InputMethodStatus>;
 
 }  // namespace XOS::Platform
 

@@ -262,9 +262,25 @@ void Element::SetPresented(bool presented) noexcept {
  * @brief Apply effective visibility to the Yoga node and schedule a frame.
  */
 void Element::UpdateVisibility() noexcept {
+    if (!IsPresented()) {
+        CancelScrollInSubtree();
+    }
     YGNodeStyleSetDisplay(node_, IsPresented() ? YGDisplayFlex : YGDisplayNone);
     InvalidateAccessibilityTree();
     Invalidate();
+}
+
+/**
+ * @brief Notify the host while this subtree still has its original parent chain.
+ */
+void Element::CancelScrollInSubtree() noexcept {
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    if (auto* host = root->host_) {
+        host->CancelScroll(this);
+    }
 }
 
 /**
@@ -558,6 +574,12 @@ void Element::OnLayout() {
 bool Element::OnPointer(const PointerEvent& event) {
     static_cast<void>(event);
     return false;
+}
+
+/**
+ * @brief Leave stateless elements unchanged when scroll input is cancelled.
+ */
+void Element::OnScrollCancelled() noexcept {
 }
 
 /**

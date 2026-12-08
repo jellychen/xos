@@ -177,6 +177,112 @@ bool CheckSharedRaster() {
 }
 
 /**
+ * @brief Verify the shared raster's native ownership and Skia pixel lease independently.
+ * @return True when only acknowledged and fully released surfaces are recycled.
+ */
+bool CheckSharedRasterReuse() {
+    Detail::AppKitSharedRaster renderer;
+    const WindowMetrics        metrics{2304, 1840, 2, 60};
+    const auto paint = [&](SkColor color) -> std::pair<sk_sp<SkSurface>, IOSurfaceRef> {
+        auto surface = renderer.Acquire(metrics);
+        if (!surface) {
+            return {};
+        }
+        surface->getCanvas()->clear(color);
+        SkPixmap   pixels;
+        const auto image = surface->peekPixels(&pixels) ? renderer.Publish(pixels) : nullptr;
+        return {std::move(surface), image};
+    };
+    const auto releaseReader = [](IOSurfaceRef image) {
+        IOSurfaceDecrementUseCount(image);
+        CFRelease(image);
+    };
+    const auto retainReader = [&](IOSurfaceRef image) {
+        CFRetain(image);
+        IOSurfaceIncrementUseCount(image);
+        return std::unique_ptr<std::remove_pointer_t<IOSurfaceRef>, decltype(releaseReader)>(
+            image, releaseReader);
+    };
+
+    auto [firstSurface, first] = paint(SK_ColorRED);
+    if (!first) {
+        return false;
+    }
+    const id firstIdentity = (__bridge id)first;
+    auto     firstReader   = retainReader(first);
+    renderer.ObservePresentation();
+    firstSurface.reset();
+    renderer.Finish();
+
+    auto [secondSurface, second] = paint(SK_ColorBLUE);
+    if (!second || second == first) {
+        return false;
+    }
+    const id secondIdentity = (__bridge id)second;
+    auto     secondReader   = retainReader(second);
+    renderer.ObservePresentation();
+    secondReader.reset();
+    secondSurface.reset();
+    renderer.Finish();
+
+    // The first frame still has a reader and the second remains installed on the layer.
+    auto [thirdSurface, third] = paint(SK_ColorGREEN);
+    if (!third || third == first || third == second ||
+        ReadSharedPixel((__bridge id)first) != SK_ColorRED ||
+        ReadSharedPixel((__bridge id)second) != SK_ColorBLUE) {
+        return false;
+    }
+    // Retain the identity without registering a reader, like a handoff with no native use yet.
+    const id unacknowledged = (__bridge id)third;
+    renderer.ObservePresentation();
+    thirdSurface.reset();
+    renderer.Finish();
+
+    firstReader.reset();
+    auto [fourthSurface, fourth] = paint(SK_ColorCYAN);
+    if (!fourth || (__bridge id)fourth != firstIdentity) {
+        return false;
+    }
+    const auto fourthReader = retainReader(fourth);
+    renderer.ObservePresentation();
+    fourthSurface.reset();
+    renderer.Finish();
+
+    auto [retainedSurface, retained] = paint(SK_ColorYELLOW);
+    if (!retained || (__bridge id)retained != secondIdentity) {
+        return false;
+    }
+    auto retainedReader = retainReader(retained);
+    renderer.ObservePresentation();
+    retainedReader.reset();
+    renderer.Finish();
+
+    auto [currentSurface, current] = paint(SK_ColorMAGENTA);
+    if (!current || current == fourth || current == retained ||
+        (__bridge id)current == unacknowledged) {
+        return false;
+    }
+    const auto currentReader = retainReader(current);
+    renderer.ObservePresentation();
+    currentSurface.reset();
+    renderer.Finish();
+
+    // The yellow frame now has neither a native reader nor the layer, only its Skia wrapper.
+    auto [probeSurface, probe] = paint(SK_ColorRED);
+    if (!probe || probe == retained || (__bridge id)probe == unacknowledged ||
+        ReadSharedPixel((__bridge id)retained) != SK_ColorYELLOW) {
+        return false;
+    }
+    probeSurface.reset();
+    renderer.Finish();
+    retainedSurface.reset();
+
+    const auto [recycledSurface, recycled] = paint(SK_ColorGREEN);
+    return (__bridge id)recycled == secondIdentity &&
+           ReadSharedPixel((__bridge id)recycled) == SK_ColorGREEN;
+}
+
+/**
  * @brief Repaint repeatedly at the same size while a prior raster remains retained.
  * @param app Application driving the native event pump.
  * @param view Drawing view with a red frame already published.
@@ -285,7 +391,7 @@ bool CheckResizeDuringDraw(Application& app, Window& window, NSWindow* native, C
  */
 bool CheckAppKitLiveResize(Application& app) {
     @autoreleasepool {
-        if (!CheckRasterReuse() || !CheckSharedRaster()) {
+        if (!CheckRasterReuse() || !CheckSharedRaster() || !CheckSharedRasterReuse()) {
             return false;
         }
         auto window = app.OpenWindow({

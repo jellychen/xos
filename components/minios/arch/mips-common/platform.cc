@@ -5,9 +5,11 @@
 
 #include "arch/platform.h"
 
+#include "arch/alarm.h"
 #include "arch/entry.h"
 #include "drivers/mmio.h"
 #include "drivers/uart16550.h"
+#include "kernel/alarm.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
@@ -18,6 +20,12 @@ constexpr uintptr_t kRegisterStride = 8;
 
 // QEMU's Malta FPGA UART uses a 230400-baud base clock.
 constexpr uint16_t kBaudDivisor = 2;
+
+// QEMU Malta supplies a 320 MHz reference and the 24Kf Count clock divides it by two.
+constexpr uint32_t kTicksPerMillisecond = 160000;
+constexpr uint32_t kTimerPending        = 1u << 30;
+constexpr uint32_t kTimerMask           = 1u << 15;
+constexpr uint32_t kConsolePending      = 1u << 12;
 
 }  // namespace
 
@@ -70,6 +78,24 @@ void ArmConsoleInterrupt() noexcept {
 }
 
 /**
+ * @brief Arms the CP0 Count/Compare interrupt for the requested interval.
+ * @param milliseconds Requested interval.
+ * @return Milliseconds loaded into the comparator.
+ */
+unsigned ArmKernelAlarm(unsigned milliseconds) noexcept {
+    constexpr unsigned limit    = INT32_MAX / kTicksPerMillisecond;
+    const unsigned     interval = milliseconds < limit ? milliseconds : limit;
+    uint32_t           count;
+    uint32_t           status;
+    asm volatile("mfc0 %0, $9; mfc0 %1, $12" : "=r"(count), "=r"(status));
+    asm volatile("mtc0 %0, $11; mtc0 %1, $12; ehb"
+                 :
+                 : "r"(count + interval * kTicksPerMillisecond), "r"(status | kTimerMask)
+                 : "memory");
+    return interval;
+}
+
+/**
  * @brief Masks CPU interrupts and leaves the CPU in its idle state.
  */
 [[noreturn]] void HaltCpu() noexcept {
@@ -82,8 +108,20 @@ void ArmConsoleInterrupt() noexcept {
 }  // namespace XOS::MiniOS::Detail
 
 /**
- * @brief Deasserts the FPGA UART interrupt at its source.
+ * @brief Acknowledges the timer and console interrupt sources.
  */
-extern "C" void MiniOSConsoleInterrupt() noexcept {
-    XOS::MiniOS::Detail::SetUart16550ReceiveInterrupt(false);
+extern "C" void MiniOSPlatformInterrupt() noexcept {
+    using namespace XOS::MiniOS::Detail;
+
+    uint32_t pending;
+    asm volatile("mfc0 %0, $13" : "=r"(pending));
+    if ((pending & kConsolePending) != 0) {
+        SetUart16550ReceiveInterrupt(false);
+    }
+    if ((pending & kTimerPending) != 0) {
+        uint32_t status;
+        asm volatile("mfc0 %0, $12" : "=r"(status));
+        asm volatile("mtc0 %0, $12; mtc0 $zero, $11; ehb" : : "r"(status & ~kTimerMask) : "memory");
+        CompleteKernelAlarm();
+    }
 }

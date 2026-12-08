@@ -6,8 +6,9 @@
 #include "interpreter-binding.h"
 #include "performance/performance.h"
 
-#include <components/interpreter/interpreter.h>
+#include <components/interpreter/runtime.h>
 
+#include <stdexcept>
 #include <utility>
 
 namespace XOS::InterpreterBinding {
@@ -19,17 +20,11 @@ namespace XOS::InterpreterBinding {
  * @throws std::runtime_error If a startup global is reserved or a binding cannot be installed.
  */
 void InstallAll(Interpreter::Interpreter& interpreter, Console::Sink consoleSink) {
-    // Reject startup conflicts before either installer publishes its global.
-    interpreter.Run(
-        R"js(
-            if (Object.hasOwn(globalThis, 'performance')) {
-                throw new Error('performance global is already installed or reserved');
-            }
-            if (Object.getOwnPropertyDescriptor(globalThis, 'console')?.configurable === false) {
-                throw new Error('console global is already installed or reserved');
-            }
-        )js",
-        "interpreter-binding");
+    // Check the second binding before installing the console. The console installer checks its
+    // own global before publishing any methods.
+    if (Interpreter::Detail::Runtime::ShareFrom(interpreter)->HasOwnGlobal("performance")) {
+        throw std::runtime_error("performance global is already installed or reserved");
+    }
     Console::Install(interpreter, std::move(consoleSink));
     Performance::Install(interpreter);
 }

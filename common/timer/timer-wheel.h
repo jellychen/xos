@@ -93,13 +93,29 @@ private:
     [[nodiscard]] std::uint64_t BucketDeadline(unsigned bucket) noexcept;
 
     /**
-     * @brief Four bits per level cover all 64 timestamp bits using sixteen levels and slots.
+     * @brief Timestamp bits used to select one slot at each level.
      */
     static constexpr unsigned bits_per_level_ = 4;
-    static constexpr unsigned slot_count_     = 1u << bits_per_level_;
-    static constexpr unsigned level_count_    = 64 / bits_per_level_;
-    static constexpr unsigned slot_mask_      = slot_count_ - 1;
-    static constexpr unsigned no_bucket_      = slot_count_ * level_count_;
+
+    /**
+     * @brief Number of deadline buckets in each wheel level.
+     */
+    static constexpr unsigned slot_count_ = 1u << bits_per_level_;
+
+    /**
+     * @brief Number of levels required to index a full 64-bit timestamp.
+     */
+    static constexpr unsigned level_count_ = 64 / bits_per_level_;
+
+    /**
+     * @brief Mask used to extract the bucket index within a level.
+     */
+    static constexpr unsigned slot_mask_ = slot_count_ - 1;
+
+    /**
+     * @brief Sentinel beyond the last valid bucket index.
+     */
+    static constexpr unsigned no_bucket_ = slot_count_ * level_count_;
 
     /**
      * @brief Entry bucket tag that records membership in the older migrated list.
@@ -107,29 +123,49 @@ private:
     static constexpr unsigned migrated_bit_ = no_bucket_;
 
     /**
-     * @brief Slot storage, direct arrivals, and older arrivals migrated from coarser buckets.
+     * @brief Borrowed storage that retains timer entries for all indexed lists.
      */
-    const TimerStorage&               storage_;
+    const TimerStorage& storage_;
+
+    /**
+     * @brief Lists of timers inserted directly into each bucket.
+     */
     std::array<TimerList, no_bucket_> buckets_;
+
+    /**
+     * @brief Lists of older timers moved down from coarser buckets.
+     */
     std::array<TimerList, no_bucket_> migrated_;
 
     /**
-     * @brief Minimum deadline or stale lower bound in each bucket, and count at that deadline.
+     * @brief Cached minimum deadline or stale lower bound for each bucket.
      */
     std::array<std::uint64_t, no_bucket_> minimum_{};
-    std::array<TimerIndex, no_bucket_>    minimum_count_{};
 
     /**
-     * @brief Millisecond cursor and coarse bucket being migrated across calls.
+     * @brief Number of entries contributing to each bucket's cached minimum.
+     */
+    std::array<TimerIndex, no_bucket_> minimum_count_{};
+
+    /**
+     * @brief Last wheel position processed, in milliseconds.
      */
     std::uint64_t cursor_;
-    unsigned      cascading_ = no_bucket_;
 
     /**
-     * @brief Bit sets identifying occupied slots in each level and occupied levels.
+     * @brief Coarse bucket undergoing migration, or the no-bucket sentinel.
+     */
+    unsigned cascading_ = no_bucket_;
+
+    /**
+     * @brief Bit mask of occupied slots in each wheel level.
      */
     std::array<unsigned, level_count_> occupied_{};
-    unsigned                           levels_ = 0;
+
+    /**
+     * @brief Bit mask with one bit per wheel level containing at least one occupied slot.
+     */
+    unsigned levels_ = 0;
 };
 
 }  // namespace XOS::Common::Detail

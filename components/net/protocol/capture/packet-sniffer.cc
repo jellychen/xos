@@ -1,126 +1,29 @@
 /**
  * @file packet-sniffer.cc
- * @brief Decodes ARP and ICMP from bounded libpcap reads.
+ * @brief Decodes ARP and ICMP from native sources and portable capture files.
  */
 
 #include "packet-sniffer.h"
-#include "link-payload.h"
-#include "../../core/callback-pool.h"
-#include "../../core/curl-support.h"
-#include "../../core/io-payload.h"
-#include "../../core/io-task.h"
-#include "../../core/io-wait.h"
-#include "../../core/payload-reservation.h"
+#include "file-reader.h"
+#include "live-capture.h"
+#include "core/callback-pool.h"
+#include "core/curl-support.h"
+#include "core/io-payload.h"
+#include "core/io-task.h"
+#include "core/io-wait.h"
+#include "core/payload-reservation.h"
 #include <common/functional/scope-exit.h>
-#include <common/memory/endian.h>
-
-#include <pcap/pcap.h>
 
 #include <algorithm>
 #include <atomic>
 #include <deque>
-#include <span>
 #include <thread>
 #include <utility>
 
 namespace Net {
 namespace {
 
-using Bytes  = std::span<const std::uint8_t>;
-using Clock  = std::chrono::steady_clock;
-using Handle = std::unique_ptr<pcap_t, decltype(&pcap_close)>;
-
-/**
- * @brief Check whether the decoder understands a libpcap link type.
- * @param linkType Active link type from libpcap.
- * @return True when packet decoding is available.
- */
-bool SupportsLink(int linkType) {
-    switch (linkType) {
-    case DLT_EN10MB:
-    case DLT_LINUX_SLL:
-#ifdef DLT_LINUX_SLL2
-    case DLT_LINUX_SLL2:
-#endif
-    case DLT_NULL:
-    case DLT_LOOP:
-    case DLT_RAW:
-    case DLT_IPV4:
-    case DLT_IPV6: return true;
-    default:       return false;
-    }
-}
-
-/**
- * @brief Remove the link header and dispatch to the relevant protocol decoder.
- * @param linkType libpcap link type.
- * @param bytes Captured frame bytes.
- * @return Decoded protocol data if this is a supported packet.
- */
-std::optional<CapturedPacket::Payload> Decode(int linkType, Bytes bytes) {
-    std::size_t offset;
-    std::size_t typeOffset;
-    switch (linkType) {
-    case DLT_EN10MB: return PacketDecoder::DecodeEthernet(bytes);
-    case DLT_LINUX_SLL:
-        offset     = 16;
-        typeOffset = 14;
-        break;
-#ifdef DLT_LINUX_SLL2
-    case DLT_LINUX_SLL2:
-        offset     = 20;
-        typeOffset = 0;
-        break;
-#endif
-    case DLT_NULL:
-    case DLT_LOOP:
-    case DLT_RAW:
-    case DLT_IPV4:
-    case DLT_IPV6: {
-        const auto headerSize = linkType == DLT_NULL || linkType == DLT_LOOP ? 4u : 0u;
-        if (bytes.size() <= headerSize) {
-            return std::nullopt;
-        }
-        const auto version = static_cast<std::uint8_t>(bytes[headerSize] >> 4);
-        if ((version != 4 && version != 6) || (linkType == DLT_IPV4 && version != 4) ||
-            (linkType == DLT_IPV6 && version != 6)) {
-            return std::nullopt;
-        }
-        if (headerSize != 0) {
-            auto family = XOS::Common::ReadBigEndian<std::uint32_t>(bytes).value();
-            if (linkType == DLT_NULL && family > 255) {
-                family = XOS::Common::ReadLittleEndian<std::uint32_t>(bytes).value();
-            }
-            if ((version == 4 && family != 2) ||
-                (version == 6 && family != 10 && family != 24 && family != 28 && family != 30)) {
-                return std::nullopt;
-            }
-        }
-        return PacketDecoder::DecodeIp(bytes.subspan(headerSize));
-    }
-    default: return std::nullopt;
-    }
-
-    return Detail::DecodeLinkPayload(bytes, offset, typeOffset);
-}
-
-/**
- * @brief Convert the capture timestamp without overflowing the public duration.
- * @param time Capture timestamp from libpcap in seconds and microseconds.
- * @return Microseconds since the Unix epoch, clamped when outside the representable range.
- */
-std::chrono::microseconds Timestamp(const timeval& time) {
-    using namespace std::chrono;
-    constexpr auto factor   = 1'000'000;
-    const auto     fraction = std::clamp<std::int64_t>(time.tv_usec, 0, factor - 1);
-    if (time.tv_sec > (microseconds::max().count() - fraction) / factor) {
-        return microseconds::max();
-    }
-    if (time.tv_sec < microseconds::min().count() / factor) {
-        return microseconds::min();
-    }
-    return microseconds{static_cast<std::int64_t>(time.tv_sec) * factor + fraction};
-}
+using Clock = std::chrono::steady_clock;
 
 /**
  * @brief Retain an asynchronous capture handler and retire its captures on the Net dispatcher.
@@ -259,24 +162,9 @@ private:
 }  // namespace
 
 /**
- * @brief Owns the libpcap handle, source mode and link type.
+ * @brief Owns a live reader or an offline snapshot and serializes reads.
  */
 struct PacketSniffer::Impl {
-    /**
-     * @brief Validate the link layer and retain the capture handle.
-     * @param handle Open capture to take ownership of.
-     * @param live Whether this capture reads from an interface.
-     * @throws Error If the capture link type is unsupported.
-     */
-    Impl(Handle handle, bool live)
-        : handle_(std::move(handle)), link_type_(pcap_datalink(handle_.get())), live_(live) {
-        if (!SupportsLink(link_type_)) {
-            throw Error(
-                ErrorKind::TRANSPORT,
-                "Unsupported capture link type: " + std::to_string(link_type_));
-        }
-    }
-
     /** @brief Hold the single reader slot and keep the capture alive until it is released. */
     static auto ClaimReader(std::shared_ptr<Impl> capture) {
         if (capture->reading_.test_and_set(std::memory_order_acquire)) {
@@ -288,46 +176,15 @@ struct PacketSniffer::Impl {
     }
 
     /**
-     * @brief Decode up to one batch of records without blocking a live capture.
-     * @return Next decoded packet, or an empty result if the batch had none.
-     */
-    std::optional<CapturedPacket> ReadBatch() {
-        for (int scanned = 0; scanned < 64 && !eof_; ++scanned) {
-            pcap_pkthdr*  header = nullptr;
-            const u_char* data   = nullptr;
-            const auto    result = pcap_next_ex(handle_.get(), &header, &data);
-            if (result == PCAP_ERROR_BREAK) {
-                eof_ = true;
-                return std::nullopt;
-            }
-            if (result < 0) {
-                throw Error(ErrorKind::TRANSPORT, pcap_geterr(handle_.get()));
-            }
-            if (result == 0) {
-                return std::nullopt;
-            }
-            if (auto payload = Decode(link_type_, {data, header->caplen})) {
-                return CapturedPacket{
-                    Timestamp(header->ts), header->caplen, header->len, std::move(*payload)};
-            }
-        }
-        return std::nullopt;
-    }
-
-    /**
-     * @brief Load an offline snapshot during the explicitly synchronous file-open operation.
+     * @brief Reserve memory and append an owned packet to the offline snapshot.
+     * @param packet Decoded record to retain until read.
      * @throws Error If the saved packets exceed the shared memory budget.
      */
-    void LoadOffline() {
-        while (!eof_) {
-            if (auto packet = ReadBatch()) {
-                if (!reservation_.TryAdd(sizeof(CapturedPacket))) {
-                    throw Error(ErrorKind::BACKPRESSURE, "Offline capture payload budget reached");
-                }
-                offline_.push_back(std::move(*packet));
-            }
+    void Append(CapturedPacket&& packet) {
+        if (!reservation_.TryAdd(sizeof(CapturedPacket))) {
+            throw Error(ErrorKind::BACKPRESSURE, "Offline capture payload budget reached");
         }
-        handle_.reset();
+        offline_.push_back(std::move(packet));
     }
 
     /**
@@ -336,7 +193,7 @@ struct PacketSniffer::Impl {
      */
     std::optional<CapturedPacket> ReadReady() {
         if (live_) {
-            return ReadBatch();
+            return live_->Read();
         }
         if (offline_.empty()) {
             return std::nullopt;
@@ -357,7 +214,7 @@ struct PacketSniffer::Impl {
         using namespace std::chrono_literals;
         while (!stop.stop_requested() && Clock::now() < deadline) {
             auto packet = ReadReady();
-            if (packet || !live_ || eof_) {
+            if (packet || !live_) {
                 return packet;
             }
             std::this_thread::sleep_until(std::min(deadline, Clock::now() + 10ms));
@@ -371,7 +228,7 @@ struct PacketSniffer::Impl {
         using namespace std::chrono_literals;
         while (!stop.stop_requested() && Clock::now() < deadline) {
             auto packet = capture->ReadReady();
-            if (packet || !capture->live_ || capture->eof_) {
+            if (packet || !capture->live_) {
                 co_return packet;
             }
             co_await Detail::AwaitTime(std::min(deadline, Clock::now() + 10ms));
@@ -397,7 +254,7 @@ struct PacketSniffer::Impl {
         while (!stop.stop_requested() && Clock::now() < deadline) {
             auto packet = capture->ReadReady();
             if (!packet) {
-                if (!capture->live_ || capture->eof_) {
+                if (!capture->live_) {
                     break;
                 }
                 co_await Detail::AwaitTime(std::min(deadline, Clock::now() + 10ms));
@@ -438,19 +295,9 @@ struct PacketSniffer::Impl {
     }
 
     /**
-     * @brief Capture resource closed on destruction.
+     * @brief Native source, present only for live captures.
      */
-    Handle handle_;
-
-    /**
-     * @brief Link-layer format selected when opening the source.
-     */
-    int link_type_;
-
-    /**
-     * @brief Whether read deadlines apply to individual reads.
-     */
-    bool live_;
+    std::unique_ptr<Detail::LiveCapture> live_;
 
     /**
      * @brief Retains the sole reader slot across moves and while a callback is active.
@@ -458,11 +305,10 @@ struct PacketSniffer::Impl {
     std::atomic_flag reading_{};
 
     /**
-     * @brief Offline data buffered by OpenFile and bookkeeping for capture exhaustion.
+     * @brief Offline data buffered by OpenFile.
      */
     std::deque<CapturedPacket> offline_;
     Detail::PayloadReservation reservation_{Detail::IoPayloadBudget()};
-    bool                       eof_ = false;
 };
 
 /**
@@ -471,17 +317,7 @@ struct PacketSniffer::Impl {
  * @throws Error If interface enumeration fails.
  */
 std::vector<std::string> PacketSniffer::Interfaces() {
-    pcap_if_t* list = nullptr;
-    char       error[PCAP_ERRBUF_SIZE]{};
-    if (pcap_findalldevs(&list, error) != 0) {
-        throw Error(ErrorKind::TRANSPORT, error);
-    }
-    const std::unique_ptr<pcap_if_t, decltype(&pcap_freealldevs)> owned(list, pcap_freealldevs);
-    std::vector<std::string>                                      names;
-    for (auto* device = list; device != nullptr; device = device->next) {
-        names.emplace_back(device->name);
-    }
-    return names;
+    return Detail::ListCaptureInterfaces();
 }
 
 /**
@@ -495,34 +331,22 @@ PacketSniffer PacketSniffer::Open(std::string_view interfaceName) {
     if (interfaceName.empty() || interfaceName.find('\0') != std::string_view::npos) {
         throw std::invalid_argument("Invalid capture interface name");
     }
-    const std::string name(interfaceName);
-    char              error[PCAP_ERRBUF_SIZE]{};
-    Handle            handle(pcap_open_live(name.c_str(), 4096, 0, 20, error), pcap_close);
-    if (!handle || pcap_setnonblock(handle.get(), 1, error) != 0) {
-        throw Error(ErrorKind::TRANSPORT, error);
-    }
-    return PacketSniffer(std::make_shared<Impl>(std::move(handle), true));
+    auto capture = std::make_shared<Impl>();
+    capture->live_ = Detail::OpenLiveCapture(std::string(interfaceName));
+    return PacketSniffer(std::move(capture));
 }
 
 /**
  * @brief Open an existing regular capture file.
- * @param path Capture file accepted by libpcap.
+ * @param path Regular PCAP or PCAPNG file.
  * @return Owning offline capture.
  * @throws Error If the file cannot be opened or its link type is unsupported.
  */
 PacketSniffer PacketSniffer::OpenFile(const std::filesystem::path& path) {
-    std::error_code status;
-    const auto      name = path.string();
-    if (name.find('\0') != std::string::npos || !std::filesystem::is_regular_file(path, status)) {
-        throw Error(ErrorKind::TRANSPORT, "Capture source is not a readable regular file");
-    }
-    char   error[PCAP_ERRBUF_SIZE]{};
-    Handle handle(pcap_open_offline(name.c_str(), error), pcap_close);
-    if (!handle) {
-        throw Error(ErrorKind::TRANSPORT, error);
-    }
-    auto capture = std::make_shared<Impl>(std::move(handle), false);
-    capture->LoadOffline();
+    auto capture = std::make_shared<Impl>();
+    Detail::ReadCaptureFile(path, [&capture](CapturedPacket&& packet) {
+        capture->Append(std::move(packet));
+    });
     return PacketSniffer(std::move(capture));
 }
 
@@ -570,14 +394,32 @@ std::optional<CapturedPacket> PacketSniffer::Next(
         capture->live_ ? Detail::Deadline(timeout) : Clock::time_point::max(), stop);
 }
 
+/**
+ * @brief Read a saved observation immediately or schedule a nonblocking live read.
+ * @param timeout Positive live read deadline in milliseconds, ignored for offline sources.
+ * @param stop Optional cancellation token.
+ * @return Future for an observation, or an empty result on cancellation, timeout or EOF.
+ * @throws Error If the source is busy or a live read cannot be admitted.
+ * @throws std::logic_error If the capture has been moved.
+ * @throws std::invalid_argument If the live timeout is invalid.
+ */
 std::future<std::optional<CapturedPacket>> PacketSniffer::NextAsync(
-    std::chrono::milliseconds timeout, Net::StopToken stop) {
+    std::chrono::milliseconds timeout,
+    Net::StopToken            stop) {
     auto capture = std::atomic_load(&impl_);
     if (!capture) {
         throw std::logic_error("Capture has been moved");
     }
-    const auto deadline = capture->live_ ? Detail::Deadline(timeout) : Clock::time_point::max();
-    auto reader = Impl::ClaimReader(capture);
+    const auto deadline  = capture->live_ ? Detail::Deadline(timeout) : Clock::time_point::max();
+    auto       reader    = Impl::ClaimReader(capture);
+    const bool cancelled = stop.stop_requested();
+    if (cancelled || !capture->live_) {
+        // Offline snapshots are already in memory, so they can complete without a reactor slot.
+        std::promise<std::optional<CapturedPacket>> completion;
+        auto                                        result = completion.get_future();
+        completion.set_value(cancelled ? std::nullopt : capture->ReadReady());
+        return result;
+    }
     // Keep the read result consistent with Next: expiry and cancellation return no packet.
     return Impl::ReadNext(std::move(capture), deadline, std::move(stop), std::move(reader)).Start();
 }
@@ -613,6 +455,8 @@ void PacketSniffer::Capture(
  * @param duration Total read window in milliseconds.
  * @param stop Optional cancellation token.
  * @return Future settled at the end of capture or when the callback or backend throws.
+ * @throws Error If the capture cannot be admitted. A rejected submission leaves the original
+ * source available for retry unless it has already been replaced by another move.
  */
 std::future<void> PacketSniffer::CaptureAsync(
     Callback                  callback,
@@ -629,9 +473,17 @@ std::future<void> PacketSniffer::CaptureAsync(
     if (!std::atomic_compare_exchange_strong(&impl_, &expected, {})) {
         throw std::logic_error("Capture has been moved");
     }
-    // The detached state belongs to the background reader for the rest of its lifetime.
-    reader.Release();
-    return Impl::Run(std::move(capture), std::move(handler), deadline, stop).Start();
+    try {
+        // Hold the source and handler until admission either succeeds or can be rolled back.
+        auto result = Impl::Run(capture, handler, deadline, stop).Start();
+        reader.Release();
+        return result;
+    } catch (...) {
+        // Preserve any replacement installed while the detached submission was being attempted.
+        std::shared_ptr<Impl> empty;
+        std::atomic_compare_exchange_strong(&impl_, &empty, capture);
+        throw;
+    }
 }
 
 /**

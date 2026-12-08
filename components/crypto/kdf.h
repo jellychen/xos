@@ -6,11 +6,14 @@
 #ifndef XOS_CRYPTO_KDF_H
 #define XOS_CRYPTO_KDF_H
 
+#include "crypto-features.h"
+
 #include "argon2-parameters.h"
 #include "scrypt-options.h"
 
 namespace XOS::Crypto {
 
+#if XOS_CRYPTO_HAS_PBKDF2
 /**
  * @brief Derives a key using PBKDF2 with the specified digest.
  * @param password Password bytes.
@@ -26,7 +29,9 @@ namespace XOS::Crypto {
     int              iterations,
     std::size_t      length,
     std::string_view digest);
+#endif
 
+#if XOS_CRYPTO_HAS_HKDF
 /**
  * @brief Extracts and expands key material using RFC 5869 HKDF.
  * @param digest OpenSSL digest name.
@@ -38,7 +43,9 @@ namespace XOS::Crypto {
  */
 [[nodiscard]] Bytes
 HkdfSync(std::string_view digest, ByteView key, ByteView salt, ByteView info, std::size_t length);
+#endif
 
+#if XOS_CRYPTO_HAS_SCRYPT
 /**
  * @brief Derives a key using RFC 7914 scrypt.
  * @param password Password bytes.
@@ -49,7 +56,9 @@ HkdfSync(std::string_view digest, ByteView key, ByteView salt, ByteView info, st
  */
 [[nodiscard]] Bytes
 ScryptSync(ByteView password, ByteView salt, std::size_t length, const ScryptOptions& options = {});
+#endif
 
+#if XOS_CRYPTO_HAS_ARGON2
 /**
  * @brief Derives a key using Argon2 version 1.3.
  * @param algorithm argon2d, argon2i, or argon2id.
@@ -57,6 +66,7 @@ ScryptSync(ByteView password, ByteView salt, std::size_t length, const ScryptOpt
  * @return Derived tag.
  */
 [[nodiscard]] Bytes Argon2Sync(std::string_view algorithm, const Argon2Parameters& parameters);
+#endif
 
 }  // namespace XOS::Crypto
 

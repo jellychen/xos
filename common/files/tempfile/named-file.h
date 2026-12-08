@@ -23,9 +23,13 @@ struct NameOptions {
     std::filesystem::path dir_;
 
     /**
-     * @brief Filename fragments borrowed for the duration of the creation call.
+     * @brief Borrowed name prefix placed before the generated random component.
      */
     std::string_view prefix_ = "tmp";
+
+    /**
+     * @brief Borrowed name suffix appended after the generated random component.
+     */
     std::string_view suffix_{};
 };
 
@@ -115,16 +119,24 @@ private:
     [[nodiscard]] std::error_code RemoveName() noexcept;
 
     /**
-     * @brief Native handle owner and original directory entry.
+     * @brief Owned native file handle used for reads and writes.
      */
-    File                  file_;
+    File file_;
+
+    /**
+     * @brief Original directory entry, empty once the file has no retained name.
+     */
     std::filesystem::path path_;
 
     /**
-     * @brief Cleanup policy and whether deletion must be requested by pathname.
+     * @brief Policy controlling when cleanup removes the directory entry.
      */
     DeleteMode mode_;
-    bool       owns_name_;
+
+    /**
+     * @brief Whether cleanup still needs to unlink the original name explicitly.
+     */
+    bool owns_name_;
 };
 
 /**

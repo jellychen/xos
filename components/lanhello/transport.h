@@ -9,11 +9,16 @@
 #include "interface.h"
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <span>
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#ifdef _WIN32
+#include <mswsock.h>
+#endif
 
 namespace XOS::LanHello::Detail {
 
@@ -43,13 +48,13 @@ public:
      * @brief Wait for readable sockets and process at most one packet from each.
      * @param sockets Active sockets to poll.
      * @param wait Maximum delay in milliseconds.
-     * @param receive Handler receiving wire bytes and source IPv6 scope, valid during the call.
+     * @param receive Handler receiving wire bytes, local IPv6 scope and source address bytes.
      * @throws std::system_error If polling fails.
      */
     static void Receive(
-        std::span<Transport>                                   sockets,
-        std::chrono::milliseconds                              wait,
-        const std::function<void(std::string_view, unsigned)>& receive);
+        std::span<Transport>                                                     sockets,
+        std::chrono::milliseconds                                                wait,
+        const std::function<void(std::string_view, unsigned, std::string_view)>& receive);
 
     /**
      * @brief Move ownership of the socket out of another transport.
@@ -94,9 +99,31 @@ private:
     [[nodiscard]] std::error_code Join(const Interface& link);
 
     /**
+     * @brief Read a datagram and obtain the ingress IPv6 scope when available.
+     * @param buffer Storage for UDP payload bytes.
+     * @param source Output sender address.
+     * @param scope Output interface index, or zero if the kernel returned none.
+     * @return Datagram byte count, or a negative value on socket failure.
+     */
+    [[nodiscard]] std::ptrdiff_t
+    ReadDatagram(std::span<char> buffer, sockaddr_storage& source, unsigned& scope) const noexcept;
+
+    /**
      * @brief Platform socket handle, with an invalid state after move.
      */
     SocketHandle handle_ = kInvalidSocket;
+
+#ifdef _WIN32
+    /**
+     * @brief Provider function for IPv6 ancillary data, or null when unavailable.
+     */
+    LPFN_WSARECVMSG receive_message_ = nullptr;
+#else
+    /**
+     * @brief Whether this socket supplies the ingress interface through IPv6 packet information.
+     */
+    bool packet_info_ = false;
+#endif
 
     /**
      * @brief Interfaces joined on this socket.

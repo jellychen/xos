@@ -5,6 +5,7 @@
 
 #include "commands.h"
 #include "clipboard-observation.h"
+#include "input-method.h"
 #include "../../pointer-internal.h"
 #include "observation.h"
 #include "power-status.h"
@@ -593,9 +594,13 @@ const StatusAdapter& NativeStatusAdapter() {
         .clipboard_availability_ = LinuxClipboardStatusAvailability,
         .supports_status_ =
             [](StatusTopic topic) {
+                if (topic == StatusTopic::INPUT_METHOD) {
+                    return HasLinuxInputMethodProvider();
+                }
                 return topic != StatusTopic::POINTER || HasLinuxPointerSupport();
             },
-        .network_interfaces_ = NativeNetworkInterfaceReader()};
+        .network_interfaces_ = NativeNetworkInterfaceReader(),
+        .input_method_       = ReadLinuxInputMethod};
     return adapter;
 }
 

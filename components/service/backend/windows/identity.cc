@@ -4,12 +4,12 @@
  */
 
 #include "identity.h"
+#include "../../identity-bytes.h"
 
 #include "../../../../common/functional/scope-exit.h"
 
 #include <array>
 #include <charconv>
-#include <fstream>
 #include <limits>
 
 #include <ncrypt.h>
@@ -103,7 +103,7 @@ WindowsIdentity::~WindowsIdentity() {
 
 /**
  * @brief Import a user-supplied certificate identity without persisting a private key.
- * @param options PKCS#12 identity path and UTF-8 password.
+ * @param options PKCS#12 credentials and UTF-8 password.
  * @param error Receives a native I/O or TLS configuration error.
  * @return Owned certificate and store on success.
  */
@@ -111,25 +111,25 @@ std::unique_ptr<WindowsIdentity> LoadWindowsIdentity(
     const TlsOptions& options,
     std::error_code&  error) {
     if (!options.windows_thumbprint_.empty()) {
+        if (!options.identity_bytes_.empty()) {
+            error = std::make_error_code(std::errc::invalid_argument);
+            return {};
+        }
         return FromStore(options.windows_thumbprint_, error);
     }
-    std::ifstream file(options.identity_, std::ios::binary | std::ios::ate);
-    const auto    size = file.tellg();
-    if (size <= 0 || size > 4 * 1024 * 1024) {
-        error = std::make_error_code(std::errc::io_error);
-        return {};
-    }
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    file.seekg(0);
-    if (!file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
-        error = std::make_error_code(std::errc::io_error);
-        return {};
-    }
+    std::string        storage;
     std::wstring      password;
     Common::ScopeExit clear([&]() noexcept {
         SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
-        SecureZeroMemory(bytes.data(), bytes.size());
+        SecureZeroMemory(storage.data(), storage.size());
     });
+    const auto bytes = ReadIdentityBytes(options, 4 * 1024 * 1024, storage, error);
+    if (bytes.empty()) {
+        return {};
+    }
+    if (storage.empty()) {
+        storage.assign(bytes);
+    }
     if (!options.password_.empty()) {
         if (options.password_.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
             options.password_.find('\0') != options.password_.npos) {
@@ -155,7 +155,8 @@ std::unique_ptr<WindowsIdentity> LoadWindowsIdentity(
             return {};
         }
     }
-    CRYPT_DATA_BLOB bundle{static_cast<DWORD>(bytes.size()), reinterpret_cast<BYTE*>(bytes.data())};
+    CRYPT_DATA_BLOB bundle{
+        static_cast<DWORD>(storage.size()), reinterpret_cast<BYTE*>(storage.data())};
     const auto      store = PFXImportCertStore(
         &bundle, password.c_str(), PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP);
     if (store == nullptr) {

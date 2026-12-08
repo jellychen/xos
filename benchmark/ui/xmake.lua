@@ -51,10 +51,6 @@ target("ui_gallery")
     set_default(false)
     add_deps("ui")
     add_files("samples/gallery/*.cc", "samples/design/png-proof.cc")
-    local fmt_root = get_config("ui_fmt_root") or ""
-    if fmt_root ~= "" then
-        add_sysincludedirs(path.join(fmt_root, "include"))
-    end
     add_defines('NXR_UI_GALLERY_DIRECTORY="' ..
         path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
     add_tests("gallery", {runargs = {"--check"}})
@@ -102,6 +98,7 @@ target("ui_tests")
     elseif is_plat("linux") then
         add_files("tests/x11-input.cc", "tests/wayland-input.cc", "tests/wayland-configure-client.cc")
         add_files("tests/wayland-ime-client.cc", "tests/egl-recovery.cc")
+        add_syslinks("Xtst")
         add_ldflags("-Wl,--wrap=eglMakeCurrent", "-Wl,--wrap=eglSwapBuffers", {force = true})
     end
     add_tests("ui")

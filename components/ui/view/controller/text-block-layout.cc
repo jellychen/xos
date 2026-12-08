@@ -57,6 +57,11 @@ constexpr std::size_t kShapeLimit = 32;
 constexpr std::size_t kLargeShapeLimit = 2;
 
 /**
+ * @brief Budget for retaining more than one oversized shape, in UTF-16 code units.
+ */
+constexpr std::size_t kLargeShapeBudget = 1024 * 1024;
+
+/**
  * @brief Estimate block extent before Skia measures its wrapped lines.
  * @param length UTF-16 length of the block.
  * @param hardLines Minimum line count from explicit breaks.
@@ -106,7 +111,7 @@ TextBlockLayout::TextBlockLayout(AppendText append, GetContext context)
  * @param text Borrowed display text.
  * @param width Logical wrap width.
  * @param style Skia paragraph style for all blocks.
- * @return True for a document with multiple independently shaped blocks.
+ * @return True when the document's paragraph ranges and estimated heights were indexed.
  */
 bool TextBlockLayout::Prepare(
     std::u16string_view                     text,
@@ -158,12 +163,9 @@ bool TextBlockLayout::Prepare(
         }
         previousEnd = end;
     }
-    if (ranges.size() == 1) {
-        return false;
-    }
-
     if (!sameStyle) {
         shapes_.clear();
+        cached_block_.reset();
     }
     if (sameLayout && !ranges_.empty()) {
         const auto prefix =
@@ -197,6 +199,7 @@ bool TextBlockLayout::Prepare(
         return false;
     }
     text_.assign(text);
+    cached_block_.reset();
     visual_line_prefix_.clear();
     ranges_      = std::move(ranges);
     line_counts_ = std::move(lineCounts);
@@ -248,7 +251,7 @@ bool TextBlockLayout::Reflow(float width) {
  * @param offset Inclusive UTF-16 start in the indexed base document.
  * @param erased Number of committed code units covered by the candidate.
  * @param inserted Borrowed candidate text.
- * @return True when one ordinary block can represent the replacement.
+ * @return True when one indexed block can represent the replacement.
  */
 bool TextBlockLayout::SetPreedit(
     std::size_t         offset,
@@ -261,8 +264,10 @@ bool TextBlockLayout::SetPreedit(
     }
     const auto index         = FindBaseBlock(offset);
     const auto [first, last] = ranges_[index];
-    if (offset + erased > last || last - first > kIsolatedParagraphLength ||
-        last - first - erased + inserted.size() > kIsolatedParagraphLength ||
+    const auto length        = last - first;
+    if (offset + erased > last ||
+        (length <= kIsolatedParagraphLength &&
+         length - erased + inserted.size() > kIsolatedParagraphLength) ||
         std::u16string_view(text_).substr(offset, erased).find_first_of(kTextHardBreaks) !=
             std::u16string_view::npos) {
         return false;
@@ -387,6 +392,7 @@ std::size_t TextBlockLayout::GetDisplayBlockStart(std::size_t index) const noexc
  * @param index Earliest changed block.
  */
 void TextBlockLayout::InvalidateVisualLinesFrom(std::size_t index) noexcept {
+    cached_block_.reset();
     if (visual_line_prefix_.size() > index + 1) {
         visual_line_prefix_.resize(index + 1);
     }
@@ -479,10 +485,13 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index, bool measureHei
         }
         first = GetDisplayBlockStart(index);
     }
-    const auto last        = first + text.size();
-    const auto hit         = std::ranges::find_if(shapes_, [&](const auto& shape) {
+    const auto last = first + text.size();
+    // Caret, viewport and paint can all request the same large paragraph in one frame.
+    const bool sameBlock = cached_block_ == index && shapes_.front().first.second == context;
+    const auto matches   = [&](const auto& shape) {
         return shape.first.first == text && shape.first.second == context;
-    });
+    };
+    const auto hit         = sameBlock ? shapes_.begin() : std::ranges::find_if(shapes_, matches);
     const auto layoutWidth = style_.getApplyRoundingHack() ? std::floor(width_) : width_;
     if (hit != shapes_.end()) {
         if (hit->second.Get()->getMaxWidth() != layoutWidth) {
@@ -490,10 +499,28 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index, bool measureHei
         }
         shapes_.splice(shapes_.begin(), shapes_, hit);
     } else {
+        cached_block_.reset();
         auto builder = skia::textlayout::ParagraphBuilder::make(
             style_, GetTextFonts(text.size() < kLargeEditorTextLength), GetTextUnicode());
         if (!builder) {
             return {nullptr, first, last, static_cast<float>(heights_.GetTop(index))};
+        }
+        if (text.size() >= kLargeEditorTextLength) {
+            // Release stale large shapes before allocating another glyph and line index.
+            auto        spare = kLargeShapeBudget - std::min(kLargeShapeBudget, text.size());
+            std::size_t large = 1;
+            shapes_.remove_if([&](const auto& shape) {
+                const auto size = shape.first.first.size();
+                if (size < kLargeEditorTextLength) {
+                    return false;
+                }
+                if (size > spare || large >= kLargeShapeLimit) {
+                    return true;
+                }
+                spare -= size;
+                ++large;
+                return false;
+            });
         }
         std::u16string owned(text);
         if (append_) {
@@ -505,22 +532,11 @@ TextBlockLayout::Block TextBlockLayout::Shape(std::size_t index, bool measureHei
         paragraph->layout(width_);
         shapes_.emplace_front(
             ShapeKey(std::move(owned), std::u16string(context)), std::move(paragraph));
-        if (text.size() >= kLargeEditorTextLength) {
-            // A text edit can produce many versions of the same oversized paragraph.
-            std::size_t large = 0;
-            for (auto shape = shapes_.begin(); shape != shapes_.end();) {
-                if (shape->first.first.size() >= kLargeEditorTextLength &&
-                    ++large > kLargeShapeLimit) {
-                    shape = shapes_.erase(shape);
-                } else {
-                    ++shape;
-                }
-            }
-        }
         if (shapes_.size() > kShapeLimit) {
             shapes_.pop_back();
         }
     }
+    cached_block_   = index;
     auto& paragraph = shapes_.front().second;
     if (measureHeight) {
         const auto height = std::max(

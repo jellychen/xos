@@ -50,6 +50,14 @@ enum class DescriptorKind {
      * @brief Anonymous pipe write end.
      */
     PIPE_WRITE,
+    /**
+     * @brief Unix98 pseudoterminal master.
+     */
+    PTY_MASTER,
+    /**
+     * @brief Unix98 pseudoterminal slave.
+     */
+    PTY_SLAVE,
 };
 
 /**

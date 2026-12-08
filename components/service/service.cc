@@ -431,6 +431,9 @@ std::error_code EventLoop::SetErrorHandler(const ErrorHandler& handler) {
  */
 void EventLoop::Stop() noexcept {
     impl_->stop_.store(true, std::memory_order_relaxed);
+    if (impl_->backend_) {
+        impl_->backend_->Wake();
+    }
 }
 
 /**

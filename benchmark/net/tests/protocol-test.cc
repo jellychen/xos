@@ -5,11 +5,14 @@
 
 #include "../../../components/net/protocol/capture/packet-decoder.h"
 #include "../../../components/net/core/error.h"
-#include "../../../components/net/protocol/mail/mail-client.h"
+#include "../../../components/net/protocol/mail/client.h"
 
 #ifdef NXR_NET_TEST_CAPTURE
+#include "../../../components/net/core/io-task.h"
+#include "../../../components/net/core/io-wait.h"
 #include "../../../components/net/protocol/capture/packet-sniffer.h"
-#include "../../../components/net/protocol/ping/ping-client.h"
+#include "../../../components/net/protocol/ping/client.h"
+#include <common/functional/scope-exit.h>
 #endif
 
 #include <array>
@@ -18,6 +21,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace Net {
 namespace {
@@ -262,6 +266,87 @@ void VerifyImapTlsCapabilities(
 
 #ifdef NXR_NET_TEST_CAPTURE
 /**
+ * @brief Hold one reactor slot until the test cancels its parked operations.
+ * @return Suspended task with no network traffic.
+ */
+Detail::IoTask<void> ParkCaptureReactorSlot() {
+    co_await Detail::AwaitTime(Detail::IoState::Clock::time_point::max());
+    co_return std::monostate{};
+}
+
+/**
+ * @brief Verify that a rejected asynchronous capture can be retried with the same source.
+ * @param ethernet Path to a saved capture containing decoded packets.
+ */
+void VerifyCaptureAdmissionRetry(const char* ethernet) {
+    auto       capture = PacketSniffer::OpenFile(ethernet);
+    StopSource stop;
+    const auto release = XOS::Common::ScopeExit([&stop]() noexcept { stop.request_stop(); });
+    std::vector<std::future<void>> parked;
+    constexpr std::size_t          kMaxSlotsToTry = 8192;
+    bool                           saturated      = false;
+
+    // Park timer-only tasks to make admission failure deterministic without opening sockets.
+    for (std::size_t index = 0; index < kMaxSlotsToTry; ++index) {
+        try {
+            parked.push_back(ParkCaptureReactorSlot().Start(
+                Detail::IoState::Clock::time_point::max(), stop.get_token()));
+        } catch (const Error& error) {
+            if (error.Kind() != ErrorKind::BACKPRESSURE) {
+                throw;
+            }
+            saturated = true;
+            break;
+        }
+    }
+    Expect(saturated, "Capture test did not fill the network reactor");
+
+    auto offline = PacketSniffer::OpenFile(ethernet);
+    auto packet  = offline.NextAsync(0ms);
+    Expect(
+        packet.wait_for(0ms) == std::future_status::ready && packet.get().has_value(),
+        "Offline capture read depended on the occupied reactor");
+    ExpectError(
+        [&] {
+            static_cast<void>(std::move(capture).CaptureAsync([](const CapturedPacket&) {}, 1s));
+        },
+        ErrorKind::BACKPRESSURE);
+
+    stop.request_stop();
+    for (auto& task : parked) {
+        ExpectError([&] { task.get(); }, ErrorKind::CANCELLED);
+    }
+    unsigned int delivered = 0;
+    auto retry = std::move(capture).CaptureAsync([&](const CapturedPacket&) { ++delivered; }, 1s);
+    retry.get();
+    Expect(delivered == 3, "Rejected capture changed the source or its read position");
+}
+
+/**
+ * @brief Check native parser timestamps, multiple link types and strict record framing.
+ * @param directory Directory populated by the loopback test fixture.
+ */
+void VerifyNativeCaptureFiles(const std::filesystem::path& directory) {
+    auto nano = PacketSniffer::OpenFile(directory / "nano.pcap");
+    const auto first = nano.Next().value();
+    Expect(first.timestamp_ == 21s + 987654us && first.captured_size_ == 28 &&
+        first.wire_size_ == 38 && !nano.Next(), "Big-endian PCAP metadata changed");
+
+    auto mixed = PacketSniffer::OpenFile(directory / "mixed.pcapng");
+    const auto enhanced = mixed.Next().value();
+    const auto legacy = mixed.Next().value();
+    const auto simple = mixed.Next().value();
+    Expect(enhanced.timestamp_ == 1s + 250123us && enhanced.wire_size_ == 38 &&
+        legacy.timestamp_ == 500ms && simple.timestamp_ == 0us && !mixed.Next(),
+        "PCAPNG section, interface, or packet timestamps changed");
+    for (const auto* name : {"truncated.pcap", "bad-block.pcapng"}) {
+        ExpectError([&] {
+            static_cast<void>(PacketSniffer::OpenFile(directory / name));
+        }, ErrorKind::TRANSPORT);
+    }
+}
+
+/**
  * @brief Validate capture metadata, ARP and ICMP decoding, EOF and asynchronous delivery.
  * @param ethernet Saved Ethernet capture with tagged, fragmented and truncated frames.
  * @param loopback Saved BSD loopback capture.
@@ -426,13 +511,26 @@ void VerifyCapture(const char* ethernet, const char* loopback) {
  * @return Zero when all protocol assertions pass.
  */
 int main(int argc, char** argv) {
-    if (argc != 7 && argc != 17) {
-        return 2;
-    }
     try {
+#ifdef NXR_NET_TEST_CAPTURE
+        if (argc == 3 && std::string_view(argv[1]) == "--capture-files") {
+            Net::VerifyPacketDecoder();
+            Net::VerifyNativeCaptureFiles(argv[2]);
+            std::cout << "Net offline capture file tests passed\n";
+            return 0;
+        }
+#endif
+        if (argc != 7 && argc != 17) {
+            return 2;
+        }
         Net::VerifyPacketDecoder();
 #ifdef NXR_NET_TEST_CAPTURE
+        Net::VerifyCaptureAdmissionRetry(argv[5]);
         Net::VerifyCapture(argv[5], argv[6]);
+        Net::VerifyNativeCaptureFiles(std::filesystem::path(argv[5]).parent_path());
+        Net::Expect(
+            Net::PacketSniffer::OpenFile("-").Next().has_value(),
+            "A capture named '-' was not read from disk");
 #endif
         const Net::MailOptions plain{
             .smtp_url_    = Net::Origin("smtp", argv[1]),

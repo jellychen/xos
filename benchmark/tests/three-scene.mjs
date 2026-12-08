@@ -2675,7 +2675,7 @@ export function BenchmarkMorphCulling() {
 }
 
 /** @brief Time the native reference grid with every animated placement visible. */
-export function BenchmarkDenseMorphs() {
+export async function BenchmarkDenseMorphs(profile = false) {
     const width = 384, height = 256, count = 12000, columns = 120, warm = 4, samples = 16;
     const geometry = new THREE.PlaneGeometry(0.75, 0.75, 16, 16);
     const deltas = new Float32Array(3 * geometry.attributes.position.count);
@@ -2702,21 +2702,59 @@ export function BenchmarkDenseMorphs() {
     renderer.setClearColor(new THREE.Color(0.0625, 0.125, 0.25));
     const target = new THREE.WebGLRenderTarget(width, height);
     renderer.setRenderTarget(target);
+    const gl = renderer.getContext();
+    const timer = profile ? gl.getExtension("EXT_disjoint_timer_query_webgl2") : null;
+    const queries = [];
     const pixels = new Uint8Array(width * height * 4);
-    const draw = () => {
-        renderer.render(scene, camera);
+    const read = () => {
         renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
         if (renderer.info.render.triangles !== count * 512) {
             throw new Error("Three.js did not submit the full dense Morph grid");
         }
     };
+    const median = times => times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
     try {
-        for (let index = 0; index < warm; ++index) draw();
+        for (let index = 0; index < warm; ++index) {
+            renderer.render(scene, camera);
+            read();
+        }
         const elapsed = [];
+        const submitted = [], completed = [];
         for (let index = 0; index < samples; ++index) {
+            const query = timer ? gl.createQuery() : null;
+            if (query) {
+                queries.push(query);
+                gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+            }
             const start = performance.now();
-            draw();
-            elapsed.push(performance.now() - start);
+            renderer.render(scene, camera);
+            if (query) gl.endQuery(timer.TIME_ELAPSED_EXT);
+            const beforeRead = profile ? performance.now() : 0;
+            read();
+            const end = performance.now();
+            if (profile) {
+                submitted.push(beforeRead - start);
+                completed.push(end - beforeRead);
+            }
+            elapsed.push(end - start);
+        }
+        // WebGL can publish completed queries only after yielding back to the browser.
+        const gpuTimes = [];
+        if (queries.length) {
+            for (let attempt = 0; attempt < 30; ++attempt) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+                if (queries.every(query => gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE))) {
+                    break;
+                }
+            }
+            if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) {
+                for (const query of queries) {
+                    if (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+                        const ns = gl.getQueryParameter(query, gl.QUERY_RESULT);
+                        if (ns > 0) gpuTimes.push(ns / 1e6);
+                    }
+                }
+            }
         }
         const rgb = new Uint8Array(width * height * 3);
         let panels = 0;
@@ -2728,10 +2766,12 @@ export function BenchmarkDenseMorphs() {
             }
         }
         if (panels !== count) throw new Error("Three.js missed dense Morph grid coverage");
-        const p50 = elapsed.sort((a, b) => a - b)[Math.floor(samples / 2)];
-        return { width, height, count, p50, calls: renderer.info.render.calls,
+        return { width, height, count, p50: median(elapsed), calls: renderer.info.render.calls,
+            submit: profile ? median(submitted) : null, complete: profile ? median(completed) : null,
+            gpu: gpuTimes.length ? median(gpuTimes) : null, gpuSamples: gpuTimes.length,
             revision: THREE.REVISION, pixels: Array.from(rgb) };
     } finally {
+        for (const query of queries) gl.deleteQuery(query);
         mesh.dispose();
         geometry.dispose();
         material.dispose();

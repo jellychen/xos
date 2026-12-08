@@ -7,11 +7,14 @@
 #define NXR_UI_PLATFORM_WINDOWS_WIN32_WINDOW_H
 
 #include "../../window.h"
+#include "win32-ime-session.h"
+#include "win32-wheel-settings.h"
 
 #include <windows.h>
 #include <dxgi.h>
 
 #include <cstdint>
+#include <optional>
 
 namespace XOS::UI::Detail {
 
@@ -151,6 +154,11 @@ private:
      * @param state Current native input method context.
      */
     void UpdateNativeTextInput(const TextInputState& state) override;
+
+    /**
+     * @brief Synchronize the editing session before input reentered from a focus listener.
+     */
+    void SynchronizeEditorFocus();
 
     /**
      * @brief Query candidate placement for IMM updates.
@@ -352,6 +360,11 @@ private:
     std::uint64_t editor_focus_session_ = 0;
 
     /**
+     * @brief Tracks the native composition stream across editor changes and nested messages.
+     */
+    Win32ImeSession ime_session_;
+
+    /**
      * @brief True while this HWND and its logical editor both have focus.
      */
     bool editor_enabled_ = false;
@@ -365,6 +378,16 @@ private:
      * @brief True during a primary-button capture.
      */
     bool pressed_ = false;
+
+    /**
+     * @brief Screen position of the current native primary press for a possible window move.
+     */
+    std::optional<POINT> press_screen_;
+
+    /**
+     * @brief Native wheel preference cache refreshed by WM_SETTINGCHANGE.
+     */
+    Win32WheelSettings wheel_settings_;
 };
 
 }

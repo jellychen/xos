@@ -19,7 +19,11 @@
 
 namespace XOS::Common {
 namespace Detail {
+struct ProcessLaunchSettings;
 struct ProcessState;
+}
+namespace Subprocess {
+class Popen;
 }
 
 /**
@@ -40,16 +44,28 @@ public:
      * @brief Distinguishes normal exit codes from native POSIX signal numbers.
      */
     enum class ExitKind {
-        EXITED,    ///< Process returned a native exit code. Windows reports termination this way.
-        SIGNALED,  ///< Process died due to a POSIX signal.
+        /**
+         * @brief Process returned a native exit code. Windows reports termination this way.
+         */
+        EXITED,
+        /**
+         * @brief Process died due to a POSIX signal.
+         */
+        SIGNALED,
     };
 
     /**
      * @brief Observable outcome of a completed child process.
      */
     struct ExitStatus {
-        ExitKind      kind_;  ///< Identifies how to interpret code_.
-        std::uint32_t code_;  ///< Unsigned exit code or positive POSIX signal number.
+        /**
+         * @brief Identifies how to interpret code_.
+         */
+        ExitKind kind_;
+        /**
+         * @brief Unsigned exit code or positive POSIX signal number.
+         */
+        std::uint32_t code_;
     };
 
     /**
@@ -134,6 +150,20 @@ public:
     void Detach() noexcept;
 
 private:
+
+    friend class Subprocess::Popen;
+
+    /**
+     * @brief Start the child with validated options prepared by the subprocess layer.
+     * @param executable Path resolved to an absolute executable before native launch.
+     * @param arguments UTF-8 arguments after the program name.
+     * @param settings Optional prepared environment, directory and standard stream endpoints.
+     * @return Child owner or the reason launch failed.
+     */
+    [[nodiscard]] static Result<Process, std::error_code> LaunchConfigured(
+        const std::filesystem::path& executable,
+        std::span<const std::string_view> arguments,
+        const Detail::ProcessLaunchSettings* settings);
 
     /**
      * @brief Adopt a successfully initialized child state.

@@ -35,19 +35,21 @@ if (scan.IsReady()) {
 
 用户取消时调用 `scan.Cancel()`，完成后仍可以读取已收集的设备。每个任务的结果只读取一次。释放任务也会自动取消并等待工作线程退出。
 
+扫描会合并分开发送的服务记录，主动查询缺少的端口或地址，并按记录有效期和撤销消息更新结果。同一设备的多个地址会去重。
+
 每个设备提供四个字段。
 
 - `id_` 是本次发布的唯一标识，用于列表去重。
 - `name_` 是用于界面展示的设备名。
 - `port_` 是设备的 TCP 服务端口。
-- `addresses_` 是可连接的数值地址列表。IPv6 链路本地地址包含当前设备的作用域，例如 `fe80::1%4`。
+- `addresses_` 是可连接的数值地址列表。IPv6 链路本地地址使用收包网卡的作用域，例如 `fe80::1%4`。
 
 ## 超时与错误
 
 - 默认扫描 2 秒。正常完成且没有响应时，返回成功和空列表。零超时立即返回，原生后端的同步接口以 `invalid_argument` 报告负超时。
 - 具备原生后端时，应用可以离线创建 `Discovery`。后台发布会自动重试，恢复后继续使用同一个 ID。`PublicationError()` 返回当前发布错误，恢复后会清空。
 - `TryScan()` 和 `GetResult()` 通过 `error_` 返回扫描错误。网卡不可用、权限不足与 `operation_not_supported` 可按错误码区分。支持异常和线程的原生构建也可使用 `Scan()` 和 `Get()`。
-- `IsSupported()` 可用于提前检查当前构建是否包含原生后端。网络状态、权限和当前操作系统是否开放组播，由实际操作检查。
+- `IsSupported()` 检查当前构建是否包含原生后端，以及系统是否具备所需的网卡枚举接口。网络状态和组播权限由实际操作检查。
 
 ## 平台条件
 
@@ -56,7 +58,7 @@ if (scan.IsReady()) {
 浏览器、常规 WASI 和其他缺少原生组播后端的平台可以编译和运行相同的 `Discovery`、`TryScan()`、`ScanAsync()` 和 `GetResult()` 代码。发布状态和两种扫描都立即返回 `std::errc::operation_not_supported`。异步任务当场就绪，无需创建线程或套接字。
 
 - Apple 应用按平台设置局域网隐私说明。iOS 使用原生 UDP 组播时，还需要为应用配置组播 entitlement。 [Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
-- Android 原生枚举网卡需要 API 24 或更高。宿主应用声明 `INTERNET`，在 Wi-Fi 上需要时持有 `WifiManager.MulticastLock` 并声明 `CHANGE_WIFI_MULTICAST_STATE`。以 Android 17（API 37）及以上为目标时，按系统要求申请局域网运行时权限。 [Android 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock) · [Android 局域网权限](https://developer.android.com/privacy-and-security/local-network-permission)
+- Android API 24 或更高才提供原生网卡枚举。以较旧 API 构建的应用可在较新系统上使用发现功能，在旧系统上会得到 `operation_not_supported`。宿主应用声明 `INTERNET`，在 Wi-Fi 上需要时持有 `WifiManager.MulticastLock` 并声明 `CHANGE_WIFI_MULTICAST_STATE`。以 Android 17（API 37）及以上为目标时，按系统要求申请局域网运行时权限。 [Android 网卡枚举接口](https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/ifaddrs.h) · [Android 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock) · [Android 局域网权限](https://developer.android.com/privacy-and-security/local-network-permission)
 
 ## 验证
 
@@ -71,13 +73,13 @@ python3 benchmark/run-clean.py --lanhello_only=y -m release -- \
     sh -c 'xmake build lanhello_tests && xmake run lanhello_tests --network'
 ```
 
-macOS 上可再运行独立进程对测。它在不同进程里同时扫描，并验证与系统 Bonjour 的双向发现和端口解析。
+macOS 上可再运行独立进程对测。它在不同进程里同时扫描，验证与系统 Bonjour 的双向发现和端口解析，并检查只返回 PTR 的设备能否通过后续查询补全。
 
 ```sh
 python3 benchmark/run-clean.py --lanhello_only=y -m release -- sh -c '
     xmake build lanhello_tests &&
     python3 benchmark/lanhello/process-tests.py \
-        "$NXR_TEST_RUN_DIR/build/macosx/$(uname -m)/release/lanhello_tests" --bonjour
+        "$NXR_TEST_RUN_DIR/build/macosx/$(uname -m)/release/lanhello_tests" --bonjour --split
 '
 ```
 

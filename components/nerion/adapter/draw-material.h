@@ -42,8 +42,11 @@ public:
      * @return Snapshot valid for the lifetime of its owning packet or copies.
      */
     [[nodiscard]] const MeshMaterial& Get() const noexcept {
+        if (material_) {
+            return *material_;
+        }
         static const MeshMaterial kDefault;
-        return material_ ? *material_ : kDefault;
+        return kDefault;
     }
 
     /**
@@ -56,6 +59,16 @@ public:
     }
 
 private:
+
+    friend class DrawMaterialPool;
+
+    /**
+     * @brief Retain an immutable payload stored inside a shared allocation.
+     * @param material Aliasing owner supplied by the scene's recording pool.
+     */
+    explicit DrawMaterial(std::shared_ptr<const MeshMaterial> material) noexcept
+        : material_(std::move(material)) {
+    }
 
     /**
      * @brief Immutable payload shared by draw, shadow and auxiliary pass records.

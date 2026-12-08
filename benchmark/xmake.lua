@@ -59,7 +59,10 @@ if is_plat("macosx", "windows", "linux") then
         add_deps("nerion")
         add_files("tests/render_tests.cc", "tests/lit-scenes.cc", "tests/mesh-instance-bench.cc",
                   "tests/draco-fixture.cc", "tests/draw-range.cc", "tests/morph-culling.cc")
-        add_files("tests/webp-fixture.cc", "tests/avif-fixture.cc", "tests/normal-tangent-fixture.cc")
+        add_files("tests/webp-fixture.cc", "tests/avif-fixture.cc", "tests/normal-tangent-fixture.cc",
+                  "tests/material-variants-fixture.cc", "tests/animation-blend-fixture.cc",
+                  "tests/world-line-benchmark.cc", "tests/rect-area-fixture.cc",
+                  "tests/asset-lifetime-fixture.cc", "tests/skin-state-fixture.cc")
         if glm_root and glm_root ~= "" then
             add_includedirs(path.join(glm_root, "include"))
         else

@@ -8,6 +8,7 @@
 #include "../../components/platform/backend/schedule-internal.h"
 #include "../../components/platform/backend/status-internal.h"
 #include "../../components/platform/backend/system-event-worker.h"
+#include "platform-status-accuracy.h"
 
 #include <atomic>
 #include <chrono>
@@ -57,6 +58,8 @@ std::string       clipboardText;
 
 // The network provider independently varies record order and local address assignments.
 std::atomic<int> networkPhase{0};
+// The accuracy test installs independent controlled readers for every topic.
+bool useAccuracyFixture = false;
 
 /**
  * @brief Supplies the portable Backend entry point without a system-specific factory.
@@ -965,6 +968,9 @@ void CheckNetworkInterfaces() {
  * @return Immutable status adapter for this executable.
  */
 const XOS::Platform::Internal::StatusAdapter& XOS::Platform::Internal::NativeStatusAdapter() {
+    if (useAccuracyFixture) {
+        return Tests::StatusAccuracyAdapter();
+    }
     static const StatusAdapter adapter{
         .power_              = ReadPower,
         .clock_              = ReadExtremeClock,
@@ -1005,6 +1011,11 @@ const XOS::Platform::Internal::ScheduleAdapter& XOS::Platform::Internal::NativeS
 int main(int argc, char** argv) {
     using namespace std::chrono_literals;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--status-accuracy") {
+            useAccuracyFixture = true;
+            Tests::CheckStatusAccuracy(TestBackend{});
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--unsupported") {
             CheckUnsupportedStatus();
             return 0;

@@ -5,61 +5,49 @@
 
 #include "kernel/page-pool.h"
 
-#include <stdint.h>
+#include "kernel/page-slots.h"
 
 namespace XOS::MiniOS::Detail {
 namespace {
 
-// Data pages and their allocation bitmap. Only foreground kernel code modifies them.
-constinit Page     g_pages[kPageCount]{};
-constinit uint32_t g_allocated = 0;
-static_assert(kPageCount <= 32);
+// Reserved data pages and free slots. Only foreground kernel code modifies the pool.
+constinit Page                  g_pages[kPageCount]{};
+constinit PageSlots<kPageCount> g_slots;
 
 }  // namespace
 
 /**
- * @brief Claims the first free page and removes data left by its previous owner.
- * @return An owned, cleared page or null if the bitmap is full.
+ * @brief Claims a free page and removes data left by its previous owner.
+ * @return An owned, cleared page or null if no slot is available.
  */
 Page* AllocatePage() noexcept {
-    for (size_t index = 0; index < kPageCount; ++index) {
-        // Each bit tracks one page; IRQ handlers never read or change this state.
-        const uint32_t bit = 1u << index;
-        if ((g_allocated & bit) == 0) {
-            g_allocated |= bit;
-
-            // Old file contents must disappear before the page is handed to a new owner.
-            Page& page = g_pages[index];
-            for (char& value : page.bytes_) {
-                value = '\0';
-            }
-            return &page;
-        }
+    const size_t index = g_slots.Claim();
+    if (index == kPageCount) {
+        return nullptr;
     }
-    return nullptr;
+    Page& page = g_pages[index];
+    for (char& value : page.bytes_) {
+        value = '\0';
+    }
+    return &page;
 }
 
 /**
- * @brief Clears the bitmap entry corresponding to a live page.
+ * @brief Returns a live page's index to the free stack.
  * @param page Live page owned by the caller.
  */
 void ReleasePage(Page& page) noexcept {
     // The pointer difference is defined because both pointers belong to g_pages.
     const size_t index = static_cast<size_t>(&page - g_pages);
-    g_allocated &= ~(1u << index);
+    g_slots.Release(index);
 }
 
 /**
- * @brief Counts unset allocation bits in the managed page range.
+ * @brief Returns the number of free slots.
  * @return Number of available pages.
  */
 size_t CountFreePages() noexcept {
-    // Scan the small bitmap without needing a target-specific population count.
-    size_t count = 0;
-    for (size_t index = 0; index < kPageCount; ++index) {
-        count += (g_allocated & (1u << index)) == 0;
-    }
-    return count;
+    return g_slots.Free();
 }
 
 }  // namespace XOS::MiniOS::Detail

@@ -634,36 +634,49 @@ void TestNextDelayDuringCascade(Timer::Backend backend) {
 
 }  // namespace
 
+namespace XOS::Common::Tests {
+
 /**
  * @brief Run the same scheduler contract checks against both backends.
+ * @throws std::runtime_error If dispatch differs from the expected scheduler behavior.
+ */
+void TestTimerSchedulers() {
+    for (const auto backend : {Timer::Backend::HEAP, Timer::Backend::WHEEL}) {
+        TestReentry(backend);
+        TestOneShotReplacement(backend);
+        TestIntervalsAndErrors(backend);
+        TestDestroyFromCallback(backend);
+        TestOverlappingCalls(backend);
+        TestDeadlinesAndBudget(backend);
+        TestEqualDeadlineReentry(backend);
+        TestArrivalDuringCascade(backend);
+        TestCaptureLifecycle(backend);
+        TestThrowAfterReplacement(backend);
+        TestInterleavedModel(backend);
+        TestNextDelay(backend);
+        TestNextDelayDuringCascade(backend);
+    }
+
+    Timer      timer;
+    bool       invoked = false;
+    const auto handle  = timer.SetTimeout([&] { invoked = true; });
+    Require(handle && timer.Tick() == 1 && invoked, "System clock should drive zero-delay timers");
+}
+
+}  // namespace XOS::Common::Tests
+
+#ifndef COMMON_TEST_EMBED_TIMER_SUITE
+/**
+ * @brief Run the scheduler regressions as a standalone test.
  * @return Zero on success or one after reporting a failed check.
  */
 int main() {
     try {
-        for (const auto backend : {Timer::Backend::HEAP, Timer::Backend::WHEEL}) {
-            TestReentry(backend);
-            TestOneShotReplacement(backend);
-            TestIntervalsAndErrors(backend);
-            TestDestroyFromCallback(backend);
-            TestOverlappingCalls(backend);
-            TestDeadlinesAndBudget(backend);
-            TestEqualDeadlineReentry(backend);
-            TestArrivalDuringCascade(backend);
-            TestCaptureLifecycle(backend);
-            TestThrowAfterReplacement(backend);
-            TestInterleavedModel(backend);
-            TestNextDelay(backend);
-            TestNextDelayDuringCascade(backend);
-        }
-
-        Timer      timer;
-        bool       invoked = false;
-        const auto handle  = timer.SetTimeout([&] { invoked = true; });
-        Require(
-            handle && timer.Tick() == 1 && invoked, "System clock should drive zero-delay timers");
+        XOS::Common::Tests::TestTimerSchedulers();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "timer tests: %s\n", error.what());
         return 1;
     }
     return 0;
 }
+#endif

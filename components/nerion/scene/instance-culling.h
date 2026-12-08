@@ -21,6 +21,20 @@ class InstanceCulling final {
 public:
 
     /**
+     * @brief Borrow the entire active prefix when one inherited pose and culling decision apply.
+     * @param mesh Mesh whose instances and coefficients remain stable during collection.
+     * @param inherited Local box for the inherited pose, or null if no finite bound applies.
+     * @param world Mesh-local to world transform before placement.
+     * @param frustum Camera allowed to reject placements, or null for uncullable geometry.
+     * @return Active placements in authored order, or an empty span for individual processing.
+     */
+    [[nodiscard]] static std::span<const MeshInstance> SharedPlacements(
+        const InstancedMesh&  mesh,
+        const GeometryBounds* inherited,
+        const Matrix&         world,
+        const CameraFrustum*  frustum);
+
+    /**
      * @brief Traverse a stable placement prefix, borrowing explicit coefficients when present.
      * @param mesh Mesh whose placement data and weights remain unchanged throughout the visit.
      * @param inherited Local geometry bound for inherited weights, or null when unbounded.

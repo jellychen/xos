@@ -26,9 +26,9 @@ target("lanhello")
         set_exceptions("cxx")
         add_deps("common")
         add_defines("XOS_LANHELLO_NATIVE")
-        add_files("dns-wire.cc", "interface.cc", "lanhello.cc", "transport.cc")
+        add_files("browse-cache.cc", "dns-wire.cc", "interface.cc", "lanhello.cc", "transport.cc")
         if windows then
-            add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0602")
+            add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
             add_syslinks("ws2_32", "iphlpapi", {public = true})
         elseif targets_os("linux", "bsd", "freebsd", "netbsd", "openbsd", "dragonfly",
                           "aix", "solaris", "cygwin", "msys") then
@@ -36,8 +36,11 @@ target("lanhello")
             if targets_os("solaris") then
                 add_syslinks("socket", "nsl", {public = true})
             end
-        elseif is_plat("android") then
-            set_runtimes("c++_shared")
+        elseif targets_os("android") then
+            add_syslinks("dl", {public = true})
+            if is_plat("android") then
+                set_runtimes("c++_shared")
+            end
         end
     elseif windows or posix then
         set_exceptions("cxx")

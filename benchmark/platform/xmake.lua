@@ -16,7 +16,8 @@ if is_plat("macosx", "windows", "mingw", "linux", "iphoneos", "watchos", "applet
         set_languages("cxx20")
         set_default(false)
         add_deps("common")
-        add_files("../tests/platform-status-recovery-tests.cc", "../../components/platform/backend/backend.cc", "../../components/platform/backend/desktop-internal.cc",
+        add_files("../tests/platform-status-recovery-tests.cc", "../tests/platform-status-accuracy.cc",
+            "../../components/platform/backend/backend.cc", "../../components/platform/backend/desktop-internal.cc",
             "../../components/platform/backend/status.cc", "../../components/platform/backend/status-signals.cc", "../../components/platform/backend/status/status-subscription.cc",
             "../../components/platform/backend/schedule.cc", "../../components/platform/backend/apple-notification-queue.cc")
         if is_plat("android") then
@@ -37,7 +38,24 @@ if is_plat("macosx", "windows", "mingw", "linux", "iphoneos", "watchos", "applet
             add_tests("unsupported", {group = "platform-release", timeout = 15, runargs = {"--unsupported"}})
             add_tests("peripherals", {group = "platform-release", timeout = 30, runargs = {"--peripherals"}})
             add_tests("network_interfaces", {group = "platform-release", timeout = 15, runargs = {"--network-interfaces"}})
+            add_tests("status_accuracy", {group = "platform-release", timeout = 20, runargs = {"--status-accuracy"}})
         end
+    target_end()
+end
+
+if is_plat("macosx") then
+    target("platform_macos_input_method_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_mxflags("-fobjc-arc")
+        add_files("../tests/platform-input-method-macos-tests.mm")
+        add_tests("snapshot", {group = "platform-release", timeout = 15})
+        add_tests("switch", {group = "platform-input-method-native", timeout = 20,
+            runargs = {"--switch"}})
+        add_tests("background_shortcut", {group = "platform-release", timeout = 12,
+            runargs = {"--background-shortcut"}})
     target_end()
 end
 
@@ -97,6 +115,15 @@ if is_plat("macosx", "windows", "mingw", "linux") then
 end
 
 if is_plat("linux") then
+    target("platform_linux_input_method_tests")
+        set_kind("binary")
+        set_languages("cxx20")
+        set_default(false)
+        add_deps("platform_backend")
+        add_files("../tests/platform-linux-input-method-tests.cc")
+        add_tests("input_method", {group = "platform-release", timeout = 15})
+    target_end()
+
     target("platform_linux_power_tests")
         set_kind("binary")
         set_languages("cxx20")

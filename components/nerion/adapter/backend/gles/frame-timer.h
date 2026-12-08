@@ -12,6 +12,7 @@
 #include <GLES2/gl2ext.h>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,20 @@ public:
     [[nodiscard]] std::vector<float> Take(const GlesApi& api) {
         Collect(api);
         return completed_.Take();
+    }
+
+    /**
+     * @brief Report a single completed operation without attributing an older query to it.
+     * @param api Entry points for the owning current context.
+     * @return Duration in milliseconds when the latest query is the only pending sample and is ready.
+     */
+    [[nodiscard]] std::optional<float> TakeSingle(const GlesApi& api) {
+        const bool single = pending_ == 1;
+        const auto samples = Take(api);
+        if (single && pending_ == 0 && samples.size() == 1) {
+            return samples.front();
+        }
+        return std::nullopt;
     }
 
     /**

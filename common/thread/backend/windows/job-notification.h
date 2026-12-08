@@ -3,8 +3,8 @@
  * @brief Decodes notifications delivered by Win32 job objects through an I/O completion port.
  */
 
-#ifndef COMMON_THREAD_WINDOWS_JOB_NOTIFICATION_H
-#define COMMON_THREAD_WINDOWS_JOB_NOTIFICATION_H
+#ifndef COMMON_THREAD_BACKEND_WINDOWS_JOB_NOTIFICATION_H
+#define COMMON_THREAD_BACKEND_WINDOWS_JOB_NOTIFICATION_H
 
 #include <cstdint>
 #include <optional>
@@ -35,4 +35,4 @@ struct WindowsJobNotification {
 
 }  // namespace XOS::Common
 
-#endif  // COMMON_THREAD_WINDOWS_JOB_NOTIFICATION_H
+#endif  // COMMON_THREAD_BACKEND_WINDOWS_JOB_NOTIFICATION_H

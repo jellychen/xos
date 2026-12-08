@@ -68,8 +68,19 @@ Result<ProcessInfo> GetProcessInfo(std::int64_t pid) {
         return Result<ProcessInfo>::Failure(std::make_error_code(std::errc::invalid_argument));
     }
 #ifdef NXR_OS_HAS_PROCESS_INVENTORY
-    return Detail::ReadProcessInfo(pid, true);
-#elif defined(NXR_OS_HAS_POSIX)
+    auto native = Detail::ReadProcessInfo(pid, true);
+#ifdef NXR_OS_HAS_POSIX
+    if (native ||
+        (!IsUnsupported(native.GetError()) && native.GetError() != std::errc::permission_denied &&
+         native.GetError() != std::errc::operation_not_permitted) ||
+        pid != getpid()) {
+        return native;
+    }
+#else
+    return native;
+#endif
+#endif
+#ifdef NXR_OS_HAS_POSIX
     const auto current = GetPid();
     if (!current || current.GetValue() != pid) {
         return Detail::Unsupported<ProcessInfo>();
@@ -100,6 +111,11 @@ Result<ProcessInfo> GetProcessInfo(std::int64_t pid) {
     if (usage.ru_nivcsw >= 0) {
         info.involuntary_context_switches_ = usage.ru_nivcsw;
     }
+#ifdef __linux__
+    if (usage.ru_maxrss >= 0 && static_cast<std::uint64_t>(usage.ru_maxrss) <= UINT64_MAX / 1024) {
+        info.peak_resident_memory_bytes_ = static_cast<std::uint64_t>(usage.ru_maxrss) * 1024;
+    }
+#endif
 #ifdef __APPLE__
     mach_task_basic_info   memory{};
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
@@ -159,7 +175,11 @@ Result<void> ForceTerminateProcess(std::int64_t pid) noexcept {
 #ifdef NXR_OS_HAS_WINDOWS_CRT
     const auto process = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
     if (!process) {
-        return Result<void>::Failure({static_cast<int>(GetLastError()), std::system_category()});
+        const auto error = GetLastError();
+        if (error == ERROR_INVALID_PARAMETER) {
+            return Result<void>::Failure(std::make_error_code(std::errc::no_such_process));
+        }
+        return Result<void>::Failure({static_cast<int>(error), std::system_category()});
     }
     const auto terminated = TerminateProcess(process, 1);
     const auto code       = terminated ? ERROR_SUCCESS : GetLastError();

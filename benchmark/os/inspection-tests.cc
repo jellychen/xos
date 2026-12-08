@@ -378,6 +378,45 @@ void CheckTermination() {
 
 }  // namespace
 
+#ifdef __linux__
+/**
+ * @brief Check safe degradation inside a guest with missing or foreign procfs.
+ */
+void CheckIsolatedPidView() {
+    namespace Os   = XOS::OS;
+    const auto pid = Os::GetPid();
+    Check(static_cast<bool>(pid), "Read the PID without procfs");
+    const auto self = Os::GetProcessInfo(pid.GetValue());
+    Check(
+        self && self.GetValue().pid_ == pid.GetValue() && self.GetValue().user_cpu_time_ &&
+            self.GetValue().system_cpu_time_ && self.GetValue().peak_resident_memory_bytes_,
+        "Keep self CPU and memory counters without a matching procfs");
+    const auto processes = Os::ListProcesses();
+    const auto parent    = Os::GetParentProcessInfo(pid.GetValue());
+    Check(
+        !processes && Os::IsUnsupported(processes.GetError()) && !parent &&
+            Os::IsUnsupported(parent.GetError()),
+        "Reject process enumeration and ancestry from a missing or foreign PID view");
+
+    const auto descriptor = socket(AF_INET, SOCK_DGRAM, 0);
+    Check(descriptor >= 0, "Create an isolated UDP socket");
+    sockaddr_in address{};
+    address.sin_family      = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size          = sizeof(address);
+    Check(
+        bind(descriptor, reinterpret_cast<sockaddr*>(&address), size) == 0 &&
+            getsockname(descriptor, reinterpret_cast<sockaddr*>(&address), &size) == 0,
+        "Bind an isolated UDP port");
+    const auto usage = Os::GetPortUsage(ntohs(address.sin_port), Os::PortProtocol::UDP);
+    close(descriptor);
+    Check(
+        usage && usage.GetValue().occupied_ && usage.GetValue().process_ids_.empty() &&
+            !usage.GetValue().owners_complete_,
+        "Keep port occupancy without returning PIDs from another namespace");
+}
+#endif
+
 /**
  * @brief Run live inspection regressions or act as a disposable child.
  * @param argc Number of command-line arguments.
@@ -385,6 +424,13 @@ void CheckTermination() {
  * @return Zero on success.
  */
 int main(int argc, char** argv) {
+#ifdef __linux__
+    if (argc > 1 && std::string_view(argv[1]) == "--require-isolated-pid-view") {
+        CheckIsolatedPidView();
+        std::cout << "XOS OS isolated PID view passed\n";
+        return 0;
+    }
+#endif
     if (argc > 1 && std::string_view(argv[1]) == "--test-child") {
         std::this_thread::sleep_for(std::chrono::seconds(20));
         return 0;

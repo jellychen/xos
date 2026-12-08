@@ -63,6 +63,7 @@ if (const auto* path = std::get_if<std::filesystem::path>(&temporary)) {
 - Windows 使用 Known Folders，macOS 使用 Foundation。Linux 和通用 Unix 读取 XDG 配置，保留用户重定向的路径。已禁用的目录报告不支持，未配置时仅在常用目录实际存在的情况下返回路径。
 - Apple 移动目标的 `HOME` 是应用沙盒，受支持的 `DOCUMENTS` 也是应用内目录。tvOS 的可清理目录适合临时存储。Android 和 Wear OS 提供应用私有目录，共享下载文件通过 Android 存储接口访问。HarmonyOS 优先使用系统的应用上下文路径，下载、桌面和用户文档取决于设备和系统版本。
 - WASI 从宿主映射的绝对 `HOME` 和 `XDG_*_HOME` 基址解析家目录及应用存储。未配置 `XDG_*_HOME` 时使用 `HOME` 下的标准 XDG 子路径。应用路径按应用 ID 分隔，调用方可以在已映射的基址下创建子目录。`TEMPORARY` 使用绝对 `TMPDIR`，未设置时使用 `/tmp`。未映射、权限不足和相对路径会返回相应错误。
+- Emscripten 从虚拟文件系统解析 `HOME` 和应用目录。默认文件系统中的数据随运行实例结束而清除。浏览器宿主可挂载持久存储并同步数据。 [Emscripten 文件系统](https://emscripten.org/docs/api_reference/Filesystem-API.html)
 
 ```cpp
 using namespace XOS::Platform;
@@ -170,7 +171,24 @@ Garmin Connect IQ、Fitbit OS 等使用各自应用运行时的设备需要独�
 
 ## 状态与变化订阅
 
+订阅入口无需调用进程拥有焦点或前台窗口。桌面输入、输入法和托盘等能力仍取决于用户登录会话、系统权限以及目标平台的原生接口。macOS 需要主事件循环来接收部分系统通知，Android 和 Apple 移动设备需要宿主进程仍能被系统调度。
+
+Android 10 及以上系统可以屏蔽无焦点应用的剪贴板元数据。无法确认当前 revision 时，订阅报告 `UNAVAILABLE` 并继续等待可用的事件或采样。iOS 从系统主屏读取亮度，无需活跃窗口。写入亮度仍要求主屏上的活跃场景。
+
 `GetStatus()` 覆盖垃圾桶、电池与供电、系统时间、蓝牙、音量、Wi‑Fi、亮度、日历访问状态和全局鼠标位置。`Query(StatusTopic, StatusOperation::SUBSCRIBE)` 返回当前可用性和预计的观测来源，`StatusEvent::source_` 返回本次订阅实际使用的来源。`Query(SystemControl)` 查询写入能力。快照中的空字段表示当前数据源无法判断，例如电量、外部供电和充电状态可以分别缺失。
+
+### 当前输入法
+
+使用 `GetInputMethod()` 获取系统选中的键盘输入源，使用 `SubscribeInputMethod()` 接收初始值、切换前后的快照和读取错误。可用性通过 `Query(StatusTopic::INPUT_METHOD, StatusOperation::READ)` 和 `StatusOperation::SUBSCRIBE` 查询。`InputMethodStatus::id_` 是平台标识，`mode_id_` 和 `name_` 在来源提供时填充。显示名称变化不会单独触发切换回调。后台事件可能合并，回调报告刷新时实际读到的选中状态。
+
+- macOS 使用 Text Input Sources 的选中输入源和分发通知。宿主需运行主事件循环，以便后台查询和订阅在主线程读取状态。
+- Windows 使用本进程可见的 Text Services Framework 键盘配置和激活通知。
+- Android 和 Wear OS 使用当前 Android 用户选中的输入法组件及设置变化通知。应用需同时更新原生库和 Android 宿主。
+- Linux 支持 IBus 和 Fcitx 5。IBus 有本地事件源时使用原生辅助观测，Fcitx 5 使用周期查询。无法确定当前会话使用哪一个服务时返回 `UNAVAILABLE`。
+- 当前其他后端返回 `UNSUPPORTED`。HarmonyOS 的此项系统接口位于 ArkTS 输入法服务，现有 C++ 宿主尚未接入。
+
+`platform_status_recovery_tests/status_accuracy` 使用受控数据验证全部状态主题。macOS 的原生切换测试需要两个已启用的输入源，通过 `platform_macos_input_method_tests/switch` 单独运行并恢复原选择。
+Linux 的 `platform_linux_input_method_tests/input_method` 使用隔离的命令环境验证输入源选择及采样回调。macOS 发布组的 `background_shortcut` 验证无窗口进程从后台线程注册、取消并重新注册快捷键。Android 模拟器使用 `sh benchmark/platform/verify-android-input-method.sh <SDK 安装目录> <模拟器序列号>` 验证无焦点服务接收输入法切换和恢复回调。测试结束后移除临时输入法。
 
 ```cpp
 using namespace XOS::Platform;
@@ -370,6 +388,8 @@ ctest --test-dir /path/to/smoke-build --output-on-failure
 当交叉工具链只从目标搜索根目录查找包时，传入 `-DNXRPlatform_DIR=/path/to/target-sdk/lib/cmake/NXRPlatform` 可直接指定目标架构的安装包。
 
 WASI Preview 1 可用 `node benchmark/platform/verify-wasi-sdk.cjs /path/to/platform_sdk_consumer` 运行同一个消费程序。验收覆盖宿主环境、映射目录内的临时文件和应用数据写入、`HOME` 回退，以及相对或未映射的目录。
+
+如果 WASI 编译器未自动找到 `cstddef`，为 xmake 和消费项目的 C++ 编译配置传入与各自目标三元组对应的 libc++ 头文件目录，例如 WASI SDK 29 的 `share/wasi-sysroot/include/wasm32-wasip1/c++/v1`。
 
 iOS、tvOS 和 visionOS 的消费项目生成测试 `.app`。应用启动后在后台执行同一组检查，主线程处理系统通知。应用界面显示结果，应用数据容器的 `tmp/nxr-platform-sdk-result.txt` 同时记录 `PASS` 或 `FAIL`。在已启动的对应模拟器中可使用 `xcrun simctl install` 和 `xcrun simctl launch --terminate-running-process`，应用 ID 为 `org.nxr.platform-sdk-test`。运行结果可在 `xcrun simctl get_app_container booted org.nxr.platform-sdk-test data` 返回的目录读取。
 

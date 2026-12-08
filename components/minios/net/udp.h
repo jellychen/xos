@@ -41,6 +41,20 @@ constexpr size_t kUdpPayload = 1472;
 [[nodiscard]] int
 SendDatagram(Endpoint source, Endpoint destination, const uint8_t* payload, size_t length) noexcept;
 
+/**
+ * @brief Sends a packet from the kernel DHCP client before or after configuration.
+ * @param source Client IPv4 address, zero before acquisition.
+ * @param destination DHCP server or link broadcast.
+ * @param payload Borrowed BOOTP message.
+ * @param length Byte length of the message.
+ * @return Zero or a negative ABI error.
+ */
+[[nodiscard]] int SendDhcpPacket(
+    uint32_t       source,
+    uint32_t       destination,
+    const uint8_t* payload,
+    size_t         length) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

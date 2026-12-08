@@ -154,6 +154,7 @@ Win32Window::Win32Window(const WindowOptions& options)
       min_size_{options.min_width_, options.min_height_},
       max_size_{options.max_width_, options.max_height_} {
     const bool directGpu = !layered_ && options.render_mode_ == RenderMode::GPU;
+    wheel_settings_.Refresh();
     SetNativeKeyboardFocus(false);
     SetNativeCursor(GetCursor());
     const auto instance = GetModuleHandleW(nullptr);
@@ -351,6 +352,17 @@ Win32Window::HandleMessage(HWND handle, UINT message, WPARAM wParam, LPARAM lPar
  * @return Native message result.
  */
 LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_CHAR || message == WM_KEYDOWN || message == WM_IME_CHAR ||
+        message == WM_IME_KEYDOWN ||
+        (message >= WM_IME_STARTCOMPOSITION && message <= WM_IME_COMPOSITION)) {
+        if (canceling_composition_ || !HasNativeKeyboardFocus()) {
+            return 0;
+        }
+        SynchronizeEditorFocus();
+        if (!handle_ || IsClosed() || !HasNativeKeyboardFocus()) {
+            return 0;
+        }
+    }
     switch (message) {
     case WM_GETOBJECT:
         if (Win32Accessibility::HandlesRequest(lParam)) {
@@ -466,13 +478,19 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
         }
         break;
+    case WM_IME_STARTCOMPOSITION:
+        if (editor_enabled_) {
+            pending_surrogate_ = 0;
+            ime_session_.Begin();
+        }
+        break;
     case WM_IME_COMPOSITION:
-        if (canceling_composition_ || HandleComposition(lParam)) {
+        if (!ime_session_.AcceptsText() || HandleComposition(lParam)) {
             return 0;
         }
         break;
     case WM_IME_ENDCOMPOSITION:
-        if (canceling_composition_) {
+        if (!ime_session_.AcceptsText()) {
             return 0;
         }
         if (editor_enabled_) {
@@ -481,12 +499,15 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             DispatchTextInput(event);
         }
         break;
-    case WM_IME_CHAR:
-        if (canceling_composition_) {
-            return 0;
+    case WM_IME_KEYDOWN:
+        if (editor_enabled_) {
+            ime_session_.OnImeKey();
         }
         break;
     case WM_KEYDOWN: {
+        if (editor_enabled_ && wParam == VK_PROCESSKEY) {
+            ime_session_.OnImeKey();
+        }
         const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         if (const auto command = GetCommand(wParam, editor_enabled_, shift)) {
             if (DispatchTextInput(MakeTextCommand(*command, shift))) {
@@ -495,10 +516,16 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         break;
     }
-    case WM_CHAR:
-        if (canceling_composition_) {
+    case WM_IME_CHAR:
+        if (!ime_session_.AcceptsText()) {
             return 0;
         }
+        if (editor_enabled_) {
+            ime_session_.ObserveText();
+        }
+        // This is a Unicode HWND. Interpret IMM's character as the UTF-16 unit it supplies.
+        [[fallthrough]];
+    case WM_CHAR:
         if (editor_enabled_ && wParam >= 32 && wParam != 127) {
             // TranslateMessage emits surrogate pairs as two separate UTF-16 messages.
             const auto unit = static_cast<char16_t>(wParam);
@@ -559,6 +586,11 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         UpdateMetrics(true);
         RequestFrame();
         break;
+    case WM_SETTINGCHANGE:
+        if (wParam == SPI_SETWHEELSCROLLLINES || wParam == SPI_SETWHEELSCROLLCHARS || wParam == 0) {
+            wheel_settings_.Refresh();
+        }
+        break;
     case WM_MOVE:
         UpdateMetrics();
         RequestFrame();
@@ -577,52 +609,70 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
     case WM_CANCELMODE:
         if (pressed_) {
             pressed_ = false;
+            press_screen_.reset();
             if (GetCapture() == handle_) {
                 ReleaseCapture();
             }
             DispatchPointer({PointerEvent::Type::CANCEL});
         }
         break;
-    case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP:
-    case WM_MOUSEMOVE:
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {
+        POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (ScreenToClient(handle_, &point)) {
+            if (const auto event = wheel_settings_.Translate(
+                    message, wParam, point.x / metrics_.scale_, point.y / metrics_.scale_)) {
+                DispatchPointer(*event);
+            }
+        }
+        return 0;
+    }
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_MOUSEMOVE:   {
         if (!pointer_tracking_ && message == WM_MOUSEMOVE) {
             TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, handle_, 0};
             pointer_tracking_ = TrackMouseEvent(&track);
         }
-        POINT      point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-        const bool scroll = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
-        if (scroll) {
-            ScreenToClient(handle_, &point);
-        }
+        const POINT  point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         PointerEvent event{
             PointerEvent::Type::MOVE, point.x / metrics_.scale_, point.y / metrics_.scale_};
         if (message == WM_LBUTTONDOWN) {
-            if (IsChild(handle_, GetFocus())) {
-                SetFocus(handle_);
+            if (IsClosed() || IsInputBlocked()) {
+                return 0;
+            }
+            const auto window         = handle_;
+            auto       screen         = point;
+            const bool hasScreenPoint = ClientToScreen(window, &screen);
+            if (IsChild(window, GetFocus())) {
+                SetFocus(window);
+            }
+            // Focus and capture changes can run application callbacks synchronously.
+            if (IsClosed() || IsInputBlocked() || handle_ != window) {
+                return 0;
             }
             pressed_ = true;
-            SetCapture(handle_);
+            press_screen_ = hasScreenPoint ? std::optional(screen) : std::nullopt;
+            SetCapture(window);
+            if (!pressed_ || IsClosed() || IsInputBlocked() || handle_ != window) {
+                pressed_ = false;
+                press_screen_.reset();
+                if (GetCapture() == window) {
+                    ReleaseCapture();
+                }
+                return 0;
+            }
             event.type_ = PointerEvent::Type::DOWN;
         } else if (message == WM_LBUTTONUP) {
+            if (!pressed_) {
+                return 0;
+            }
             pressed_ = false;
+            press_screen_.reset();
             if (GetCapture() == handle_) {
                 ReleaseCapture();
             }
             event.type_ = PointerEvent::Type::UP;
-        } else if (scroll) {
-            event.type_          = PointerEvent::Type::SCROLL;
-            const auto  units    = GET_WHEEL_DELTA_WPARAM(wParam);
-            const float delta    = units * (48.f / WHEEL_DELTA);
-            event.scroll_source_ = units % WHEEL_DELTA == 0 ? PointerEvent::ScrollSource::WHEEL
-                                                            : PointerEvent::ScrollSource::PRECISE;
-            if (message == WM_MOUSEWHEEL) {
-                event.scroll_y_ = -delta;
-            } else {
-                event.scroll_x_ = delta;
-            }
         }
         DispatchPointer(event);
         return 0;
@@ -730,17 +780,23 @@ void Win32Window::UpdateNativeInputBlocked(bool blocked) {
  */
 bool Win32Window::BeginNativeMove() {
     const auto window = handle_;
-    POINT      cursor{};
-    if (!window || !GetCursorPos(&cursor)) {
+    const auto press  = press_screen_;
+    if (!window || !pressed_ || !press) {
         return false;
     }
     if (GetCapture() == window) {
-        ReleaseCapture();
+        // The capture notification retires this press. A new press may arrive in its callback.
+        if (!ReleaseCapture() || pressed_) {
+            return false;
+        }
+    } else {
+        pressed_ = false;
+        press_screen_.reset();
     }
-    if (IsClosed() || handle_ != window) {
+    if (IsClosed() || IsInputBlocked() || handle_ != window) {
         return false;
     }
-    SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cursor.x, cursor.y));
+    SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(press->x, press->y));
     return true;
 }
 
@@ -820,6 +876,20 @@ TextInputQuery Win32Window::GetTextInputUpdateQuery() const noexcept {
 }
 
 /**
+ * @brief Refresh editor ownership before a nested loop can route text to a newly focused view.
+ */
+void Win32Window::SynchronizeEditorFocus() {
+    // The host changes logical focus before running blur and focus listeners. Query only the
+    // summary here because those listeners may dispatch another native message before the full
+    // candidate-position update at the end of the focus transition.
+    const auto state   = QueryTextInput(TextInputQuery::SUMMARY);
+    const bool enabled = state.enabled_ && HasNativeKeyboardFocus();
+    if (enabled != editor_enabled_ || editor_focus_session_ != state.focus_session_) {
+        UpdateNativeTextInput(state);
+    }
+}
+
+/**
  * @brief Update the Win32 composition and candidate placement from the logical caret.
  * @param state Current input method state.
  */
@@ -831,6 +901,7 @@ void Win32Window::UpdateNativeTextInput(const TextInputState& state) {
     editor_focus_session_ = state.focus_session_;
     if (editorChanged) {
         pending_surrogate_ = 0;
+        ime_session_.RetireEditor();
     }
     if (!enabled && !editorChanged) {
         return;
@@ -885,8 +956,8 @@ bool Win32Window::HandleComposition(LPARAM flags) {
         CancelTextComposition();
         return true;
     }
-    const auto session = editor_focus_session_;
-    const auto context = ImmGetContext(handle_);
+    const auto generation = ime_session_.GetGeneration();
+    const auto context    = ImmGetContext(handle_);
     if (!context) {
         return false;
     }
@@ -907,6 +978,12 @@ bool Win32Window::HandleComposition(LPARAM flags) {
             cursor = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
         }
     }
+    if (!editor_enabled_ || generation != ime_session_.GetGeneration()) {
+        return true;
+    }
+    if ((result && !result->empty()) || marked || cursor >= 0) {
+        ime_session_.ObserveText();
+    }
     // A missing or empty result must never replace the user's selected text.
     if (result && !result->empty()) {
         TextInputEvent event;
@@ -915,7 +992,7 @@ bool Win32Window::HandleComposition(LPARAM flags) {
         DispatchTextInput(event);
     }
     // Committing can run a change listener that focuses another editor.
-    if (editor_enabled_ && editor_focus_session_ == session && (marked || cursor >= 0)) {
+    if (editor_enabled_ && generation == ime_session_.GetGeneration() && (marked || cursor >= 0)) {
         TextInputEvent event;
         event.type_ = marked ? TextInputEvent::Type::MARK : TextInputEvent::Type::MARK_SELECTION;
         if (marked) {

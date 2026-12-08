@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 
-def verify_sdk(benchmark: Path, scratch: Path) -> None:
+def verify_sdk(benchmark: Path, scratch: Path, abseil_root: Path | None = None) -> None:
     """Install Common and build an external consumer without source-tree includes."""
     install = scratch / "install"
     sdk = scratch / "relocated Common SDK"
@@ -19,15 +19,24 @@ def verify_sdk(benchmark: Path, scratch: Path) -> None:
     subprocess.run(["xmake", "install", "-o", str(install), "common"], check=True)
     install.rename(sdk)
 
-    license_file = sdk / "share/common/licenses/nlohmann-json/LICENSE.MIT"
-    if not license_file.is_file():
-        raise SystemExit("The installed SDK must include the nlohmann/json license.")
+    if (sdk / "include/absl").exists():
+        raise SystemExit("The Common SDK unexpectedly bundles Abseil headers.")
 
-    subprocess.run(
-        ["cmake", "-S", str(benchmark / "sdk-consumer"), "-B", str(build),
-         f"-DCOMMON_SDK={sdk}", "-DCMAKE_BUILD_TYPE=Release"],
-        check=True,
-    )
+    licenses = sdk / "share/common/licenses"
+    for license_file in (
+        "nlohmann-json/LICENSE.MIT", "fmt/LICENSE"
+    ):
+        if not (licenses / license_file).is_file():
+            raise SystemExit(f"The installed SDK is missing the license {license_file}.")
+
+    configure = [
+        "cmake", "-S", str(benchmark / "sdk-consumer"), "-B", str(build),
+        f"-DCOMMON_SDK={sdk}", "-DCMAKE_BUILD_TYPE=Release",
+    ]
+    if abseil_root is not None:
+        # Match the dependency used by xmake when the system has another release.
+        configure.append(f"-Dabsl_ROOT:PATH={abseil_root}")
+    subprocess.run(configure, check=True)
     subprocess.run(
         ["cmake", "--build", str(build), "--config", "Release", "--parallel", jobs],
         check=True,
@@ -43,12 +52,18 @@ def main() -> int:
     script = Path(__file__).resolve()
     benchmark = script.parent
     scratch = os.environ.get("NXR_TEST_RUN_DIR")
+    arguments = sys.argv[1:]
     if scratch:
-        verify_sdk(benchmark, Path(scratch))
+        abseil_root = None
+        for argument in arguments:
+            if argument.startswith("--abseil_root="):
+                value = argument.partition("=")[2]
+                abseil_root = Path(value).resolve() if value else None
+        verify_sdk(benchmark, Path(scratch), abseil_root)
         return 0
     return subprocess.call(
         [sys.executable, str(benchmark.parent / "run-clean.py"), "-y", "--common_only=y",
-         "-m", "release", *sys.argv[1:], "--", sys.executable, str(script)]
+         "-m", "release", *arguments, "--", sys.executable, str(script), *arguments]
     )
 
 

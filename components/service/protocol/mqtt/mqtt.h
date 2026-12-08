@@ -21,6 +21,10 @@ struct MqttState {
      */
     std::unordered_set<std::string> filters_;
     /**
+     * @brief Combined size of retained filter text.
+     */
+    std::size_t filter_bytes_ = 0;
+    /**
      * @brief Client identifier from CONNECT.
      */
     std::string client_id_;

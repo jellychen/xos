@@ -106,9 +106,10 @@ private:
             ReportFailure(kInvalidBuffer);
             return kInvalidBuffer;
         }
-        Render(std::span(
+        Mix(std::span(
             static_cast<float*>(buffers->mBuffers[0].mData),
             static_cast<std::size_t>(frames) * kAudioChannelCount));
+        ReportSubmission();
         return 0;
     }
 

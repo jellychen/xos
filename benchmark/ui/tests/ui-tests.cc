@@ -37,6 +37,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <string_view>
@@ -126,6 +127,13 @@ bool CheckListHeightIndex();
 bool CheckListHeightPerformance(std::ostream& output);
 
 #if defined(__APPLE__)
+/**
+ * @brief Route Quartz contact and momentum packets through a real AppKit drawing view.
+ * @param app Native AppKit application.
+ * @return True when momentum stays in the accepting viewport and ends on the native phase.
+ */
+bool CheckAppKitScrollRouting(Application& app);
+
 /**
  * @brief Exercise composition through a real native AppKit text input client.
  * @param app Application pumping native keyboard focus events.
@@ -263,11 +271,12 @@ bool CheckAppKitNonKeyDisplayClock(Application& app);
 
 /**
  * @brief Deliver the native AppKit selector for Enter or Escape to a message box.
+ * @param app Application pumping native activation events.
  * @param title Window title unique to the fixture.
  * @param enter True to submit, false to cancel.
  * @return True when the target window received the selector.
  */
-bool SendAppKitDialogCommand(std::string_view title, bool enter);
+bool SendAppKitDialogCommand(Application& app, std::string_view title, bool enter);
 #elif defined(_WIN32)
 /**
  * @brief Verify normal and layered Win32 presentation from the paint procedure.
@@ -289,6 +298,19 @@ bool CheckWin32WindowActions(Application& app);
  * @return True when logical and native focus transitions discard partial characters.
  */
 bool CheckWin32Input(Application& app);
+
+/**
+ * @brief Check the wheel unit conversion without modifying desktop preferences.
+ * @return True when signed steps, page mode and zero settings are correctly translated.
+ */
+bool CheckWin32WheelPolicy();
+
+/**
+ * @brief Exercise a Win32 viewport through wheel and primary pointer messages.
+ * @param app Application providing the Win32 test window.
+ * @return True when native wheel routing, capture cancellation and drag handoff match.
+ */
+bool CheckWin32Pointer(Application& app);
 
 /**
  * @brief Exercise the window's native UI Automation fragment from a client apartment.
@@ -332,6 +354,13 @@ bool CheckX11ResizeBurst();
  * @return True when input, focus navigation and undo work through native events.
  */
 bool CheckX11Input();
+
+/**
+ * @brief Verify exactly one native delivery per X11 wheel and XInput2 valuator sample.
+ * @param precise True when a virtual high-resolution input device supplies the samples.
+ * @return True when the real window and list received the correct movement.
+ */
+bool CheckX11Scroll(std::string_view mode);
 
 /**
  * @brief Exercise Wayland keyboard events from a nested Weston session.
@@ -2145,7 +2174,7 @@ void CheckAnchoredPopup() {
     auto viewport = std::dynamic_pointer_cast<ScrollView>(root->FindViewById("viewport"));
     auto anchor = std::dynamic_pointer_cast<Button>(root->FindViewById("anchor"));
     auto entry = std::make_shared<Button>();
-    auto window = std::make_shared<TestWindow>();
+    auto window   = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
     auto host = ElementHost::Attach(window, root);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
     Require(viewport && anchor && host && surface, "attach a clipped popup anchor");
@@ -2201,6 +2230,40 @@ void CheckAnchoredPopup() {
     window->SendKeyboardFocus(false);
     draw();
     Require(!Popup::IsOpen(*anchor), "dismiss after losing native keyboard focus");
+
+    const auto flingAt = [&](float x, float y, std::uint32_t time) {
+        auto event = PointerEvent{
+            .type_           = PointerEvent::Type::SCROLL,
+            .x_              = x,
+            .y_              = y,
+            .scroll_y_       = 2,
+            .scroll_source_  = PointerEvent::ScrollSource::FINGER,
+            .scroll_time_ms_ = time,
+            .scroll_begin_   = true};
+        window->SendPointer(event);
+        event.scroll_time_ms_ += 16;
+        event.scroll_begin_ = false;
+        window->SendPointer(event);
+        event.scroll_time_ms_ += 4;
+        event.scroll_y_      = 0;
+        event.scroll_source_ = PointerEvent::ScrollSource::FINGER_END;
+        window->SendPointer(event);
+    };
+    const auto list = std::make_shared<ListView>();
+    Require(
+        list->SetItems(
+            100, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {}),
+        "prepare a scrollable menu");
+    flingAt(200, 53, 1000);
+    Require(
+        viewport->GetScrollOffset() == 4 && Popup::Open(*anchor, list, SkSize::Make(160, 65)),
+        "open a popup over a scroll viewport with pending motion");
+    draw();
+    Require(viewport->GetScrollOffset() == 4, "stop the background scroll when the popup opens");
+    flingAt(200, 110, 1100);
+    Require(list->IsScrollAnimating(), "start scrolling the popup content");
+    Popup::Close(*anchor);
+    Require(!list->IsScrollAnimating(), "retire scrolling from a detached popup root");
 }
 
 /**
@@ -3069,6 +3132,60 @@ void CheckScrollMotion() {
         burst.Advance(start + 216ms, 500) == 240 && !burst.IsActive(),
         "settle at the full distance of the wheel burst");
 
+    auto wheel = PointerEvent{
+        .type_          = PointerEvent::Type::SCROLL,
+        .scroll_y_      = 48,
+        .scroll_source_ = PointerEvent::ScrollSource::WHEEL};
+    auto fraction           = wheel;
+    fraction.scroll_source_ = PointerEvent::ScrollSource::WHEEL_FRACTION;
+    fraction.scroll_y_      = 12;
+    Require(
+        burst.Handle(fraction, 100, 500, true, start) == 100 && burst.IsActive(),
+        "start inertia even when a high-resolution wheel sends only fractional detents");
+    const auto fineFrame = burst.Advance(start + 16ms, 500);
+    Require(
+        fineFrame && *fineFrame > 100 && *fineFrame < 112 &&
+            burst.Handle(fraction, *fineFrame, 500, true, start + 16ms) == *fineFrame &&
+            burst.Advance(start + 176ms, 500) == 124 && !burst.IsActive(),
+        "render intermediate positions and settle at the total fractional travel");
+    Require(
+        burst.Handle(wheel, 100, 500, true, start) == 100 &&
+            burst.Handle(fraction, 100, 500, true, start + 1ms) == 100 &&
+            burst.Advance(start + 161ms, 500) == 160,
+        "keep both full and same-direction fractional wheel travel queued before drawing");
+    wheel.scroll_unit_ = PointerEvent::ScrollUnit::PAGES;
+    wheel.scroll_y_    = 0.5f;
+    Require(
+        burst.Handle(wheel, 100, 500, false, start, 80) == 140 &&
+            burst.Handle(wheel, 100, 500, false, start, 160) == 180,
+        "resolve the same fractional page against the receiving viewport height");
+    Require(
+        burst.Queue(100, 48, 500, start) &&
+            burst.Handle(fraction, 100, 500, true, start + 1ms) == 100,
+        "continue a wheel burst before changing direction");
+    fraction.scroll_y_ = -12;
+    Require(
+        burst.Handle(fraction, 100, 500, true, start + 2ms) == 100 && burst.IsActive() &&
+            burst.Advance(start + 162ms, 500) == 88,
+        "let a reversed high-resolution report replace pending travel without a jump");
+    Require(
+        burst.Queue(0, 48, 500, start) &&
+            burst.Handle(fraction, 0, 500, true, start + 1ms) == 0 && !burst.IsActive(),
+        "cancel pending motion when reversing into the edge before the first frame");
+    fraction.scroll_y_ = 12;
+    Require(
+        burst.Handle(fraction, 490, 500, true, start) == 490 &&
+            burst.Handle(fraction, 490, 500, true, start + 1ms) == 490 &&
+            burst.Advance(start + 24ms, 491) == 491 && !burst.IsActive() &&
+            !burst.Handle(fraction, 491, 491, true, start + 25ms),
+        "keep motion local until reaching a changed edge and release subsequent wheel input");
+    fraction.scroll_source_ = PointerEvent::ScrollSource::PRECISE;
+    fraction.scroll_y_      = 12;
+    Require(
+        burst.Queue(100, 48, 500, start) &&
+            burst.Handle(fraction, 100, 500, true, start + 1ms) == 112 && !burst.IsActive(),
+        "keep native precise movement direct when switching away from a wheel burst");
+
     ListView   list;
     ScrollView scrolling;
     Require(
@@ -3076,6 +3193,241 @@ void CheckScrollMotion() {
             scrolling.SetAttribute("smooth-scrolling", "true") &&
             !list.SetAttribute("smooth-scrolling", "invalid"),
         "configure smooth scrolling on either container");
+}
+
+/**
+ * @brief Verify direct contact, velocity-based release and interruption of client inertia.
+ */
+void CheckFingerScrollInertia() {
+    using namespace std::chrono_literals;
+    using Source               = PointerEvent::ScrollSource;
+    const auto           start = Window::Clock::time_point{};
+    Detail::ScrollMotion motion;
+    const auto           finger = [](float delta, std::uint32_t time) {
+        return PointerEvent{
+                      .type_           = PointerEvent::Type::SCROLL,
+                      .scroll_y_       = delta,
+                      .scroll_source_  = Source::FINGER,
+                      .scroll_time_ms_ = time};
+    };
+    const auto stop = [](std::uint32_t time) {
+        return PointerEvent{
+            .type_           = PointerEvent::Type::SCROLL,
+            .scroll_source_  = Source::FINGER_END,
+            .scroll_time_ms_ = time};
+    };
+    Require(
+        motion.Handle(
+            finger(16, std::numeric_limits<std::uint32_t>::max() - 15), 0, 500, true, start) ==
+                16 &&
+            motion.Handle(finger(16, 0), 16, 500, true, start) == 32 && !motion.IsActive(),
+        "track device deltas immediately across timestamp wraparound");
+    Require(
+        motion.Handle(stop(16), 32, 500, true, start) == 32 && motion.IsActive(),
+        "start a fling at the last displayed position");
+    const auto early = motion.Advance(start + 16ms, 500);
+    const auto later = motion.Advance(start + 32ms, 500);
+    Require(
+        early && later && *early > 32 && *later > *early && *later - *early < *early - 32 &&
+            motion.Advance(start + 480ms, 500) == 192 && !motion.IsActive(),
+        "decelerate the release to a finite destination");
+
+    Require(
+        motion.Handle(finger(-10, 100), 192, 500, true, start) == 182 &&
+            motion.Handle(finger(-10, 110), 182, 500, true, start + 10ms) == 172 &&
+            !motion.Advance(start + 60ms, 500) && !motion.IsActive(),
+        "keep a paused gesture stationary even when display frames continue to arrive");
+    Require(
+        !motion.Handle(stop(210), 172, 500, true, start + 110ms) && !motion.IsActive(),
+        "discard stale velocity when the fingers lift after pausing");
+    Require(
+        motion.Handle(finger(16, 220), 465, 500, true, start) == 481 &&
+            motion.Handle(finger(16, 236), 481, 500, true, start) == 497 &&
+            motion.Handle(stop(240), 497, 500, true, start) == 497 &&
+            motion.Advance(start + 16ms, 500) == 500 && !motion.IsActive(),
+        "stop at the edge without starting an overscroll segment");
+    Require(
+        motion.Handle(finger(-10, 300), 200, 500, true, start) == 190 &&
+            motion.Handle(finger(-10, 310), 190, 500, true, start) == 180 &&
+            motion.Handle(stop(312), 180, 500, true, start) == 180 &&
+            motion.Handle(finger(8, 320), 180, 500, true, start + 8ms) == 188 && !motion.IsActive(),
+        "give new contact immediate control over ongoing inertia");
+
+    motion.SetEnabled(false);
+    Require(
+        motion.Handle(finger(15, 400), 0, 500, true, start) == 15 &&
+            motion.Handle(finger(15, 415), 15, 500, true, start) == 30 &&
+            !motion.Handle(stop(420), 30, 500, true, start) &&
+            motion.Handle(
+                {.type_          = PointerEvent::Type::SCROLL,
+                 .scroll_y_      = 8,
+                 .scroll_source_ = Source::MOMENTUM},
+                30,
+                500,
+                true,
+                start) == 30,
+        "keep direct movement and disable both client and system momentum on request");
+
+    const auto list    = std::make_shared<ListView>();
+    const auto window  = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    const auto host    = ElementHost::Attach(window, list);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(
+        host && surface && list->SetRowHeight(24) &&
+            list->SetItems(
+                200000, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {}),
+        "host a virtual list on a display clock");
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    auto drag = finger(16, 500);
+    drag.x_ = drag.y_ = 40;
+    window->SendPointer(drag);
+    drag.scroll_time_ms_ = 516;
+    window->SendPointer(drag);
+    Require(
+        list->GetScrollOffset() == 32 && !list->IsScrollAnimating() &&
+            list->GetRealizedCount() < 32,
+        "track the fingers directly while realizing only nearby rows");
+    auto release = stop(520);
+    release.x_ = release.y_ = 400;
+    window->SendPointer(release);
+    Require(list->IsScrollAnimating(), "route the release back to the scrolling list");
+    window->SendPointer({PointerEvent::Type::DOWN, 40, 40});
+    Require(
+        !list->IsScrollAnimating() && list->GetScrollOffset() == 32,
+        "stop the fling on a new press without changing the displayed offset");
+
+    const auto contact = [&](float x, std::uint32_t time) {
+        drag.x_              = x;
+        drag.scroll_time_ms_ = time;
+        drag.scroll_begin_   = true;
+        window->SendPointer(drag);
+        drag.scroll_time_ms_ += 16;
+        drag.scroll_begin_ = false;
+        window->SendPointer(drag);
+        release.scroll_time_ms_ = time + 20;
+    };
+    contact(40, 600);
+    window->SendPointer(release);
+    const auto pair  = std::make_shared<ElementGroup>();
+    const auto right = std::make_shared<ListView>();
+    Require(
+        list->IsScrollAnimating() && host->SetRoot(pair) && !list->IsScrollAnimating(),
+        "retire inertia held by a detached root even while it is retained by the application");
+    Require(
+        pair->SetAttribute("flex-direction", "row") && list->SetAttribute("width", "50%") &&
+            right->SetAttribute("width", "50%") &&
+            right->SetItems(
+                50000, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {}) &&
+            pair->AddChild(list) && pair->AddChild(right),
+        "host sibling scroll targets for gesture transfer");
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    contact(40, 700);
+    window->SendPointer(release);
+    Require(list->IsScrollAnimating(), "start inertia on the first list");
+    const auto stopped = list->GetScrollOffset();
+    contact(200, 740);
+    window->SendPointer(release);
+    Require(
+        !list->IsScrollAnimating() && list->GetScrollOffset() == stopped &&
+            right->GetScrollOffset() == 32 && right->IsScrollAnimating(),
+        "let new contact on another list stop the old motion immediately");
+    right->SetEnabled(false);
+    Require(!right->IsScrollAnimating(), "retire motion when its view is disabled");
+    right->SetEnabled(true);
+
+    contact(40, 800);
+    Require(
+        pair->RemoveChild(*list) == list && pair->InsertChild(0, list), "reattach the same list");
+    host->Draw(*surface->getCanvas(), {320, 240, 1});
+    window->SendPointer(release);
+    Require(!list->IsScrollAnimating(), "discard a release from before the subtree was detached");
+    contact(40, 880);
+    window->SendPointer(release);
+    Require(list->IsScrollAnimating(), "start fresh motion in the reattached list");
+    list->SetVisible(false);
+    Require(!list->IsScrollAnimating(), "stop motion immediately when its branch is hidden");
+}
+
+/**
+ * @brief Keep system-managed momentum in the accepting viewport across pointer and tree changes.
+ */
+void CheckNativeScrollRouting() {
+    using Phase       = PointerEvent::ScrollPhase;
+    using Source      = PointerEvent::ScrollSource;
+    const auto root   = std::make_shared<ElementGroup>();
+    const auto left   = std::make_shared<ListView>();
+    const auto right  = std::make_shared<ListView>();
+    const auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    const auto host   = ElementHost::Attach(window, root);
+    const auto raster = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
+    Require(host && raster && root->SetAttribute("flex-direction", "row"), "create two viewports");
+    for (const auto& list : {left, right}) {
+        Require(
+            list->SetAttribute("width", "50%") && root->AddChild(list) &&
+                list->SetItems(
+                    50000, [] { return std::make_shared<Label>(); }, [](Element&, std::size_t) {}),
+            "attach a virtualized scroll target");
+    }
+    const auto draw = [&] { host->Draw(*raster->getCanvas(), {320, 240, 1}); };
+    draw();
+    const auto send = [&](Source source, Phase phase, float x, float dy) {
+        window->SendPointer(
+            {.type_          = PointerEvent::Type::SCROLL,
+             .x_             = x,
+             .y_             = 40,
+             .scroll_y_      = dy,
+             .scroll_source_ = source,
+             .scroll_phase_  = phase});
+    };
+    send(Source::WHEEL_FRACTION, Phase::NONE, 40, 24);
+    Require(left->IsScrollAnimating(), "start a high-resolution wheel segment");
+    send(Source::PRECISE, Phase::BEGAN, 40, 0);
+    Require(!left->IsScrollAnimating(), "new contact interrupts the old wheel before any travel");
+    send(Source::PRECISE, Phase::CHANGED, 40, 18);
+    send(Source::PRECISE, Phase::ENDED, 40, 0);
+
+    int  routed          = 0;
+    bool prevent         = true;
+    bool replaceReceiver = false;
+    root->AddEventListener("scroll", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        const auto& pointer = std::get<PointerEvent>(event.GetValue());
+        if (pointer.scroll_source_ == Source::MOMENTUM) {
+            Require(&event.GetTarget() == left.get(), "keep the original momentum receiver");
+            ++routed;
+            if (prevent) {
+                event.PreventDefault();
+            }
+            if (replaceReceiver) {
+                Require(
+                    root->RemoveChild(*left) == left && root->InsertChild(0, left),
+                    "detach and reattach the receiver during event capture");
+            }
+        }
+    });
+    send(Source::MOMENTUM, Phase::BEGAN, 200, 8);
+    Require(routed == 1 && left->GetScrollOffset() == 18, "honor DOM cancellation during momentum");
+    prevent = false;
+    send(Source::MOMENTUM, Phase::CHANGED, 200, 8);
+    send(Source::MOMENTUM, Phase::ENDED, 200, 2);
+    send(Source::MOMENTUM, Phase::CHANGED, 200, 8);
+    Require(
+        routed == 3 && left->GetScrollOffset() == 28 && right->GetScrollOffset() == 0,
+        "deliver the last delta before ending the sequence and ignore a late packet");
+
+    send(Source::PRECISE, Phase::BEGAN, 40, 4);
+    replaceReceiver = true;
+    send(Source::MOMENTUM, Phase::BEGAN, 200, 8);
+    replaceReceiver = false;
+    draw();
+    send(Source::MOMENTUM, Phase::CHANGED, 200, 8);
+    Require(
+        routed == 4 && left->GetScrollOffset() == 32 && right->GetScrollOffset() == 0,
+        "discard default motion and late input after replacing the event path");
+    send(Source::WHEEL_FRACTION, Phase::NONE, 40, 24);
+    window->SendPointer({PointerEvent::Type::DOWN, 200, 40});
+    Require(
+        !left->IsScrollAnimating() && left->GetScrollOffset() == 32,
+        "a press in another viewport cancels the pending wheel travel");
 }
 
 /**
@@ -4250,6 +4602,87 @@ void CheckTextBlockPreedit() {
 }
 
 /**
+ * @brief Reuse the exact shapes for an oversized paragraph across confirmation and history.
+ */
+void CheckOversizedTextBlockPreedit() {
+    using namespace skia::textlayout;
+    const std::u16string text = u"A😎Z" + std::u16string(Detail::kLargeEditorTextLength, u'文');
+    const std::u16string_view candidate = u"候補候";
+    std::u16string_view       formatter = u"plain";
+    unsigned                  builds    = 0;
+    Detail::TextBlockLayout   layout(
+        [&](ParagraphBuilder&     builder,
+            const std::u16string& value,
+            const TextStyle&,
+            std::u16string_view) {
+            ++builds;
+            builder.addText(value);
+        },
+        [&](std::size_t) { return formatter; });
+    ParagraphStyle style;
+    Require(layout.Prepare(text, 240, style), "index a single oversized paragraph");
+    Require(
+        layout.GetBlockAt(1).last_ == text.size() && builds == 1 &&
+            layout.SetPreedit(1, 2, candidate),
+        "stage a local candidate in the unbroken paragraph");
+    Require(
+        layout.GetBlockAt(1).last_ == text.size() + 1 && builds == 2 &&
+            !layout.SetPreedit(1, 2, u"候\n") && layout.HasPreedit(),
+        "lay out the candidate once and keep its overlay after an incompatible update");
+    Require(
+        layout.UpdateSpan(1, 2, candidate) && !layout.HasPreedit() &&
+            layout.GetBlockAt(1).last_ == text.size() + 1 && builds == 2,
+        "confirm the candidate with its already shaped paragraph");
+    Require(
+        layout.UpdateSpan(1, candidate.size(), u"😎") &&
+            layout.GetBlockAt(1).last_ == text.size() && layout.UpdateSpan(1, 2, candidate) &&
+            layout.GetBlockAt(1).last_ == text.size() + 1 && builds == 2,
+        "reuse both exact shapes across undo and redo");
+    formatter = u"comment";
+    Require(
+        layout.GetBlockAt(1).last_ == text.size() + 1 && builds == 3,
+        "rebuild the active shape after a formatter context change");
+}
+
+/**
+ * @brief Keep Unicode caret boundaries when local context is insufficient in a long paragraph.
+ */
+void CheckLargeEditorGraphemes() {
+    const auto field = std::make_shared<TextField>();
+    const auto host  = ElementHost::Attach(std::make_shared<TestWindow>(), field);
+    Require(
+        host && field->SetMultiline(true) && field->RequestFocus(), "focus the Unicode fixture");
+    const std::string padding(34000, 'a');
+    Require(
+        field->SetText("A👩🏽‍💻" + padding),
+        "load a joined emoji at the head of a long paragraph");
+    field->SetSelection(3, 3);
+    Require(
+        host->QueryTextInputState(TextInputQuery::SUMMARY).caret_ == 1,
+        "snap a selection inside the joined emoji to its beginning");
+    Require(field->SetText(padding + "🇺🇸🇨🇦" + padding), "place flags inside a long paragraph");
+    field->SetSelection(padding.size() + 2, padding.size() + 6);
+    const auto flags = host->QueryTextInputState(TextInputQuery::SUMMARY);
+    Require(
+        flags.anchor_ == padding.size() && flags.caret_ == padding.size() + 4,
+        "keep regional indicators paired after a local boundary");
+
+    constexpr std::size_t kMarks   = 9000;
+    std::string           document = padding + "x";
+    for (std::size_t index = 0; index < kMarks; ++index) {
+        document += "\u0301";
+    }
+    document += padding;
+    Require(field->SetText(document), "load a grapheme longer than the local search window");
+    field->SetSelection(padding.size(), padding.size());
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::RIGHT)) &&
+            host->QueryTextInputState(TextInputQuery::SUMMARY).caret_ ==
+                padding.size() + 1 + kMarks,
+        "fall back to the full grapheme when the next boundary is beyond the slice");
+}
+
+/**
  * @brief Preserve downstream block offsets through local hard-line edits and CRLF changes.
  */
 void CheckTextBlockHardLineEdits() {
@@ -4400,7 +4833,8 @@ void CheckDebugConsole() {
         options,
         error));
     Require(static_cast<bool>(console), "build console via its XML alias");
-    const auto host    = ElementHost::Attach(std::make_shared<TestWindow>(), console);
+    const auto window  = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    const auto host    = ElementHost::Attach(window, console);
     const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(480, 240));
     Require(host && surface, "attach a debug console to the rendering host");
     const auto draw = [&] { host->Draw(*surface->getCanvas(), {480, 240, 1}); };
@@ -4491,6 +4925,46 @@ void CheckDebugConsole() {
     Require(
         host->PickElement({120, 220}) == input && host->GetAccessibilityNode(*input),
         "keep the prompt and its native editor in the final visible row");
+    auto scroll = PointerEvent{
+        .type_           = PointerEvent::Type::SCROLL,
+        .x_              = 120,
+        .y_              = 220,
+        .scroll_y_       = -2,
+        .scroll_source_  = PointerEvent::ScrollSource::FINGER,
+        .scroll_time_ms_ = 100,
+        .scroll_begin_   = true};
+    window->SendPointer(scroll);
+    scroll.scroll_time_ms_ += 16;
+    scroll.scroll_begin_ = false;
+    window->SendPointer(scroll);
+    scroll.y_             = 260;
+    scroll.scroll_y_      = 0;
+    scroll.scroll_source_ = PointerEvent::ScrollSource::FINGER_END;
+    scroll.scroll_time_ms_ += 4;
+    window->SendPointer(scroll);
+    Require(
+        list->GetScrollOffset() == bottom - 4 && list->IsScrollAnimating(),
+        "continue prompt scrolling when touchpad contact ends outside the console");
+    window->SendPointer({PointerEvent::Type::CANCEL});
+    Require(!list->IsScrollAnimating(), "cancel the prompt's forwarded transcript motion");
+    list->ScrollTo(bottom);
+    using Phase           = PointerEvent::ScrollPhase;
+    scroll.y_             = 220;
+    scroll.scroll_y_      = -4;
+    scroll.scroll_source_ = PointerEvent::ScrollSource::PRECISE;
+    scroll.scroll_phase_  = Phase::BEGAN;
+    window->SendPointer(scroll);
+    scroll.y_             = 260;
+    scroll.scroll_y_      = -30;
+    scroll.scroll_source_ = PointerEvent::ScrollSource::MOMENTUM;
+    window->SendPointer(scroll);
+    Require(
+        list->GetScrollOffset() == bottom - 34,
+        "continue a native gesture accepted by the prompt even after the cursor leaves");
+    scroll.scroll_y_     = 0;
+    scroll.scroll_phase_ = Phase::ENDED;
+    window->SendPointer(scroll);
+    list->ScrollTo(bottom);
     host->OnPointer({.type_ = PointerEvent::Type::SCROLL, .x_ = 120, .y_ = 220, .scroll_y_ = -40});
     draw();
     Require(
@@ -4604,6 +5078,35 @@ void CheckSublimeEditor() {
         key(TextCommand::ENTER) && editor->GetText().find("true\n    ,") != std::string::npos &&
             key(TextCommand::UNDO) && editor->GetText() == kSource,
         "copy leading whitespace to a new line and undo in one step");
+
+    const auto checkLines = [&](std::initializer_list<std::size_t> starts) {
+        Require(editor->GetLineCount() == starts.size(), "count the edited hard lines");
+        std::size_t number = 0;
+        for (const auto offset : starts) {
+            Require(
+                editor->GoToLine(++number) && position().caret_ == offset,
+                "jump to the current UTF-16 start of each edited hard line");
+        }
+    };
+    Require(editor->SetText("a\r\nb\u2028c\rd\n"), "index mixed source separators");
+    checkLines({0, 3, 5, 7, 9});
+
+    TextInputEvent replacement;
+    replacement.type_              = TextInputEvent::Type::REPLACE;
+    replacement.replacement_       = std::pair<std::size_t, std::size_t>{2, 2};
+    replacement.text_              = u"x";
+    replacement.exact_replacement_ = true;
+    Require(host->OnTextInput(replacement), "split CRLF at a native replacement boundary");
+    checkLines({0, 2, 4, 6, 8, 10});
+    Require(key(TextCommand::UNDO), "rejoin the CRLF on undo");
+    checkLines({0, 3, 5, 7, 9});
+    Require(key(TextCommand::REDO), "split the CRLF on redo");
+    checkLines({0, 2, 4, 6, 8, 10});
+    Require(key(TextCommand::UNDO), "restore the original mixed separators");
+    replacement.replacement_ = std::pair<std::size_t, std::size_t>{3, 7};
+    replacement.text_        = u"前\u2029后\r\n";
+    Require(host->OnTextInput(replacement), "replace several physical lines");
+    checkLines({0, 3, 5, 8, 10});
 }
 
 /**
@@ -4693,6 +5196,30 @@ void CheckSublimeEditorCpp() {
             continuations[1].delimiter_ == u"*/",
         "index multiline raw strings and comments without mixing their delimiters");
 
+    std::u16string edited(source);
+    const auto     first   = source.find(u"constexpr");
+    const auto     next    = source.find(u"auto raw");
+    auto           updated = continuations;
+    edited.insert(first, u"static ");
+    Require(
+        Detail::UpdateCppContinuations(edited, first, next, next + 7, updated),
+        "reuse unaffected continuations after changing a complete source line");
+    std::vector<Detail::CppContinuation> rebuilt;
+    Detail::IndexCppContinuations(edited, rebuilt);
+    Require(
+        std::ranges::equal(
+            updated,
+            rebuilt,
+            [](const auto& left, const auto& right) {
+                return left.first_ == right.first_ && left.last_ == right.last_ &&
+                       left.delimiter_ == right.delimiter_;
+            }),
+        "preserve full-index offsets and delimiters after reusing the suffix");
+    edited.insert(first, u"/*");
+    Require(
+        !Detail::UpdateCppContinuations(edited, first, next + 7, next + 9, updated),
+        "rebuild the lexer when a new token crosses the resumption boundary");
+
     using Token = Detail::CppToken;
     std::vector<std::pair<std::u16string_view, Token>> tokens;
     Detail::VisitCppTokens(source, {}, [&](std::size_t first, std::size_t last, Token token) {
@@ -4756,13 +5283,14 @@ void CheckSublimeEditorCpp() {
  * @brief Measure viewport paint, insertion and IME updates with syntax styling and line numbers.
  * @param output Stream receiving timings in milliseconds.
  * @param cpp True to benchmark the C++ syntax formatter instead of JSON.
+ * @param extended True to load approximately five million C++ characters.
  */
-void CheckSublimeEditorPerformance(std::ostream& output, bool cpp) {
+void CheckSublimeEditorPerformance(std::ostream& output, bool cpp, bool extended) {
     // Retain every insert in the shared editor's 64-entry undo history.
     constexpr std::size_t kSamples = 60;
-    const auto            text =
-        cpp ? Benchmark::BuildCppEditorDocument() : Benchmark::BuildSublimeEditorDocument();
-    auto                  editor   = std::make_shared<SublimeEditor>();
+    const auto            text   = cpp ? Benchmark::BuildCppEditorDocument(extended ? 68000 : 8400)
+                                       : Benchmark::BuildSublimeEditorDocument();
+    auto                  editor = std::make_shared<SublimeEditor>();
     auto                  window =
         std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::VISIBLE_SURROUNDING);
     auto host    = ElementHost::Attach(window, editor);
@@ -6132,14 +6660,16 @@ void CheckDialogs(Application& app, const std::shared_ptr<Window>& owner) {
             "closing the native message box dismisses it without choosing an action");
 #if defined(__APPLE__)
     box = show();
-    Require(box && SendAppKitDialogCommand(options.window_.title_, true),
-            "deliver Enter to the open AppKit message box");
+    Require(
+        box && SendAppKitDialogCommand(app, options.window_.title_, true),
+        "deliver Enter to the open AppKit message box");
     Require(box->IsClosed(), "Enter closes the AppKit message box");
     Require(app.Pump(0ms) && completions == 3 && selection == 1,
             "deliver the default message-box action result");
     box = show();
-    Require(box && SendAppKitDialogCommand(options.window_.title_, false),
-            "deliver Escape to the open AppKit message box");
+    Require(
+        box && SendAppKitDialogCommand(app, options.window_.title_, false),
+        "deliver Escape to the open AppKit message box");
     Require(box->IsClosed(), "Escape closes the AppKit message box");
     Require(app.Pump(0ms) && completions == 4 && selection == 0,
             "deliver the configured cancel action result");
@@ -6609,9 +7139,6 @@ void CheckNative(BackendKind kind) {
         .render_mode_ = RenderMode::CPU,
     });
     Require(static_cast<bool>(window), "create native window");
-#if defined(__APPLE__)
-    Require(FocusAppKitIntegrationWindow(*app), "focus the AppKit integration window");
-#endif
     const bool checkStandaloneVSync = app->GetBackend() == BackendKind::WAYLAND;
     if (checkStandaloneVSync) {
         // An explicit tick must work even without a frame callback attached to the first buffer.
@@ -6655,6 +7182,10 @@ void CheckNative(BackendKind kind) {
         window->Close();
     });
     Require(timeout != 0, "schedule UI timer");
+#if defined(__APPLE__)
+    // Acquiring focus can pump the first paced frame. Register its timing observer first.
+    Require(FocusAppKitIntegrationWindow(*app), "focus the AppKit integration window");
+#endif
     while ((!tick || !submitted) && !timedOut && app->Pump(2s)) {
     }
     app->CancelTimer(timeout);
@@ -6677,8 +7208,8 @@ void CheckNative(BackendKind kind) {
     // Wayland compositor separately checks that a clock-only request emits no buffer.
     Require(clockTicks == 2, "deliver both chained clock-only callbacks");
     window->SetVSyncEnabled(true);
-    CheckNativeStateTransitions(*app, *window, *host, field);
 #if defined(__APPLE__)
+    // Exercise keyboard input before the longer display-driven transition suite.
     Require(field->RequestFocus(), "focus the hosted AppKit editor");
     Require(CheckAppKitCursorUpdate(*window), "resolve native AppKit text cursor tracking");
     Require(CheckAppKitIme(*app, *field), "AppKit native IME integration");
@@ -6700,6 +7231,7 @@ void CheckNative(BackendKind kind) {
     Require(
         split->RequestFocus() && CheckAppKitSplitKeyboard(*split), "AppKit native splitter arrow");
 #endif
+    CheckNativeStateTransitions(*app, *window, *host, field);
     const auto metrics = window->GetMetrics();
     Require(
         static_cast<int>(metrics.pixel_width_ / metrics.scale_) >= 399,
@@ -6745,6 +7277,7 @@ void CheckNative(BackendKind kind) {
 #elif defined(_WIN32)
     Require(CheckWin32Paint(*app), "layout and submit only through the Win32 paint procedure");
     Require(CheckWin32Input(*app), "isolate Win32 input across focus changes");
+    Require(CheckWin32Pointer(*app), "apply Win32 wheel settings and native pointer handoff");
     Require(CheckWin32WindowActions(*app), "apply Win32 window actions and stacking");
     Require(CheckWin32Accessibility(*app), "expose the scene through Win32 UI Automation");
 #elif defined(__linux__)
@@ -6769,6 +7302,12 @@ void CheckNative(BackendKind kind) {
  */
 int main(int argc, char** argv) {
 #if defined(__APPLE__)
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-scroll-routing") {
+        const auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(app && XOS::UI::CheckAppKitScrollRouting(*app), "route AppKit momentum");
+        std::cout << "AppKit native scroll routing passed\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-accessibility") {
         auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(app && XOS::UI::CheckAppKitAccessibility(*app), "expose the drawn AppKit controls");
@@ -6886,6 +7425,13 @@ int main(int argc, char** argv) {
         std::cout << "X11 keyboard and composition checks passed\n";
         return 0;
     }
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-x11-scroll") {
+        const auto mode = argc == 3 ? std::string_view(argv[2]) : std::string_view{};
+        XOS::UI::Require(
+            mode.empty() || mode == "precise" || mode == "touchpad", "select scroll mode");
+        XOS::UI::Require(XOS::UI::CheckX11Scroll(mode), "deliver each native scroll once");
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--native-wayland-input") {
         XOS::UI::Require(
             XOS::UI::CheckWaylandInput(), "deliver Wayland keyboard and composition events");
@@ -6913,6 +7459,9 @@ int main(int argc, char** argv) {
         XOS::UI::Require(XOS::UI::CheckWin32Paint(*app), "layout and submit through WM_PAINT");
         XOS::UI::Require(
             XOS::UI::CheckWin32Input(*app), "isolate Win32 input across focus changes");
+        XOS::UI::Require(
+            XOS::UI::CheckWin32Pointer(*app),
+            "apply Win32 wheel settings and native pointer handoff");
         XOS::UI::Require(XOS::UI::CheckWin32WindowActions(*app), "apply Win32 stacking and state");
         std::cout << "Win32 window and input checks passed\n";
         return 0;
@@ -6962,11 +7511,12 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-sublime-editor") {
-        const bool cpp = argc == 3 && std::string_view(argv[2]) == "--cpp";
-        if (argc != 2 && !cpp) {
+        const bool cpp      = argc >= 3 && std::string_view(argv[2]) == "--cpp";
+        const bool extended = cpp && argc == 4 && std::string_view(argv[3]) == "--5m";
+        if (argc != 2 && !(cpp && argc == 3) && !extended) {
             return 1;
         }
-        XOS::UI::CheckSublimeEditorPerformance(std::cout, cpp);
+        XOS::UI::CheckSublimeEditorPerformance(std::cout, cpp, extended);
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-large-editor") {
@@ -7094,6 +7644,11 @@ int main(int argc, char** argv) {
     XOS::UI::CheckYogaPixelRounding();
     XOS::UI::CheckTileCache();
     XOS::UI::CheckScrollMotion();
+#if defined(_WIN32)
+    XOS::UI::Require(XOS::UI::CheckWin32WheelPolicy(), "translate Win32 wheel preferences");
+#endif
+    XOS::UI::CheckFingerScrollInertia();
+    XOS::UI::CheckNativeScrollRouting();
     XOS::UI::CheckCursorStyles();
     XOS::UI::CheckLocalizedLayout();
     XOS::UI::CheckAnimationTimeline();
@@ -7120,6 +7675,8 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSublimeEditorCpp();
     XOS::UI::CheckVisibleTextSelection();
     XOS::UI::CheckTextBlockPreedit();
+    XOS::UI::CheckOversizedTextBlockPreedit();
+    XOS::UI::CheckLargeEditorGraphemes();
     XOS::UI::CheckTextBlockHardLineEdits();
     XOS::UI::CheckTextBlockVisualLines();
     XOS::UI::CheckAccessibleTextGeometry();

@@ -330,7 +330,7 @@ VkImageView VulkanTextureCache::Prepare(
     // Place basic maps first, so their image and single-map descriptor indices are identical.
     for (std::size_t i = 0; i < plan.draws_.size(); ++i) {
         const auto& draw = plan.draws_[i];
-        const auto& material = draw.material_;
+        const auto& material = draw.Material();
         if (!draw.geometry_->PointVertices().empty() && (material.map_ || draw.points_.alpha_map_)) {
             if (frame.point_alpha_.empty()) {
                 frame.point_alpha_.resize(plan.draws_.size());
@@ -347,9 +347,9 @@ VkImageView VulkanTextureCache::Prepare(
     std::map<std::array<std::size_t, vulkanLitMapCount>, std::size_t> sets;
     // View and shadow commands can share a descriptor for the same stored draw packet.
     const auto prepareLit = [&](std::size_t index, const std::shared_ptr<const Texture>& environment) {
-        const auto& draw = plan.draws_[index];
-        const auto& data = material_data_.Get(MaterialDataLayout{draw.material_.Standard()});
-        const auto  maps = VulkanLitMaps(draw, environment, data);
+        const auto& material = plan.draws_[index].Material();
+        const auto& data = material_data_.Get(MaterialDataLayout{material.Standard()});
+        const auto  maps = VulkanLitMaps(material, environment, data);
         std::array<std::size_t, vulkanLitMapCount> key;
         std::ranges::transform(maps, key.begin(), [&](const auto* map) { return retain(*map); });
         const auto [entry, added] = sets.try_emplace(key, frame.next_lit_maps_.size());
@@ -363,10 +363,21 @@ VkImageView VulkanTextureCache::Prepare(
         if (!pass) {
             continue;
         }
-        for (std::size_t i = pass->first_; i < pass->first_ + pass->count_; ++i) {
+        const auto end = pass->first_ + pass->count_;
+        for (auto i = pass->first_; i < end;) {
             // Jittered samples and the rear-glass capture reuse this draw and its environment.
-            if (frame.draws_[i] <= basicCount && plan.draws_[i].material_.UsesSurfaceShader()) {
-                prepareLit(i, pass->environment_);
+            const auto& draw = plan.draws_[i];
+            if (frame.draws_[i] > basicCount || !draw.Material().UsesSurfaceShader()) {
+                ++i;
+                continue;
+            }
+            prepareLit(i, pass->environment_);
+            const auto binding = frame.draws_[i++];
+            // Placements of one material share all sampled images in this view. Preserve any
+            // binding already assigned when a different pass prepared part of this range.
+            while (i < end && frame.draws_[i] <= basicCount &&
+                   plan.draws_[i].material_.Shares(draw.material_)) {
+                frame.draws_[i++] = binding;
             }
         }
     }
@@ -374,7 +385,7 @@ VkImageView VulkanTextureCache::Prepare(
         // Standalone casters can sample alpha or displacement. Their depth shaders need no IBL.
         const auto end = shadow->standalone_first_ + shadow->standalone_count_;
         for (auto index = shadow->standalone_first_; index < end; ++index) {
-            if (plan.draws_[index].material_.UsesSurfaceShader()) {
+            if (plan.draws_[index].Material().UsesSurfaceShader()) {
                 prepareLit(index, {});
             }
         }

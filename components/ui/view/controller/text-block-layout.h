@@ -97,7 +97,7 @@ public:
      * @param text Borrowed display text, copied for cache validation on subsequent edits.
      * @param width Logical paragraph wrap width.
      * @param style Skia paragraph style shared by all blocks.
-     * @return True when the document contains multiple independently shaped blocks.
+     * @return True when the document's paragraph ranges and estimated heights were indexed.
      */
     [[nodiscard]] bool
     Prepare(std::u16string_view text, float width, const skia::textlayout::ParagraphStyle& style);
@@ -114,7 +114,7 @@ public:
      * @param offset Start in the committed UTF-16 document.
      * @param erased Number of committed code units temporarily covered by the candidate.
      * @param inserted Borrowed candidate text, without a hard break.
-     * @return False when the replacement must be laid out by the full document path.
+     * @return False when the replacement crosses a paragraph boundary or changes partitioning.
      */
     [[nodiscard]] bool
     SetPreedit(std::size_t offset, std::size_t erased, std::u16string_view inserted);
@@ -283,6 +283,11 @@ private:
      * @brief Recently used blocks and their matching Skia shapes, in most-recent-first order.
      */
     std::list<std::pair<ShapeKey, TextParagraph>> shapes_;
+
+    /**
+     * @brief Block currently owning the front cache entry for unchanged text.
+     */
+    std::optional<std::size_t> cached_block_;
 
     /**
      * @brief Style applied to all current shapes.

@@ -28,7 +28,7 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
     const auto suffix = std::span{frame.draws_}.subspan(firstGlass,
         pass.first_ + pass.count_ - firstGlass);
     const auto endGlass = std::ranges::find_if_not(suffix, [](const Draw& draw) {
-        return draw.material_.Transmissive();
+        return draw.Material().Transmissive();
     });
     if (std::ranges::none_of(suffix.begin(), endGlass, &Draw::CapturesTransmissionBackface)) {
         frame.passes_.emplace_back(pass);

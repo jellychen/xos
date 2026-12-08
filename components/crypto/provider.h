@@ -17,25 +17,25 @@ namespace XOS::Crypto {
 
 /**
  * @brief Returns available cipher names and aliases from loaded providers.
- * @return Sorted lowercase name list.
+ * @return Sorted lowercase names, or an empty list when the corresponding group is disabled.
  */
 [[nodiscard]] std::vector<std::string> GetCiphers();
 
 /**
  * @brief Returns available digest names and aliases from loaded providers.
- * @return Sorted lowercase name list.
+ * @return Sorted lowercase names, or an empty list when the corresponding group is disabled.
  */
 [[nodiscard]] std::vector<std::string> GetHashes();
 
 /**
  * @brief Returns available MAC names from loaded providers.
- * @return Sorted lowercase name list.
+ * @return Sorted lowercase names, or an empty list when the corresponding group is disabled.
  */
 [[nodiscard]] std::vector<std::string> GetMacs();
 
 /**
  * @brief Lists built-in short names for elliptic curves.
- * @return Sorted EC group names.
+ * @return Sorted EC group names, or an empty list when the ECDH group is disabled.
  */
 [[nodiscard]] std::vector<std::string> GetCurves();
 

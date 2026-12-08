@@ -258,6 +258,105 @@ export async function CaptureGltfInstancing() {
     }
 }
 
+/**
+ * @brief Capture the four material states using r187's primitive material adaptation.
+ */
+export async function CaptureGltfMaterialVariants() {
+    const extension = "KHR_materials_variants";
+    const gltf = await new GLTFLoader().loadAsync("/model.glb");
+    const variants = gltf.userData.gltfExtensions[extension].variants;
+    if (variants.map(variant => variant.name).join("|") !== "Glaze 🐉|Ink|Archive") {
+        throw new Error("Unexpected material variant names in the pinned fixture");
+    }
+
+    const bindings = [];
+    gltf.scene.traverse(object => {
+        const mappings = object.userData.gltfExtensions?.[extension]?.mappings;
+        if (mappings) bindings.push({ object, mappings, original: object.material });
+    });
+    if (bindings.length !== 6) {
+        throw new Error("Reference did not load all repeated material variant primitives");
+    }
+
+    const camera = new THREE.OrthographicCamera(-2, 2, 1.25, -1.25, 0.1, 16);
+    camera.position.z = 4;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    const target = new THREE.WebGLRenderTarget(192, 120);
+    renderer.setClearColor(new THREE.Color(16 / 255, 24 / 255, 32 / 255), 1);
+    renderer.setRenderTarget(target);
+    try {
+        const frames = [CaptureFrame(renderer, target, gltf.scene, camera)];
+        for (let index = 0; index < variants.length; ++index) {
+            // Follow the r187 variants example. Assign the glTF material first, then let
+            // the parser adapt it to the primitive's geometry and drawable kind.
+            await Promise.all(bindings.map(async ({ object, mappings, original }) => {
+                const entry = mappings.find(mapping => mapping.variants.includes(index));
+                object.material = entry ? await gltf.parser.getDependency("material", entry.material)
+                    : original;
+                if (entry) gltf.parser.assignFinalMaterial(object);
+            }));
+            frames.push(CaptureFrame(renderer, target, gltf.scene, camera));
+        }
+        return frames;
+    } finally {
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
+/**
+ * @brief Render the same joint and Morph target under Three.js weighted actions and crossfade.
+ */
+export async function CaptureAnimationBlend() {
+    const gltf = await new GLTFLoader().loadAsync("/model.glb");
+    const mesh = gltf.scene.getObjectByName("Deformed");
+    if (!mesh?.isSkinnedMesh || mesh.morphTargetInfluences?.length !== 1) {
+        throw new Error("Animation blend fixture did not load a skinned and morphed mesh");
+    }
+    const camera = new THREE.OrthographicCamera(-2, 2, 1.5, -1.5, 0.1, 16);
+    camera.position.z = 4;
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    const target = new THREE.WebGLRenderTarget(192, 144);
+    renderer.setClearColor(new THREE.Color(16 / 255, 24 / 255, 32 / 255), 1);
+    renderer.setRenderTarget(target);
+    const mixer = new THREE.AnimationMixer(gltf.scene);
+    const idle = mixer.clipAction(gltf.animations[0]);
+    const reach = mixer.clipAction(gltf.animations[1]);
+    const capture = () => CaptureFrame(renderer, target, gltf.scene, camera);
+    try {
+        idle.play();
+        mixer.setTime(0.5);
+        const single = capture();
+
+        // The unfilled half of the total weight uses the authored pose.
+        idle.setEffectiveWeight(0.25);
+        reach.setEffectiveWeight(0.25).play();
+        mixer.setTime(0.5);
+        if (Math.abs(mesh.morphTargetInfluences[0] - 0.390625) > 1e-6) {
+            throw new Error("Reference weighted Morph pose did not include the rest influence");
+        }
+        const weighted = capture();
+
+        // Start the second clip half a second into Idle before scheduling the fade.
+        mixer.stopAllAction();
+        idle.reset().setEffectiveWeight(1).play();
+        mixer.setTime(0.5);
+        reach.reset().setEffectiveWeight(1).play();
+        idle.crossFadeTo(reach, 1, false);
+        mixer.update(0.5);
+        if (Math.abs(mesh.morphTargetInfluences[0] - 0.59375) > 1e-6) {
+            throw new Error("Reference crossfade did not use separate clip-local clocks");
+        }
+        const midpoint = capture();
+        mixer.update(0.5);
+        return [single, weighted, midpoint, capture()];
+    } finally {
+        mixer.stopAllAction();
+        target.dispose();
+        renderer.dispose();
+    }
+}
+
 /** @brief Compare the stock r187 RGBA8 fallback and its authored mip sampling. */
 export async function CaptureBasisTextures() {
     const { KTX2Loader } = await import("three/addons/loaders/KTX2Loader.js");
@@ -1101,9 +1200,10 @@ export async function CaptureMeshopt() {
 
 /**
  * @brief Render the original Draco fixture with the decoder shipped by Three.js r187.
+ * @param {boolean} captureSkin Whether to record evaluated skeletons and vertices.
  * @return The rest frame and the independently decoded joint and Morph pose.
  */
-export async function CaptureDraco() {
+export async function CaptureDraco(captureSkin = false) {
     if (THREE.REVISION !== "187") {
         throw new Error("Expected Three.js r187, got r" + THREE.REVISION);
     }
@@ -1130,8 +1230,10 @@ export async function CaptureDraco() {
         renderer.setRenderTarget(target);
         renderer.setClearColor(new THREE.Color().setRGB(16 / 255, 24 / 255, 32 / 255), 1);
         const rest = CaptureFrame(renderer, target, scene, camera);
+        if (captureSkin) rest.skin = DescribeSkin(scene);
         mixer.setTime(0.75);
         const posed = CaptureFrame(renderer, target, scene, camera);
+        if (captureSkin) posed.skin = DescribeSkin(scene);
         if (rest.base64 === posed.base64) {
             throw new Error("Three.js Draco animation did not change the rest pose");
         }
@@ -1255,9 +1357,10 @@ function CaptureUnlitModel(gltf) {
 /**
  * @brief Load the supplied asset and render its named animation at fixed time samples.
  * @param {object} fixture Pinned camera, animation clip and pose settings.
+ * @param {boolean} captureSkin Whether to record evaluated skeletons and vertices.
  * @returns {Promise<object>} Captures and observed skin and material properties.
  */
-export async function CaptureModel(fixture) {
+export async function CaptureModel(fixture, captureSkin = false) {
     if (THREE.REVISION !== "187") {
         throw new Error("Expected Three.js r187, got r" + THREE.REVISION);
     }
@@ -1327,7 +1430,9 @@ export async function CaptureModel(fixture) {
                     mesh.morphTargetInfluences[mesh.morphTargetDictionary[pose.morph]] = pose.weight;
                 }
             }
-            frames.push(CaptureFrame(renderer, target, scene, camera));
+            const frame = CaptureFrame(renderer, target, scene, camera);
+            if (captureSkin) frame.skin = DescribeSkin(gltf.scene);
+            frames.push(frame);
         }
     } finally {
         target.dispose();
@@ -1336,4 +1441,39 @@ export async function CaptureModel(fixture) {
 
     return { frames, jointCounts, materials: pbrMaterials.length, textured: texturedMaterials.length,
         physical: physicalMaterials.length };
+}
+
+/**
+ * @brief Record the glTF skin topology, bind matrices and stock Three.js vertex deformation.
+ * @param {THREE.Object3D} root Loaded and evaluated character scene.
+ * @returns {string} Tab-delimited mesh, joint, index and vertex records.
+ */
+function DescribeSkin(root) {
+    const records = [];
+    const point = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const vector = new THREE.Vector4();
+    root.traverse(mesh => {
+        if (!mesh.isSkinnedMesh) return;
+        records.push("mesh\t" + (mesh.userData.name ?? mesh.parent?.userData.name ?? ""));
+        const { bones, boneInverses } = mesh.skeleton;
+        const indices = new Map(bones.map((bone, index) => [bone, index]));
+        for (const [index, joint] of bones.entries()) {
+            let parent = joint.parent;
+            while (parent && !indices.has(parent)) parent = parent.parent;
+            matrix.multiplyMatrices(joint.matrixWorld, boneInverses[index]);
+            records.push(["joint", joint.userData.name ?? "", indices.get(parent) ?? bones.length,
+                ...boneInverses[index].elements, ...matrix.elements].join("\t"));
+        }
+        const { index, attributes } = mesh.geometry;
+        records.push(index ? "indices\t" + index.array.join("\t") : "indices");
+        const { position, skinIndex, skinWeight } = attributes;
+        for (let i = 0; i < position.count; ++i) {
+            mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
+            records.push(["vertex", position.getX(i), position.getY(i), position.getZ(i),
+                ...vector.fromBufferAttribute(skinIndex, i), ...vector.fromBufferAttribute(skinWeight, i),
+                ...point].join("\t"));
+        }
+    });
+    return records.join("\n") + "\n";
 }

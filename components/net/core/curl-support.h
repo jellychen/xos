@@ -26,8 +26,8 @@ using ShareHandle = std::unique_ptr<CURLSH, decltype(&curl_share_cleanup)>;
 void InitializeCurl();
 
 /**
- * @brief Validate the libcurl version and asynchronous DNS support.
- * @throws Error If the linked libcurl lacks the required version or DNS support.
+ * @brief Validate the libcurl version and c-ares resolver support.
+ * @throws Error If the linked libcurl lacks the required version or resolver.
  */
 void RequireAsyncDns();
 

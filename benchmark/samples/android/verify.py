@@ -68,7 +68,7 @@ def capture_visible_frame(adb, path, landscape):
     raise RuntimeError(f"No visible render at the expected orientation for {path}")
 
 
-def verify_backend(adb, backend, output, skia):
+def verify_backend(adb, backend, output, skia, required_driver):
     """Check one explicit backend through attach, reattach and landscape resize."""
     path = output / f"{backend}-activity.log"
     present = rf"NXR_WINDOW_PRESENTED backend={backend} generation="
@@ -81,6 +81,12 @@ def verify_backend(adb, backend, output, skia):
     first = wait_for_log(
         adb, pid, path, present + r"1 extent=(\d+)x(\d+) source=repainted driver=([^\n]+)")
     width, height, driver = first.groups()
+    # A backend can be available while running on a software device. Pin the reported driver
+    # when qualifying a particular GPU, and require it to survive both window changes.
+    driver = driver.rstrip("\r")
+    if required_driver and required_driver.casefold() not in driver.casefold():
+        raise RuntimeError(f"{backend} selected {driver!r}, expected {required_driver!r}. See {path}")
+    same_driver = re.escape(driver) + r"(?=\r?\n|\Z)"
     log = path.read_text(encoding="utf-8")
     if not int(width) < int(height) or "NXR_FBX_ASCII_LOADED" not in log:
         raise RuntimeError(f"Missing portrait setup or FBX acceptance. See {path}")
@@ -93,11 +99,14 @@ def verify_backend(adb, backend, output, skia):
     if "NXR_DETACHED_VIEWS_RETAINED generation=1" not in path.read_text(encoding="utf-8"):
         raise RuntimeError(f"View images were not checked after detaching. See {path}")
     run_adb(adb, "shell", "am", "start", "-W", "--activity-reorder-to-front", *launch)
-    wait_for_log(adb, pid, path, present + rf"2 extent={width}x{height} source=retained driver=")
+    wait_for_log(
+        adb, pid, path, present + rf"2 extent={width}x{height} source=retained driver=" + same_driver)
     capture_visible_frame(adb, output / f"{backend}-reattached.png", landscape=False)
 
     run_adb(adb, "shell", "cmd", "window", "user-rotation", "lock", "1")
-    wait_for_log(adb, pid, path, present + rf"\d+ extent={height}x{width} source=repainted driver=")
+    wait_for_log(
+        adb, pid, path,
+        present + rf"\d+ extent={height}x{width} source=repainted driver=" + same_driver)
     capture_visible_frame(adb, output / f"{backend}-landscape.png", landscape=True)
     painter = "Skia" if skia else "Canvas2D"
     print(f"{backend}/{painter}: pid {pid}, {width}×{height} → {height}×{width}, {driver}",
@@ -149,6 +158,8 @@ def main():
     parser.add_argument("--port", type=int, default=5037)
     parser.add_argument("--output", type=Path, default=Path("build/model-reference/android-surface"))
     parser.add_argument("--skia", action="store_true", help="Require the GPU Ganesh HUD")
+    parser.add_argument("--gles-driver", help="Required substring in the reported GLES driver")
+    parser.add_argument("--vulkan-driver", help="Required substring in the reported Vulkan device")
     args = parser.parse_args()
     adb = [args.adb, "-P", str(args.port), "-s", args.serial]
     if run_adb(adb, "shell", "getprop", "ro.kernel.qemu").strip() != "1":
@@ -158,8 +169,8 @@ def main():
     run_adb(adb, "install", "--no-streaming", "-r", str(args.apk))
     run_adb(adb, "shell", "input", "keyevent", "82")
     try:
-        for backend in ("gles", "vulkan"):
-            verify_backend(adb, backend, args.output, args.skia)
+        for backend, driver in (("gles", args.gles_driver), ("vulkan", args.vulkan_driver)):
+            verify_backend(adb, backend, args.output, args.skia, driver)
         compare_landscape(args.output, args.skia)
     finally:
         run_adb(adb, "shell", "cmd", "window", "user-rotation", *prior_rotation)

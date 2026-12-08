@@ -18,12 +18,30 @@ namespace XOS::Common {
  * @brief Entry kinds, also usable as a bit mask when selecting results.
  */
 enum class FileEntryType : std::uint8_t {
-    UNKNOWN   = 0,   ///< Only a name was requested.
-    FILE      = 1,   ///< Regular file.
-    DIRECTORY = 2,   ///< Ordinary directory.
-    LINK      = 4,   ///< Symbolic link or Windows reparse point.
-    OTHER     = 8,   ///< Another entry kind, such as a FIFO or socket.
-    ALL       = 15,  ///< All known entry kinds.
+    /**
+     * @brief Only a name was requested.
+     */
+    UNKNOWN = 0,
+    /**
+     * @brief Regular file.
+     */
+    FILE = 1,
+    /**
+     * @brief Ordinary directory.
+     */
+    DIRECTORY = 2,
+    /**
+     * @brief Symbolic link or Windows reparse point.
+     */
+    LINK = 4,
+    /**
+     * @brief Another entry kind, such as a FIFO or socket.
+     */
+    OTHER = 8,
+    /**
+     * @brief All known entry kinds.
+     */
+    ALL = 15,
 };
 
 /**

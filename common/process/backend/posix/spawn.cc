@@ -1,0 +1,38 @@
+/**
+ * @file spawn.cc
+ * @brief Starts children on POSIX hosts with a native posix_spawn implementation.
+ */
+
+#include "native-child.h"
+
+#include <spawn.h>
+
+namespace XOS::Common::Detail {
+
+/**
+ * @brief Start the child without taking ownership of a PID returned after an error.
+ * @param child Receives the child PID on success.
+ * @param program Absolute executable path.
+ * @param argv Null-terminated prepared argument array.
+ * @param environment Null-terminated child environment.
+ * @param settings Optional working directory and child stream descriptors.
+ * @return Zero on success or a native errno value.
+ */
+int SpawnNativeChild(
+    pid_t&      child,
+    const char* program,
+    char* const argv[],
+    char* const environment[],
+    const ProcessLaunchSettings* settings) noexcept {
+    if (settings) {
+        return ForkExecChild(child, program, argv, environment, settings);
+    }
+    pid_t      spawned = -1;
+    const auto error   = posix_spawn(&spawned, program, nullptr, nullptr, argv, environment);
+    if (error == 0) {
+        child = spawned;
+    }
+    return error;
+}
+
+}  // namespace XOS::Common::Detail

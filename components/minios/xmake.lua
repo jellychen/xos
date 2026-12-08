@@ -5,13 +5,24 @@ task("minios")
 
         local arch = option.get("arch")
         local system = option.get("system")
+        local desktop = option.get("desktop")
+        local uefi = option.get("uefi")
         local directory = path.join(os.projectdir(), "components", "minios")
         if arch == "all" then
-            assert(not option.get("run") and not system, "Select one architecture when running MiniOS")
+            assert(not option.get("run") and not system and not desktop and not uefi, "Select one architecture when running MiniOS")
             os.execv("make", {"-C", directory, "matrix"})
         else
             assert(not system or arch == "arm64", "The filesystem and NIC target currently uses arm64")
-            local action = system and "run-system" or (option.get("run") and "run" or "all")
+            assert(not desktop or arch == "arm64", "The graphical desktop currently uses arm64")
+            assert(not desktop or not system, "Choose either desktop or the network system target")
+            assert(not uefi or arch == "arm64", "UEFI boot currently uses arm64")
+            local action
+            if uefi then
+                action = desktop and "run-uefi-desktop" or (system and "run-uefi-system" or "run-uefi")
+            else
+                action = desktop and "run-desktop" or
+                    (system and "run-system" or (option.get("run") and "run" or "all"))
+            end
             os.execv("make", {"-C", directory, action, "ARCH=" .. arch})
         end
     end)
@@ -22,6 +33,8 @@ task("minios")
             {"a", "arch", "kv", "arm64", "Build one architecture, or all for the build matrix."},
             {"r", "run", "k", nil, "Boot the selected kernel in QEMU."},
             {"s", "system", "k", nil, "Boot ARM64 with a persistent disk and a VirtIO NIC."},
+            {"g", "desktop", "k", nil, "Boot the ARM64 desktop with keyboard, tablet and a disk."},
+            {"e", "uefi", "k", nil, "Boot Arm64 through the EFI System Partition."},
         }
     }
 task_end()

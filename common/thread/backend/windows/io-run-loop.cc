@@ -39,11 +39,26 @@ constexpr std::size_t kTaskBatch = 32;
  * @brief Stable slot owned by the loop from submission until completion packet removal.
  */
 struct Operation {
-    OVERLAPPED                           request_{};  ///< Storage borrowed by the Windows kernel.
-    WindowsIoRunLoop::OperationId        id_           = 0;  ///< Zero when the slot is vacant.
-    WindowsIoRunLoop::RegistrationId     registration_ = 0;  ///< Endpoint for CancelIoEx.
-    WindowsIoRunLoop::CompletionCallback callback_;  ///< Retains captures including I/O buffers.
-    std::size_t next_free_ = 0;  ///< Next vacant slot, meaningful only on the free list.
+    /**
+     * @brief Storage borrowed by the Windows kernel.
+     */
+    OVERLAPPED request_{};
+    /**
+     * @brief Zero when the slot is vacant.
+     */
+    WindowsIoRunLoop::OperationId id_ = 0;
+    /**
+     * @brief Endpoint for CancelIoEx.
+     */
+    WindowsIoRunLoop::RegistrationId registration_ = 0;
+    /**
+     * @brief Retains captures including I/O buffers.
+     */
+    WindowsIoRunLoop::CompletionCallback callback_;
+    /**
+     * @brief Next vacant slot, meaningful only on the free list.
+     */
+    std::size_t next_free_ = 0;
 };
 
 /**
@@ -334,20 +349,76 @@ public:
     }
 
     // The task queue is shared. Owner-thread APIs and completion dispatch own the table fields.
-    TaskQueue                              queue_;
-    const std::uint64_t                    owner_ = Detail::CurrentThreadToken();
-    const std::size_t                      handle_capacity_;
-    std::vector<Operation>                 operations_;
+
+    /**
+     * @brief Queue of tasks and deadlines dispatched between completion packets.
+     */
+    TaskQueue queue_;
+
+    /**
+     * @brief Physical thread token for operations confined to the I/O loop owner.
+     */
+    const std::uint64_t owner_ = Detail::CurrentThreadToken();
+
+    /**
+     * @brief Maximum number of native registrations accepted by the loop.
+     */
+    const std::size_t handle_capacity_;
+
+    /**
+     * @brief Fixed-address slots that retain overlapped requests until completion.
+     */
+    std::vector<Operation> operations_;
+
+    /**
+     * @brief Borrowed native handles indexed by their active registration identifiers.
+     */
     std::map<RegistrationId, NativeHandle> registrations_;
-    JobRegistrations                       jobs_;
-    std::size_t                            first_free_        = 0;
-    std::size_t                            pending_           = 0;
-    RegistrationId                         last_registration_ = 0;
-    JobRegistrationId                      last_job_key_      = kIoKey;
-    OperationId                            last_generation_   = 0;
-    bool                                   running_           = false;
-    bool                                   submitting_        = false;
-    std::atomic<bool>                      quit_{false};
+
+    /**
+     * @brief Associations between completion keys and Windows job event callbacks.
+     */
+    JobRegistrations jobs_;
+
+    /**
+     * @brief Index of the next available operation slot.
+     */
+    std::size_t first_free_ = 0;
+
+    /**
+     * @brief Number of operation slots whose completions are still pending.
+     */
+    std::size_t pending_ = 0;
+
+    /**
+     * @brief Most recently issued native handle registration identifier.
+     */
+    RegistrationId last_registration_ = 0;
+
+    /**
+     * @brief Most recently issued job completion key.
+     */
+    JobRegistrationId last_job_key_ = kIoKey;
+
+    /**
+     * @brief Most recently issued generation for an overlapped operation slot.
+     */
+    OperationId last_generation_ = 0;
+
+    /**
+     * @brief Whether the owner is currently dispatching completion packets.
+     */
+    bool running_ = false;
+
+    /**
+     * @brief Guards against reentrant submission while a native request is being started.
+     */
+    bool submitting_ = false;
+
+    /**
+     * @brief Shutdown request visible to callers outside the owning I/O thread.
+     */
+    std::atomic<bool> quit_{false};
 
 private:
 
@@ -393,12 +464,30 @@ private:
         static_cast<Impl*>(context)->PostWake();
     }
 
-    // Keep the port stable until all concurrent native retries are joined.
-    HANDLE            port_        = nullptr;
-    PTP_TIMER         retry_timer_ = nullptr;
+    /**
+     * @brief Owned completion port kept open until all concurrent native retries are joined.
+     */
+    HANDLE port_ = nullptr;
+
+    /**
+     * @brief Owned thread pool timer that retries failed completion-port wake posts.
+     */
+    PTP_TIMER retry_timer_ = nullptr;
+
+    /**
+     * @brief Whether a wake packet is already posted or waiting for retry.
+     */
     std::atomic<bool> wake_pending_{false};
-    std::mutex        wake_mutex_;
-    bool              stopping_wake_ = false;
+
+    /**
+     * @brief Serializes wake posting, retry, and native shutdown.
+     */
+    std::mutex wake_mutex_;
+
+    /**
+     * @brief Prevents the retry callback from posting once wake resources begin teardown.
+     */
+    bool stopping_wake_ = false;
 };
 
 /**

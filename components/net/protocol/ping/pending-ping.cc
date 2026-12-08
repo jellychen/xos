@@ -4,8 +4,8 @@
  */
 
 #include "pending-ping.h"
-#include "../../core/callback-pool.h"
-#include "../../core/error.h"
+#include "core/callback-pool.h"
+#include "core/error.h"
 
 #include <utility>
 
@@ -47,6 +47,14 @@ void PendingPing::Delivery::Finish(std::exception_ptr failure) {
     } else {
         promise_.set_value();
     }
+}
+
+/**
+ * @brief Destroy an unused handler before allowing another submission to take its slot.
+ */
+void PendingPing::Delivery::RetireHandler() noexcept {
+    callback_ = {};
+    slot_.Reset();
 }
 
 /**
@@ -97,16 +105,18 @@ void PendingPing::Complete(PingStatus status, long httpStatus) {
     // The delivery can outlive the client and needs only the result and the owned handler.
     try {
         CallbackPool::Http().Post([delivery = delivery_, result] {
+            // The transport can still own delivery after the callback returns.
+            auto               callback = std::exchange(delivery->callback_, {});
             std::exception_ptr failure;
             try {
-                delivery->callback_(result);
+                callback(result);
             } catch (...) {
                 failure = std::current_exception();
             }
             delivery->Finish(std::move(failure));
         });
     } catch (...) {
-        delivery_->Finish(std::current_exception());
+        FailDelivery(std::current_exception());
     }
 }
 
@@ -119,9 +129,23 @@ void PendingPing::Fail(std::exception_ptr failure) {
         return;
     }
     if (delivery_) {
-        delivery_->Finish(std::move(failure));
+        FailDelivery(std::move(failure));
     } else {
         result_->set_exception(std::move(failure));
+    }
+}
+
+/**
+ * @brief Publish an error before a possibly blocking handler destructor runs.
+ * @param failure Original dispatch or transport exception.
+ */
+void PendingPing::FailDelivery(std::exception_ptr failure) {
+    delivery_->promise_.set_exception(std::move(failure));
+    try {
+        CallbackPool::Http().Post([delivery = delivery_] { delivery->RetireHandler(); });
+    } catch (...) {
+        // A shutting-down dispatcher cannot accept deferred retirement.
+        delivery_->RetireHandler();
     }
 }
 

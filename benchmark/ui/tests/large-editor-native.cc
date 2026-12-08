@@ -193,7 +193,7 @@ bool MeasureEditorWheelBurst(
 }
 
 /**
- * @brief Exercise wheel damping and native momentum while the editor submits display-paced frames.
+ * @brief Exercise coarse and fractional wheel damping and native momentum on display frames.
  * @param app Current native application on the UI thread.
  * @return True when wheel motion progresses and settles, and precise deltas remain direct.
  */
@@ -228,14 +228,15 @@ bool CheckNativeEditorScroll(Application& app) {
     bool            intermediate  = false;
     bool            reachedTarget = false;
     float           first         = 0;
-    constexpr float kStep         = 120;
+    float           expected      = 0;
     constexpr float kTolerance    = 0.5f;
+    constexpr float kSettled      = 0.01f;
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         ready = frame.render_mode_ == RenderMode::GPU;
         if (sampling && frame.display_paced_) {
             const auto travelled = first - caretY();
-            intermediate |= travelled > kTolerance && travelled < kStep - kTolerance;
-            reachedTarget |= std::abs(travelled - kStep) <= kTolerance;
+            intermediate |= travelled > kTolerance && travelled < expected - kTolerance;
+            reachedTarget |= std::abs(travelled - expected) <= kSettled;
         }
     });
     const auto pumpUntil = [&](const bool& condition) {
@@ -245,27 +246,40 @@ bool CheckNativeEditorScroll(Application& app) {
         return condition;
     };
 
-    bool passed = pumpUntil(ready) && window->HasVSync();
+    using Source          = PointerEvent::ScrollSource;
+    const auto checkWheel = [&](Source source, float step) {
+        first         = caretY();
+        sampling      = true;
+        expected      = step;
+        intermediate  = false;
+        reachedTarget = false;
+        PointerEvent wheel{PointerEvent::Type::SCROLL, 150, 120};
+        wheel.scroll_y_      = step;
+        wheel.scroll_source_ = source;
+        host->OnPointer(wheel);
+        const bool passed =
+            std::abs(caretY() - first) <= kTolerance && pumpUntil(reachedTarget) && intermediate;
+        sampling = false;
+        return passed;
+    };
+
+    constexpr float kStep = 120;
+    bool passed = pumpUntil(ready) && window->HasVSync() && checkWheel(Source::WHEEL, kStep) &&
+                  checkWheel(Source::WHEEL_FRACTION, 12);
     if (passed) {
-        first    = caretY();
-        sampling = true;
         PointerEvent wheel{PointerEvent::Type::SCROLL, 150, 120};
         wheel.scroll_y_      = kStep;
-        wheel.scroll_source_ = PointerEvent::ScrollSource::WHEEL;
-        host->OnPointer(wheel);
-        passed =
-            std::abs(caretY() - first) <= kTolerance && pumpUntil(reachedTarget) && intermediate;
+        wheel.scroll_source_ = Source::WHEEL;
 
-        sampling               = false;
         auto precise           = wheel;
-        precise.scroll_source_ = PointerEvent::ScrollSource::PRECISE;
+        precise.scroll_source_ = Source::PRECISE;
         precise.scroll_y_      = 18;
         auto y                 = caretY();
         host->OnPointer(precise);
         passed &= std::abs(y - caretY() - 18) <= kTolerance;
 
         auto momentum           = precise;
-        momentum.scroll_source_ = PointerEvent::ScrollSource::MOMENTUM;
+        momentum.scroll_source_ = Source::MOMENTUM;
         y                       = caretY();
         host->OnPointer(momentum);
         passed &= std::abs(y - caretY() - 18) <= kTolerance;

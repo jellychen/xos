@@ -62,7 +62,7 @@ void Execute(napi_env env, void* data) noexcept {
     static_cast<void>(env);
     auto& state = *static_cast<ProbeWork*>(data);
     try {
-        auto device = XOS::NetProxy::VirtualNetwork::AdoptDescriptor(
+        auto device = XOS::NetProxy::AsyncVirtualNetwork::AdoptDescriptor(
             std::exchange(state.descriptor_, -1), "HarmonyOS VPN");
         if (!device) {
             state.result_ = device.GetError();

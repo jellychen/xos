@@ -139,6 +139,24 @@ CallbackPool& CallbackPool::Capture() {
 }
 
 /**
+ * @brief Initialize the shared dispatcher before starting an SSDP operation.
+ * @return Process-wide SSDP callback state.
+ */
+CallbackPool& CallbackPool::Ssdp() {
+    static constinit CallbackPool pool;
+    Dispatcher();
+    return pool;
+}
+
+/**
+ * @brief Create an empty reservation backed by the protocol's retained payload budget.
+ * @return Reservation that releases charged bytes on destruction.
+ */
+PayloadReservation CallbackPool::MakePayloadReservation() noexcept {
+    return PayloadReservation(payload_budget_);
+}
+
+/**
  * @brief Reserve space for payload data retained by this protocol's callback.
  * @param bytes Number of payload bytes the callback will retain.
  * @return True if the bytes were reserved.

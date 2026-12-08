@@ -114,9 +114,11 @@ OSStatus AudioUnitOutput::RenderCallback(
         output.ReportFailure(kAudio_ParamError);
         return kAudio_ParamError;
     }
-    output.Render(std::span(
-        static_cast<float*>(buffers->mBuffers[0].mData),
-        static_cast<std::size_t>(frames) * kAudioChannelCount));
+    output.Mix(
+        std::span(
+            static_cast<float*>(buffers->mBuffers[0].mData),
+            static_cast<std::size_t>(frames) * kAudioChannelCount));
+    output.ReportSubmission();
     return noErr;
 }
 

@@ -436,7 +436,7 @@ option_end()
 option("ui_fmt_root")
     set_default("")
     set_showmenu(true)
-    set_description("Use an installed fmt SDK for localized UI templates")
+    set_description("Deprecated compatibility option. UI uses the fmt bundled in Common.")
 option_end()
 
 option("ui_webview2_sdk")
@@ -505,6 +505,12 @@ option("audio_ffmpeg_root")
     set_description("Use an existing FFmpeg 6.1 or newer SDK for Audio")
 option_end()
 
+option("audio_ffmpeg_links")
+    set_default("")
+    set_showmenu(true)
+    set_description("Additional comma-separated libraries for the external Audio FFmpeg SDK")
+option_end()
+
 option("capture")
     set_default(false)
     set_showmenu(true)
@@ -538,7 +544,7 @@ option_end()
 option("net_full")
     set_default(false)
     set_showmenu(true)
-    set_description("Enable Net production settings, SSH, SMB and packet capture")
+    set_description("Enable Net production settings and full release verification")
 option_end()
 
 option("os_only")
@@ -638,27 +644,15 @@ option("cares_root")
 option_end()
 
 option("net_capture")
-    set_default(false)
+    set_default("auto")
     set_showmenu(true)
-    set_description("Enable Net ARP and ICMP packet capture using libpcap or Npcap")
-option_end()
-
-option("npcap_root")
-    set_default("")
-    set_showmenu(true)
-    set_description("Npcap SDK directory for Net packet capture on Windows")
-option_end()
-
-option("pcap_root")
-    set_default("")
-    set_showmenu(true)
-    set_description("Target libpcap installation for Net capture on POSIX platforms")
+    set_description("Override the capture setting in components/net/xmake.config.lua")
 option_end()
 
 option("net_ssh")
-    set_default(false)
+    set_default("auto")
     set_showmenu(true)
-    set_description("Enable standalone SSH commands using libssh2")
+    set_description("Override the SSH setting in components/net/xmake.config.lua")
 option_end()
 
 option("libssh2_root")
@@ -668,9 +662,9 @@ option("libssh2_root")
 option_end()
 
 option("net_smb")
-    set_default(false)
+    set_default("auto")
     set_showmenu(true)
-    set_description("Enable Net SMB2 and SMB3 using libsmb2")
+    set_description("Override the SMB setting in components/net/xmake.config.lua")
 option_end()
 
 option("libsmb2_root")
@@ -958,6 +952,7 @@ target("nerion")
         add_cxflags("-fPIC")
     end
     add_installfiles("components/nerion/postprocess/pass/smaa-license.txt", "components/nerion/postprocess/pass/three-license.txt",
+        "components/nerion/adapter/rect-area-ltc-license.txt",
         "components/nerion/asset/draco/draco-license.txt", "components/nerion/asset/gltf/cgltf-license.txt",
         "components/nerion/asset/webp/webp-license.txt", "components/nerion/asset/webp/webp-patents.txt",
         "components/nerion/asset/webp/webp-authors.txt",

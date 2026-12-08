@@ -72,6 +72,8 @@ def main():
                         help="regenerate forward fragments, ambient guide variants and lit masks")
     stages.add_argument("--ambient-only", action="store_true")
     stages.add_argument("--instances-only", action="store_true")
+    stages.add_argument("--normal-only", action="store_true",
+                        help="regenerate the stages for untextured normal materials")
     stages.add_argument("--deformed-mesh-only", action="store_true",
                         help="regenerate mesh vertex variants using skinning or morph targets")
     options = parser.parse_args()
@@ -97,6 +99,7 @@ def main():
     lighting = (backend.parents[2] / "scene-lighting.h").read_text()
     punctual = literal(
         (backend.parents[2] / "punctual-light-shading.h").read_text(), "punctualLightShading")
+    area_light = (backend.parents[2] / "rect-area-shading.h").read_text()
     fog = literal((backend.parents[2] / "fog-shading.h").read_text(), "fogShading")
     scene_raster = literal(
         (backend.parents[2] / "scene-raster-uniforms.h").read_text(), "sceneRasterShading")
@@ -111,6 +114,17 @@ def main():
     local_clipping = ("layout(std140,set=2,binding=3) uniform RasterMaterialBlock "
                       "{ NxrRasterMaterial rasterMaterial; };\n")
     clipping_prefix = "#define float4 vec4\n" + fog + scene_raster + local_clipping
+    normal = (backend / "normal-shaders.h").read_text()
+    normal_vertex = material + literal(normal, "vulkanNormalVertex")
+    normal_variants = (
+        ("normalVertex", "vert", prefix + normal_vertex, "normal-vertex-spirv.h"),
+        ("instancedNormalVertex", "vert",
+         prefix + "#define NXR_MESH_INSTANCES\n" + instances + normal_vertex,
+         "instanced-normal-vertex-spirv.h"),
+        ("normalFragment", "frag", prefix + f"#define NXR_MAX_LIGHTS {capacity}\n" +
+         "#define float4x4 mat4\n" + clipping_prefix + literal(lighting, "litLightingType") + material +
+         literal(normal, "vulkanNormalFragment"), "normal-fragment-spirv.h"),
+    )
     fragment = (
         f"#define NXR_MAX_LIGHTS {capacity}\n"
         + literal(vulkan, "vulkanLitFragmentDefines")
@@ -131,6 +145,9 @@ def main():
         + matcap
         + toon
         + punctual
+        + literal(area_light, "glslRectAreaTables")
+        + literal(area_light, "rectAreaShading")
+        + literal(area_light, "rectAreaContribution")
         + environment
         + packed_response
         + "#ifdef NXR_SHADOWS\n"
@@ -423,6 +440,8 @@ void main() {
         variants = ambient_mesh_variants + ambient_pass_variants
     elif options.instances_only:
         variants = instance_variants
+    elif options.normal_only:
+        variants = normal_variants
     elif options.deformed_mesh_only:
         variants = tuple(variant for variant in mesh_variants + color_variants
                          if variant[1] == "vert" and "DeformedVertex" in
@@ -432,7 +451,7 @@ void main() {
                          if variant[1] == "frag" and (variant[2].endswith(fragment) or
                              variant[0] in ("shadowMaskFragment", "coloredShadowMaskFragment")))
     else:
-        variants = (mesh_variants + color_variants + shadow_clip + instance_variants + canvas_variants + output_variants
+        variants = (mesh_variants + color_variants + shadow_clip + instance_variants + normal_variants + canvas_variants + output_variants
                     + effect_variants + bokeh_variants + occlusion_variants + pixelated_variants + outline_variants
                     + point_variants + wide_variants + gaussian_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants

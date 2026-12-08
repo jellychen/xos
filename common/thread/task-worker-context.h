@@ -22,13 +22,33 @@ namespace XOS::Common::Detail {
  */
 struct TaskWorkerContext {
     // The owning pool and dispatch queue stay alive until this worker exits.
+
+    /**
+     * @brief Borrowed runner that owns this worker thread.
+     */
     TaskRunner& runner_;
-    TaskQueue&  queue_;
+
+    /**
+     * @brief Borrowed dispatch queue used by this worker.
+     */
+    TaskQueue& queue_;
 
     // The queue mutex protects the intrusive list, eligibility, and nesting depth.
-    TaskWorkerContext*  next_blocker_ = nullptr;
+
+    /**
+     * @brief Intrusive link maintained under the queue mutex while blocking.
+     */
+    TaskWorkerContext* next_blocker_ = nullptr;
+
+    /**
+     * @brief Monotonic deadline after which a replacement worker may be started.
+     */
     Deadline::TimePoint compensation_at_{};
-    std::size_t         blocking_depth_ = 0;
+
+    /**
+     * @brief Owner-thread nesting count for scoped blocking calls.
+     */
+    std::size_t blocking_depth_ = 0;
 
     /**
      * @brief Pool worker serving the current thread, or null outside a pool.

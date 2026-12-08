@@ -3,10 +3,12 @@
  * @brief Exercises DNS-SD packet handling and the public discovery API.
  */
 
+#include <lanhello/browse-cache.h>
 #include <lanhello/dns-wire.h>
 #include <lanhello/lanhello.h>
 
 #include <algorithm>
+#include <array>
 #include <random>
 #include <chrono>
 #include <cstring>
@@ -36,6 +38,111 @@ void Require(bool value, const char* message) {
 }
 
 /**
+ * @brief Collect the devices delivered by a single response for the wire tests.
+ * @param response Complete DNS datagram.
+ * @param scope Receiver-local IPv6 zone.
+ * @return Devices usable immediately after receiving the response.
+ */
+std::vector<Device> Decode(std::string_view response, unsigned scope) {
+    Detail::BrowseCache cache;
+    const auto          now = Detail::BrowseCache::Clock::now();
+    cache.Accept(response, scope, "fixture", now);
+    return cache.Devices(now, {});
+}
+
+/**
+ * @brief Split a generated, uncompressed four-record answer into single-record responses.
+ * @param response DNS answer returned by MakeAnswer.
+ * @return Separate PTR, SRV, TXT and address response packets.
+ */
+std::array<std::string, 4> SplitAnswer(std::string_view response) {
+    std::array<std::string, 4> packets;
+    std::size_t                cursor = 12;
+    for (auto& packet : packets) {
+        const auto first = cursor;
+        while (const auto length = static_cast<unsigned char>(response.at(cursor++))) {
+            cursor += length;
+        }
+        const auto high = static_cast<unsigned char>(response.at(cursor + 8));
+        const auto low  = static_cast<unsigned char>(response.at(cursor + 9));
+        cursor += 10 + (high << 8) + low;
+        packet     = std::string(response.substr(0, 12));
+        packet[11] = 0;
+        packet.append(response.substr(first, cursor - first));
+    }
+    Require(cursor == response.size(), "The test bundle must have exactly four records");
+    return packets;
+}
+
+/**
+ * @brief Check separate record packets, sender isolation, expiry and clean withdrawals.
+ * @param service Endpoint used by the fixture.
+ * @param link IPv4 interface used to generate the response.
+ */
+void TestSplitResponse(const Device& service, const Detail::Interface& link) {
+    const auto          packets = SplitAnswer(Detail::MakeAnswer(service, link, false));
+    const auto          goodbye = SplitAnswer(Detail::MakeAnswer(service, link, true));
+    Detail::BrowseCache cache;
+    const auto          now = Detail::BrowseCache::Clock::now();
+    cache.Accept(packets[2], 0, "sender", now);
+    cache.Accept(packets[0], 0, "sender", now);
+    Require(cache.Devices(now, {}).empty(), "PTR and TXT do not specify an endpoint");
+    const auto resolve = cache.Questions(now, {});
+    Require(
+        resolve.size() == 2 && Detail::WantsAnswer(resolve.front(), service),
+        "A missing SRV should trigger a service resolution question");
+    Require(cache.Questions(now, {}).empty(), "Resolution questions should be rate-limited");
+
+    cache.Accept(packets[1], 0, "sender", now);
+    cache.Accept(packets[3], 0, "other sender", now);
+    Require(cache.Devices(now, {}).empty(), "Unrelated senders must not supply the address");
+    Require(
+        cache.Questions(now, {}).size() == 2,
+        "A missing address should trigger A and AAAA queries");
+    cache.Accept(packets[3], 0, "sender", now);
+    const auto peers = cache.Devices(now, {});
+    Require(
+        peers.size() == 1 && peers.front().id_ == service.id_ &&
+            peers.front().name_ == service.name_ && peers.front().port_ == service.port_,
+        "Split responses should resolve the original service");
+    Require(cache.Devices(now + 120s, {}).empty(), "Expired resource records must stop resolving");
+
+    cache.Accept(goodbye[0], 0, "sender", now + 2s);
+    Require(
+        cache.Devices(now + 2500ms, {}).size() == 1,
+        "A withdrawal should leave time for a refresh");
+    Require(cache.Devices(now + 3s, {}).empty(), "A PTR-only withdrawal must retire the device");
+    cache.Accept(packets[0], 0, "sender", now + 4s);
+    cache.Accept(goodbye[3], 0, "sender", now + 5s);
+    Require(
+        cache.Devices(now + 6s, {}).empty(), "An address-only withdrawal must retire the endpoint");
+}
+
+/**
+ * @brief Check that a replacement SRV resolves its new host before the old record expires.
+ * @param service Endpoint used by the fixture.
+ * @param link IPv4 interface used to generate the response.
+ */
+void TestEndpointChange(const Device& service, const Detail::Interface& link) {
+    const auto original    = Detail::MakeAnswer(service, link, false);
+    auto       replacement = SplitAnswer(original)[1];
+    const auto hostOffset  = replacement.find("lanhello-" + service.id_);
+    Require(hostOffset != replacement.npos, "Expected the original target name in SRV data");
+    replacement[hostOffset] = 'r';
+
+    Detail::BrowseCache cache;
+    const auto          now = Detail::BrowseCache::Clock::now();
+    cache.Accept(original, 0, "sender", now);
+    cache.Accept(replacement, 0, "sender", now + 100ms);
+    const auto questions = cache.Questions(now + 150ms, {});
+    const auto expected =
+        Detail::MakeQuery("ranhello-" + service.id_ + ".local", Detail::DnsType::A);
+    Require(
+        std::find(questions.begin(), questions.end(), expected) != questions.end(),
+        "A replacement SRV must resolve its new target while the old record is cached");
+}
+
+/**
  * @brief Verify browse questions, IPv4 and IPv6 records, compression and malformed packets.
  */
 void TestWire() {
@@ -52,7 +159,7 @@ void TestWire() {
     ipv4.sin_addr.s_addr = htonl(0xc0000209);
     std::memcpy(&link.address_, &ipv4, sizeof(ipv4));
     const auto answer  = Detail::MakeAnswer(service, link, false);
-    const auto decoded = Detail::ReadAnswer(answer, 0);
+    const auto decoded = Decode(answer, 0);
     Require(
         decoded.size() == 1 && decoded.front().id_ == service.id_ &&
             decoded.front().name_ == service.name_ && decoded.front().port_ == service.port_ &&
@@ -60,7 +167,7 @@ void TestWire() {
         "Expected the complete IPv4 endpoint");
     for (std::size_t end = 0; end < answer.size(); ++end) {
         Require(
-            Detail::ReadAnswer(std::string_view(answer).substr(0, end), 0).empty(),
+            Decode(std::string_view(answer).substr(0, end), 0).empty(),
             "A truncated response must be ignored");
     }
 
@@ -75,7 +182,7 @@ void TestWire() {
             dotted[label + 7] = '.';
         }
     }
-    const auto dottedDevices = Detail::ReadAnswer(dotted, 0);
+    const auto dottedDevices = Decode(dotted, 0);
     Require(
         dottedDevices.size() == 1 && dottedDevices.front().id_ == "bonjour.probe" &&
             dottedDevices.front().name_ == dottedService.name_,
@@ -88,7 +195,7 @@ void TestWire() {
         for (unsigned change = 0; change <= i % 5; ++change) {
             mutated[random() % mutated.size()] = static_cast<char>(random() & 0xff);
         }
-        const auto responses = Detail::ReadAnswer(mutated, 0);
+        const auto responses = Decode(mutated, 0);
         for (const auto& response : responses) {
             Require(
                 !response.id_.empty() && !response.addresses_.empty(),
@@ -105,19 +212,21 @@ void TestWire() {
     compressed[query.size() + 1] = static_cast<char>(query.size());
     Require(!Detail::WantsAnswer(compressed, service), "A self-referential name must be rejected");
 
+    TestSplitResponse(service, link);
+    TestEndpointChange(service, link);
+
     sockaddr_in6 ipv6{};
     ipv6.sin6_family           = AF_INET6;
     ipv6.sin6_addr.s6_addr[0]  = 0xfe;
     ipv6.sin6_addr.s6_addr[1]  = 0x80;
     ipv6.sin6_addr.s6_addr[15] = 1;
     std::memcpy(&link.address_, &ipv6, sizeof(ipv6));
-    const auto goodbye    = Detail::MakeAnswer(service, link, true);
-    const auto withdrawal = Detail::ReadAnswer(goodbye, 4);
+    const auto scoped  = Detail::MakeAnswer(service, link, false);
+    const auto devices = Decode(scoped, 4);
     Require(
-        withdrawal.size() == 1 && withdrawal.front().port_ == 0 &&
-            withdrawal.front().addresses_ == std::vector<std::string>{"fe80::1%4"},
-        "Expected a withdrawal with a usable IPv6 scoped address");
-    Require(Detail::ReadAnswer(goodbye, 0).empty(), "Unscoped link-local RDATA is unusable");
+        devices.size() == 1 && devices.front().addresses_ == std::vector<std::string>{"fe80::1%4"},
+        "Expected a usable IPv6 scoped address");
+    Require(Decode(scoped, 0).empty(), "Unscoped link-local RDATA is unusable");
 }
 
 /**

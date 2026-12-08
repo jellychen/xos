@@ -92,6 +92,12 @@ bool Changed(
     const auto* beforeValue = std::get_if<StatusValue>(&before);
     const auto* afterValue  = std::get_if<StatusValue>(&after);
     if (beforeValue && afterValue) {
+        const auto* beforeMethod = std::get_if<InputMethodStatus>(beforeValue);
+        const auto* afterMethod  = std::get_if<InputMethodStatus>(afterValue);
+        if (beforeMethod && afterMethod) {
+            return beforeMethod->id_ != afterMethod->id_ ||
+                   beforeMethod->mode_id_ != afterMethod->mode_id_;
+        }
         const auto* first  = std::get_if<ClockStatus>(beforeValue);
         const auto* second = std::get_if<ClockStatus>(afterValue);
         if (first && second) {
@@ -546,6 +552,17 @@ Result<StatusSubscription> Backend::SubscribeInputDevices(
     StatusCallback   callback,
     SubscribeOptions options) const {
     return Subscribe(StatusTopic::INPUT_DEVICES, std::move(callback), options);
+}
+
+/**
+ * @brief Observes the selected keyboard input source through the shared status worker.
+ * @param callback Receives selected source snapshots and errors.
+ * @param options Controls periodic reads when native notification coverage is incomplete.
+ * @return Owning subscription or a setup error.
+ */
+Result<StatusSubscription>
+Backend::SubscribeInputMethod(StatusCallback callback, SubscribeOptions options) const {
+    return Subscribe(StatusTopic::INPUT_METHOD, std::move(callback), options);
 }
 
 /**

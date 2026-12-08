@@ -171,9 +171,15 @@ inline constexpr auto vulkanLitFragmentDefines = R"glsl(
 #define float2 vec2
 #define float3 vec3
 #define float4 vec4
+#define float3x3 mat3
 #define float4x4 mat4
 #define int2 ivec2
 #define NXR_CONSTANT const
+#define NXR_AREA_BINDING(slot) layout(std140,set=2,binding=slot)
+#define NXR_AREA_PARAMETERS
+#define NXR_AREA_ARGUMENTS
+#define NXR_AREA_VIEW
+#define NXR_AREA_ACCUMULATOR inout float3
 #define NXR_DX dFdx
 #define NXR_DY(value) (-dFdy(value))
 #define rsqrt inversesqrt

@@ -17,6 +17,7 @@
 #include "../../scene/mesh.h"
 #include "../draco/primitive.h"
 #include "../meshopt/load-buffers.h"
+#include "../model/material-variant-set.h"
 #include "../../../../common/json/codec.h"
 
 #define CGLTF_IMPLEMENTATION
@@ -31,6 +32,7 @@
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 
 namespace XOS::Nerion {
 namespace {
@@ -678,10 +680,12 @@ std::shared_ptr<const Geometry> LoadPoints(const cgltf_primitive& source, const 
 /**
  * @brief Resolve glTF material coverage and the base map for the unlit point shader.
  * @param primitive Source primitive selecting material and linear vertex colors.
+ * @param source Original glTF material providing alpha mode, or null for the default material.
  * @param surface Decoded base tint and shared color texture.
  * @return A fixed-size point material with glTF alpha and depth policy.
  */
-PointsMaterial LoadPointsMaterial(const cgltf_primitive& primitive, const MeshMaterial& surface) {
+PointsMaterial LoadPointsMaterial(
+    const cgltf_primitive& primitive, const cgltf_material* source, const MeshMaterial& surface) {
     PointsMaterial result;
     result.color_            = surface.color_;
     result.map_              = surface.map_;
@@ -689,7 +693,7 @@ PointsMaterial LoadPointsMaterial(const cgltf_primitive& primitive, const MeshMa
     result.vertex_colors_ =
         cgltf_find_accessor(&primitive, cgltf_attribute_type_color, 0) != nullptr;
     // Mask uses the combined alpha as coverage. Blend tests depth without writing it.
-    if (const auto* source = primitive.material) {
+    if (source) {
         result.transparent_ = source->alpha_mode == cgltf_alpha_mode_blend;
         result.depth_write_ = !result.transparent_;
         result.alpha_test_ = source->alpha_mode == cgltf_alpha_mode_mask ? source->alpha_cutoff : 0;
@@ -713,18 +717,18 @@ std::optional<PrimitiveTopology> LineTopology(cgltf_primitive_type mode) noexcep
 
 /**
  * @brief Convert the glTF base layer to the unlit line material used by WebGLRenderer.
- * @param primitive Source record supplying its alpha mode and cutoff.
+ * @param source Source record supplying its alpha mode and cutoff, or null for defaults.
  * @param surface Decoded material supplying the base color and shared map.
  * @return Color, map and coverage controls for one line object.
  */
-LineBasicMaterial LoadLineMaterial(const cgltf_primitive& primitive, const MeshMaterial& surface) {
+LineBasicMaterial LoadLineMaterial(const cgltf_material* source, const MeshMaterial& surface) {
     using AlphaMode = MeshBasicOptions::AlphaMode;
     LineBasicMaterial result;
     result.color_             = surface.color_;
     result.map_               = surface.map_;
     result.unlit_.alpha_mode_ = AlphaMode::OPAQUE_ALPHA;
     // Three.js uses the base material's alpha settings with unlit shading for all line modes.
-    if (const auto* source = primitive.material) {
+    if (source) {
         result.transparent_ = source->alpha_mode == cgltf_alpha_mode_blend;
         if (result.transparent_) {
             result.unlit_.alpha_mode_ = AlphaMode::TEXTURE_ALPHA;
@@ -734,6 +738,116 @@ LineBasicMaterial LoadLineMaterial(const cgltf_primitive& primitive, const MeshM
         }
     }
     return result;
+}
+
+/**
+ * @brief Adapt a triangle material to the primitive supplying its tangent frame.
+ * @param primitive Source primitive that may supply explicit tangents.
+ * @param material Per-primitive snapshot, safe to change without modifying shared textures.
+ */
+void AdjustMeshMaterial(const cgltf_primitive& primitive, MeshMaterial& material) {
+    if (auto* standard = material.Standard();
+        standard && standard->normal_map_ &&
+        !cgltf_find_accessor(&primitive, cgltf_attribute_type_tangent, 0)) {
+        // The derivative frame follows increasing image rows, unlike authored tangents.
+        standard->normal_scale_.y_ = -standard->normal_scale_.y_;
+    }
+}
+
+/**
+ * @brief Import the root-level names used by KHR_materials_variants mappings.
+ * @param file Parsed glTF document with variant records in authored order.
+ * @return Mutable variant bindings for this load, or null when there are no names.
+ * @throws std::runtime_error When a variant has a missing or invalid JSON string name.
+ */
+std::shared_ptr<Detail::MaterialVariantSet> LoadMaterialVariantSet(const cgltf_data& file) {
+    if (!file.variants_count) {
+        return {};
+    }
+
+    std::vector<std::string> names;
+    names.reserve(file.variants_count);
+    for (const auto& variant : std::span{file.variants, file.variants_count}) {
+        if (!variant.name) {
+            throw std::runtime_error("glTF material variant is missing its name");
+        }
+        // cgltf preserves JSON escapes in strings. Use the JSON codec to decode Unicode pairs.
+        std::string literal{"\""};
+        literal += variant.name;
+        literal += '"';
+        const auto decoded = XOS::Common::ParseJson(literal);
+        const auto* name = decoded ? decoded.GetValue().GetScalar<std::string>() : nullptr;
+        if (!name) {
+            throw std::runtime_error("Invalid glTF material variant name");
+        }
+        names.push_back(*name);
+    }
+    return std::make_shared<Detail::MaterialVariantSet>(std::move(names));
+}
+
+/**
+ * @brief Cache topology-specific mappings by source primitive to share them across scene nodes.
+ */
+using VariantTables =
+    std::map<const cgltf_primitive*, std::shared_ptr<const Detail::PrimitiveMaterialVariants>>;
+
+/**
+ * @brief Bind the primitive's alternatives without replacing its geometry or animation state.
+ * @param file Parsed source holding the canonical material indices.
+ * @param primitive glTF primitive owning the flattened variant-index mappings.
+ * @param materials Decoded glTF surfaces, shared with the primitive's default material path.
+ * @param object Imported drawable whose topology selects the material representation.
+ * @param variants Current load's variant bindings, or null when no names were declared.
+ * @param tables Import-local cache for meshes instantiated by multiple glTF nodes.
+ * @throws std::runtime_error For a missing variant or material, or repeated variant index.
+ */
+template <typename Object>
+void BindMaterialVariants(
+    const cgltf_data&                  file,
+    const cgltf_primitive&             primitive,
+    std::span<const MeshMaterial>      materials,
+    const std::shared_ptr<Object>&     object,
+    Detail::MaterialVariantSet*        variants,
+    VariantTables&                     tables) {
+    if (!primitive.mappings_count) {
+        return;
+    }
+    if (!variants) {
+        throw std::runtime_error("glTF material variant mappings require root-level variants");
+    }
+
+    auto [entry, inserted] = tables.try_emplace(&primitive);
+    if (inserted) {
+        auto table = std::make_shared<Detail::PrimitiveMaterialVariants>();
+        table->original_ = object->material_;
+        table->alternatives_.reserve(primitive.mappings_count);
+        for (const auto& mapping : std::span{primitive.mappings, primitive.mappings_count}) {
+            if (!mapping.material || mapping.variant >= variants->Names().size()) {
+                throw std::runtime_error("Invalid glTF material variant mapping");
+            }
+            const auto& surface = materials[cgltf_material_index(&file, mapping.material)];
+            if constexpr (std::is_same_v<Object, Mesh>) {
+                auto material = surface;
+                AdjustMeshMaterial(primitive, material);
+                table->alternatives_.emplace_back(mapping.variant, std::move(material));
+            } else if constexpr (std::is_same_v<Object, Points>) {
+                table->alternatives_.emplace_back(
+                    mapping.variant, LoadPointsMaterial(primitive, mapping.material, surface));
+            } else {
+                table->alternatives_.emplace_back(
+                    mapping.variant, LoadLineMaterial(mapping.material, surface));
+            }
+        }
+        // Mapping order is arbitrary in glTF. Sort once so a selection can use binary lookup.
+        const auto index = [](const auto& alternative) { return alternative.first; };
+        std::ranges::sort(table->alternatives_, {}, index);
+        if (std::ranges::adjacent_find(table->alternatives_, {}, index) !=
+            table->alternatives_.end()) {
+            throw std::runtime_error("Repeated variant index in a glTF primitive");
+        }
+        entry->second = std::move(table);
+    }
+    variants->Bind(object, entry->second);
 }
 
 /**
@@ -1015,6 +1129,7 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
     Checked(cgltf_parse(&options, bytes.data(), bytes.size(), &parsed), "glTF parsing");
     const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> file(parsed, &cgltf_free);
     const auto                                               utf8 = path.u8string();
+    const auto materialVariants = LoadMaterialVariantSet(*file);
     Detail::LoadMeshoptBuffers(*file, options, reinterpret_cast<const char*>(utf8.c_str()));
 
     std::map<std::pair<std::size_t, TextureColorSpace>, std::shared_ptr<const Texture>> textures;
@@ -1261,6 +1376,7 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
     }
     // Cache immutable geometry by primitive while storing independent animation state by node.
     std::map<const cgltf_primitive*, std::shared_ptr<const Geometry>> geometries;
+    VariantTables                                                     variantTables;
     std::vector<std::shared_ptr<MorphWeights>>                        morphs(nodes.size());
     MeshStandardMaterial                                              defaultStandard;
     defaultStandard.metalness_ = 1;
@@ -1321,22 +1437,27 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
             // that also references a skin. Its inherited node transform is still animated.
             if (isPoints) {
                 auto points = std::make_shared<Points>(
-                    geometry->second, LoadPointsMaterial(primitive, material));
+                    geometry->second, LoadPointsMaterial(primitive, primitive.material, material));
                 if (source.mesh->name) {
                     points->name_ = source.mesh->name;
                 }
                 bindMorphWeights(*points);
+                BindMaterialVariants(
+                    *file, primitive, materials, points, materialVariants.get(), variantTables);
                 node->Add(std::move(points));
                 continue;
             }
             if (geometry->second->IsLine()) {
                 auto line =
-                    std::make_shared<Line>(geometry->second, LoadLineMaterial(primitive, material));
+                    std::make_shared<Line>(
+                        geometry->second, LoadLineMaterial(primitive.material, material));
                 line->depth_write_ = !line->material_.transparent_;
                 if (source.mesh->name) {
                     line->name_ = source.mesh->name;
                 }
                 bindMorphWeights(*line);
+                BindMaterialVariants(
+                    *file, primitive, materials, line, materialVariants.get(), variantTables);
                 node->Add(std::move(line));
                 continue;
             }
@@ -1346,13 +1467,7 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
             } else {
                 mesh = std::make_shared<Mesh>(geometry->second, material);
             }
-            if (auto* standard = mesh->material_.Standard();
-                standard && standard->normal_map_ &&
-                !cgltf_find_accessor(&primitive, cgltf_attribute_type_tangent, 0)) {
-                // The derivative frame follows increasing image rows. Match glTF normal-map Y
-                // for this primitive without changing other meshes that share the texture.
-                standard->normal_scale_.y_ = -standard->normal_scale_.y_;
-            }
+            AdjustMeshMaterial(primitive, mesh->material_);
             bindMorphWeights(*mesh);
             if (source.skin && !geometry->second->SkinVertices().empty()) {
                 mesh->skin_ = skins[cgltf_skin_index(file.get(), source.skin)];
@@ -1364,11 +1479,14 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
                     }
                 }
             }
+            BindMaterialVariants(
+                *file, primitive, materials, mesh, materialVariants.get(), variantTables);
             node->Add(std::move(mesh));
         }
     }
 
     GltfAsset   asset{std::make_shared<Group>(), {}};
+    asset.material_variants_ = materialVariants;
     const auto* scene = file->scene ? file->scene : file->scenes_count ? &file->scenes[0] : nullptr;
     if (scene) {
         if (scene->name) {

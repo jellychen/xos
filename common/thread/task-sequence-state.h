@@ -40,11 +40,27 @@ struct TaskSequenceState {
     const std::uint64_t token_ = AllocateSequenceToken();
 
     // Each pending key also has an owned callback in the parent queue's sequenced task map.
+
+    /**
+     * @brief Queued task keys in the order considered for sequence dispatch.
+     */
     std::set<TaskQueueState::Key> pending_;
-    bool                          running_ = false;
+
+    /**
+     * @brief Whether one callback from the sequence has already been claimed.
+     */
+    bool running_ = false;
 
     // The node is either reserved here or owned by the queue at ready_position_.
-    TaskQueueState::ReadySequences::node_type               reserved_node_;
+
+    /**
+     * @brief Detached ready-index node available for publication without allocating.
+     */
+    TaskQueueState::ReadySequences::node_type reserved_node_;
+
+    /**
+     * @brief Current ready-index position when the sequence is eligible for dispatch.
+     */
     std::optional<TaskQueueState::ReadySequences::iterator> ready_position_;
 
     /**

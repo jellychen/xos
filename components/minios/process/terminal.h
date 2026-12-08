@@ -26,6 +26,12 @@ void BeginTerminalSession(unsigned leader) noexcept;
 void EndTerminalSession() noexcept;
 
 /**
+ * @brief Gets the session controlling the serial console.
+ * @return Session ID or zero when the kernel shell owns the console.
+ */
+[[nodiscard]] unsigned SerialSession() noexcept;
+
+/**
  * @brief Drains available UART bytes into the controlling terminal and rearms RX.
  */
 void ReceiveTerminalInterrupt() noexcept;

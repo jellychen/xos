@@ -66,6 +66,10 @@ private:
      * @brief First and last slot indexes, or kNoTimer for an empty list.
      */
     TimerIndex head_ = kNoTimer;
+
+    /**
+     * @brief Index of the last entry, or the empty-list sentinel.
+     */
     TimerIndex tail_ = kNoTimer;
 };
 

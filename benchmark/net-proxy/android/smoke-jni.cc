@@ -24,7 +24,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_xos_netproxy_smoke_SmokeVpnService
     jint    descriptor) {
     static_cast<void>(serviceClass);
     try {
-        auto device = XOS::NetProxy::VirtualNetwork::AdoptDescriptor(descriptor, "Android VPN");
+        auto device =
+            XOS::NetProxy::AsyncVirtualNetwork::AdoptDescriptor(descriptor, "Android VPN");
         const auto result =
             device ? XOS::NetProxy::Benchmark::ReflectUdpProbe(
                          device.GetValue(), XOS::Common::Deadline::After(std::chrono::seconds(5)))

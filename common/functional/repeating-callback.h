@@ -145,7 +145,15 @@ private:
     }
 
     // Target ownership and the dispatcher for its erased type.
+
+    /**
+     * @brief Shares the bound callable and its captured state across copies.
+     */
     std::shared_ptr<void> target_;
+
+    /**
+     * @brief Type-erased trampoline for invoking the retained callable.
+     */
     R (*invoke_)(void*, Args&&...) = nullptr;
 };
 

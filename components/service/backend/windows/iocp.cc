@@ -6,8 +6,9 @@
 #include "socket-state.h"
 #include "../backend.h"
 
-#include <utility>
+#include <atomic>
 #include <unordered_map>
+#include <utility>
 
 #include <windows.h>
 #include <mstcpip.h>
@@ -253,7 +254,7 @@ public:
     /**
      * @brief Retire one completion, or continue a partially completed stream write.
      * @param timeoutMs Maximum wait in milliseconds.
-     * @param event Receives one fully completed socket operation.
+     * @param event Receives a completed operation or partial write progress.
      * @return Empty on success or timeout, or a queue failure.
      */
     std::error_code Wait(int timeoutMs, IoEvent& event) override {
@@ -264,9 +265,14 @@ public:
             GetQueuedCompletionStatus(port_, &bytes, &id, &request, timeoutMs) != FALSE;
         const DWORD status = completed ? ERROR_SUCCESS : GetLastError();
         if (request == nullptr) {
-            return status == WAIT_TIMEOUT
-                       ? std::error_code{}
-                       : std::error_code(static_cast<int>(status), std::system_category());
+            if (completed) {
+                wake_pending_.store(false, std::memory_order_relaxed);
+                return {};
+            }
+            if (status == WAIT_TIMEOUT) {
+                return {};
+            }
+            return {static_cast<int>(status), std::system_category()};
         }
         --pending_;
         const auto found                         = sockets_.find(id);
@@ -292,7 +298,7 @@ public:
                                    ? SubmitWrite(state)
                                    : std::make_error_code(std::errc::io_error);
                 if (!event.error_) {
-                    event.kind_ = IoEvent::Kind::NONE;
+                    event.kind_ = IoEvent::Kind::WRITE_PROGRESS;
                     return {};
                 }
             }
@@ -306,6 +312,16 @@ public:
             }
         }
         return {};
+    }
+
+    /**
+     * @brief Wake the completion port with a packet that has no socket request.
+     */
+    void Wake() noexcept override {
+        if (!wake_pending_.exchange(true, std::memory_order_relaxed) &&
+            !PostQueuedCompletionStatus(port_, 0, 0, nullptr)) {
+            wake_pending_.store(false, std::memory_order_relaxed);
+        }
     }
 
     /**
@@ -417,6 +433,10 @@ private:
      * @brief Owned I/O completion port.
      */
     HANDLE port_ = nullptr;
+    /**
+     * @brief Whether a wake packet has been posted but not yet consumed.
+     */
+    std::atomic<bool> wake_pending_{false};
     /**
      * @brief Last issued socket identity.
      */

@@ -11,7 +11,7 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Cache GLES uniform locations alongside the standard or clearcoat forward program.
+ * @brief Cache GLES uniform locations for lit and normal-color programs.
  */
 struct GlesLitProgram {
     /**
@@ -35,7 +35,7 @@ struct GlesLitProgram {
     GLint normal_{};
 
     /**
-     * @brief Base location of the packed material parameter array.
+     * @brief Packed material array or the normal-color shader's opacity and flat shading controls.
      */
     GLint material_{};
 

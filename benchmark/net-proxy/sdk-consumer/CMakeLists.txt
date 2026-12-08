@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(NetProxySdkConsumer LANGUAGES CXX)
 
-find_package(XOSNetProxy 0.1 CONFIG REQUIRED)
+find_package(XOSNetProxy 0.2 CONFIG REQUIRED)
 
 enable_testing()
 add_executable(net_proxy_sdk_consumer net-proxy-tests.cc)

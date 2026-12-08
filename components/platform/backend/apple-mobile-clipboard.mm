@@ -145,9 +145,8 @@ NativeObservation ObserveNativeClipboard(SignalStatus signal) {
             return {};
         }
         RequestRevisionRefresh();
-        const auto source = changed && removed && resumed ? ObservationSource::NATIVE
-                                                          : ObservationSource::NATIVE_AND_SAMPLED;
-        return {source, std::move(observation)};
+        // Periodic revision reads reconcile changes when the application misses notifications.
+        return {ObservationSource::NATIVE_AND_SAMPLED, std::move(observation)};
     }
 }
 

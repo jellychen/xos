@@ -13,13 +13,13 @@
 
 namespace XOS::Platform::Internal {
 
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
 /**
- * @brief Checks whether an absolute guest directory is visible to this WASI process.
+ * @brief Checks whether a guest directory is visible to the WebAssembly process.
  * @param path Guest directory supplied by the host environment.
  * @return The owned absolute path or a host access or availability error.
  */
-[[nodiscard]] Result<std::filesystem::path> CheckWasiDirectory(std::filesystem::path path);
+[[nodiscard]] Result<std::filesystem::path> CheckGuestDirectory(std::filesystem::path path);
 #endif
 
 /**

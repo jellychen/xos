@@ -40,11 +40,26 @@ public:
         }
     }
 
-    int   descriptor_ = -1;     ///< Owned close-on-exec descriptor.
-    short mask_       = 0;      ///< Registered poll interest flags.
-    bool  uses_poll_  = false;  ///< True for a fallback registration.
-    bool  one_shot_   = false;  ///< True when claiming the event also removes the watch.
-    PosixIoRunLoop::WatchCallback callback_;  ///< Callback invoked on the owner.
+    /**
+     * @brief Owned close-on-exec descriptor.
+     */
+    int descriptor_ = -1;
+    /**
+     * @brief Registered poll interest flags.
+     */
+    short mask_ = 0;
+    /**
+     * @brief True for a fallback registration.
+     */
+    bool uses_poll_ = false;
+    /**
+     * @brief True when claiming the event also removes the watch.
+     */
+    bool one_shot_ = false;
+    /**
+     * @brief Callback invoked on the owner.
+     */
+    PosixIoRunLoop::WatchCallback callback_;
 };
 
 /**
@@ -195,16 +210,48 @@ struct PosixIoRunLoop::Impl {
     }
 
     // The task queue and kernel wake source live until all producers have stopped.
+
+    /**
+     * @brief Maximum number of concurrently registered descriptors.
+     */
     const std::size_t watch_capacity_;
-    TaskQueue         queue_;
-    Detail::IoPoller  poller_;
+
+    /**
+     * @brief Task queue used for wakeups, deadlines, and cross-thread submissions.
+     */
+    TaskQueue queue_;
+
+    /**
+     * @brief Native readiness backend and its wakeup resources.
+     */
+    Detail::IoPoller poller_;
+
+    /**
+     * @brief Shutdown request shared by the owner and posting threads.
+     */
     std::atomic<bool> quit_{false};
 
     // Watch state belongs exclusively to the dispatch thread.
+
+    /**
+     * @brief Physical thread token captured when the loop is created.
+     */
     const std::uint64_t owning_thread_ = Detail::CurrentThreadToken();
+
+    /**
+     * @brief Active registrations indexed by their opaque watch identifiers.
+     */
     std::map<WatchId, std::shared_ptr<DescriptorWatch>> watches_;
-    WatchId                                             last_id_ = 0;
-    bool                                                running_ = false;
+
+    /**
+     * @brief Most recently issued watch identifier.
+     */
+    WatchId last_id_ = 0;
+
+    /**
+     * @brief Whether the owner thread is currently running the loop.
+     */
+    bool running_ = false;
 };
 
 /**

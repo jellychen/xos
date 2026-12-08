@@ -227,6 +227,11 @@ public:
      */
     [[nodiscard]] Result<bool> HasInputDevice(InputDeviceKind kind) const;
     /**
+     * @brief Reads the active keyboard input source exposed by the operating system.
+     * @return A selected source or an error describing availability or support.
+     */
+    [[nodiscard]] Result<InputMethodStatus> GetInputMethod() const;
+    /**
      * @brief Reads the local Wi-Fi link state.
      * @return The reported network interface status or a platform error.
      */
@@ -292,7 +297,8 @@ public:
      * before a worker is started.
      * @details Keep the handle alive to receive changes. Native notifications can wake a worker
      * before the sampling interval elapses. Cancel the handle before releasing callback captures
-     * that are borrowed.
+     * that are borrowed. Registration requires no focused window. The operating system can limit
+     * what a background process may observe and when it may execute.
      * @see StatusSubscription::Cancel
      */
     [[nodiscard]] Result<StatusSubscription>
@@ -345,6 +351,15 @@ public:
     [[nodiscard]] Result<StatusSubscription> SubscribeInputDevices(
         StatusCallback callback, SubscribeOptions options = {}) const;
     /**
+     * @brief Watches the selected input source and native mode for changes.
+     * @param callback Receives the initial snapshot, changes and errors on the status worker.
+     * @param options Controls periodic reads when the native source is unavailable or incomplete.
+     * @return Owning subscription or a support error.
+     * @details Rapid changes may be coalesced. A localized name change alone is not a switch.
+     */
+    [[nodiscard]] Result<StatusSubscription> SubscribeInputMethod(
+        StatusCallback callback, SubscribeOptions options = {}) const;
+    /**
      * @brief Delivers the local interface snapshot and subsequent changes.
      * @param callback Receives interface inventories and observation errors.
      * @param options Controls fallback sampling.
@@ -380,7 +395,7 @@ public:
      * @param shortcut Key and modifiers to register.
      * @param callback Callable delivered serially on a backend worker when the shortcut fires.
      * @return A move-only registration or an error, including conflicts with existing shortcuts.
-     * @details Register on the main thread of a macOS app with an active application run loop.
+     * @details On macOS the application's main event loop must be running to deliver Carbon events.
      */
     [[nodiscard]] Result<GlobalShortcutSubscription> SubscribeGlobalShortcut(
         GlobalShortcut   shortcut,

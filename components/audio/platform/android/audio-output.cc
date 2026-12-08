@@ -127,7 +127,7 @@ private:
      */
     oboe::Result StartStream(oboe::AudioStreamBuilder& builder) {
         std::shared_ptr<oboe::AudioStream> stream;
-        auto                              status = builder.openStream(stream);
+        auto                               status = builder.openStream(stream);
         if (status != oboe::Result::OK) {
             return status;
         }
@@ -183,10 +183,11 @@ oboe::DataCallbackResult AndroidCallbacks::onAudioReady(
     }
     const auto samples = static_cast<std::size_t>(frames) * kAudioChannelCount;
     if (stream->getFormat() == oboe::AudioFormat::Float) {
-        output_.Render(std::span(static_cast<float*>(data), samples));
+        output_.Mix(std::span(static_cast<float*>(data), samples));
     } else {
-        output_.Render(std::span(static_cast<std::int16_t*>(data), samples));
+        output_.Mix(std::span(static_cast<std::int16_t*>(data), samples));
     }
+    output_.ReportSubmission();
     return oboe::DataCallbackResult::Continue;
 }
 

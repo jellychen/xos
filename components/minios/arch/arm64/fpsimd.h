@@ -61,6 +61,18 @@ void InheritFloatingEnvironment(FpsimdContext& child) noexcept;
  */
 void CaptureFpsimd(FpsimdContext& child) noexcept;
 
+/**
+ * @brief Saves and invalidates the boot CPU's live owner if it is migrating.
+ * @param context Context being assigned to a secondary CPU.
+ */
+void SaveMigratingFpsimd(FpsimdContext& context) noexcept;
+
+/**
+ * @brief Loads a secondary CPU's register bank without touching the boot CPU's owner.
+ * @param context Saved context selected by the boot scheduler.
+ */
+void InstallFpsimd(const FpsimdContext& context) noexcept;
+
 }  // namespace XOS::MiniOS::Detail
 
 #endif

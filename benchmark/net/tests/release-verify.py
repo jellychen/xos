@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--http-api", type=Path)
+    parser.add_argument("--ssdp", type=Path)
     parser.add_argument("binaries", nargs="*", type=Path)
     args = parser.parse_args()
     fixture_dir = Path(__file__).resolve().parent
@@ -47,13 +48,18 @@ def main():
     ]
     if not args.core:
         suites[1] = ("SMTP, IMAP, POP3, ARP, ICMP and offline PCAP", "protocol-server.py")
-        suites.append(("SSH, SFTP and authenticated SMB2", "secure-transfer-server.py"))
+        secure_transfers = "SSH, SFTP and authenticated SMB2"
+        if "NET_SMB3_TEST_PORT" in os.environ:
+            secure_transfers += ", plus encrypted SMB3"
+        suites.append((secure_transfers, "secure-transfer-server.py"))
     if len(args.binaries) != len(suites):
         print(f"Expected {len(suites)} Net protocol test binaries", file=sys.stderr)
         return 2
     cases = [(name, fixture, binary, []) for (name, fixture), binary in zip(suites, args.binaries)]
     if args.http_api:
         cases.insert(0, ("HTTP request methods and JSON", "http-server.py", args.http_api, ["--requests-only"]))
+    if args.ssdp:
+        cases.append(("SSDP discovery", "ssdp-server.py", args.ssdp, []))
     env = dict(os.environ, NET_REQUIRE_TLS="1", NET_REQUIRE_TLS_TRANSPORT="1")
     if not args.core:
         env["NET_REQUIRE_IPV6"] = "1"

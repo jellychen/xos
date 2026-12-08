@@ -17,7 +17,16 @@
 #if defined(XOS_NET_PROXY_TEST_POSIX)
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+#endif
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 namespace {
@@ -55,8 +64,21 @@ public:
     /**
      * @brief Set the packet returned by reads.
      * @param packet Borrowed immutable data that outlives the device.
+     * @param readiness Optional borrowed Windows test event.
      */
-    explicit TestDevice(std::span<const std::byte> packet = kPacket) noexcept : packet_(packet) {
+    explicit TestDevice(
+        std::span<const std::byte> packet    = kPacket,
+        std::intptr_t              readiness = -1) noexcept
+        : packet_(packet), readiness_(readiness) {
+    }
+
+    /**
+     * @brief Report the optional Windows test event supplied by the caller.
+     * @param write Select the direction that has no readiness event.
+     * @return Borrowed read event, or -1.
+     */
+    std::intptr_t GetReadinessSource(bool write) const noexcept override {
+        return write ? -1 : readiness_;
     }
 
     /**
@@ -76,6 +98,12 @@ public:
     Result<std::size_t> ReadPacket(std::span<std::byte> buffer, Deadline deadline) noexcept
         override {
         static_cast<void>(deadline);
+#if defined(_WIN32)
+        if (readiness_ != -1 &&
+            WaitForSingleObject(reinterpret_cast<HANDLE>(readiness_), 0) != WAIT_OBJECT_0) {
+            return Result<std::size_t>::Failure(std::make_error_code(std::errc::timed_out));
+        }
+#endif
         if (buffer.size() < packet_.size()) {
             return Result<std::size_t>::Failure(std::make_error_code(std::errc::message_size));
         }
@@ -104,6 +132,11 @@ private:
      * @brief Borrowed input for every read.
      */
     std::span<const std::byte> packet_;
+
+    /**
+     * @brief Native test event, when a fixture exercises Windows dispatch.
+     */
+    std::intptr_t readiness_;
 
     /**
      * @brief Whether the successful write has already occurred.
@@ -272,6 +305,94 @@ void TestProxyValidation() {
 }
 
 #if defined(XOS_NET_PROXY_TEST_POSIX)
+/**
+ * @brief Exercise split-phase dispatch, independent deadlines, cancellation and fd ownership.
+ */
+void TestAsyncDescriptor() {
+    std::array<int, 2> sockets{};
+    Expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets.data()) == 0, "async socketpair failed");
+    {
+        auto opened = AsyncVirtualNetwork::AdoptDescriptor(sockets[0]);
+        Expect(static_cast<bool>(opened), "async descriptor adoption failed");
+        auto&                           channel = opened.GetValue();
+        std::array<std::byte, 64>       storage{};
+        std::array<PacketReadSlot, 1>   slots{{{.buffer_ = storage}}};
+        const std::array<PacketView, 1> packets{kPacket};
+        Expect(static_cast<bool>(channel.SubmitRead(slots)), "async read submission failed");
+        const auto duplicate = channel.SubmitRead(slots);
+        Expect(
+            !duplicate && duplicate.GetError() == std::errc::device_or_resource_busy,
+            "async channel lost an existing read");
+        const auto idle = channel.Dispatch(Deadline::After(std::chrono::milliseconds(3)));
+        Expect(!idle.read_ && !idle.write_, "dispatch expiry altered the read deadline");
+        Expect(
+            write(sockets[1], kPacket.data(), kPacket.size()) == 20, "async fixture send failed");
+        Expect(static_cast<bool>(channel.SubmitWrite(packets)), "async send submission failed");
+        Expect(
+            recv(sockets[1], storage.data(), storage.size(), MSG_DONTWAIT) == -1,
+            "submission sent a packet before dispatch");
+        const auto ready = channel.Dispatch();
+        Expect(
+            ready.read_ && *ready.read_ && ready.read_->GetValue() == 1 &&
+                std::ranges::equal(slots[0].GetPacket(), kPacket) && ready.write_ &&
+                ready.write_->packets_written_ == 1 && !ready.write_->error_,
+            "async dispatch did not complete both directions");
+
+        Expect(
+            static_cast<bool>(channel.SubmitRead(slots)) &&
+                static_cast<bool>(channel.SubmitWrite(packets)),
+            "async channel could not reuse its slots");
+        channel.CancelRead();
+        channel.CancelWrite();
+        const auto cancelled = channel.Dispatch();
+        Expect(
+            cancelled.read_ && !*cancelled.read_ &&
+                cancelled.read_->GetError() == std::errc::operation_canceled && cancelled.write_ &&
+                cancelled.write_->packets_written_ == 0 &&
+                cancelled.write_->error_ == std::errc::operation_canceled,
+            "async cancellation did not complete exactly the queued operations");
+        const auto drained = channel.Dispatch();
+        Expect(!drained.read_ && !drained.write_, "async cancellation completed twice");
+
+        Expect(
+            static_cast<bool>(
+                channel.SubmitRead(slots, Deadline::After(std::chrono::milliseconds(3)))),
+            "async timeout submission failed");
+        const auto timed = channel.Dispatch(Deadline::After(std::chrono::milliseconds(80)));
+        Expect(
+            timed.read_ && !*timed.read_ && timed.read_->GetError() == std::errc::timed_out,
+            "async read deadline did not expire");
+
+        // A separate process sends to the socket while the parent is in epoll or kqueue.
+        const auto deadline = Deadline::After(std::chrono::milliseconds(750));
+        Expect(
+            static_cast<bool>(channel.SubmitRead(slots, deadline)), "async wait submission failed");
+        const auto peer = fork();
+        Expect(peer != -1, "async fixture process creation failed");
+        if (peer == 0) {
+            const timespec delay{0, 20'000'000};
+            nanosleep(&delay, nullptr);
+            _exit(write(sockets[1], kPacket.data(), kPacket.size()) == 20 ? 0 : 1);
+        }
+        const auto delivered = channel.Dispatch(deadline);
+        int        status    = 0;
+        Expect(
+            waitpid(peer, &status, 0) == peer && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "async fixture process failed");
+        Expect(
+            delivered.read_ && *delivered.read_ && delivered.read_->GetValue() == 1,
+            "kernel readiness did not wake asynchronous dispatch");
+        const auto stats = channel.GetTrafficStats();
+        Expect(
+            stats.packets_from_system_ == 2 && stats.bytes_from_system_ == 40 &&
+                stats.packets_to_system_ == 1 && stats.bytes_to_system_ == 20,
+            "async traffic counters included cancelled or timed out operations");
+        Expect(static_cast<bool>(channel.SubmitRead(slots)), "read before teardown failed");
+    }
+    Expect(fcntl(sockets[0], F_GETFD) == -1, "closing async channel leaked its descriptor");
+    static_cast<void>(close(sockets[1]));
+}
+
 /**
  * @brief Verify batch boundaries, error isolation and ordering on real private datagram sockets.
  */
@@ -482,6 +603,53 @@ void TestDescriptor() {
 }
 #endif
 
+#if defined(_WIN32)
+/**
+ * @brief Signal a read event from a native system timer.
+ * @param context Borrowed event handle.
+ */
+void CALLBACK SignalRead(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) {
+    SetEvent(static_cast<HANDLE>(context));
+}
+
+/**
+ * @brief Verify that a signal arriving during Dispatch wakes the IOCP consumer.
+ */
+void TestAsyncWindowsEvent() {
+    const auto event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    Expect(event != nullptr, "async event creation failed");
+    const auto timer = CreateThreadpoolTimer(SignalRead, event, nullptr);
+    Expect(timer != nullptr, "async timer creation failed");
+    {
+        auto device = VirtualNetwork::Adopt(
+            std::make_unique<TestDevice>(kPacket, reinterpret_cast<std::intptr_t>(event)));
+        Expect(static_cast<bool>(device), "Windows event device adoption failed");
+        auto opened = AsyncVirtualNetwork::Adopt(std::move(device).GetValue());
+        Expect(static_cast<bool>(opened), "IOCP channel adoption failed");
+        std::array<std::byte, 64>     storage{};
+        std::array<PacketReadSlot, 1> slots{{{.buffer_ = storage}}};
+        auto&                         channel = opened.GetValue();
+        Expect(static_cast<bool>(channel.SubmitRead(slots)), "IOCP read submission failed");
+        const auto pending = channel.Dispatch(Deadline::After(std::chrono::milliseconds(2)));
+        Expect(!pending.read_, "IOCP dispatched an unsignalled event");
+        // A relative timeout of 100 ms ensures the notification follows the event-queue wait.
+        ULARGE_INTEGER ticks{};
+        ticks.QuadPart = static_cast<ULONGLONG>(-1'000'000LL);
+        FILETIME due{ticks.LowPart, ticks.HighPart};
+        SetThreadpoolTimer(timer, &due, 0, 0);
+        const auto ready = channel.Dispatch(Deadline::After(std::chrono::milliseconds(750)));
+        Expect(
+            ready.read_ && *ready.read_ && ready.read_->GetValue() == 1 &&
+                std::ranges::equal(slots[0].GetPacket(), kPacket),
+            "IOCP event did not dispatch a packet");
+    }
+    SetThreadpoolTimer(timer, nullptr, 0, 0);
+    WaitForThreadpoolTimerCallbacks(timer, TRUE);
+    CloseThreadpoolTimer(timer);
+    CloseHandle(event);
+}
+#endif
+
 }  // namespace
 
 /**
@@ -496,9 +664,16 @@ int main() {
 #if defined(XOS_NET_PROXY_TEST_POSIX)
     TestDescriptor();
     TestDescriptorBatch();
+#if defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
+    defined(__OpenBSD__) || defined(__DragonFly__)
+    TestAsyncDescriptor();
+#endif
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
     TestLinuxBatchBackpressure();
 #endif
+#endif
+#if defined(_WIN32)
+    TestAsyncWindowsEvent();
 #endif
     std::cout << "net-proxy tests passed\n";
     return 0;

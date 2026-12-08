@@ -39,11 +39,23 @@ target("audio")
     end
 
     if ffmpeg_root ~= "" then
-        add_sysincludedirs(path.join(ffmpeg_root, "include"))
-        add_linkdirs(path.join(ffmpeg_root, "lib"), {public = true})
+        -- Keep /usr/include in the compiler's default order for libc include_next wrappers.
+        if not (is_plat("linux", "bsd") and path.absolute(ffmpeg_root) == "/usr") then
+            add_sysincludedirs(path.join(ffmpeg_root, "include"))
+            add_linkdirs(path.join(ffmpeg_root, "lib"), {public = true})
+            if is_plat("macosx", "linux", "bsd") then
+                add_rpathdirs(path.join(ffmpeg_root, "lib"), {public = true})
+            end
+        end
         add_links("avformat", "avcodec", "swresample", "avutil", {public = true})
-        if is_plat("macosx", "linux", "bsd") then
-            add_rpathdirs(path.join(ffmpeg_root, "lib"), {public = true})
+        local extra_links = get_config("audio_ffmpeg_links") or ""
+        if extra_links ~= "" then
+            add_links(extra_links:split(","), {public = true})
+        end
+        -- Static SDKs can pull zlib through bundled codecs even when playing only audio.
+        if is_plat("macosx", "iphoneos", "appletvos", "applexros", "watchos", "android") and
+           os.isfile(path.join(ffmpeg_root, "lib", "libavcodec.a")) then
+            add_syslinks("z", {public = true})
         end
     elseif not explicit_audio_sdk then
         add_packages("ffmpeg", {public = true})

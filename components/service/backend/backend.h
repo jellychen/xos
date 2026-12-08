@@ -15,8 +15,8 @@ namespace XOS::Service::Detail {
 
 /**
  * @brief Owns sockets and drives one read and one write at a time per socket.
- * @details All calls run on the event loop thread. Each successful submission produces exactly
- *          one event unless the socket is closed. Socket IDs are never reused during its lifetime.
+ * @details Except for Wake, calls run on the event loop thread. Each successful submission produces
+ *          exactly one event unless the socket is closed. Socket IDs are never reused.
  */
 class Backend {
 public:
@@ -53,12 +53,18 @@ public:
     virtual std::error_code Write(std::uintptr_t id, std::string&& data) = 0;
 
     /**
-     * @brief Wait for one completion or for the supplied time to expire.
+     * @brief Wait for a completion, partial write progress or the supplied timeout.
      * @param timeoutMs Nonnegative wait in milliseconds.
      * @param event Output operation, reset by the caller before every wait.
      * @return Error if the event queue itself failed.
      */
     virtual std::error_code Wait(int timeoutMs, IoEvent& event) = 0;
+
+    /**
+     * @brief Interrupt a current or upcoming wait without dispatching a socket operation.
+     * @details May be called from any thread while the backend is alive.
+     */
+    virtual void Wake() noexcept = 0;
 
     /**
      * @brief Close a socket and discard subsequent completions for it.

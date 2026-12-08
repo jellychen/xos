@@ -1,12 +1,13 @@
 /**
  * @file async-worker.h
- * @brief Submits diagnostic jobs to reusable background workers.
+ * @brief Shares probe admission and completion contracts with compatibility callers.
  */
 
 #ifndef XOS_LINK_PROBE_ASYNC_WORKER_H
 #define XOS_LINK_PROBE_ASYNC_WORKER_H
 
 #include "result.h"
+#include "options.h"
 
 #include <common/thread/stop-token.h>
 
@@ -15,59 +16,39 @@
 #include <functional>
 #include <future>
 #include <optional>
+#include <string_view>
 
 namespace XOS::LinkProbe::Detail {
 
 /**
- * @brief A diagnostic that observes the worker's shutdown token.
+ * @brief Internal completion handler invoked after the reactor slot is returned.
+ * @details The handler runs on the reactor for admitted operations and must be nonblocking and
+ * nonthrowing.
  */
-using DiagnosticJob = std::function<Result(XOS::Common::StopToken)>;
+using DiagnosticCompletion = std::function<void(Result&&, std::exception_ptr)>;
 
 /**
- * @brief Internal completion handler invoked after the worker slot is returned.
- * @details The handler receives a borrowed result and must not throw.
+ * @brief Submit a diagnostic to the readiness loop, resolving hostnames when required.
+ * @param host Borrowed hostname or address copied before dispatch.
+ * @param options Probe settings.
+ * @param stop Caller cancellation token.
+ * @param completion Non-throwing terminal handler.
+ * @param immediate Whether to require an immediately available active slot.
+ * @param deadline Absolute deadline for resolution and all probe samples.
+ * @return Empty on admission or the reason admission failed.
  */
-using DiagnosticCompletion = std::function<void(const Result&, std::exception_ptr)>;
+[[nodiscard]] std::optional<Status> TrySubmitProbe(
+    std::string_view                      host,
+    const Options&                        options,
+    XOS::Common::StopToken                stop,
+    DiagnosticCompletion                  completion,
+    bool                                  immediate = false,
+    std::chrono::steady_clock::time_point deadline  = std::chrono::steady_clock::time_point::max());
 
 /**
- * @brief Upper bound on active workers for the process.
- */
-inline constexpr unsigned kDiagnosticWorkers = 4;
-
-/**
- * @brief Maximum number of queued requests in addition to the active workers.
+ * @brief Maximum number of queued requests in addition to the active probe slots.
  */
 inline constexpr std::size_t kDiagnosticQueueLimit = 256;
-
-/**
- * @brief Queue a diagnostic for one of the shared workers.
- * @param job Owned diagnostic invocation.
- * @param stop Caller cancellation while the invocation is queued.
- * @return Future that can be released independently of the job.
- * @throws std::system_error If the workers cannot be started.
- * @throws std::bad_alloc If the job cannot be queued.
- */
-[[nodiscard]] std::future<Result> QueueDiagnostic(
-    DiagnosticJob          job,
-    XOS::Common::StopToken stop = {});
-
-/**
- * @brief Reserve an available worker without queueing behind another diagnostic.
- * @param job Owned diagnostic invocation.
- * @param completion Owned handler called only for an admitted job.
- * @return Empty on admission, or the status that prevented admission.
- */
-[[nodiscard]] std::optional<Status> TryStartDiagnostic(
-    DiagnosticJob        job,
-    DiagnosticCompletion completion = {});
-
-/**
- * @brief Admit an immediate diagnostic after its platform backend has initialized.
- * @param job Owned diagnostic invocation.
- * @param completion Owned completion handler for an admitted job.
- * @return True when the pool can run the job without waiting for another diagnostic.
- */
-[[nodiscard]] bool TryQueueDiagnostic(DiagnosticJob job, DiagnosticCompletion completion);
 
 }  // namespace XOS::LinkProbe::Detail
 

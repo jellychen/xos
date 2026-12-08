@@ -4,6 +4,9 @@
  */
 
 #include "abi/syscall.h"
+#include "abi/futex.h"
+#include "user/display.h"
+#include "user/thread-word.h"
 #include "abi/signal.h"
 #include "abi/poll.h"
 #include "abi/time.h"
@@ -20,6 +23,8 @@
 #include "user/include/signal.h"
 #include "user/include/spawn.h"
 #include "user/include/stdio.h"
+#include "user/include/stdlib.h"
+#include "user/include/sys/ioctl.h"
 #include "user/include/sys/mman.h"
 #include "user/include/sys/select.h"
 #include "user/include/sys/socket.h"
@@ -915,6 +920,69 @@ extern "C" int fstatat(int dirfd, const char* path, struct stat* output, int fla
 }
 
 /**
+ * @brief Creates a symbolic link in the current directory or an absolute pathname.
+ * @param target Literal link target.
+ * @param path Name of the link to create.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int symlink(const char* target, const char* path) noexcept {
+    return symlinkat(target, AT_FDCWD, path);
+}
+
+/**
+ * @brief Creates a link with a directory-relative destination.
+ * @param target Literal link target.
+ * @param dirfd Directory descriptor or AT_FDCWD.
+ * @param path Name of the link to create.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int symlinkat(const char* target, int dirfd, const char* path) noexcept {
+    return static_cast<int>(PosixResult(Invoke(
+        Syscall::SYMLINKAT,
+        reinterpret_cast<uintptr_t>(target),
+        dirfd,
+        reinterpret_cast<uintptr_t>(path))));
+}
+
+/**
+ * @brief Copies a literal link target.
+ * @param path Symbolic link pathname.
+ * @param output Writable buffer.
+ * @param capacity Maximum byte count.
+ * @return Copied bytes or -1 with errno set.
+ */
+extern "C" ssize_t readlink(const char* path, char* output, size_t capacity) noexcept {
+    return readlinkat(AT_FDCWD, path, output, capacity);
+}
+
+/**
+ * @brief Copies a literal link target from a directory-relative name.
+ * @param dirfd Open directory descriptor or AT_FDCWD.
+ * @param path Symbolic link pathname.
+ * @param output Writable buffer.
+ * @param capacity Maximum byte count.
+ * @return Copied bytes or -1 with errno set.
+ */
+extern "C" ssize_t readlinkat(int dirfd, const char* path, char* output, size_t capacity) noexcept {
+    return PosixResult(Invoke(
+        Syscall::READLINKAT,
+        dirfd,
+        reinterpret_cast<uintptr_t>(path),
+        reinterpret_cast<uintptr_t>(output),
+        capacity));
+}
+
+/**
+ * @brief Retrieves metadata of the named entry itself.
+ * @param path NUL-terminated pathname.
+ * @param output Writable stat record.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int lstat(const char* path, struct stat* output) noexcept {
+    return fstatat(AT_FDCWD, path, output, AT_SYMLINK_NOFOLLOW);
+}
+
+/**
  * @brief Removes an entry relative to a directory descriptor.
  * @param dirfd Directory descriptor or AT_FDCWD.
  * @param path Target pathname.
@@ -1452,6 +1520,126 @@ extern "C" pid_t setsid() noexcept {
     return static_cast<pid_t>(PosixResult(Invoke(Syscall::SETSID)));
 }
 
+/**
+ * @brief Sends a terminal control request to a descriptor.
+ * @param fd Terminal descriptor.
+ * @param request Ioctl number. An additional argument depends on the request.
+ * @return Request result or -1 with errno set.
+ */
+extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
+    using namespace XOS::MiniOS::Abi;
+    uintptr_t value = 0;
+    va_list   arguments;
+    va_start(arguments, request);
+    switch (request) {
+    case kTtySetControlling:
+    case kTtyPtyPeer:
+    case kTcBreak:
+    case kTcFlush:           value = static_cast<unsigned>(va_arg(arguments, int)); break;
+    case kTcGet:
+    case kTcSet:
+    case kTcSetDrain:
+    case kTcSetFlush:
+        value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct termios*));
+        break;
+    case kTtyGetSize:
+    case kTtySetSize:
+        value = reinterpret_cast<uintptr_t>(va_arg(arguments, struct winsize*));
+        break;
+    case kTtyGetGroup:
+    case kTtySetGroup:
+    case kTtyGetSession:
+    case kTtyBytes:
+    case kTtyPtyLock:    value = reinterpret_cast<uintptr_t>(va_arg(arguments, int*)); break;
+    case kTtyPtyNumber:  value = reinterpret_cast<uintptr_t>(va_arg(arguments, unsigned*)); break;
+    default:             break;
+    }
+    va_end(arguments);
+    return static_cast<int>(PosixResult(Invoke(Syscall::TERMINAL, fd, request, value)));
+}
+
+/**
+ * @brief Opens a fresh pseudoterminal master.
+ * @param flags File status flags such as O_RDWR and O_NOCTTY.
+ * @return Master descriptor or -1 with errno set.
+ */
+extern "C" int posix_openpt(int flags) noexcept {
+    const int fd = open("/dev/ptmx", flags);
+    if (fd < 0 && errno == ENOSPC) {
+        errno = EAGAIN;
+    }
+    return fd;
+}
+
+/**
+ * @brief Verifies the master descriptor. Access to the slave is set on creation.
+ * @param fd Master descriptor.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int grantpt(int fd) noexcept {
+    unsigned number;
+    return ioctl(fd, TIOCGPTN, &number);
+}
+
+/**
+ * @brief Unlocks a pseudoterminal slave so that it can be opened.
+ * @param fd Master descriptor.
+ * @return Zero or -1 with errno set.
+ */
+extern "C" int unlockpt(int fd) noexcept {
+    int locked = 0;
+    return ioctl(fd, TIOCSPTLCK, &locked);
+}
+
+/**
+ * @brief Returns the pathname of the master descriptor's slave.
+ * @param fd Master descriptor.
+ * @param buffer Writable pathname buffer.
+ * @param size Buffer bytes.
+ * @return Zero or a positive errno value.
+ */
+extern "C" int ptsname_r(int fd, char* buffer, size_t size) noexcept {
+    unsigned number;
+    if (ioctl(fd, TIOCGPTN, &number) != 0) {
+        return errno;
+    }
+    constexpr char prefix[] = "/dev/pts/";
+    char           digits[10];
+    size_t         count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + number % 10);
+        number /= 10;
+    } while (number != 0);
+    if (buffer == nullptr || size < sizeof(prefix) + count) {
+        return ERANGE;
+    }
+    size_t offset = 0;
+    while (offset < sizeof(prefix) - 1) {
+        buffer[offset] = prefix[offset];
+        ++offset;
+    }
+    while (count != 0) {
+        buffer[offset++] = digits[--count];
+    }
+    buffer[offset] = '\0';
+    return 0;
+}
+
+/**
+ * @brief Returns the slave pathname using storage valid until the next call.
+ * @param fd Master descriptor.
+ * @return Pathname or null with errno set.
+ */
+extern "C" char* ptsname(int fd) noexcept {
+    static char path[sizeof("/dev/pts/") + 10];
+    const int   error = ptsname_r(fd, path, sizeof(path));
+    if (error != 0) {
+        errno = error;
+        return nullptr;
+    }
+    return path;
+}
+
 static_assert(sizeof(termios) == sizeof(XOS::MiniOS::Abi::TerminalAttributes));
 
 /**
@@ -1558,3 +1746,111 @@ extern "C" pid_t tcgetsid(int fd) noexcept {
         reinterpret_cast<uintptr_t>(&session)));
     return result == 0 ? session : -1;
 }
+
+namespace XOS::MiniOS::User {
+
+/**
+ * @brief Parks on a private word with an optional absolute expiration.
+ * @param word Naturally aligned user word.
+ * @param expected Value to compare before sleeping.
+ * @param deadline Absolute expiration time, or null.
+ * @param clock Clock of the optional deadline.
+ * @return Zero or a positive error number.
+ */
+int WaitThreadWord(
+    const uint32_t* word,
+    uint32_t expected,
+    const timespec* deadline,
+    clockid_t clock) noexcept {
+    const unsigned operation = Abi::kFutexWaitBitset | Abi::kFutexPrivate |
+                               (clock == CLOCK_REALTIME ? Abi::kFutexRealtime : 0);
+    return static_cast<int>(-Invoke(
+        Abi::Syscall::FUTEX,
+        reinterpret_cast<uintptr_t>(word),
+        operation,
+        expected,
+        reinterpret_cast<uintptr_t>(deadline),
+        0,
+        UINT32_MAX));
+}
+
+/**
+ * @brief Wakes up to count threads parked on this word in the current process.
+ * @param word Naturally aligned user word.
+ * @param count Maximum number of threads to wake.
+ */
+void WakeThreadWord(const uint32_t* word, unsigned count) noexcept {
+    static_cast<void>(Invoke(
+        Abi::Syscall::FUTEX,
+        reinterpret_cast<uintptr_t>(word),
+        Abi::kFutexWake | Abi::kFutexPrivate,
+        count));
+}
+
+/**
+ * @brief Opens the exclusive desktop session and reads its geometry.
+ * @param width Writable width result.
+ * @param height Writable height result.
+ * @return True when the caller owns the graphical devices.
+ */
+bool AcquireDisplay(int& width, int& height) noexcept {
+    const int64_t dimensions = PosixResult(Invoke(Abi::Syscall::DISPLAY_ACQUIRE));
+    if (dimensions < 0) {
+        return false;
+    }
+    width  = static_cast<int>(dimensions >> 32);
+    height = static_cast<int>(dimensions & 0xffffffff);
+    return true;
+}
+
+/**
+ * @brief Submits a rectangular change to the framebuffer.
+ * @param pixels Borrowed pixels with a stride equal to the region width.
+ * @param region Target rectangle.
+ * @return True when the display accepted all rows.
+ */
+bool PresentPixels(const uint32_t* pixels, const Abi::DisplayRegion& region) noexcept {
+    return PosixResult(Invoke(
+               Abi::Syscall::DISPLAY_PRESENT,
+               reinterpret_cast<uintptr_t>(pixels),
+               reinterpret_cast<uintptr_t>(&region))) == 0;
+}
+
+/**
+ * @brief Waits for keyboard and pointer events.
+ * @param events Writable event array.
+ * @param capacity Maximum events to fetch.
+ * @param wakeFd Optional read descriptor whose readiness also resumes this call.
+ * @return Received event count, zero when output is ready, or -1 with errno set.
+ */
+int ReadDisplayInput(Detail::InputEvent* events, unsigned capacity, int wakeFd) noexcept {
+    const uint64_t watched = wakeFd < 0 ? 0 : static_cast<uint64_t>(wakeFd) + 1;
+    return static_cast<int>(PosixResult(Invoke(
+        Abi::Syscall::DISPLAY_INPUT, reinterpret_cast<uintptr_t>(events), capacity, watched)));
+}
+
+/**
+ * @brief Waits for input or activity on any watched output descriptor.
+ * @param events Writable event array.
+ * @param capacity Maximum input events to receive.
+ * @param wakeFds Borrowed output descriptors, valid until the call returns.
+ * @param wakeCount Number of descriptors, or zero for input only.
+ * @return Event count, zero for ready output, or -1 with errno set.
+ */
+int ReadDisplayInput(
+    Detail::InputEvent* events,
+    unsigned            capacity,
+    const int*          wakeFds,
+    unsigned            wakeCount) noexcept {
+    if (wakeCount == 0) {
+        return ReadDisplayInput(events, capacity);
+    }
+    return static_cast<int>(PosixResult(Invoke(
+        Abi::Syscall::DISPLAY_INPUT,
+        reinterpret_cast<uintptr_t>(events),
+        capacity,
+        reinterpret_cast<uintptr_t>(wakeFds),
+        wakeCount)));
+}
+
+}  // namespace XOS::MiniOS::User

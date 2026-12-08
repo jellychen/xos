@@ -549,22 +549,22 @@ std::optional<TaskQueue::TimePoint> TaskQueue::NextDeadline() const noexcept {
  * @brief Stop accepting work and leave currently ready tasks to drain.
  */
 void TaskQueue::Close() {
-    CloseImpl(false);
+    CloseState(state_, false);
 }
 
 /**
  * @brief Stop accepting work and cancel all tasks that have not been claimed.
  */
 void TaskQueue::CloseAndDiscard() {
-    CloseImpl(true);
+    CloseState(state_, true);
 }
 
 /**
  * @brief Publish a close policy before destroying callbacks outside the lock.
+ * @param state Queue retained until canceled captures have been released.
  * @param discardReady True to discard ready tasks as well as future work.
  */
-void TaskQueue::CloseImpl(bool discardReady) {
-    const auto state = state_;
+void TaskQueue::CloseState(std::shared_ptr<Detail::TaskQueueState> state, bool discardReady) {
     {
         const std::lock_guard lock(state->mutex_);
         if (state->closed_after_ && (!discardReady || state->discard_ready_)) {

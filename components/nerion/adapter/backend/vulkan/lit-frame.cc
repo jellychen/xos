@@ -6,6 +6,7 @@
 #include "lit-frame.h"
 #include "deformation-frame.h"
 #include "../../lit-draw.h"
+#include "../../rect-area-tables.h"
 #include "../../../scene/ibl/specular-integration.h"
 
 #include <algorithm>
@@ -94,7 +95,7 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
                 continue;
             }
             const auto count = deformation ? deformation->InstanceCount(index, end) : 1;
-            if (draw.material_.UsesSurfaceShader()) {
+            if (draw.Material().UsesSurfaceShader()) {
                 material_use_[index] |= count > 1 ? kInstanced : kOrdinary;
             }
             index += count;
@@ -111,7 +112,7 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
     for (const auto& plan : frame.shadow_plans_) {
         for (const auto caster : plan->casters_) {
             // Shadow vertices still read the individual model and authored coverage uniforms.
-            if (draws[caster].material_.UsesSurfaceShader()) {
+            if (draws[caster].Material().UsesSurfaceShader()) {
                 material_use_[caster] |= kOrdinary;
             }
         }
@@ -121,9 +122,12 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
         materialCount += std::popcount(usage);
     }
     const auto stride = Align(sizeof(MaterialBlock), alignment_);
-    // Keep one immutable lookup at the start of each frame slot, outside both dynamic blocks.
+    // Keep the immutable fits before the frame data. Each LTC block remains within 16 KiB.
     const auto& dfg = SpecularIntegrationWords();
-    const auto  lookupBytes = Align(sizeof(dfg), alignment_);
+    const auto& areaTables = RectAreaTables();
+    const auto areaOffset = Align(sizeof(dfg), alignment_);
+    const auto areaStride = Align(sizeof(areaTables.front()), alignment_);
+    const auto lookupBytes = areaOffset + areaTables.size() * areaStride;
     // Dynamic descriptor offsets are 32-bit, including on a 64-bit host.
     constexpr VkDeviceSize limit = std::numeric_limits<std::uint32_t>::max();
     if (frame.lighting_.size() > (limit - lookupBytes) / lighting_stride_) {
@@ -144,11 +148,16 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
         auto buffer = std::make_unique<VulkanBuffer>(
             context_, std::bit_ceil(required), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         std::memcpy(buffer->Bytes().data(), dfg.data(), sizeof(dfg));
+        for (std::size_t index = 0; index < areaTables.size(); ++index) {
+            const auto& words = areaTables[index];
+            std::memcpy(buffer->Bytes().data() + areaOffset + index * areaStride, words.data(),
+                        sizeof(words));
+        }
         if (!descriptor_) {
             if (!pool_) {
                 constexpr std::array sizes{
                     VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 3},
-                    VkDescriptorPoolSize{        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}
+                    VkDescriptorPoolSize{        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}
                 };
                 const VkDescriptorPoolCreateInfo info{
                     .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -172,7 +181,12 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
             VkDescriptorBufferInfo{buffer->buffer_,           0,  sizeof(MaterialBlock)},
             VkDescriptorBufferInfo{buffer->buffer_, lookupBytes,  sizeof(SceneLighting)},
             VkDescriptorBufferInfo{buffer->buffer_,           0,            sizeof(dfg)},
-            VkDescriptorBufferInfo{buffer->buffer_,           0, sizeof(RasterMaterial)}
+            VkDescriptorBufferInfo{buffer->buffer_,           0, sizeof(RasterMaterial)},
+            VkDescriptorBufferInfo{buffer->buffer_, areaOffset, sizeof(areaTables.front())},
+            VkDescriptorBufferInfo{buffer->buffer_, areaOffset + areaStride,
+                sizeof(areaTables.front())},
+            VkDescriptorBufferInfo{buffer->buffer_, areaOffset + 2 * areaStride,
+                sizeof(areaTables.front())}
         };
         std::array<VkWriteDescriptorSet, bindings.size()> writes{};
         for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
@@ -181,8 +195,8 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
                 .dstSet          = descriptor_,
                 .dstBinding      = binding,
                 .descriptorCount = 1,
-                .descriptorType  = binding == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                                                : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+                .descriptorType  = binding == 0 || binding == 1 || binding == 3
+                    ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                 .pBufferInfo     = &bindings[binding]};
         }
         vkUpdateDescriptorSets(context_.device_, writes.size(), writes.data(), 0, nullptr);

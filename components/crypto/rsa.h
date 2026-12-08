@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_RSA_H
 #define XOS_CRYPTO_RSA_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_RSA_CIPHER
 #include "key-object.h"
 #include "rsa-options.h"
 
@@ -60,5 +63,6 @@ PrivateEncrypt(const KeyObject& key, ByteView data, int padding = kRsaPkcs1Paddi
 PublicDecrypt(const KeyObject& key, ByteView data, int padding = kRsaPkcs1Padding);
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

@@ -9,6 +9,7 @@
 
 namespace XOS::Crypto {
 
+#if XOS_CRYPTO_HAS_MAC
 /**
  * @brief Initializes HMAC directly from the managed secret key.
  * @param algorithm Digest algorithm.
@@ -18,7 +19,9 @@ namespace XOS::Crypto {
 Hmac CreateHmac(std::string_view algorithm, const KeyObject& key) {
     return Hmac(algorithm, Detail::KeyAccess::Secret(key));
 }
+#endif
 
+#if XOS_CRYPTO_HAS_CIPHER
 /**
  * @brief Initializes encryption directly from the managed secret key.
  * @param algorithm Cipher name.
@@ -50,5 +53,6 @@ Decipheriv CreateDecipheriv(
     std::optional<std::size_t> tagLength) {
     return Decipheriv(algorithm, Detail::KeyAccess::Secret(key), iv, tagLength);
 }
+#endif
 
 }  // namespace XOS::Crypto

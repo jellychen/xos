@@ -8,7 +8,7 @@
 
 #include <utility>
 
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
 #include <cstdlib>
 #endif
 
@@ -29,15 +29,21 @@
 namespace XOS::Platform {
 namespace {
 
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
 /**
- * @brief Resolves a host-provided home inside the WASI guest filesystem.
- * @return Visible guest home, or an error when the host did not expose it.
+ * @brief Resolves a home inside the guest filesystem.
+ * @return Visible guest home or an error when the runtime did not expose it.
  */
-Result<std::filesystem::path> WasiHome() {
-    const auto* home = std::getenv("HOME");
-    return home && *home ? Internal::CheckWasiDirectory(home)
-                         : Internal::Unavailable("The WASI host has not configured HOME");
+Result<std::filesystem::path> GuestHome() {
+    if (const auto* home = std::getenv("HOME"); home && *home) {
+        return Internal::CheckGuestDirectory(home);
+    }
+#if defined(__EMSCRIPTEN__)
+    // Emscripten creates this directory when it initializes its default filesystem.
+    return Internal::CheckGuestDirectory("/home/web_user");
+#else
+    return Internal::Unavailable("The WASI host has not configured HOME");
+#endif
 }
 
 /**
@@ -46,11 +52,11 @@ Result<std::filesystem::path> WasiHome() {
  * @param appId Validated before adding a scoped application path component.
  * @return A path within a host-exposed base, or a support or access error.
  */
-Result<std::filesystem::path> ResolveWasiDirectory(Directory directory, std::string_view appId) {
+Result<std::filesystem::path> ResolveGuestDirectory(Directory directory, std::string_view appId) {
     const char* variable = nullptr;
     const char* relative = nullptr;
     switch (directory) {
-    case Directory::HOME: return WasiHome();
+    case Directory::HOME: return GuestHome();
     case Directory::DATA:
     case Directory::LOCAL_APP_DATA:
         variable = "XDG_DATA_HOME";
@@ -77,7 +83,7 @@ Result<std::filesystem::path> ResolveWasiDirectory(Directory directory, std::str
 
     const char* configured = std::getenv(variable);
     const bool  hasBase    = configured && *configured;
-    auto        result     = hasBase ? Internal::CheckWasiDirectory(configured) : WasiHome();
+    auto        result     = hasBase ? Internal::CheckGuestDirectory(configured) : GuestHome();
     if (auto* path = std::get_if<std::filesystem::path>(&result)) {
         // The host exposes the base. Application subdirectories can be created by the caller.
         if (!hasBase) {
@@ -159,8 +165,8 @@ public:
         if (directory == Directory::TEMPORARY) {
             return Backend::GetDirectory(directory);
         }
-#if defined(__wasi__)
-        return ResolveWasiDirectory(directory, options_.application_id_);
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+        return ResolveGuestDirectory(directory, options_.application_id_);
 #else
         return Internal::ResolvePosixDirectory(directory, options_.application_id_);
 #endif

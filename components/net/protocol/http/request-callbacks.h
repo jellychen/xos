@@ -6,7 +6,7 @@
 #ifndef NXR_NET_PROTOCOL_HTTP_REQUEST_CALLBACKS_H
 #define NXR_NET_PROTOCOL_HTTP_REQUEST_CALLBACKS_H
 
-#include "../../core/error.h"
+#include "core/error.h"
 #include "response.h"
 
 #include <functional>

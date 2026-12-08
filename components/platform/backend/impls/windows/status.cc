@@ -5,6 +5,7 @@
 
 #include "../../status-internal.h"
 #include "../../pointer-internal.h"
+#include "input-method.h"
 #include "observation.h"
 #include "status-error.h"
 
@@ -213,6 +214,7 @@ ObservationSource WindowsObservationSource(StatusTopic topic) {
     case StatusTopic::CLIPBOARD:
     case StatusTopic::CAMERAS:
     case StatusTopic::INPUT_DEVICES:
+    case StatusTopic::INPUT_METHOD:
     case StatusTopic::USB:
     case StatusTopic::AUDIO_DEVICES:
 #ifdef NXR_WINDOWS_RADIOS
@@ -244,6 +246,7 @@ NativeObservation WindowsObserve(StatusTopic topic, SignalStatus signal) {
     case StatusTopic::AUDIO_DEVICES: return ObserveWindowsAudio(std::move(signal));
     case StatusTopic::WIFI:          return ObserveWindowsWifi(std::move(signal));
     case StatusTopic::NETWORK_INTERFACES: return ObserveWindowsNetworkInterfaces(std::move(signal));
+    case StatusTopic::INPUT_METHOD: return ObserveWindowsInputMethod(std::move(signal));
 #ifdef NXR_WINDOWS_RADIOS
     case StatusTopic::BLUETOOTH: return ObserveWindowsRadio(std::move(signal));
 #endif
@@ -301,9 +304,13 @@ const StatusAdapter& NativeStatusAdapter() {
         .write_clipboard_ = WriteNativeClipboardText,
         .usb_             = ReadNativeUsbStatus,
         .audio_devices_   = ReadNativeAudioDevices,
+        .supports_status_ = [](StatusTopic topic) {
+            return topic != StatusTopic::INPUT_METHOD || HasWindowsInputMethodProvider();
+        },
         .cameras_         = ReadNativeCameras,
         .input_devices_   = ReadNativeInputDevices,
-        .network_interfaces_ = NativeNetworkInterfaceReader()};
+        .network_interfaces_ = NativeNetworkInterfaceReader(),
+        .input_method_        = ReadWindowsInputMethod};
     return adapter;
 }
 

@@ -15,6 +15,13 @@ class Object3D;
 namespace Detail {
 
 /**
+ * @brief Resolve a node's quaternion override or authored Euler XYZ rotation.
+ * @param node Object supplying the two alternative rotation representations.
+ * @return Rotation matrix without translation, scale or a matrix override.
+ */
+[[nodiscard]] glm::mat4 LocalRotation(const Object3D& node);
+
+/**
  * @brief Evaluate an Object3D's explicit matrix or its local translation, rotation, and scale.
  */
 [[nodiscard]] glm::mat4 LocalTransform(const Object3D& node);

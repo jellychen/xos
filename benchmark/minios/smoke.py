@@ -10,13 +10,18 @@ import shlex
 import signal
 import socket
 import subprocess
+import struct
 import sys
 import tempfile
 import time
 
+from python_runtime import check_micropython
+from desktop import check_desktop
+
 
 MINIOS = Path(__file__).resolve().parents[2] / "components" / "minios"
 PROMPT = b"mini> "
+PTY_REPORT = b"pty: allocation, isolation, termios, window signal and hangup OK\r\n"
 
 
 def make(*arguments, capture=False):
@@ -58,6 +63,13 @@ class Console:
             raise AssertionError(f"Expected {expected!r}, got {self.pending!r}")
         del self.pending[:len(expected)]
 
+    def through(self, marker):
+        """Consume firmware output through the first occurrence of a serial marker."""
+        deadline = time.monotonic() + self.timeout
+        while (end := self.pending.find(marker)) < 0:
+            self.receive(deadline, marker)
+        del self.pending[:end + len(marker)]
+
     def line(self):
         """Read one complete line while retaining any following output."""
         deadline = time.monotonic() + self.timeout
@@ -82,6 +94,16 @@ def check_console(console, arch, build):
     """Check boot, repeated IRQ wakes, line handling, storage bounds and page reuse."""
     console.expect(f"MiniOS {arch}\r\n".encode() + PROMPT)
     console.command(b"info", f"arch {arch}\r\n".encode())
+    console.command(b"sleep 0", b"slept\r\n")
+    console.command(b"sleep 60001", b"usage: sleep MILLISECONDS (0-60000)\r\n")
+    for _ in range(2):
+        started = time.monotonic()
+        # Queue a second command while waiting for the timer to verify UART input survives.
+        console.send(b"sleep 120\rinfo\r")
+        console.expect(b"sleep 120\r\nslept\r\n" + PROMPT)
+        if time.monotonic() - started < 0.09:
+            raise RuntimeError("The kernel sleep completed before the timer interval")
+        console.expect(f"info\r\narch {arch}\r\n".encode() + PROMPT)
     console.command(b"mem", b"free pages 16/16\r\n")
     console.command(b"write greetings hello world", b"ok\r\n")
     console.command(b"ls", b"greetings\r\n")
@@ -154,10 +176,58 @@ def check_shell(console, build):
     command(b"echo 'hello | world' > /shell-file")
     command(b"echo after >> /shell-file")
     command(b"cat < /shell-file | wc -c", b"20\r\n")
-    command(b"ls /", b"bin\r\nshell-file\r\n")
-    command(b"ls /bin | wc -c", b"115\r\n")
+    command(b"ls /", b"bin\r\netc\r\nshell-file\r\n")
+    command(b"ls /bin | wc -c", b"128\r\n")
+    command(b"ls /etc", b"resolv.conf\r\nnetwork\r\n")
+    command(b"cat /etc/network", b"unconfigured\r\n")
+    command(b"echo blocked > /etc/resolv.conf", b"sh: echo (errno 30)\r\n")
     command(b"env", b"PATH=/bin\r\nHOME=/\r\n")
     command(b"echo blocked > /bin/new", b"sh: echo (errno 30)\r\n")
+    # Send control keys to the terminal, not directly to the program's process ID.
+    console.send(b"cat | cat\r")
+    console.expect(b"cat | cat\r\n")
+    console.send(b"foreground\n")
+    console.expect(b"foreground\r\n")
+    console.send(b"\x1a")
+    console.expect(b"[1] Stopped  cat | cat\r\nsh$ ")
+    command(b"jobs", b"[1] Stopped  cat | cat\r\n")
+    command(b"bg %1", b"[1] Running  cat | cat\r\n")
+    console.send(b"fg %1\r")
+    console.expect(b"fg %1\r\n")
+    console.send(b"resumed\n")
+    console.expect(b"resumed\r\n")
+    console.send(b"\x03")
+    console.expect(b"sh$ ")
+    command(b"jobs")
+
+    # A trailing ampersand starts a job while leaving the shell in the foreground.
+    console.send(b"cat &\r")
+    console.expect(b"cat &\r\n[1] ")
+    if not console.line().isdigit():
+        raise AssertionError("Expected a process group for the background job")
+    console.expect(b"sh$ ")
+    console.send(b"fg\r")
+    console.expect(b"fg\r\n")
+    console.send(b"from-background\n")
+    console.expect(b"from-background\r\n")
+    console.send(b"\x03")
+    console.expect(b"sh$ ")
+
+    console.send(b"echo discarded")
+    console.expect(b"echo discarded")
+    console.send(b"\x03")
+    console.expect(b"\r\nsh$ ")
+    command(b"echo shell-alive", b"shell-alive\r\n")
+
+    # Waiting on completed background work must retain its result until the shell collects it.
+    console.send(b"echo async > /job-result &\r")
+    console.expect(b"echo async > /job-result &\r\n[1] ")
+    if not console.line().isdigit():
+        raise AssertionError("Expected a group ID for the background writer")
+    console.expect(b"sh$ ")
+    command(b"wait %1")
+    command(b"cat /job-result", b"async\r\n")
+    command(b"jobs")
     command(b"exec /missing", b"sh: /missing (errno 2)\r\n")
     command(b"mkdir workspace")
     command(b"cd workspace")
@@ -264,6 +334,10 @@ def check_external_image(settings, timeout, build):
     runtime = link_elf("runtime", compile_c("runtime"),
                        compile_c("signal-check", "-DMINIOS_NATIVE_POSIX"), simd)
     terminal = link_elf("terminal", compile_c("terminal-check", "-DMINIOS_NATIVE_POSIX"))
+    pty = link_elf("pty-check", compile_c("pty-check", "-DMINIOS_NATIVE_POSIX"))
+    smp = link_elf("smp", compile_c("smp"))
+    links = link_elf("symlink-check", compile_c("symlink-check", "-DMINIOS_NATIVE_POSIX"))
+    filesystem = link_elf("fs-capacity", compile_c("fs-capacity"))
 
     asset = directory / "external-data"
     asset.write_bytes(b"first-page".ljust(4096, b"\x00") + b"second-page\n")
@@ -272,9 +346,39 @@ def check_external_image(settings, timeout, build):
         sys.executable, str(MINIOS / "tools" / "pack-system.py"), str(image),
         "--base", str(directory / "system.img"),
         "--elf", "external", str(program), "--elf", "runtime", str(runtime),
-        "--elf", "terminal", str(terminal),
+        "--elf", "terminal", str(terminal), "--elf", "smp", str(smp),
+        "--elf", "pty-check", str(pty),
+        "--elf", "symlink-check", str(links),
+        "--elf", "fs-capacity", str(filesystem),
         "--file", "external-data", str(asset),
     ], check=True)
+
+    def check_cores(console, cores):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.command(b"cpus", f"online cpus {cores}\r\n".encode())
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        command = f"exec smp {cores}".encode()
+        console.send(command + b"\r")
+        console.expect(command + b"\r\nsmp: concurrent pthreads on distinct CPUs OK\r\n"
+                       b"smp: exec replaced a live multithreaded image\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the SMP pthread probe to exit successfully")
+        console.expect(PROMPT)
+
+    def check_dispatched_cpus(console, cores):
+        console.expect(b"MiniOS arm64\r\n" + PROMPT)
+        console.command(b"cpus", f"online cpus {cores}\r\n".encode())
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        command = f"exec smp scan {cores}".encode()
+        console.send(command + b"\r")
+        console.expect(command + b"\r\nsmp: user instructions ran on every configured CPU\r\n"
+                       b"posix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected the CPU coverage probe to exit successfully")
+        console.expect(PROMPT)
 
     def check(console):
         console.expect(b"MiniOS arm64\r\n" + PROMPT)
@@ -291,6 +395,8 @@ def check_external_image(settings, timeout, build):
         console.expect(b"runtime\r\nruntime: FP/SIMD, timer waits, poll and nonblocking sockets OK\r\n"
                        b"runtime: signal masks, alternate stack, EINTR and SA_RESTART OK\r\n"
                        b"runtime: positioned I/O, file resize and entropy OK\r\nsh$ ")
+        console.send(b"pty-check\r")
+        console.expect(b"pty-check\r\n" + PTY_REPORT + b"sh$ ")
         console.send(b"runtime console\r")
         console.expect(b"runtime console\r\npoll: waiting for UART\r\n")
         console.send(b"q")
@@ -305,6 +411,22 @@ def check_external_image(settings, timeout, build):
         check_terminal(console, b"exec terminal")
 
     boot((*settings, f"SYSTEM_IMAGE={image}"), "run-command", timeout, check)
+    links_disk = directory / "symlink-data.raw"
+    links_disk.write_bytes(bytes(256 * 1024))
+    links_boot = (*settings, "SMP=1", f"SYSTEM_IMAGE={image}", f"DISK={links_disk}")
+    for command, report in (
+        (b"symlink-check", b"symlink: lookup, dangling creation, mount, loops and metadata OK"),
+        (b"symlink-check reload", b"symlink: recovered target and file data after restart"),
+    ):
+        def check_links(console):
+            console.expect(b"MiniOS arm64\r\n" + PROMPT)
+            console.send(b"sh\r")
+            console.expect(b"sh\r\nsh$ ")
+            console.send(command + b"\r")
+            console.expect(command + b"\r\n" + report + b"\r\nsh$ ")
+        boot(links_boot, "run-disk-command", timeout, check_links)
+    print("arm64 symbolic links, pathname resolution and disk recovery: PASS", flush=True)
+
     if hashlib.sha256(kernel.read_bytes()).digest() != before:
         raise AssertionError("Installing an external program changed the kernel image")
 
@@ -319,7 +441,18 @@ def check_external_image(settings, timeout, build):
         console.command(b"sh", b"posix: executable not found\r\n")
 
     boot((*settings, f"SYSTEM_IMAGE={corrupted}"), "run-command", timeout, reject)
-    print("arm64 external ELF, memory, FP/SIMD, sockets and terminal job control: PASS", flush=True)
+    for cores, gic in ((2, 2), (4, 3)):
+        boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", f"GIC={gic}"),
+             "run-command", timeout, lambda console: check_cores(console, cores))
+    print("arm64 SMP: concurrent shared-memory pthreads on GICv2 and GICv3: PASS", flush=True)
+
+    # QEMU virt maps CPU redistributors above 4 GiB once it exhausts the low GICR region.
+    cores = 129
+    boot((*settings, f"SYSTEM_IMAGE={image}", f"SMP={cores}", "GIC=3"),
+         "run-command", max(timeout, 10), lambda console: check_dispatched_cpus(console, cores))
+    print(f"arm64 SMP: all {cores} discovered CPUs online and executing user code: PASS", flush=True)
+    print("arm64 external ELF, memory, FP/SIMD, sockets, PTY and terminal job control: PASS", flush=True)
+    return pty
 
 
 def check_disk(settings, timeout, build):
@@ -350,7 +483,221 @@ def check_disk(settings, timeout, build):
     print("arm64 filesystem recovery and image budget: PASS", flush=True)
 
 
-def check_network(settings, timeout, build):
+def check_large_disk(settings, timeout, build):
+    """Upgrade an original volume, reboot, and recover from a corrupted new generation."""
+    folder = Path(build)
+    legacy = (folder / "smoke-data.raw").read_bytes()
+    disk = folder / "smoke-large-data.raw"
+    disk.write_bytes(legacy)
+    with disk.open("r+b") as volume:
+        volume.truncate(1024 * 1024)
+    settings = (*settings, f"DISK={disk}", f"SYSTEM_IMAGE={folder / 'arm64' / 'expanded.img'}")
+
+    def run(line, reply):
+        def check(console):
+            console.expect(b"MiniOS arm64\r\n" + PROMPT)
+            if line.startswith(b"fs-capacity "):
+                console.send(b"sh\r")
+                console.expect(b"sh\r\nsh$ ")
+                console.send(line + b"\r")
+                console.expect(line + b"\r\n")
+                output = console.line()
+                if output != reply:
+                    raise AssertionError(f"Expected {reply!r}, got {output!r}")
+                console.expect(b"sh$ ")
+            else:
+                console.command(line, reply + b"\r\nposix: status 0, timer preemptions 0\r\n")
+        boot(settings, "run-disk-command", timeout, check)
+
+    def latest_data_byte():
+        with disk.open("rb") as volume:
+            generations = []
+            # The new format reserves the original 290 sectors and uses 519 per slot.
+            for sector in (290, 809):
+                volume.seek(sector * 512)
+                magic, revision = struct.unpack("<8sQ", volume.read(16))
+                if magic == b"MINIOFS2":
+                    generations.append((revision, (sector + 7) * 512))
+            if not generations:
+                raise AssertionError("No version-two commit on the upgraded volume")
+            return max(generations)[1]
+
+    def flip_byte(offset):
+        with disk.open("r+b") as volume:
+            volume.seek(offset)
+            original = volume.read(1)
+            volume.seek(offset)
+            volume.write(bytes([original[0] ^ 0xff]))
+
+    run(b"disk-read", b"disk: loaded snapshot-one")
+    run(b"fs-capacity populate", b"fs-capacity: 128 KiB file, 48 entries and space checks passed")
+    run(b"fs-capacity one", b"fs-capacity: recovered generation one")
+    first = latest_data_byte()
+    flip_byte(first)
+    run(b"disk-read", b"disk: loaded snapshot-one")
+    flip_byte(first)
+    run(b"fs-capacity update", b"fs-capacity: committed generation two")
+    run(b"fs-capacity two", b"fs-capacity: recovered generation two")
+    flip_byte(latest_data_byte())
+    run(b"fs-capacity one", b"fs-capacity: recovered generation one")
+    if disk.read_bytes()[:290 * 512] != legacy[:290 * 512]:
+        raise AssertionError("Version-two commits changed the original snapshot sectors")
+    make(*settings, "size-check")
+    print("arm64 filesystem capacity, version-one migration and version-two recovery: PASS",
+          flush=True)
+
+
+def check_dhcp_timers(build):
+    """Check short leases and rejection paths without wall-clock or a real DHCP server."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "dhcp-state-test"
+    case = Path(__file__).resolve().with_name("dhcp.cc")
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(MINIOS),
+        str(case), str(MINIOS / "net/dhcp.cc"), str(MINIOS / "net/ipv4-config.cc"),
+        "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+    print("arm64 DHCP offer validation, renewal, rebinding and expiration: PASS", flush=True)
+
+
+def check_tcp_stream(build):
+    """Exercise packet ordering, send windows and loss recovery with a deterministic link."""
+    compiler = shlex.split(os.environ.get("HOST_CXX", "c++"))
+    executable = Path(build) / "tcp-state-test"
+    case = Path(__file__).resolve().with_name("tcp.cc")
+    subprocess.run([
+        *compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(MINIOS),
+        str(case), str(MINIOS / "net/tcp.cc"), str(MINIOS / "net/tcp-segment.cc"),
+        str(MINIOS / "net/ipv4-config.cc"), "-o", str(executable),
+    ], check=True)
+    subprocess.run([executable], check=True)
+    print("arm64 TCP reassembly, sliding windows, NewReno and retransmission timers: PASS",
+          flush=True)
+
+
+def wait_ipv4(console, address, mask, router, nameserver):
+    """Wait for the address, route and DNS files to reflect a complete DHCP lease."""
+    console.send(b"sh\r")
+    console.expect(b"sh\r\nsh$ ")
+    deadline = time.monotonic() + console.timeout
+    while time.monotonic() < deadline:
+        console.send(b"cat /etc/network\r")
+        console.expect(b"cat /etc/network\r\n")
+        first = console.line()
+        if first == b"unconfigured":
+            console.expect(b"sh$ ")
+            time.sleep(0.025)
+            continue
+        if first != f"address {address}".encode():
+            raise AssertionError(f"DHCP produced {first!r}, expected {address}")
+        console.expect(f"netmask {mask}\r\nrouter {router}\r\nsh$ ".encode())
+        console.send(b"cat /etc/resolv.conf\r")
+        console.expect(f"cat /etc/resolv.conf\r\nnameserver {nameserver}\r\nsh$ ".encode())
+        console.send(b"exit\r")
+        console.expect(b"exit\r\nposix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("Expected a final preemption count")
+        console.expect(PROMPT)
+        return
+    raise AssertionError("Timed out waiting for the DHCP configuration")
+
+
+def expect_arm64_boot(console, uefi):
+    """Wait for the MiniOS prompt, discarding only the firmware's serial output."""
+    banner = b"MiniOS arm64\r\n"
+    if uefi:
+        console.through(b"MiniOS EFI: entering kernel\r\n")
+        banner += b"boot: UEFI\r\n"
+    console.expect(banner + PROMPT)
+
+
+def check_dhcp_dns(settings, timeout, uefi):
+    """Negotiate a nondefault subnet and resolve a compressed alias over the VirtIO NIC."""
+    network = (
+        "NETWORK_CIDR=172.23.50.0/25", "NETWORK_GATEWAY=172.23.50.1",
+        "NETWORK_DNS=172.23.50.2", "NETWORK_LEASE=172.23.50.21",
+    )
+    name = b"\x06minios\x04test\x00"
+    question = name + struct.pack("!HH", 1, 1)
+
+    with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
+          socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp):
+        udp.bind(("127.0.0.1", 0))
+        tcp.bind(("127.0.0.1", 0))
+        forwards = (f"UDP_PORT={udp.getsockname()[1]}", f"TCP_PORT={tcp.getsockname()[1]}")
+
+    with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as resolver,
+          socket.socket(socket.AF_INET, socket.SOCK_STREAM) as stream_resolver):
+        resolver.bind(("127.0.0.1", 0))
+        resolver.settimeout(timeout)
+        port = resolver.getsockname()[1]
+        stream_resolver.bind(("127.0.0.1", port))
+        stream_resolver.listen(1)
+        stream_resolver.settimeout(timeout)
+
+        def check(console):
+            expect_arm64_boot(console, uefi)
+            wait_ipv4(console, "172.23.50.21", "255.255.255.128", "172.23.50.1", "172.23.50.2")
+            console.send(b"sh\r")
+            console.expect(b"sh\r\nsh$ ")
+            command = f"exec host MiNiOS.test. 172.23.50.1 {port}".encode()
+            console.send(command + b"\r")
+            console.expect(command + b"\r\n")
+            query, peer = resolver.recvfrom(1024)
+            if query[2:12] != struct.pack("!5H", 0x0100, 1, 0, 0, 0) or query[12:] != question:
+                raise AssertionError(f"Unexpected DNS question {query!r}")
+
+            def record(owner, kind, data):
+                return owner + struct.pack("!HHIH", kind, 1, 60, len(data)) + data
+
+            # CNAME RDATA references the second question label. The A owner points back
+            # to the resulting compressed alias. The unrelated A answer must be ignored.
+            reference = b"\xc0\x0c"
+            alias = b"\x04edge\xc0\x13"
+            alias_offset = 12 + len(question) + 12
+            alias_reference = struct.pack("!H", 0xc000 | alias_offset)
+            answers = record(reference, 5, alias)
+            answers += record(b"\x09unrelated\xc0\x13", 1, bytes((192, 0, 2, 99)))
+            answers += record(alias_reference, 1, bytes((192, 0, 2, 42)))
+            response = struct.pack("!5H", 0x8180, 1, 3, 0, 0) + question + answers
+            resolver.sendto(bytes((query[0] ^ 0xff, query[1])) + response, peer)
+            resolver.sendto(query[:2] + response, peer)
+            console.expect(b"192.0.2.42\r\nposix: status 0, timer preemptions 0\r\n" + PROMPT)
+
+            console.send(b"sh\r")
+            console.expect(b"sh\r\nsh$ ")
+            console.send(command + b"\r")
+            console.expect(command + b"\r\n")
+            query, peer = resolver.recvfrom(1024)
+            truncated = struct.pack("!5H", 0x8380, 1, 0, 0, 0) + question
+            resolver.sendto(query[:2] + truncated, peer)
+
+            def read_exact(connection, size):
+                data = bytearray()
+                while len(data) < size:
+                    chunk = connection.recv(size - len(data))
+                    if not chunk:
+                        raise AssertionError("EOF inside a length-framed DNS message")
+                    data.extend(chunk)
+                return data
+
+            connection, _ = stream_resolver.accept()
+            with connection:
+                connection.settimeout(timeout)
+                (size,) = struct.unpack("!H", read_exact(connection, 2))
+                if read_exact(connection, size) != query:
+                    raise AssertionError("TCP resolver received a different DNS question")
+                connection.sendall(struct.pack("!H", len(response) + 2) + query[:2] + response)
+            console.expect(b"192.0.2.42\r\nposix: status 0, timer preemptions 0\r\n" + PROMPT)
+
+
+        launch = "run-uefi-system-command" if uefi else "run-net-command"
+        boot((*settings, *network, *forwards), launch, max(timeout, 15) if uefi else timeout, check)
+    print("arm64 DHCP nondefault subnet, resolver files, DNS CNAME and TCP fallback: PASS", flush=True)
+
+
+def check_network(settings, timeout, uefi):
     """Verify UDP, outbound TCP and inbound TCP using real VirtIO frames."""
 
     def reserve_port(kind):
@@ -360,8 +707,6 @@ def check_network(settings, timeout, build):
 
     udp_port = reserve_port(socket.SOCK_DGRAM)
     tcp_port = reserve_port(socket.SOCK_STREAM)
-    disk = Path(build) / "smoke-data.raw"
-
     def read_to_eof(stream, limit):
         data = bytearray()
         while (part := stream.recv(4096)):
@@ -377,9 +722,11 @@ def check_network(settings, timeout, build):
         outgoing_port = service.getsockname()[1]
 
         def check(console):
-            console.expect(b"MiniOS arm64\r\n" + PROMPT)
+            expect_arm64_boot(console, uefi)
 
-            # Open from the guest before any input on the Ethernet interface primes its ARP cache.
+            wait_ipv4(console, "10.0.2.15", "255.255.255.0", "10.0.2.2", "10.0.2.3")
+
+            # Open from the guest before transport input primes its ARP cache.
             command = f"tcp-connect {outgoing_port}".encode()
             console.send(command + b"\r")
             console.expect(command + b"\r\n")
@@ -422,9 +769,11 @@ def check_network(settings, timeout, build):
             console.command(b"disk-read", b"disk: loaded snapshot-one\r\n"
                             b"posix: status 0, timer preemptions 0\r\n")
 
-        boot((*settings, f"UDP_PORT={udp_port}", f"TCP_PORT={tcp_port}", f"DISK={disk}"),
-             "run-system-command", timeout, check)
-    print("arm64 VirtIO UDP and TCP active/passive stream tests: PASS", flush=True)
+        launch = "run-uefi-system-command" if uefi else "run-system-command"
+        boot((*settings, f"UDP_PORT={udp_port}", f"TCP_PORT={tcp_port}"),
+             launch, max(timeout, 15) if uefi else timeout, check)
+    mode = "UEFI " if uefi else ""
+    print(f"arm64 {mode}VirtIO UDP and TCP active/passive stream tests: PASS", flush=True)
 
 
 def check_musl_image(settings, timeout, build, sysroot):
@@ -433,11 +782,13 @@ def check_musl_image(settings, timeout, build, sysroot):
     compiler = shlex.split(os.environ.get("CLANG", os.environ.get("CLANGXX", "clang")))
     linker = shlex.split(os.environ.get("LD_LLD", "ld.lld"))
     library = sysroot / "lib"
-    sources = ("musl-probe", "signal-check", "terminal-check")
+    sources = ("musl-probe", "signal-check", "terminal-check", "symlink-check", "pty-check")
     objects = []
     elf = directory / "musl-probe.elf"
     legacy = directory / "musl-legacy.elf"
     terminal = directory / "musl-terminal.elf"
+    links = directory / "musl-links.elf"
+    pty = directory / "musl-pty.elf"
     image = directory / "musl-system.img"
     for name in sources:
         source = Path(__file__).with_name(name + ".c")
@@ -445,13 +796,15 @@ def check_musl_image(settings, timeout, build, sysroot):
         subprocess.run([
             *compiler, "--target=aarch64-linux-musl", "-mcpu=cortex-a53", f"--sysroot={sysroot}",
             "-x", "c", "-std=c17", "-D_POSIX_C_SOURCE=200809L", "-D_XOPEN_SOURCE=700",
+            "-D_DEFAULT_SOURCE",
             "-O2", "-Wall", "-Wextra", "-Werror", "-fno-pic", "-fno-pie",
             "-c", str(source), "-o", str(obj),
         ], check=True)
         objects.append(str(obj))
     for target, layout, inputs in ((elf, [], objects[:2]),
                                    (legacy, ["--image-base=0xc0000000"], objects[:2]),
-                                   (terminal, [], objects[2:])):
+                                   (terminal, [], objects[2:3]), (links, [], objects[3:4]),
+                                   (pty, [], objects[4:5])):
         subprocess.run([
             *linker, "-static", "--gc-sections", "--strip-debug", "--build-id=none", *layout,
             str(library / "crt1.o"), str(library / "crti.o"), *inputs, str(library / "libc.a"),
@@ -461,7 +814,8 @@ def check_musl_image(settings, timeout, build, sysroot):
         sys.executable, str(MINIOS / "tools" / "pack-system.py"), str(image),
         "--base", str(directory / "system.img"), "--linux-elf", "musl-probe", str(elf),
         "--linux-elf", "musl-legacy", str(legacy),
-        "--linux-elf", "musl-terminal", str(terminal),
+        "--linux-elf", "musl-terminal", str(terminal), "--linux-elf", "musl-links", str(links),
+        "--linux-elf", "musl-pty", str(pty),
     ], check=True)
     report = (
         b"musl: load address, AT_RANDOM and VirtIO entropy OK\r\n"
@@ -484,6 +838,11 @@ def check_musl_image(settings, timeout, build, sysroot):
         for command in (b"musl-probe argv-ok", b"musl-legacy legacy-ok"):
             console.send(command + b"\r")
             console.expect(command + b"\r\n" + report + b"sh$ ")
+        console.send(b"musl-links\r")
+        console.expect(b"musl-links\r\n"
+                       b"symlink: lookup, dangling creation, mount, loops and metadata OK\r\nsh$ ")
+        console.send(b"musl-pty\r")
+        console.expect(b"musl-pty\r\n" + PTY_REPORT + b"sh$ ")
         console.send(b"exec musl-probe argv-ok\r")
         console.expect(b"exec musl-probe argv-ok\r\n" + report +
                        b"posix: status 0, timer preemptions ")
@@ -508,21 +867,100 @@ def check_musl_image(settings, timeout, build, sysroot):
     boot(custom, "run-command", timeout, check)
     boot((*custom, "RNG="), "run-command", timeout, check_without_entropy)
     make(*custom, "size-check")
-    print("arm64 unmodified musl: normal and legacy ELF, POSIX probes and terminal job control: PASS", flush=True)
+    print("arm64 unmodified musl: normal and legacy ELF, POSIX probes, PTY and terminal job control: PASS", flush=True)
 
 
-def smoke(arch, build, timeout, network, musl_sysroot):
+def check_uefi(settings, timeout, build):
+    """Scan the physical EFI disk, boot both GIC configurations and reject a changed kernel."""
+    disk = Path(build) / "smoke-data.raw"
+    settings = (*settings, f"DISK={disk}", "SMP=2")
+    make(*settings, "uefi-image")
+
+    def check_boot(console):
+        expect_arm64_boot(console, uefi=True)
+        console.send(b"sh\r")
+        console.expect(b"sh\r\nsh$ ")
+        console.send(b"echo efi | wc -c\r")
+        console.expect(b"echo efi | wc -c\r\n4\r\nsh$ ")
+        console.send(b"cat /data/version\r")
+        console.expect(b"cat /data/version\r\nsnapshot-onesh$ ")
+        console.send(b"exit\r")
+        console.expect(b"exit\r\nposix: status 0, timer preemptions ")
+        if not console.line().isdigit():
+            raise AssertionError("UEFI shell did not finish normally")
+        console.expect(PROMPT)
+
+    for gic in (2, 3):
+        boot((*settings, f"GIC={gic}"), "run-uefi-command", max(timeout, 15), check_boot)
+
+    # Locate the FAT16 root entry and change one byte after the kernel envelope.
+    # The file here belongs to the temporary test directory, never the caller's image.
+    image = Path(build) / "arm64" / "minios-uefi.img"
+    with image.open("r+b") as file:
+        file.seek(2 * 512 + 32)
+        partition = struct.unpack("<Q", file.read(8))[0] * 512
+        file.seek(partition + 11)
+        sector, cluster_sectors, reserved, copies, entries, _, _, fat = struct.unpack(
+            "<HBHBHHBH", file.read(13)
+        )
+        root = partition + (reserved + copies * fat) * sector
+        file.seek(root)
+        records = file.read(entries * 32)
+        first = next(index for index in range(0, len(records), 32)
+                     if records[index:index + 11] == b"MINIOS  BIN")
+        cluster = struct.unpack_from("<H", records, first + 26)[0]
+        offset = root + entries * 32 + (cluster - 2) * cluster_sectors * sector
+        file.seek(offset + 16)
+        original = file.read(1)
+        file.seek(offset + 16)
+        file.write(bytes([original[0] ^ 0xff]))
+
+    def check_rejected(console):
+        console.through(b"MiniOS EFI: boot files missing, invalid or unreadable\r\n")
+        if b"boot: UEFI" in console.pending:
+            raise AssertionError("EFI started a kernel whose payload checksum is invalid")
+
+    boot(settings, "run-uefi-command", max(timeout, 15), check_rejected)
+    make(*settings, "uefi-size-check")
+    print("arm64 UEFI: GICv2/v3, userland, persistent storage and CRC rejection: PASS", flush=True)
+
+
+def smoke(arch, build, timeout, network, musl_sysroot, desktop, micropython_elf, uefi):
     """Build one target and exercise its available kernel and user interfaces."""
     settings = (f"ARCH={arch}", f"BUILD={build}")
     make(*settings, "all")
-    boot(settings, "run-command", timeout, lambda console: check_console(console, arch, build))
+    boot((*settings, "SMP=1"), "run-command", timeout, lambda console: check_console(console, arch, build))
     if arch == "arm64":
-        check_external_image(settings, timeout, build)
+        pty_program = check_external_image(settings, timeout, build)
         check_disk(settings, timeout, build)
+        check_large_disk(settings, timeout, build)
+        if uefi:
+            check_uefi(settings, timeout, build)
         if musl_sysroot is not None:
             check_musl_image(settings, timeout, build, musl_sysroot)
+        python_image = None
+        if micropython_elf is not None:
+            python_image = check_micropython(make, boot, settings, timeout, build, MINIOS,
+                                            micropython_elf)
+        if desktop:
+            directory = Path(build) / "arm64"
+            graphical_image = directory / "desktop-system.img"
+            subprocess.run([
+                sys.executable, str(MINIOS / "tools" / "pack-system.py"), str(graphical_image),
+                "--base", str(python_image or directory / "system.img"),
+                "--elf", "pty-check", str(pty_program),
+            ], check=True)
+            graphical = (*settings, f"SYSTEM_IMAGE={graphical_image}")
+            check_desktop(make, boot, graphical, timeout, build, MINIOS, python=python_image is not None,
+                          uefi=uefi, pty=True)
         if network:
-            check_network(settings, timeout, build)
+            check_dhcp_timers(build)
+            check_tcp_stream(build)
+            network_settings = (*settings, f"DISK={Path(build) / 'smoke-data.raw'}")
+            if uefi:
+                make(*network_settings, "uefi-image")
+            check_network(network_settings, timeout, uefi)
+            check_dhcp_dns(network_settings, timeout, uefi)
 
 
 def shutdown(signum, _frame):
@@ -536,8 +974,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", nargs="*", metavar="ARCH", help=", ".join(arches))
     parser.add_argument("--timeout", type=float, default=5, help="seconds for each serial response")
-    parser.add_argument("--network", action="store_true", help="verify ARM64 NIC via localhost UDP and TCP")
+    parser.add_argument("--desktop", action="store_true", help="verify ARM64 desktop through QMP")
+    parser.add_argument("--uefi", action="store_true", help="verify ARM64 EDK2 firmware boot")
+    parser.add_argument("--network", action="store_true", help="verify ARM64 DHCP, DNS, UDP and TCP using localhost fixtures")
     parser.add_argument("--musl-sysroot", type=Path, help="run a static AArch64 musl libc program")
+    parser.add_argument("--micropython-elf", type=Path, help="verify a static MicroPython Unix ELF")
     options = parser.parse_args()
     if options.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -545,6 +986,10 @@ def main():
         if arch not in arches:
             parser.error(f"unknown architecture {arch!r}")
 
+    if options.desktop and options.arch and "arm64" not in options.arch:
+        parser.error("--desktop requires the arm64 target")
+    if options.uefi and options.arch and "arm64" not in options.arch:
+        parser.error("--uefi requires the arm64 target")
     if options.network and options.arch and "arm64" not in options.arch:
         parser.error("--network requires the arm64 target")
 
@@ -556,11 +1001,19 @@ def main():
             if not (options.musl_sysroot / name).is_file():
                 parser.error(f"{options.musl_sysroot} is missing {name}")
 
+    if options.micropython_elf is not None:
+        if options.arch and "arm64" not in options.arch:
+            parser.error("--micropython-elf requires the arm64 target")
+        options.micropython_elf = options.micropython_elf.resolve()
+        if not options.micropython_elf.is_file():
+            parser.error(f"MicroPython ELF does not exist: {options.micropython_elf}")
+
     success = True
     with tempfile.TemporaryDirectory(prefix="minios-smoke-") as build:
         for arch in options.arch or arches:
             try:
-                smoke(arch, build, options.timeout, options.network, options.musl_sysroot)
+                smoke(arch, build, options.timeout, options.network, options.musl_sysroot,
+                      options.desktop, options.micropython_elf, options.uefi)
             except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
                 print(f"{arch}: FAIL\n{error}", flush=True)
                 success = False

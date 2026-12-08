@@ -17,15 +17,27 @@ struct UuidFields {
     /**
      * @brief Legacy time fields in network byte order.
      */
-    std::uint32_t time_low_        = 0;
-    std::uint16_t time_mid_        = 0;
+    std::uint32_t time_low_ = 0;
+
+    /**
+     * @brief Middle 16 bits of the legacy UUID time field.
+     */
+    std::uint16_t time_mid_ = 0;
+
+    /**
+     * @brief High time bits and version nibble in the legacy UUID field layout.
+     */
     std::uint16_t time_hi_version_ = 0;
 
     /**
      * @brief Sequence and variant bytes.
      */
     std::uint8_t clock_seq_hi_variant_ = 0;
-    std::uint8_t clock_seq_low_        = 0;
+
+    /**
+     * @brief Low byte of the clock sequence in the legacy UUID field layout.
+     */
+    std::uint8_t clock_seq_low_ = 0;
 
     /**
      * @brief Unsigned 48-bit node value.

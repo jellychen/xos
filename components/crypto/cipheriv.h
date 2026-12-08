@@ -6,6 +6,9 @@
 #ifndef XOS_CRYPTO_CIPHERIV_H
 #define XOS_CRYPTO_CIPHERIV_H
 
+#include "crypto-features.h"
+
+#if XOS_CRYPTO_HAS_CIPHER
 #include "cipher-context.h"
 
 namespace XOS::Crypto {
@@ -38,6 +41,27 @@ public:
      */
     [[nodiscard]] Bytes Update(ByteView data) {
         return context_.Update(data);
+    }
+
+    /**
+     * @brief Reports the output capacity required for one update.
+     * @param inputSize Next fragment length in bytes.
+     * @return Required destination capacity, including any block headroom.
+     */
+    [[nodiscard]] std::size_t UpdateBufferSize(std::size_t inputSize) const {
+        return context_.UpdateBufferSize(inputSize);
+    }
+
+    /**
+     * @brief Writes the next fragment's ciphertext into caller-owned storage.
+     * @param data Input fragment.
+     * @param output Nonoverlapping destination with capacity of UpdateBufferSize(data.size()).
+     * @return Number of bytes written at the start of output.
+     * @throws std::length_error If the buffer is too small. The input can be retried.
+     * @throws std::invalid_argument If the input overlaps the writable region.
+     */
+    [[nodiscard]] std::size_t UpdateInto(ByteView data, std::span<std::uint8_t> output) {
+        return context_.UpdateInto(data, output);
     }
 
     /**
@@ -83,5 +107,6 @@ private:
 };
 
 }  // namespace XOS::Crypto
+#endif
 
 #endif

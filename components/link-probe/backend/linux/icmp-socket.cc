@@ -63,44 +63,42 @@ std::optional<Sample> ReadIcmpError(SocketHandle socket, int family, Clock::time
         return {};
     }
     const bool ipv6 = family == AF_INET6;
-    for (auto* item = CMSG_FIRSTHDR(&message); item != nullptr;
-         item       = CMSG_NXTHDR(&message, item)) {
-        if (item->cmsg_level != (ipv6 ? IPPROTO_IPV6 : IPPROTO_IP) ||
-            item->cmsg_type != (ipv6 ? IPV6_RECVERR : IP_RECVERR) ||
-            item->cmsg_len < CMSG_LEN(sizeof(sock_extended_err))) {
-            continue;
-        }
-
-        sock_extended_err extended{};
-        std::memcpy(&extended, CMSG_DATA(item), sizeof(extended));
-        if (extended.ee_origin == SO_EE_ORIGIN_LOCAL) {
-            return SocketError(static_cast<int>(extended.ee_errno));
-        }
-        if (extended.ee_origin != (ipv6 ? SO_EE_ORIGIN_ICMP6 : SO_EE_ORIGIN_ICMP)) {
-            continue;
-        }
-
-        const bool expired =
-            extended.ee_type == (ipv6 ? ICMP6_TIME_EXCEEDED : ICMP_TIME_EXCEEDED) &&
-            extended.ee_code == 0;
-        if (!expired && extended.ee_type != (ipv6 ? ICMP6_DST_UNREACH : ICMP_DEST_UNREACH)) {
-            continue;
-        }
-
-        // An extended error may omit the separate offender address.
-        Address offender;
-        offender.size_ = ipv6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
-        if (item->cmsg_len >= CMSG_LEN(sizeof(extended) + offender.size_)) {
-            std::memcpy(&offender.storage_, CMSG_DATA(item) + sizeof(extended), offender.size_);
-        }
-        return Sample{
-            .status_  = expired ? Status::HOP_LIMIT : Status::UNREACHABLE,
-            .address_ = offender.GetFamily() == family ? FormatAddress(offender) : std::string{},
-            .rtt_     = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start),
-            .native_error_ = static_cast<int>(extended.ee_errno),
-        };
+    // This socket only enables the error queue control message for its own IP family.
+    const auto* item = CMSG_FIRSTHDR(&message);
+    if (item == nullptr || item->cmsg_level != (ipv6 ? IPPROTO_IPV6 : IPPROTO_IP) ||
+        item->cmsg_type != (ipv6 ? IPV6_RECVERR : IP_RECVERR) ||
+        item->cmsg_len < CMSG_LEN(sizeof(sock_extended_err)) ||
+        item->cmsg_len > message.msg_controllen) {
+        return {};
     }
-    return {};
+
+    sock_extended_err extended{};
+    std::memcpy(&extended, CMSG_DATA(item), sizeof(extended));
+    if (extended.ee_origin == SO_EE_ORIGIN_LOCAL) {
+        return SocketError(static_cast<int>(extended.ee_errno));
+    }
+    if (extended.ee_origin != (ipv6 ? SO_EE_ORIGIN_ICMP6 : SO_EE_ORIGIN_ICMP)) {
+        return {};
+    }
+
+    const bool expired = extended.ee_type == (ipv6 ? ICMP6_TIME_EXCEEDED : ICMP_TIME_EXCEEDED) &&
+                         extended.ee_code == 0;
+    if (!expired && extended.ee_type != (ipv6 ? ICMP6_DST_UNREACH : ICMP_DEST_UNREACH)) {
+        return {};
+    }
+
+    // An extended error may omit the separate offender address.
+    Address offender;
+    offender.size_ = ipv6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
+    if (item->cmsg_len >= CMSG_LEN(sizeof(extended) + offender.size_)) {
+        std::memcpy(&offender.storage_, CMSG_DATA(item) + sizeof(extended), offender.size_);
+    }
+    return Sample{
+        .status_  = expired ? Status::HOP_LIMIT : Status::UNREACHABLE,
+        .address_ = offender.GetFamily() == family ? FormatAddress(offender) : std::string{},
+        .rtt_     = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start),
+        .native_error_ = static_cast<int>(extended.ee_errno),
+    };
 }
 
 }  // namespace XOS::LinkProbe::Detail
