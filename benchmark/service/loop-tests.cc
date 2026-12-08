@@ -78,6 +78,7 @@ public:
 
 ScriptedBackend* transport = nullptr;
 std::error_code  startError;
+std::error_code  startupWaitError;
 
 std::error_code Error(std::errc code) {
     return std::make_error_code(code);
@@ -95,6 +96,11 @@ void TestBackendStartup() {
         "startup error reaches poll and run");
     loop.Stop();
     startError.clear();
+    startupWaitError = Error(std::errc::io_error);
+    Check(
+        ServeHttp({}, [](const HttpRequest&) { return HttpResponse{}; }) == startupWaitError,
+        "ServeHttp returns the loop failure after a successful listen");
+    startupWaitError.clear();
 }
 
 void TestTcpRecovery() {
@@ -208,8 +214,9 @@ std::unique_ptr<Backend> CreateBackend() {
     if (Tests::startError) {
         throw std::system_error(Tests::startError);
     }
-    auto result      = std::make_unique<Tests::ScriptedBackend>();
-    Tests::transport = result.get();
+    auto result         = std::make_unique<Tests::ScriptedBackend>();
+    result->wait_error_ = Tests::startupWaitError;
+    Tests::transport    = result.get();
     return result;
 }
 

@@ -5,8 +5,16 @@
 
 #include "protocol-tests.h"
 
+#include <service/service.h>
+
 int main() {
+    using namespace XOS::Service;
     using namespace XOS::Service::Tests;
+    Check(!ListenResult{}, "an empty listener result is unsuccessful");
+    Check(
+        !ListenResult{1, 0, std::make_error_code(std::errc::io_error)},
+        "a listener carrying an error is unsuccessful");
+    Check(ServeHttp({}, {}) == std::errc::invalid_argument, "ServeHttp requires a handler");
     TestDns();
     TestHttp();
     TestWebSocket();

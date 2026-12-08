@@ -236,7 +236,7 @@ void TestImap(const EventLoop::MailboxHandler& auth) {
     send("f FETCH\r\n", "f NO Unsupported");
     send("f FETCH 1\r\n", "f NO Unsupported");
     send("f FETCH 1 UNSUPPORTED\r\n", "f NO Unsupported");
-    send("f FETCH 1 \x80\r\n", "f NO Unsupported");
+    send("f FETCH 1 {\r\n", "f NO Unsupported");
     send("g FETCH 1:0,1, FLAGS\r\n", "* 1 FETCH");
     Check(output.find("* 2 FETCH") == output.npos, "empty sequence element and zero range bound");
     send("g FETCH 1 RFC822.SIZE\r\n", "RFC822.SIZE");
