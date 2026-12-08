@@ -363,9 +363,10 @@ bool CheckX11PresentReentrancy();
 
 /**
  * @brief Confirm a window can still repaint after the X server fails to provide native ticks.
- * @return True when invalid Present completions are rejected.
+ * @param rejectRequest True to inject a server error and verify recovery on remap.
+ * @return True when repainting and any requested native clock recovery succeed.
  */
-bool CheckX11UnavailablePresentClock();
+bool CheckX11UnavailablePresentClock(bool rejectRequest);
 
 /**
  * @brief Inspect the X11 drawable pixels before and after a GPU window resize.
@@ -7475,10 +7476,14 @@ int main(int argc, char** argv) {
         XOS::UI::Require(XOS::UI::CheckX11ResizeBurst(), "submit one latest-size X11 frame");
         return 0;
     }
-    if (argc > 1 && std::string_view(argv[1]) == "--native-x11-unavailable-vsync") {
+    if (argc > 1 && (std::string_view(argv[1]) == "--native-x11-unavailable-vsync" ||
+                     std::string_view(argv[1]) == "--native-x11-present-rejection")) {
+        const bool reject = std::string_view(argv[1]) == "--native-x11-present-rejection";
         XOS::UI::Require(
-            XOS::UI::CheckX11UnavailablePresentClock(), "keep painting after invalid Present timing");
-        std::cout << "X11 unavailable VSync checks passed\n";
+            XOS::UI::CheckX11UnavailablePresentClock(reject), "recover after X11 Present failure");
+        std::cout
+            << (reject ? "X11 Present rejection and remap recovery passed\n"
+                       : "X11 unavailable VSync checks passed\n");
         return 0;
     }
     if (argc >= 2 && argc <= 4 && std::string_view(argv[1]) == "--native-wayland-configure") {
@@ -7654,9 +7659,10 @@ int main(int argc, char** argv) {
         const std::string_view scene    = argc > 4 ? argv[4] : "custom";
         if (argc > 5 || (size != "20000" && size != "50000") ||
             (renderer != "cpu" && renderer != "gpu") ||
-            (scene != "custom" && scene != "fills" && scene != "damage")) {
+            (scene != "custom" && scene != "fills" && scene != "damage" &&
+             scene != "secondary-damage")) {
             std::cerr << "Usage: ui_tests --benchmark-dense-native [20000|50000] [gpu|cpu] "
-                         "[custom|fills|damage]\n";
+                         "[custom|fills|damage|secondary-damage]\n";
             return 1;
         }
         auto app = Application::Create();

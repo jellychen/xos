@@ -12,6 +12,7 @@
 #if defined(XOS_IPC_BACKEND_POSIX) || defined(XOS_IPC_BACKEND_WINDOWS)
 #include "backend/io-deadline.h"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -63,18 +64,78 @@ std::error_code CurrentError() noexcept {
  */
 struct TextServer::State {
     /**
+     * @brief Adopts the published listener and the callbacks shared by workers.
+     * @param listener Listener bound before starting the server.
+     * @param handler Application request callback.
+     * @param onError Optional failure observer.
+     * @param peerTimeout Budget for each accepted connection.
+     */
+    State(
+        Listener                   listener,
+        Handler                    handler,
+        ErrorHandler               onError,
+        Common::Deadline::Duration peerTimeout) noexcept
+        : listener_(std::move(listener)),
+          handler_(std::move(handler)),
+          on_error_(std::move(onError)),
+          peer_timeout_(peerTimeout) {
+    }
+
+    /**
+     * @brief Starts all workers before allowing any of them to accept a client.
+     * @param owner Shared ownership handed to each worker.
+     * @param concurrent True for parallel callbacks and exchanges.
+     * @return Success after startup or a thread creation error.
+     */
+    Result<void> Launch(const std::shared_ptr<State>& owner, bool concurrent) {
+        std::array<std::thread, 4> workers;
+        std::unique_lock           starting(mutex_);
+        try {
+            const auto count = concurrent ? workers.size() : std::size_t{1};
+            for (std::size_t index = 0; index < count; ++index) {
+                workers[index] = std::thread([owner] { owner->Run(); });
+                ++active_workers_;
+            }
+            for (std::size_t index = 0; index < count; ++index) {
+                workers[index].detach();
+            }
+            return Result<void>::Success();
+        } catch (...) {
+            const auto error = CurrentError();
+            stop_.store(true);
+            const bool needsCleanup = active_workers_ != 0;
+            starting.unlock();
+            for (auto& worker : workers) {
+                if (worker.joinable()) {
+                    worker.join();
+                }
+            }
+            if (needsCleanup) {
+                starting.lock();
+                changed_.wait(starting, [this] { return stopped_; });
+            }
+            return Result<void>::Failure(error);
+        }
+    }
+
+    /**
+     * @brief Accepts exactly one stream at a time on the shared listener.
+     * @return Accepted stream or an error before ownership is transferred.
+     */
+    Result<Channel> Accept() {
+        const std::lock_guard accepting(accept_mutex_);
+        return listener_.AcceptWithDeadline(
+            {Common::Deadline(Common::Deadline::TimePoint::max()), &stop_});
+    }
+
+    /**
      * @brief Receives a single request into reusable storage and sends one reply.
      * @param channel Connection owned by the worker.
      * @param request Reusable text buffer.
-     * @param handler Application request callback.
      * @param deadline Time limit for this exchange.
      * @return Empty on success, or a transport or handler error.
      */
-    std::error_code Serve(
-        Channel&         channel,
-        std::string&     request,
-        const Handler&   handler,
-        Common::Deadline deadline) {
+    std::error_code Serve(Channel& channel, std::string& request, Common::Deadline deadline) {
         const Detail::IoDeadline readDeadline(deadline, &stop_);
         const auto               received = channel.ReceiveTextWithDeadline(request, readDeadline);
         if (!received) {
@@ -83,7 +144,7 @@ struct TextServer::State {
         if (const auto error = readDeadline.Error()) {
             return error;
         }
-        const auto reply = handler(request);
+        const auto reply = handler_(request);
         const auto sent  = channel.SendText(reply, deadline);
         if (!sent) {
             return sent.GetError();
@@ -97,28 +158,20 @@ struct TextServer::State {
     }
 
     /**
-     * @brief Dispatches one client at a time and releases all resources before publishing stop.
-     * @param listener Published address, owned by the worker closure.
-     * @param handler Application request callback.
-     * @param onError Optional observer of failures.
-     * @param peerTimeout Absolute budget for each exchange, measured from acceptance.
+     * @brief Repeatedly accepts and handles one client on this worker.
      */
-    void Run(
-        Listener&                  listener,
-        Handler&                   handler,
-        ErrorHandler&              onError,
-        Common::Deadline::Duration peerTimeout) noexcept {
-        // Startup holds the mutex until the thread has been detached or shutdown was requested.
+    void Run() noexcept {
+        // Startup holds the mutex until all workers are detached or shutdown is requested.
         {
             const std::lock_guard started(mutex_);
         }
+        current_worker_ = this;
 
         std::string     request;
         std::error_code listenerError;
         try {
             while (!stop_.load()) {
-                auto accepted = listener.AcceptWithDeadline(
-                    {Common::Deadline(Common::Deadline::TimePoint::max()), &stop_});
+                auto accepted = Accept();
                 if (!accepted) {
                     const auto& error = accepted.GetError();
                     if (error == std::errc::operation_canceled) {
@@ -136,18 +189,15 @@ struct TextServer::State {
                 }
                 std::error_code error;
                 try {
-                    error = Serve(
-                        accepted.GetValue(),
-                        request,
-                        handler,
-                        Common::Deadline::After(peerTimeout));
+                    error =
+                        Serve(accepted.GetValue(), request, Common::Deadline::After(peer_timeout_));
                 } catch (...) {
                     error = CurrentError();
                 }
                 if (error) {
                     accepted.GetValue().Close();
                     if (error != std::errc::operation_canceled || !stop_.load()) {
-                        Report(onError, error);
+                        Report(on_error_, error);
                     }
                 }
             }
@@ -155,12 +205,31 @@ struct TextServer::State {
             listenerError = CurrentError();
         }
 
-        listener.Close();
-        if (listenerError) {
-            Report(onError, listenerError);
+        Finish(listenerError);
+        current_worker_ = nullptr;
+    }
+
+    /**
+     * @brief Releases the listener and callbacks once all workers have finished using them.
+     * @param error First fatal listener error observed by this worker, or empty on shutdown.
+     */
+    void Finish(std::error_code error) noexcept {
+        stop_.store(true);
+        {
+            const std::lock_guard lock(mutex_);
+            if (error && !listener_error_) {
+                listener_error_ = error;
+            }
+            if (--active_workers_ != 0) {
+                return;
+            }
         }
-        handler = nullptr;
-        onError = nullptr;
+        listener_.Close();
+        if (listener_error_) {
+            Report(on_error_, listener_error_);
+        }
+        handler_  = nullptr;
+        on_error_ = nullptr;
         {
             const std::lock_guard lock(mutex_);
             stopped_ = true;
@@ -169,13 +238,28 @@ struct TextServer::State {
     }
 
     /**
-     * @brief Shutdown signal, worker identity, and completion state observed by waiters.
+     * @brief Listener and callbacks retained until the final worker's cleanup.
+     */
+    Listener                   listener_;
+    Handler                    handler_;
+    ErrorHandler               on_error_;
+    Common::Deadline::Duration peer_timeout_;
+    std::mutex                 accept_mutex_;
+
+    /**
+     * @brief Shutdown signal and cleanup status. The mutex protects the worker count and error.
      */
     std::atomic<bool>       stop_{false};
     std::mutex              mutex_;
     std::condition_variable changed_;
-    std::thread::id         worker_;
+    std::size_t             active_workers_ = 0;
+    std::error_code         listener_error_;
     bool                    stopped_ = false;
+
+    /**
+     * @brief Identifies calls to WaitStopped from any of this server's own workers.
+     */
+    static inline thread_local const State* current_worker_ = nullptr;
 };
 #endif
 
@@ -221,10 +305,44 @@ TextServer::~TextServer() {
  * @return Owned server or an error before accepting work.
  */
 Result<TextServer> TextServer::Start(
+    const Endpoint&            endpoint,
+    Handler                    handler,
+    ErrorHandler               onError,
+    Common::Deadline::Duration peerTimeout) {
+    return StartWorkers(endpoint, std::move(handler), std::move(onError), peerTimeout, false);
+}
+
+/**
+ * @brief Binds an address and starts a fixed group of independent workers.
+ * @param endpoint Address to bind.
+ * @param handler Thread-safe application request callback.
+ * @param onError Optional thread-safe error callback.
+ * @param peerTimeout Maximum exchange duration.
+ * @return Owned server or an error before accepting work.
+ */
+Result<TextServer> TextServer::StartConcurrent(
+    const Endpoint&            endpoint,
+    Handler                    handler,
+    ErrorHandler               onError,
+    Common::Deadline::Duration peerTimeout) {
+    return StartWorkers(endpoint, std::move(handler), std::move(onError), peerTimeout, true);
+}
+
+/**
+ * @brief Binds the address and starts the selected workers together.
+ * @param endpoint Address to bind.
+ * @param handler Application request callback.
+ * @param onError Optional error callback.
+ * @param peerTimeout Maximum exchange duration.
+ * @param concurrent True to serve independent requests concurrently.
+ * @return Owned server or an error before accepting work.
+ */
+Result<TextServer> TextServer::StartWorkers(
     [[maybe_unused]] const Endpoint&            endpoint,
     [[maybe_unused]] Handler                    handler,
     [[maybe_unused]] ErrorHandler               onError,
-    [[maybe_unused]] Common::Deadline::Duration peerTimeout) {
+    [[maybe_unused]] Common::Deadline::Duration peerTimeout,
+    [[maybe_unused]] bool                       concurrent) {
 #if defined(XOS_IPC_BACKEND_POSIX) || defined(XOS_IPC_BACKEND_WINDOWS)
     if (!handler || peerTimeout <= Common::Deadline::Duration::zero()) {
         return Result<TextServer>::Failure(std::make_error_code(std::errc::invalid_argument));
@@ -234,22 +352,11 @@ Result<TextServer> TextServer::Start(
         if (!bound) {
             return Result<TextServer>::Failure(bound.GetError());
         }
-        auto             state = std::make_shared<State>();
-        std::unique_lock lock(state->mutex_);
-        std::thread      worker(
-            [state,
-             listener = std::move(bound).GetValue(),
-             handler  = std::move(handler),
-             onError  = std::move(onError),
-             peerTimeout]() mutable { state->Run(listener, handler, onError, peerTimeout); });
-        state->worker_ = worker.get_id();
-        try {
-            worker.detach();
-        } catch (...) {
-            state->stop_.store(true);
-            lock.unlock();
-            worker.join();
-            throw;
+        auto state = std::make_shared<State>(
+            std::move(bound).GetValue(), std::move(handler), std::move(onError), peerTimeout);
+        const auto launched = state->Launch(state, concurrent);
+        if (!launched) {
+            return Result<TextServer>::Failure(launched.GetError());
         }
         return Result<TextServer>::Success(TextServer(std::move(state)));
     } catch (...) {
@@ -281,7 +388,7 @@ bool TextServer::WaitStopped([[maybe_unused]] Common::Deadline deadline) const n
     if (state_) {
         try {
             std::unique_lock lock(state_->mutex_);
-            if (state_->worker_ == std::this_thread::get_id() && !state_->stopped_) {
+            if (State::current_worker_ == state_.get()) {
                 return false;
             }
             return state_->changed_.wait_until(

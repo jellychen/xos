@@ -11,13 +11,24 @@
 #include "../../pass/skia-pass.h"
 
 #include "include/gpu/ganesh/GrDirectContext.h"
+#include "include/gpu/ganesh/gl/GrGLInterface.h"
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Bind Ganesh to the existing EGL provider while NXR's physical context is current.
+ * @brief Validate Ganesh entry points against the renderer's current EGL context.
+ * @param api Loaded functions for the active EGL provider.
+ * @return Validated interface, or null when the SDK or driver cannot support GLES Ganesh.
  */
-[[nodiscard]] sk_sp<GrDirectContext> CreateGlesSkiaContext(GlesApi& api);
+[[nodiscard]] sk_sp<const GrGLInterface> AssembleGlesSkiaInterface(GlesApi& api);
+
+/**
+ * @brief Create Ganesh on the renderer's physical context at the first Skia paint.
+ * @param interface Validated functions for the physical context currently bound to this thread.
+ * @return Owning reference to the new Ganesh GPU context.
+ * @throws std::runtime_error When Ganesh cannot create a context for the backend.
+ */
+[[nodiscard]] sk_sp<GrDirectContext> CreateGlesSkiaContext(sk_sp<const GrGLInterface> interface);
 
 /**
  * @brief Flush one Skia view into an NXR framebuffer before the caller submits the batch.

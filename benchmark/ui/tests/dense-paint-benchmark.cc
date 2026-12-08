@@ -24,6 +24,7 @@
 #include <memory>
 #include <numeric>
 #include <ostream>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -100,6 +101,69 @@ void ReportNativeSamples(
     output << label << " (ms)  p50 " << samples[kFrames / 2] << "  p95 "
            << samples[kFrames * 95 / 100 - 1] << "  max " << samples.back() << "  over " << budget
            << " ms " << late << '\n';
+}
+
+/**
+ * @brief Correlate long submission intervals with native tick and drawing timings.
+ * @param output Stream receiving the longest interval and all others above the threshold.
+ * @param timeline Last warmup submission followed by at least one measured submission.
+ * @param period Output period in milliseconds.
+ */
+void ReportDenseFramePacing(
+    std::ostream&                    output,
+    std::span<const FrameSubmission> timeline,
+    double                           period) {
+    const auto  budget   = period * 1.5;
+    std::size_t observed = 0;
+    std::size_t relayed  = 0;
+    std::size_t longest  = 1;
+    for (std::size_t index = 1; index < timeline.size(); ++index) {
+        const auto& tick = timeline[index].display_tick_;
+        if (tick) {
+            ++observed;
+            relayed += tick->posted_.has_value();
+        }
+        if (timeline[index].submitted_ - timeline[index - 1].submitted_ >
+            timeline[longest].submitted_ - timeline[longest - 1].submitted_) {
+            longest = index;
+        }
+    }
+    output << "Native tick timings: " << observed << '/' << timeline.size() - 1 << " sampled, "
+           << relayed << " relayed from a worker\n";
+    for (std::size_t index = 1; index < timeline.size(); ++index) {
+        const auto& previous = timeline[index - 1];
+        const auto& frame    = timeline[index];
+        const auto  interval = Millis(frame.submitted_ - previous.submitted_);
+        if (interval <= budget && index != longest) {
+            continue;
+        }
+        output << (index == longest ? "Longest" : "Long") << " submission interval sample " << index
+               << ": " << interval << " ms";
+        if (const auto& tick = frame.display_tick_) {
+            output << ", submit to next request " << Millis(tick->requested_ - previous.submitted_)
+                   << " ms, request to tick receipt " << Millis(tick->received_ - tick->requested_)
+                   << " ms, tick receipt to draw " << Millis(frame.draw_started_ - tick->received_)
+                   << " ms";
+            if (tick->posted_) {
+                output << ", worker queue to UI " << Millis(tick->received_ - *tick->posted_)
+                       << " ms";
+            }
+            if (const auto& prior = previous.display_tick_) {
+                output << ", UI tick interval " << Millis(tick->received_ - prior->received_)
+                       << " ms";
+                if (prior->posted_.has_value() != tick->posted_.has_value()) {
+                    output << ", native tick delivery changed";
+                } else if (prior->native_time_us_ && tick->native_time_us_ &&
+                           *tick->native_time_us_ >= *prior->native_time_us_) {
+                    output << ", native timestamp interval "
+                           << (*tick->native_time_us_ - *prior->native_time_us_) / 1000.0 << " ms";
+                }
+            }
+        }
+        output << ", acquire " << Millis(frame.surface_ready_ - frame.draw_started_) << " ms, draw "
+               << Millis(frame.draw_finished_ - frame.surface_ready_) << " ms, submit "
+               << Millis(frame.submitted_ - frame.draw_finished_) << " ms\n";
+    }
 }
 
 /**
@@ -230,13 +294,11 @@ bool CheckTileViewportWork(std::ostream& output) {
     }
     root.SetTileCaching(true);
     root.Layout(SkSize::Make(kColumns * kSide, kRows * kSide));
-    const auto draw = [&](int          row,
-                          int          column,
-                          double&      time,
-                          std::size_t& callbacks,
-                          int          width  = kWidth,
-                          int          height = kHeight) {
-        auto& canvas = *surface->getCanvas();
+    const auto viewport = SkISize::Make(kWidth, kHeight);
+    const auto draw = [&](int row, int column, double& time, std::size_t& callbacks, SkISize size) {
+        const int width  = size.width();
+        const int height = size.height();
+        auto&     canvas = *surface->getCanvas();
         canvas.clear(SK_ColorTRANSPARENT);
         SkAutoCanvasRestore restore(&canvas, true);
         canvas.clipIRect(SkIRect::MakeWH(width, height));
@@ -257,18 +319,18 @@ bool CheckTileViewportWork(std::ostream& output) {
 
     double      first   = 0;
     std::size_t initial = 0;
-    if (!draw(0, 0, first, initial)) {
+    if (!draw(0, 0, first, initial, viewport)) {
         return false;
     }
     output << "First tiled viewport over " << kColumns * kRows << " elements (ms) " << first
            << ", draw callbacks " << initial << '\n';
     constexpr int kAlignedExtent = 256;
-    if (!draw(64, 64, first, initial, kAlignedExtent, kAlignedExtent)) {
+    if (!draw(64, 64, first, initial, SkISize::Make(kAlignedExtent, kAlignedExtent))) {
         return false;
     }
     output << "Tile-aligned viewport draw callbacks " << initial << '\n';
-    // A 16x16-cell tile can conservatively visit a one-cell border in the spatial index.
-    if (initial > 18 * 18) {
+    constexpr int kCellsPerTile = kAlignedExtent / (kSide * kScale);
+    if (initial != kCellsPerTile * kCellsPerTile) {
         return false;
     }
     for (const bool changing : {false, true}) {
@@ -283,7 +345,7 @@ bool CheckTileViewportWork(std::ostream& output) {
             }
             const int row    = frame * 5 % (kRows - kHeight / (kSide * kScale));
             const int column = frame * 7 % (kColumns - kWidth / (kSide * kScale));
-            if (!draw(row, column, elapsed[frame], callbacks[frame])) {
+            if (!draw(row, column, elapsed[frame], callbacks[frame], viewport)) {
                 return false;
             }
         }
@@ -302,7 +364,7 @@ bool CheckTileViewportWork(std::ostream& output) {
         return false;
     }
     root.Layout(SkSize::Make(kColumns * kSide, kRows * kSide));
-    if (!draw(0, 0, first, initial) || !draw(0, 0, first, initial)) {
+    if (!draw(0, 0, first, initial, viewport) || !draw(0, 0, first, initial, viewport)) {
         return false;
     }
     const auto children = root.GetChildren();
@@ -330,7 +392,7 @@ bool CheckTileViewportWork(std::ostream& output) {
                 }
             }
             std::size_t callbacks = 0;
-            if (!draw(0, 0, elapsed[mode][frame], callbacks) || !changedPixelsMatch()) {
+            if (!draw(0, 0, elapsed[mode][frame], callbacks, viewport) || !changedPixelsMatch()) {
                 return false;
             }
             peak[mode] = std::max(peak[mode], callbacks);
@@ -342,7 +404,7 @@ bool CheckTileViewportWork(std::ostream& output) {
            << " separate\n";
 
     constexpr int kAwayColumn = 64;
-    if (!draw(0, kAwayColumn, first, initial)) {
+    if (!draw(0, kAwayColumn, first, initial, viewport)) {
         return false;
     }
     std::array<double, kFrames> revisits{};
@@ -353,8 +415,8 @@ bool CheckTileViewportWork(std::ostream& output) {
             static_cast<CanvasView&>(*children[cell.y() * kColumns + cell.x()]).RequestDraw();
         }
         std::size_t callbacks = 0;
-        if (!draw(0, kAwayColumn, first, callbacks) || callbacks != 0 ||
-            !draw(0, 0, revisit, callbacks) || !changedPixelsMatch()) {
+        if (!draw(0, kAwayColumn, first, callbacks, viewport) || callbacks != 0 ||
+            !draw(0, 0, revisit, callbacks, viewport) || !changedPixelsMatch()) {
             return false;
         }
         peakRevisit = std::max(peakRevisit, callbacks);
@@ -487,14 +549,15 @@ bool CheckNativeDensePaint(
     std::string_view scene) {
     using Clock = Window::Clock;
     using namespace std::chrono_literals;
-    constexpr int kWidth   = 800;
-    constexpr int kHeight  = 500;
-    constexpr int kWarmup  = 12;
-    const bool    show     = scene == "show";
-    const bool    damage   = show || scene == "damage";
-    const bool    custom   = scene != "fills";
-    const auto    rows     = extended ? 250 : kDefaultRows;
-    const auto    cells    = static_cast<std::size_t>(kColumns * rows);
+    constexpr int kWidth    = 800;
+    constexpr int kHeight   = 500;
+    constexpr int kWarmup   = 12;
+    const bool    show      = scene == "show";
+    const bool    secondary = scene == "secondary-damage";
+    const bool    damage    = show || secondary || scene == "damage";
+    const bool    custom    = scene != "fills";
+    const auto    rows      = extended ? 250 : kDefaultRows;
+    const auto    cells     = static_cast<std::size_t>(kColumns * rows);
     const auto    viewport = SkSize::Make(kWidth, kHeight);
 
     const WindowOptions options{
@@ -601,17 +664,34 @@ bool CheckNativeDensePaint(
         return true;
     }
 
-    std::array<double, kFrames>      drawing{};
-    std::array<double, kFrames>      submission{};
-    std::array<double, kFrames>      work{};
-    std::array<double, kFrames>      intervals{};
-    std::array<std::size_t, kFrames> drawCounts{};
-    WindowMetrics                    metrics{};
-    Clock::time_point                previous;
-    double                           firstFrame = 0;
-    int                              frames     = 0;
-    int                              paced      = 0;
-    const auto                       watchdog   = app.StartTimer(30s, false, [&] { app.Quit(); });
+    // A second window can take focus while leaving the measured drawable visible.
+    std::shared_ptr<Window> peer;
+    if (secondary) {
+        peer = app.OpenWindow({
+            .title_       = "NXR native pacing peer",
+            .width_       = 240,
+            .height_      = 120,
+            .resizable_   = false,
+            .render_mode_ = RenderMode::CPU,
+        });
+        if (!peer) {
+            output << "Could not open the second native window.\n";
+            return false;
+        }
+    }
+
+    std::array<double, kFrames>              drawing{};
+    std::array<double, kFrames>              submission{};
+    std::array<double, kFrames>              work{};
+    std::array<double, kFrames>              intervals{};
+    std::array<std::size_t, kFrames>         drawCounts{};
+    std::array<FrameSubmission, kFrames + 1> timeline{};
+    WindowMetrics                            metrics{};
+    Clock::time_point                        previous;
+    double                                   firstFrame = 0;
+    int                                      frames     = 0;
+    int                                      paced      = 0;
+    const auto watchdog = app.StartTimer(30s, false, [&] { app.Quit(); });
     if (!watchdog) {
         return false;
     }
@@ -632,8 +712,23 @@ bool CheckNativeDensePaint(
             firstFrame = Millis(frame.submitted_ - attachStart);
         }
         metrics = frame.metrics_;
+        if (frames >= kWarmup - 1) {
+            timeline[frames - kWarmup + 1] = frame;
+        }
         if (frames >= kWarmup) {
-            const auto sample  = frames - kWarmup;
+            const auto sample = frames - kWarmup;
+            if (frame.display_paced_ &&
+                (!frame.display_tick_ ||
+                 frame.display_tick_->requested_ > frame.display_tick_->received_ ||
+                 frame.display_tick_->received_ > frame.draw_started_ ||
+                 (frame.display_tick_->posted_ &&
+                  (*frame.display_tick_->posted_ < frame.display_tick_->requested_ ||
+                   *frame.display_tick_->posted_ > frame.display_tick_->received_)))) {
+                output << "Missing or unordered timing for native dense sample " << sample << '\n';
+                failed = true;
+                app.Quit();
+                return;
+            }
             drawing[sample]    = Millis(frame.draw_finished_ - frame.draw_started_);
             submission[sample] = Millis(frame.submitted_ - frame.draw_finished_);
             work[sample]       = Millis(frame.submitted_ - frame.draw_started_);
@@ -657,6 +752,9 @@ bool CheckNativeDensePaint(
     app.Run();
     window->SetFrameSubmissionCallback({});
     app.CancelTimer(watchdog);
+    if (peer) {
+        peer->Close();
+    }
     window->Close();
     if (failed) {
         return false;
@@ -689,6 +787,7 @@ bool CheckNativeDensePaint(
     ReportNativeSamples(output, "Native submission", submission, 1000.0 / hz);
     ReportNativeSamples(output, "Total frame work", work, 1000.0 / hz);
     ReportNativeSamples(output, "Submission interval", intervals, 1500.0 / hz);
+    ReportDenseFramePacing(output, timeline, 1000.0 / hz);
     return true;
 }
 
@@ -881,24 +980,25 @@ bool CheckTileClipEdges(SkCanvas& canvas) {
         return false;
     }
     const auto bounds = SkRect::MakeXYWH(8, 16, 1568, 768);
-    const auto draw   = [](SkCanvas& destination) {
-        destination.drawColor(SK_ColorBLUE);
-        SkPaint paint;
-        paint.setColor(SK_ColorGREEN);
-        destination.drawRect(SkRect::MakeXYWH(192, 40, 48, 80), paint);
-    };
+    // A single fill gives the direct and cached paths the same clip coverage per pixel.
+    const auto           draw = [](SkCanvas& destination) { destination.drawColor(SK_ColorGREEN); };
     std::vector<SkColor> actual(info.width() * info.height());
     std::vector<SkColor> expected(actual.size());
-    for (const bool antialias : {false, true}) {
+    // Cross one grid edge at a time so fractional coverage is compared along a straight edge.
+    const std::array clips{
+        SkRect::MakeLTRB(32, 24, 160, 152),
+        SkRect::MakeLTRB(32, 24, 160.75f, 152),
+        SkRect::MakeLTRB(32, 24, 160, 152.75f),
+    };
+    for (std::size_t index = 0; index < clips.size(); ++index) {
         Detail::TileCache cache;
-        auto&             cached = *target->getCanvas();
-        auto&             direct = *reference->getCanvas();
-        const auto        clip   = antialias ? SkRect::MakeLTRB(32.25f, 24.25f, 160.75f, 151.75f)
-                                             : SkRect::MakeLTRB(32, 24, 160, 152);
+        auto&             cached    = *target->getCanvas();
+        auto&             direct    = *reference->getCanvas();
+        const bool        antialias = index != 0;
         for (auto* destination : {&cached, &direct}) {
             destination->clear(SK_ColorTRANSPARENT);
             destination->saveLayer(SkRect::MakeXYWH(4, 4, 180, 172), nullptr);
-            destination->clipRect(clip, SkClipOp::kIntersect, antialias);
+            destination->clipRect(clips[index], SkClipOp::kIntersect, antialias);
             // The 128-pixel grid has boundaries at x=32/160 and y=24/152 on the device.
             destination->translate(-105.75f, -123.625f);
             destination->scale(1.25f, 1.25f);
@@ -917,9 +1017,11 @@ bool CheckTileClipEdges(SkCanvas& canvas) {
             !target->readPixels(info, actual.data(), info.minRowBytes(), 0, 0) ||
             !reference->readPixels(info, expected.data(), info.minRowBytes(), 0, 0) ||
             actual != expected) {
+            std::fprintf(stderr, "Tile clip %zu recorded %zu tiles\n", index, recordedTiles);
             return false;
         }
-        const auto edgeAlpha = SkColorGetA(actual[64 * info.width() + 160]);
+        const auto edge      = index == 2 ? SkIPoint::Make(64, 152) : SkIPoint::Make(160, 64);
+        const auto edgeAlpha = SkColorGetA(actual[edge.y() * info.width() + edge.x()]);
         if (antialias ? edgeAlpha == 0 || edgeAlpha == 255 : edgeAlpha != 0) {
             return false;
         }

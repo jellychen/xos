@@ -9,6 +9,7 @@
 #include "../../../components/nerion/scene/mesh.h"
 #include "../../../components/nerion/scene/scene-bounds.h"
 #include "../../../components/nerion/scene/scene.h"
+#include "../../tests/draco-fixture.h"
 
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -28,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -66,31 +68,57 @@ void ExpectScene(const XOS::Nerion::Image& image) {
 }
 
 /**
- * @brief Load the packaged ASCII FBX with Bionic and verify its fractional translation.
+ * @brief Stage a packaged fixture for the public filesystem-based asset loaders.
  * @param activity Framework asset manager and private file directory.
+ * @param filename Name of the immutable fixture in the APK.
+ * @return Staged file path in the Activity's private directory.
  */
-void CheckAsciiAsset(const ANativeActivity& activity) {
-    constexpr auto filename = "fbx-concave.fbx";
+std::filesystem::path StageAsset(const ANativeActivity& activity, const char* filename) {
     const std::unique_ptr<AAsset, decltype(&AAsset_close)> asset{
         AAssetManager_open(activity.assetManager, filename, AASSET_MODE_BUFFER), AAsset_close};
     const auto* bytes = asset ? static_cast<const char*>(AAsset_getBuffer(asset.get())) : nullptr;
     if (!bytes) {
-        throw std::runtime_error("Missing Android smoke FBX asset");
+        throw std::runtime_error(std::string{"Missing Android smoke asset "} + filename);
     }
-    // The public loader accepts a filesystem path. Stage the immutable APK asset locally.
     const auto    path = std::filesystem::path{activity.internalDataPath} / filename;
     std::ofstream file(path, std::ios::binary);
     file.write(bytes, AAsset_getLength(asset.get()));
     file.close();
     if (!file) {
-        throw std::runtime_error("Could not stage the Android smoke FBX asset");
+        throw std::runtime_error(std::string{"Could not stage Android smoke asset "} + filename);
     }
+    return path;
+}
+
+/**
+ * @brief Load the packaged ASCII FBX with Bionic and verify its fractional translation.
+ * @param activity Framework asset manager and private file directory.
+ */
+void CheckAsciiAsset(const ANativeActivity& activity) {
+    const auto path = StageAsset(activity, "fbx-concave.fbx");
     const auto model  = XOS::Nerion::FBXLoader{}.Load(path);
     const auto bounds = model.scene_ ? XOS::Nerion::SceneBounds::From(*model.scene_) : std::nullopt;
     if (!bounds || bounds->minimum_.x_ != 0.25f || bounds->maximum_.x_ != 2.25f) {
         throw std::runtime_error("Android ASCII FBX bounds do not match the source asset");
     }
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "NXR_FBX_ASCII_LOADED");
+}
+
+/**
+ * @brief Verify Draco GLB animation and GPU deformation against its raw glTF equivalent.
+ * @param activity Framework asset manager and private file directory.
+ * @param renderer Device that will present the Activity's native window.
+ */
+void CheckAnimatedAsset(const ANativeActivity& activity, XOS::Nerion::Isolated& renderer) {
+    using XOS::Nerion::test::CaptureDraco;
+
+    // Reuse the desktop fixture to check shared geometry, independent skeletons and two poses.
+    const auto raw  = CaptureDraco(renderer, StageAsset(activity, "gltf-draco-raw.gltf"));
+    const auto glb  = CaptureDraco(renderer, StageAsset(activity, "gltf-draco.glb"));
+    if (raw[0].pixels_ != glb[0].pixels_ || raw[1].pixels_ != glb[1].pixels_) {
+        throw std::runtime_error("Android Draco GLB animation differs from the raw glTF fixture");
+    }
+    __android_log_print(ANDROID_LOG_INFO, kLogTag, "NXR_DRACO_ANIMATION_MATCHED");
 }
 
 /**
@@ -177,12 +205,15 @@ struct SmokeHost {
     /**
      * @brief Create or reattach the renderer while the framework-owned window is live.
      * @param window Window supplied by the NativeActivity creation callback.
+     * @param activity Supplies the fixtures to check when the renderer is first attached.
      */
-    void Attach(ANativeWindow* window) {
+    void Attach(ANativeWindow* window, const ANativeActivity& activity) {
         using namespace XOS::Nerion;
         const auto surface = Surface::Borrow(SurfaceKind::ANDROID_WINDOW, window);
         if (!renderer_) {
             renderer_ = std::make_unique<Isolated>(surface, IsolatedOptions{.backend_ = backend_});
+            CheckAnimatedAsset(activity, *renderer_);
+            renderer_->SetClearColor(*scene_.background_);
             renderer_->CreateView<SceneView>(scene_, camera_);
             CreateHud();
             ExpectScene(renderer_->RenderToImage({96, 64}));
@@ -317,7 +348,7 @@ ANativeActivity_onCreate(
                                                                 : XOS::Nerion::Backend::GLES;
         auto host = std::make_unique<SmokeHost>(backend, ReadIntentFlag(*activity, "skia"));
         activity->callbacks->onNativeWindowCreated = [](ANativeActivity* owner, ANativeWindow* window) {
-            Invoke(owner, [&](SmokeHost& host) { host.Attach(window); });
+            Invoke(owner, [&](SmokeHost& host) { host.Attach(window, *owner); });
         };
         activity->callbacks->onNativeWindowResized = [](ANativeActivity* owner, ANativeWindow* window) {
             Invoke(owner, [&](SmokeHost& host) { host.Draw(window); });

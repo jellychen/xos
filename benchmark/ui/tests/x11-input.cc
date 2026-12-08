@@ -21,17 +21,70 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#include <xcb/present.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <unistd.h>
+
+namespace {
+
+/**
+ * @brief Send the next Present counter request to the null window to obtain an X server error.
+ */
+bool rejectNextPresentRequest = false;
+
+}
+
+/**
+ * @brief Issue a checked Present counter request through the installed XCB library.
+ * @param connection Live XCB connection.
+ * @param window Native drawable.
+ * @param serial Client-selected Present completion serial.
+ * @param target Native media-stream counter to wait for.
+ * @param divisor Native phase modulus.
+ * @param remainder Native phase remainder.
+ * @return Sequence cookie for asynchronous error handling.
+ */
+extern "C" xcb_void_cookie_t __real_xcb_present_notify_msc_checked(
+    xcb_connection_t* connection,
+    xcb_window_t      window,
+    std::uint32_t     serial,
+    std::uint64_t     target,
+    std::uint64_t     divisor,
+    std::uint64_t     remainder);
+
+/**
+ * @brief Request a real protocol error when the private X11 test selects the fault.
+ * @param connection Live XCB connection.
+ * @param window Native drawable for requests outside the fault.
+ * @param serial Client-selected Present completion serial.
+ * @param target Native media-stream counter to wait for.
+ * @param divisor Native phase modulus.
+ * @param remainder Native phase remainder.
+ * @return Sequence cookie from the real XCB request.
+ */
+extern "C" xcb_void_cookie_t __wrap_xcb_present_notify_msc_checked(
+    xcb_connection_t* connection,
+    xcb_window_t      window,
+    std::uint32_t     serial,
+    std::uint64_t     target,
+    std::uint64_t     divisor,
+    std::uint64_t     remainder) {
+    if (std::exchange(rejectNextPresentRequest, false)) {
+        window = XCB_WINDOW_NONE;
+    }
+    return __real_xcb_present_notify_msc_checked(connection, window, serial, target, divisor, remainder);
+}
 
 namespace XOS::UI {
 namespace {
@@ -542,16 +595,23 @@ bool CheckX11PresentReentrancy() {
 }
 
 /**
- * @brief Exercise a mapped drawable on an X server returning invalid Present timing.
- * @return True when the native clock is withdrawn and ordinary frames still submit.
+ * @brief Exercise a mapped drawable whose Present clock cannot complete a valid tick.
+ * @param rejectRequest True to inject a server error and verify recovery on remap.
+ * @return True when the native clock is withdrawn, ordinary frames continue and requested
+ * recovery resumes paced frames.
  */
-bool CheckX11UnavailablePresentClock() {
+bool CheckX11UnavailablePresentClock(bool rejectRequest) {
     const auto app = Application::Create(BackendKind::X11);
     if (!app) {
         return false;
     }
+    const auto title  = "NXR Present availability " + std::to_string(getpid());
     const auto window = app->OpenWindow(
-        {.width_ = 130, .height_ = 100, .vsync_ = false, .render_mode_ = RenderMode::CPU});
+        {.title_       = title,
+         .width_       = 130,
+         .height_      = 100,
+         .vsync_       = false,
+         .render_mode_ = RenderMode::CPU});
     if (!window) {
         return false;
     }
@@ -566,16 +626,50 @@ bool CheckX11UnavailablePresentClock() {
         !window->RequestVSync([&](Window::Clock::time_point) { tick = true; })) {
         return false;
     }
-    const auto baseline = submissions;
+    rejectNextPresentRequest = rejectRequest;
+    const auto baseline      = submissions;
     window->SetVSyncEnabled(true);
     window->RequestFrame();
-    if (!PumpUntil(*app, [&] { return !window->HasVSync() && submissions > baseline; })) {
+    const bool recoveredPixels =
+        PumpUntil(*app, [&] { return !window->HasVSync() && submissions > baseline; });
+    const bool faultConsumed = !std::exchange(rejectNextPresentRequest, false);
+    if (!recoveredPixels || !faultConsumed) {
         return false;
     }
     const auto afterLoss = submissions;
     window->RequestFrame();
-    return !window->RequestDisplayTick([&](Window::Clock::time_point) { tick = true; }) &&
-           PumpUntil(*app, [&] { return submissions > afterLoss; }) && !tick && !paced;
+    const bool unpaced =
+        !window->RequestDisplayTick([&](Window::Clock::time_point) { tick = true; }) &&
+        PumpUntil(*app, [&] { return submissions > afterLoss; }) && !tick && !paced;
+    if (!unpaced || !rejectRequest) {
+        return unpaced;
+    }
+
+    // Unmap and remap through the server to exercise a new native presentation lifecycle.
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!connection) {
+        return false;
+    }
+    auto*      display = connection.get();
+    const auto native  = FindWindow(display, DefaultRootWindow(display), title);
+    if (native == None) {
+        return false;
+    }
+    XUnmapWindow(display, native);
+    XFlush(display);
+    if (!PumpUntil(*app, [&] { return window->GetMetrics().pixel_width_ == 0; })) {
+        return false;
+    }
+    XMapWindow(display, native);
+    XFlush(display);
+    if (!PumpUntil(
+            *app, [&] { return window->GetMetrics().pixel_width_ > 0 && window->HasVSync(); })) {
+        return false;
+    }
+    paced = false;
+    return window->RequestVSync([&](Window::Clock::time_point) { tick = true; }) &&
+           PumpUntil(*app, [&] { return tick && paced; });
 }
 
 /**

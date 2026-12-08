@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <future>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -87,6 +88,26 @@ public:
         std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
 
     /**
+     * @brief Lists nearby devices advertising the requested service.
+     * @param serviceUuid Advertised UUID in 16-, 32- or 128-bit form.
+     * @param duration Scan window in milliseconds, from 1 ms to 60 seconds.
+     * @return Matching devices, an empty list if none match, or a scan failure.
+     */
+    [[nodiscard]] Result<std::vector<Device>> ScanForService(
+        std::string_view          serviceUuid,
+        std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
+
+    /**
+     * @brief Queues a scan for devices advertising the requested service.
+     * @param serviceUuid Advertised UUID in 16-, 32- or 128-bit form.
+     * @param duration Scan window in milliseconds, from 1 ms to 60 seconds.
+     * @return Future containing matching devices or a scan failure.
+     */
+    [[nodiscard]] std::future<Result<std::vector<Device>>> ScanForServiceAsync(
+        std::string_view          serviceUuid,
+        std::chrono::milliseconds duration = std::chrono::seconds(3)) const;
+
+    /**
      * @brief Connects to a device from this client's scan results.
      * @param device Scanned device to connect to. The async call copies its ID.
      * @return Success after the link is ready for GATT operations, or an error.
@@ -145,6 +166,20 @@ public:
     [[nodiscard]] std::future<Result<std::vector<Service>>> GetServicesAsync() const;
 
     /**
+     * @brief Reads a characteristic by a UUID unique on the connected device.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @return Value bytes, a lookup error, or an error from the read.
+     */
+    [[nodiscard]] Result<Bytes> Read(std::string_view characteristicUuid) const;
+
+    /**
+     * @brief Queues a read of a characteristic by a UUID unique on the connected device.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @return Future containing the value or lookup or read error.
+     */
+    [[nodiscard]] std::future<Result<Bytes>> ReadAsync(std::string_view characteristicUuid) const;
+
+    /**
      * @brief Reads a remote GATT characteristic.
      * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
      * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
@@ -163,6 +198,60 @@ public:
     [[nodiscard]] std::future<Result<Bytes>> ReadAsync(
         std::string_view serviceUuid,
         std::string_view characteristicUuid) const;
+
+    /**
+     * @brief Writes bytes to a characteristic by a UUID unique on the connected device.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @param value Bytes borrowed for the duration of this call.
+     * @param mode Whether the device must acknowledge the write.
+     * @return Success or a lookup or write error.
+     */
+    [[nodiscard]] Action Write(
+        std::string_view              characteristicUuid,
+        std::span<const std::uint8_t> value,
+        WriteMode                     mode = WriteMode::WITH_RESPONSE) const;
+
+    /**
+     * @brief Writes a literal list of bytes to a uniquely identified characteristic.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @param value Literal bytes to write.
+     * @param mode Whether the device must acknowledge the write.
+     * @return Success or a lookup or write error.
+     */
+    [[nodiscard]] Action Write(
+        std::string_view                    characteristicUuid,
+        std::initializer_list<std::uint8_t> value,
+        WriteMode                           mode = WriteMode::WITH_RESPONSE) const {
+        return Write(
+            characteristicUuid, std::span<const std::uint8_t>(value.begin(), value.size()), mode);
+    }
+
+    /**
+     * @brief Queues a write by a UUID unique on the connected device.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @param value Bytes copied before the call returns.
+     * @param mode Whether the device must acknowledge the write.
+     * @return Future containing the lookup and write result.
+     */
+    [[nodiscard]] std::future<Action> WriteAsync(
+        std::string_view              characteristicUuid,
+        std::span<const std::uint8_t> value,
+        WriteMode                     mode = WriteMode::WITH_RESPONSE) const;
+
+    /**
+     * @brief Copies a literal byte list and queues a characteristic write.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @param value Literal bytes to copy before the call returns.
+     * @param mode Whether the device must acknowledge the write.
+     * @return Future containing the lookup and write result.
+     */
+    [[nodiscard]] std::future<Action> WriteAsync(
+        std::string_view                    characteristicUuid,
+        std::initializer_list<std::uint8_t> value,
+        WriteMode                           mode = WriteMode::WITH_RESPONSE) const {
+        return WriteAsync(
+            characteristicUuid, std::span<const std::uint8_t>(value.begin(), value.size()), mode);
+    }
 
     /**
      * @brief Writes bytes to a remote GATT characteristic.
@@ -217,6 +306,20 @@ public:
         bool             enabled = true) const;
 
     /**
+     * @brief Starts updates from a characteristic by its unique UUID.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @return Subscription result or lookup error.
+     */
+    [[nodiscard]] Action Subscribe(std::string_view characteristicUuid) const;
+
+    /**
+     * @brief Queues a subscription by a UUID unique on the connected device.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @return Future containing the subscription result.
+     */
+    [[nodiscard]] std::future<Action> SubscribeAsync(std::string_view characteristicUuid) const;
+
+    /**
      * @brief Starts receiving updates from a characteristic.
      * @param serviceUuid UUID of the containing GATT service.
      * @param characteristicUuid UUID of the characteristic.
@@ -239,6 +342,20 @@ public:
         std::string_view characteristicUuid) const {
         return SetNotificationsAsync(serviceUuid, characteristicUuid, true);
     }
+
+    /**
+     * @brief Stops updates from a characteristic by its unique UUID.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @return Unsubscription result or lookup error.
+     */
+    [[nodiscard]] Action Unsubscribe(std::string_view characteristicUuid) const;
+
+    /**
+     * @brief Queues an unsubscription by a UUID unique on the connected device.
+     * @param characteristicUuid Characteristic UUID in short or full form.
+     * @return Future containing the unsubscription result.
+     */
+    [[nodiscard]] std::future<Action> UnsubscribeAsync(std::string_view characteristicUuid) const;
 
     /**
      * @brief Stops receiving new updates from a characteristic.

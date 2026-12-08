@@ -86,6 +86,12 @@ constexpr std::array screenResponseFormats{
 constexpr unsigned reflectionOutput = 1, indirectOutput = 2, occlusionOutput = 4;
 
 /**
+ * @brief Fragment slots for six pass bits and five reachable material combinations.
+ * @details General materials use one slot group. PBR covers the four coat and substrate states.
+ */
+constexpr unsigned kLitFragmentCount = 64 * 5;
+
+/**
  * @brief Convert the retained face into the native face to discard.
  * @param side Authored face retained in the camera or light pass.
  * @return Cull state that preserves the same front-face winding for lighting.
@@ -214,6 +220,12 @@ public:
     void Update(const Frame& frame) override;
 
     /**
+     * @brief Complete the full offscreen frame on the Metal command queue.
+     * @param frame Recorded passes including the final color output.
+     */
+    void RenderOffscreenAndWait(const Frame& frame) override;
+
+    /**
      * @brief Drain completed presentation durations from Metal's completion handlers.
      * @return A batch of completed timing samples, removing them from the device.
      */
@@ -292,6 +304,7 @@ private:
      * @param receivingShadows Whether this draw samples shadow maps.
      * @param clearcoat Whether the draw evaluates and binds a clearcoat layer.
      * @param substrateEffects Whether anisotropy, iridescence or sheen can contribute.
+     * @param pbrMaterial Whether to specialize the fragment for a physically based material.
      * @param screenOutputs Resolved screen textures available to the pass.
      * @param samples Raster samples per pixel in the render attachments.
      * @param instanced Whether the vertex function indexes per-placement inputs.
@@ -308,6 +321,7 @@ private:
         bool                       receivingShadows,
         bool                       clearcoat,
         bool                       substrateEffects,
+        bool                       pbrMaterial,
         unsigned                   screenOutputs,
         unsigned                   samples,
         bool                       instanced,
@@ -738,12 +752,15 @@ private:
     /**
      * @brief Lit shaders keyed by coverage, optical layers, shadows and outputs.
      */
-    std::array<id<MTLFunction>, 256> lit_fragments_{};
+    std::array<id<MTLFunction>, kLitFragmentCount> lit_fragments_{};
 
     /**
      * @brief Lit shader variants specialized further by blending and render target format.
      */
-    std::array<std::array<id<MTLRenderPipelineState>, 1024 * kMaterialBlendModes>, 4> lit_pipelines_{};
+    std::array<
+        std::array<id<MTLRenderPipelineState>, 4 * kLitFragmentCount * kMaterialBlendModes>,
+        4>
+        lit_pipelines_{};
 
     /**
      * @brief Normal-material pipelines by sample count, destination format, instances and blend.
@@ -1218,6 +1235,7 @@ id<MTLRenderPipelineState> __strong& MetalDevice::ColorPipeline(
  * @param receivingShadows Whether the shader reads the light's depth atlas.
  * @param clearcoat Whether to evaluate a clearcoat lobe and include its three maps.
  * @param substrateEffects Whether the draw uses anisotropy, iridescence or sheen.
+ * @param pbrMaterial Whether the material uses the physical reflection model.
  * @param screenOutputs Mask of the required screen-space lighting responses.
  * @param samples Raster samples per pixel in the render attachments.
  * @param instanced Whether the specialized vertex entry indexes per-placement data.
@@ -1234,6 +1252,7 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
     bool                       receivingShadows,
     bool                       clearcoat,
     bool                       substrateEffects,
+    bool                       pbrMaterial,
     unsigned                   screenOutputs,
     unsigned                   samples,
     bool                       instanced,
@@ -1242,11 +1261,13 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
     bool                       alphaCoverage) {
     // A feature only creates a shader after a draw requests that combination. HDR and blend
     // variants reuse the same specialized function.
+    const unsigned materialFeatures =
+        pbrMaterial ? 1 + unsigned(clearcoat) + 2 * unsigned(substrateEffects) : 0;
     const unsigned features = unsigned(alphaTest) | (unsigned(transmission) << 1) |
                               (unsigned(receivingShadows) << 2) | (screenOutputs << 3) |
-                              (unsigned(clearcoat) << 6) | (unsigned(substrateEffects) << 7);
-    const unsigned key      = features | (unsigned(hdr) << 8) | (unsigned(instanced) << 9) |
-                              (unsigned(blend) << 10);
+                              (materialFeatures << 6);
+    const unsigned key = features + kLitFragmentCount * (unsigned(hdr) + 2 * unsigned(instanced) +
+                                                         4 * unsigned(blend));
     auto& pipeline = ColorPipeline(
         lit_pipelines_[std::countr_zero(samples)][key], colorWrite, custom, alphaCoverage);
     if (!pipeline) {
@@ -1258,6 +1279,7 @@ id<MTLRenderPipelineState> MetalDevice::LitPipeline(
             [constants setConstantValue:&receivingShadows type:MTLDataTypeBool atIndex:2];
             [constants setConstantValue:&clearcoat type:MTLDataTypeBool atIndex:3];
             [constants setConstantValue:&substrateEffects type:MTLDataTypeBool atIndex:4];
+            [constants setConstantValue:&pbrMaterial type:MTLDataTypeBool atIndex:5];
             NSError*   error = nil;
             const auto name  = [NSString stringWithFormat:@"LitScreenFragment%u", screenOutputs];
             fragment = [library_ newFunctionWithName:name constantValues:constants error:&error];
@@ -2786,6 +2808,7 @@ void MetalDevice::DrawSceneRange(
                     shadows && item.receive_shadow_ && item.Material().ReceivesShadows(),
                     coated,
                     substrateEffects,
+                    standard != nullptr,
                     screenOutputs,
                     samples,
                     instanced,
@@ -3674,6 +3697,32 @@ void MetalDevice::Update(const Frame& frame) {
         MetalMeshInstanceStream instances;
         Encode(frame, nil, commands, canvas, instances);
         [commands commit];
+    }
+}
+
+/**
+ * @brief Submit and wait on the full offscreen color target without a staging blit.
+ * @param frame Recorded passes including the final color output.
+ */
+void MetalDevice::RenderOffscreenAndWait(const Frame& frame) {
+    @autoreleasepool {
+        const auto size = frame.targets_.front().size_;
+        if (readback_output_.width != static_cast<NSUInteger>(size.width_) ||
+            readback_output_.height != static_cast<NSUInteger>(size.height_)) {
+            readback_output_ = GetTexture(size, colorFormat, MTLTextureUsageRenderTarget);
+        }
+        id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+        if (!commands) {
+            throw MetalError("Creating Metal offscreen command buffer failed");
+        }
+        // The previous offscreen submission is complete before reusing its upload buffers.
+        UploadCanvas(frame, readback_canvas_);
+        Encode(frame, readback_output_, commands, readback_canvas_, readback_instances_);
+        [commands commit];
+        [commands waitUntilCompleted];
+        if (commands.status != MTLCommandBufferStatusCompleted) {
+            throw MetalError("Completing Metal offscreen frame failed", commands.error);
+        }
     }
 }
 

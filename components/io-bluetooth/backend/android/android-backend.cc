@@ -7,7 +7,7 @@
 
 #include "../native.h"
 #include "../notification-queue.h"
-#include "packet-reader.h"
+#include "../host-reply.h"
 
 #include <iterator>
 #include <limits>
@@ -225,7 +225,7 @@ jint Attach(VM* vm, JNIEnv** env) {
 template <typename F>
 auto WithEnv(JavaVM* vm, F&& operation) -> std::invoke_result_t<F, JNIEnv*> {
     if (!vm) {
-        return Error::UNSUPPORTED;
+        return Error::HOST_NOT_READY;
     }
     JNIEnv*    env   = nullptr;
     const jint state = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
@@ -293,15 +293,7 @@ public:
      * @return A portable adapter status or an initialization error.
      */
     Result<AdapterStatus> GetStatus() override {
-        auto reply = Run(Request::STATUS);
-        if (!reply) {
-            return reply.GetError();
-        }
-        Detail::PacketReader reader(reply.Value());
-        return AdapterStatus{
-            static_cast<Presence>(reader.Byte()),
-            static_cast<Power>(reader.Byte()),
-            static_cast<Access>(reader.Byte())};
+        return Detail::DecodeHostStatus(Run(Request::STATUS));
     }
 
     /**
@@ -310,27 +302,8 @@ public:
      * @return Discovered devices or a permission or adapter error.
      */
     Result<std::vector<Device>> Scan(std::chrono::milliseconds duration) override {
-        auto reply = Run(Request::SCAN, {}, {}, {}, static_cast<jint>(duration.count()));
-        if (!reply) {
-            return reply.GetError();
-        }
-        Detail::PacketReader reader(reply.Value());
-        const auto           size = reader.Count();
-        std::vector<Device>  devices;
-        devices.reserve(size);
-        for (std::size_t index = 0; index < size; ++index) {
-            Device device{
-                .id_                  = reader.Text(),
-                .name_                = reader.Text(),
-                .rssi_                = reader.Integer(),
-                .advertised_services_ = {}};
-            const auto count = reader.Count();
-            for (std::size_t service = 0; service < count; ++service) {
-                device.advertised_services_.push_back(reader.Text());
-            }
-            devices.push_back(std::move(device));
-        }
-        return devices;
+        return Detail::DecodeHostDevices(
+            Run(Request::SCAN, {}, {}, {}, static_cast<jint>(duration.count())));
     }
 
     /**
@@ -355,32 +328,7 @@ public:
      * @return Remote services or a disconnect error.
      */
     Result<std::vector<Service>> GetServices() override {
-        auto reply = Run(Request::SERVICES);
-        if (!reply) {
-            return reply.GetError();
-        }
-        Detail::PacketReader reader(reply.Value());
-        const auto           size = reader.Count();
-        std::vector<Service> services;
-        services.reserve(size);
-        for (std::size_t index = 0; index < size; ++index) {
-            Service    service{.uuid_ = reader.Text(), .characteristics_ = {}};
-            const auto count = reader.Count();
-            for (std::size_t item = 0; item < count; ++item) {
-                auto       uuid  = reader.Text();
-                const auto flags = reader.Integer();
-                // These masks are the BluetoothGattCharacteristic PROPERTY constants.
-                service.characteristics_.push_back(
-                    {std::move(uuid),
-                     (flags & 0x02) != 0,
-                     (flags & 0x08) != 0,
-                     (flags & 0x04) != 0,
-                     (flags & 0x10) != 0,
-                     (flags & 0x20) != 0});
-            }
-            services.push_back(std::move(service));
-        }
-        return services;
+        return Detail::DecodeHostServices(Run(Request::SERVICES));
     }
 
     /**
@@ -390,11 +338,7 @@ public:
      * @return Owned characteristic payload or Android failure.
      */
     Result<Bytes> Read(std::string_view serviceUuid, std::string_view characteristicUuid) override {
-        auto reply = Run(Request::READ, serviceUuid, characteristicUuid);
-        if (!reply) {
-            return reply.GetError();
-        }
-        return Detail::PacketReader(reply.Value()).Value();
+        return Detail::DecodeHostValue(Run(Request::READ, serviceUuid, characteristicUuid));
     }
 
     /**
@@ -511,7 +455,7 @@ private:
             }
             auto bytes = CopyBytes(env, result);
             if (ClearException(env) || bytes.empty() ||
-                bytes.front() > static_cast<std::uint8_t>(Error::SYSTEM_ERROR)) {
+                bytes.front() > static_cast<std::uint8_t>(Error::HOST_NOT_READY)) {
                 return Error::SYSTEM_ERROR;
             }
             if (bytes.front() != 0) {

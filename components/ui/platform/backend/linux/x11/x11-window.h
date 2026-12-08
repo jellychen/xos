@@ -85,8 +85,8 @@ public:
     void DispatchPendingUpdates() noexcept;
 
     /**
-     * @brief Drain the next Present MSC completion if available.
-     * @return True when an event was dispatched.
+     * @brief Drain the next Present MSC completion or request error if available.
+     * @return True when a completion or error was dispatched.
      */
     bool DispatchPresent() noexcept;
 
@@ -114,6 +114,11 @@ private:
      * @brief Retire the previous output's clock so new ticks can be requested.
      */
     void ResetPresentClock() noexcept;
+
+    /**
+     * @brief Release error tracking for a completed or obsolete media-stream counter request.
+     */
+    void DiscardPresentRequest() noexcept;
 
     /**
      * @brief Set a system cursor or upload a custom ARGB image through XRender.
@@ -302,12 +307,17 @@ private:
     std::uint32_t present_serial_ = 0;
 
     /**
+     * @brief Checked XCB request awaiting a Present completion or a protocol error.
+     */
+    xcb_void_cookie_t present_request_{};
+
+    /**
      * @brief RandR output used for the current drawable metrics.
      */
     std::uint64_t output_id_ = 0;
 
     /**
-     * @brief True when the current output returns invalid Present timing data.
+     * @brief True when the current Present clock returns invalid timing or rejects a tick request.
      */
     bool present_clock_invalid_ = false;
 

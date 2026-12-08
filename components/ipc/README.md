@@ -105,12 +105,12 @@ std::cout << reply.GetValue() << '\n';
 
 ### 异步请求和回调
 
-接收端用 `TextServer::Start()` 注册回调。回调收到请求后返回字符串，库会把字符串发给发送端。
+接收端用 `TextServer::StartConcurrent()` 注册回调。回调收到请求后返回字符串，库会把字符串发给发送端。
 
 ```cpp
 using namespace XOS::Ipc;
 
-auto server = TextServer::Start(Endpoint::Named("org.example.app"),
+auto server = TextServer::StartConcurrent(Endpoint::Named("org.example.app"),
     [](std::string_view request) {
         return std::string("received: ") + std::string(request);
     },
@@ -146,8 +146,9 @@ if (!queued) {
 }
 ```
 
-两端的回调都运行在后台线程。更新界面时，把结果投递回应用主线程。接收端按顺序处理请求，回调里适合做简短操作。
+两端的回调都运行在后台线程。更新界面时，把结果投递回应用主线程。回调里适合做简短操作。
 
+- 多个独立客户端可以用 `TextServer::StartConcurrent(endpoint, handler)` 同时服务。最多同时处理 4 条连接，一个迟迟不发消息的客户端只占一个位置，其他客户端仍可收发。这个模式的处理和错误回调需要线程安全，回复顺序取决于各请求完成的时间。需要串行回调的应用继续用 `Start()`。
 - 接收端默认给每个客户端 1 秒完成一轮收发。客户端断开、逾时或处理回调抛出异常时，库会通知错误回调，然后继续接收下一条请求。监听发生不可恢复的错误时，库会先释放地址，再通知应用。
 - 关闭时调用 `server.GetValue().Stop()` 即可立即返回。正在等连接或等客户端发请求的 I/O 会取消，已经开始的处理回调可以完成回复。需要等地址释放或回调结束时，用 `WaitStopped(deadline)`，超过截止时间会返回 `false`。应用回调里的文件、网络和其他耗时操作应设置自己的超时或取消条件。
 - 发送端后台并发有上限，满载会立即返回 `ErrorKind::BUSY` 对应的错误。每次请求使用一条连接，连接、发送、接收共用一个截止时间。连续、高频消息可以复用同一个 `Channel`。
@@ -189,7 +190,7 @@ if (!queued) {
 python3 benchmark/ipc/release-check.py --output build/ipc-release
 ```
 
-脚本先构建并安装 SDK，再把 ZIP 解压到新目录，从解压后的包独立构建下游示例并验证异步收发和取消。通过后会在 `build/ipc-release` 下生成带版本和目标信息的 ZIP，以及校验文件 `SHA256SUMS`。重复运行时可指定新的输出目录，已有发行包会保留。
+脚本先构建并安装 SDK，再把 ZIP 解压到新目录，从解压后的包独立构建下游示例，验证异步收发、取消和慢连接隔离。通过后会在 `build/ipc-release` 下生成带版本和目标信息的 ZIP，以及校验文件 `SHA256SUMS`。重复运行时可指定新的输出目录，已有发行包会保留。
 
 接入方解压与目标系统、架构和 C++ 工具链匹配的 SDK，把解压目录加入 `CMAKE_PREFIX_PATH)，再在项目中加入两行。Windows 使用 Release 配置链接发行包。
 

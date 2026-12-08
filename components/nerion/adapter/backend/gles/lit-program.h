@@ -20,6 +20,11 @@ struct GlesLitProgram {
     GLuint name_{};
 
     /**
+     * @brief Borrowed general program if the driver cannot link this specialized variant.
+     */
+    const GlesLitProgram* fallback_{};
+
+    /**
      * @brief Mesh local-to-clip transform.
      */
     GLint transform_{};

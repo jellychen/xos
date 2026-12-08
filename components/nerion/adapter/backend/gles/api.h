@@ -136,6 +136,7 @@ namespace XOS::Nerion::Detail {
     F(glDrawArraysInstanced, gl_draw_arrays_instanced_)            \
     F(glDrawElements, gl_draw_elements_)                           \
     F(glDrawElementsInstanced, gl_draw_elements_instanced_)        \
+    F(glFinish, gl_finish_)                                       \
     F(glReadPixels, gl_read_pixels_)
 // clang-format on
 

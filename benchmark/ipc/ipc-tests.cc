@@ -589,6 +589,50 @@ void TestTextServerStop(const Endpoint& endpoint) {
 }
 
 /**
+ * @brief Exercises forward progress beside a silent connection and a blocked callback.
+ * @param endpoint Dedicated address for the concurrent server.
+ */
+void TestConcurrentTextServer(const Endpoint& endpoint) {
+    auto               entered = std::make_shared<std::promise<void>>();
+    auto               started = entered->get_future();
+    std::promise<void> release;
+    auto               server = Take(TextServer::StartConcurrent(
+        endpoint,
+        [entered, ready = release.get_future().share()](std::string_view request) {
+            if (request == "slow") {
+                entered->set_value();
+                ready.wait();
+            }
+            return std::string(request);
+        },
+        {},
+        6s));
+    ScopeExit          finishHandler([&]() noexcept { release.set_value(); });
+
+    auto silent = Take(Channel::ConnectWhenReady(endpoint));
+    auto slow   = Take(Channel::ConnectWhenReady(endpoint));
+    Take(slow.SendText("slow"));
+    Require(started.wait_for(1s) == std::future_status::ready, "silent peer blocked a request");
+
+    auto fast = Take(Channel::ConnectWhenReady(endpoint));
+    Take(fast.SendText("fast"));
+    Require(
+        Take(fast.ReceiveText(Deadline::After(1s))) == "fast",
+        "blocked handler stalled a separate request");
+    fast.Close();
+
+    server.Stop();
+    Require(!server.WaitStopped(Deadline::After(0ms)), "active worker was reported stopped");
+    finishHandler.Release();
+    release.set_value();
+    Require(Take(slow.ReceiveText()) == "slow", "shutdown interrupted an in-flight callback");
+    slow.Close();
+    Require(server.WaitStopped(Deadline::After(1s)), "silent peer held up worker shutdown");
+    silent.Close();
+    Take(Listener::Bind(endpoint));
+}
+
+/**
  * @brief Checks that bounded retries recover a late listener and preserve terminal errors.
  * @param endpoint Dedicated test address.
  */
@@ -852,6 +896,11 @@ int RunTests(int argc, char** argv) {
         const auto server = TextServer::Start(endpoint, [](std::string_view) { return ""; });
         Require(
             !server && server.GetError() == std::errc::operation_not_supported, "stub text server");
+        const auto concurrent =
+            TextServer::StartConcurrent(endpoint, [](std::string_view) { return ""; });
+        Require(
+            !concurrent && concurrent.GetError() == std::errc::operation_not_supported,
+            "stub concurrent text server");
         std::cout << "IPC unsupported backend passed\n";
         return 0;
     }
@@ -881,6 +930,9 @@ int RunTests(int argc, char** argv) {
         "async client shutdown", [&] { TestAsyncExit(executable, {directory, name + ".exit"}); });
     RunCase("callback server recovery", [&] { TestTextServer({directory, name + ".server"}); });
     RunCase("callback server shutdown", [&] { TestTextServerStop({directory, name + ".stop"}); });
+    RunCase("concurrent callback server", [&] {
+        TestConcurrentTextServer({directory, name + ".concurrent"});
+    });
     RunCase("waiting for listener", [&] { TestWaitForListener({directory, name + ".wait"}); });
     RunCase("mixed frames under backpressure", [&] {
         TestBackpressure({directory, name + ".backpressure"});

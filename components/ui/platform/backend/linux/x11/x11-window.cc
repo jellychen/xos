@@ -22,6 +22,7 @@
 #include "include/core/SkPixmap.h"
 
 #include <xcb/present.h>
+#include <xcb/xcbext.h>
 #include <X11/extensions/XInput2.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
@@ -792,14 +793,34 @@ void X11Window::DispatchPendingUpdates() noexcept {
 }
 
 /**
- * @brief Use the current Present notification to release a paced frame.
- * @return True when a queued protocol event was consumed.
+ * @brief Use a Present notification to release a paced frame or handle a refused request.
+ * @return True when a queued protocol event or error was consumed.
  */
 bool X11Window::DispatchPresent() noexcept {
     if (!present_events_) {
         return false;
     }
-    auto* event = xcb_poll_for_special_event(backend_.connection_, present_events_);
+    auto* connection = backend_.connection_;
+    auto* event      = xcb_poll_for_special_event(connection, present_events_);
+    if (!event && present_request_.sequence) {
+        // A checked request keeps protocol errors out of Xlib's ordinary event and error path.
+        // Poll it without a round trip so the server can still pace successful requests.
+        void*                reply = nullptr;
+        xcb_generic_error_t* error = nullptr;
+        if (xcb_poll_for_reply(connection, present_request_.sequence, &reply, &error)) {
+            present_request_ = {};
+            std::free(reply);
+            if (error) {
+                std::free(error);
+                present_clock_invalid_ = true;
+                DiscardNativeVSync();
+            }
+            // Reading the acknowledgement can also queue its Present event. Re-enter this
+            // dispatch before the application waits on the native file descriptor again.
+            return true;
+        }
+        event = xcb_poll_for_special_event(connection, present_events_);
+    }
     if (!event) {
         return false;
     }
@@ -807,6 +828,7 @@ bool X11Window::DispatchPresent() noexcept {
     if (HasNativeVSync() && completion.event_type == XCB_PRESENT_COMPLETE_NOTIFY &&
         completion.kind == XCB_PRESENT_COMPLETE_KIND_NOTIFY_MSC &&
         completion.serial == present_serial_) {
+        DiscardPresentRequest();
         const auto sequence   = static_cast<std::uint64_t>(completion.msc);
         const auto nativeTime = static_cast<std::uint64_t>(completion.ust);
         if (!nativeTime ||
@@ -839,12 +861,22 @@ bool X11Window::DispatchPresent() noexcept {
  * @brief Invalidate any completion still in flight from the previous clock source.
  */
 void X11Window::ResetPresentClock() noexcept {
+    DiscardPresentRequest();
     ++present_serial_;
-    present_msc_            = 0;
-    present_ust_            = 0;
-    present_period_         = {};
+    present_msc_           = 0;
+    present_ust_           = 0;
+    present_period_        = {};
     present_clock_invalid_ = false;
     ResetVSync();
+}
+
+/**
+ * @brief Drop error tracking when the current Present request completes or is superseded.
+ */
+void X11Window::DiscardPresentRequest() noexcept {
+    if (const auto request = std::exchange(present_request_, {}); request.sequence) {
+        xcb_discard_reply(backend_.connection_, request.sequence);
+    }
 }
 
 /**
@@ -913,14 +945,15 @@ bool X11Window::ArmVSync() {
     const bool adjacent = !HasPendingDisplayCallbacks() && present_period_.count() > 0 &&
                           Clock::now() - present_received_ <= 2 * present_period_ &&
                           present_msc_ < std::numeric_limits<std::uint64_t>::max();
-    xcb_present_notify_msc(
+    DiscardPresentRequest();
+    present_request_ = xcb_present_notify_msc_checked(
         backend_.connection_,
         xid_,
         ++present_serial_,
         adjacent ? present_msc_ + 1 : 0,
         adjacent ? 0 : 1,
         0);
-    return true;
+    return present_request_.sequence != 0;
 }
 
 /**
@@ -1029,6 +1062,7 @@ void X11Window::DestroyNative() noexcept {
         xcb_free_cursor(connection, std::exchange(cursor_handle_, XCB_CURSOR_NONE));
     }
     if (present_events_) {
+        DiscardPresentRequest();
         xcb_unregister_for_special_event(connection, present_events_);
         present_events_ = nullptr;
     }

@@ -253,7 +253,7 @@ inline constexpr auto litShadingBody = R"shader(
     // A shadow receiver uses only its geometric normal. Skip gradients and material samples.
     int materialMaps = int(material[5].w);
     float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
-    if (material[5].y < 0.0) {
+    if (!nxrPbrMaterial && material[5].y < 0.0) {
         int outputMode = int(-material[5].y);
         float4 color;
         if (outputMode == 5) {
@@ -326,7 +326,7 @@ inline constexpr auto litShadingBody = R"shader(
         float roughness = 1.0;
         NXR_OUTPUT(color);
     }
-    if ((materialMaps & 8388608) != 0) {
+    if (!nxrPbrMaterial && (materialMaps & 8388608) != 0) {
         float3 normal = NxrNormal(worldNormal, worldPosition, face);
         float roughness = 1.0;
         float4 color(0.0);
@@ -365,11 +365,11 @@ inline constexpr auto litShadingBody = R"shader(
     bool alphaHash = rasterMaterial.coverage.z > 0.0;
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(input.hashPosition);
-        if ((materialMaps & 1048576) != 0) {
+        if (!nxrPbrMaterial && (materialMaps & 1048576) != 0) {
             // Matcap reads its alpha map in its own shading function.
             rasterCoverage.w = threshold;
         } else {
-            if (material[2].w >= 0.0 && (materialMaps & 8) != 0) {
+            if (!nxrPbrMaterial && material[2].w >= 0.0 && (materialMaps & 8) != 0) {
                 base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
             }
             float alpha = base.a * material[7].w * clipCoverage;
@@ -423,7 +423,7 @@ inline constexpr auto litShadingBody = R"shader(
     }
     // Screen-lighting entry points also write a roughness guide, even for unlit normals.
     float roughness = 1.0;
-    if ((materialMaps & 65536) != 0) {
+    if (!nxrPbrMaterial && (materialMaps & 65536) != 0) {
         // MeshNormalMaterial encodes the fully mapped view-space normal without illumination.
         float3 encoded = NxrUnit((lighting.worldToView * float4(normal, 0.0)).xyz) * 0.5 + 0.5;
         float opacity = material[7].w;
@@ -431,7 +431,7 @@ inline constexpr auto litShadingBody = R"shader(
         float rgbScale = alphaToCoverage && rasterCoverage.y <= 0.0 ? 1.0 : alpha;
         NXR_OUTPUT(float4(encoded * rgbScale, alpha));
     }
-    if ((materialMaps & 1048576) != 0) {
+    if (!nxrPbrMaterial && (materialMaps & 1048576) != 0) {
         // The default zero response buffers preserve the baked shading under screen lighting.
         const float4 color = NxrMatcapColor(NXR_MATCAP_ARGUMENTS base, worldPosition, normal,
             NXR_MAP_UV(4), input.position, lighting.worldToView, lighting.raster.fog, materialMaps,
@@ -494,7 +494,7 @@ inline constexpr auto litShadingBody = R"shader(
         }
         anisotropicView = float2(dot(anisotropicTangent, view), dot(anisotropicBitangent, view));
     }
-    bool standard = material[2].w < 0.0;
+    const bool standard = nxrPbrMaterial;
     float fogVisibility = NxrFogVisibility(input.position, lighting.raster.fog,
                                           (materialMaps & 524288) != 0);
     float transmission = 0.0;
@@ -512,8 +512,8 @@ inline constexpr auto litShadingBody = R"shader(
     float diffuseWeight = 1.0 - transmission;
     float opticalAlpha = 1.0;
     float nv = NxrSaturate(dot(normal, view));
-    bool lambert = material[2].w == 0.0;
-    bool toon = (materialMaps & 4194304) != 0;
+    bool lambert = !standard && material[2].w == 0.0;
+    bool toon = !standard && (materialMaps & 4194304) != 0;
     if (!alphaHash && !standard && (materialMaps & 8) != 0) {
         base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
     }

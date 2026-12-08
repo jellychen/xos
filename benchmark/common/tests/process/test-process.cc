@@ -183,8 +183,9 @@ void CheckSubprocess(const std::filesystem::path& executable) {
 #ifdef _WIN32
     const auto shell = RunShell("echo hello&echo world", {.capture_output_ = true, .text_ = true});
 #else
+    // Android API 21 provides echo, while its system shell has no printf command.
     const auto shell =
-        RunShell("printf '%s\\n' hello world", {.capture_output_ = true, .text_ = true});
+        RunShell("echo hello && echo world", {.capture_output_ = true, .text_ = true});
 #endif
     CHECK(shell && shell.GetValue().ReturnCode() == 0);
     CHECK(shell.GetValue().stdout_ == "hello\nworld\n");

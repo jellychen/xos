@@ -106,16 +106,15 @@ public:
     void OnAccessibilityTreeChanged() noexcept override;
 
     /**
-     * @brief Resume a waiting native display subscription when a non-key window becomes visible.
-     */
-    void OnOcclusionChanged() noexcept;
-
-    /**
      * @brief End the one-shot display subscription and dispatch pending frame work.
      * @param sender AppKit display link, or nil for a Core Video tick.
      * @param nativeTimeSeconds Native target presentation time, or zero when unavailable.
+     * @param posted Local enqueue time for a Core Video tick.
      */
-    void OnDisplayTick(CADisplayLink* sender, double nativeTimeSeconds) noexcept;
+    void OnDisplayTick(
+        CADisplayLink*                   sender,
+        double                           nativeTimeSeconds,
+        std::optional<Clock::time_point> posted = {}) noexcept;
 
     /**
      * @brief Draw the current frame in AppKit's layer update callback.
@@ -315,7 +314,7 @@ private:
     CADisplayLink* display_link_ = nullptr;
 
     /**
-     * @brief Screen owning the display link, or nil for a window-scoped link.
+     * @brief Screen paired with the active AppKit display link, or nil before binding it.
      */
     NSScreen* display_link_screen_ = nil;
 
@@ -325,7 +324,7 @@ private:
     NSCursor* cursor_image_ = nil;
 
     /**
-     * @brief Owned Core Video link for older systems and visible non-key windows.
+     * @brief Owned Core Video link used when an AppKit screen link is unavailable.
      */
     CVDisplayLinkRef video_display_link_ = nullptr;
 };

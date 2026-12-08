@@ -81,6 +81,8 @@ run "X11 native windows" xvfb-run -a -s "$display_options" timeout 30s sh -eu -c
 
 run "X11 resize bursts" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-resize-burst
+run "X11 Present rejection and remap recovery" xvfb-run -a -s "$display_options" timeout 20s \
+    "$tests" --native-x11-present-rejection
 run "X11 transparent CPU and GPU" xvfb-run -a -s "$display_options" timeout 20s \
     "$tests" --native-x11-layered
 run "X11 wheel input" xvfb-run -a -s "$display_options" timeout 20s \

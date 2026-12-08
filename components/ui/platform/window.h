@@ -513,10 +513,12 @@ protected:
      * @brief Release the current display-paced frame after a native display callback.
      * @param sequence Native refresh counter when available.
      * @param nativeTimeUs Event timestamp in the display server's clock domain when available.
+     * @param posted Local enqueue time for a callback relayed from another thread.
      */
     void SignalVSync(
-        std::optional<std::uint64_t> sequence = {},
-        std::optional<std::uint64_t> nativeTimeUs = {}) noexcept;
+        std::optional<std::uint64_t>     sequence     = {},
+        std::optional<std::uint64_t>     nativeTimeUs = {},
+        std::optional<Clock::time_point> posted       = {}) noexcept;
 
     /**
      * @brief Discard an unusable native clock's pending callbacks and release pending damage.

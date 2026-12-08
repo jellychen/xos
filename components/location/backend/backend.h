@@ -1,0 +1,62 @@
+/**
+ * @file backend.h
+ * @brief Declares the contract shared by all position backends.
+ */
+
+#ifndef XOS_LOCATION_BACKEND_BACKEND_H
+#define XOS_LOCATION_BACKEND_BACKEND_H
+
+#include "../location-status.h"
+#include "../request-options.h"
+
+namespace XOS::Location::Detail {
+
+/**
+ * @brief Monotonic deadline shared by the frontend and provider.
+ */
+using Deadline = std::chrono::steady_clock::time_point;
+
+/**
+ * @brief Acquire one position through the selected system backend.
+ * @param options Request preferences.
+ * @param deadline Latest acceptable completion time.
+ * @param stop Cancellation observer.
+ * @return Fix or provider failure.
+ */
+[[nodiscard]] PositionResult
+GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancellation& stop);
+
+/**
+ * @brief Populate available runtime states without prompting or requesting a fix.
+ * @param status Output status, initialized with unknown runtime fields.
+ */
+void QuerySystemStatus(LocationStatus& status);
+
+/**
+ * @brief Compute a bounded remaining wait in milliseconds, rounded up.
+ * @param deadline End of the total request budget.
+ * @return Positive remaining duration, or zero when expired.
+ */
+[[nodiscard]] std::chrono::milliseconds Remaining(Deadline deadline) noexcept;
+
+/**
+ * @brief Check a fix against a request's permitted age.
+ * @param position Fix to inspect.
+ * @param earliestFix Earliest permitted wall-clock timestamp.
+ * @return True when coordinates and age satisfy the request.
+ */
+[[nodiscard]] bool IsUsable(
+    const Position&                       position,
+    std::chrono::system_clock::time_point earliestFix) noexcept;
+
+/**
+ * @brief Compute a freshness threshold from the start of a one-shot request.
+ * @param options Request preferences.
+ * @return Earliest accepted wall-clock timestamp.
+ */
+[[nodiscard]] std::chrono::system_clock::time_point EarliestFix(
+    const RequestOptions& options) noexcept;
+
+}  // namespace XOS::Location::Detail
+
+#endif  // XOS_LOCATION_BACKEND_BACKEND_H

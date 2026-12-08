@@ -76,8 +76,15 @@ def verify_backend(adb, backend, output, skia, required_driver):
               "--ez", "skia", str(skia).lower()]
     run_adb(adb, "shell", "cmd", "window", "user-rotation", "lock", "0")
     run_adb(adb, "shell", "am", "force-stop", PACKAGE)
-    run_adb(adb, "shell", "am", "start", "-W", *launch)
-    pid = run_adb(adb, "shell", "pidof", "-s", PACKAGE).strip()
+    launch_result = run_adb(adb, "shell", "am", "start", "-W", *launch)
+    try:
+        pid = run_adb(adb, "shell", "pidof", "-s", PACKAGE).strip()
+    except subprocess.CalledProcessError as error:
+        # A library load error can kill the Activity before pidof can return its PID.
+        startup = run_adb(adb, "logcat", "-d", "-t", "600",
+                          "-s", "NXRRenderSmoke:I", "AndroidRuntime:E", "libc:F")
+        path.write_text(launch_result + "\n" + startup, encoding="utf-8")
+        raise RuntimeError(f"NativeActivity exited before its first frame. See {path}") from error
     first = wait_for_log(
         adb, pid, path, present + r"1 extent=(\d+)x(\d+) source=repainted driver=([^\n]+)")
     width, height, driver = first.groups()
@@ -88,8 +95,9 @@ def verify_backend(adb, backend, output, skia, required_driver):
         raise RuntimeError(f"{backend} selected {driver!r}, expected {required_driver!r}. See {path}")
     same_driver = re.escape(driver) + r"(?=\r?\n|\Z)"
     log = path.read_text(encoding="utf-8")
-    if not int(width) < int(height) or "NXR_FBX_ASCII_LOADED" not in log:
-        raise RuntimeError(f"Missing portrait setup or FBX acceptance. See {path}")
+    if (not int(width) < int(height) or "NXR_FBX_ASCII_LOADED" not in log
+            or "NXR_DRACO_ANIMATION_MATCHED" not in log):
+        raise RuntimeError(f"Missing portrait setup, FBX import or animated Draco comparison. See {path}")
     if skia != ("NXR_GPU_SKIA_ACTIVE" in log):
         raise RuntimeError(f"Activity did not exercise the requested HUD painter. See {path}")
     capture_visible_frame(adb, output / f"{backend}-presented.png", landscape=False)
@@ -102,6 +110,7 @@ def verify_backend(adb, backend, output, skia, required_driver):
     wait_for_log(
         adb, pid, path, present + rf"2 extent={width}x{height} source=retained driver=" + same_driver)
     capture_visible_frame(adb, output / f"{backend}-reattached.png", landscape=False)
+    compare_reattached(output, backend)
 
     run_adb(adb, "shell", "cmd", "window", "user-rotation", "lock", "1")
     wait_for_log(
@@ -121,6 +130,21 @@ def region_error(first, second, width, bounds):
         start, end = (y * width + left) * 3, (y * width + right) * 3
         errors += sum(abs(a - b) for a, b in zip(first[start:end], second[start:end]))
     return errors / ((right - left) * (bottom - top) * 3)
+
+
+def compare_reattached(output, backend):
+    """Check retained scene and HUD pixels across a same-size native window replacement."""
+    before = (output / f"{backend}-presented.png").read_bytes()
+    after = (output / f"{backend}-reattached.png").read_bytes()
+    width, height = struct.unpack_from(">II", before, 16)
+    if (width, height) != struct.unpack_from(">II", after, 16):
+        raise RuntimeError(f"{backend} replaced the window with a different extent")
+    before_rgb, after_rgb = decode_rgb(before), decode_rgb(after)
+    # Compare the scene interior and HUD separately to exclude system navigation overlays.
+    scene = (width // 8, height // 8, width * 7 // 8, height * 7 // 8)
+    hud = (7, 7, 41, 21)
+    if any(region_error(before_rgb, after_rgb, width, region) for region in (scene, hud)):
+        raise RuntimeError(f"{backend} changed retained scene or HUD pixels after reattaching")
 
 
 def compare_landscape(output, skia):

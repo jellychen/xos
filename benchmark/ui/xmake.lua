@@ -100,7 +100,8 @@ target("ui_tests")
         add_files("tests/x11-input.cc", "tests/wayland-input.cc", "tests/wayland-configure-client.cc")
         add_files("tests/wayland-ime-client.cc", "tests/egl-recovery.cc", "tests/linux-event-poll.cc")
         add_syslinks("Xtst")
-        add_ldflags("-Wl,--wrap=eglMakeCurrent", "-Wl,--wrap=eglSwapBuffers", {force = true})
+        add_ldflags("-Wl,--wrap=eglMakeCurrent", "-Wl,--wrap=eglSwapBuffers",
+            "-Wl,--wrap=xcb_present_notify_msc_checked", {force = true})
         add_tests("linux-event-poll", {runargs = {"--linux-event-poll"}})
     end
     add_tests("ui")

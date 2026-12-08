@@ -1202,20 +1202,31 @@ VkRenderPass VulkanScenePipeline::PrepareRaster(
         const bool textured     = draw.Material().map_ != nullptr || draw.reflection_.has_value();
         const bool lit          = draw.Material().UsesSurfaceShader();
         const auto blendMode    = draw.Material().RasterBlendMode();
-        const bool blended      = blendMode != MaterialBlendMode::NONE;
-        const bool glass        = draw.Material().Transmissive();
-        const bool shadowed     = shadows && draw.Material().ReceivesShadows() && draw.receive_shadow_;
-        const auto facing       = MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side);
-        const bool vertexColors = !draw.geometry_->Colors().empty();
-        const bool wireframe    = draw.Wireframe();
-        const bool normalOutput = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
+        const bool blended       = blendMode != MaterialBlendMode::NONE;
+        const bool glass         = draw.Material().Transmissive();
+        const bool shadowed = shadows && draw.Material().ReceivesShadows() && draw.receive_shadow_;
+        const auto facing   = MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side);
+        const bool vertexColors    = !draw.geometry_->Colors().empty();
+        const bool wireframe       = draw.Wireframe();
+        const bool normalOutput    = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
         const auto materialVariant = MaterialVariant(draw.Material());
-        const auto variant =
-            Variant(deformed, textured, lit, blended, glass, shadowed, facing, vertexColors,
-                    instanced, wireframe, normalOutput) +
-            materialVariant;
-        auto& standard = draw.geometry_->IsLine() ? line_pipelines_[raster][LineVariant(draw)]
-            : MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, backFaces);
+        const auto variant         = Variant(
+                                 deformed,
+                                 textured,
+                                 lit,
+                                 blended,
+                                 glass,
+                                 shadowed,
+                                 facing,
+                                 vertexColors,
+                                 instanced,
+                                 wireframe,
+                                 normalOutput) +
+                             materialVariant;
+        auto& standard =
+            draw.geometry_->IsLine()
+                ? line_pipelines_[raster][LineVariant(draw)]
+                : MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, backFaces);
         const auto prepare = [&](VkPipeline& entry, bool rear) {
             if (!entry) {
                 CreateRaster(
@@ -1346,12 +1357,13 @@ void VulkanScenePipeline::CreateRaster(
         : instanced ? instanceVertices[vertexColors][lit ? 2u : unsigned(textured)]
         : lit ? litVertices[vertexColors][deformed]
               : unlitVertices[vertexColors][unsigned(deformed) + 2 * unsigned(textured)];
-    const auto layout = lit ? lit_layout_
-        : (textured ? textured_layout_ : ((deformed || instanced) ? deformed_layout_ : layout_));
+    const auto layout   = lit ? lit_layout_
+                              : (textured ? textured_layout_
+                                          : ((deformed || instanced) ? deformed_layout_ : layout_));
     // Specialize the material family while keeping the same texture and View bindings.
-    constexpr std::array<VkSpecializationMapEntry, 2> entries{{
-        {0, 0, sizeof(VkBool32)},
-        {1, sizeof(VkBool32), sizeof(VkBool32)}}};
+    constexpr std::array<VkSpecializationMapEntry, 2> entries{
+        {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}}
+    };
     const std::array<VkBool32, 2> materialFeatures{
         materialVariant == kExtendedPbrVariant, materialVariant != 0};
     const VkSpecializationInfo specialization{
@@ -1359,7 +1371,7 @@ void VulkanScenePipeline::CreateRaster(
         entries.data(),
         sizeof(materialFeatures),
         materialFeatures.data()};
-    pipeline          = CreateMeshRaster(
+    pipeline = CreateMeshRaster(
         context_.device_,
         vertex,
         fragment,
@@ -1400,13 +1412,18 @@ void VulkanScenePipeline::CreateRaster(
  * @return Borrowed pipeline slot, which can be initialized by PrepareRaster().
  */
 VkPipeline& VulkanScenePipeline::MeshColorPipeline(
-    unsigned raster, unsigned variant, MaterialBlendMode blendMode, bool depthTest, bool depthWrite,
-    bool backFaces) {
+    unsigned          raster,
+    unsigned          variant,
+    MaterialBlendMode blendMode,
+    bool              depthTest,
+    bool              depthWrite,
+    bool              backFaces) {
     const bool blended = blendMode != MaterialBlendMode::NONE;
     if (variant < kExtendedPbrVariant && blendMode <= MaterialBlendMode::NORMAL && !backFaces &&
         depthTest && depthWrite != blended) {
         // Keep the common opaque write and transparent read paths as direct array lookups.
-        return pipelines_[raster][variant / kMaterialVariantStride][variant % kMaterialVariantStride];
+        return pipelines_[raster][variant / kMaterialVariantStride]
+                         [variant % kMaterialVariantStride];
     }
     // The shader index and destination format stay part of the key even with depth disabled.
     const unsigned variantIndex = (3u * kMaterialVariantStride) * raster + variant;
@@ -1848,9 +1865,12 @@ void VulkanScenePipeline::Draw(
     // Retain the real load/store operations and geometry. Only the fragment footprint
     // changes on this diagnostic frame. One live pixel also prevents an empty pass.
     const VkRect2D singlePixel{
-        {rect.offset.x + clip.width_ / 3, rect.offset.y + clip.height_ / 3}, {1, 1}};
-    vkCmdSetScissor(commands, 0, 1,
-                    phase == Phase::TRANSMISSION_SINGLE_PIXEL ? &singlePixel : &rect);
+        {rect.offset.x + clip.width_ / 3, rect.offset.y + clip.height_ / 3},
+        {                              1,                                1}
+    };
+    const bool restricted =
+        phase == Phase::ALL_SINGLE_PIXEL || phase == Phase::TRANSMISSION_SINGLE_PIXEL;
+    vkCmdSetScissor(commands, 0, 1, restricted ? &singlePixel : &rect);
     VkPipeline       current{};
     VkPipelineLayout currentLayout{};
     VkDescriptorSet  boundTexture{};
@@ -2060,17 +2080,25 @@ void VulkanScenePipeline::Draw(
         const auto blendMode = draw.Material().RasterBlendMode();
         const bool blended   = blendMode != MaterialBlendMode::NONE;
         const auto instanceCount = deformation ? deformation->InstanceCount(index, end) : 1;
-        const bool instanced = instanceCount > 1;
-        const bool deformed = !instanced && animated != nullptr;
-        const bool normalOutput = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
-        const auto materialVariant = MaterialVariant(draw.Material());
+        const bool  instanced       = instanceCount > 1;
+        const bool  deformed        = !instanced && animated != nullptr;
+        const bool  normalOutput    = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
+        const auto  materialVariant = MaterialVariant(draw.Material());
         const auto* wireframe = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index].get();
-        const auto variant = Variant(deformed, texture != VK_NULL_HANDLE,
-            lit, blended,
-            glass, shadowed, MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side),
-            !draw.geometry_->Colors().empty(),
-            instanced, wireframe, normalOutput) + materialVariant;
-        const bool depthTest  = draw.Material().depth_test_;
+        const auto  variant   = Variant(
+                                 deformed,
+                                 texture != VK_NULL_HANDLE,
+                                 lit,
+                                 blended,
+                                 glass,
+                                 shadowed,
+                                 MeshFacing(draw, splitFaces ? MaterialSide::FRONT : side),
+                                 !draw.geometry_->Colors().empty(),
+                                 instanced,
+                                 wireframe,
+                                 normalOutput) +
+                             materialVariant;
+        const bool  depthTest  = draw.Material().depth_test_;
         const bool depthWrite = draw.DepthWrite();
         auto& standard = draw.geometry_->IsLine() ? line_pipelines_[raster][LineVariant(draw)]
             : MeshColorPipeline(raster, variant, blendMode, depthTest, depthWrite, backFaces);

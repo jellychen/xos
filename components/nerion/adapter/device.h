@@ -83,6 +83,14 @@ public:
     virtual void Update(const Frame& frame) = 0;
 
     /**
+     * @brief Render the complete offscreen frame and wait for graphics completion.
+     * @param frame Frame including the final color output at attachment zero.
+     * @details The caller can time completion without copying pixels or waiting on a surface.
+     *          Use Present or Update for asynchronous application submissions.
+     */
+    virtual void RenderOffscreenAndWait(const Frame& frame) = 0;
+
+    /**
      * @brief Return completed GPU durations where the device supports optional timing.
      */
     [[nodiscard]] virtual std::vector<float> TakeGpuFrameTimes() {

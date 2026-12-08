@@ -132,11 +132,19 @@ void main() {
 
 /**
  * @brief Assemble a GLES fragment shader with C++-matched uniform layout and samplers.
+ * @param pbrOnly Whether to omit support for the other material models.
  * @param clearcoat Whether to compile the extra clearcoat lobe and its maps.
+ * @param substrateEffects Whether optional lobes below clearcoat may contribute.
+ * @param transmission Whether the material samples the opaque backdrop.
  * @param ambientGuides Whether to write the opaque normal and ambient radiance targets.
  * @return GLSL ES source with the selected sampler interface.
  */
-inline std::string GlesLitFragment(bool clearcoat, bool ambientGuides = false) {
+inline std::string GlesLitFragment(
+    bool pbrOnly,
+    bool clearcoat,
+    bool substrateEffects,
+    bool transmission,
+    bool ambientGuides) {
     // GLSL spellings of the shader operations shared with Metal.
     std::string source = "#version 300 es\n#extension GL_EXT_texture_query_lod : enable\n";
     if (clearcoat) {
@@ -145,6 +153,10 @@ inline std::string GlesLitFragment(bool clearcoat, bool ambientGuides = false) {
     if (ambientGuides) {
         source += "#define NXR_AMBIENT_GUIDES\n";
     }
+    source += pbrOnly ? "#define NXR_PBR_ONLY true\n" : "#define NXR_PBR_ONLY false\n";
+    source += substrateEffects ? "#define NXR_SUBSTRATE_EFFECTS true\n"
+                               : "#define NXR_SUBSTRATE_EFFECTS false\n";
+    source += transmission ? "#define NXR_MAY_TRANSMIT true\n" : "#define NXR_MAY_TRANSMIT false\n";
     source += R"glsl(precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -174,7 +186,7 @@ precision highp sampler2DShadow;
 #define NXR_DATA_LOD(uv,extent) textureQueryLOD(dfgMap, (uv) * vec2(extent) / vec2(textureSize(dfgMap, 0))).y
 #endif
 #define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
-#define NXR_DFG(uv) NxrDfgLookup(uv, material[59].x >= 0.0)
+#define NXR_DFG(uv) NxrDfgLookup(uv, NXR_SUBSTRATE_EFFECTS && material[59].x >= 0.0)
 #define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
 #define NXR_TRANSFORM_NORMAL(value) (mat3(normalMatrix) * (value))
 #define NXR_DISCARD() discard
@@ -183,7 +195,6 @@ precision highp sampler2DShadow;
 #else
 #define NXR_OUTPUT(color) outputColor = color
 #endif
-#define NXR_MAY_TRANSMIT true
 #define NXR_ALPHA_TEST true
 #define NXR_BACKDROP_SIZE(lod) vec2(textureSize(backdropMap,int(lod)))
 #define NXR_BACKDROP_SAMPLE(uv,lod) textureLod(backdropMap,uv,lod)

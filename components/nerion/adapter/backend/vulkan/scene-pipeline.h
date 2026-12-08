@@ -34,6 +34,10 @@ public:
      */
     enum class Phase {
         ALL,
+        /**
+         * @brief Draw the full scene with single-pixel scissor coverage for timing.
+         */
+        ALL_SINGLE_PIXEL,
         OPAQUE_DRAW,
         TRANSMISSION,
         /**
@@ -193,14 +197,14 @@ private:
         bool                       depthWrite,
         VkPipeline&                pipeline,
         unsigned                   guideMode,
-        bool                       instanced     = false,
-        bool                       backFaces     = false,
-        DepthFunction              compare       = DepthFunction::LESS_EQUAL,
-        bool                       colorWrite    = true,
-        bool                       biased        = false,
-        const MaterialCustomBlend* custom        = nullptr,
-        bool                       alphaCoverage = false,
-        bool                       normalOutput  = false,
+        bool                       instanced       = false,
+        bool                       backFaces       = false,
+        DepthFunction              compare         = DepthFunction::LESS_EQUAL,
+        bool                       colorWrite      = true,
+        bool                       biased          = false,
+        const MaterialCustomBlend* custom          = nullptr,
+        bool                       alphaCoverage   = false,
+        bool                       normalOutput    = false,
         unsigned                   materialVariant = 0);
 
     /**

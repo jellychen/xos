@@ -15,6 +15,7 @@
 #include "include/core/SkPixmap.h"
 
 #include <cmath>
+#include <iostream>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -448,10 +449,9 @@ bool CheckAppKitLiveResize(Application& app) {
 }
 
 /**
- * @brief Verify that an ordered, non-key AppKit window receives a native refresh and submits
- * pixels.
+ * @brief Verify Metal frame pacing while the window is non-key and during key-window transfers.
  * @param app Application whose native loop will deliver the display ticks.
- * @return True when two consecutive paced frames are submitted while the window remains non-key.
+ * @return True when the tested states consistently use the display clock and Metal renderer.
  */
 bool CheckAppKitNonKeyDisplayClock(Application& app) {
     using namespace std::chrono_literals;
@@ -459,7 +459,7 @@ bool CheckAppKitNonKeyDisplayClock(Application& app) {
         {.title_       = "NXR non-key display check",
          .width_       = 384,
          .height_      = 256,
-         .render_mode_ = RenderMode::CPU});
+         .render_mode_ = RenderMode::GPU});
     auto foreground = app.OpenWindow(
         {.title_       = "NXR key display check",
          .width_       = 176,
@@ -470,10 +470,12 @@ bool CheckAppKitNonKeyDisplayClock(Application& app) {
     }
 
     NSWindow* native = nil;
+    NSWindow* peer   = nil;
     for (NSWindow* candidate in NSApp.windows) {
         if ([candidate.title isEqualToString:@"NXR non-key display check"]) {
             native = candidate;
-            break;
+        } else if ([candidate.title isEqualToString:@"NXR key display check"]) {
+            peer = candidate;
         }
     }
     const auto host = ElementHost::Attach(background, std::make_shared<ElementGroup>());
@@ -486,31 +488,50 @@ bool CheckAppKitNonKeyDisplayClock(Application& app) {
     const auto nonKey = [&] { return native && native.visible && !native.keyWindow; };
     // The smaller front window leaves part of the test window visible at the same center.
     static_cast<void>(foreground->BringToTop());
-    bool                         passed            = host && wait(nonKey);
-    int                          ticks             = 0;
-    int                          frames            = 0;
-    bool                         timestampsOrdered = true;
+    bool                         passed      = host && peer && wait(nonKey);
+    int                          ticks       = 0;
+    int                          frames      = 0;
+    bool                         validFrames = true;
     std::optional<std::uint64_t> lastTarget;
     background->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         // Ignore startup drawing until a requested native tick has reached the client.
         if (frame.display_paced_ && frames < ticks) {
+            const auto& tick = frame.display_tick_;
+            validFrames      = validFrames && frame.render_mode_ == RenderMode::GPU && tick &&
+                          tick->requested_ <= tick->received_ &&
+                          tick->received_ <= frame.draw_started_;
             if (@available(macOS 14, *)) {
-                const auto target =
-                    frame.display_tick_ ? frame.display_tick_->native_time_us_ : std::nullopt;
-                timestampsOrdered =
-                    timestampsOrdered && target && (!lastTarget || *lastTarget < *target);
+                const auto target = tick ? tick->native_time_us_ : std::nullopt;
+                validFrames       = validFrames && tick && !tick->posted_ && target &&
+                              (!lastTarget || *lastTarget < *target);
                 lastTarget = target;
             }
             ++frames;
         }
     });
-    for (int step = 1; passed && step <= 2; ++step) {
-        passed = background->RequestVSync([&](Window::Clock::time_point) { ++ticks; }) &&
-                 wait([&] { return ticks == step && frames == step; }) && nonKey();
+    const auto requestFrame = [&] {
+        const auto expected = frames + 1;
+        return background->RequestVSync([&](Window::Clock::time_point) { ++ticks; }) &&
+               wait([&] { return ticks == expected && frames == expected; }) && validFrames;
+    };
+    passed = passed && requestFrame() && nonKey() && requestFrame() && nonKey();
+    if (passed && NSApp.active) {
+        [native makeKeyAndOrderFront:nil];
+        passed = wait([&] { return native.keyWindow; }) && requestFrame();
+        if (passed) {
+            const auto expected = frames + 1;
+            passed = background->RequestVSync([&](Window::Clock::time_point) { ++ticks; });
+            [peer makeKeyAndOrderFront:nil];
+            passed = passed && wait([&] { return ticks == expected && frames == expected; }) &&
+                     nonKey() && validFrames;
+        }
+        if (passed) {
+            std::cout << "AppKit Metal clock held through key-window transfers\n";
+        }
     }
     background->SetFrameSubmissionCallback({});
     foreground->Close();
     background->Close();
-    return passed && timestampsOrdered;
+    return passed && validFrames;
 }
 }

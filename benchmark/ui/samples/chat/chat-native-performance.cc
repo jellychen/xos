@@ -197,13 +197,16 @@ bool ResizeWin32ChatWindow(HWND window, SkISize physical) {
  * @brief Queue a native message or request a key from the isolated desktop test driver.
  * @param title Title of the sample window owned by this process.
  * @param insertion True to insert a, false to delete it.
- * @param output Benchmark output used for the Linux driver handshake.
+ * @param output Benchmark diagnostics or the Linux driver handshake.
  * @return True when the native key or driver request has been queued.
  */
 bool QueueChatKey(std::string_view title, bool insertion, std::ostream& output) {
 #if defined(__APPLE__)
-    static_cast<void>(output);
-    return QueueAppKitChatKey(title, insertion);
+    if (!QueueAppKitChatKey(title, insertion)) {
+        output << GetAppKitChatKeyboardFocusDetails(title) << '\n';
+        return false;
+    }
+    return true;
 #elif defined(_WIN32)
     static_cast<void>(output);
     const auto window = FindWin32ChatWindow(title);

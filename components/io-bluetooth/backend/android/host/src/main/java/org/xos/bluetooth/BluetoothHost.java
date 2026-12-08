@@ -55,6 +55,7 @@ final class BluetoothHost {
     private static final int TIMEOUT = 9;
     private static final int DEVICE_REJECTED = 10;
     private static final int SYSTEM_ERROR = 11;
+    private static final int WRONG_THREAD = 13;
 
     private static final UUID CLIENT_CONFIGURATION =
         UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
@@ -172,7 +173,7 @@ final class BluetoothHost {
                 return Reply(OK);
             }
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                return Reply(BUSY);
+                return Reply(WRONG_THREAD);
             }
             if (operation == SCAN || operation == CONNECT) {
                 BluetoothAdapter adapter = Adapter();

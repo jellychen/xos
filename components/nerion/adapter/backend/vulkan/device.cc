@@ -320,7 +320,20 @@ public:
      */
     void Update(const Frame& frame) override;
 
+    /**
+     * @brief Complete the full offscreen frame on the Vulkan graphics queue.
+     * @param frame Recorded passes including the final color output.
+     */
+    void RenderOffscreenAndWait(const Frame& frame) override;
+
 private:
+
+    /**
+     * @brief Submit offscreen passes on the reusable offscreen slot.
+     * @param frame Recorded passes and attachment references.
+     * @param finalOutput Whether to allocate and write the final color attachment.
+     */
+    void SubmitOffscreen(const Frame& frame, bool finalOutput);
 
     /**
      * @brief Ensure command buffers and fences exist after choosing a graphics queue.
@@ -1728,7 +1741,9 @@ unsigned VulkanDevice::EncodeScene(
             } else {
                 const bool measure = startInterval(8);
                 transition(draw->target_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                scene_pipeline_->Draw(frame, *draw, slot, Phase::ALL, shadows);
+                const auto phase =
+                    measure && profile->scene_single_pixel_ ? Phase::ALL_SINGLE_PIXEL : Phase::ALL;
+                scene_pipeline_->Draw(frame, *draw, slot, phase, shadows);
                 if (measure) {
                     endInterval(8);
                 }
@@ -2240,20 +2255,45 @@ PresentResult VulkanDevice::Present(const Frame& frame) {
  * @param frame Recorded frame and the resources referenced by its passes.
  */
 void VulkanDevice::Update(const Frame& frame) {
+    SubmitOffscreen(frame, false);
+}
+
+/**
+ * @brief Submit and wait on the offscreen slot's own fence.
+ * @param frame Recorded passes including the final color output.
+ */
+void VulkanDevice::RenderOffscreenAndWait(const Frame& frame) {
+    SubmitOffscreen(frame, true);
+    static_cast<void>(CanBegin(readback_slot_, true));
+}
+
+/**
+ * @brief Encode offscreen work using the same attachments and queue as readback.
+ * @param frame Recorded passes and attachment references.
+ * @param finalOutput Whether the frame writes the final color attachment.
+ */
+void VulkanDevice::SubmitOffscreen(const Frame& frame, bool finalOutput) {
     ValidateFrame(frame);
     SetupCommands();
     static_cast<void>(CanBegin(readback_slot_, true));
     CollectGpuTiming();
-    PrepareScene(frame, readback_slot_, false);
+    PrepareScene(frame, readback_slot_, finalOutput);
 #if defined(NXR_HAS_SKIA)
     DrawSkiaLayers(frame, readback_slot_);
 #endif
     Begin(readback_slot_);
-    BeginGpuTiming(readback_slot_);
-    EncodeScene(frame, readback_slot_, false);
-    EndGpuTiming(readback_slot_);
+    // Completion measurements use wall time. Keep query commands out of that submission.
+    if (!finalOutput) {
+        BeginGpuTiming(readback_slot_);
+    }
+    EncodeScene(frame, readback_slot_, finalOutput);
+    if (!finalOutput) {
+        EndGpuTiming(readback_slot_);
+    }
     Submit(readback_slot_);
-    PublishGpuTiming(readback_slot_, false);
+    if (!finalOutput) {
+        PublishGpuTiming(readback_slot_, false);
+    }
     if (readback_slot_.textures_) {
         texture_cache_->CommitUploads(*readback_slot_.textures_);
     }

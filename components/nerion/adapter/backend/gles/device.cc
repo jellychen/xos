@@ -91,9 +91,14 @@ constexpr GLuint kInstanceBinding = 5;
 constexpr GLuint kInstanceTextureUnit = kForwardTextureUnitCount;
 
 /**
- * @brief General forward variants for two coating modes, two guide modes and three instance modes.
+ * @brief Two general coating modes and eight PBR combinations of coat, substrate and transmission.
  */
-constexpr unsigned kForwardLitProgramCount = 12;
+constexpr unsigned kForwardLitMaterials = 10;
+
+/**
+ * @brief Forward variants for two guide modes and three instance stream modes.
+ */
+constexpr unsigned kForwardLitProgramCount = kForwardLitMaterials * 2 * 3;
 
 /**
  * @brief Shared binding for sparse material clipping blocks.
@@ -157,11 +162,11 @@ public:
 
 #if defined(NXR_HAS_SKIA)
     /**
-     * @brief Report native Skia support through this build's GLES bridge.
-     * @return True when this backend can record Skia layers.
+     * @brief Report whether Ganesh could assemble the selected context's GLES interface.
+     * @return True when both the linked Skia SDK and active GLES provider expose the bridge.
      */
     [[nodiscard]] bool SupportsSkia() const noexcept override {
-        return true;
+        return bool(skia_interface_);
     }
 #endif
 
@@ -236,6 +241,12 @@ public:
      * @param frame Recorded frame and the resources referenced by its passes.
      */
     void Update(const Frame& frame) override;
+
+    /**
+     * @brief Complete the full offscreen frame on the shared EGL context.
+     * @param frame Recorded passes including the final color output.
+     */
+    void RenderOffscreenAndWait(const Frame& frame) override;
 
     /**
      * @brief Consumes the completed GPU timing samples and retains unresolved query results.
@@ -554,17 +565,22 @@ private:
     void BindClipping(const RasterMaterial& clipping);
 
     /**
-     * @brief Find or link the existing or clearcoat forward program and its cached uniforms.
-     * @param clearcoat Whether this draw evaluates a separate clearcoat lobe.
+     * @brief Find or link the forward program for this material and framebuffer.
+     * @param material Draw material controlling shader features, or null for the general program.
      * @param ambientGuides Whether to also emit world normal and ambient radiance.
      * @param instanced Whether this command binds a placement stream.
      * @param instanceTexture Whether the stream uses the texture-backed variant.
      * @param normalOutput Whether to use the untextured normal material shader.
+     * @param specialize Whether the compiler should remove unused material paths.
      * @return Cached program for subsequent draws with the same shader features.
      */
     [[nodiscard]] const GlesLitProgram& LitProgram(
-        bool clearcoat, bool ambientGuides = false, bool instanced = false,
-        bool instanceTexture = false, bool normalOutput = false);
+        const MeshMaterial* material        = nullptr,
+        bool                ambientGuides   = false,
+        bool                instanced       = false,
+        bool                instanceTexture = false,
+        bool                normalOutput    = false,
+        bool                specialize      = true);
 
     /**
      * @brief Find or link the unlit mesh program for the current framebuffer output layout.
@@ -755,6 +771,11 @@ private:
      * @brief Logical Skia GPU context sharing the physical GLES object namespace.
      */
     sk_sp<GrDirectContext> skia_;
+
+    /**
+     * @brief Validated entry points for the physical context, retained even after Ganesh starts.
+     */
+    sk_sp<const GrGLInterface> skia_interface_;
 #endif
     PixelSize shadow_size_{};
 
@@ -1111,7 +1132,7 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
         (HasExtensionToken(extensions, "GL_EXT_color_buffer_half_float") ||
          HasExtensionToken(extensions, "GL_EXT_color_buffer_float"));
     static_cast<void>(MeshProgram(false));
-    static_cast<void>(LitProgram(false));
+    static_cast<void>(LitProgram());
     canvas_program_             = Program(glesCanvasVertex, glesCanvasFragment);
     const auto fullscreenVertex = Shader(GL_VERTEX_SHADER, glesCompositeVertex);
     try {
@@ -1191,6 +1212,11 @@ void GlesDevice::InitializeDisplay(EGLDisplay display) {
             timer_ = std::move(timer);
         }
     }
+#if defined(NXR_HAS_SKIA)
+    // The linked SDK may omit GLES even when its Metal or Vulkan implementation is usable.
+    // Probe the chosen EGL provider with its context current while the device is being built.
+    skia_interface_ = AssembleGlesSkiaInterface(api_);
+#endif
 }
 
 /**
@@ -1401,6 +1427,7 @@ void GlesDevice::Reset() noexcept {
         skia_->abandonContext();
         skia_.reset();
     }
+    skia_interface_.reset();
 #endif
     shadow_texture_ = shadow_framebuffer_ = shadow_buffer_ = shadow_depth_sampler_ = 0;
     shadow_size_                                                                   = {};
@@ -2567,30 +2594,70 @@ const GlesMeshProgram& GlesDevice::MeshProgram(
 
 /**
  * @brief Link forward variants lazily so ordinary materials do not pay for optional shaders.
- * @param clearcoat Whether the draw uses the additional coating samplers.
+ * @param material Borrowed draw material, or null to prepare the general forward program.
  * @param ambientGuides Whether the framebuffer accepts normal and ambient outputs.
  * @param instanced Whether the vertex shader reads an instance stream.
  * @param instanceTexture Whether the stream uses integer texture fetches.
  * @param normalOutput Whether the draw only encodes an untextured normal material.
+ * @param specialize Whether to attempt a material-specific link before the general variant.
  * @return Context-owned program and cached uniform locations.
  */
 const GlesLitProgram& GlesDevice::LitProgram(
-    bool clearcoat, bool ambientGuides, bool instanced, bool instanceTexture, bool normalOutput) {
+    const MeshMaterial* material,
+    bool                ambientGuides,
+    bool                instanced,
+    bool                instanceTexture,
+    bool                normalOutput,
+    bool                specialize) {
+    const auto* physical     = material ? material->Standard() : nullptr;
+    const bool  clearcoat    = physical && physical->clearcoat_ > 0;
+    const bool  specialized  = physical && specialize;
+    const bool  transmission = specialized && physical->transmission_ > 0;
+    const bool  substrateEffects =
+        specialized && (physical->anisotropy_ > 0 || physical->diffuse_roughness_ > 0 ||
+                        physical->iridescence_ > 0 || physical->sheen_color_.r_ > 0 ||
+                        physical->sheen_color_.g_ > 0 || physical->sheen_color_.b_ > 0);
+    // Material-only flags create a program on the first draw that needs those operations.
+    const auto materialIndex = specialized
+                                   ? 2u + unsigned(clearcoat) + 2u * unsigned(substrateEffects) +
+                                         4u * unsigned(transmission)
+                                   : unsigned(clearcoat);
     const auto instanceMode = unsigned(instanced) + unsigned(instanceTexture);
-    const auto index = normalOutput ? kForwardLitProgramCount + instanceMode
-        : unsigned(clearcoat) + 2 * unsigned(ambientGuides) + 4 * instanceMode;
+    const auto index =
+        normalOutput
+            ? kForwardLitProgramCount + instanceMode
+            : materialIndex + kForwardLitMaterials * (unsigned(ambientGuides) + 2 * instanceMode);
     auto& program = lit_programs_[index];
     if (program.name_) {
         return program;
+    }
+    if (program.fallback_) {
+        return *program.fallback_;
     }
 
     // The coated forward path uses one raw depth sampler so its maps fit within 16 fragment units.
     const auto instanceCapacity = instanced ? mesh_instance_capacity_ : 0u;
     const auto vertex = normalOutput ? GlesNormalVertex(instanceCapacity, instanceTexture)
                                      : GlesLitVertex(instanceCapacity, instanceTexture);
-    const auto fragment = normalOutput ? GlesNormalFragment()
-                                       : GlesLitFragment(clearcoat, ambientGuides);
-    program.name_ = Program(vertex.c_str(), fragment.c_str());
+    const auto fragment         = normalOutput ? GlesNormalFragment()
+                                               : GlesLitFragment(
+                                             specialized,
+                                             clearcoat,
+                                             !specialized || substrateEffects,
+                                             !specialized || transmission,
+                                             ambientGuides);
+    try {
+        program.name_ = Program(vertex.c_str(), fragment.c_str());
+    } catch (const std::runtime_error&) {
+        if (!specialized || normalOutput) {
+            throw;
+        }
+        // Some GLES drivers reject particular optimizations after translating the shader. Reuse
+        // the general program with the same coating, attachment and instance interface.
+        program.fallback_ =
+            &LitProgram(material, ambientGuides, instanced, instanceTexture, normalOutput, false);
+        return *program.fallback_;
+    }
     if (instanced && !instanceTexture) {
         api_.gl_uniform_block_binding_(program.name_,
             api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
@@ -2644,14 +2711,17 @@ const GlesLitProgram& GlesDevice::LitProgram(
                 api_.gl_get_uniform_location_(program.name_, litSamplers[slot]), slot);
         }
     }
-    api_.gl_uniform_block_binding_(
-        program.name_, api_.gl_get_uniform_block_index_(program.name_, "ShadowBlock"), 2);
-    api_.gl_uniform_block_binding_(
-        program.name_, api_.gl_get_uniform_block_index_(program.name_, "DfgTable"), 4);
+    // Linking can omit the lookup blocks when the selected fragment never evaluates their lobe.
+    const auto bindActiveBlock = [&](const char* name, GLuint binding) {
+        const auto location = api_.gl_get_uniform_block_index_(program.name_, name);
+        if (location != GL_INVALID_INDEX) {
+            api_.gl_uniform_block_binding_(program.name_, location, binding);
+        }
+    };
+    bindActiveBlock("ShadowBlock", 2);
+    bindActiveBlock("DfgTable", 4);
     for (GLuint index = 0; index < kAreaTableBlocks.size(); ++index) {
-        api_.gl_uniform_block_binding_(
-            program.name_, api_.gl_get_uniform_block_index_(program.name_, kAreaTableBlocks[index]),
-            kAreaTableBinding + index);
+        bindActiveBlock(kAreaTableBlocks[index], kAreaTableBinding + index);
     }
     program.morph_count_ = ConfigureMorphProgram(program.name_);
     return program;
@@ -3313,8 +3383,11 @@ void GlesDevice::DrawScene(
         const bool instanceTexture = instanceCount > mesh_instance_capacity_;
         const bool normalOutput = item.UsesUntexturedNormalOutput(
             ambientGuides, !instanced && (!item.Palette().empty() || !item.Morph().empty()));
-        const auto* lit = item.Material().UsesSurfaceShader()
-            ? &LitProgram(coated, ambientGuides, instanced, instanceTexture, normalOutput) : nullptr;
+        const auto* lit =
+            item.Material().UsesSurfaceShader()
+                ? &LitProgram(
+                      &item.Material(), ambientGuides, instanced, instanceTexture, normalOutput)
+                : nullptr;
         const auto* basic = lit ? nullptr : &MeshProgram(
             ambientGuides, item.reflection_depth_.has_value(), instanced, instanceTexture);
         const GLuint program = lit ? lit->name_ : basic->name_;
@@ -3736,6 +3809,9 @@ void GlesDevice::RestoreRendererState() {
  * @param frame Recorded frame and the resources referenced by its passes.
  */
 void GlesDevice::DrawSkiaLayers(const Frame& frame) {
+    if (!skia_interface_) {
+        throw std::logic_error("SkiaView needs Ganesh with GLES support for the active EGL provider");
+    }
     // Allocate all shared FBOs before yielding state ownership to Skia.
     api_.gl_active_texture_(GL_TEXTURE0);
     for (const auto& pass : frame.skia_) {
@@ -3743,7 +3819,7 @@ void GlesDevice::DrawSkiaLayers(const Frame& frame) {
     }
     try {
         if (!skia_) {
-            skia_ = CreateGlesSkiaContext(api_);
+            skia_ = CreateGlesSkiaContext(skia_interface_);
         }
         // Ganesh invalidates its assumptions when NXR hands over its physical GL command stream.
         skia_->resetContext();
@@ -4235,6 +4311,16 @@ std::vector<float> GlesDevice::TakeGpuFrameTimes() {
 void GlesDevice::Update(const Frame& frame) {
     MakeCurrent(window_ != EGL_NO_SURFACE ? window_ : idle_);
     Execute(frame, true);
+}
+
+/**
+ * @brief Draw the same offscreen target as readback and synchronize its completion.
+ * @param frame Recorded passes including the final color output.
+ */
+void GlesDevice::RenderOffscreenAndWait(const Frame& frame) {
+    MakeCurrent(idle_);
+    Execute(frame, true);
+    api_.gl_finish_();
 }
 
 /**

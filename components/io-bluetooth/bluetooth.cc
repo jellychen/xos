@@ -66,6 +66,28 @@ Action Connect(Session& session, const std::string& id) {
 }
 
 /**
+ * @brief Filters a native scan to devices advertising the chosen service.
+ * @param backend Transport already serialized by the session.
+ * @param service Canonical advertised service UUID.
+ * @param duration Scan window in milliseconds.
+ * @return Matching devices or the native scan error.
+ */
+Result<std::vector<Device>>
+ScanForService(Backend& backend, std::string_view service, std::chrono::milliseconds duration) {
+    auto scan = backend.Scan(duration);
+    if (!scan) {
+        return scan.GetError();
+    }
+    auto devices = std::move(scan).Value();
+    std::erase_if(devices, [&](const Device& device) {
+        const auto& services = device.advertised_services_;
+        return device.id_.empty() ||
+               std::find(services.begin(), services.end(), service) == services.end();
+    });
+    return devices;
+}
+
+/**
  * @brief Connects only when the scan found exactly one device advertising the service.
  * @param session Client session owning the scan and connection.
  * @param service Canonical advertised service UUID.
@@ -76,20 +98,13 @@ Result<Device>
 ConnectToService(Session& session, const std::string& service, std::chrono::milliseconds duration) {
     // Reserve the backend across both steps so another scan cannot invalidate the selection.
     return session.Invoke([&](Backend& backend) -> Result<Device> {
-        auto scan = backend.Scan(duration);
+        auto scan = ScanForService(backend, service, duration);
         if (!scan) {
             return scan.GetError();
         }
         auto    devices  = std::move(scan).Value();
         Device* selected = nullptr;
         for (auto& device : devices) {
-            if (std::find(
-                    device.advertised_services_.begin(),
-                    device.advertised_services_.end(),
-                    service) == device.advertised_services_.end() ||
-                device.id_.empty()) {
-                continue;
-            }
             if (selected && selected->id_ != device.id_) {
                 return Error::AMBIGUOUS;
             }
@@ -107,57 +122,139 @@ ConnectToService(Session& session, const std::string& service, std::chrono::mill
 }
 
 /**
- * @brief Expands and validates UUIDs before executing a GATT operation.
- * @tparam F Callable accepting the backend and canonical UUIDs.
- * @param session Client session to operate on.
- * @param serviceUuid Service UUID in short or full form.
- * @param characteristicUuid Characteristic UUID in short or full form.
- * @param operation Native action to invoke.
- * @return The GATT action result or INVALID_ARGUMENT.
+ * @brief Holds canonical UUIDs for one GATT command.
  */
-template <typename F>
-auto WithCharacteristic(
-    Session&         session,
-    std::string_view serviceUuid,
-    std::string_view characteristicUuid,
-    F&& operation) -> std::invoke_result_t<F, Backend&, const std::string&, const std::string&> {
-    const auto service        = NormalizeUuid(serviceUuid);
-    const auto characteristic = NormalizeUuid(characteristicUuid);
-    if (service.empty() || characteristic.empty()) {
-        return Error::INVALID_ARGUMENT;
-    }
-    return session.Invoke(
-        [&](Backend& backend) { return operation(backend, service, characteristic); });
+struct CharacteristicPath {
+    /**
+     * @brief Explicit service UUID, or empty to resolve the service on the connected device.
+     */
+    std::string service_uuid_;
+    /**
+     * @brief Characteristic UUID, or empty when argument validation failed.
+     */
+    std::string characteristic_uuid_;
+};
+
+/**
+ * @brief Parses a UUID for device-wide characteristic lookup.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Canonical characteristic path, or an empty path for malformed input.
+ */
+CharacteristicPath MakeCharacteristicPath(std::string_view characteristicUuid) {
+    return {{}, NormalizeUuid(characteristicUuid)};
 }
 
 /**
- * @brief Validates and transfers UUIDs into an asynchronous GATT operation.
- * @tparam F Operation callable accepting a backend and both canonical UUIDs.
- * @param session Shared session retained until the queued operation completes.
+ * @brief Parses an explicitly addressed characteristic.
  * @param serviceUuid Service UUID in short or full form.
  * @param characteristicUuid Characteristic UUID in short or full form.
- * @param operation Callable owning any other operation inputs.
- * @return Future containing the GATT result or an immediate argument error.
+ * @return Canonical path, or an empty path for malformed input.
+ */
+CharacteristicPath MakeCharacteristicPath(
+    std::string_view serviceUuid,
+    std::string_view characteristicUuid) {
+    auto service = NormalizeUuid(serviceUuid);
+    if (service.empty()) {
+        return {};
+    }
+    return {std::move(service), NormalizeUuid(characteristicUuid)};
+}
+
+/**
+ * @brief Finds the containing service of a globally unique characteristic UUID.
+ * @param backend Transport held by the session command lock.
+ * @param characteristicUuid Canonical characteristic UUID to locate.
+ * @return Containing service UUID or the discovery or lookup error.
+ */
+Result<std::string> FindCharacteristicService(
+    Backend&         backend,
+    std::string_view characteristicUuid) {
+    const auto services = backend.GetServices();
+    if (!services) {
+        return services.GetError();
+    }
+    const Service* match = nullptr;
+    for (const auto& service : services.Value()) {
+        for (const auto& characteristic : service.characteristics_) {
+            if (characteristic.uuid_ != characteristicUuid) {
+                continue;
+            }
+            // An identical UUID can also appear twice within one service instance.
+            if (match) {
+                return Error::AMBIGUOUS_CHARACTERISTIC;
+            }
+            match = &service;
+        }
+    }
+    if (!match) {
+        return Error::NOT_FOUND;
+    }
+    auto serviceUuid = NormalizeUuid(match->uuid_);
+    if (serviceUuid.empty()) {
+        return Error::SYSTEM_ERROR;
+    }
+    return serviceUuid;
+}
+
+/**
+ * @brief Runs a GATT operation, keeping any lookup and the command under one session lock.
+ * @tparam F Function accepting a transport and the service and characteristic UUIDs.
+ * @param session Session that owns the active connection.
+ * @param path Validated path, with an optional service UUID.
+ * @param operation Native action to perform on the resolved attribute.
+ * @return The native result or an argument or lookup error.
+ */
+template <typename F>
+auto WithCharacteristic(Session& session, const CharacteristicPath& path, F&& operation)
+    -> std::invoke_result_t<F&, Backend&, std::string_view, std::string_view> {
+    using Output = std::invoke_result_t<F&, Backend&, std::string_view, std::string_view>;
+    if (path.characteristic_uuid_.empty()) {
+        return Error::INVALID_ARGUMENT;
+    }
+    return session.Invoke([&](Backend& backend) -> Output {
+        if (!path.service_uuid_.empty()) {
+            return std::invoke(operation, backend, path.service_uuid_, path.characteristic_uuid_);
+        }
+        const auto service = FindCharacteristicService(backend, path.characteristic_uuid_);
+        if (!service) {
+            return service.GetError();
+        }
+        return std::invoke(operation, backend, service.Value(), path.characteristic_uuid_);
+    });
+}
+
+/**
+ * @brief Queues an operation after validating and taking ownership of its UUIDs.
+ * @tparam F Callable owning any other operation inputs.
+ * @param session Session retained until the queued operation finishes.
+ * @param path Canonical characteristic path, transferred to the queue.
+ * @param operation Native action to perform on the resolved attribute.
+ * @return Future holding the eventual result or an immediate argument error.
  */
 template <typename F>
 auto SubmitCharacteristic(
     const std::shared_ptr<Session>& session,
-    std::string_view                serviceUuid,
-    std::string_view                characteristicUuid,
+    CharacteristicPath&&            path,
     F&&                             operation) {
-    using Output = std::invoke_result_t<F&, Backend&, const std::string&, const std::string&>;
-    auto service = NormalizeUuid(serviceUuid);
-    auto characteristic = NormalizeUuid(characteristicUuid);
-    if (service.empty() || characteristic.empty()) {
+    using Output = std::invoke_result_t<F&, Backend&, std::string_view, std::string_view>;
+    if (path.characteristic_uuid_.empty()) {
         return CompletedFuture<Output>(Error::INVALID_ARGUMENT);
     }
-    return session->Submit([session,
-                            service        = std::move(service),
-                            characteristic = std::move(characteristic),
-                            operation      = std::forward<F>(operation)]() mutable {
-        return session->Invoke(
-            [&](Backend& backend) { return operation(backend, service, characteristic); });
-    });
+    return session->Submit(
+        [session, path = std::move(path), operation = std::forward<F>(operation)]() mutable {
+            return WithCharacteristic(*session, path, operation);
+        });
+}
+
+/**
+ * @brief Creates an operation that changes a characteristic's update state.
+ * @param enabled True to start updates, false to stop them.
+ * @return Callable carrying the requested update state.
+ */
+auto NotificationState(bool enabled) {
+    return [enabled](Backend& backend, std::string_view service, std::string_view characteristic) {
+        return backend.SetNotifications(service, characteristic, enabled);
+    };
 }
 
 }  // namespace
@@ -222,6 +319,42 @@ std::future<Result<std::vector<Device>>> Client::ScanAsync(
     }
     return session_->Submit([session = session_, duration] {
         return session->Invoke([&](Backend& backend) { return backend.Scan(duration); });
+    });
+}
+
+/**
+ * @brief Scans and filters the result by a Bluetooth service UUID.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param duration Requested scan window in milliseconds.
+ * @return Matching devices or a portable error.
+ */
+Result<std::vector<Device>> Client::ScanForService(
+    std::string_view          serviceUuid,
+    std::chrono::milliseconds duration) const {
+    const auto service = Detail::NormalizeUuid(serviceUuid);
+    if (service.empty() || !Detail::IsValidScanDuration(duration)) {
+        return Error::INVALID_ARGUMENT;
+    }
+    return session_->Invoke(
+        [&](Backend& backend) { return Detail::ScanForService(backend, service, duration); });
+}
+
+/**
+ * @brief Queues a BLE scan and filters the result using an owned service UUID.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param duration Requested scan window in milliseconds.
+ * @return Future for a filtered scan result or portable error.
+ */
+std::future<Result<std::vector<Device>>> Client::ScanForServiceAsync(
+    std::string_view          serviceUuid,
+    std::chrono::milliseconds duration) const {
+    auto service = Detail::NormalizeUuid(serviceUuid);
+    if (service.empty() || !Detail::IsValidScanDuration(duration)) {
+        return Detail::CompletedFuture<Result<std::vector<Device>>>(Error::INVALID_ARGUMENT);
+    }
+    return session_->Submit([session = session_, service = std::move(service), duration] {
+        return session->Invoke(
+            [&](Backend& backend) { return Detail::ScanForService(backend, service, duration); });
     });
 }
 
@@ -313,47 +446,96 @@ std::future<Result<std::vector<Service>>> Client::GetServicesAsync() const {
 }
 
 /**
- * @brief Reads a remote GATT characteristic.
- * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
- * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
- * @return The value bytes, or an error.
+ * @brief Reads a characteristic once its UUID has been resolved on the connected device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Value bytes or a lookup or read error.
+ */
+Result<Bytes> Client::Read(std::string_view characteristicUuid) const {
+    return Detail::WithCharacteristic(
+        *session_, Detail::MakeCharacteristicPath(characteristicUuid), &Backend::Read);
+}
+
+/**
+ * @brief Queues a characteristic read with device-wide UUID lookup.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Future containing value bytes or an error.
+ */
+std::future<Result<Bytes>> Client::ReadAsync(std::string_view characteristicUuid) const {
+    return Detail::SubmitCharacteristic(
+        session_, Detail::MakeCharacteristicPath(characteristicUuid), &Backend::Read);
+}
+
+/**
+ * @brief Reads a characteristic at an explicit service and characteristic UUID pair.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Value bytes or a read error.
  */
 Result<Bytes> Client::Read(std::string_view serviceUuid, std::string_view characteristicUuid)
     const {
     return Detail::WithCharacteristic(
-        *session_,
-        serviceUuid,
-        characteristicUuid,
-        [&](Backend& backend, const std::string& service, const std::string& characteristic) {
-            return backend.Read(service, characteristic);
-        });
+        *session_, Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid), &Backend::Read);
 }
 
 /**
- * @brief Runs Read on a background thread with owned arguments.
- * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
- * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
- * @return Future containing the operation result.
+ * @brief Queues a characteristic read using an explicit UUID pair.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Future containing value bytes or a read error.
  */
 std::future<Result<Bytes>> Client::ReadAsync(
     std::string_view serviceUuid,
     std::string_view characteristicUuid) const {
     return Detail::SubmitCharacteristic(
-        session_,
-        serviceUuid,
-        characteristicUuid,
-        [](Backend& backend, const std::string& service, const std::string& characteristic) {
-            return backend.Read(service, characteristic);
+        session_, Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid), &Backend::Read);
+}
+
+/**
+ * @brief Writes to a characteristic identified by its unique UUID on the connected device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @param value Bytes borrowed for the duration of the call.
+ * @param mode Whether the device must acknowledge the write.
+ * @return The lookup or write result.
+ */
+Action Client::Write(
+    std::string_view              characteristicUuid,
+    std::span<const std::uint8_t> value,
+    WriteMode                     mode) const {
+    return Detail::WithCharacteristic(
+        *session_,
+        Detail::MakeCharacteristicPath(characteristicUuid),
+        [value, mode](Backend& backend, std::string_view service, std::string_view characteristic) {
+            return backend.Write(service, characteristic, value, mode);
         });
 }
 
 /**
- * @brief Writes bytes to a remote GATT characteristic.
- * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
- * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
- * @param value Borrowed bytes. The async call copies them before returning.
- * @param mode Whether the remote device must acknowledge the write.
- * @return Success or the write failure.
+ * @brief Queues a write to a characteristic by its unique UUID on the device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @param value Bytes copied before the call returns.
+ * @param mode Whether the device must acknowledge the write.
+ * @return Future containing the lookup or write result.
+ */
+std::future<Action> Client::WriteAsync(
+    std::string_view              characteristicUuid,
+    std::span<const std::uint8_t> value,
+    WriteMode                     mode) const {
+    return Detail::SubmitCharacteristic(
+        session_,
+        Detail::MakeCharacteristicPath(characteristicUuid),
+        [value = Bytes(value.begin(), value.end()), mode](
+            Backend& backend, std::string_view service, std::string_view characteristic) {
+            return backend.Write(service, characteristic, value, mode);
+        });
+}
+
+/**
+ * @brief Writes bytes to an explicitly addressed characteristic.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @param value Bytes borrowed for the duration of the call.
+ * @param mode Whether the device must acknowledge the write.
+ * @return Write result.
  */
 Action Client::Write(
     std::string_view              serviceUuid,
@@ -362,20 +544,19 @@ Action Client::Write(
     WriteMode                     mode) const {
     return Detail::WithCharacteristic(
         *session_,
-        serviceUuid,
-        characteristicUuid,
-        [&](Backend& backend, const std::string& service, const std::string& characteristic) {
+        Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid),
+        [value, mode](Backend& backend, std::string_view service, std::string_view characteristic) {
             return backend.Write(service, characteristic, value, mode);
         });
 }
 
 /**
- * @brief Runs Write on a background thread with owned arguments.
- * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
- * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
- * @param value Borrowed bytes. The async call copies them before returning.
- * @param mode Whether the remote device must acknowledge the write.
- * @return Future containing the operation result.
+ * @brief Queues an explicitly addressed GATT write with owned bytes.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @param value Bytes copied before the call returns.
+ * @param mode Whether the device must acknowledge the write.
+ * @return Future containing the write result.
  */
 std::future<Action> Client::WriteAsync(
     std::string_view              serviceUuid,
@@ -384,20 +565,19 @@ std::future<Action> Client::WriteAsync(
     WriteMode                     mode) const {
     return Detail::SubmitCharacteristic(
         session_,
-        serviceUuid,
-        characteristicUuid,
+        Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid),
         [value = Bytes(value.begin(), value.end()), mode](
-            Backend& backend, const std::string& service, const std::string& characteristic) {
+            Backend& backend, std::string_view service, std::string_view characteristic) {
             return backend.Write(service, characteristic, value, mode);
         });
 }
 
 /**
- * @brief Enables or disables updates from a remote GATT characteristic.
- * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
- * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+ * @brief Changes the update state of an explicitly addressed characteristic.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param characteristicUuid Characteristic UUID in short or full form.
  * @param enabled Whether future notifications should be received.
- * @return Success or an error from the subscription request.
+ * @return Subscription result.
  */
 Action Client::SetNotifications(
     std::string_view serviceUuid,
@@ -405,19 +585,16 @@ Action Client::SetNotifications(
     bool             enabled) const {
     return Detail::WithCharacteristic(
         *session_,
-        serviceUuid,
-        characteristicUuid,
-        [&](Backend& backend, const std::string& service, const std::string& characteristic) {
-            return backend.SetNotifications(service, characteristic, enabled);
-        });
+        Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid),
+        Detail::NotificationState(enabled));
 }
 
 /**
- * @brief Runs SetNotifications on a background thread with owned arguments.
- * @param serviceUuid Service UUID in 16-, 32- or 128-bit form.
- * @param characteristicUuid Characteristic UUID in 16-, 32- or 128-bit form.
+ * @brief Queues a change to the update state of an explicitly addressed characteristic.
+ * @param serviceUuid Service UUID in short or full form.
+ * @param characteristicUuid Characteristic UUID in short or full form.
  * @param enabled Whether future notifications should be received.
- * @return Future containing the operation result.
+ * @return Future containing the subscription result.
  */
 std::future<Action> Client::SetNotificationsAsync(
     std::string_view serviceUuid,
@@ -425,11 +602,56 @@ std::future<Action> Client::SetNotificationsAsync(
     bool             enabled) const {
     return Detail::SubmitCharacteristic(
         session_,
-        serviceUuid,
-        characteristicUuid,
-        [enabled](Backend& backend, const std::string& service, const std::string& characteristic) {
-            return backend.SetNotifications(service, characteristic, enabled);
-        });
+        Detail::MakeCharacteristicPath(serviceUuid, characteristicUuid),
+        Detail::NotificationState(enabled));
+}
+
+/**
+ * @brief Subscribes to updates from a characteristic by its unique UUID on the device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Lookup or subscription result.
+ */
+Action Client::Subscribe(std::string_view characteristicUuid) const {
+    return Detail::WithCharacteristic(
+        *session_,
+        Detail::MakeCharacteristicPath(characteristicUuid),
+        Detail::NotificationState(true));
+}
+
+/**
+ * @brief Queues a subscription by a UUID unique on the device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Future containing the lookup or subscription result.
+ */
+std::future<Action> Client::SubscribeAsync(std::string_view characteristicUuid) const {
+    return Detail::SubmitCharacteristic(
+        session_,
+        Detail::MakeCharacteristicPath(characteristicUuid),
+        Detail::NotificationState(true));
+}
+
+/**
+ * @brief Stops receiving updates by a UUID unique on the device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Lookup or unsubscription result.
+ */
+Action Client::Unsubscribe(std::string_view characteristicUuid) const {
+    return Detail::WithCharacteristic(
+        *session_,
+        Detail::MakeCharacteristicPath(characteristicUuid),
+        Detail::NotificationState(false));
+}
+
+/**
+ * @brief Queues an unsubscription by a UUID unique on the device.
+ * @param characteristicUuid Characteristic UUID in short or full form.
+ * @return Future containing the lookup or unsubscription result.
+ */
+std::future<Action> Client::UnsubscribeAsync(std::string_view characteristicUuid) const {
+    return Detail::SubmitCharacteristic(
+        session_,
+        Detail::MakeCharacteristicPath(characteristicUuid),
+        Detail::NotificationState(false));
 }
 
 /**

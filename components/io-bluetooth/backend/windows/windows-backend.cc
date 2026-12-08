@@ -21,6 +21,7 @@
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
 #include <winrt/Windows.Devices.Radios.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.Metadata.h>
 #include <winrt/Windows.Storage.Streams.h>
 
 namespace XOS::Bluetooth::Detail {
@@ -119,6 +120,9 @@ auto OnMta(F&& operation) -> std::invoke_result_t<F> {
         } catch (const winrt::hresult_not_implemented&) {
             return Error::UNSUPPORTED;
         } catch (const winrt::hresult_error& error) {
+            if (error.code() == E_NOINTERFACE || error.code() == REGDB_E_CLASSNOTREG) {
+                return Error::UNSUPPORTED;
+            }
             return error.code() == HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)
                            ? Error::DISCONNECTED
                            : Error::SYSTEM_ERROR;
@@ -130,6 +134,23 @@ auto OnMta(F&& operation) -> std::invoke_result_t<F> {
         return std::async(std::launch::async, run).get();
     }
     return run();
+}
+
+/**
+ * @brief Reads address type only when both the SDK and Windows runtime expose it.
+ * @tparam Event Advertisement event type projected by the installed Windows SDK.
+ * @param event Received Bluetooth advertisement.
+ * @param hasAddressType Whether the runtime supports the optional property.
+ * @return Reported type or Unspecified on older Windows releases.
+ */
+template <typename Event>
+BluetoothAddressType AdvertisementAddressType(const Event& event, bool hasAddressType) {
+    if constexpr (requires { event.BluetoothAddressType(); }) {
+        if (hasAddressType) {
+            return event.BluetoothAddressType();
+        }
+    }
+    return BluetoothAddressType::Unspecified;
 }
 
 /**
@@ -232,10 +253,14 @@ public:
             const auto                      state = std::make_shared<ScanState>();
             BluetoothLEAdvertisementWatcher watcher;
             watcher.ScanningMode(BluetoothLEScanningMode::Active);
-            const auto received =
-                watcher.Received(winrt::auto_revoke, [state](auto&&, const auto& event) {
+            const bool hasAddressType = Metadata::ApiInformation::IsPropertyPresent(
+                L"Windows.Devices.Bluetooth.Advertisement."
+                L"BluetoothLEAdvertisementReceivedEventArgs",
+                L"BluetoothAddressType");
+            const auto received = watcher.Received(
+                winrt::auto_revoke, [state, hasAddressType](auto&&, const auto& event) {
                     try {
-                        const auto type = event.BluetoothAddressType();
+                        const auto type = AdvertisementAddressType(event, hasAddressType);
                         const auto id   = std::to_string(event.BluetoothAddress()) + ":" +
                                         std::to_string(static_cast<int>(type));
                         const std::lock_guard lock(state->mutex_);
@@ -303,7 +328,10 @@ public:
             }
             Close();
             const auto [address, type] = known->second;
-            auto peer = Await(BluetoothLEDevice::FromBluetoothAddressAsync(address, type));
+            auto peer                  = Await(
+                type == BluetoothAddressType::Unspecified
+                    ? BluetoothLEDevice::FromBluetoothAddressAsync(address)
+                    : BluetoothLEDevice::FromBluetoothAddressAsync(address, type));
             if (!peer || !peer.Value()) {
                 return peer ? Error::NOT_FOUND : peer.GetError();
             }

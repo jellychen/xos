@@ -12640,7 +12640,7 @@ int main(int argc, char** argv) {
         float                 pose         = 0.45f;
         bool                  ibl          = false;
         unsigned              frostedGlassSamples = 0;
-        bool                  glassBenchmark = false;
+        std::optional<bool>   glassBenchmark;
         std::optional<float>  screenReflections;
         std::string_view      screenLighting;
         bool                  screenShadows = true;
@@ -12874,8 +12874,9 @@ int main(int argc, char** argv) {
                 khronosUv = true;
             } else if (argument == "--frosted-glass" || argument == "--frosted-glass-msaa") {
                 frostedGlassSamples = argument == "--frosted-glass-msaa" ? 4 : 1;
-            } else if (argument == "--frosted-glass-bench") {
-                glassBenchmark = true;
+            } else if (argument == "--frosted-glass-bench" ||
+                       argument == "--frosted-glass-lit-bench") {
+                glassBenchmark = argument == "--frosted-glass-lit-bench";
             } else if (argument.starts_with("--reflection-strength=")) {
                 screenReflections = std::stof(std::string(argument.substr(22)));
             } else if (argument.starts_with("--screen-lighting=")) {
@@ -13049,7 +13050,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (glassBenchmark) {
-            XOS::Nerion::test::BenchmarkGlass(options);
+            XOS::Nerion::test::BenchmarkGlass(options, *glassBenchmark);
             return 0;
         }
         XOS::Nerion::Isolated renderer(options);
@@ -13328,8 +13329,9 @@ int main(int argc, char** argv) {
             Expect(!output.empty(), "Draco capture requires --output=FILE.ppm");
             std::array<std::filesystem::path, 2> states;
             states[*dracoCapture] = skinState;
+            const auto path = std::filesystem::path{NXR_TEXTURE_FIXTURES} / dracoFixture;
             WritePpm(
-                XOS::Nerion::test::CaptureDraco(renderer, dracoFixture, states)[*dracoCapture], output);
+                XOS::Nerion::test::CaptureDraco(renderer, path, states)[*dracoCapture], output);
             return 0;
         }
         if (basisCapture) {
@@ -13746,7 +13748,7 @@ int main(int argc, char** argv) {
             static_cast<void>(TestMaterialClipping(renderer));
             TestMaterialShadowClipping(renderer);
             TestMeshoptContainers(renderer);
-            XOS::Nerion::test::VerifyDraco(renderer);
+            XOS::Nerion::test::VerifyDraco(renderer, NXR_TEXTURE_FIXTURES);
             static_cast<void>(CaptureBasisTextures(renderer));
             XOS::Nerion::test::VerifyWebpTextures(renderer);
             XOS::Nerion::test::VerifyAvifTextures();
@@ -14040,7 +14042,7 @@ int main(int argc, char** argv) {
         static_cast<void>(TestMaterialClipping(renderer));
         TestMaterialShadowClipping(renderer);
         TestMeshoptContainers(renderer);
-        XOS::Nerion::test::VerifyDraco(renderer);
+        XOS::Nerion::test::VerifyDraco(renderer, NXR_TEXTURE_FIXTURES);
         static_cast<void>(CaptureBasisTextures(renderer));
         XOS::Nerion::test::VerifyWebpTextures(renderer);
         XOS::Nerion::test::VerifyAvifTextures();

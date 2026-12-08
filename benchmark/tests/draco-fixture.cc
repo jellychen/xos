@@ -18,19 +18,11 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace XOS::Nerion::test {
 namespace {
-
-/**
- * @brief Resolve test fixture names independently of the process working directory.
- * @param filename Name of a Draco fixture or its uncompressed reference.
- * @return Local path passed directly to ModelLoader.
- */
-std::filesystem::path Fixture(std::string_view filename) {
-    return std::filesystem::path{NXR_TEXTURE_FIXTURES} / filename;
-}
 
 /**
  * @brief Compare the special data streams before sampling their result in the shader.
@@ -71,12 +63,12 @@ void VerifyStreams(const Geometry& geometry) {
 
 /**
  * @brief Require a malformed Draco asset to fail through the intended validation path.
- * @param filename Fixture whose compressed payload or attribute ID is invalid.
+ * @param path Fixture whose compressed payload or attribute ID is invalid.
  * @param message Error fragment identifying the decoder or mapping failure.
  */
-void VerifyRejected(std::string_view filename, std::string_view message) {
+void VerifyRejected(const std::filesystem::path& path, std::string_view message) {
     try {
-        static_cast<void>(ModelLoader{}.Load(Fixture(filename)));
+        static_cast<void>(ModelLoader{}.Load(path));
     } catch (const std::runtime_error& error) {
         // Unexpected parser or allocation failures do not prove that Draco rejected the data.
         if (std::string_view{error.what()}.find(message) != std::string_view::npos) {
@@ -89,9 +81,10 @@ void VerifyRejected(std::string_view filename, std::string_view message) {
 
 /**
  * @brief Sample an authored instant with two distinct joint keys, including after seeking back.
+ * @param path Fixture containing repeated keyframe timestamps.
  */
-void VerifyRepeatedTimes() {
-    const auto asset = ModelLoader{}.Load(Fixture("gltf-draco-repeated-times.gltf"));
+void VerifyRepeatedTimes(const std::filesystem::path& path) {
+    const auto asset = ModelLoader{}.Load(path);
     const auto clip  = asset.animations_.at(0);
     const auto joint = clip->tracks_.at(1).node_.lock();
     if (!joint || clip->tracks_.at(1).times_.size() != 5) {
@@ -123,14 +116,15 @@ void VerifyRepeatedTimes() {
 /**
  * @brief Draw two skinned nodes sharing decoded geometry while animating only the first.
  * @param renderer Device used for the offscreen forward PBR draw.
- * @param filename Fixture container with the authored mesh and clip.
+ * @param path Fixture container with the authored mesh and clip.
  * @param skinStates Optional paths for the rest and posed skin inputs and vertex data.
  * @return Rest and animated images sampled 0.75 seconds apart.
  */
 std::array<Image, 2> CaptureDraco(
-    Isolated& renderer, std::string_view filename,
+    Isolated&                                   renderer,
+    const std::filesystem::path&                path,
     const std::array<std::filesystem::path, 2>& skinStates) {
-    const auto asset  = ModelLoader{}.Load(Fixture(filename));
+    const auto asset  = ModelLoader{}.Load(path);
     const auto meshes = asset.MorphMeshes();
     if (meshes.size() != 2 || meshes[0]->GetGeometry() != meshes[1]->GetGeometry() ||
         asset.animations_.size() != 1 || asset.animations_[0]->tracks_.size() != 2) {
@@ -177,20 +171,21 @@ std::array<Image, 2> CaptureDraco(
 /**
  * @brief Compare each compressed container against the decoded control and reject bad inputs.
  * @param renderer Device used for every pose and container.
+ * @param directory Directory containing the encoded, raw, and invalid fixtures.
  */
-void VerifyDraco(Isolated& renderer) {
-    const auto reference = CaptureDraco(renderer, "gltf-draco-raw.gltf");
+void VerifyDraco(Isolated& renderer, const std::filesystem::path& directory) {
+    const auto reference = CaptureDraco(renderer, directory / "gltf-draco-raw.gltf");
     for (const auto filename : {"gltf-draco.gltf", "gltf-draco.glb", "gltf-draco-strip.glb"}) {
         // These containers share the decoded point order and should produce identical readbacks.
-        const auto compressed = CaptureDraco(renderer, filename);
+        const auto compressed = CaptureDraco(renderer, directory / filename);
         if (compressed[0].pixels_ != reference[0].pixels_ ||
             compressed[1].pixels_ != reference[1].pixels_) {
             throw std::runtime_error("Draco container differs from its raw geometry reference");
         }
     }
-    VerifyRejected("gltf-draco-invalid-id.gltf", "Draco attribute mapping");
-    VerifyRejected("gltf-draco-truncated.gltf", "Could not decode glTF Draco mesh");
-    VerifyRepeatedTimes();
+    VerifyRejected(directory / "gltf-draco-invalid-id.gltf", "Draco attribute mapping");
+    VerifyRejected(directory / "gltf-draco-truncated.gltf", "Could not decode glTF Draco mesh");
+    VerifyRepeatedTimes(directory / "gltf-draco-repeated-times.gltf");
     std::cout
         << "Draco glTF, GLB, strips, animated fallback, and repeated animation times passed\n";
 }

@@ -97,7 +97,7 @@ inline constexpr auto litShadingBody = R"shader(
     // These flags are uniform per draw. Missing maps evaluate to their exact white fallback.
     int materialMaps = int(material[5].w);
     float4 rasterCoverage = float4(float(alphaToCoverage), rasterMaterial.coverage.y, clipCoverage, 0.0);
-    if (material[5].y < 0.0) {
+    if (!NXR_PBR_ONLY && material[5].y < 0.0) {
         int outputMode = int(-material[5].y);
         float4 color;
         if (outputMode == 5) {
@@ -177,7 +177,7 @@ inline constexpr auto litShadingBody = R"shader(
         NXR_OUTPUT(color);
         return;
     }
-    if ((materialMaps & 8388608) != 0) {
+    if (!NXR_PBR_ONLY && (materialMaps & 8388608) != 0) {
         // A shadow receiver uses the geometric normal for bias and skips surface textures.
         float3 normal = NxrNormal(worldNormal, worldPosition, face);
 #ifdef NXR_AMBIENT_GUIDES
@@ -203,11 +203,11 @@ inline constexpr auto litShadingBody = R"shader(
     bool alphaHash = rasterMaterial.coverage.z > 0.0;
     if (alphaHash) {
         float threshold = NxrAlphaHashThreshold(hashPosition);
-        if ((materialMaps & 1048576) != 0) {
+        if (!NXR_PBR_ONLY && (materialMaps & 1048576) != 0) {
             // Matcap reads its alpha map in its own shading function.
             rasterCoverage.w = threshold;
         } else {
-            if (material[2].w >= 0.0 && (materialMaps & 8) != 0) {
+            if (!NXR_PBR_ONLY && material[2].w >= 0.0 && (materialMaps & 8) != 0) {
                 base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
             }
             float alpha = base.a * material[7].w * clipCoverage;
@@ -244,7 +244,7 @@ inline constexpr auto litShadingBody = R"shader(
                                  NXR_SAMPLE(surfaceMap, surfaceUv + NXR_DY(surfaceUv)).r - height);
         normal = NxrBumpedNormal(normal, worldPosition, gradient * material[4].x, face);
     }
-    if ((materialMaps & 65536) != 0) {
+    if (!NXR_PBR_ONLY && (materialMaps & 65536) != 0) {
         // MeshNormalMaterial encodes the fully mapped view-space normal without illumination.
         float3 encoded = NxrUnit((lighting.worldToView * float4(normal, 0.0)).xyz) * 0.5 + 0.5;
         float opacity = material[7].w;
@@ -260,7 +260,7 @@ inline constexpr auto litShadingBody = R"shader(
         NXR_OUTPUT(float4(encoded * rgbScale, alpha));
         return;
     }
-    if ((materialMaps & 1048576) != 0) {
+    if (!NXR_PBR_ONLY && (materialMaps & 1048576) != 0) {
 #ifdef NXR_AMBIENT_GUIDES
         // Baked shading writes depth and normals without adding a scene-lighting response.
         float3 ambientDiffuse = float3(0.0);
@@ -279,7 +279,7 @@ inline constexpr auto litShadingBody = R"shader(
         ? lighting.eyeDirection.xyz : NxrUnit(lighting.camera.xyz - worldPosition);
     // Use the unperturbed tangent frame. Perturbing the normal leaves the brush direction in
     // the material's UV frame, as in the reference anisotropic GGX model.
-    float anisotropy = material[49].z;
+    float anisotropy = NXR_SUBSTRATE_EFFECTS ? material[49].z : 0.0;
     float3 anisotropicTangent = float3(0.0);
     float3 anisotropicBitangent = float3(0.0);
     float2 anisotropicView = float2(0.0);
@@ -331,7 +331,7 @@ inline constexpr auto litShadingBody = R"shader(
         }
         anisotropicView = float2(dot(anisotropicTangent, view), dot(anisotropicBitangent, view));
     }
-    bool standard = material[2].w < 0.0;
+    bool standard = NXR_PBR_ONLY || material[2].w < 0.0;
     float transmission = 0.0;
     if (NXR_MAY_TRANSMIT && standard) {
         transmission = material[6].x;
@@ -343,8 +343,8 @@ inline constexpr auto litShadingBody = R"shader(
     float diffuseWeight = 1.0 - transmission;
     float opticalAlpha = 1.0;
     float nv = NxrSaturate(dot(normal, view));
-    bool lambert = material[2].w == 0.0;
-    bool toon = (materialMaps & 4194304) != 0;
+    bool lambert = !NXR_PBR_ONLY && material[2].w == 0.0;
+    bool toon = !NXR_PBR_ONLY && (materialMaps & 4194304) != 0;
     if (!alphaHash && !standard && (materialMaps & 8) != 0) {
         base.a *= NXR_SAMPLE(aoMap, NXR_MAP_UV(4)).g;
     }
@@ -483,7 +483,7 @@ inline constexpr auto litShadingBody = R"shader(
         float3 indirectDiffuse = diffuse;
         // EON restores multiple scattering to the rough diffuse lobe. Precompute the terms
         // independent of the incident direction once, then use them for the light loop and IBL.
-        if (material[52].x > 0.0) {
+        if (NXR_SUBSTRATE_EFFECTS && material[52].x > 0.0) {
             float amount = material[52].x;
             if (material[52].y > 0.0) {
                 amount *= NXR_SAMPLE_DATA(5, NXR_MAP_UV(18)).r;
@@ -529,7 +529,7 @@ inline constexpr auto litShadingBody = R"shader(
             ? 1.0 - dielectricAlbedo : float3(1.0 - NxrMaxComponent(dielectricAlbedo));
         float3 filmSingle = float3(0.0);
         float3 filmMultiple = float3(0.0);
-        if (material[50].x > 0.0) {
+        if (NXR_SUBSTRATE_EFFECTS && material[50].x > 0.0) {
             filmCoverage = material[50].x;
             float filmThickness = material[50].w;
             if ((materialMaps & 2048) != 0) {
@@ -558,8 +558,8 @@ inline constexpr auto litShadingBody = R"shader(
             }
         }
         // Both map lookups run under the draw-uniform fiber color so mip derivatives stay valid.
-        sheenColor = material[51].rgb;
-        if (NxrMaxComponent(sheenColor) > 0.0) {
+        sheenColor = NXR_SUBSTRATE_EFFECTS ? material[51].rgb : float3(0.0);
+        if (NXR_SUBSTRATE_EFFECTS && NxrMaxComponent(sheenColor) > 0.0) {
             float sheenRoughness = max(material[51].w, 0.0001);
             if ((materialMaps & 8192) != 0) {
                 sheenColor *= NXR_SAMPLE_DATA(3, NXR_MAP_UV(16)).rgb;

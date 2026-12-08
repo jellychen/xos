@@ -1,0 +1,294 @@
+/**
+ * @file position.cc
+ * @brief Bridges browser geolocation and cancels its watcher after one result.
+ */
+
+#include "position.h"
+
+#include <cmath>
+#include <memory>
+
+#include <emscripten.h>
+
+namespace XOS::Location::Detail {
+namespace {
+
+/**
+ * @brief Retains the callback and freshness threshold until JavaScript retires the watcher.
+ */
+struct BrowserRequest {
+    /**
+     * @brief Completion and cancellation state retained across browser callbacks.
+     */
+    PositionCallback callback_;
+    Cancellation     stop_;
+
+    /**
+     * @brief Earliest acceptable fix timestamp.
+     */
+    std::chrono::system_clock::time_point earliest_;
+
+    /**
+     * @brief Total request deadline and accepted position staged before browser cleanup.
+     */
+    Deadline                deadline_;
+    std::optional<Position> fix_;
+};
+
+// clang-format off
+/**
+ * @brief Watch browser fixes until one is accepted or the request ends.
+ * @param request Opaque pointer owned by the C++ completion bridge.
+ * @param timeout Total wait in milliseconds.
+ * @param maximumAge Age limit for cached fixes in milliseconds.
+ * @param highAccuracy Nonzero to use the browser's high accuracy mode.
+ */
+EM_JS(void, StartBrowserWatch, (BrowserRequest* request, int timeout, int maximumAge,
+                                 int highAccuracy), {
+    const geo = globalThis.navigator?.geolocation;
+    let watcher;
+    let deadline;
+    let poll;
+    let finished = false;
+    const finish = (status) => {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        if (watcher !== undefined) {
+            geo.clearWatch(watcher);
+        }
+        clearTimeout(deadline);
+        clearInterval(poll);
+        _XosLocationBrowserFinish(request, status);
+    };
+
+    if (!geo) {
+        finish(globalThis.isSecureContext === false ? 1 : 4);
+        return;
+    }
+    deadline = setTimeout(() => finish(3), timeout);
+    poll = setInterval(() => {
+        if (_XosLocationBrowserIsCancelled(request)) {
+            finish(5);
+        }
+    }, 25);
+    try {
+        watcher = geo.watchPosition(({ coords: c, timestamp }) => {
+            if (finished) {
+                return;
+            }
+            const code = _XosLocationBrowserReceive(request, c.latitude, c.longitude, timestamp,
+                c.accuracy, c.altitude ?? NaN, c.altitudeAccuracy ?? NaN, c.speed ?? NaN,
+                c.heading ?? NaN);
+            if (code >= 0) {
+                finish(code);
+            }
+        }, (error) => finish(error.code), {
+            timeout, maximumAge, enableHighAccuracy: Boolean(highAccuracy)
+        });
+        if (finished) {
+            geo.clearWatch(watcher);
+        }
+    } catch {
+        finish(4);
+    }
+});
+// clang-format on
+
+}  // namespace
+
+/**
+ * @brief Check a browser request's shared cancellation handle.
+ * @param request Borrowed state that remains live until Finish.
+ * @return Nonzero when the request has been cancelled.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE int XosLocationBrowserIsCancelled(const BrowserRequest* request) {
+    return request->stop_.IsCancelled();
+}
+
+/**
+ * @brief Report a browser fix if it meets the request settings.
+ * @param request Borrowed request awaiting delivery.
+ * @param latitude Latitude in decimal degrees.
+ * @param longitude Longitude in decimal degrees.
+ * @param timestamp Unix epoch milliseconds.
+ * @param accuracy Horizontal uncertainty in meters.
+ * @param altitude Altitude in meters or NaN.
+ * @param verticalAccuracy Vertical uncertainty in meters or NaN.
+ * @param speed Speed in meters per second or NaN.
+ * @param course Course in degrees from true north or NaN.
+ * @return Zero when a position was staged, -1 to continue watching, or a terminal status for
+ * Finish.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE int XosLocationBrowserReceive(
+    BrowserRequest* request,
+    double          latitude,
+    double          longitude,
+    double          timestamp,
+    double          accuracy,
+    double          altitude,
+    double          verticalAccuracy,
+    double          speed,
+    double          course) {
+    if (request->stop_.IsCancelled()) {
+        return 5;
+    }
+    if (Remaining(request->deadline_).count() == 0) {
+        return 3;
+    }
+    if (!std::isfinite(timestamp) || timestamp < 0 || timestamp >= 9.0e12) {
+        return 2;
+    }
+
+    Position position;
+    position.latitude_  = latitude;
+    position.longitude_ = longitude;
+    position.timestamp_ = std::chrono::system_clock::time_point(
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            std::chrono::duration<double, std::milli>(timestamp)));
+    if (!IsUsable(position, request->earliest_)) {
+        return -1;
+    }
+    if (std::isfinite(accuracy) && accuracy >= 0) {
+        position.horizontal_accuracy_meters_ = accuracy;
+    }
+    if (std::isfinite(altitude)) {
+        position.altitude_meters_ = altitude;
+    }
+    if (std::isfinite(verticalAccuracy) && verticalAccuracy >= 0) {
+        position.vertical_accuracy_meters_ = verticalAccuracy;
+    }
+    if (std::isfinite(speed) && speed >= 0) {
+        position.speed_meters_per_second_ = speed;
+    }
+    if (std::isfinite(course) && course >= 0 && course < 360) {
+        position.course_degrees_ = course;
+    }
+    request->fix_.emplace(position);
+    return 0;
+}
+
+/**
+ * @brief Release the request and report browser failures exactly once.
+ * @param request Request whose ownership is transferred back from JavaScript.
+ * @param status Geolocation error code or internal completion code.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE void XosLocationBrowserFinish(BrowserRequest* request, int status) {
+    const std::unique_ptr<BrowserRequest> owned(request);
+    if (status == 0 && !owned->stop_.IsCancelled()) {
+        owned->callback_(PositionResult::Success(*owned->fix_));
+        return;
+    }
+
+    Error error = Error::PROVIDER_UNAVAILABLE;
+    if (owned->stop_.IsCancelled()) {
+        error = Error::CANCELLED;
+    } else {
+        switch (status) {
+        case 1:  error = Error::PERMISSION_DENIED; break;
+        case 3:  error = Error::TIMED_OUT; break;
+        case 4:  error = Error::UNSUPPORTED; break;
+        default: break;
+        }
+    }
+    owned->callback_(PositionResult::Failure(error));
+}
+
+/**
+ * @brief Start the browser's asynchronous watcher.
+ * @param callback Completion retained until the watcher is retired.
+ * @param options Accuracy and cache options.
+ * @param deadline End of the total request budget.
+ * @param stop Shared cancellation handle.
+ */
+void GetBrowserPosition(
+    const PositionCallback& callback,
+    const RequestOptions&   options,
+    Deadline                deadline,
+    const Cancellation&     stop) {
+    const auto wait = Remaining(deadline);
+    if (wait.count() == 0) {
+        callback(PositionResult::Failure(Error::TIMED_OUT));
+        return;
+    }
+    auto request = std::make_unique<BrowserRequest>(
+        BrowserRequest{callback, stop, EarliestFix(options), deadline, {}});
+    StartBrowserWatch(
+        request.release(),
+        static_cast<int>(wait.count()),
+        static_cast<int>(options.maximum_age_.count()),
+        options.high_accuracy_);
+}
+
+/**
+ * @brief Indicate that browser-native acquisition must yield to the event loop.
+ * @param options Unused accuracy and cache options.
+ * @param deadline Unused waiting budget.
+ * @param stop Unused cancellation handle.
+ * @return WOULD_BLOCK so the caller can use callback or promise delivery.
+ */
+PositionResult
+GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancellation& stop) {
+    static_cast<void>(options);
+    static_cast<void>(deadline);
+    static_cast<void>(stop);
+    return PositionResult::Failure(Error::WOULD_BLOCK);
+}
+
+/**
+ * @brief Read whether the browser context is eligible to use geolocation.
+ * @param status Output snapshot. JavaScript cannot inspect the device's location switch.
+ */
+void QuerySystemStatus(LocationStatus& status) {
+    // clang-format off
+    const int blocked = EM_ASM_INT({
+        const policy = globalThis.document?.permissionsPolicy ?? globalThis.document?.featurePolicy;
+        return globalThis.isSecureContext === false ||
+               (policy?.allowsFeature && !policy.allowsFeature('geolocation')) ? 1 : 0;
+    });
+    // clang-format on
+    if (blocked) {
+        status.permission_ = LocationPermissionStatus::DENIED;
+    }
+}
+
+/**
+ * @brief Deliver the browser's reported permission without starting a location watch.
+ * @param callback Owned callback pointer transferred back from JavaScript.
+ * @param permission Browser permission state, or zero when unknown.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE void XosLocationBrowserStatus(
+    LocationStatusCallback* callback,
+    int                     permission) {
+    const std::unique_ptr<LocationStatusCallback> owned(callback);
+    auto                                          status = GetLocationStatus();
+    if (status.permission_ != LocationPermissionStatus::DENIED) {
+        switch (permission) {
+        case 1:  status.permission_ = LocationPermissionStatus::GRANTED; break;
+        case 2:  status.permission_ = LocationPermissionStatus::DENIED; break;
+        case 3:  status.permission_ = LocationPermissionStatus::NOT_REQUESTED; break;
+        default: break;
+        }
+    }
+    (*owned)(LocationStatusResult::Success(status));
+}
+
+/**
+ * @brief Start a read-only asynchronous Permissions API query.
+ * @param callback Completion retained until resolution.
+ */
+void QueryBrowserStatus(const LocationStatusCallback& callback) {
+    auto owned = std::make_unique<LocationStatusCallback>(callback);
+    // clang-format off
+    EM_ASM({
+        Promise.resolve().then(() => globalThis.navigator?.permissions?.query({name: 'geolocation'}))
+            .then((result) => {
+                const code = {granted: 1, denied: 2, prompt: 3}[result?.state] ?? 0;
+                _XosLocationBrowserStatus($0, code);
+            }, () => _XosLocationBrowserStatus($0, 0));
+    }, owned.release());
+    // clang-format on
+}
+
+}  // namespace XOS::Location::Detail

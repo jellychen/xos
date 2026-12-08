@@ -102,6 +102,8 @@ constant bool nxrMayTransmit [[function_constant(1)]];
 constant bool nxrReceiveShadows [[function_constant(2)]];
 constant bool nxrHasClearcoat [[function_constant(3)]];
 constant bool nxrHasSubstrateEffects [[function_constant(4)]];
+// Each material model specializes before Metal compiles the render pipeline.
+constant bool nxrPbrMaterial [[function_constant(5)]];
 constexpr sampler nxrShadowSampler(address::clamp_to_edge, filter::linear, compare_func::less_equal);
 constexpr sampler nxrBlockerSampler(address::clamp_to_edge, filter::nearest);
 )msl";

@@ -35,6 +35,11 @@ struct DisplayTick {
      * @brief Native event timestamp in microseconds in the display server's clock domain.
      */
     std::optional<std::uint64_t> native_time_us_;
+
+    /**
+     * @brief Local monotonic time when a backend worker queued the callback for UI delivery.
+     */
+    std::optional<std::chrono::steady_clock::time_point> posted_;
 };
 
 }

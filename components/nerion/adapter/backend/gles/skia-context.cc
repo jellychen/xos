@@ -15,16 +15,16 @@
 #include "include/gpu/ganesh/gl/GrGLDirectContext.h"
 
 #include <stdexcept>
+#include <utility>
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Bind Ganesh to the existing EGL provider while NXR's physical context is current.
+ * @brief Resolve and validate Ganesh entry points while the renderer's physical context is current.
  * @param api Loaded EGL and GLES entry points for the context already current on this thread.
- * @return A Ganesh context for the current EGL context.
- * @throws std::runtime_error When Ganesh cannot create a context for the backend.
+ * @return Validated interface, or null when GLES Ganesh is unavailable.
  */
-sk_sp<GrDirectContext> CreateGlesSkiaContext(GlesApi& api) {
+sk_sp<const GrGLInterface> AssembleGlesSkiaInterface(GlesApi& api) {
     // Resolve against NXR's loaded provider, which may differ from the host's platform GL.
     const auto get = [](void* user, const char* name) -> GrGLFuncPtr {
         const auto& provider = *static_cast<const GlesApi*>(user);
@@ -36,13 +36,19 @@ sk_sp<GrDirectContext> CreateGlesSkiaContext(GlesApi& api) {
         return reinterpret_cast<GrGLFuncPtr>(provider.egl_get_proc_address_(name));
     };
     auto interface = GrGLMakeAssembledGLESInterface(&api, get);
-    if (!interface) {
-        throw std::runtime_error(
-            "Skia could not assemble GLES entry points from the active EGL provider");
+    if (interface && interface->validate()) {
+        return interface;
     }
-    if (!interface->validate()) {
-        throw std::runtime_error("Skia rejected the active GLES interface");
-    }
+    return nullptr;
+}
+
+/**
+ * @brief Create Ganesh on the renderer's physical context at the first Skia paint.
+ * @param interface Validated functions for the physical context currently bound to this thread.
+ * @return Owning reference to the new Ganesh GPU context.
+ * @throws std::runtime_error When Ganesh cannot create a context for the backend.
+ */
+sk_sp<GrDirectContext> CreateGlesSkiaContext(sk_sp<const GrGLInterface> interface) {
     auto context = GrDirectContexts::MakeGL(std::move(interface));
     if (!context) {
         throw std::runtime_error("Creating the Skia GLES context failed");

@@ -38,6 +38,12 @@ struct ReadbackProfile {
     bool measure_scene_output_{};
 
     /**
+     * @brief Restrict the first measured scene draw to one pixel, keeping its attachment extent.
+     * @details Only enable on a diagnostic frame whose modified image will be discarded.
+     */
+    bool scene_single_pixel_{};
+
+    /**
      * @brief GPU interval for the first explicit clear, if recorded.
      */
     std::optional<double> clear_ms_;

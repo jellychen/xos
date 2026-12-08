@@ -11,8 +11,11 @@ target("io-bluetooth")
     add_includedirs("../..", {public = true})
     add_headerfiles("(*.h)", {prefixdir = "components/io-bluetooth"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
-    add_files("*.cc", "backend/notification-queue.cc", "backend/operation-queue.cc",
+    add_files("*.cc", "backend/host-reply.cc", "backend/notification-queue.cc", "backend/operation-queue.cc",
         "backend/session.cc", "backend/uuid.cc")
+    if use_android or use_harmony then
+        add_cxxflags("-fPIC", {tools = {"gcc", "gxx", "clang", "clangxx"}})
+    end
     if use_apple then
         add_files("backend/apple/apple-backend.mm", {mxxflags = "-fobjc-arc"})
         add_frameworks("CoreBluetooth", "Foundation", {public = true})
@@ -39,6 +42,16 @@ target("io-bluetooth")
         add_files("backend/harmonyos/harmony-status.cc")
         add_defines("XOS_BLUETOOTH_TRY_HARMONY_STATUS")
         add_syslinks("dl", {public = true})
+        add_headerfiles("(backend/harmonyos/harmony-host.h)", {prefixdir = "components/io-bluetooth"})
+        add_installfiles("(backend/harmonyos/host/**)", {prefixdir = "share/xos/io-bluetooth"})
+        on_config(function (target)
+            if target:has_cxxincludes("napi/native_api.h") then
+                target:add("files", "backend/harmonyos/harmony-host.cc",
+                    "backend/harmonyos/harmony-backend.cc")
+                target:add("defines", "XOS_BLUETOOTH_HAS_HARMONY_HOST", "XOS_BLUETOOTH_HAS_NATIVE_BACKEND")
+                target:add("syslinks", "ace_napi.z", {public = true})
+            end
+        end)
     elseif use_bluez then
         add_files("backend/linux/*.cc")
         add_defines("XOS_BLUETOOTH_HAS_NATIVE_BACKEND")

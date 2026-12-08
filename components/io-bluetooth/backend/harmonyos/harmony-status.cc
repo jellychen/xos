@@ -5,13 +5,19 @@
 
 #include "../native.h"
 
+#if defined(XOS_BLUETOOTH_HAS_HARMONY_HOST)
+#include "harmony-backend.h"
+#endif
+
 #if __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>)
 #include <ConnectivityKit/bluetooth/oh_bluetooth.h>
 #include <dlfcn.h>
+#endif
 
 namespace XOS::Bluetooth::Detail {
 namespace {
 
+#if __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>)
 /**
  * @brief Uses the public NDK switch-state API, available starting at API 13.
  */
@@ -70,27 +76,32 @@ private:
     decltype(&OH_Bluetooth_GetBluetoothSwitchState) get_state_ = nullptr;
 };
 
+#endif
+
+/**
+ * @brief Selects the NDK power-query provider when its SDK is available.
+ * @return Backend that reports the available adapter status operations.
+ */
+std::unique_ptr<Backend> CreateStatusBackend() {
+#if __has_include(<ConnectivityKit/bluetooth/oh_bluetooth.h>)
+    return std::make_unique<HarmonyStatus>();
+#else
+    return std::make_unique<Backend>();
+#endif
+}
+
 }  // namespace
 
 /**
- * @brief Creates the native HarmonyOS switch-status transport.
- * @return An owned backend for the Bluetooth NDK.
+ * @brief Creates the HarmonyOS backend with the capabilities present in this build.
+ * @return Native BLE transport with ArkTS integration or the NDK status fallback.
  */
 std::unique_ptr<Backend> CreateNativeBackend() {
-    return std::make_unique<HarmonyStatus>();
-}
-
-}  // namespace XOS::Bluetooth::Detail
+#if defined(XOS_BLUETOOTH_HAS_HARMONY_HOST)
+    return CreateHarmonyHostBackend(CreateStatusBackend());
 #else
-namespace XOS::Bluetooth::Detail {
-
-/**
- * @brief Creates an unsupported transport for an SDK without the Bluetooth NDK.
- * @return An owned default backend.
- */
-std::unique_ptr<Backend> CreateNativeBackend() {
-    return std::make_unique<Backend>();
+    return CreateStatusBackend();
+#endif
 }
 
 }  // namespace XOS::Bluetooth::Detail
-#endif

@@ -464,6 +464,7 @@ xmake run ui_tests --benchmark-dense-native 50000 gpu
 xmake run ui_tests --benchmark-dense-native 50000 cpu
 xmake run ui_tests --benchmark-dense-native 50000 gpu fills
 xmake run ui_tests --benchmark-dense-native 50000 gpu damage
+xmake run ui_tests --benchmark-dense-native 50000 gpu secondary-damage
 xmake run ui_tests --show-dense-tiles
 xmake run ui_tests --benchmark-layout
 xmake run ui_tests --benchmark-list-heights
@@ -476,6 +477,12 @@ xmake run ui_tests --benchmark-list-heights
 `fills` 使用交错颜色的普通元素绘制同尺寸的网格。GPU 合批处理共享裁剪和坐标变换的连续不透明实色矩形，保持子元素的绘制顺序。每批包含至多 1024 个矩形，5 万个矩形在此场景中由 49 次 Skia 绘制调用提交。同一台 macOS 主机上，两轮配对测试测得完整帧工作 p95 从 13.53–14.23 ms 降到 1.32–5.70 ms。GPU 回归逐像素比较合批和逐个绘制的输出，覆盖分批边界、缩放、裁剪、叠放和自绘穿插。
 
 `damage` 让 5 万个自绘元素始终可见，每帧只改变一个元素。macOS Metal Release 在 1600×1000 物理像素、2× 和 60 Hz 下，每个采样帧的自绘回调由 50,000 次降到 4 次。原生完整帧工作 p95 从 20.28 ms 降到 5.29 ms，局部补绘每秒提交约 60 帧。`--show-dense-tiles` 打开相同规模的交互网格，鼠标移动时只更新原先和当前的高亮元素。
+
+`secondary-damage` 额外打开一个小窗口，让被测窗口保持可见并覆盖失去焦点的路径。原生密集基准检查显示节拍的时间顺序，并拆开每轮最长间隔和所有超过 1.5 个刷新周期的提交间隔。报告包含上一帧提交到本帧所用的订阅、原生节拍到达、绘制目标获取、Skia 绘制和后端提交。Core Video 转发的帧另外记录从工作线程入队到 UI 接收，原生目标时间戳只在同一时钟域内比较。
+
+macOS ARM64、1600×1000、2×、60 Hz 的局部更新场景中，第一组 CPU 和 Metal 各运行三轮，Metal 的平均提交率为每秒 59.98 帧，最长间隔为 17.37 ms。第二组交替运行普通窗口和双窗口后，单窗口 Metal 的一次 108.37 ms 间隔中，97.47 ms 发生在上一帧提交到本帧所用的订阅之间。双窗口 Metal 的一次 91.95 ms 间隔中，Core Video 入队到 UI 接收占 75.16 ms，相邻原生目标时间戳相差 16.67 ms。两帧从获取绘制目标到后端提交分别耗时 0.33 ms 和 0.48 ms。
+
+统一使用 AppKit 屏幕节拍后，在同分辨率下交替执行单窗口和双窗口各三轮。Metal 提交率为 59.98–60.00 帧每秒，960 个采样帧全部由 AppKit 屏幕节拍驱动。提交间隔 p95 为 16.91–17.17 ms，最长为 28.70 ms，有两个间隔超过 25 ms。双列表各 5 万条数据的原生滚动和批量更新分别以每秒 60.00 和 59.95 帧提交，80 次原生缩放从请求到提交的 p95 为 4.91 ms。本轮原生键盘基准因测试窗口失去前台焦点而中止，AppKit 输入法会话回归通过。
 
 加入变换动画后在 30 Hz 输出上复测 `--benchmark-dense-native 50000 gpu damage`。160 帧全部随原生节拍提交，仍然每帧调用 4 次自绘。全帧工作 p95 为 1.27 ms，提交间隔 p95 为 33.80 ms。场景每帧改变一个元素。
 
@@ -573,6 +580,8 @@ Apple M4 在 1960×1340、2×、60 Hz 下按窗口级、屏幕级、屏幕级、
 
 ### macOS 原生回归
 
+macOS 14 及以上的 CPU 和 Metal 窗口从 `NSScreen` 获取原生显示节拍。窗口跨屏时重新绑定，焦点变化和 Metal 回退到 CPU 时继续使用同一屏幕的节拍。旧系统或创建屏幕显示链失败时使用 Core Video。`xmake run ui_tests --native-appkit-clock` 验证可见但失焦的 Metal 窗口仍然提交画面，并在应用能够获得焦点时检查两个窗口之间的键盘焦点转移。 [AppKit 屏幕显示链](https://developer.apple.com/documentation/appkit/nsscreen/displaylink%28target%3Aselector%3A%29)
+
 AppKit 在暂时拿不到 Metal drawable 时，合并恢复请求并通过下一次原生显示回调重试。Metal 初始化或提交失效时，同一个窗口改用 CPU 重新绘制，保留 AppKit 内容视图、焦点和原生子视图。`xmake run ui_tests --native-appkit-metal-recovery` 在一帧临时缺失后检查真实的 Metal 呈现，再使 GPU 路径失效并验证 CPU 画面及随后到达的原生显示回调。 [Metal drawable 获取接口](https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable%28%29)
 
 在有活动显示输出的 macOS 图形会话中运行。将 `SKIA_SDK` 指向已解压的 macOS Release ARM64 包。下列命令会在同一个临时 Release 构建中逐一验证 Metal 和 CPU，并在任何一项超出性能阈值时返回失败。标准输出包含后端、像素尺寸、刷新率、帧与输入延迟以及峰值常驻内存。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
@@ -584,6 +593,7 @@ python3 benchmark/run-clean.py -m release --ui_only=y --skia_root="$SKIA_SDK" \
     -- sh -c '
         xmake build ui_tests && xmake build ui_chat_demo && xmake run ui_tests || exit
         xmake run ui_tests --native || exit
+        xmake run ui_tests --native-appkit-clock || exit
         xmake run ui_tests --native-frame-coalescing || exit
         xmake run ui_tests --native-appkit-metal-recovery || exit
         xmake run ui_tests --native-appkit-ime-sessions || exit
@@ -621,7 +631,7 @@ py -3 benchmark/run-clean.py @config --ui_windows_d3d=y -- py -3 benchmark/ui/te
 
 ### Linux 原生回归
 
-Ubuntu 24.04 ARM64 的 Release 验证使用 GCC 13.3 和 xmake 3.0.7。将 `SKIA_SDK` 指向解压后的 Linux Release ARM64 包，将 `ABSEIL_SDK` 指向使用 C++20 构建并安装的 Abseil 20260817.0。以下静态库顺序适用于该 Skia 发布包。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
+Ubuntu 24.04 ARM64 的 Release 验证使用 GCC 13.3 和 xmake 3.0.7。干净的 Ubuntu 环境还需要 `nlohmann-json3-dev`，供 Common 的 JSON 实现使用。将 `SKIA_SDK` 指向解压后的 Linux Release ARM64 包，将 `ABSEIL_SDK` 指向使用 C++20 构建并安装的 Abseil 20260817.0。以下静态库顺序适用于该 Skia 发布包。 [Skia m145-f2bc5d570a](https://github.com/HumbleUI/SkiaBuild/releases/tag/m145-f2bc5d570a)
 
 ```sh
 python3 benchmark/run-clean.py -m release --ui_only=y --abseil_root="$ABSEIL_SDK" \
@@ -673,6 +683,10 @@ X11 触控板松手修复后，Ubuntu 24.04.5 ARM64 虚拟机通过完整 Linux 
 X11 校验 Present 通知的时间戳和刷新计数。收到零时间戳或未推进的节拍时，窗口取消待处理的 VSync 回调，并继续处理普通重绘。窗口重新映射、切换输出或接到 RandR 配置通知后会重新探测。`ui_tests --native-x11-unavailable-vsync` 可在会返回无效 Present 节拍的 Xorg 输出上验证回调取消和连续重绘。 [Present 协议](https://sources.debian.org/src/xorgproto/2025.1-1/presentproto.txt)
 
 Ubuntu ARM64 虚拟机的 VirtIO 输出报告 59.95 Hz。独立探针收到的 32 次 Present 回复均为零时间戳和零刷新计数，等待时间为 0.02–0.08 ms。启用双向提交率验收后，旧后端在并发负载中每秒提交 284.53 次，基准返回失败。更新后的后端通过 `--native-x11-unavailable-vsync`，同时让滚动基准明确报告原生时钟失效。
+
+X11 对异步 Present 请求的协议错误使用非阻塞轮询。请求被拒绝后，窗口解除节拍等待并继续处理待重绘内容。窗口重新映射或 RandR 通知输出变化后，可以重新订阅原生节拍。`xvfb-run -a /path/to/ui_tests --native-x11-present-rejection` 在私有 X 服务器上强制一次请求被拒绝，检查待重绘帧仍能提交，并在窗口重新映射后验证原生节拍恢复。 [XCB 非阻塞请求处理](https://xcb.freedesktop.org/ProtocolExtensionApi/)
+
+Ubuntu 24.04.5 ARM64 的 Release 构建通过 X11 拒绝与重新映射回归、完整 Linux 原生套件和瓦片基准。在虚拟机的 Xvfb 与 Weston 会话中，两张列表各 5 万条，滚动、更新与原生键盘输入并发时分别每秒提交 59.99 和 58.41 帧。按键分发到提交的 p95 分别为 17.78 和 17.84 ms，提交间隔 p95 分别为 20.87 和 20.20 ms，滚动 GPU 回读为零。Xvfb 未报告刷新率，该次运行使用默认诊断模式。GCC 下的五万元素瓦片基准仍记录到对齐视口首帧 256 次自绘、滚回已更新离屏瓦片 13 次自绘。
 
 完整 Linux 原生功能回归通过。复测 `--rolling --verify-performance` 时，Weston 60.00 Hz 和 Xorg dummy 59.88 Hz 都在两张各 5 万条的列表中验证了 187 批追加与淘汰，共 35,904 条更新。Weston 通过严格验收，并发阶段每秒提交 59.26 次，提交间隔 p95 为 22.13 ms，输入分发到提交 p95 为 16.68 ms。Xorg dummy 同阶段每秒提交 59.95 次，间隔 p95 为 25.74 ms。纯滚动与边滚动边更新的间隔 p95 分别为 30.73 和 30.13 ms，超出严格门槛。其滚动阶段的 Present 时间戳间隔 p95 为 28.11 ms。
 
@@ -945,6 +959,8 @@ X11 在同类焦点边界重置 XIM。Wayland 本地 XKB Compose 将未完成的
 `CanvasView::RequestDraw(rect)` 接收逻辑像素变化范围。每块 tile 最多保留四个互不重叠的物理脏区，合并相交区域，超过上限时用包围矩形覆盖全部变化。缓存复用绘制表面，分别清除并补绘各脏区。绘制命令仍引用旧快照时，Skia 会保留旧像素。大型固定位置容器通过空间索引查询和按顺序绘制相交的子视图。布局变化和缺失的局部变更记录会触发完整缓存更新，缩放和亚像素原点变化会重建物理网格。原生窗口提交完整帧。
 
 大型 tile 网格在小视口内只补录与裁剪相交的瓦片。已缓存瓦片离开视口后保留原图和累计脏区，重新可见时只补绘变化部分。内容连续变化时，可直接按视口绘制，待同一版本再次出现后再生成瓦片。视口覆盖网格较大比例时可复用完整的 Skia 指令录制。
+
+瓦片可见范围使用设备像素裁剪。5 万个固定位置组件中，256×256 物理像素的视口与单块瓦片对齐时，首次自绘回调从 2,304 次降到 256 次。像素回归检查了 1.25× 缩放、亚像素平移，以及水平或垂直抗锯齿裁剪边缘跨进相邻瓦片时的像素覆盖。两个分数像素裁剪边缘相交时，Metal 的瓦片合成和直接填充在角点存在覆盖率差异，优化前后均可复现。 [Skia 设备裁剪边界](https://api.skia.org/classSkCanvas.html)
 
 `xmake run ui_tests --benchmark-tiles` 验证直接绘制、稳定缓存、移动视口和内容更新。在 macOS ARM64 Release 的交替测试中，384×320 物理像素、2× 的视口覆盖 5 万个固定位置组件。首次绘制回调数从 50,000 降到 1,024，耗时从 15.37–15.61 ms 降到 2.52–2.55 ms。连续变更的 p95 从 0.75–0.88 ms 降到 0.130–0.132 ms。稳定内容平移的 p95 从 0.272–0.282 ms 升到 0.512–0.530 ms，该阶段会为首次进入视口的瓦片补录指令。`xmake run ui_tests --benchmark-dense 50000` 单独测量 5 万个元素同时可见的光栅绘制成本。
 

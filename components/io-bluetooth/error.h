@@ -66,6 +66,18 @@ enum class Error {
      * @brief More than one scanned device matched an automatic connection request.
      */
     AMBIGUOUS,
+    /**
+     * @brief The current host thread must use a Bluetooth async operation.
+     */
+    WRONG_THREAD,
+    /**
+     * @brief The application has not registered its platform Bluetooth host.
+     */
+    HOST_NOT_READY,
+    /**
+     * @brief More than one attribute on the connected device has the requested UUID.
+     */
+    AMBIGUOUS_CHARACTERISTIC,
 };
 
 /**

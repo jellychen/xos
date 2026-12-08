@@ -60,6 +60,18 @@ option("target_os")
     set_description("Name the target OS when configuring a generic cross toolchain")
 option_end()
 
+option("sensors_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the sensors module and its tests")
+option_end()
+
+if has_config("sensors_only") then
+    includes("components/sensors/xmake.lua")
+    includes("benchmark/sensors/xmake.lua")
+    return
+end
+
 option("io_bluetooth")
     set_default(false)
     set_showmenu(true)
@@ -84,6 +96,18 @@ if has_config("io_bluetooth") or has_config("io_bluetooth_only") then
 end
 
 if has_config("io_bluetooth_only") then
+    return
+end
+
+option("location_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the location component and its tests")
+option_end()
+
+if has_config("location_only") then
+    includes("components/location/xmake.lua")
+    includes("benchmark/location/xmake.lua")
     return
 end
 
@@ -906,6 +930,8 @@ includes("components/rof/xmake.lua")
 includes("benchmark/rof/xmake.lua")
 includes("components/os/xmake.lua")
 includes("benchmark/os/xmake.lua")
+includes("components/sensors/xmake.lua")
+includes("benchmark/sensors/xmake.lua")
 includes("components/platform/xmake.lua")
 includes("benchmark/platform/xmake.lua")
 includes("components/ipc/xmake.lua")
@@ -942,6 +968,8 @@ includes("benchmark/clipboard/xmake.lua")
 includes("components/hooker/xmake.lua")
 includes("benchmark/hooker/xmake.lua")
 includes("components/video/xmake.lua")
+includes("components/location/xmake.lua")
+includes("benchmark/location/xmake.lua")
 
 if has_config("interpreter") or has_config("interpreter_inspector") then
     includes("components/interpreter/xmake.lua")

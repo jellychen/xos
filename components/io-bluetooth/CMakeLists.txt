@@ -15,11 +15,13 @@ add_library(io-bluetooth STATIC
     bluetooth.cc
     error.cc
     system-support.cc
+    backend/host-reply.cc
     backend/notification-queue.cc
     backend/operation-queue.cc
     backend/session.cc
     backend/uuid.cc)
 add_library(XOS::Bluetooth ALIAS io-bluetooth)
+set_target_properties(io-bluetooth PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(io-bluetooth PUBLIC cxx_std_20)
 target_include_directories(io-bluetooth PUBLIC "${bluetooth_root}")
 target_link_libraries(io-bluetooth PUBLIC Threads::Threads)
@@ -50,13 +52,19 @@ elseif(XOS_BLUETOOTH_NATIVE AND ANDROID AND NOT XOS_BLUETOOTH_BLUEZ)
 elseif(XOS_BLUETOOTH_NATIVE AND (CMAKE_SYSTEM_NAME STREQUAL "OHOS" OR
                                CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS") AND NOT XOS_BLUETOOTH_BLUEZ)
     include(CheckIncludeFileCXX)
+    check_include_file_cxx("napi/native_api.h" XOS_BLUETOOTH_HARMONY_NAPI_AVAILABLE)
     check_include_file_cxx("ConnectivityKit/bluetooth/oh_bluetooth.h" XOS_BLUETOOTH_OHOS_AVAILABLE)
+    target_sources(io-bluetooth PRIVATE backend/harmonyos/harmony-status.cc)
+    if(XOS_BLUETOOTH_HARMONY_NAPI_AVAILABLE)
+        target_sources(io-bluetooth PRIVATE backend/harmonyos/harmony-host.cc
+                                            backend/harmonyos/harmony-backend.cc)
+        target_link_libraries(io-bluetooth PRIVATE ace_napi.z)
+        target_compile_definitions(io-bluetooth PRIVATE XOS_BLUETOOTH_HAS_HARMONY_HOST
+                                                         XOS_BLUETOOTH_HAS_NATIVE_BACKEND)
+    endif()
     if(XOS_BLUETOOTH_OHOS_AVAILABLE)
-        target_sources(io-bluetooth PRIVATE backend/harmonyos/harmony-status.cc)
         target_link_libraries(io-bluetooth PRIVATE ${CMAKE_DL_LIBS})
         target_compile_definitions(io-bluetooth PRIVATE XOS_BLUETOOTH_HAS_PARTIAL_BACKEND)
-    else()
-        target_sources(io-bluetooth PRIVATE backend/unsupported.cc)
     endif()
 elseif(XOS_BLUETOOTH_NATIVE AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR XOS_BLUETOOTH_BLUEZ))
     find_package(PkgConfig QUIET)

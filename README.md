@@ -905,6 +905,8 @@ Skia Ganesh 按需创建并复用 GPU 上下文，直接绘制到合成器采样
 
 默认构建无需 Skia。用已有 Ganesh SDK 开启 `SkiaView`，同一套 SDK 需包含已启用的 NXR 图形后端。ANGLE 需要含 GLES 的 Skia，macOS 上构建 Skia 时可显式设置 `skia_gl_standard=""`。静态 SDK 如果拆分了依赖库，可使用 `--skia_libs=skia,...` 补充链接库名。
 
+GLES 的 `SupportsSkia()` 在设备初始化时检查 Ganesh 和当前 EGL 驱动的接口。应用可根据结果选择 `SkiaView` 或 `CanvasView`。可用的 GLES 接口会保留，Ganesh GPU 上下文在第一次绘制 Skia 图层时创建。
+
 ```sh
 python3 benchmark/run-clean.py -m release --skia_root=/path/to/skia \
     --skia_libdir=/path/to/skia/out/Release -- xmake test render_tests/render
@@ -949,6 +951,8 @@ python3 benchmark/run-clean.py -m release --angle_headers="$ANGLE_HEADERS" --vul
 Apple M4 上的 Metal、ANGLE GLES 和 Vulkan/MoltenVK 均通过 Skia View Tree、HDR 与 Alpha、保留图层更新及小数边界重采样用例。两帧共导出 24 张 PNG。每个后端的角色轮廓有 34,411 个像素随动画变化，舞台与 HUD 在两帧间逐像素一致。统一线性采样后，跨后端整帧平均 RGB 通道差的最大值从 `0.28489/255` 降到 `0.03463/255`。独立图层和整帧的最大 Alpha 差为 `1/255`。
 
 接入室内局部反射后，用同时启用 GLES、Metal 和 Vulkan 的 Ganesh 重新跑完同一组动画与合成测试。六个后端配对与姿势的整帧平均 RGB 差均低于 `0.033/255`，整帧 Alpha 逐字节一致。
+
+在同一台 Apple M4 上，使用本地构建的三后端 Ganesh 验证 GLES 能力检测。三个后端均通过原生窗口的 Skia HUD、尺寸变化和保留图层验收。Three.js r187 的 Michelle 模型在两个姿势上再次生成 24 张对照图。每个后端有 34,411 个角色轮廓像素变化，两层 Skia 图像各自逐像素保留，六组整帧对照的最大平均 RGB 通道差为 `0.03272/255`，整帧 Alpha 逐字节一致。另用仅包含桌面 GL 的 Ganesh SDK 验证 GLES 的 `SupportsSkia()` 返回 false，原生窗口的 Canvas HUD 通过验收。
 
 ## 构建和测试
 
@@ -2609,6 +2613,8 @@ NXR_COMPARE_SKIN_STATE=1 node benchmark/tests/three-reference.mjs "$reference_di
 
 同一检查也适用于 `--robot`，可以在 0.55 秒保持步态并切换 `--morph=Angry`。Draco 测试使用 `--draco` 和 `--draco-animated` 记录两帧，参考端使用 `--draco benchmark/tests/assets/gltf-draco.glb`。该夹具让同一网格的顶点先经 Morph 再蒙皮，并检查共享几何的另一个节点能保持独立姿态。
 
+在 Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 各采集 Michelle 的三帧并与 Three.js r187 对照。九次检查均匹配 65 个关节、28,106 个三角形和 16,340 个顶点，变形后世界坐标最大误差小于 `7 × 10⁻⁷` 个场景单位，整帧最大平均 RGB 通道差为 `0.0026/255`。
+
 ### 玻璃龙画面对照
 
 使用 Khronos Dragon Attenuation 的默认材质。它通过玻璃厚度和体积吸收产生琥珀色，并用背后的格布检验折射。NXR 的 `MeshStandardMaterial` 提供 `transmission`、`ior`、`thickness`、`attenuationColor`、`attenuationDistance` 及对应的透射和厚度贴图。启用透射的视图会复制该视图的已渲染不透明区域，以供玻璃采样。 [Khronos Dragon Attenuation](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DragonAttenuation)
@@ -2651,6 +2657,20 @@ Vulkan 现在为基础 PBR 使用特化后的片元管线。清漆、各向异�
 全尺寸独立 HDR SceneView 的输出会覆盖目标的每个像素，因而可同时省掉合成混合和合成目标的初始清屏。尺寸和背景条件相符的保留图像也能直接输出。基准对三条路径逐字节核对，并检查直接路径的 Pass 数。Vulkan 在独立帧中输出清屏、普通场景绘制和输出转换的时间戳区间。相邻命令可在 GPU 上重叠，整帧以独立 GPU 时间戳为准。
 
 Apple M4 上比较省掉初始清屏前后的 GPU p50。Vulkan 采样五轮，Metal 和 GLES/ANGLE 各三轮，各轮交换测试顺序。磨砂玻璃的各轮 p50 中位数为 Metal `0.415 → 0.382 ms`、GLES/ANGLE `1.086 → 1.049 ms`、Vulkan/MoltenVK `1.514 → 1.399 ms`。同期 Chrome ANGLE Metal 上的 Three.js r187 为 `1.691 ms`。普通 PBR 分别为 `0.358 → 0.209 ms`、`0.685 → 0.629 ms` 和 `0.482 → 0.483 ms`，同期 Three.js r187 为 `0.081 ms`。三后端 12 张回归帧及 Vulkan 玻璃龙两张回归帧在改动前后逐字节一致。
+
+Vulkan 前向管线现在按实际材质类型特化。PBR 管线可移除 Phong、Toon、Matcap、深度材质和阴影接收材质的路径。常规 PBR 和通用材质的管线缓存仍使用数组查找，所有材质共享原有纹理与 View 绑定布局。
+
+同机五轮新旧交替测试中，Vulkan 的 GPU 帧耗时 p50 中位数由 `0.436 → 0.397 ms`（不透明 PBR）、`0.627 → 0.249 ms`（Alpha 混合）、`1.235 → 0.926 ms`（清玻璃）和 `1.253 → 0.926 ms`（磨砂玻璃）。同轮 Three.js r187 分别为 `0.098 ms`、`0.099 ms`、`1.428 ms` 和 `1.539 ms`。动态环境光基准 `--cube-environment-bench` 十轮的 p50 中位数为 `3.202 → 3.219 ms`，p95 中位数为 `4.888 → 5.220 ms`，该基准包括更新立方图、绘制和读回。
+
+普通 PBR 新增单像素诊断帧。它沿用原始附件范围、几何与绘制指令，只收缩 scissor。三轮采样中，不透明场景的绘制区间从 `0.200 ms` 降到 `0.009 ms`。减少片元覆盖能消除该区间的大部分耗时。正常帧与像素对照继续使用完整覆盖。
+
+材质特化前后的 37 张 MoltenVK 对照图中有 35 张逐字节一致。玻璃龙的透射开关两张图各有一个颜色通道相差 `1/255`，两张图与 Three.js r187 的平均 RGB 误差均低于 `0.036/255`。Vulkan SwiftShader 的光照与磨砂玻璃两张对照图逐字节一致。
+
+Metal 通过函数常量选择 PBR 着色路径，GLES 按是否需要清漆、扩展反射和透射链接 PBR 程序。GLES 驱动拒绝某个特化程序时，缓存并复用相同输出和实例布局的通用程序。 [Metal 函数常量](https://developer.apple.com/documentation/metal/mtlfunctionconstantvalues)
+
+`--frosted-glass-lit-bench` 为原生和 Three.js r187 增加相同的方向光和环境光。两侧均用 RGBA16F 渲染场景，再转换为线性 RGBA8 输出。Apple M4 上，五轮 GLES/ANGLE 对照中的不透明 PBR GPU p50 中位数由 `0.491 → 0.350 ms`，半透明 PBR 由 `0.489 → 0.325 ms`，磨砂玻璃由 `0.934 → 0.742 ms`。十轮 Metal 对照中的不透明 PBR 持平于 `0.269 ms` 左右，磨砂玻璃由 `0.405 → 0.356 ms`。五轮 Chrome ANGLE Metal 的 Three.js r187 同场景数据为 `0.355 ms`、`0.401 ms` 和 `1.629 ms`。此处计量 GPU 帧耗时。
+
+Metal 与 GLES/ANGLE 各 35 张改动前后的对照帧逐字节一致，覆盖光照、阴影、环境反射、PBR 扩展、玻璃龙及四倍 MSAA。Android Emulator 随附的另一版 ANGLE 通过其桌面 OpenGL 路径完成光照和四倍 MSAA 玻璃的像素回归。
 
 全局性能验收比较同机同画质的完整帧。固定资产、动画帧序列、相机、物理分辨率和效果设置，记录场景更新到 GPU 完成的 p50 和 p95，并记录实际呈现吞吐。截图读回和显示刷新等待各自计量。上述 GPU 微基准用于定位阶段耗时。
 

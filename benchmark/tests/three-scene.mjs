@@ -723,23 +723,72 @@ function PopulateFrostedGlassScene(scene, camera) {
 
 /**
  * @brief Profile the same four optical modes and timing boundary as the native glass benchmark.
+ * @param {boolean} lighting Whether to add the lights used by the native lit benchmark.
  * @return {Promise<object>} Driver timings without pixel transfer in the timed intervals.
  */
-export async function BenchmarkGlass() {
+export async function BenchmarkGlass(lighting) {
     const { ProfileOffscreenFrames } = await import("/wide-lines-bench.mjs");
-    const width = 1280, height = 960, samples = 21, warmup = 7;
+    const width = 1280, height = 960, samples = 21, warmup = 7, frameSamples = 100;
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
     renderer.toneMapping = THREE.NoToneMapping;
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.setClearColor(new THREE.Color().setRGB(0.035, 0.055, 0.08), 1);
-    const target = new THREE.WebGLRenderTarget(width, height);
+    const target = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false });
+    const hdr = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType });
+    const output = new OutputPass();
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 50);
     PopulateFrostedGlassScene(scene, camera);
+    if (lighting) {
+        // Match the native benchmark's light intensities, colors and positions.
+        scene.add(new THREE.AmbientLight(new THREE.Color(0.75, 0.85, 1), 0.3));
+        const key = new THREE.DirectionalLight(new THREE.Color(1, 0.85, 0.65), 1.6);
+        key.position.set(2, 3, 4);
+        scene.add(key);
+    }
     const panes = scene.children.filter(mesh => mesh.material?.isMeshPhysicalMaterial);
     const roughness = panes.map(({ material }) => material.roughness);
     const rgba = new Uint8Array(width * height * 4);
-    const render = () => renderer.render(scene, camera);
+    const gl = renderer.getContext();
+    const render = () => {
+        renderer.setRenderTarget(hdr);
+        renderer.render(scene, camera);
+        // Match the native HDR working attachment and full-coverage RGBA8 output.
+        renderer.autoClear = false;
+        output.render(renderer, target, hdr);
+        renderer.autoClear = true;
+    };
     const read = () => renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+    // WebGL fences are observed in a later task so Chrome can deliver GPU service progress.
+    // MessageChannel avoids putting the browser timer clamp into every measured frame.
+    const tasks = new MessageChannel();
+    const completeFrame = async index => {
+        const start = performance.now();
+        camera.position.x = (index % 16 - 8) / 128;
+        render();
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!fence) throw new Error("WebGL2 could not create a frame completion fence");
+        try {
+            gl.flush();
+            return await new Promise((resolve, reject) => {
+                tasks.port1.onmessage = () => {
+                    const status = gl.clientWaitSync(fence, 0, 0);
+                    const now = performance.now();
+                    if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
+                        resolve(now - start);
+                    } else if (status === gl.WAIT_FAILED || now - start >= 5000) {
+                        reject(new Error("WebGL2 did not signal frame completion"));
+                    } else {
+                        tasks.port2.postMessage(null);
+                    }
+                };
+                tasks.port2.postMessage(null);
+            });
+        } finally {
+            tasks.port1.onmessage = null;
+            gl.deleteSync(fence);
+        }
+    };
     const modes = ["Opaque PBR", "Alpha blended PBR", "Clear glass", "Frosted glass"];
     const timings = [];
     renderer.setRenderTarget(target);
@@ -757,11 +806,24 @@ export async function BenchmarkGlass() {
                 render();
                 read();
             }
-            timings.push({ name, ...await ProfileOffscreenFrames(
-                renderer.getContext(), render, read, samples) });
+            const stages = await ProfileOffscreenFrames(gl, render, read, samples);
+            // Warm the moving workload, then measure full frames without a pixel transfer.
+            for (let i = 0; i < warmup; ++i) await completeFrame(i);
+            const completion = [];
+            for (let i = 0; i < frameSamples; ++i) completion.push(await completeFrame(i));
+            if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
+                throw new Error("WebGL2 could not complete the benchmark frames");
+            }
+            camera.position.x = 0;
+            completion.sort((a, b) => a - b);
+            timings.push({ name, ...stages, frameP50: completion[49], frameP95: completion[94] });
         }
-        return { width, height, samples, revision: THREE.REVISION, timings };
+        return { width, height, samples, frameSamples, revision: THREE.REVISION, timings };
     } finally {
+        tasks.port1.close();
+        tasks.port2.close();
+        output.dispose();
+        hdr.dispose();
         target.dispose();
         renderer.dispose();
     }

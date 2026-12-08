@@ -61,14 +61,15 @@ bool TestPrivateEndpoint(const std::filesystem::path& directory) {
     using namespace XOS::Ipc;
     const auto name     = "sdk." + std::to_string(std::hash<std::filesystem::path>{}(directory));
     const auto endpoint = Endpoint::Named(name, directory);
-    auto       server =
-        TextServer::Start(endpoint, [](std::string_view text) { return std::string(text); });
+    auto       server   = TextServer::StartConcurrent(
+        endpoint, [](std::string_view text) { return std::string(text); }, {}, 5s);
     if (!server) {
         std::cerr << DescribeError(server.GetError()) << ' ' << server.GetError().message() << '\n';
         return false;
     }
     bool matched = false;
 #if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    auto                silent    = Channel::ConnectWhenReady(endpoint);
     auto                completed = std::make_shared<std::promise<TextReply>>();
     auto                future    = completed->get_future();
     RequestCancellation cancellation;
@@ -76,13 +77,16 @@ bool TestPrivateEndpoint(const std::filesystem::path& directory) {
         endpoint,
         "你好 IPC",
         [completed](TextReply reply) { completed->set_value(std::move(reply)); },
-        XOS::Common::Deadline::After(3s),
+        XOS::Common::Deadline::After(2s),
         cancellation);
     if (sent && future.wait_for(4s) == std::future_status::ready) {
         const auto reply = future.get();
-        matched          = reply && reply.GetValue() == "你好 IPC";
+        matched          = silent && reply && reply.GetValue() == "你好 IPC";
     }
     cancellation.Cancel();
+    if (silent) {
+        silent.GetValue().Close();
+    }
 #endif
     server.GetValue().Stop();
     if (!server.GetValue().WaitStopped() || !matched) {
@@ -107,11 +111,13 @@ bool TestPrivateEndpoint(const std::filesystem::path& directory) {
 int main(int argc, char** argv) {
     using XOS::Common::Deadline;
     using namespace XOS::Ipc;
-    const auto invalid   = Endpoint::Named("..");
-    const auto listener  = Listener::Bind(invalid);
-    const auto channel   = Channel::Connect(invalid, Deadline::After(1s));
-    const auto waiting   = Channel::ConnectWhenReady(invalid, Deadline::After(1s));
-    const auto server    = TextServer::Start(invalid, [](std::string_view) { return ""; });
+    const auto invalid  = Endpoint::Named("..");
+    const auto listener = Listener::Bind(invalid);
+    const auto channel  = Channel::Connect(invalid, Deadline::After(1s));
+    const auto waiting  = Channel::ConnectWhenReady(invalid, Deadline::After(1s));
+    const auto server   = TextServer::Start(invalid, [](std::string_view) { return ""; });
+    const auto concurrent =
+        TextServer::StartConcurrent(invalid, [](std::string_view) { return ""; });
     const bool supported = IsSupported();
     const auto expected =
         supported ? std::errc::invalid_argument : std::errc::operation_not_supported;
@@ -132,7 +138,8 @@ int main(int argc, char** argv) {
                        waiting.GetError() == expected &&
                        ClassifyError(waiting.GetError()) == category &&
                        !DescribeError(waiting.GetError()).empty() && asyncValid && !server &&
-                       server.GetError() == expected && backendValid;
+                       server.GetError() == expected && !concurrent &&
+                       concurrent.GetError() == expected && backendValid;
     std::cout << (valid ? "IPC installed SDK passed\n" : "IPC installed SDK failed\n");
     return valid ? 0 : 1;
 }

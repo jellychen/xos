@@ -749,14 +749,6 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
- * @brief Resume a visible window whose window-scoped display link stopped delivering.
- * @param notification Native visibility notification.
- */
-- (void)windowDidChangeOcclusionState:(NSNotification*)notification {
-    owner_->OnOcclusionChanged();
-}
-
-/**
  * @brief Refresh pixels after a client-size change.
  * @param notification Native resize notification.
  */
@@ -838,10 +830,11 @@ CVReturn OnCoreVideoTick(
         const auto displayTime = target && (target->flags & kCVTimeStampHostTimeValid)
                                      ? target->hostTime / CVGetHostClockFrequency()
                                      : 0.0;
+        const auto posted      = XOS::UI::Window::Clock::now();
         // Capturing the view keeps the Objective-C object alive through UI-thread delivery.
         dispatch_async(dispatch_get_main_queue(), ^{
           if (view->owner_) {
-              view->owner_->OnDisplayTick(nil, displayTime);
+              view->owner_->OnDisplayTick(nil, displayTime, posted);
           }
           view->tick_queued_.store(false);
         });
@@ -1210,7 +1203,6 @@ void AppKitWindow::OnKeyboardFocusChanged(bool focused) {
     } else {
         CancelTextComposition();
         UpdateNativeTextInput({});
-        OnOcclusionChanged();
     }
     NotifyAccessibilityFocusChanged();
 }
@@ -1233,21 +1225,6 @@ void AppKitWindow::OnAccessibilityFocusChanged() {
 void AppKitWindow::OnAccessibilityTreeChanged() noexcept {
     if (auto* view = window_.contentView) {
         NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
-    }
-}
-
-/**
- * @brief Re-arm a window-scoped wait once the native window needs a display-scoped clock.
- */
-void AppKitWindow::OnOcclusionChanged() noexcept {
-    if (@available(macOS 14, *)) {
-        const bool needsScreenClock =
-            window_.visible && !window_.miniaturized && (!window_.keyWindow || !NSApp.active);
-        if (needsScreenClock && display_link_ && !display_link_screen_ && !display_link_.paused) {
-            display_link_.paused = YES;
-            ResetVSync();
-            RequestFrame();
-        }
     }
 }
 
@@ -1274,8 +1251,12 @@ void AppKitWindow::OnScreenChanged() noexcept {
  * @brief Dispatch the display-paced frame directly on the AppKit main thread.
  * @param sender AppKit display link, or nil for a Core Video tick.
  * @param nativeTimeSeconds Target presentation timestamp supplied by the OS.
+ * @param posted Local enqueue time for a Core Video tick.
  */
-void AppKitWindow::OnDisplayTick(CADisplayLink* sender, double nativeTimeSeconds) noexcept {
+void AppKitWindow::OnDisplayTick(
+    CADisplayLink*                   sender,
+    double                           nativeTimeSeconds,
+    std::optional<Clock::time_point> posted) noexcept {
     if (!sender) {
         if (!video_display_link_ || !CVDisplayLinkIsRunning(video_display_link_)) {
             return;
@@ -1291,7 +1272,7 @@ void AppKitWindow::OnDisplayTick(CADisplayLink* sender, double nativeTimeSeconds
         nativeTimeSeconds > 0 && std::isfinite(nativeTimeSeconds)
             ? std::optional(static_cast<std::uint64_t>(nativeTimeSeconds * 1000000.0))
             : std::nullopt;
-    SignalVSync({}, nativeTimeUs);
+    SignalVSync({}, nativeTimeUs, posted);
     // The raster path already publishes an immutable image to the backing layer. Paint on
     // this tick instead of waking the loop to request a second, layer-update callback.
     PaintFromNativeCallback();
@@ -1345,34 +1326,24 @@ bool AppKitWindow::ArmVSync() {
         return false;
     }
     if (@available(macOS 14, *)) {
-        // An ordered window can need its first frame before AppKit updates its occlusion state.
-        const bool ordered = window_.visible && !window_.miniaturized;
-        // CPU images are published through Core Animation. Subscribe to the screen
-        // clock independently of the window's presentation cadence.
-        auto* linkScreen = raster_ ? screen : nil;
-        if (linkScreen || !ordered || (window_.keyWindow && NSApp.active)) {
-            if (display_link_ && display_link_screen_ != linkScreen) {
-                [display_link_ invalidate];
-                display_link_ = nil;
-            }
-            if (!display_link_) {
-                display_link_        = linkScreen
-                                           ? [linkScreen displayLinkWithTarget:window_.contentView
-                                                               selector:@selector(DisplayTick:)]
-                                           : [window_ displayLinkWithTarget:window_.contentView
-                                                            selector:@selector(DisplayTick:)];
-                display_link_screen_ = display_link_ ? linkScreen : nil;
+        // Keep one screen clock across key-window changes and renderer recovery so an
+        // outstanding tick survives focus transfers without a worker-thread relaying it.
+        if (display_link_screen_ != screen) {
+            [display_link_ invalidate];
+            display_link_        = [screen displayLinkWithTarget:window_.contentView
+                                                 selector:@selector(DisplayTick:)];
+            display_link_screen_ = display_link_ ? screen : nil;
+            if (display_link_) {
                 [display_link_ addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             }
-            if (display_link_) {
-                if (video_display_link_ && CVDisplayLinkIsRunning(video_display_link_)) {
-                    CVDisplayLinkStop(video_display_link_);
-                }
-                display_link_.paused = NO;
-                return true;
-            }
         }
-        display_link_.paused = YES;
+        if (display_link_) {
+            if (video_display_link_ && CVDisplayLinkIsRunning(video_display_link_)) {
+                CVDisplayLinkStop(video_display_link_);
+            }
+            display_link_.paused = NO;
+            return true;
+        }
     }
     NSNumber* display = screen.deviceDescription[@"NSScreenNumber"];
     if (!display) {

@@ -14,8 +14,16 @@ if is_plat("android") then
         set_kind("shared")
         set_default(false)
         add_deps("nerion")
-        add_files("samples/android/render-smoke.cc")
+        add_files("samples/android/render-smoke.cc", "tests/draco-fixture.cc",
+                  "tests/skin-state-fixture.cc")
+        if glm_root and glm_root ~= "" then
+            add_includedirs(path.join(glm_root, "include"))
+        else
+            add_packages("glm")
+        end
         add_syslinks("android", "log")
+        -- NativeActivity must resolve every linked dependency when Android loads the library.
+        add_shflags("-Wl,--no-undefined")
     target_end()
 end
 

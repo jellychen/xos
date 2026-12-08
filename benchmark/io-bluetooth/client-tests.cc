@@ -4,6 +4,7 @@
  */
 
 #include "components/io-bluetooth/backend.h"
+#include "components/io-bluetooth/backend/host-reply.h"
 #include "components/io-bluetooth/bluetooth.h"
 
 #include <atomic>
@@ -121,6 +122,22 @@ public:
     }
 
     /**
+     * @brief Returns the test device's current GATT table.
+     * @return Simulated services or the configured discovery failure.
+     */
+    Result<std::vector<Service>> GetServices() override {
+        return connected_ ? services_ : Result<std::vector<Service>>(Error::DISCONNECTED);
+    }
+
+    /**
+     * @brief Replaces the GATT table or sets a discovery failure between commands.
+     * @param services New services or a simulated error.
+     */
+    void SetServices(Result<std::vector<Service>>&& services) {
+        services_ = std::move(services);
+    }
+
+    /**
      * @brief Reads the value from the canonical Battery Level characteristic.
      * @param serviceUuid Canonical containing service UUID.
      * @param characteristicUuid Canonical GATT characteristic UUID.
@@ -152,11 +169,12 @@ public:
         while (!may_write_.load()) {
             std::this_thread::sleep_for(1ms);
         }
+        const std::uint8_t expected = mode == WriteMode::WITH_RESPONSE ? 13 : 12;
         if (serviceUuid != kBatteryService || characteristicUuid != kBatteryLevel ||
-            mode != WriteMode::WITHOUT_RESPONSE || value.size() != 1 || value.front() != 12) {
+            value.size() != 1 || value.front() != expected) {
             return Error::INVALID_ARGUMENT;
         }
-        Emit(13);
+        Emit(static_cast<std::uint8_t>(expected + 1));
         return std::monostate{};
     }
 
@@ -210,6 +228,15 @@ public:
 
 private:
 
+    /**
+     * @brief Current GATT discovery result, configurable while the client is idle.
+     */
+    Result<std::vector<Service>> services_ = std::vector<Service>{
+        {
+         .uuid_            = std::string(kBatteryService),
+         .characteristics_ = {{.uuid_ = std::string(kBatteryLevel)}},
+         }
+    };
     /**
      * @brief Count of matching devices to return from the scan.
      */
@@ -367,6 +394,10 @@ void CheckNotificationWaits() {
  */
 void CheckServiceSelection() {
     Client     ambiguous(std::make_unique<TestBackend>(2));
+    const auto matching = ambiguous.ScanForServiceAsync("180F").get();
+    Require(matching && matching.Value().size() == 2, "filtered scan returns all matching devices");
+    const auto noMatch = ambiguous.ScanForService("180D");
+    Require(noMatch && noMatch.Value().empty(), "different service produces an empty scan");
     const auto result = ambiguous.ConnectToServiceAsync("180F").get();
     Require(result.GetError() == Error::AMBIGUOUS, "two matches require explicit selection");
     Require(
@@ -380,6 +411,104 @@ void CheckServiceSelection() {
     Require(
         noDevices.ConnectToService("180F", 0ms).GetError() == Error::INVALID_ARGUMENT,
         "invalid duration rejected");
+}
+
+/**
+ * @brief Exercises the one-UUID read, write and subscription shortcuts.
+ */
+void CheckSimpleCharacteristicCalls() {
+    auto   implementation = std::make_unique<TestBackend>();
+    auto&  backend        = *implementation;
+    Client client(std::move(implementation));
+    Require(client.Read("2A19").GetError() == Error::DISCONNECTED, "shortcut needs a connection");
+    Require(
+        client.ReadAsync("bad").get().GetError() == Error::INVALID_ARGUMENT,
+        "shortcut validates UUID before discovery");
+    Require(static_cast<bool>(client.ConnectToService("180F", 5ms)), "shortcut test connects");
+
+    const auto battery = client.Read("2A19");
+    Require(battery && battery.Value() == Bytes{84}, "shortcut reads the uniquely resolved value");
+    const auto asyncBattery = client.ReadAsync(std::string(kBatteryLevel)).get();
+    Require(asyncBattery && asyncBattery.Value() == Bytes{84}, "shortcut accepts a full UUID");
+    Require(static_cast<bool>(client.Subscribe("2A19")), "shortcut subscribes");
+    Require(static_cast<bool>(client.UnsubscribeAsync("2A19").get()), "shortcut unsubscribes");
+    Require(static_cast<bool>(client.SubscribeAsync("2A19").get()), "async shortcut subscribes");
+    Require(static_cast<bool>(client.Unsubscribe("2A19")), "sync shortcut unsubscribes");
+
+    auto writing = client.WriteAsync(std::string("2A19"), {12}, WriteMode::WITHOUT_RESPONSE);
+    backend.AllowWrite();
+    Require(static_cast<bool>(writing.get()), "async literal bytes are owned by the queue");
+    Require(
+        static_cast<bool>(client.Write("2A19", {13})), "literal write defaults to acknowledgment");
+    Require(static_cast<bool>(client.Write("2A19", Bytes{13})), "shortcut writes a byte buffer");
+}
+
+/**
+ * @brief Rejects missing and duplicate characteristic UUIDs without choosing an arbitrary target.
+ */
+void CheckCharacteristicLookupErrors() {
+    auto   implementation = std::make_unique<TestBackend>();
+    auto&  backend        = *implementation;
+    Client client(std::move(implementation));
+    Require(static_cast<bool>(client.ConnectToService("180F", 5ms)), "lookup test connects");
+    backend.AllowWrite();
+    Require(
+        client.Read("FFF0").GetError() == Error::NOT_FOUND, "missing characteristic is explicit");
+
+    const Characteristic level{.uuid_ = std::string(kBatteryLevel)};
+    backend.SetServices(std::vector<Service>{
+        {          std::string(kBatteryService), {level}},
+        {"0000180a-0000-1000-8000-00805f9b34fb", {level}},
+    });
+    Require(
+        client.ReadAsync("2A19").get().GetError() == Error::AMBIGUOUS_CHARACTERISTIC,
+        "ambiguous read does not choose a service");
+    Require(
+        client.Write("2A19", {13}).GetError() == Error::AMBIGUOUS_CHARACTERISTIC,
+        "ambiguous write does not reach the transport");
+    Require(
+        client.Subscribe("2A19").GetError() == Error::AMBIGUOUS_CHARACTERISTIC,
+        "ambiguous subscription does not choose a service");
+    Require(
+        static_cast<bool>(client.Read("180F", "2A19")), "explicit service still selects a target");
+
+    backend.SetServices(std::vector<Service>{
+        {std::string(kBatteryService), {level, level}}
+    });
+    Require(
+        client.Read("2A19").GetError() == Error::AMBIGUOUS_CHARACTERISTIC,
+        "duplicate attributes in one service are rejected by the shortcut");
+    backend.SetServices(Error::PERMISSION_DENIED);
+    Require(
+        client.Read("2A19").GetError() == Error::PERMISSION_DENIED,
+        "shortcut forwards the discovery error");
+    Require(
+        static_cast<bool>(client.Read("180F", "2A19")),
+        "explicit UUID pair bypasses service discovery");
+    Require(
+        client.Read("", "2A19").GetError() == Error::INVALID_ARGUMENT,
+        "empty explicit service does not select automatic lookup");
+}
+
+/**
+ * @brief Checks that incomplete or invalid application-host replies become portable errors.
+ */
+void CheckHostReplies() {
+    namespace Detail     = XOS::Bluetooth::Detail;
+    const auto poweredOn = Detail::DecodeHostStatus(Bytes{1, 3, 1});
+    Require(poweredOn && poweredOn.Value().power_ == Power::ON, "host status payload");
+    Require(
+        Detail::DecodeHostStatus(Bytes{1, 200, 1}).GetError() == Error::SYSTEM_ERROR,
+        "invalid host enum becomes a result error");
+    Require(
+        Detail::DecodeHostDevices(Bytes{0, 0, 0, 1}).GetError() == Error::SYSTEM_ERROR,
+        "truncated host scan becomes a result error");
+    Require(Detail::DecodeHostServices(Bytes{0, 0, 0, 0}).Value().empty(), "empty host GATT tree");
+    const auto value = Detail::DecodeHostValue(Bytes{0, 0, 0, 1, 42});
+    Require(value && value.Value() == Bytes{42}, "length-prefixed GATT value");
+    Require(
+        Detail::DecodeHostValue(Error::HOST_NOT_READY).GetError() == Error::HOST_NOT_READY,
+        "missing host is reported directly");
 }
 
 }  // namespace
@@ -396,6 +525,9 @@ int main() {
     CheckCommandQueue();
     CheckNotificationWaits();
     CheckServiceSelection();
+    CheckSimpleCharacteristicCalls();
+    CheckCharacteristicLookupErrors();
+    CheckHostReplies();
     if (XOS::Bluetooth::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
         Client client;
         Require(

@@ -26,7 +26,8 @@ const worldLineBands = args[0] === "--wide-lines-world-cull-bench" ? 16 :
     args[0] === "--wide-lines-world-cull-bench=64" ? 64 : 0;
 const wideLineGpuDashedBenchmark = args[0] === "--wide-lines-gpu-bench-dashed";
 const cubeEnvironmentBenchmark = args[0] === "--cube-environment-bench";
-const glassBenchmark = args[0] === "--frosted-glass-bench";
+const glassBenchmarkLighting = args[0] === "--frosted-glass-lit-bench";
+const glassBenchmark = args[0] === "--frosted-glass-bench" || glassBenchmarkLighting;
 const wideLineGpuBenchmark = wideLineGpuDashedBenchmark || args[0] === "--wide-lines-gpu-bench";
 const wideLinesBenchmark = wideLineGpuBenchmark || wideLineCullBenchmark || worldLineBands !== 0 ||
     args[0] === "--wide-lines-bench=1000000";
@@ -198,7 +199,7 @@ if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCull
         !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark &&
         captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -584,7 +585,13 @@ const server = createServer(async (request, response) => {
     }
     try {
         const body = asset.body ?? await readFile(asset.file);
-        response.writeHead(200, { "Content-Type": asset.mime }).end(body);
+        const headers = { "Content-Type": asset.mime };
+        if (glassBenchmark) {
+            // Give submillisecond completion samples a high-resolution clock on localhost.
+            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            headers["Cross-Origin-Embedder-Policy"] = "require-corp";
+        }
+        response.writeHead(200, headers).end(body);
     } catch (error) {
         response.writeHead(500).end(error.message);
     }
@@ -988,17 +995,20 @@ async function ReferenceFrames(page) {
         return timing.frame ? [timing.frame] : [];
     }
     if (glassBenchmark) {
-        const timing = await page.evaluate(async () => {
+        const timing = await page.evaluate(async lighting => {
             const { BenchmarkGlass } = await import("/scene.mjs");
-            return BenchmarkGlass();
-        });
+            return BenchmarkGlass(lighting);
+        }, glassBenchmarkLighting);
         if (timing.revision !== "187") throw new Error("The glass benchmark requires Three.js r187");
-        console.log(`Three.js r${timing.revision} glass at ${timing.width}x${timing.height}, `
+        console.log(`Three.js r${timing.revision} ${glassBenchmarkLighting ? "lit " : ""}glass at `
+            + `${timing.width}x${timing.height}, `
             + `${timing.samples} samples per mode`);
-        for (const { name, cpuSubmit, gpuRender } of timing.timings) {
+        for (const { name, cpuSubmit, gpuRender, frameP50, frameP95 } of timing.timings) {
             const cpu = cpuSubmit ? `${cpuSubmit.toFixed(3)} ms` : "below browser clock resolution";
             const gpu = gpuRender === null ? "unavailable" : `${gpuRender.toFixed(3)} ms`;
             console.log(`${name}\n  CPU submit p50 ${cpu}\n  GPU render p50 ${gpu}`);
+            console.log(`  Update to GPU completion p50 ${frameP50.toFixed(3)} ms, p95 `
+                + `${frameP95.toFixed(3)} ms (${timing.frameSamples} frames)`);
         }
         return [];
     }

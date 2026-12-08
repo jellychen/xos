@@ -918,10 +918,12 @@ void Window::DispatchPointer(PointerEvent event) {
  * @brief Release a frame currently waiting for a native display tick.
  * @param sequence Native refresh counter when supplied by the display backend.
  * @param nativeTimeUs Display-server timestamp in microseconds when supplied by the backend.
+ * @param posted Local enqueue time for a callback relayed from another thread.
  */
 void Window::SignalVSync(
-    std::optional<std::uint64_t> sequence,
-    std::optional<std::uint64_t> nativeTimeUs) noexcept {
+    std::optional<std::uint64_t>     sequence,
+    std::optional<std::uint64_t>     nativeTimeUs,
+    std::optional<Clock::time_point> posted) noexcept {
     if (waiting_for_vsync_) {
         waiting_for_vsync_ = false;
         vsync_ready_       = true;
@@ -929,6 +931,7 @@ void Window::SignalVSync(
             observed_tick_->received_       = Clock::now();
             observed_tick_->sequence_       = sequence;
             observed_tick_->native_time_us_ = nativeTimeUs;
+            observed_tick_->posted_         = posted;
         }
         ScheduleWork();
     }

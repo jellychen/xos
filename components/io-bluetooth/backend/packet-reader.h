@@ -1,12 +1,12 @@
 /**
  * @file packet-reader.h
- * @brief Decodes the bounded response framing used by the Android Bluetooth host.
+ * @brief Decodes the bounded response framing used by Bluetooth application hosts.
  */
 
-#ifndef XOS_IO_BLUETOOTH_BACKEND_ANDROID_PACKET_READER_H
-#define XOS_IO_BLUETOOTH_BACKEND_ANDROID_PACKET_READER_H
+#ifndef XOS_IO_BLUETOOTH_BACKEND_PACKET_READER_H
+#define XOS_IO_BLUETOOTH_BACKEND_PACKET_READER_H
 
-#include "../../notification.h"
+#include "../notification.h"
 
 #include <bit>
 #include <span>
@@ -15,7 +15,7 @@
 namespace XOS::Bluetooth::Detail {
 
 /**
- * @brief Reads typed values from a length-prefixed binary Android reply.
+ * @brief Reads typed values from a length-prefixed binary host reply.
  */
 class PacketReader {
 public:
@@ -38,7 +38,7 @@ public:
 
     /**
      * @brief Reads a big-endian signed integer.
-     * @return Decoded Java int value.
+     * @return Decoded signed 32-bit value.
      * @throws std::out_of_range If the reply ends before this value.
      */
     std::int32_t Integer() {
@@ -51,13 +51,14 @@ public:
 
     /**
      * @brief Reads a size and checks it fits within the remainder of the packet.
+     * @param minimumSize Minimum encoded bytes per element, greater than zero.
      * @return Nonnegative number of bytes or records to read.
      * @throws std::out_of_range If the size is inconsistent with the response.
      */
-    std::size_t Count() {
+    std::size_t Count(std::size_t minimumSize = 1) {
         const auto count = Integer();
-        if (count < 0 || static_cast<std::size_t>(count) > remaining_.size()) {
-            throw std::out_of_range("invalid Android Bluetooth reply length");
+        if (count < 0 || static_cast<std::size_t>(count) > remaining_.size() / minimumSize) {
+            throw std::out_of_range("invalid Bluetooth host reply length");
         }
         return static_cast<std::size_t>(count);
     }
@@ -92,7 +93,7 @@ private:
      */
     std::span<const std::uint8_t> Consume(std::size_t size) {
         if (size > remaining_.size()) {
-            throw std::out_of_range("truncated Android Bluetooth reply");
+            throw std::out_of_range("truncated Bluetooth host reply");
         }
         const auto bytes = remaining_.first(size);
         remaining_       = remaining_.subspan(size);
@@ -107,4 +108,4 @@ private:
 
 }  // namespace XOS::Bluetooth::Detail
 
-#endif  // XOS_IO_BLUETOOTH_BACKEND_ANDROID_PACKET_READER_H
+#endif  // XOS_IO_BLUETOOTH_BACKEND_PACKET_READER_H

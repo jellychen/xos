@@ -7,13 +7,17 @@
 #include "../samples/desktop/frosted-glass-scene.h"
 #include "../../components/nerion/adapter/device.h"
 #include "../../components/nerion/compositor/compositor.h"
+#include "../../components/nerion/scene/light/ambient.h"
+#include "../../components/nerion/scene/light/directional.h"
 #include "../../components/nerion/view/scene-view.h"
 
 #include <algorithm>
 #include <array>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace XOS::Nerion::test {
@@ -21,12 +25,14 @@ namespace XOS::Nerion::test {
 /**
  * @brief Time the same chart and pane geometry with four different material modes.
  * @param options Native backend configuration shared by all four modes.
+ * @param lighting Whether to render the matched directly lit variant.
  */
-void BenchmarkGlass(const IsolatedOptions& options) {
+void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
     using Detail::ReadbackProfile;
     constexpr PixelSize  kExtent{1280, 960};
     constexpr unsigned   kWarmup  = 7;
     constexpr unsigned   kSamples = 21;
+    constexpr unsigned   kFrameSamples = 100;
     constexpr std::array kModes{"Opaque PBR", "Alpha blended PBR", "Clear glass", "Frosted glass"};
     constexpr std::array kStages{"CPU plan", "CPU encode", "GPU render", "CPU wait + transfer"};
 
@@ -35,7 +41,7 @@ void BenchmarkGlass(const IsolatedOptions& options) {
     auto               device       = Detail::MakeDevice(timedOptions);
     Detail::Compositor compositor;
     Scene              scene;
-    const auto         camera = sample::ConfigureFrostedGlass(scene);
+    auto               camera = sample::ConfigureFrostedGlass(scene);
     scene.background_         = Color{0.035f, 0.055f, 0.08f, 1};
     const SceneView view{scene, camera};
     SceneView       stagedView{scene, camera};
@@ -53,6 +59,13 @@ void BenchmarkGlass(const IsolatedOptions& options) {
     }
     if (panes.size() != 4) {
         throw std::logic_error("The glass benchmark requires four physical materials");
+    }
+    if (lighting) {
+        // Match BenchmarkGlass in three-scene.mjs in linear RGB and world coordinates.
+        scene.Add(std::make_shared<AmbientLight>(Color{0.75f, 0.85f, 1, 1}, 0.3f));
+        auto key = std::make_shared<DirectionalLight>(Color{1, 0.85f, 0.65f, 1}, 1.6f);
+        key->position_.Set(2, 3, 4);
+        scene.Add(std::move(key));
     }
 
     // The readback drains each sample, with the copy kept outside the GPU render timestamp.
@@ -83,8 +96,9 @@ void BenchmarkGlass(const IsolatedOptions& options) {
         compositor.Finish(true);
         return image;
     };
-    std::cout << "Frosted glass fixture at " << kExtent.width_ << 'x' << kExtent.height_ << ", "
-              << kSamples << " samples per mode and composition path\n";
+    std::cout << (lighting ? "Lit frosted glass fixture at " : "Frosted glass fixture at ")
+              << kExtent.width_ << 'x' << kExtent.height_ << ", " << kSamples
+              << " samples per mode and composition path\n";
     if (const auto driver = device->GetDriverName(); !driver.empty()) {
         std::cout << "Graphics driver " << driver << '\n';
     }
@@ -146,11 +160,42 @@ void BenchmarkGlass(const IsolatedOptions& options) {
                 std::cout << (path == 0 ? " -> " : "\n");
             }
         }
+
+        // Exercise frame updates with the same periodic camera motion as the WebGL benchmark.
+        const auto completeFrame = [&](unsigned index) {
+            const auto start = ReadbackProfile::Clock::now();
+            camera.position_.x_ = (static_cast<float>(index % 16) - 8.0f) / 128.0f;
+            const auto& frame = compositor.Build(
+                view, kExtent, 1, {0, 0, 0, 0}, {.linear_hdr_ = true});
+            device->RenderOffscreenAndWait(frame);
+            compositor.Finish(true);
+            return ReadbackProfile::Elapsed(start);
+        };
+        for (unsigned i = 0; i < kWarmup; ++i) {
+            static_cast<void>(completeFrame(i));
+        }
+        std::array<double, kFrameSamples> completion{};
+        for (unsigned i = 0; i < completion.size(); ++i) {
+            completion[i] = completeFrame(i);
+        }
+        // Compose must consume the moving frame's completed View image without repainting it.
+        const auto completed = render(view, nullptr, nullptr, nullptr, true, false);
+        const auto repainted = render(view, nullptr, nullptr);
+        if (completed.pixels_ != repainted.pixels_ || completed.pixels_ == direct.pixels_) {
+            throw std::runtime_error("Offscreen completion did not preserve the animated view");
+        }
+        camera.position_.x_ = 0.0f;
+        std::ranges::sort(completion);
+        // Use nearest-rank percentiles on both renderers.
+        std::cout << "  Update to GPU completion p50 " << completion[49] << " ms, p95 "
+                  << completion[94] << " ms (" << completion.size() << " frames)\n";
+
         if (options.backend_ == Backend::VULKAN) {
             // Collect extra query markers separately so they cannot change the frame comparison.
             constexpr std::array kCaptureStages{
                 "Clear",
                 "Scene draw",
+                "Scene draw (one pixel)",
                 "Output conversion",
                 "Backdrop copy",
                 "Backdrop mip chain",
@@ -163,13 +208,15 @@ void BenchmarkGlass(const IsolatedOptions& options) {
                     .measure_scene_output_ = true, .measure_transmission_capture_ = mode >= 2};
                 static_cast<void>(render(view, &profile, nullptr));
                 ReadbackProfile singlePixel{
-                    .measure_transmission_capture_ = true, .transmission_single_pixel_ = true};
-                if (mode >= 2) {
-                    static_cast<void>(render(view, &singlePixel, nullptr));
-                }
+                    .measure_scene_output_         = mode < 2,
+                    .scene_single_pixel_           = mode < 2,
+                    .measure_transmission_capture_ = mode >= 2,
+                    .transmission_single_pixel_    = mode >= 2};
+                static_cast<void>(render(view, &singlePixel, nullptr));
                 const std::array durations{
                     profile.clear_ms_,
                     profile.scene_draw_ms_,
+                    singlePixel.scene_draw_ms_,
                     profile.output_ms_,
                     profile.transmission_copy_ms_,
                     profile.transmission_mips_ms_,
