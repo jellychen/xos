@@ -33,7 +33,7 @@ NotificationQueue::~NotificationQueue() {
     }
     {
         const std::lock_guard lock(mutex_);
-        FinishWaiters(Error::DISCONNECTED);
+        EndWaiters();
         stopping_ = true;
     }
     deadlines_changed_.notify_one();
@@ -49,7 +49,7 @@ std::uint64_t NotificationQueue::Begin() {
     connected_ = true;
     pending_.clear();
     ++generation_;
-    FinishWaiters(Error::DISCONNECTED);
+    EndWaiters();
     changed_.notify_all();
     return generation_;
 }
@@ -66,7 +66,7 @@ void NotificationQueue::End(std::optional<std::uint64_t> generation) {
     connected_ = false;
     ++generation_;
     pending_.clear();
-    FinishWaiters(Error::DISCONNECTED);
+    EndWaiters();
     changed_.notify_all();
 }
 
@@ -160,11 +160,11 @@ std::future<Result<Notification>> NotificationQueue::WaitAsync(std::chrono::mill
 
 /**
  * @brief Completes and releases every async waiter for the current stream.
- * @param error Error reporting why the connection ended.
  */
-void NotificationQueue::FinishWaiters(Error error) {
+void NotificationQueue::EndWaiters() {
+    const auto now = std::chrono::steady_clock::now();
     for (auto& waiter : waiters_) {
-        waiter.result_.set_value(error);
+        waiter.result_.set_value(waiter.deadline_ <= now ? Error::TIMEOUT : Error::DISCONNECTED);
     }
     waiters_.clear();
     deadlines_changed_.notify_one();

@@ -439,12 +439,14 @@ private:
                     continue;
                 }
                 if (!active_.empty() && !sockets.empty() && ready >= queryAt) {
-                    if (const auto error = Send(sockets, query)) {
-                        throw std::system_error(error, "LanHello: send discovery query");
+                    networkError = Send(sockets, query);
+                    if (networkError) {
+                        // A failed browse send must not close sockets used by publications.
+                        queryAt = ready + kNetworkRetry;
+                    } else {
+                        queryAt = ready + spacing;
+                        spacing = std::min(spacing * 2, 60s);
                     }
-                    networkError.clear();
-                    queryAt = ready + spacing;
-                    spacing = std::min(spacing * 2, 60s);
                 }
                 if (!active_.empty() && !sockets.empty() && ready >= resolveAt) {
                     resolveAt = ready + kResolveInterval;

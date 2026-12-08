@@ -81,10 +81,9 @@ private:
     };
 
     /**
-     * @brief Completes all async waiters while holding the stream lock.
-     * @param error Terminal result to deliver.
+     * @brief Completes outstanding or expired async waits while holding the stream lock.
      */
-    void FinishWaiters(Error error);
+    void EndWaiters();
 
     /**
      * @brief Expires pending async waits on a single timer thread.

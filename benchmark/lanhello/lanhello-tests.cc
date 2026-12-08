@@ -407,15 +407,16 @@ void TestCallbacks(const Discovery& browser, const Discovery& expected) {
  */
 std::size_t CurrentThreads() {
 #if defined(__APPLE__)
-    thread_act_array_t threads = nullptr;
-    mach_msg_type_number_t count = 0;
+    thread_act_array_t     threads = nullptr;
+    mach_msg_type_number_t count   = 0;
     Require(
         task_threads(mach_task_self(), &threads, &count) == KERN_SUCCESS,
         "Cannot count the process threads");
     for (mach_msg_type_number_t index = 0; index < count; ++index) {
         mach_port_deallocate(mach_task_self(), threads[index]);
     }
-    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), count * sizeof(thread_t));
+    vm_deallocate(
+        mach_task_self(), reinterpret_cast<vm_address_t>(threads), count * sizeof(thread_t));
     return count;
 #else
     const std::unique_ptr<DIR, decltype(&closedir)> entries(opendir("/proc/self/task"), &closedir);
@@ -461,9 +462,15 @@ void TestSharedPublications(const Discovery& first) {
  * @brief Exercise mutual discovery, timeout, cancellation and cleanup on live sockets.
  */
 void TestNetwork() {
+#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(__linux__)
+    const auto before = CurrentThreads();
+#endif
     const Discovery first("LanHello first", 9876);
+#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(__linux__)
+    Require(CurrentThreads() == before + 1, "Publication should start only the shared I/O thread");
+#endif
     TestSharedPublications(first);
-    std::string     releasedId;
+    std::string releasedId;
     {
         const Discovery second("LanHello second", 9877);
         releasedId = second.Id();

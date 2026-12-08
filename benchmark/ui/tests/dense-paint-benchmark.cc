@@ -860,6 +860,65 @@ bool CheckClippedTileViewport(SkCanvas& canvas) {
 }
 
 /**
+ * @brief Exercise tile-aligned and antialiased clips inside a translated Skia layer.
+ * @param canvas Drawing device providing the CPU or GPU test surfaces.
+ * @return True when the selected tiles preserve all visible pixels and skip adjacent tiles.
+ */
+bool CheckTileClipEdges(SkCanvas& canvas) {
+    const auto info      = SkImageInfo::MakeN32Premul(192, 192, SkColorSpace::MakeSRGB());
+    const auto target    = canvas.makeSurface(info);
+    const auto reference = canvas.makeSurface(info);
+    if (!target || !reference) {
+        return false;
+    }
+    const auto bounds = SkRect::MakeXYWH(8, 16, 1568, 768);
+    const auto draw = [](SkCanvas& destination) {
+        destination.drawColor(SK_ColorBLUE);
+        SkPaint paint;
+        paint.setColor(SK_ColorGREEN);
+        destination.drawRect(SkRect::MakeXYWH(192, 40, 48, 80), paint);
+    };
+    std::vector<SkColor> actual(info.width() * info.height());
+    std::vector<SkColor> expected(actual.size());
+    for (const bool antialias : {false, true}) {
+        Detail::TileCache cache;
+        auto& cached = *target->getCanvas();
+        auto& direct = *reference->getCanvas();
+        const auto clip = antialias ? SkRect::MakeLTRB(32.25f, 24.25f, 160.75f, 151.75f)
+                                    : SkRect::MakeLTRB(32, 24, 160, 152);
+        for (auto* destination : {&cached, &direct}) {
+            destination->clear(SK_ColorTRANSPARENT);
+            destination->saveLayer(SkRect::MakeXYWH(4, 4, 180, 172), nullptr);
+            destination->clipRect(clip, SkClipOp::kIntersect, antialias);
+            // The 128-pixel grid has boundaries at x=32/160 and y=24/152 on the device.
+            destination->translate(-105.75f, -123.625f);
+            destination->scale(1.25f, 1.25f);
+            destination->clipRect(bounds);
+        }
+        std::size_t recordedTiles = 0;
+        const bool drawn = cache.Draw(
+            cached, bounds, 1, [&](SkCanvas& recording, std::span<const SkRect> tiles) {
+                recordedTiles = tiles.size();
+                draw(recording);
+            });
+        draw(direct);
+        cached.restore();
+        direct.restore();
+        if (!drawn || recordedTiles != (antialias ? 2U : 1U) ||
+            !target->readPixels(info, actual.data(), info.minRowBytes(), 0, 0) ||
+            !reference->readPixels(info, expected.data(), info.minRowBytes(), 0, 0) ||
+            actual != expected) {
+            return false;
+        }
+        const auto edgeAlpha = SkColorGetA(actual[64 * info.width() + 160]);
+        if (antialias ? edgeAlpha == 0 || edgeAlpha == 255 : edgeAlpha != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Verify separate patches, overlap coalescing and the bounded fallback on one tile.
  * @param canvas Drawing device providing the test surface.
  * @return True when each repaint preserves every point between disjoint patches.
@@ -1052,7 +1111,7 @@ bool CheckTileDamageAndScale(SkCanvas& canvas) {
     colors[0] = SK_ColorCYAN;
     cache.InvalidateRegion(regions[0], ++revision);
     return compare(2.f, 6.5f, 8.75f) && missing == 0 && CheckClippedTileViewport(canvas) &&
-           CheckSeparateTileDamage(canvas);
+           CheckTileClipEdges(canvas) && CheckSeparateTileDamage(canvas);
 }
 
 namespace {

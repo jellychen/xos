@@ -17,91 +17,55 @@ Linux 的 BlueZ 后端需要运行中的 `bluetoothd`、系统 D-Bus 及 `gio-2.
 
 ## 同步使用
 
-下面读取标准电池服务。`180F` 是电池服务 UUID，`2A19` 是电量特征值 UUID。设备使用其他 UUID 时，可先连上并用 `GetServices()` 查看可用服务和读写能力。
+已知设备广播的服务 UUID 时，可以直接扫描并连接。下面用标准的电池服务 `180F` 和电量特征 `2A19` 读取电量。
 
 ```cpp
 #include <components/io-bluetooth/bluetooth.h>
 
-#include <algorithm>
 #include <iostream>
-#include <string_view>
 
 namespace Bluetooth = XOS::Bluetooth;
 
 int main() {
-    if (Bluetooth::IsCurrentSystemSupported() == XOS::SystemSupport::UNSUPPORTED) {
-        std::cerr << "This build has no native Bluetooth backend.\n";
-        return 1;
-    }
-
-    const auto fail = [](Bluetooth::Error error) {
-        std::cerr << Bluetooth::ErrorMessage(error) << '\n';
-        return 1;
-    };
     Bluetooth::Client client;
-    const auto status = client.GetStatus();
-    if (!status) {
-        return fail(status.GetError());
-    }
-    if (status.Value().access_ == Bluetooth::Access::DENIED) {
-        return fail(Bluetooth::Error::PERMISSION_DENIED);
-    }
-    if (status.Value().power_ == Bluetooth::Power::OFF) {
-        return fail(Bluetooth::Error::POWERED_OFF);
+    if (const auto connected = client.ConnectToService("180F"); !connected) {
+        std::cerr << connected.Message() << '\n';
+        return 1;
     }
 
-    const auto scan = client.Scan();
-    if (!scan) {
-        return fail(scan.GetError());
+    const auto battery = client.Read("180F", "2A19");
+    if (!battery) {
+        std::cerr << battery.Message() << '\n';
+        return 1;
     }
-    constexpr std::string_view battery = "0000180f-0000-1000-8000-00805f9b34fb";
-    const auto& devices = scan.Value();
-    const auto device = std::find_if(devices.begin(), devices.end(), [&](const auto& item) {
-        return std::find(item.advertised_services_.begin(), item.advertised_services_.end(), battery)
-            != item.advertised_services_.end();
-    });
-    if (device == devices.end()) {
-        return fail(Bluetooth::Error::NOT_FOUND);
-    }
-
-    const auto connected = client.Connect(*device);
-    if (!connected) {
-        return fail(connected.GetError());
-    }
-    const auto value = client.Read("180F", "2A19");
-    if (!value) {
-        return fail(value.GetError());
-    }
-    if (!value.Value().empty()) {
-        std::cout << static_cast<int>(value.Value().front()) << "%\n";
+    if (!battery.Value().empty()) {
+        std::cout << static_cast<int>(battery.Value().front()) << "%\n";
     }
 }
 ```
 
-部分设备在广告里省略服务 UUID。此时可以根据扫描结果中的名称让用户选择设备，再连接并发现服务。`Device::id_` 由系统生成，请把当前客户端扫描返回的 `Device` 原样传给 `Connect()`。
+如果有多个设备广播同一个服务，`ConnectToService()` 返回 `AMBIGUOUS`。可以用 `Scan()` 列出设备，让用户选择后将对应的 `Device` 传给 `Connect()`。设备没有在广播中列出服务时，也用这个流程。连上后可以用 `GetServices()` 查看设备实际提供的服务和读写能力。
 
 ## 异步使用
 
-每个操作都有一个 `Async` 版本，返回 `std::future<Result<T>>`。UI 线程可以先发起请求，再在工作线程或事件循环中检查结果。以下函数展示了调用顺序。
+异步方法发起后立即返回 `std::future<Result<T>>`。应用可先发起操作，再在工作线程等待结果，或在界面事件循环中用 `wait_for(0ms)` 检查是否完成。
 
 ```cpp
-#include <components/io-bluetooth/bluetooth.h>
+// 发起操作，界面可继续响应事件。
+auto connecting = client.ConnectToServiceAsync("180F");
 
-namespace Bluetooth = XOS::Bluetooth;
-
-Bluetooth::Result<Bluetooth::Bytes> ReadBattery(
-    Bluetooth::Client& client, const Bluetooth::Device& selected) {
-    auto connecting = client.ConnectAsync(selected);
-    // 在应用的工作线程等待结果。界面可以继续响应事件。
-    const auto connected = connecting.get();
-    if (!connected) {
-        return connected.GetError();
+// 在工作线程等待结果，确认连接成功后再读。
+const auto connected = connecting.get();
+if (connected) {
+    auto reading = client.ReadAsync("180F", "2A19");
+    const auto battery = reading.get();
+    if (!battery) {
+        std::cerr << battery.Message() << '\n';
     }
-    return client.ReadAsync("180F", "2A19").get();
 }
 ```
 
-同一 `Client` 上的扫描和 GATT 操作串行执行。前后依赖的操作应在上一步完成后再发起。异步方法会持有必要的输入和会话，`Client` 提前离开作用域时，已经发出的请求仍可完成。请保存返回的 future，直接丢弃 `std::async` 的 future 可能在调用线程上等待任务退出。
+同一 `Client` 的异步蓝牙命令按提交顺序执行，并复用一个工作线程。同步调用仍在调用线程执行。混用时，在下一条依赖的同步操作前先等异步结果。每个客户端最多排队 64 条命令，满时立即返回 `BUSY`。丢弃 future 不会阻塞，也不会撤销已经入队的命令。已入队的命令会保留会话直到执行结束。
 
 ## 写入与接收通知
 
@@ -111,10 +75,10 @@ Bluetooth::Result<Bluetooth::Bytes> ReadBattery(
 const Bluetooth::Bytes command{0x01, 0x02};
 const auto written = client.Write(serviceUuid, commandUuid, command);
 if (!written) {
-    std::cerr << Bluetooth::ErrorMessage(written.GetError()) << '\n';
+    std::cerr << written.Message() << '\n';
 }
 
-if (const auto subscribed = client.SetNotifications(serviceUuid, eventUuid); subscribed) {
+if (const auto subscribed = client.Subscribe(serviceUuid, eventUuid); subscribed) {
     auto incoming = client.WaitForNotificationAsync();
     // 从工作线程取得结果。
     if (const auto update = incoming.get(); update) {
@@ -124,11 +88,13 @@ if (const auto subscribed = client.SetNotifications(serviceUuid, eventUuid); sub
 }
 ```
 
-通知等待可以和读写同时进行。每个客户端保留最多 128 条待取通知，队列满时先丢弃最旧的一条。`SetNotifications(serviceUuid, eventUuid, false)` 关闭订阅。断开后待取通知被清空，正在等待的调用返回 `DISCONNECTED`。Apple 平台用同一个回调交付读取结果和推送通知，读取同一个正在订阅的特征会返回 `BUSY`。可以先关闭该特征的订阅再读。
+连接成功后再调用 `WaitForNotification()` 或 `WaitForNotificationAsync()`。异步等待在调用时绑定到当前连接，可和读写同时进行。每个客户端最多可登记 64 个异步等待，并保留最多 128 条待取通知，缓冲区满时先丢弃最旧的一条。`Unsubscribe(serviceUuid, eventUuid)` 停止接收新通知。断开或会话释放时，待取通知被清空，正在等待的调用返回 `DISCONNECTED`。
+
+Apple 平台用同一个回调交付读取结果和推送通知，读取同一个正在订阅的特征会返回 `BUSY`。可以先关闭该特征的订阅再读。
 
 ## 系统支持和错误
 
-`IsCurrentSystemSupported() noexcept` 查询当前构建默认后端提供的能力。`GetStatus()` 查询当前能看到的硬件、电源和权限。系统可能只提供其中一部分，未能确定的字段返回 `UNKNOWN`。从 `Result` 取值前先判断成功，失败时用 `GetError()` 和 `ErrorMessage()`。
+`IsCurrentSystemSupported() noexcept` 查询当前构建默认后端提供的能力。`GetStatus()` 查询当前能看到的硬件、电源和权限。系统可能只提供其中一部分，未能确定的字段返回 `UNKNOWN`。从 `Result` 取值前先判断成功，用 `GetError()` 按错误码处理，用 `Message()` 输出错误说明。
 
 - Apple 平台走 CoreBluetooth。宿主需在 `Info.plist` 声明 `NSBluetoothAlwaysUsageDescription`。首次扫描可触发系统授权，查询状态本身不会发起授权。沙盒 macOS 应用还需允许蓝牙设备访问。
 - Linux 使用 BlueZ。运行用户需要系统 D-Bus 对 `org.bluez` 的访问权限。其他系统部署了兼容的 BlueZ 服务和 GIO 时，可以用 CMake 的 `-DXOS_BLUETOOTH_BLUEZ=ON` 选择该后端。
@@ -143,6 +109,6 @@ if (const auto subscribed = client.SetNotifications(serviceUuid, eventUuid); sub
 python3 benchmark/run-clean.py --io_bluetooth_only=y -- xmake test io_bluetooth_tests/client
 ```
 
-回归测试使用内存中的后端，覆盖 UUID、同步和异步结果、输入生命周期、通知等待以及断开。验证系统蓝牙需要相应的系统与 BLE 外设。
+回归测试使用内存中的后端，覆盖 UUID、异步命令顺序、队列满载、输入生命周期、服务匹配歧义，以及通知超时、断开和重连。验证系统蓝牙需要相应的系统与 BLE 外设。
 
 [参考设计 SimpleBLE](https://docs.simpleble.org/simpleble/api) · [BlueZ GATT](https://github.com/bluez/bluez/blob/master/doc/org.bluez.GattCharacteristic.rst) · [Android 蓝牙权限](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) · [HarmonyOS 蓝牙 NDK](https://developer.huawei.com/consumer/en/doc/harmonyos-references/capi-oh-bluetooth-h/)

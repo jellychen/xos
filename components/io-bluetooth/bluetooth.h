@@ -30,8 +30,8 @@ class Session;
 
 /**
  * @brief Owns one Bluetooth LE client session and one remote GATT connection.
- * @details Commands serialize within the session. Async commands execute in submission order
- * on one worker thread. Synchronous calls run on the caller's thread. Await an async command
+ * @details Commands serialize within the session. Admitted async commands execute in submission
+ * order on one worker thread. Synchronous calls run on the caller's thread. Await an async command
  * before starting a dependent synchronous command. Notification waits remain independent.
  * Admitted async commands retain the session. Ending the session completes pending
  * notification waits with DISCONNECTED.

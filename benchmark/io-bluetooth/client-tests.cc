@@ -81,7 +81,9 @@ public:
         (void)duration;
         if (std::exchange(hold_scan_, false)) {
             scan_started_.set_value();
-            scan_gate_.acquire();
+            if (!scan_gate_.try_acquire_for(5s)) {
+                return Error::TIMEOUT;
+            }
         }
         std::vector<Device> devices;
         for (std::size_t index = 0; index < device_count_; ++index) {

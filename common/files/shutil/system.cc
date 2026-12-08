@@ -14,6 +14,8 @@
 #include <charconv>
 #include <cstdlib>
 #include <limits>
+#include <span>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -58,8 +60,11 @@ unsigned Dimension(const char* name) {
  * @return Zero on success or lookup miss without a native error, otherwise a POSIX error number.
  */
 int LookupAndroidGroup(
-    const char* name, struct group* entry, char* /*buffer*/, std::size_t /*capacity*/,
-    struct group** result) {
+    const char*                  name,
+    struct group*                entry,
+    [[maybe_unused]] char*       buffer,
+    [[maybe_unused]] std::size_t capacity,
+    struct group**               result) {
     // Copy the ID before another lookup on this thread can reuse Bionic's group record.
     const int savedError = errno;
     errno                = 0;
@@ -110,8 +115,8 @@ Path::PathResult<Id> LookupAccount(
     std::array<char, 1024> scratch;
     std::vector<char>      expanded;
     std::span<char>        buffer(scratch);
-    Entry                 entry{};
-    Entry*                found = nullptr;
+    Entry                  entry{};
+    Entry*                 found = nullptr;
     for (;;) {
         const auto status = lookup(name.c_str(), &entry, buffer.data(), buffer.size(), &found);
         if (status == 0) {

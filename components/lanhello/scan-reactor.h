@@ -8,6 +8,8 @@
 
 #include "scan-dispatch.h"
 
+#include <memory>
+
 namespace XOS::LanHello::Detail {
 
 class Publication;
