@@ -164,13 +164,17 @@ public:
      * @param lighting Current projection and camera type.
      * @param opaque Pre-reflection scene color or the unmodified View attachment.
      * @param vao Fullscreen-triangle vertex array.
+     * @param historyTarget Retained alternate atlas, or null for spatial filtering alone.
+     * @param previousHistory Published atlas texture, or zero when there is no history yet.
      */
     void ResolveIndirect(
         const GlesRenderTarget& target,
         const DrawPass&         pass,
         const SceneLighting&    lighting,
         GLuint                  opaque,
-        GLuint                  vao);
+        GLuint                  vao,
+        const GlesRenderTarget* historyTarget,
+        GLuint                  previousHistory);
 
     /**
      * @brief Retire extents no longer needed after this frame.
@@ -239,8 +243,8 @@ private:
     /**
      * @brief Independent program and camera locations for diffuse screen lighting.
      */
-    std::array<GLuint, 3>               indirect_programs_{};
-    std::array<std::array<GLint, 5>, 3> indirect_uniforms_{};
+    std::array<GLuint, 4>               indirect_programs_{};
+    std::array<std::array<GLint, 5>, 4> indirect_uniforms_{};
 
     /**
      * @brief Float texture with the emitter storage size and last uploaded record identity.

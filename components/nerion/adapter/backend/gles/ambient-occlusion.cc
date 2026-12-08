@@ -8,6 +8,7 @@
 #include "../../scene-lighting.h"
 #include "../../screen-diffuse-uniforms.h"
 #include "../../screen-reflection-uniforms.h"
+#include "../../indirect-history-uniforms.h"
 #include "../../../postprocess/pass/emissive-lighting.h"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -178,6 +179,8 @@ void GlesAmbientOcclusion::SetIndirectProgram(std::size_t stage, GLuint program)
         api_.gl_uniform1i_(
             api_.gl_get_uniform_location_(program, names[index]), static_cast<GLint>(index));
     }
+    // The temporal shader reads history in place of the diffuse material response.
+    api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, "previousImage"), 3);
     for (std::size_t index = 0; index < controls.size(); ++index) {
         indirect_uniforms_[stage][index] = api_.gl_get_uniform_location_(program, controls[index]);
     }
@@ -256,13 +259,17 @@ void GlesAmbientOcclusion::UploadEmitters(const std::shared_ptr<const EmissiveLi
  * @param lighting Projection snapshot of the opaque raster.
  * @param opaque Color captured before SSR, or the unmodified View attachment.
  * @param vao Fullscreen-triangle vertex array.
+ * @param historyTarget Alternate retained irradiance atlas when history is enabled.
+ * @param previousHistory Texture of the published atlas when reusing the previous sample.
  */
 void GlesAmbientOcclusion::ResolveIndirect(
     const GlesRenderTarget& target,
     const DrawPass&         pass,
     const SceneLighting&    lighting,
     GLuint                  opaque,
-    GLuint                  vao) {
+    GLuint                  vao,
+    const GlesRenderTarget* historyTarget,
+    GLuint                  previousHistory) {
     const auto      extent = target.size_;
     const int       stride = static_cast<int>(pass.screen_lighting_->indirect_->downsample_);
     const PixelSize reduced{
@@ -296,10 +303,17 @@ void GlesAmbientOcclusion::ResolveIndirect(
     api_.gl_bind_sampler_(0, 0);
 
     // Both diffuse filters reuse the gather and filter attachments in opposite directions.
-    constexpr std::array pipelineStages{0u, 1u, 1u, 2u};
+    constexpr std::array pipelineStages{0u, 1u, 1u, 3u, 2u};
+    GLuint source = opaque;
     for (unsigned stage = 0; stage < pipelineStages.size(); ++stage) {
         const unsigned pipeline = pipelineStages[stage];
         const bool     final    = pipeline == 2;
+        const bool     temporal = pipeline == 3;
+        if (temporal && !historyTarget) {
+            continue;
+        }
+        const auto& destination = final ? target : temporal ? *historyTarget
+                                                            : storage.scratch_[stage % 2];
         if (final) {
             api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, resolve_framebuffer_);
             api_.gl_framebuffer_texture2_d_(
@@ -309,13 +323,31 @@ void GlesAmbientOcclusion::ResolveIndirect(
             api_.gl_blend_equation_(GL_FUNC_ADD);
             api_.gl_blend_func_(GL_ONE, GL_ONE);
         } else {
-            api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, storage.scratch_[stage % 2].framebuffer_);
-            api_.gl_viewport_(0, 0, reduced.width_, reduced.height_);
+            api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, destination.framebuffer_);
+            api_.gl_viewport_(0, 0, destination.size_.width_, destination.size_.height_);
         }
         api_.gl_use_program_(indirect_programs_[pipeline]);
-        const auto source = stage ? storage.scratch_[(stage - 1) % 2].color_ : opaque;
         api_.gl_bind_texture_(GL_TEXTURE_2D, source);
         const auto& locations = indirect_uniforms_[pipeline];
+        if (temporal) {
+            const auto& history = *pass.screen_lighting_->history_;
+            const IndirectHistoryUniforms data{
+                history.previous_projection_, controls.clip_to_world_, history.previous_eye_weight_,
+                {glm::vec3{lighting.camera_}, float(stride)}};
+            api_.gl_active_texture_(GL_TEXTURE3);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, previousHistory ? previousHistory : source);
+            api_.gl_uniform_matrix4fv_(
+                locations[0], 1, GL_FALSE, glm::value_ptr(data.previous_projection_));
+            api_.gl_uniform_matrix4fv_(
+                locations[1], 1, GL_FALSE, glm::value_ptr(data.clip_to_world_));
+            api_.gl_uniform4fv_(locations[2], 1, glm::value_ptr(data.previous_eye_weight_));
+            api_.gl_uniform4fv_(locations[3], 1, glm::value_ptr(data.eye_stride_));
+            api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, guides.responses_[true]);
+            api_.gl_active_texture_(GL_TEXTURE0);
+            source = destination.color_;
+            continue;
+        }
         api_.gl_uniform_matrix4fv_(
             locations[0], 1, GL_FALSE, glm::value_ptr(controls.world_to_clip_));
         api_.gl_uniform_matrix4fv_(
@@ -324,6 +356,7 @@ void GlesAmbientOcclusion::ResolveIndirect(
         api_.gl_uniform4fv_(locations[3], 1, glm::value_ptr(controls.resolve_));
         api_.gl_uniform2f_(locations[4], stage == 1 ? 1.0f : 0.0f, stage == 2 ? 1.0f : 0.0f);
         api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
+        source = destination.color_;
     }
     api_.gl_framebuffer_texture2_d_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
     api_.gl_disable_(GL_BLEND);
