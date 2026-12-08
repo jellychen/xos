@@ -13,6 +13,7 @@ node_modules/
 .cxx/
 CMakeFiles/
 CMakeCache.txt
+/components/nerion/adapter/backend/vulkan/shader/.spirv-*/
 *.o
 *.obj.d
 *.a

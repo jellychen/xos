@@ -402,9 +402,8 @@ private:
             }
             if (submitted && !sockets.empty()) {
                 // Coalesce submissions, while giving newly started scans a fresh question.
-                queryAt   = now;
-                resolveAt = now + kResolveInterval;
-                spacing   = 1s;
+                queryAt = now;
+                spacing = 1s;
             }
 
             try {
