@@ -171,7 +171,7 @@ static int CheckThreadExit(void) {
         return 2;
     }
     if (child == 0) {
-        char byte;
+        char      byte;
         pthread_t sibling;
         if (read(gate[0], &byte, 1) != 1 || syscall(SYS_set_tid_address, tid) < 0 ||
             pthread_create(&sibling, 0, WaitForExit, &gate[0]) != 0) {

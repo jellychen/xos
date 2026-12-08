@@ -86,10 +86,10 @@ int CloneCompatThread(
  * @return False if allocation failure prevents publishing exit to a writable TID word.
  */
 bool ClearChildThreadId(Thread& thread) noexcept {
-    AddressSpace& space = thread.process_->space_;
+    AddressSpace&   space   = thread.process_->space_;
     const uintptr_t address = thread.clear_tid_;
-    thread.clear_tid_ = 0;
-    const int zero = 0;
+    thread.clear_tid_       = 0;
+    const int zero          = 0;
     if (address == 0 || !space.Allows(address, sizeof(zero), MemoryAccess::READ_WRITE)) {
         return true;
     }

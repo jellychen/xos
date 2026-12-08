@@ -456,7 +456,7 @@ python3 benchmark/run-clean.py --service_only=y -m release -- xmake test -g serv
 
 发行检查在 macOS、Linux 和 Windows 上跑回环测试，并单独构建只启用 DNS 和 NTP 的变体。macOS 回环测试覆盖 TLS、SSH 和 SFTP，Linux 和 Windows 回环任务覆盖明文协议。
 
-在 macOS 或装有 Clang 和 LLVM 工具的 Linux 上，可以生成行、函数和分支覆盖率报告。macOS 测试会分别运行原生 kqueue 和模拟 kqueue 不可用后的 poll 回退。所有监听器由同一个事件循环驱动。
+在 macOS 或装有 Clang 和 LLVM 工具的 Linux 上，可以生成行、函数和分支覆盖率报告。协议单元测试直接检查增量解析、回包和会话状态。事件循环测试通过可控的传输完成事件复现启动失败、UDP 重试和部分写入。macOS 回环测试会分别运行原生 kqueue 和模拟 kqueue 不可用后的 poll 回退。所有监听器由同一个事件循环驱动。
 
 ```sh
 python3 benchmark/service/coverage-check.py --report-only --output-dir /tmp/service-coverage
