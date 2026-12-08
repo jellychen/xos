@@ -34,7 +34,7 @@ public:
      * @param name UTF-8 display name, 1 to 63 bytes. Copied during the call.
      * @param port Port of the application's TCP listener. Must be nonzero.
      * @throws std::invalid_argument If the display name or port is invalid.
-     * @throws std::system_error If a transport or worker cannot start.
+     * @throws std::system_error If a transport or the shared I/O service cannot start.
      */
     Advertiser(std::string_view name, std::uint16_t port);
 

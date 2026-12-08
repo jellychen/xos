@@ -153,8 +153,10 @@ bool TileCache::Draw(
     }
     const auto originX = matrix.getTranslateX() + bounds.left() * scaleX;
     const auto originY = matrix.getTranslateY() + bounds.top() * scaleY;
-    const auto phaseX  = originX - std::floor(originX);
-    const auto phaseY  = originY - std::floor(originY);
+    const auto pixelX  = std::floor(originX);
+    const auto pixelY  = std::floor(originY);
+    const auto phaseX  = originX - pixelX;
+    const auto phaseY  = originY - pixelY;
     const auto width   = std::ceil(phaseX + bounds.width() * scaleX);
     const auto height  = std::ceil(phaseY + bounds.height() * scaleY);
     if (!(width > 0 && width <= kTileEdge * max_tiles_) ||
@@ -167,10 +169,11 @@ bool TileCache::Draw(
         CountTiles(size.height(), kTileEdge) * CountTiles(size.width(), kTileEdge);
     const auto fineCount =
         CountTiles(size.height(), kFineTileEdge) * CountTiles(size.width(), kFineTileEdge);
-    const bool fine = coarseCount > kSmallGridLimit && fineCount <= kFineGridLimit;
-    const auto edge = fine ? kFineTileEdge : kTileEdge;
-    const auto rows = CountTiles(size.height(), edge);
-    const auto cols = CountTiles(size.width(), edge);
+    const bool largeGrid = coarseCount > kSmallGridLimit;
+    const bool fine      = largeGrid && fineCount <= kFineGridLimit;
+    const auto edge      = fine ? kFineTileEdge : kTileEdge;
+    const auto rows      = CountTiles(size.height(), edge);
+    const auto cols      = CountTiles(size.width(), edge);
     if (!fine && coarseCount > max_tiles_) {
         return false;
     }
@@ -206,32 +209,31 @@ bool TileCache::Draw(
     if (canvas.isClipEmpty()) {
         return true;
     }
-    auto tileRange   = SkIRect::MakeWH(cols, rows);
-    auto logicalClip = bounds;
-    if (coarseCount > kSmallGridLimit) {
-        // Skia outsets the local clip to include pixels touched by antialiased clipping.
-        logicalClip = canvas.getLocalClipBounds();
-        if (!logicalClip.isFinite() || !logicalClip.intersect(bounds)) {
-            return false;
-        }
-        const auto clip = logicalClip.makeOffset(-bounds.left(), -bounds.top());
-        auto clipPixels = SkRect::MakeLTRB(
-                              clip.left() * scaleX + phaseX,
-                              clip.top() * scaleY + phaseY,
-                              clip.right() * scaleX + phaseX,
-                              clip.bottom() * scaleY + phaseY)
-                              .roundOut();
-        if (!clipPixels.intersect(SkIRect::MakeSize(size))) {
-            return false;
+    auto tileRange = SkIRect::MakeWH(cols, rows);
+    if (largeGrid) {
+        // Tiles align to whole device pixels. Use the device clip directly so the padding
+        // from getLocalClipBounds() cannot pull in a tile across an aligned edge.
+        const auto clip     = canvas.getDeviceClipBounds();
+        const auto gridEdge = [](int position, float origin, int limit) {
+            return static_cast<int>(
+                std::clamp(static_cast<double>(position) - origin, 0., static_cast<double>(limit)));
+        };
+        const auto pixels = SkIRect::MakeLTRB(
+            gridEdge(clip.left(), pixelX, size.width()),
+            gridEdge(clip.top(), pixelY, size.height()),
+            gridEdge(clip.right(), pixelX, size.width()),
+            gridEdge(clip.bottom(), pixelY, size.height()));
+        if (pixels.isEmpty()) {
+            return true;
         }
         tileRange = SkIRect::MakeLTRB(
-            clipPixels.left() / edge,
-            clipPixels.top() / edge,
-            CountTiles(clipPixels.right(), edge),
-            CountTiles(clipPixels.bottom(), edge));
+            pixels.left() / edge,
+            pixels.top() / edge,
+            CountTiles(pixels.right(), edge),
+            CountTiles(pixels.bottom(), edge));
     }
     const auto visibleCapacity = tileRange.width() * tileRange.height();
-    const bool clipped         = coarseCount > kSmallGridLimit && visibleCapacity * 2 < rows * cols;
+    const bool clipped         = largeGrid && visibleCapacity * 2 < rows * cols;
     const auto count           = static_cast<std::size_t>(rows * cols);
     const bool matchesGrid     = tiles_.size() == count && size_ == size && bounds_ == bounds &&
                              scale_x_ == scaleX && scale_y_ == scaleY && phase_x_ == phaseX &&
@@ -240,6 +242,13 @@ bool TileCache::Draw(
     const bool partial = matchesGrid && revision_ != revision && damage_revision_ == revision;
     if (matchesGrid && !partial && (picture_ || clipped) && revision_ != revision &&
         !reused_recording_ && deferred_revision_ != revision) {
+        auto logicalClip = bounds;
+        if (clipped) {
+            logicalClip = canvas.getLocalClipBounds();
+            if (!logicalClip.isFinite() || !logicalClip.intersect(bounds)) {
+                return false;
+            }
+        }
         // Updating content before it can reuse a recording makes immediate drawing cheaper.
         deferred_revision_ = revision;
         std::ranges::fill(tiles_, Tile{});
@@ -252,9 +261,7 @@ bool TileCache::Draw(
         if (!clipped) {
             SkPictureRecorder recorder;
             SkRTreeFactory    hierarchy;
-            paint(
-                *recorder.beginRecording(bounds, coarseCount > kSmallGridLimit ? &hierarchy : nullptr),
-                {});
+            paint(*recorder.beginRecording(bounds, largeGrid ? &hierarchy : nullptr), {});
             picture_ = recorder.finishRecordingAsPicture();
             if (!picture_) {
                 return false;

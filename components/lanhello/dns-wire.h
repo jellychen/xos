@@ -21,10 +21,14 @@ namespace XOS::LanHello::Detail {
  * @brief Publications requested by one validated multicast DNS query.
  */
 struct PublicationQuestions {
-    /** @brief Whether the query requests every LanHello instance. */
+    /**
+     * @brief Whether the query requests every LanHello instance.
+     */
     bool browse_all_ = false;
 
-    /** @brief Targets of direct service or host questions. */
+    /**
+     * @brief Targets of direct service or host questions.
+     */
     std::vector<std::string> ids_;
 
     /**

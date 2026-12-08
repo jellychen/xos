@@ -453,6 +453,9 @@ void TestSharedPublications(const Discovery& first) {
     if (result.error_) {
         throw std::system_error(result.error_, "Scan for shared publications");
     }
+#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(__linux__)
+    Require(CurrentThreads() <= before, "A promise-based scan must not start a callback thread");
+#endif
     for (std::size_t index = 0; index < peers.size(); ++index) {
         CheckDevice(result.devices_, peers[index]->Id(), static_cast<std::uint16_t>(39000 + index));
     }

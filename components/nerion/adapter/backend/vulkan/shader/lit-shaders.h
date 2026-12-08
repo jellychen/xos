@@ -202,7 +202,7 @@ inline constexpr auto vulkanLitFragmentDefines = R"glsl(
 #define NXR_DATA_READ(pixel) texelFetch(dfgMap,pixel,0)
 #define NXR_DATA_LOD(uv,extent) textureQueryLod(dfgMap, (uv) * vec2(extent) / vec2(textureSize(dfgMap, 0))).y
 #define NXR_SAMPLE_DATA(slot,uv) NxrDataSample(NXR_DATA_ARGUMENTS uv, material[53+(slot)], int(material[59].x), int(material[59+((slot)+1)/4][((slot)+1)%4]))
-#define NXR_DFG(uv) NxrDfgLookup(uv, material[59].x >= 0.0)
+#define NXR_DFG(uv) NxrDfgLookup(uv, nxrExtendedPbr && material[59].x >= 0.0)
 #define NXR_MAP_UV(slot) NxrTextureUv(uv01, uv23, material[11+2*(slot)], material[12+2*(slot)])
 #define NXR_TRANSFORM_NORMAL(value) (mat3(normalMatrix) * (value))
 #define NXR_DISCARD() discard
@@ -213,9 +213,9 @@ inline constexpr auto vulkanLitFragmentDefines = R"glsl(
 #endif
 #define NXR_ALPHA_TEST true
 #define NXR_CLEARCOAT
-// Plain surfaces specialize this constant at pipeline creation. Extended materials retain
-// all authored lobes and the same fragment interface.
+// The pipeline selects the material family without changing the fragment interface.
 layout(constant_id=0) const bool nxrExtendedPbr = true;
+layout(constant_id=1) const bool nxrPbrMaterial = false;
 )glsl";
 
 /**

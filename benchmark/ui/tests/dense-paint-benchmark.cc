@@ -230,8 +230,12 @@ bool CheckTileViewportWork(std::ostream& output) {
     }
     root.SetTileCaching(true);
     root.Layout(SkSize::Make(kColumns * kSide, kRows * kSide));
-    const auto draw = [&](int row, int column, double& time, std::size_t& callbacks,
-                          int width = kWidth, int height = kHeight) {
+    const auto draw = [&](int          row,
+                          int          column,
+                          double&      time,
+                          std::size_t& callbacks,
+                          int          width  = kWidth,
+                          int          height = kHeight) {
         auto& canvas = *surface->getCanvas();
         canvas.clear(SK_ColorTRANSPARENT);
         SkAutoCanvasRestore restore(&canvas, true);
@@ -246,11 +250,12 @@ bool CheckTileViewportWork(std::ostream& output) {
         SkPixmap pixels;
         return surface->peekPixels(&pixels) && pixels.getColor(1, 1) == color(row, column) &&
                pixels.getColor(width - 1, height - 1) ==
-                   color(row + (height - 1) / (kSide * kScale),
-                         column + (width - 1) / (kSide * kScale));
+                   color(
+                       row + (height - 1) / (kSide * kScale),
+                       column + (width - 1) / (kSide * kScale));
     };
 
-    double      first  = 0;
+    double      first   = 0;
     std::size_t initial = 0;
     if (!draw(0, 0, first, initial)) {
         return false;
@@ -262,6 +267,10 @@ bool CheckTileViewportWork(std::ostream& output) {
         return false;
     }
     output << "Tile-aligned viewport draw callbacks " << initial << '\n';
+    // A 16x16-cell tile can conservatively visit a one-cell border in the spatial index.
+    if (initial > 18 * 18) {
+        return false;
+    }
     for (const bool changing : {false, true}) {
         std::array<double, kFrames>      elapsed{};
         std::array<std::size_t, kFrames> callbacks{};
@@ -872,7 +881,7 @@ bool CheckTileClipEdges(SkCanvas& canvas) {
         return false;
     }
     const auto bounds = SkRect::MakeXYWH(8, 16, 1568, 768);
-    const auto draw = [](SkCanvas& destination) {
+    const auto draw   = [](SkCanvas& destination) {
         destination.drawColor(SK_ColorBLUE);
         SkPaint paint;
         paint.setColor(SK_ColorGREEN);
@@ -882,10 +891,10 @@ bool CheckTileClipEdges(SkCanvas& canvas) {
     std::vector<SkColor> expected(actual.size());
     for (const bool antialias : {false, true}) {
         Detail::TileCache cache;
-        auto& cached = *target->getCanvas();
-        auto& direct = *reference->getCanvas();
-        const auto clip = antialias ? SkRect::MakeLTRB(32.25f, 24.25f, 160.75f, 151.75f)
-                                    : SkRect::MakeLTRB(32, 24, 160, 152);
+        auto&             cached = *target->getCanvas();
+        auto&             direct = *reference->getCanvas();
+        const auto        clip   = antialias ? SkRect::MakeLTRB(32.25f, 24.25f, 160.75f, 151.75f)
+                                             : SkRect::MakeLTRB(32, 24, 160, 152);
         for (auto* destination : {&cached, &direct}) {
             destination->clear(SK_ColorTRANSPARENT);
             destination->saveLayer(SkRect::MakeXYWH(4, 4, 180, 172), nullptr);
@@ -896,8 +905,8 @@ bool CheckTileClipEdges(SkCanvas& canvas) {
             destination->clipRect(bounds);
         }
         std::size_t recordedTiles = 0;
-        const bool drawn = cache.Draw(
-            cached, bounds, 1, [&](SkCanvas& recording, std::span<const SkRect> tiles) {
+        const bool  drawn =
+            cache.Draw(cached, bounds, 1, [&](SkCanvas& recording, std::span<const SkRect> tiles) {
                 recordedTiles = tiles.size();
                 draw(recording);
             });

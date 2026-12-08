@@ -175,7 +175,7 @@ private:
      * @param custom Borrowed blend factors and equations for CUSTOM mode.
      * @param alphaCoverage Whether fragment alpha controls multisample coverage.
      * @param normalOutput Whether the shader only evaluates the untextured normal material.
-     * @param extendedPbr Whether this draw requires optional PBR lobes or dispersion.
+     * @param materialVariant Cache offset identifying the fragment shader's material family.
      */
     void CreateRaster(
         VkRenderPass               renderPass,
@@ -201,7 +201,7 @@ private:
         const MaterialCustomBlend* custom        = nullptr,
         bool                       alphaCoverage = false,
         bool                       normalOutput  = false,
-        bool                       extendedPbr   = false);
+        unsigned                   materialVariant = 0);
 
     /**
      * @brief Select a cache slot for common mesh state or an alternate depth and face policy.
@@ -285,9 +285,9 @@ private:
     VkPipelineLayout layout_{VK_NULL_HANDLE};
 
     /**
-     * @brief Cache forward variants and sixteen untextured normal states for each raster format.
+     * @brief Cache common general and standard PBR forward pipelines per raster format.
      */
-    std::array<std::array<VkPipeline, 496>, raster_count_> pipelines_{};
+    std::array<std::array<std::array<VkPipeline, 496>, 2>, raster_count_> pipelines_{};
 
     /**
      * @brief Lazily retain alternate depth and face policies without expanding the dense cache.
