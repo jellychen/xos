@@ -30,6 +30,11 @@ struct GlesMeshInstanceBlock {
      * @brief Number of complete records with matching bytes in both copies.
      */
     std::size_t published_{};
+
+    /**
+     * @brief Allocated texture height, or zero for a uniform buffer or unallocated image.
+     */
+    std::size_t texture_rows_{};
 };
 
 }  // namespace XOS::Nerion::Detail

@@ -35,9 +35,10 @@ namespace XOS::Location {
 
 /**
  * @brief Start a request and deliver one result to a nonempty callback.
- * @details Native delivery can run on a worker thread. Browser delivery runs on the submitting
- *          event loop. Immediate errors and threadless host requests can complete inline.
- *          The callback owns its result and must handle any application exceptions itself.
+ * @details Native delivery can run on a worker thread. Browser system positioning delivers on the
+ * browser window thread. A custom browser source runs on the submitting event loop. Immediate
+ * errors and threadless host requests can complete inline. The callback owns its result and must
+ * handle any application exceptions itself.
  * @param callback Completion callback copied or moved into the request.
  * @param options Preferences copied for the request's lifetime.
  * @param stop Cancellation handle copied for the request's lifetime.

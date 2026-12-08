@@ -567,6 +567,17 @@ bool ChatDemo::CheckNativePerformance(
     std::array<double, kScrollSamples>       scrollWork{};
     std::array<double, kPlainSamples>        batchHeights{};
     std::array<double, kPlainSamples>        batchRefresh{};
+    constexpr std::array<std::string_view, 8> kDrawStages{
+        "surface acquisition", "surface clear and host entry", "layout and row realization",
+        "animation and frame update", "native child synchronization", "Skia scene paint",
+        "post-paint and host exit", "native submission"};
+    using FrameStageSamples = std::array<std::vector<double>, kDrawStages.size()>;
+    FrameStageSamples plainStages, batchStages, idleStages, mixedStages, resizeStages;
+    for (auto* samples : {&plainStages, &batchStages, &idleStages, &mixedStages, &resizeStages}) {
+        for (auto& values : *samples) {
+            values.reserve(kScrollSamples);
+        }
+    }
     std::array<double, kScrollSamples>       scrollTickWait{};
     std::array<double, kScrollSamples>       scrollTickDispatch{};
     std::array<double, kScrollSamples>       scrollNativeIntervals{};
@@ -857,8 +868,30 @@ bool ChatDemo::CheckNativePerformance(
     });
     const XOS::Common::ScopeExit disconnect([&]() noexcept {
         window.SetFrameSubmissionCallback({});
+        host.SetDrawTimingEnabled(false);
         app.CancelTimer(watchdog);
     });
+    host.SetDrawTimingEnabled(true);
+    const auto recordDrawStages = [&](const FrameSubmission& frame, FrameStageSamples& stages) {
+        const auto* draw = host.GetLastDrawTiming();
+        if (!draw || draw->started_ < frame.surface_ready_ || draw->ended_ > frame.draw_finished_) {
+            fail("host did not report timings for the submitted frame");
+            return false;
+        }
+        const std::array durations{
+            frame.surface_ready_ - frame.draw_started_,
+            draw->started_ - frame.surface_ready_,
+            draw->layout_,
+            draw->frame_update_,
+            draw->native_children_,
+            draw->paint_,
+            draw->finish_ + (frame.draw_finished_ - draw->ended_),
+            frame.submitted_ - frame.draw_finished_};
+        for (std::size_t stage = 0; stage < stages.size(); ++stage) {
+            stages[stage].push_back(Millis(durations[stage]));
+        }
+        return true;
+    };
     window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
         if (failed) {
             return;
@@ -932,6 +965,9 @@ bool ChatDemo::CheckNativePerformance(
             }
             if (scrollStep > kWarmupFrames) {
                 const auto sample       = scrollStep - kWarmupFrames - 1;
+                if (!recordDrawStages(frame, sample < kPlainSamples ? plainStages : batchStages)) {
+                    return;
+                }
                 scrollIntervals[sample] = Millis(frame.submitted_ - previousSubmission);
                 scrollLatency[sample]   = Millis(frame.submitted_ - requestStarted);
                 scrollAcquire[sample]   = Millis(frame.surface_ready_ - frame.draw_started_);
@@ -1004,6 +1040,9 @@ bool ChatDemo::CheckNativePerformance(
                 if (!sample) {
                     break;
                 }
+                if (!recordDrawStages(frame, idleStages)) {
+                    return;
+                }
                 idleKeyboard[editStep++] = *sample;
                 if (editStep == kEditSamples) {
                     phase              = Phase::EDIT_AND_SCROLL;
@@ -1023,6 +1062,9 @@ bool ChatDemo::CheckNativePerformance(
             }
             break;
         case Phase::EDIT_AND_SCROLL: {
+            if (!recordDrawStages(frame, mixedStages)) {
+                return;
+            }
             const auto interval = Millis(frame.submitted_ - previousSubmission);
             const auto listWork = Millis(scrollWorkFinished - requestStarted);
             const auto nativeInterval =
@@ -1058,6 +1100,9 @@ bool ChatDemo::CheckNativePerformance(
         }
         case Phase::RESIZE:
             if (requestedSize == SkISize::Make(metrics.pixel_width_, metrics.pixel_height_)) {
+                if (!recordDrawStages(frame, resizeStages)) {
+                    return;
+                }
                 requestedSize.reset();
                 resizeLatency[resizeStep] = Millis(frame.submitted_ - requestStarted);
                 resizeAcquire[resizeStep] = Millis(frame.surface_ready_ - frame.draw_started_);
@@ -1146,6 +1191,15 @@ bool ChatDemo::CheckNativePerformance(
             performancePassed = false;
         }
     };
+    const auto reportDrawStages = [&](std::string_view label, FrameStageSamples& stages) {
+        if (stages.front().empty()) {
+            return;
+        }
+        output << "Frame stages / " << label << '\n';
+        for (std::size_t stage = 0; stage < stages.size(); ++stage) {
+            ReportSamples(output, "  " + std::string(kDrawStages[stage]), stages[stage], period);
+        }
+    };
     output << std::fixed << std::setprecision(2) << GetBackendName(app.GetBackend())
            << " submissions, " << itemCount << " rows per list, " << initialMetrics.pixel_width_
            << 'x' << initialMetrics.pixel_height_ << " pixels at " << initialMetrics.scale_
@@ -1154,6 +1208,13 @@ bool ChatDemo::CheckNativePerformance(
            << "Model load: " << Millis(dataReady - loadStart)
            << " ms, load to first submit: " << firstFrame << " ms\n"
            << "Display-paced scroll frames: " << pacedScroll << '/' << kScrollSamples << '\n';
+    output << std::setprecision(3);
+    reportDrawStages("scroll", plainStages);
+    reportDrawStages("scroll and batch update", batchStages);
+    reportDrawStages("idle keyboard", idleStages);
+    reportDrawStages("scroll, batch update and keyboard", mixedStages);
+    reportDrawStages("continuous resize", resizeStages);
+    output << std::setprecision(2);
     ReportSamples(output, "Scroll wheel to submit", scrollLatency, period);
     ReportSamples(
         output,

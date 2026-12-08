@@ -7,6 +7,9 @@
 #define NXR_ANIMATION_MIXER_H
 
 #include "action.h"
+#include "event.h"
+
+#include <functional>
 
 namespace XOS::Nerion {
 
@@ -17,6 +20,11 @@ namespace XOS::Nerion {
  */
 class AnimationMixer final {
 public:
+
+    /**
+     * @brief Receives a borrowed playback event after the scene's blended pose is committed.
+     */
+    using EventCallback = std::function<void(const AnimationEvent&)>;
 
     /**
      * @brief Start an empty mixer with a timeline at zero.
@@ -51,6 +59,14 @@ public:
     [[nodiscard]] AnimationAction ClipAction(const std::shared_ptr<const AnimationClip>& clip);
 
     /**
+     * @brief Receive loop and completion events, or clear the callback with an empty function.
+     * @param callback Callback invoked on the thread calling Update. Copy an event to retain it.
+     * @details Callbacks can control actions or replace the callback. A replacement applies to
+     * later updates. Absolute seeks do not emit events.
+     */
+    void SetEventCallback(EventCallback callback);
+
+    /**
      * @brief Advance playback by a finite delta in seconds.
      * @param delta Elapsed seconds, which may be negative when seeking backward.
      */
@@ -58,7 +74,9 @@ public:
 
     /**
      * @brief Sample a specified mixer time immediately.
-     * @param time Finite seconds on the mixer timeline. Each action wraps at its clip duration.
+     * @param time Finite seconds on the mixer timeline. Each unpaused action applies its loop mode.
+     * @details A warped interval uses its continuous speed ramp for deterministic seeks.
+     * Seeking back into a finished action's interval samples that action again.
      */
     void SetTime(double time);
 
@@ -70,6 +88,11 @@ private:
      * @brief Runtime timeline and shared track bindings owned by this mixer.
      */
     std::shared_ptr<Detail::MixerState> state_;
+
+    /**
+     * @brief Holds a stable callback through dispatch even if it replaces itself.
+     */
+    std::shared_ptr<const EventCallback> event_callback_;
 };
 
 }  // namespace XOS::Nerion

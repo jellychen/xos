@@ -218,7 +218,7 @@ bool D3dLayeredRenderer::IsValid() const noexcept {
  * @param metrics Physical client dimensions.
  * @return Borrowed GPU backing held by the returned Skia surface, or null after failure.
  */
-sk_sp<SkSurface> D3dLayeredRenderer::Acquire(const WindowMetrics& metrics) {
+sk_sp<SkSurface> D3dLayeredRenderer::Acquire(WindowMetrics metrics) {
     auto&      state = *state_;
     const auto size  = SkISize::Make(metrics.pixel_width_, metrics.pixel_height_);
     if (!IsValid() || !state.Resize(size)) {

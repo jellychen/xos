@@ -10,6 +10,7 @@
 #include "include/core/SkSize.h"
 
 #include <memory>
+#include <optional>
 
 namespace XOS::UI {
 
@@ -41,6 +42,16 @@ struct AnchoredPopupState {
      * @brief Preferred logical popup size before placement and viewport clipping.
      */
     SkSize preferred_size_;
+
+    /**
+     * @brief Optional popup origin relative to the anchor's local coordinates.
+     */
+    std::optional<SkPoint> origin_;
+
+    /**
+     * @brief Whether this popup opens laterally beside a menu row.
+     */
+    bool beside_ = false;
 
     /**
      * @brief Current clipping and layout rectangle in window coordinates.

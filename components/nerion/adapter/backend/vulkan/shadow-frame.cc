@@ -130,6 +130,40 @@ void VulkanShadowFrame::ReserveAtlas(PixelSize extent, VkRenderPass renderPass) 
     vkDestroyFramebuffer(context_.device_, framebuffer_, nullptr);
     framebuffer_ = framebuffer;
     atlas_       = std::move(atlas);
+    // A larger image contains no reusable light-space depth and has no sampled layout yet.
+    depth_cache_.Invalidate();
+    depth_pending_ = false;
+}
+
+/**
+ * @brief Skip unchanged rigid depth with the slot's previous writes fenced or ordered in-recording.
+ * @param frame Compiled frame retaining the caster data.
+ * @param plan Light projections and raster inputs for the next shadowed view.
+ * @return True when to encode a render pass that clears and fills the atlas.
+ */
+bool VulkanShadowFrame::NeedsDepthPass(const Frame& frame, const ShadowPlan& plan) {
+    if (depth_cache_.MatchOrRemember(frame, plan)) {
+        return false;
+    }
+    depth_pending_ = true;
+    return true;
+}
+
+/**
+ * @brief Invalidate speculative contents before resetting an abandoned command buffer.
+ */
+void VulkanShadowFrame::DiscardUnsubmittedDepth() noexcept {
+    if (depth_pending_) {
+        depth_cache_.Invalidate();
+        depth_pending_ = false;
+    }
+}
+
+/**
+ * @brief Let the frame fence guard reuse in the next recording of this slot.
+ */
+void VulkanShadowFrame::CommitDepth() noexcept {
+    depth_pending_ = false;
 }
 
 /**

@@ -4,6 +4,7 @@
  */
 
 #include "ui/platform/application.h"
+#include "ui/platform/unicode.h"
 #include "ui/platform/window-options.h"
 #include "ui/view/base/element-group.h"
 #include "ui/view/base/element-host.h"
@@ -25,13 +26,19 @@ namespace XOS::UI {
 bool CheckWin32ImeSession();
 
 /**
+ * @brief Check character decoding independently of the focused editor.
+ * @return True when every message produces the expected UTF-16 text.
+ */
+bool CheckWin32CharacterInput();
+
+/**
  * @brief Send UTF-16 character messages through the production Win32 window procedure.
  * @param app Current Win32 test application.
  * @return True when partial characters stay within their original focus session.
  */
 bool CheckWin32Input(Application& app) {
     using namespace std::chrono_literals;
-    if (!CheckWin32ImeSession()) {
+    if (!CheckWin32ImeSession() || !CheckWin32CharacterInput()) {
         return false;
     }
     auto window = app.OpenWindow({.title_ = "NXR native text focus check"});
@@ -199,8 +206,57 @@ bool CheckWin32Input(Application& app) {
     SendMessageW(native, WM_CHAR, 'a', 0);
     SendMessageW(native, WM_KEYDOWN, VK_PROCESSKEY, 0);
     SendMessageW(native, WM_IME_CHAR, 0x4e2d, 0);
-    return GetFocus() == native &&
-           host->QueryTextInputState(TextInputQuery::TEXT).text_ == u"新文a中";
+    if (GetFocus() != native ||
+        host->QueryTextInputState(TextInputQuery::TEXT).text_ != u"新文a中" ||
+        !first->SetText("")) {
+        return false;
+    }
+
+    // An unfocused HWND can answer the capability probe without accepting text.
+    SetFocus(nullptr);
+    if (SendMessageW(native, WM_UNICHAR, UNICODE_NOCHAR, 0) != TRUE) {
+        return false;
+    }
+    SendMessageW(native, WM_UNICHAR, 0x1f600, 0);
+    SetFocus(native);
+    if (GetFocus() != native || !first->GetText().empty()) {
+        return false;
+    }
+
+    if (!first->SetAttribute("max-length", "2")) {
+        return false;
+    }
+    SendMessageW(native, WM_CHAR, 'a', 3);
+    if (first->GetText() != "aa" || !first->SetText("") ||
+        !first->SetAttribute("max-length", "32")) {
+        return false;
+    }
+
+    SendMessageW(native, WM_CHAR, 'a', 3);
+    SendMessageW(native, WM_CHAR, kHigh, 0);
+    SendMessageW(native, WM_CHAR, '\t', 0);
+    SendMessageW(native, WM_CHAR, kLow, 0);
+    SendMessageW(native, WM_CHAR, kHigh, 0);
+    SendMessageW(native, WM_UNICHAR, 0x1f642, 2);
+    SendMessageW(native, WM_CHAR, kLow, 0);
+    SendMessageW(native, WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(native, WM_CHAR, kHigh, 0);
+    SendMessageW(native, WM_IME_CHAR, kLow, 0);
+    SendMessageW(native, WM_IME_CHAR, kHigh, 0);
+    SendMessageW(native, WM_IME_CHAR, kLow, 0);
+    constexpr auto kExpected = u"aaa\U0001f642\U0001f642\U0001f600";
+    if (host->QueryTextInputState(TextInputQuery::TEXT).text_ != kExpected) {
+        return false;
+    }
+
+    // A listener can focus another editor before the rest of a repeated message is dispatched.
+    const auto move = first->AddEventListener("text-changed", EventPhase::TARGET, [&](ViewEvent&) {
+        static_cast<void>(second->RequestFocus());
+    });
+    SendMessageW(native, WM_CHAR, 'z', 3);
+    first->RemoveEventListener(move);
+    return first->GetText() == Detail::ToUtf8(std::u16string(kExpected) + u'z') &&
+           second->GetText() == "keep" && host->GetAccessibleFocus() == second;
 }
 
 }

@@ -20,9 +20,15 @@ struct RasterInstanceUpload {
     std::size_t influences_{};
 
     /**
-     * @brief Placements whose native records were created or changed.
+     * @brief Bytes created or changed in the packed records before any backend transfer.
      */
-    std::size_t modified_{};
+    std::size_t written_bytes_{};
+
+    /**
+     * @brief Half-open record range touched by the packer, empty when no bytes changed.
+     */
+    std::size_t first_changed_{};
+    std::size_t end_changed_{};
 };
 
 }  // namespace XOS::Nerion::Detail

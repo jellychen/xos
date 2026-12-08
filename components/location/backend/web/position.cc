@@ -39,13 +39,13 @@ struct BrowserRequest {
 /**
  * @brief Watch browser fixes until one is accepted or the request ends.
  * @param request Opaque pointer owned by the C++ completion bridge.
- * @param timeout Total wait in milliseconds.
+ * @param timeout Remaining wait in milliseconds, as measured on the browser thread.
  * @param maximumAge Age limit for cached fixes in milliseconds.
  * @param highAccuracy Nonzero to use the browser's high accuracy mode.
  */
 EM_JS(void, StartBrowserWatch, (BrowserRequest* request, int timeout, int maximumAge,
                                  int highAccuracy), {
-    const geo = globalThis.navigator?.geolocation;
+    let geo;
     let watcher;
     let deadline;
     let poll;
@@ -55,25 +55,29 @@ EM_JS(void, StartBrowserWatch, (BrowserRequest* request, int timeout, int maximu
             return;
         }
         finished = true;
-        if (watcher !== undefined) {
-            geo.clearWatch(watcher);
-        }
         clearTimeout(deadline);
         clearInterval(poll);
-        _XosLocationBrowserFinish(request, status);
+        try {
+            if (watcher !== undefined) {
+                geo.clearWatch(watcher);
+            }
+        } finally {
+            _XosLocationBrowserFinish(request, status);
+        }
     };
 
-    if (!geo) {
-        finish(globalThis.isSecureContext === false ? 1 : 4);
-        return;
-    }
-    deadline = setTimeout(() => finish(3), timeout);
-    poll = setInterval(() => {
-        if (_XosLocationBrowserIsCancelled(request)) {
-            finish(5);
-        }
-    }, 25);
     try {
+        geo = globalThis.navigator?.geolocation;
+        if (!geo) {
+            finish(globalThis.isSecureContext === false ? 1 : 4);
+            return;
+        }
+        deadline = setTimeout(() => finish(3), timeout);
+        poll = setInterval(() => {
+            if (!finished && _XosLocationBrowserIsCancelled(request)) {
+                finish(5);
+            }
+        }, 25);
         watcher = geo.watchPosition(({ coords: c, timestamp }) => {
             if (finished) {
                 return;
@@ -176,14 +180,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE int XosLocationBrowserReceive(
  */
 extern "C" EMSCRIPTEN_KEEPALIVE void XosLocationBrowserFinish(BrowserRequest* request, int status) {
     const std::unique_ptr<BrowserRequest> owned(request);
-    if (status == 0 && !owned->stop_.IsCancelled()) {
-        owned->callback_(PositionResult::Success(*owned->fix_));
-        return;
-    }
-
-    Error error = Error::PROVIDER_UNAVAILABLE;
+    Error                                 error = Error::PROVIDER_UNAVAILABLE;
     if (owned->stop_.IsCancelled()) {
         error = Error::CANCELLED;
+    } else if (Remaining(owned->deadline_).count() == 0) {
+        error = Error::TIMED_OUT;
+    } else if (status == 0 && owned->fix_) {
+        owned->callback_(PositionResult::Success(*owned->fix_));
+        return;
     } else {
         switch (status) {
         case 1:  error = Error::PERMISSION_DENIED; break;
@@ -193,6 +197,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void XosLocationBrowserFinish(BrowserRequest* re
         }
     }
     owned->callback_(PositionResult::Failure(error));
+}
+
+/**
+ * @brief Start watching after a worker has handed ownership to the main browser thread.
+ * @param request Owned request released after geolocation completion.
+ * @param maximumAge Maximum permitted cached age in milliseconds.
+ * @param highAccuracy Whether accurate positioning is preferred.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE void
+XosLocationStartBrowserWatch(BrowserRequest* request, int maximumAge, int highAccuracy) {
+    const auto wait = Remaining(request->deadline_);
+    if (request->stop_.IsCancelled() || wait.count() == 0) {
+        XosLocationBrowserFinish(request, request->stop_.IsCancelled() ? 5 : 3);
+        return;
+    }
+    StartBrowserWatch(request, static_cast<int>(wait.count()), maximumAge, highAccuracy);
 }
 
 /**
@@ -207,18 +227,20 @@ void GetBrowserPosition(
     const RequestOptions&   options,
     Deadline                deadline,
     const Cancellation&     stop) {
-    const auto wait = Remaining(deadline);
-    if (wait.count() == 0) {
-        callback(PositionResult::Failure(Error::TIMED_OUT));
-        return;
-    }
     auto request = std::make_unique<BrowserRequest>(
-        BrowserRequest{callback, stop, EarliestFix(options), deadline, {}});
-    StartBrowserWatch(
+        BrowserRequest{callback, stop, EarliestFix(options, deadline), deadline, {}});
+    const auto maximumAge   = static_cast<int>(options.maximum_age_.count());
+    const auto highAccuracy = static_cast<int>(options.high_accuracy_);
+#if defined(__EMSCRIPTEN_PTHREADS__)
+    // WorkerNavigator has no Geolocation API. Transfer ownership to the browser window.
+    MAIN_THREAD_ASYNC_EM_ASM(
+        { _XosLocationStartBrowserWatch($0, $1, $2); },
         request.release(),
-        static_cast<int>(wait.count()),
-        static_cast<int>(options.maximum_age_.count()),
-        options.high_accuracy_);
+        maximumAge,
+        highAccuracy);
+#else
+    XosLocationStartBrowserWatch(request.release(), maximumAge, highAccuracy);
+#endif
 }
 
 /**
@@ -281,12 +303,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void XosLocationBrowserStatus(
 void QueryBrowserStatus(const LocationStatusCallback& callback) {
     auto owned = std::make_unique<LocationStatusCallback>(callback);
     // clang-format off
-    EM_ASM({
+    MAIN_THREAD_ASYNC_EM_ASM({
+        let finished = false;
+        const finish = (permission) => {
+            if (finished) {
+                return;
+            }
+            finished = true;
+            clearTimeout(deadline);
+            _XosLocationBrowserStatus($0, permission);
+        };
+        const deadline = setTimeout(() => finish(0), 300);
         Promise.resolve().then(() => globalThis.navigator?.permissions?.query({name: 'geolocation'}))
             .then((result) => {
                 const code = {granted: 1, denied: 2, prompt: 3}[result?.state] ?? 0;
-                _XosLocationBrowserStatus($0, code);
-            }, () => _XosLocationBrowserStatus($0, 0));
+                finish(code);
+            }, () => finish(0));
     }, owned.release());
     // clang-format on
 }

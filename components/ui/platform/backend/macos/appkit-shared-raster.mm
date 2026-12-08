@@ -50,7 +50,6 @@ AppKitSharedRaster::~AppKitSharedRaster() {
  * @return Writable CPU drawable, or empty on the bitmap path or allocation failure.
  */
 sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque) {
-    constexpr std::size_t kSharedThreshold = 16 * 1024 * 1024;
     if (HasFrame()) {
         return {};
     }
@@ -60,8 +59,15 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque)
         kBGRA_8888_SkColorType,
         opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType,
         SkColorSpace::MakeSRGB());
-    const auto bytes = info.computeMinByteSize();
-    if (presentation_failed_ || info.isEmpty() || bytes < kSharedThreshold ||
+    // Keep the reusable bitmap path for frequent geometry changes in medium-sized windows.
+    // Large frames already benefit from sharing even when the drawable size changes every frame.
+    constexpr std::size_t kStableThreshold = 8 * 1024 * 1024;
+    constexpr std::size_t kResizeThreshold = 16 * 1024 * 1024;
+    const auto            size             = info.dimensions();
+    const bool            resize           = std::exchange(previous_size_, size) != size;
+    const auto            threshold        = resize ? kResizeThreshold : kStableThreshold;
+    const auto            bytes            = info.computeMinByteSize();
+    if (presentation_failed_ || info.isEmpty() || bytes < threshold ||
         SkImageInfo::ByteSizeOverflowed(bytes)) {
         pool_      = {};
         displayed_ = 0;
@@ -91,7 +97,17 @@ sk_sp<SkSurface> AppKitSharedRaster::Acquire(WindowMetrics metrics, bool opaque)
                 (__bridge NSString*)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA),
                 (__bridge NSString*)kIOSurfaceColorSpace : colorSpace,
             };
-            const auto backing = IOSurfaceCreate((__bridge CFDictionaryRef)properties);
+            IOSurfaceRef backing = nullptr;
+#if defined(__aarch64__)
+            // The CPU blends into these pixels before Core Animation reads them. On Apple
+            // Silicon write-through improves this read/modify/write workload.
+            NSMutableDictionary* cached = [properties mutableCopy];
+            cached[(__bridge NSString*)kIOSurfaceCacheMode] = @(kIOSurfaceMapWriteThruCache);
+            backing = IOSurfaceCreate((__bridge CFDictionaryRef)cached);
+#endif
+            if (!backing) {
+                backing = IOSurfaceCreate((__bridge CFDictionaryRef)properties);
+            }
             if (!backing) {
                 return {};
             }

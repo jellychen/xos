@@ -121,7 +121,12 @@ wl_proxy* MakePositioner(wl_proxy* shell, const ToolPopupPlacement& placement) {
     const auto              anchor       = placement.anchor_.roundOut();
     constexpr std::uint32_t kBottomLeft  = 6;
     constexpr std::uint32_t kBottomRight = 8;
-    constexpr std::uint32_t kConstraints = 1u | 2u | 8u | 16u | 32u;
+    constexpr std::uint32_t kTopLeft = 5;
+    constexpr std::uint32_t kTopRight = 7;
+    constexpr std::uint32_t kSlide = 1u | 2u;
+    constexpr std::uint32_t kResize = 16u | 32u;
+    constexpr std::uint32_t kFlipX = 4u;
+    constexpr std::uint32_t kFlipY = 8u;
     wl_proxy_marshal_flags(
         positioner,
         1,
@@ -140,11 +145,14 @@ wl_proxy* MakePositioner(wl_proxy* shell, const ToolPopupPlacement& placement) {
         anchor.top(),
         std::max(1, anchor.width()),
         std::max(1, anchor.height()));
-    wl_proxy_marshal_flags(
-        positioner, 3, nullptr, 3, 0, placement.align_right_ ? kBottomRight : kBottomLeft);
+    const auto edge = placement.beside_
+                          ? (placement.align_right_ ? kTopLeft : kTopRight)
+                          : (placement.align_right_ ? kBottomRight : kBottomLeft);
+    wl_proxy_marshal_flags(positioner, 3, nullptr, 3, 0, edge);
     wl_proxy_marshal_flags(
         positioner, 4, nullptr, 3, 0, placement.align_right_ ? kBottomLeft : kBottomRight);
-    wl_proxy_marshal_flags(positioner, 5, nullptr, 3, 0, kConstraints);
+    wl_proxy_marshal_flags(
+        positioner, 5, nullptr, 3, 0, kSlide | kResize | (placement.beside_ ? kFlipX : kFlipY));
     wl_proxy_marshal_flags(positioner, 7, nullptr, 3, 0);
     return positioner;
 }

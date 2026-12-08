@@ -7,6 +7,7 @@
 #define NXR_ADAPTER_BACKEND_GLES_LIT_PROGRAM_H
 
 #include "api.h"
+#include "../../lit-material-binding.h"
 
 namespace XOS::Nerion::Detail {
 
@@ -30,6 +31,11 @@ struct GlesLitProgram {
     GLint transform_{};
 
     /**
+     * @brief Subpixel clip offset for native instance records.
+     */
+    GLint instance_clip_shift_{-1};
+
+    /**
      * @brief Mesh local-to-world transform.
      */
     GLint model_{};
@@ -43,6 +49,11 @@ struct GlesLitProgram {
      * @brief Packed material array or the normal-color shader's opacity and flat shading controls.
      */
     GLint material_{};
+
+    /**
+     * @brief Default uniforms belong to this program and survive binding another program.
+     */
+    mutable LitMaterialBinding bound_material_;
 
     /**
      * @brief Whether a draw uses skin joint matrices.

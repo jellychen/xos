@@ -9,6 +9,8 @@
 #include "buffer.h"
 #include "../../frame.h"
 
+#include <array>
+
 namespace XOS::Nerion::Detail {
 
 class VulkanDeformationFrame;
@@ -99,6 +101,11 @@ private:
      * @brief Native storage guarded by the slot's fence, including between windowed submissions.
      */
     std::unique_ptr<VulkanBuffer> buffer_;
+
+    /**
+     * @brief Complete previous material interval in this slot, as an inclusive start and exclusive end.
+     */
+    std::array<VkDeviceSize, 2> material_range_{};
 
     /**
      * @brief Offset for each lit packet within the buffer.

@@ -5,8 +5,10 @@
 
 #include "../../../../common/diagnostics/check.h"
 #include "../../../../common/types/result.h"
+#include "../../../../common/types/value.h"
 
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -29,9 +31,19 @@ void TestResult() {
     }
 
     // A result can transfer a unique resource while retaining its success tag.
-    auto owned   = XOS::Common::Result<std::unique_ptr<int>, int>::Success(std::make_unique<int>(11));
+    auto owned = XOS::Common::Result<std::unique_ptr<int>, int>::Success(std::make_unique<int>(11));
     auto pointer = std::move(owned).GetValue();
     CHECK(owned && !owned.GetValue() && *pointer == 11);
+
+    CHECK(Value().IsNull());
+    const Value empty("");
+    CHECK(empty.GetScalar<std::string>() && empty.GetScalar<std::string>()->empty());
+    const char* missing = nullptr;
+    try {
+        static_cast<void>(Value(missing));
+        CHECK(false);
+    } catch (const std::invalid_argument&) {
+    }
 }
 
 }  // namespace XOS::Common::Tests

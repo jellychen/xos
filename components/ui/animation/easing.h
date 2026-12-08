@@ -69,11 +69,32 @@ public:
         double naturalCycles) noexcept;
 
     /**
+     * @brief Build a spring with a fast response and a small overshoot for interaction feedback.
+     * @return Prepared spring suitable for short state transitions.
+     */
+    [[nodiscard]] static Easing InteractiveSpring() noexcept;
+
+    /**
+     * @brief Determine whether the curve accepts an incoming velocity.
+     * @return True for damped springs.
+     */
+    [[nodiscard]] bool IsSpring() const noexcept;
+
+    /**
      * @brief Evaluate the curve at normalized time.
      * @param time Normalized input, clamped to the duration.
      * @return Eased progress, which may overshoot for custom curves.
      */
     [[nodiscard]] double Evaluate(double time) const noexcept;
+
+    /**
+     * @brief Evaluate progress and optionally sample how much incoming spring velocity to add.
+     * @param time Normalized input, clamped to the duration.
+     * @param velocityWeight Receives the multiplier for velocity per normalized duration, or null.
+     *                       Bézier curves write zero.
+     * @return Eased progress, which may overshoot.
+     */
+    [[nodiscard]] double Evaluate(double time, double* velocityWeight) const noexcept;
 
 private:
 

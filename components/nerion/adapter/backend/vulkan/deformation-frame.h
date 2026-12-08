@@ -11,6 +11,7 @@
 #include "deformed-draw.h"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -50,13 +51,18 @@ public:
     void Prepare(std::span<const Draw> draws, VkDescriptorSetLayout layout, MeshInstanceStats& stats);
 
     /**
-     * @brief Append the palette and active morphs and retain their immutable attribute streams.
+     * @brief Populate a planned pose range and retain its immutable attribute streams.
      */
     void Set(
         std::size_t                          index,
         const Draw&                          draw,
         const std::shared_ptr<VulkanBuffer>& streams,
         std::uint32_t                        skinOffset);
+
+    /**
+     * @brief Publish all bindings before recording graphics commands from this prepared slot.
+     */
+    void CommitBindings() noexcept;
 
     /**
      * @brief Resolve both independent and inherited draws to their one prepared snapshot.
@@ -87,13 +93,15 @@ public:
      * @return Native count, or one when the frame storage limit required individual draws.
      */
     [[nodiscard]] std::size_t InstanceCount(std::size_t first, std::size_t end) const noexcept {
-        return instance_counts_.empty() || !instance_counts_[first]
-            ? 1 : std::min<std::size_t>(instance_counts_[first], end - first);
+        return first >= instance_counts_.size() || !instance_counts_[first]
+                   ? 1
+                   : std::min<std::size_t>(instance_counts_[first], end - first);
     }
 
     /**
      * @brief Borrow the instance buffer's descriptor and the geometry's deltas when needed.
      * @param index First placement of a submitted batch or a slice of that batch.
+     * @pre InstanceCount() returned more than one for this command.
      */
     [[nodiscard]] VkDescriptorSet InstanceDescriptor(std::size_t index) const noexcept;
 
@@ -101,12 +109,29 @@ public:
      * @brief Read the vector offset of a placement in the frame's storage buffer.
      * @param index Draw index in a prepared compatible batch.
      * @return Starting offset in sixteen-byte vectors.
+     * @pre InstanceCount() returned more than one for this command.
      */
     [[nodiscard]] std::uint32_t InstanceOffset(std::size_t index) const noexcept {
         return instance_offsets_[index];
     }
 
 private:
+
+    /**
+     * @brief Keep previously allocated native handles until this fenced slot needs more sets.
+     * @param count Number of pose and instance descriptors needed by this frame.
+     * @param layout Layout expected by the receiving scene shaders.
+     */
+    void ReserveDescriptors(std::uint32_t count, VkDescriptorSetLayout layout);
+
+    /**
+     * @brief Stage one pair of storage bindings for the slot's batched descriptor update.
+     * @param descriptor Set owned by this slot's descriptor pool.
+     * @param buffers Immutable geometry deltas and mutable pose or instance storage.
+     */
+    void QueueBindings(
+        VkDescriptorSet                              descriptor,
+        const std::array<VkDescriptorBufferInfo, 2>& buffers);
 
     /**
      * @brief Parent queue device.
@@ -129,9 +154,17 @@ private:
     VkDescriptorPool pool_{};
 
     /**
-     * @brief Number of active descriptors supported without pool growth.
+     * @brief Native handles and their layout, retained across frames that reuse this slot.
      */
-    std::uint32_t capacity_{};
+    VkDescriptorSetLayout descriptor_layout_{};
+    std::vector<VkDescriptorSet> descriptors_;
+
+    /**
+     * @brief Storage descriptor records queued for one driver call after all poses are written.
+     * @details The parallel vectors have the same index. Buffer pointers are set at commit.
+     */
+    std::vector<VkDescriptorBufferInfo> binding_buffers_;
+    std::vector<VkWriteDescriptorSet>   binding_writes_;
 
     /**
      * @brief Host-coherent storage for pose data followed by rigid raster instances.
@@ -150,19 +183,18 @@ private:
     std::vector<std::byte> instance_mirror_;
 
     /**
-     * @brief Number of bytes written into the mapped buffer for the current frame.
-     */
-    std::size_t written_{};
-
-    /**
-     * @brief Per-draw retained bindings in the order scheduled by the compositor.
+     * @brief Per-draw retained pose bindings, allocated only if a packet has a pose.
      */
     std::vector<VulkanDeformedDraw> draws_;
 
     /**
-     * @brief Storage-buffer descriptor and vector offsets for all rigid placements in the slot.
+     * @brief Storage-buffer descriptor for instanced batches without active Morphs.
      */
     VkDescriptorSet instances_{};
+
+    /**
+     * @brief Record offsets indexed by packet up to the last accepted batch.
+     */
     std::vector<std::uint32_t> instance_offsets_;
 
     /**

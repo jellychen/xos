@@ -5,7 +5,6 @@
 
 #include "x11-visual.h"
 
-#include <algorithm>
 #include <cstdlib>
 #include <memory>
 
@@ -36,13 +35,9 @@ xcb_render_pictformat_t FindArgbPictureFormat(
  * @brief Find a screen-local visual that keeps the high byte for alpha.
  * @param connection Native XCB connection that owns the screen.
  * @param screen Screen whose root will parent the new drawable.
- * @param preferred Drawable IDs supported by EGL window configurations.
  * @return Chosen visual ID or XCB_NONE.
  */
-xcb_visualid_t FindArgbVisual(
-    xcb_connection_t*       connection,
-    const xcb_screen_t&     screen,
-    std::span<const EGLint> preferred) {
+xcb_visualid_t FindArgbVisual(xcb_connection_t* connection, const xcb_screen_t& screen) {
     const auto* setup  = xcb_get_setup(connection);
     bool        packed = false;
     for (auto it = xcb_setup_pixmap_formats_iterator(setup); it.rem; xcb_format_next(&it)) {
@@ -73,7 +68,6 @@ xcb_visualid_t FindArgbVisual(
     if (!coreScreen.rem || !renderScreen.rem) {
         return XCB_NONE;
     }
-    xcb_visualid_t fallback = XCB_NONE;
     for (auto depth = xcb_render_pictscreen_depths_iterator(renderScreen.data); depth.rem;
          xcb_render_pictdepth_next(&depth)) {
         if (depth.data->depth != 32) {
@@ -82,17 +76,11 @@ xcb_visualid_t FindArgbVisual(
         for (auto visual = xcb_render_pictdepth_visuals_iterator(depth.data); visual.rem;
              xcb_render_pictvisual_next(&visual)) {
             if (visual.data->format == argb) {
-                const auto id = visual.data->visual;
-                if (std::ranges::find(preferred, static_cast<EGLint>(id)) != preferred.end()) {
-                    return id;
-                }
-                if (!fallback) {
-                    fallback = id;
-                }
+                return visual.data->visual;
             }
         }
     }
-    return fallback;
+    return XCB_NONE;
 }
 
 }

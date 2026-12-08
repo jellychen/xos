@@ -581,7 +581,7 @@ VkPipeline CreateMeshRaster(
 /**
  * @brief Select a depth pipeline for the caster's coverage, deformation and culling.
  * @param caster Coverage and face settings of the mesh in the light-space pass.
- * @param lit Whether the draw uses the scene lighting inputs.
+ * @param lit Whether the draw needs the forward surface shader for its silhouette.
  * @param deformed Whether vertex deformation is enabled for the draw.
  * @param texturedMask Whether a basic cutout reads its base color map.
  * @param vertexColors Whether a cutout reads interpolated vertex alpha.
@@ -630,15 +630,40 @@ void PackBasicCoverage(VulkanMeshPush& push, const Draw& draw, float threshold) 
 }
 
 /**
- * @brief Bind a shared geometry allocation before one or more draws of the same mesh.
+ * @brief Mesh input bindings known to be current in one render pass.
+ * @details The frame slot owns both buffers. Reset after binding a non-mesh vertex layout.
+ */
+struct VulkanMeshBinding {
+    /**
+     * @brief Allocation that determines the mesh vertex streams and original index offset.
+     */
+    const VulkanBuffer* geometry_{};
+
+    /**
+     * @brief Optional alternate index allocation for the bound mesh.
+     */
+    const VulkanBuffer* wireframe_{};
+};
+
+/**
+ * @brief Bind a mesh's immutable streams when they differ from the last mesh draw.
  * @param commands Native command recording context for the current frame.
+ * @param binding Current input bindings in this pass.
  * @param draw Recorded draw item to encode.
- * @param buffer Buffer that stores input or output data for the operation.
+ * @param buffer Mesh allocation containing the original geometry and indices.
  * @param wireframe Alternate element-only buffer, or null for the original topology.
  */
 void BindMesh(
-    VkCommandBuffer commands, const Draw& draw, const VulkanBuffer& buffer,
+    VkCommandBuffer     commands,
+    VulkanMeshBinding&  binding,
+    const Draw&         draw,
+    const VulkanBuffer& buffer,
     const VulkanBuffer* wireframe = nullptr) {
+    // Draw range and pipeline changes preserve the immutable vertex and index layout.
+    if (binding.geometry_ == &buffer && binding.wireframe_ == wireframe) {
+        return;
+    }
+
     // Missing channels use a safe in-range binding. The shader substitutes zero coordinates
     // when the geometry has no auxiliary stream.
     const auto& geometry     = *draw.geometry_;
@@ -660,6 +685,7 @@ void BindMesh(
             draw.geometry_->Vertices().size_bytes(),
             VK_INDEX_TYPE_UINT32);
     }
+    binding = {&buffer, wireframe};
 }
 
 /**
@@ -671,8 +697,11 @@ void BindMesh(
  * @param wireframe Bound alternate element buffer, or null for the original geometry.
  */
 void DrawMesh(
-    const VulkanFrameSlot& slot, std::size_t index, const Draw& draw, std::uint32_t instances = 1,
-    const VulkanBuffer* wireframe = nullptr) {
+    const VulkanFrameSlot& slot,
+    std::size_t            index,
+    const Draw&            draw,
+    std::uint32_t          instances = 1,
+    const VulkanBuffer*    wireframe = nullptr) {
     const auto commands = slot.commands_;
     const auto range = draw.NativeRange(wireframe != nullptr);
     if (!wireframe && draw.geometry_->Indices().empty()) {
@@ -684,12 +713,15 @@ void DrawMesh(
         return;
     }
     // The existing strip pipeline renders the last-to-first edge from two original indices.
-    // Restore the main buffer for additional faces that reuse the vertex bindings.
+    // Restore the tracked index binding for following draws that reuse these streams.
     const auto offset = (slot.loop_offsets_[index] - 1) * 2 * sizeof(std::uint32_t);
     vkCmdBindIndexBuffer(commands, slot.loop_closures_->buffer_, offset, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(commands, 2, instances, 0, 0, 0);
-    vkCmdBindIndexBuffer(commands, slot.geometry_[index]->buffer_,
-                         draw.geometry_->Vertices().size_bytes(), VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(
+        commands,
+        wireframe ? wireframe->buffer_ : slot.geometry_[index]->buffer_,
+        wireframe ? 0 : draw.geometry_->Vertices().size_bytes(),
+        VK_INDEX_TYPE_UINT32);
 }
 
 /**
@@ -1479,7 +1511,7 @@ VkRenderPass VulkanScenePipeline::PrepareShadowRaster(const Frame& frame, const 
         const bool       clipped = plan.Clipping(casterIndex) != 0;
         const auto&      draw = frame.draws_[index];
         const ShadowDraw caster{draw};
-        const bool       lit          = draw.Material().UsesSurfaceShader();
+        const bool       lit          = caster.NeedsSurfaceShader(draw);
         const bool       deformed     = !draw.Palette().empty() || !draw.Morph().empty();
         const bool       texturedMask = !lit && caster.alpha_mask_ && draw.Material().map_;
         const bool       vertexColors = caster.alpha_mask_ && !draw.geometry_->Colors().empty();
@@ -1488,8 +1520,8 @@ VkRenderPass VulkanScenePipeline::PrepareShadowRaster(const Frame& frame, const 
         if (pipeline) {
             continue;
         }
-        // The depth pass reuses the exact lit vertex path for displaced, skinned and morphed
-        // casters. Only alpha cutouts and clipped casters need a fragment stage.
+        // Rigid surfaces without displacement or a cutout transform only their positions.
+        // Other surface casters retain the forward vertex stage and its material layout.
         using ShaderWords = std::span<const std::uint32_t>;
         const auto vertex =
             lit ? litVertices[vertexColors][deformed]
@@ -1611,6 +1643,7 @@ void VulkanScenePipeline::Reset() noexcept {
 /**
  * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
  * @param geometry Geometry containing the vertices and attribute streams needed by the operation.
+ * @param endpointsOnly Whether the stroke uses only a compact endpoint stream.
  * @return Reference to the cache entry that owns the vertex and index allocation.
  */
 const std::shared_ptr<VulkanBuffer>& VulkanScenePipeline::GeometryBuffer(
@@ -1710,39 +1743,48 @@ const std::shared_ptr<VulkanBuffer>& VulkanScenePipeline::DeformationBuffer(
  * @param slot Fenced frame slot that retains vertex, index and deformation resources.
  */
 void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
-    auto& retained    = slot.geometry_;
     auto& deformation = slot.deformation_;
+    // The slot's fence protects its previous submission. Drop borrowed entries before owners.
+    slot.geometry_.clear();
+    slot.wireframes_.clear();
+    slot.line_endpoints_.clear();
+    slot.geometry_owners_.clear();
+    slot.loop_offsets_.clear();
     std::erase_if(geometry_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(line_endpoints_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(wireframes_, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(deformation_, [](const auto& entry) { return entry.first.expired(); });
-    retained.clear();
-    retained.reserve(frame.draws_.size());
-    slot.wireframes_.clear();
-    slot.line_endpoints_.clear();
-    slot.loop_offsets_.clear();
+    slot.geometry_.reserve(frame.draws_.size());
+    const auto Retain = [&](const std::shared_ptr<VulkanBuffer>& buffer) {
+        return slot.geometry_owners_.emplace_back(buffer).get();
+    };
     std::vector<std::array<std::uint32_t, 2>> closures;
     const bool hasGuides = std::ranges::any_of(frame.passes_, [](const auto& operation) {
         const auto* pass = std::get_if<DrawPass>(&operation);
         return pass && pass->screen_lighting_;
     });
-    const Geometry* previousGeometry = nullptr;
-    bool            previousEndpoints = false;
-    // Retain a GPU buffer for each ordered packet so the slot's fence protects even removed scene
-    // objects.
+    // Keep native variants of the current geometry while consecutive draws share their source.
+    const Geometry*     previousGeometry = nullptr;
+    const VulkanBuffer* full             = nullptr;
+    const VulkanBuffer* endpoints        = nullptr;
+    const VulkanBuffer* edges            = nullptr;
     for (std::size_t index = 0; index < frame.draws_.size(); ++index) {
         const auto& draw = frame.draws_[index];
-        const bool  quad =
+        if (draw.geometry_.get() != previousGeometry) {
+            previousGeometry = draw.geometry_.get();
+            full             = nullptr;
+            endpoints        = nullptr;
+            edges            = nullptr;
+        }
+        const bool quad =
             !draw.geometry_->WideLineSegments().empty() && WideLineUsesIndependentQuad(draw);
         const bool endpointsOnly = quad && !hasGuides;
-        if (draw.geometry_.get() == previousGeometry && endpointsOnly == previousEndpoints) {
-            // Adjacent placements keep the same allocation alive without probing the cache again.
-            retained.push_back(retained.back());
-        } else {
-            retained.push_back(GeometryBuffer(draw.geometry_, endpointsOnly));
-            previousGeometry = draw.geometry_.get();
-            previousEndpoints = endpointsOnly;
+        auto&      primary       = endpointsOnly ? endpoints : full;
+        if (!primary) {
+            primary = Retain(GeometryBuffer(draw.geometry_, endpointsOnly));
         }
+        // Each packet still has direct lookup, while repeated native buffers need no refcount work.
+        slot.geometry_.push_back(primary);
         if (const auto edge = draw.LoopClosure()) {
             if (slot.loop_offsets_.empty()) {
                 slot.loop_offsets_.resize(frame.draws_.size());
@@ -1755,14 +1797,20 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
             if (slot.line_endpoints_.empty()) {
                 slot.line_endpoints_.resize(frame.draws_.size());
             }
-            slot.line_endpoints_[index] = GeometryBuffer(draw.geometry_, true);
+            if (!endpoints) {
+                endpoints = Retain(GeometryBuffer(draw.geometry_, true));
+            }
+            slot.line_endpoints_[index] = endpoints;
         }
         if (draw.Wireframe()) {
             // Do not create per-draw edge entries in a frame containing only ordinary topology.
             if (slot.wireframes_.empty()) {
                 slot.wireframes_.resize(frame.draws_.size());
             }
-            slot.wireframes_[index] = WireframeBuffer(draw.geometry_);
+            if (!edges) {
+                edges = Retain(WireframeBuffer(draw.geometry_));
+            }
+            slot.wireframes_[index] = edges;
         }
     }
     if (!closures.empty()) {
@@ -1793,6 +1841,7 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
                     static_cast<std::uint32_t>(texels));
             }
         }
+        deformation->CommitBindings();
     }
 }
 
@@ -1875,6 +1924,8 @@ void VulkanScenePipeline::Draw(
     VkPipelineLayout currentLayout{};
     VkDescriptorSet  boundTexture{};
     bool             boundSceneInputs{};
+    // Mesh bindings are local to this render pass, including across pipeline changes.
+    VulkanMeshBinding                   meshBinding;
     RasterDepthBias  boundBias;
     std::optional<std::array<float, 4>> boundBlend;
     // Keep pipeline binds local to the command stream, including consecutive face commands.
@@ -1914,11 +1965,12 @@ void VulkanScenePipeline::Draw(
         if (captureBackface && !draw.CapturesTransmissionBackface()) {
             continue;
         }
-        const auto& buffer   = slot.geometry_[index];
-        const auto* animated = deformation ? deformation->At(index) : nullptr;
-        const auto  texture  = draw.reflection_ ? slot.planar_->At(*draw.reflection_)
-                                               : textures ? textures->At(index) : VK_NULL_HANDLE;
-        const bool splitFaces = !captureBackface && draw.SplitsTransparentFaces();
+        const auto* buffer     = slot.geometry_[index];
+        const auto* animated   = deformation ? deformation->At(index) : nullptr;
+        const auto  texture    = draw.reflection_ ? slot.planar_->At(*draw.reflection_)
+                                 : textures       ? textures->At(index)
+                                                  : VK_NULL_HANDLE;
+        const bool  splitFaces = !captureBackface && draw.SplitsTransparentFaces();
         const auto side       = captureBackface ? MaterialSide::BACK : draw.RasterSide();
         const bool backFaces  = side == MaterialSide::BACK;
         const auto bias       = draw.DepthBias();
@@ -1960,7 +2012,7 @@ void VulkanScenePipeline::Draw(
                 {fade.range_, fade.inverse_far_, pass.clip_shift_.x, pass.clip_shift_.y}
             };
             vkCmdPushConstants(commands, depth_mirror_layout_, meshStages, 0, sizeof(push), &push);
-            BindMesh(commands, draw, *buffer);
+            BindMesh(commands, meshBinding, draw, *buffer);
             DrawMesh(slot, index, draw);
             if (splitFaces) {
                 bindPipeline(AttachmentPipeline(
@@ -1984,6 +2036,8 @@ void VulkanScenePipeline::Draw(
             vkCmdPushConstants(commands, layout_, meshStages, 0, sizeof(controls), &controls);
             constexpr VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(commands, 0, 1, &buffer->buffer_, &offset);
+            // The instance stream has replaced mesh vertex binding zero.
+            meshBinding = {};
             vkCmdDraw(commands, 4, static_cast<std::uint32_t>(gaussians.size()), 0, 0);
             continue;
         }
@@ -2003,12 +2057,18 @@ void VulkanScenePipeline::Draw(
                 boundSceneInputs = false;
             }
             const auto controls = MakeWideLineUniforms(
-                draw, pass, size, frame.lighting_[pass.lighting_], target.samples_ == VK_SAMPLE_COUNT_1_BIT);
+                draw,
+                pass,
+                size,
+                frame.lighting_[pass.lighting_],
+                target.samples_ == VK_SAMPLE_COUNT_1_BIT);
             vkCmdPushConstants(commands, layout_, meshStages, 0, sizeof(controls), &controls);
             constexpr VkDeviceSize offset = 0;
-            const auto&            endpointBuffer =
+            const auto*            endpointBuffer =
                 quad && !slot.line_endpoints_.empty() ? slot.line_endpoints_[index] : buffer;
             vkCmdBindVertexBuffers(commands, 0, 1, &endpointBuffer->buffer_, &offset);
+            // Stroke instances share binding zero with ordinary mesh vertices.
+            meshBinding         = {};
             const auto vertices = WideLineVertexCount(controls);
             draw.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
                 vkCmdDraw(commands, vertices, count, 0, first);
@@ -2063,6 +2123,8 @@ void VulkanScenePipeline::Draw(
                 1 + unsigned(HasPointMapCoordinates(draw)),
                 buffers.data(),
                 offsets.data());
+            // Point position and UV streams occupy the mesh input slots.
+            meshBinding = {};
             draw.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
                 if (native) {
                     vkCmdDraw(commands, count, 1, first, 0);
@@ -2084,8 +2146,8 @@ void VulkanScenePipeline::Draw(
         const bool  deformed        = !instanced && animated != nullptr;
         const bool  normalOutput    = draw.UsesUntexturedNormalOutput(guideMode != 0, deformed);
         const auto  materialVariant = MaterialVariant(draw.Material());
-        const auto* wireframe = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index].get();
-        const auto  variant   = Variant(
+        const auto* wireframe       = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index];
+        const auto  variant         = Variant(
                                  deformed,
                                  texture != VK_NULL_HANDLE,
                                  lit,
@@ -2173,7 +2235,7 @@ void VulkanScenePipeline::Draw(
             boundSceneInputs = true;
         }
         vkCmdPushConstants(commands, layout, meshStages, 0, sizeof(push), &push);
-        BindMesh(commands, draw, *buffer, wireframe);
+        BindMesh(commands, meshBinding, draw, *buffer, wireframe);
         const auto count = static_cast<std::uint32_t>(instanceCount);
         DrawMesh(slot, index, draw, count, wireframe);
         if (splitFaces) {
@@ -2228,15 +2290,22 @@ void VulkanScenePipeline::DrawShadows(
             0,
             1};
     }
-    const auto setTile = [&](unsigned face) {
-        vkCmdSetViewport(commands, 0, 1, &viewports[face]);
-        vkCmdSetScissor(commands, 0, 1, &scissors[face]);
+    // Keep dynamic raster state when consecutive casters use the same atlas tile.
+    auto       boundTile = plan.faces_;
+    const auto setTile   = [&](unsigned face) {
+        if (boundTile != face) {
+            vkCmdSetViewport(commands, 0, 1, &viewports[face]);
+            vkCmdSetScissor(commands, 0, 1, &scissors[face]);
+            boundTile = face;
+        }
     };
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    if (plan.faces_ == 1) {
-        setTile(0);
-    }
-    VkPipeline current{};
+    VkPipeline        current{};
+    VulkanMeshBinding meshBinding;
+    // Descriptor bindings persist across casters until the graphics layout changes.
+    VkPipelineLayout currentLayout{};
+    VkDescriptorSet  boundPose{};
+    VkDescriptorSet  boundMaterial{};
     // Reuse each caster's geometry and descriptors for every face, including point-light cubes.
     for (std::size_t casterIndex = 0; casterIndex < plan.casters_.size(); ++casterIndex) {
         const auto       index    = plan.casters_[casterIndex];
@@ -2244,7 +2313,7 @@ void VulkanScenePipeline::DrawShadows(
         const auto&      draw     = frame.draws_[index];
         const auto*      animated = slot.deformation_ ? slot.deformation_->At(index) : nullptr;
         const ShadowDraw caster{draw};
-        const bool       lit          = draw.Material().UsesSurfaceShader();
+        const bool       lit          = caster.NeedsSurfaceShader(draw);
         const bool       texturedMask = !lit && caster.alpha_mask_ && draw.Material().map_;
         const bool       vertexColors = caster.alpha_mask_ && !draw.geometry_->Colors().empty();
         const auto       pipeline     = shadow_pipelines_[ShadowVariant(
@@ -2256,23 +2325,35 @@ void VulkanScenePipeline::DrawShadows(
             vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             current = pipeline;
         }
+        if (layout != currentLayout) {
+            // A different silhouette variant can repurpose the same descriptor set numbers.
+            currentLayout = layout;
+            boundPose     = VK_NULL_HANDLE;
+            boundMaterial = VK_NULL_HANDLE;
+        }
         VulkanMeshPush push{Matrix{1}, draw.MaterialColor()};
         if (animated) {
-            vkCmdBindDescriptorSets(
-                commands,
-                VK_PIPELINE_BIND_POINT_GRAPHICS,
-                layout,
-                0,
-                1,
-                &animated->descriptor_,
-                0,
-                nullptr);
+            if (boundPose != animated->descriptor_) {
+                vkCmdBindDescriptorSets(
+                    commands,
+                    VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    layout,
+                    0,
+                    1,
+                    &animated->descriptor_,
+                    0,
+                    nullptr);
+                boundPose = animated->descriptor_;
+            }
             push.deformation_ = animated->offsets_;
         }
         if (lit || texturedMask) {
             const auto material = slot.textures_->At(index);
-            vkCmdBindDescriptorSets(
-                commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &material, 0, nullptr);
+            if (boundMaterial != material) {
+                vkCmdBindDescriptorSets(
+                    commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &material, 0, nullptr);
+                boundMaterial = material;
+            }
         }
         if (caster.alpha_mask_) {
             if (lit) {
@@ -2283,14 +2364,12 @@ void VulkanScenePipeline::DrawShadows(
                 PackBasicCoverage(push, draw, caster.coverage_.y);
             }
         }
-        const auto* wireframe = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index].get();
-        BindMesh(commands, draw, *slot.geometry_[index], wireframe);
-        for (unsigned face = 0; face < plan.faces_; ++face) {
-            if (plan.faces_ != 1) {
-                setTile(face);
-            }
-            // Only opted-in casters vary their plane offset across the atlas faces.
-            if (face == 0 || clipped) {
+        const auto* wireframe = slot.wireframes_.empty() ? nullptr : slot.wireframes_[index];
+        BindMesh(commands, meshBinding, draw, *slot.geometry_[index], wireframe);
+        plan.ForEachCasterFace(casterIndex, [&](unsigned face, bool firstFace) {
+            setTile(face);
+            // Bind the first surviving face. Only clipped casters vary this binding later.
+            if (firstFace || clipped) {
                 const auto clipping = plan.Clipping(casterIndex, face);
                 if (lit) {
                     slot.lighting_->Bind(commands, layout, index, pass.lighting_, false, clipping);
@@ -2301,7 +2380,7 @@ void VulkanScenePipeline::DrawShadows(
             push.transform_ = plan.uniforms_.transforms_[face] * draw.model_;
             vkCmdPushConstants(commands, layout, meshStages, 0, sizeof(push), &push);
             DrawMesh(slot, index, draw, 1, wireframe);
-        }
+        });
     }
     vkCmdEndRenderPass(commands);
 }

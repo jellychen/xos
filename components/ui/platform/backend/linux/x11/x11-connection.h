@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_BACKEND_LINUX_X11_CONNECTION_H
 
 #include "../../desktop-backend.h"
+#include "../desktop-egl-displays.h"
 
 #include <EGL/egl.h>
 #include <xcb/xcb.h>
@@ -146,9 +147,10 @@ public:
 
     /**
      * @brief Lazily initialize EGL on the X11 display used by these native windows.
-     * @return Borrowed EGL display, or EGL_NO_DISPLAY when unsupported.
+     * @param angle True for the ANGLE provider.
+     * @return Borrowed EGL display and its driver, or an empty display when unsupported.
      */
-    [[nodiscard]] EGLDisplay GetEglDisplay() noexcept;
+    [[nodiscard]] EglDisplay GetEglDisplay(bool angle);
 
 private:
 
@@ -167,6 +169,11 @@ private:
     void RefreshScreens();
 
     /**
+     * @brief Refresh the desktop DPI after a RESOURCE_MANAGER property notification.
+     */
+    void UpdateScale();
+
+    /**
      * @brief Decode an ordinary XCB event and dispatch it to its native window.
      * @param event Borrowed XCB event.
      */
@@ -183,14 +190,9 @@ private:
     std::unique_ptr<X11PointerInput> pointer_input_;
 
     /**
-     * @brief EGL window-system display retired before the owned Xlib connection.
+     * @brief EGL window-system displays retired before the owned Xlib connection.
      */
-    EGLDisplay egl_display_ = EGL_NO_DISPLAY;
-
-    /**
-     * @brief True once this X11 connection has attempted EGL initialization.
-     */
-    bool egl_probed_ = false;
+    DesktopEglDisplays egl_displays_;
 
     /**
      * @brief Weak window references resolved by XID before delivering a native event.

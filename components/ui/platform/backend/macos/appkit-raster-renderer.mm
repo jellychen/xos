@@ -99,6 +99,13 @@ void AppKitRasterRenderer::Finish() noexcept {
 }
 
 /**
+ * @brief Avoid retaining a second pool once the window has switched to shared presentation.
+ */
+void AppKitRasterRenderer::ReleaseCachedBuffers() noexcept {
+    pool_ = {};
+}
+
+/**
  * @brief Choose a free buffer and retire storage after a large change in drawable size.
  * @param bytes Required capacity for the new drawable.
  * @return Retained backing pixels, or empty on allocation failure.

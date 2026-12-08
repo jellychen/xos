@@ -7,6 +7,9 @@
 #define NXR_ANIMATION_ACTION_H
 
 #include "clip.h"
+#include "loop.h"
+
+#include <optional>
 
 namespace XOS::Nerion {
 
@@ -18,9 +21,13 @@ struct Playback;
 }
 
 /**
- * @brief Control a repeating clip. Repeated handles for one clip share its action state.
+ * @brief Play a clip and configure its optional loop, pause and blend behavior.
  * @details Call Play for simple single-clip playback or PlayTogether to layer weighted clips.
- * Update the mixer after editing weights to evaluate the new pose.
+ * Default actions repeat until stopped. Handles for the same clip share their settings.
+ * @code
+ * auto action = mixer.ClipAction(clip);
+ * action.SetLoop(AnimationLoop::ONCE).SetClampWhenFinished().Play();
+ * @endcode
  */
 class AnimationAction final {
 public:
@@ -39,8 +46,8 @@ public:
     const AnimationAction& Play() const;
 
     /**
-     * @brief Start this clip alongside existing actions, beginning at the current mixer time.
-     * @return This handle for chaining. An already running action keeps its time.
+     * @brief Start this clip alongside existing actions, or restart it if it has finished.
+     * @return This handle for chaining. A playback still in progress keeps its time.
      */
     const AnimationAction& PlayTogether() const;
 
@@ -49,6 +56,31 @@ public:
      * @return This handle for chaining.
      */
     const AnimationAction& Stop() const;
+
+    /**
+     * @brief Configure how this action behaves at the ends of the clip.
+     * @param mode Single, repeating or alternating playback.
+     * @param repetitions Optional traversal count for repeating modes. Omit for unlimited loops.
+     * @return This handle for chaining, for example SetLoop(AnimationLoop::ONCE).Play().
+     * @details Zero is treated as one traversal. Each direction of ping-pong counts as one.
+     */
+    const AnimationAction& SetLoop(
+        AnimationLoop           mode,
+        std::optional<unsigned> repetitions = std::nullopt) const noexcept;
+
+    /**
+     * @brief Keep the terminal pose when a finite action completes.
+     * @param clamp True to keep the pose. Defaults to false for an unconfigured action.
+     * @return This handle for chaining.
+     */
+    const AnimationAction& SetClampWhenFinished(bool clamp = true) const noexcept;
+
+    /**
+     * @brief Pause this action at its current pose or resume it without jumping ahead.
+     * @param paused True to freeze this action while other layers continue playing.
+     * @return This handle for chaining.
+     */
+    const AnimationAction& SetPaused(bool paused = true) const noexcept;
 
     /**
      * @brief Replace this action's effective weight and cancel its pending fade.
@@ -61,11 +93,13 @@ public:
      * @brief Blend from this running clip to another clip on the same mixer.
      * @param target Incoming action. Starts at local time zero if it was idle.
      * @param duration Finite nonnegative duration in seconds. Zero switches immediately.
+     * @param warp Match relative clip speeds across the fade for clips with positive lengths.
      * @return This handle for chaining.
-     * @details Each action retains its speed. The outgoing action stays available for seeking
-     * with zero weight after the fade. Call Stop when its timeline is no longer needed.
+     * @details Pass true to align the speeds of loops of different lengths. The outgoing action
+     * stays available for seeking with zero weight after the fade. Call Stop to release it.
      */
-    const AnimationAction& CrossFadeTo(const AnimationAction& target, double duration) const;
+    const AnimationAction&
+    CrossFadeTo(const AnimationAction& target, double duration, bool warp = false) const;
 
 private:
 

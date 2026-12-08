@@ -36,21 +36,29 @@ bool IsValidPopupSize(SkSize size) noexcept {
  * @param content Detached popup content.
  * @param preferredSize Requested width and height in logical pixels.
  * @param useToolWindow Whether the backend may open a separate nonactivating window.
+ * @param origin Optional popup origin relative to the anchor.
+ * @param beside True to open alongside the anchor instead of below it.
+ * @param renderMode Renderer requested by the independent popup window.
  * @return True when the new root is attached.
  */
 bool ElementHost::OpenPopup(
     Element&                 anchor,
     std::shared_ptr<Element> content,
     SkSize                   preferredSize,
-    bool                     useToolWindow) {
+    bool                     useToolWindow,
+    std::optional<SkPoint>   origin,
+    bool                     beside,
+    RenderMode               renderMode) {
     if (!IsDetachedRoot(content.get()) || window_->IsClosed() || window_->IsInputBlocked() ||
-        !IsValidPopupSize(preferredSize)) {
+        !IsValidPopupSize(preferredSize) || (origin && !origin->isFinite())) {
         return false;
     }
     auto next                 = std::make_shared<Detail::AnchoredPopupState>();
     next->anchor_             = anchor.weak_from_this();
     next->content_            = std::move(content);
     next->preferred_size_     = preferredSize;
+    next->origin_             = origin;
+    next->beside_             = beside;
     next->had_keyboard_focus_ = window_->HasNativeKeyboardFocus();
     const bool nativePopup =
         useToolWindow && window_->application_ && window_->SupportsNativeToolPopup();
@@ -82,7 +90,7 @@ bool ElementHost::OpenPopup(
             .draggable_       = false,
             .closable_        = false,
             .owner_           = window_,
-            .render_mode_     = window_->render_mode_,
+            .render_mode_     = renderMode,
             .popup_placement_ = placement,
         });
         if (!popupWindow) {
@@ -136,6 +144,8 @@ void ElementHost::ClosePopup(bool restoreFocus) {
     }
     auto previous = std::exchange(popup_, {});
     if (previous->native_host_) {
+        // xdg-shell popup roles must be dismissed in reverse stack order.
+        previous->native_host_->ClosePopup(false);
         previous->native_host_->window_->Close();
         Invalidate();
         return;
@@ -213,16 +223,29 @@ std::optional<SkRect> ElementHost::GetVisibleAnchor(const Element& anchor) const
 std::optional<ToolPopupPlacement> ElementHost::GetToolPopupPlacement(
     const Detail::AnchoredPopupState& popup) const noexcept {
     const auto anchor = popup.anchor_.lock();
-    const auto bounds = anchor ? GetVisibleAnchor(*anchor) : std::nullopt;
+    auto bounds = anchor ? GetVisibleAnchor(*anchor) : std::nullopt;
     if (!bounds) {
         return {};
+    }
+    if (popup.origin_) {
+        const auto transform = GetTransformToWindow(*anchor);
+        if (!transform) {
+            return {};
+        }
+        const auto point = transform->mapPoint(*popup.origin_);
+        auto requested = SkRect::MakeXYWH(point.x(), std::max(0.f, point.y() - 1.f), 1.f, 1.f);
+        if (!point.isFinite() || !requested.intersect(SkRect::MakeSize(viewport_))) {
+            return {};
+        }
+        bounds = requested;
     }
     const auto width = popup.preferred_size_.width() == 0 ? anchor->bounds_.width()
                                                           : popup.preferred_size_.width();
     return ToolPopupPlacement{
         *bounds,
         SkSize::Make(width, popup.preferred_size_.height()),
-        anchor->GetWritingDirection() == YGDirectionRTL};
+        anchor->GetWritingDirection() == YGDirectionRTL,
+        popup.beside_};
 }
 
 /**
@@ -231,28 +254,17 @@ std::optional<ToolPopupPlacement> ElementHost::GetToolPopupPlacement(
  * @return True when visible content can fit adjacent to the owner.
  */
 bool ElementHost::PlacePopup(Detail::AnchoredPopupState& popup) const noexcept {
-    const auto anchor = popup.anchor_.lock();
-    const auto bounds = anchor ? GetVisibleAnchor(*anchor) : std::nullopt;
-    if (!bounds) {
+    const auto placement = GetToolPopupPlacement(popup);
+    if (!placement) {
         return false;
     }
-    const float above      = bounds->top();
-    const float below      = viewport_.height() - bounds->bottom();
-    const bool  placeAbove = below < popup.preferred_size_.height() && above > below;
-    const float height     = std::min(popup.preferred_size_.height(), placeAbove ? above : below);
-    if (height <= 0) {
+    const auto frame = Detail::PlaceToolPopup(
+        placement->anchor_, placement->size_, SkRect::MakeSize(viewport_),
+        placement->align_right_, placement->beside_);
+    if (!frame) {
         return false;
     }
-    const float preferredWidth = popup.preferred_size_.width() == 0 ? anchor->bounds_.width()
-                                                                    : popup.preferred_size_.width();
-    const float width          = std::min(preferredWidth, viewport_.width());
-    const float leading =
-        anchor->GetWritingDirection() == YGDirectionRTL ? bounds->right() - width : bounds->left();
-    popup.frame_ = SkRect::MakeXYWH(
-        std::clamp(leading, 0.f, viewport_.width() - width),
-        placeAbove ? above - height : bounds->bottom(),
-        width,
-        height);
+    popup.frame_ = *frame;
     return true;
 }
 

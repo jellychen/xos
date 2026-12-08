@@ -10,7 +10,10 @@
 #include "shadow-uniforms.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -19,6 +22,12 @@ namespace XOS::Nerion::Detail {
  * @brief Render faces and casters into an atlas immediately before drawing the view.
  */
 struct ShadowPlan {
+    /**
+     * @brief Atlas tile membership for one caster.
+     */
+    using FaceMask = std::uint32_t;
+    static_assert(ShadowUniforms::capacity_ < std::numeric_limits<FaceMask>::digits);
+
     /**
      * @brief Number of shadow faces allowed on a single atlas row.
      */
@@ -38,6 +47,11 @@ struct ShadowPlan {
      * @brief Absolute indices into the frame's sorted draw list.
      */
     std::vector<std::size_t> casters_;
+
+    /**
+     * @brief Visible faces in caster order. An empty vector submits each caster to every face.
+     */
+    std::vector<FaceMask> caster_faces_;
 
     /**
      * @brief Contiguous authored caster packets retained beyond the camera's draw range.
@@ -65,6 +79,35 @@ struct ShadowPlan {
      * @brief Number of sequential atlas faces used by the shadow-casting lights.
      */
     unsigned faces_{};
+
+    /**
+     * @brief Bits identifying the six-face groups contributed by point lights.
+     */
+    FaceMask point_faces_{};
+
+    /**
+     * @brief Encode every active atlas face in one mask.
+     * @return Bits corresponding to the populated transform prefix.
+     */
+    [[nodiscard]] FaceMask AllFaces() const noexcept {
+        return (FaceMask{1} << faces_) - 1;
+    }
+
+    /**
+     * @brief Visit only the faces that can receive the caster's geometry.
+     * @param caster Position in casters_.
+     * @param visit Callable taking the face and whether this is the caster's first submitted face.
+     */
+    void ForEachCasterFace(std::size_t caster, const auto& visit) const {
+        auto faces = caster_faces_.empty() ? AllFaces() : caster_faces_[caster];
+        bool first = true;
+        // Ascending bit order preserves the atlas face order used by clipping and shadow sampling.
+        while (faces) {
+            visit(static_cast<unsigned>(std::countr_zero(faces)), first);
+            faces &= faces - 1;
+            first = false;
+        }
+    }
 
     /**
      * @brief Calculate the tightly packed atlas dimensions for a nonempty plan.

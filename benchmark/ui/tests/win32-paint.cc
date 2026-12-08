@@ -213,6 +213,9 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
         if ((style & (WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED)) != expected) {
             return false;
         }
+        if (!layeredGpu && FindWindowExW(native, nullptr, L"NXR.GpuDrawable", nullptr)) {
+            return false;
+        }
     }
     if (layeredGpu) {
         const auto before = submissions;
@@ -224,6 +227,16 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
         }
     }
 
+    const auto drawableCoversClient = [&] {
+        const auto drawable = FindWindowExW(native, nullptr, L"NXR.GpuDrawable", nullptr);
+        if (!drawable) {
+            return true;
+        }
+        RECT client{};
+        RECT backing{};
+        return GetClientRect(native, &client) && GetClientRect(drawable, &backing) &&
+            EqualRect(&client, &backing);
+    };
     for (const auto size : {
              SIZE{470, 315},
              SIZE{380, 270},
@@ -238,18 +251,53 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
                 0,
                 size.cx,
                 size.cy,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
+            !drawableCoversClient()) {
             return false;
         }
-        // UpdateWindow dispatches WM_PAINT synchronously if geometry invalidated the client.
-        UpdateWindow(native);
-        if (submissions != before + 1 || !paintValid || submitted.pixel_width_ != size.cx ||
+        // Dispatch the geometry paint even when the child covers the host update region.
+        if (!RedrawWindow(native, nullptr, nullptr, RDW_UPDATENOW | RDW_NOCHILDREN) ||
+            submissions != before + 1 || !paintValid || submitted.pixel_width_ != size.cx ||
             submitted.pixel_height_ != size.cy) {
             return false;
         }
     }
-    if (const auto drawable = FindWindowExW(native, nullptr, L"NXR.WglDrawable", nullptr)) {
-        // Use the native handle to force loss of an actual WGL drawable without a driver shim.
+    const auto coversClient = [&] {
+        RECT client{};
+        return GetClientRect(native, &client) && submitted.pixel_width_ == client.right &&
+            submitted.pixel_height_ == client.bottom && paintValid && drawableCoversClient();
+    };
+    const auto restoredWidth  = submitted.pixel_width_;
+    const auto restoredHeight = submitted.pixel_height_;
+    if (!window->Maximize() || !IsZoomed(native) || !drawableCoversClient() ||
+        !pumpNativeUntil(coversClient) ||
+        (submitted.pixel_width_ == restoredWidth && submitted.pixel_height_ == restoredHeight)) {
+        return false;
+    }
+    if (!window->Restore() || IsZoomed(native) || !drawableCoversClient() ||
+        !pumpNativeUntil(coversClient) || submitted.pixel_width_ != restoredWidth ||
+        submitted.pixel_height_ != restoredHeight) {
+        return false;
+    }
+    if (const auto drawable = FindWindowExW(native, nullptr, L"NXR.GpuDrawable", nullptr)) {
+        // The last presentation validated the child. An internal paint alone needs no frame.
+        constexpr UINT kPaintNow = RDW_UPDATENOW | RDW_NOCHILDREN;
+        const auto     before    = submissions;
+        if (GetUpdateRect(drawable, nullptr, FALSE) ||
+            !RedrawWindow(drawable, nullptr, nullptr, RDW_INTERNALPAINT | kPaintNow) ||
+            !RedrawWindow(native, nullptr, nullptr, kPaintNow) || submissions != before) {
+            return false;
+        }
+        // A real child exposure must also republish pixels for a transparent GPU host.
+        if (!RedrawWindow(drawable, nullptr, nullptr, RDW_INVALIDATE | kPaintNow) ||
+            !pumpNativeUntil([&] { return submissions > before; }) || submissions != before + 1 ||
+            !paintValid) {
+            return false;
+        }
+    }
+    if (const auto drawable = layered ? nullptr :
+            FindWindowExW(native, nullptr, L"NXR.GpuDrawable", nullptr)) {
+        // Force loss of an ANGLE or Vulkan drawable without replacing the native host.
         const auto dc      = GetDC(native);
         const bool gdiHost = dc && GetPixelFormat(dc) == 0;
         if (dc) {
@@ -263,8 +311,7 @@ bool CheckWindowPaint(Application& app, std::optional<RenderMode> layeredMode = 
         const auto fallbackLimit = Window::Clock::now() + 2s;
         while (submissions == before && Window::Clock::now() < fallbackLimit && app.Pump(10ms)) {
         }
-        if (submissions == before || !paintValid || lastMode != RenderMode::CPU ||
-            !IsWindow(native)) {
+        if (submissions == before || !paintValid || !IsWindow(native)) {
             return false;
         }
     }

@@ -10,6 +10,7 @@
 #include "../animation/timeline.h"
 #include "../system-support.h"
 #include "container/dialog.h"
+#include "container/menu-window.h"
 #include "container/popup.h"
 #include "container/scroll-view.h"
 #include "container/split-pane.h"

@@ -616,6 +616,14 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 }
 
 /**
+ * @brief Request a context menu without changing primary selection or capture.
+ * @param event Native secondary press.
+ */
+- (void)rightMouseDown:(NSEvent*)event {
+    [self Forward:event type:PointerEvent::Type::CONTEXT_MENU];
+}
+
+/**
  * @brief Forward motion while AppKit retains the mouse grab.
  * @param event Native drag event.
  */
@@ -893,6 +901,10 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     if (!window_) {
         return;
     }
+    if (borderless) {
+        // Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
+        window_.hasShadow = NO;
+    }
     if (options.layered_) {
         // Keep the window server's background clear so the client alpha reaches the desktop.
         window_.backgroundColor = NSColor.clearColor;
@@ -923,10 +935,10 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     if (!metal_) {
         raster_ = std::make_unique<AppKitRasterRenderer>();
     }
-    view->owner_               = this;
-    view.wantsLayer            = YES;
-    view.layer.contentsGravity = kCAGravityResize;
-    window_.contentView        = view;
+    view->owner_                = this;
+    view.wantsLayer             = YES;
+    view.layerContentsPlacement = NSViewLayerContentsPlacementScaleAxesIndependently;
+    window_.contentView         = view;
     if (metal_) {
         metal_->Attach(view.layer);
     }
@@ -1014,7 +1026,8 @@ bool AppKitWindow::PositionNativeToolPopup(Window& owner, const ToolPopupPlaceme
             NSMinX(screenRect), -NSMaxY(screenRect), NSMaxX(screenRect), -NSMinY(screenRect)),
         placement.size_,
         SkRect::MakeLTRB(NSMinX(work), -NSMaxY(work), NSMaxX(work), -NSMinY(work)),
-        placement.align_right_);
+        placement.align_right_,
+        placement.beside_);
     if (!result) {
         return false;
     }
@@ -1153,10 +1166,16 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
 }
 
 /**
- * @brief Queue a coalesced frame at the current native size or backing scale.
+ * @brief Resize the native backing and invalidate the view at the new geometry.
  */
 void AppKitWindow::OnGeometryChanged() noexcept {
+    auto* view = window_.contentView;
+    if (metal_) {
+        // The compositor may show the old drawable while this resize waits for updateLayer.
+        metal_->UpdateGeometry(GetNativeMetrics(), view.bounds);
+    }
     RequestGeometryFrame();
+    [view setNeedsDisplay:YES];
 }
 
 /**
@@ -1175,18 +1194,33 @@ void AppKitWindow::OnPositionChanged() noexcept {
  * @brief Render from AppKit and defer any C++ exception to the application pump.
  */
 void AppKitWindow::OnPaint() noexcept {
+    if (updating_layer_) {
+        return;
+    }
+    const auto retained = weak_from_this().lock();
+    updating_layer_ = true;
     PaintFromNativeCallback();
+    updating_layer_ = false;
+    if (pending_frame_action_) {
+        // Zoom and restore can change AppKit's window geometry inside the active layer update.
+        // Let AppKit finish that update before asking it to change the native window state.
+        const auto owner = weak_from_this();
+        auto*      loop  = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
+          if (auto window = std::static_pointer_cast<AppKitWindow>(owner.lock())) {
+              if (const auto action = std::exchange(window->pending_frame_action_, {})) {
+                  static_cast<void>(window->PerformFrameAction(*action));
+              }
+          }
+        });
+        CFRunLoopWakeUp(loop);
+    }
 }
 
 /**
  * @brief Ask AppKit to update the backing layer in the current run-loop mode.
  */
 void AppKitWindow::ScheduleNativePaint() {
-    if (metal_) {
-        // Metal owns presentation, including initial and geometry-triggered paints.
-        PaintFromNativeCallback();
-        return;
-    }
     auto* view = window_.contentView;
     [view setNeedsDisplay:YES];
     [view displayIfNeeded];
@@ -1248,7 +1282,7 @@ void AppKitWindow::OnScreenChanged() noexcept {
 }
 
 /**
- * @brief Dispatch the display-paced frame directly on the AppKit main thread.
+ * @brief Release a display-paced frame for native AppKit redraw.
  * @param sender AppKit display link, or nil for a Core Video tick.
  * @param nativeTimeSeconds Target presentation timestamp supplied by the OS.
  * @param posted Local enqueue time for a Core Video tick.
@@ -1273,9 +1307,6 @@ void AppKitWindow::OnDisplayTick(
             ? std::optional(static_cast<std::uint64_t>(nativeTimeSeconds * 1000000.0))
             : std::nullopt;
     SignalVSync({}, nativeTimeUs, posted);
-    // The raster path already publishes an immutable image to the backing layer. Paint on
-    // this tick instead of waking the loop to request a second, layer-update callback.
-    PaintFromNativeCallback();
 }
 
 #pragma clang diagnostic pop
@@ -1473,6 +1504,7 @@ bool AppKitWindow::Present(const SkPixmap& pixels) {
         [CATransaction commit];
         if (shared) {
             shared_raster_.ObservePresentation();
+            raster_->ReleaseCachedBuffers();
         }
         return true;
     }
@@ -1518,6 +1550,14 @@ void AppKitWindow::DestroyNative() noexcept {
 bool AppKitWindow::PerformNativeFrameAction(WindowFrameAction action) {
     if (!window_) {
         return false;
+    }
+    if (action == WindowFrameAction::MINIMIZE || action == WindowFrameAction::MAXIMIZE ||
+        action == WindowFrameAction::RESTORE) {
+        if (updating_layer_) {
+            pending_frame_action_ = action;
+            return true;
+        }
+        pending_frame_action_.reset();
     }
     switch (action) {
     case WindowFrameAction::MINIMIZE: [window_ miniaturize:nil]; return true;

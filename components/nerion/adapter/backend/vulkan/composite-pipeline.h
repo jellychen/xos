@@ -278,7 +278,7 @@ public:
     void DrawOutput(
         VkCommandBuffer          commands,
         const VulkanSceneTarget& target,
-        const OutputTransform&   transform,
+        const OutputPass&        pass,
         VkDescriptorSet          set) const;
 
     /**

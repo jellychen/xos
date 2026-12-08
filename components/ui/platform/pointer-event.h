@@ -39,6 +39,10 @@ struct PointerEvent {
          * @brief Scroll content.
          */
         SCROLL,
+        /**
+         * @brief Request a context menu at the pointer without starting a primary gesture.
+         */
+        CONTEXT_MENU,
     };
 
     /**

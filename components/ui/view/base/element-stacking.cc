@@ -5,6 +5,8 @@
 
 #include "element.h"
 
+#include "element-children.h"
+
 #include <algorithm>
 
 namespace XOS::UI {
@@ -49,11 +51,14 @@ std::int32_t Element::GetZIndex() const noexcept {
  * @return Retained bottom-to-top sequence.
  */
 std::shared_ptr<const Element::Children> Element::ReadStackedChildren() const {
-    if (!indexed_children_ || !children_ || children_->size() < 2) {
-        return children_;
+    if (!children_) {
+        return {};
+    }
+    if (!indexed_children_ || children_->order_.size() < 2) {
+        return {children_, &children_->order_};
     }
     if (!stacked_children_) {
-        auto sorted = std::make_shared<Children>(*children_);
+        auto sorted = std::make_shared<Children>(children_->order_);
         std::stable_sort(sorted->begin(), sorted->end(), [](const auto& left, const auto& right) {
             return left->z_index_ < right->z_index_;
         });

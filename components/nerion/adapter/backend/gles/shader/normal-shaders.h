@@ -45,7 +45,7 @@ void main() {
     vec4 ignoredColor = vec4(1.0);
     uvec2 morph = floatBitsToUint(instance.normal[3].xy);
     NxrApplyMorphRange(morph.x, morph.y, p, n, ignoredTangent, ignoredColor);
-    mat4 transform = instance.transform;
+    mat4 transform = NxrInstanceClip(instance.transform);
     mat4 model = instance.model;
     mat4 normalMatrix = instance.normal;
 #endif

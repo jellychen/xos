@@ -6,13 +6,32 @@
 #ifndef NXR_ANIMATION_MIXER_STATE_H
 #define NXR_ANIMATION_MIXER_STATE_H
 
+#include "event.h"
 #include "morph-blend.h"
 #include "playback.h"
 #include "transform-blend.h"
 
 #include <map>
+#include <optional>
+#include <vector>
 
 namespace XOS::Nerion::Detail {
+
+/**
+ * @brief Borrow the current update's clock step and optional event destination.
+ */
+struct AnimationStep {
+    /**
+     * @brief Mixer time before the step and the signed time advanced, in seconds.
+     */
+    double previous_{};
+    double delta_{};
+
+    /**
+     * @brief Events retained for dispatch after all active actions finish sampling.
+     */
+    std::vector<AnimationEvent>* events_{};
+};
 
 /**
  * @brief Resolve tracks to stable accumulators on activation, then blend without per-frame lookup.
@@ -45,13 +64,25 @@ public:
      * @param source Running outgoing action.
      * @param target Incoming action or an already running layer.
      * @param duration Finite, nonnegative duration in seconds.
+     * @param warp Whether the actions also transition between their relative cycle speeds.
      */
-    void CrossFade(const std::shared_ptr<Playback>& source,
-                   const std::shared_ptr<Playback>& target, double duration);
+    void CrossFade(
+        const std::shared_ptr<Playback>& source,
+        const std::shared_ptr<Playback>& target,
+        double                           duration,
+        bool                             warp);
 
     /**
-     * @brief Return the current unwrapped timeline position in seconds.
-     * @return Time shared by all action ramps and loop clocks.
+     * @brief Advance all running actions by a frame and publish their blended pose.
+     * @param delta Finite signed elapsed seconds that keep the mixer clock finite.
+     * @param observe True when the caller wants loop and completion events.
+     * @return Crossed boundaries in active action order, empty when none were requested or found.
+     */
+    [[nodiscard]] std::vector<AnimationEvent> Advance(double delta, bool observe);
+
+    /**
+     * @brief Borrow the unwrapped clock used to schedule an action-local pause.
+     * @return Current mixer time in seconds.
      */
     [[nodiscard]] double Time() const noexcept {
         return time_;
@@ -79,8 +110,9 @@ private:
 
     /**
      * @brief Reset accumulators, evaluate active tracks and publish one value per property.
+     * @param step Update interval and optional event destination, or null for resampling.
      */
-    void Sample();
+    void Sample(const AnimationStep* step = nullptr);
 
     /**
      * @brief Weak cache keyed by clip identity. Handles and active actions own their state.

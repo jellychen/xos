@@ -25,6 +25,11 @@ struct GlesMeshProgram {
     GLint transform_{};
 
     /**
+     * @brief Subpixel clip offset for native instance records.
+     */
+    GLint instance_clip_shift_{-1};
+
+    /**
      * @brief Straight linear material color and opacity.
      */
     GLint tint_{};

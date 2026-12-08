@@ -31,6 +31,11 @@ struct ToolPopupPlacement {
      * @brief Align the right rather than left edge when placement permits it.
      */
     bool align_right_ = false;
+
+    /**
+     * @brief Place a child menu beside its row instead of below its owner.
+     */
+    bool beside_ = false;
 };
 
 namespace Detail {
@@ -41,10 +46,12 @@ namespace Detail {
  * @param size Preferred extent in the same units as the screen coordinates.
  * @param workArea Usable screen rectangle with a downward-pointing vertical axis.
  * @param alignRight True to align the popup with the anchor's right edge.
+ * @param beside True to place a cascading submenu on a horizontal edge.
  * @return Placed rectangle or no value when the anchor is invisible or no space remains.
  */
 [[nodiscard]] std::optional<SkRect>
-PlaceToolPopup(SkRect anchor, SkSize size, SkRect workArea, bool alignRight) noexcept;
+PlaceToolPopup(SkRect anchor, SkSize size, SkRect workArea, bool alignRight, bool beside = false)
+    noexcept;
 
 }
 }

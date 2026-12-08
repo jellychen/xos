@@ -13,6 +13,7 @@
 #include "x11-connection.h"
 #include "x11-visual.h"
 #include "../egl-renderer.h"
+#include "../vulkan-surfaces.h"
 #include "../../../pointer-event.h"
 #include "../../../text-input-event.h"
 #include "../../../text-input-state.h"
@@ -40,6 +41,48 @@
 #include <vector>
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Explicit commands in the EWMH move and resize client message.
+ */
+enum MoveResizeDirection : std::uint32_t {
+    TOP_LEFT = 0,
+    TOP,
+    TOP_RIGHT,
+    RIGHT,
+    BOTTOM_RIGHT,
+    BOTTOM,
+    BOTTOM_LEFT,
+    LEFT,
+    MOVE,
+    CANCEL = 11
+};
+
+/**
+ * @brief Read a bounded atom list from the root or a client window.
+ * @param connection Active XCB connection.
+ * @param window Native window containing the list.
+ * @param property Name of the atom-valued property.
+ * @param predicate Check applied to the atoms in the reply.
+ * @return True when a valid property was returned and the predicate matched.
+ */
+bool MatchAtomList(
+    xcb_connection_t* connection,
+    xcb_window_t window,
+    xcb_atom_t property,
+    auto predicate) {
+    const auto cookie = xcb_get_property(connection, false, window, property, XCB_ATOM_ATOM, 0, 1024);
+    const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
+        xcb_get_property_reply(connection, cookie, nullptr), std::free);
+    if (!reply || reply->format != 32 || reply->type != XCB_ATOM_ATOM) {
+        return false;
+    }
+    const auto* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply.get()));
+    return predicate(atoms, atoms + reply->value_len);
+}
+
+}
 
 /**
  * @brief Create a WPE browser in this window's client scene.
@@ -59,18 +102,23 @@ std::shared_ptr<NativeWebView> X11Window::CreateNativeWebView(NativeWebView::Rea
 X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     : Window(options), backend_(connection) {
     SetNativeKeyboardFocus(false);
+    const bool useGpu = GetRequestedRenderMode() == RenderMode::GPU;
+#if defined(NXR_UI_VULKAN)
+    try_vulkan_ = useGpu;
+#endif
+    egl_candidates_ = useGpu ? 2 : 0;
     const bool transparent = IsPerPixelTransparent();
     const bool borderless  = options.borderless_ || transparent;
-    const auto eglDisplay =
-        GetRequestedRenderMode() == RenderMode::GPU ? backend_.GetEglDisplay() : EGL_NO_DISPLAY;
+    resize_from_client_    = borderless && options.resizable_ && !options.popup_placement_;
     auto*       native = backend_.connection_;
     const auto* screen = backend_.screen_;
     const auto  visual =
-        transparent ? FindArgbVisual(native, *screen, EglRenderer::GetAlphaVisuals(eglDisplay))
+        transparent ? FindArgbVisual(native, *screen)
                      : screen->root_visual;
     if (!visual) {
         return;
     }
+    native_visual_ = visual;
     depth_ = transparent ? 32 : screen->root_depth;
     if (transparent) {
         const auto colormap = xcb_generate_id(native);
@@ -135,13 +183,6 @@ X11Window::X11Window(X11Connection& connection, const WindowOptions& options)
     xi_pointer_ = backend_.SelectPointerInput(xid_);
     gc_  = xcb_generate_id(native);
     xcb_create_gc(native, gc_, xid_, 0, nullptr);
-    if (eglDisplay != EGL_NO_DISPLAY) {
-        ::Window nativeWindow = xid_;
-        egl_ = std::make_unique<EglRenderer>(eglDisplay, &nativeWindow, visual, transparent, true);
-        if (!egl_->IsValid()) {
-            egl_.reset();
-        }
-    }
     protocols_     = backend_.GetAtom("WM_PROTOCOLS");
     delete_window_ = backend_.GetAtom("WM_DELETE_WINDOW");
     xcb_change_property(
@@ -330,7 +371,16 @@ void X11Window::Dispatch(XEvent& event) {
         UpdateTextInput();
         DispatchPointer({PointerEvent::Type::CANCEL});
         break;
-    case Expose: expose_pending_ |= event.xexpose.count == 0; break;
+    case Expose:
+        if (event.xexpose.count == 0) {
+            // A locally queued event has no server request serial.
+            if (event.xexpose.send_event && event.xexpose.serial == 0) {
+                redraw_pending_ = true;
+            } else {
+                expose_pending_ = true;
+            }
+        }
+        break;
     case ConfigureNotify:
         if (client_origin_) {
             client_origin_.reset();
@@ -432,11 +482,23 @@ void X11Window::ForwardButton(
     int             device) {
     if (button == 1) {
         if (event.type_ == PointerEvent::Type::DOWN) {
+            move_resize_atom_ = XCB_ATOM_NONE;
             press_x_      = rootX;
             press_y_      = rootY;
             press_time_   = time;
             press_device_ = device;
+            if (BeginEdgeResize(event)) {
+                return;
+            }
+        } else if (move_resize_atom_ && device == press_device_) {
+            // An early button release can reach the client before the WM takes the grab.
+            const auto operation = std::exchange(move_resize_atom_, XCB_ATOM_NONE);
+            static_cast<void>(SendMoveResize(operation, MoveResizeDirection::CANCEL));
+            return;
         }
+        ForwardPointer(event);
+    } else if (button == 3 && event.type_ == PointerEvent::Type::DOWN) {
+        event.type_ = PointerEvent::Type::CONTEXT_MENU;
         ForwardPointer(event);
     } else if (event.type_ == PointerEvent::Type::DOWN && button >= 4 && button <= 7) {
         event.type_          = PointerEvent::Type::SCROLL;
@@ -507,7 +569,8 @@ bool X11Window::PositionNativeToolPopup(Window& owner, const ToolPopupPlacement&
             std::min(placement.size_.width(), 16384.f) * scale,
             std::min(placement.size_.height(), 16384.f) * scale),
         work,
-        placement.align_right_);
+        placement.align_right_,
+        placement.beside_);
     if (!result) {
         return false;
     }
@@ -715,45 +778,102 @@ void X11Window::UpdateNativeTextInput(const TextInputState& state) {
  * @return True if the root window advertises and receives the request.
  */
 bool X11Window::BeginNativeMove() {
+    return BeginMoveResize(MoveResizeDirection::MOVE);
+}
+
+/**
+ * @brief Resolve a DPI-aware resize grip and leave maximized axes to the window manager.
+ * @param event Primary press in physical client coordinates.
+ * @return True if the press was handed off for resizing.
+ */
+bool X11Window::BeginEdgeResize(PointerEvent event) {
+    const auto width = static_cast<float>(metrics_.pixel_width_);
+    const auto height = static_cast<float>(metrics_.pixel_height_);
+    if (!resize_from_client_ || !mapped_ || IsClosed() || IsInputBlocked() ||
+        !(event.x_ >= 0 && event.x_ < width && event.y_ >= 0 && event.y_ < height)) {
+        return false;
+    }
+    constexpr float kGripWidth = 6;
+    const auto horizontal = std::min(kGripWidth * metrics_.scale_, width / 2);
+    const auto vertical = std::min(kGripWidth * metrics_.scale_, height / 2);
+    const bool left = event.x_ < horizontal;
+    const bool right = event.x_ >= width - horizontal;
+    const bool top = event.y_ < vertical;
+    const bool bottom = event.y_ >= height - vertical;
+    if (!left && !right && !top && !bottom) {
+        return false;
+    }
+    const auto maxHorizontal = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
+    const auto maxVertical = backend_.GetAtom("_NET_WM_STATE_MAXIMIZED_VERT");
+    const auto fullscreen = backend_.GetAtom("_NET_WM_STATE_FULLSCREEN");
+    const auto state = backend_.GetAtom("_NET_WM_STATE");
+    const auto locked = MatchAtomList(backend_.connection_, xid_, state, [&](auto first, auto last) {
+        return std::find(first, last, fullscreen) != last ||
+               ((left || right) && std::find(first, last, maxHorizontal) != last) ||
+               ((top || bottom) && std::find(first, last, maxVertical) != last);
+    });
+    if (locked) {
+        return false;
+    }
+    const auto direction = top ? (left ? TOP_LEFT : right ? TOP_RIGHT : TOP)
+                         : bottom ? (left ? BOTTOM_LEFT : right ? BOTTOM_RIGHT : BOTTOM)
+                         : left ? LEFT : RIGHT;
+    return BeginMoveResize(direction);
+}
+
+/**
+ * @brief Transfer the core or XI2 grab to the window manager for the active press.
+ * @param direction Native movement or resizing operation.
+ * @return True after sending the EWMH request.
+ */
+bool X11Window::BeginMoveResize(std::uint32_t direction) {
     auto*      connection = backend_.connection_;
     const auto root       = backend_.screen_->root;
     const auto move       = backend_.GetAtom("_NET_WM_MOVERESIZE");
-    const auto cookie     = xcb_get_property(
-        connection, false, root, backend_.GetAtom("_NET_SUPPORTED"), XCB_ATOM_ATOM, 0, 1024);
-    const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> supported(
-        xcb_get_property_reply(connection, cookie, nullptr), std::free);
-    if (!move || !supported || supported->format != 32 || supported->type != XCB_ATOM_ATOM) {
+    if (move_resize_atom_ || !move ||
+        !MatchAtomList(connection, root, backend_.GetAtom("_NET_SUPPORTED"), [&](auto first, auto last) {
+            return std::find(first, last, move) != last;
+        })) {
         return false;
     }
-    const auto* begin = static_cast<const xcb_atom_t*>(xcb_get_property_value(supported.get()));
-    const auto* end   = begin + supported->value_len;
-    if (std::find(begin, end, move) == end) {
-        return false;
-    }
-
-    xcb_client_message_event_t request{};
-    request.response_type  = XCB_CLIENT_MESSAGE;
-    request.format         = 32;
-    request.window         = xid_;
-    request.type           = move;
-    request.data.data32[0] = static_cast<std::uint32_t>(press_x_);
-    request.data.data32[1] = static_cast<std::uint32_t>(press_y_);
-    request.data.data32[2] = 8;
-    request.data.data32[3] = 1;
-    request.data.data32[4] = 1;
-    std::array<char, 32> wire{};
-    static_assert(sizeof(request) == sizeof(wire));
-    std::memcpy(wire.data(), &request, sizeof(request));
     if (press_device_) {
         XIUngrabDevice(backend_.display_, press_device_, press_time_);
         XFlush(backend_.display_);
     } else {
         xcb_ungrab_pointer(connection, press_time_);
     }
+    if (!SendMoveResize(move, direction)) {
+        return false;
+    }
+    move_resize_atom_ = move;
+    return true;
+}
+
+/**
+ * @brief Deliver a client-frame operation to the root window with the original press coordinates.
+ * @param operation Move/resize message atom.
+ * @param direction Move, resize or cancel direction.
+ * @return True when the native message was flushed.
+ */
+bool X11Window::SendMoveResize(xcb_atom_t operation, std::uint32_t direction) {
+    auto* connection = backend_.connection_;
+    xcb_client_message_event_t request{};
+    request.response_type  = XCB_CLIENT_MESSAGE;
+    request.format         = 32;
+    request.window         = xid_;
+    request.type           = operation;
+    request.data.data32[0] = static_cast<std::uint32_t>(press_x_);
+    request.data.data32[1] = static_cast<std::uint32_t>(press_y_);
+    request.data.data32[2] = direction;
+    request.data.data32[3] = direction == MoveResizeDirection::CANCEL ? 0 : 1;
+    request.data.data32[4] = 1;
+    std::array<char, 32> wire{};
+    static_assert(sizeof(request) == sizeof(wire));
+    std::memcpy(wire.data(), &request, sizeof(request));
     xcb_send_event(
         connection,
         false,
-        root,
+        backend_.screen_->root,
         XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
         wire.data());
     return xcb_flush(connection) > 0;
@@ -778,17 +898,33 @@ bool X11Window::RequestNativeClipboardText(ClipboardTextCallback callback) {
 }
 
 /**
+ * @brief Queue a local exposure so paints enter through the native event dispatcher.
+ */
+void X11Window::ScheduleNativePaint() {
+    XEvent event{};
+    event.xexpose.type       = Expose;
+    event.xexpose.display    = backend_.display_;
+    event.xexpose.window     = xid_;
+    event.xexpose.send_event = True;
+    event.xexpose.width      = metrics_.pixel_width_;
+    event.xexpose.height     = metrics_.pixel_height_;
+    XPutBackEvent(backend_.display_, &event);
+}
+
+/**
  * @brief Resolve the latest output and satisfy an exposure after consuming buffered geometry.
  */
 void X11Window::DispatchPendingUpdates() noexcept {
-    if (IsClosed() || !mapped_) {
+    if (IsClosed()) {
         return;
     }
-    if (refresh_pending_) {
+    if (mapped_ && refresh_pending_) {
         UpdateRefresh();
     }
-    if (std::exchange(expose_pending_, false)) {
-        PaintFromNativeCallback(true);
+    const bool exposed = std::exchange(expose_pending_, false) && mapped_;
+    const bool redraw = std::exchange(redraw_pending_, false);
+    if (exposed || redraw) {
+        PaintFromNativeCallback(exposed);
     }
 }
 
@@ -851,7 +987,6 @@ bool X11Window::DispatchPresent() noexcept {
         present_ust_      = nativeTime;
         present_received_ = Clock::now();
         SignalVSync(sequence, nativeTime);
-        PaintFromNativeCallback();
     }
     std::free(event);
     return true;
@@ -970,6 +1105,32 @@ bool X11Window::HasNativeVSync() const noexcept {
  * @return Skia surface in the configured rendering mode.
  */
 sk_sp<SkSurface> X11Window::AcquireFrameSurface(WindowMetrics metrics) {
+#if defined(NXR_UI_VULKAN)
+    if (std::exchange(try_vulkan_, false)) {
+        vulkan_ = CreateX11Vulkan(backend_.connection_, xid_, IsPerPixelTransparent());
+    }
+    if (vulkan_) {
+        if (auto surface = vulkan_->Acquire(metrics)) {
+            return surface;
+        }
+        if (vulkan_->IsValid()) {
+            RequestFrame();
+            return {};
+        }
+        vulkan_.reset();
+    }
+#endif
+    while (!egl_ && egl_candidates_) {
+        const auto display = backend_.GetEglDisplay(--egl_candidates_ != 0);
+        if (display.handle_ != EGL_NO_DISPLAY) {
+            ::Window nativeWindow = xid_;
+            auto candidate = std::make_unique<EglRenderer>(
+                display, &nativeWindow, native_visual_, IsPerPixelTransparent(), true);
+            if (candidate->IsValid()) {
+                egl_ = std::move(candidate);
+            }
+        }
+    }
     if (egl_) {
         if (auto surface = egl_->Acquire(metrics, IsVSyncEnabled() && HasNativeVSync())) {
             return surface;
@@ -977,6 +1138,10 @@ sk_sp<SkSurface> X11Window::AcquireFrameSurface(WindowMetrics metrics) {
         egl_->Finish();
         if (!egl_->IsValid()) {
             egl_.reset();
+            if (egl_candidates_) {
+                RequestFrame();
+                return {};
+            }
         }
     }
     return Window::AcquireFrameSurface(metrics);
@@ -991,7 +1156,16 @@ bool X11Window::PresentFrameSurface(SkSurface& surface) {
     if (!surface.recordingContext()) {
         return Window::PresentFrameSurface(surface);
     }
-    if (egl_->Swap(surface)) {
+#if defined(NXR_UI_VULKAN)
+    if (vulkan_) {
+        const bool submitted = vulkan_->Present(surface);
+        if (!submitted) {
+            RequestFrame();
+        }
+        return submitted;
+    }
+#endif
+    if (egl_ && egl_->Swap(surface)) {
         return true;
     }
     // The frame still owns its Skia surface. Replace the renderer at the next acquisition.
@@ -1003,6 +1177,11 @@ bool X11Window::PresentFrameSurface(SkSurface& surface) {
  * @brief Restore the previous graphics context after XCB pixel submission.
  */
 void X11Window::FinishFrameSurface() noexcept {
+#if defined(NXR_UI_VULKAN)
+    if (vulkan_) {
+        vulkan_->Finish();
+    }
+#endif
     if (egl_) {
         egl_->Finish();
     }
@@ -1049,6 +1228,9 @@ bool X11Window::Present(const SkPixmap& pixels) {
  * @brief Unsubscribe and release the X11 window before disconnect.
  */
 void X11Window::DestroyNative() noexcept {
+#if defined(NXR_UI_VULKAN)
+    vulkan_.reset();
+#endif
     egl_.reset();
     if (!xid_) {
         return;

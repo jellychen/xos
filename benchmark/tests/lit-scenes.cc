@@ -155,6 +155,50 @@ void TestLitViewIsolation(XOS::Nerion::Isolated& renderer) {
     }
 }
 
+/**
+ * @brief Verify reuse across matching draws, an intervening basic draw and a material edit.
+ * @param renderer Backend rendering the same SceneView for both frames.
+ */
+void TestLitMaterialBinding(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize  kSize{80, 24};
+    Scene                scene;
+    const auto           geometry = Panel(false);
+    MeshStandardMaterial pbr;
+    pbr.emissive_ = {1, 0, 0, 1};
+    const MeshBasicMaterial basic{
+        {0, 1, 0, 1}
+    };
+    std::shared_ptr<Mesh> last;
+    for (int index = 0; index < 4; ++index) {
+        auto panel           = index == 2 ? std::make_shared<Mesh>(geometry, basic)
+                                          : std::make_shared<Mesh>(geometry, pbr);
+        panel->position_.x_  = float(2 * index - 3);
+        panel->render_order_ = float(index);
+        scene.Add(panel);
+        last = std::move(panel);
+    }
+    OrthographicCamera camera{-4, 4, 1.2f, -1.2f, 0.1f, 10};
+    camera.position_.Set(0, 0, 3);
+    camera.LookAt(0, 0, 0);
+    const SceneView view{scene, camera};
+    const auto      check = [](const Image& image, std::array<unsigned, 4> channels) {
+        for (unsigned panel = 0; panel < channels.size(); ++panel) {
+            const auto center = 4 * (12 * kSize.width_ + 10 + 20 * panel);
+            for (unsigned channel = 0; channel < 3; ++channel) {
+                const auto expected = channel == channels[panel] ? 255 : 0;
+                if (std::abs(image.pixels_[center + channel] - expected) > 2) {
+                    throw std::runtime_error("A lit draw reused stale fragment material bytes");
+                }
+            }
+        }
+    };
+    check(renderer.RenderToImage(view, kSize), {0, 0, 1, 0});
+    // Keep the program and geometry stable while changing only the authored material payload.
+    last->material_.Standard()->emissive_ = {0, 0, 1, 1};
+    check(renderer.RenderToImage(view, kSize), {0, 0, 1, 2});
+}
+
 }  // namespace
 
 /**
@@ -1231,4 +1275,5 @@ void TestLitMaterials(XOS::Nerion::Isolated& renderer) {
     }
     TestLitTransparency(renderer);
     TestLitViewIsolation(renderer);
+    TestLitMaterialBinding(renderer);
 }

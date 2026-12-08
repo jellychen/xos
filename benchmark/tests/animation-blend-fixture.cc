@@ -4,6 +4,7 @@
  */
 
 #include "animation-blend-fixture.h"
+#include "animation-warp-fixture.h"
 #include "nerion/animation/mixer.h"
 #include "nerion/asset/model/loader.h"
 #include "nerion/isolated.h"
@@ -90,6 +91,8 @@ void VerifySparseBlend() {
  */
 std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer) {
     VerifySparseBlend();
+    VerifyAnimationWarp();
+    VerifyAnimationLoops();
     const auto asset = ModelLoader{}.Load(
         std::filesystem::path{NXR_TEXTURE_FIXTURES} / "gltf-animation-blend.gltf");
     const auto meshes = asset.MorphMeshes();

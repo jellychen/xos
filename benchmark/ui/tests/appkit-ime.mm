@@ -826,13 +826,23 @@ bool CheckAppKitWindowActions(Application& app) {
     @autoreleasepool {
         auto window = app.OpenWindow({.title_ = "NXR AppKit frame actions", .always_on_top_ = true});
         auto tool = app.OpenWindow({.title_ = "NXR AppKit stacking tool", .tool_window_ = true});
+        auto frameless = app.OpenWindow({
+            .title_ = "NXR AppKit resizable frameless",
+            .width_ = 180,
+            .height_ = 120,
+            .borderless_ = true,
+            .render_mode_ = RenderMode::CPU,
+        });
         NSWindow* native = nil;
         NSWindow* panel  = nil;
+        NSWindow* custom = nil;
         for (NSWindow* candidate in NSApp.windows) {
             if ([candidate.title isEqualToString:@"NXR AppKit frame actions"]) {
                 native = candidate;
             } else if ([candidate.title isEqualToString:@"NXR AppKit stacking tool"]) {
                 panel = candidate;
+            } else if ([candidate.title isEqualToString:@"NXR AppKit resizable frameless"]) {
+                custom = candidate;
             }
         }
         const auto observed = [](bool match, const char* operation) {
@@ -849,6 +859,10 @@ bool CheckAppKitWindowActions(Application& app) {
             return predicate();
         };
         const bool valid = observed(window && tool && native && panel, "window creation") &&
+                           observed(frameless && custom && !custom.hasShadow &&
+                                        !(custom.styleMask & NSWindowStyleMaskTitled) &&
+                                        (custom.styleMask & NSWindowStyleMaskResizable),
+                                    "shadow-free resizable frameless style") &&
                            observed(native.level == NSFloatingWindowLevel &&
                                         window->SetAlwaysOnTop(false) &&
                                         native.level == NSNormalWindowLevel,
@@ -869,6 +883,9 @@ bool CheckAppKitWindowActions(Application& app) {
                            observed(window->Restore() && !native.zoomed, "restoration from zoom");
         if (tool) {
             tool->Close();
+        }
+        if (frameless) {
+            frameless->Close();
         }
         return window && window->RequestClose() && valid;
     }

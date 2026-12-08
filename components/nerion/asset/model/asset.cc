@@ -1,6 +1,6 @@
 /**
  * @file asset.cc
- * @brief Control authored material choices and Morph targets of an imported model.
+ * @brief Access authored clips, material choices and Morph targets of an imported model.
  */
 
 #include "asset.h"
@@ -55,6 +55,22 @@ std::vector<std::shared_ptr<Primitive>> FindMorphPrimitives(const std::shared_pt
 }
 
 }  // namespace
+
+/**
+ * @brief Find the first nonempty clip handle with the requested name.
+ * @param name Authored name, matched case-sensitively.
+ * @return Handle sharing the clip's lifetime, or empty when there is no match.
+ */
+std::shared_ptr<const AnimationClip> ModelAsset::FindAnimation(
+    std::string_view name) const noexcept {
+    // The authored order is stable, including when a file exports duplicate names.
+    for (const auto& clip : animations_) {
+        if (clip && clip->name_ == name) {
+            return clip;
+        }
+    }
+    return {};
+}
 
 /**
  * @brief Borrow the variant labels from the loader-owned asset data.

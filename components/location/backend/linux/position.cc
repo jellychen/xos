@@ -6,9 +6,10 @@
 #include "../backend.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include <gio/gio.h>
@@ -39,12 +40,16 @@ public:
      */
     BusCancellation(Deadline deadline, const Cancellation& stop)
         : interrupt_([this, deadline, &stop] {
-              while (!done_.load(std::memory_order_relaxed)) {
+              std::unique_lock lock(mutex_);
+              while (!done_) {
+                  const auto wake = std::min(
+                      deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(10));
                   if (stop.IsCancelled() || Remaining(deadline).count() == 0) {
+                      lock.unlock();
                       g_cancellable_cancel(handle_.get());
                       break;
                   }
-                  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                  wake_.wait_until(lock, wake, [this] { return done_; });
               }
           }) {
     }
@@ -53,7 +58,11 @@ public:
      * @brief Retire the monitor before destroying the GIO cancellation handle.
      */
     ~BusCancellation() {
-        done_.store(true, std::memory_order_relaxed);
+        {
+            const std::lock_guard lock(mutex_);
+            done_ = true;
+        }
+        wake_.notify_one();
         interrupt_.join();
     }
 
@@ -73,8 +82,10 @@ private:
     std::unique_ptr<GCancellable, decltype(&g_object_unref)> handle_{
         g_cancellable_new(),
         &g_object_unref};
-    std::atomic_bool done_{false};
-    std::thread      interrupt_;
+    std::mutex              mutex_;
+    std::condition_variable wake_;
+    bool                    done_ = false;
+    std::thread             interrupt_;
 };
 
 /**
@@ -163,6 +174,7 @@ using VariantResult = Common::Result<Variant, Error>;
  * @param type Required result type.
  * @param deadline End of the acquisition budget.
  * @param cancel Cancellable shared with the calling thread's interrupt monitor.
+ * @param retired Set when the location object disappeared, if supplied.
  * @return Owned reply tuple or the interpreted D-Bus error.
  */
 VariantResult Call(
@@ -173,7 +185,8 @@ VariantResult Call(
     GVariant*           args,
     const GVariantType* type,
     Deadline            deadline,
-    GCancellable*       cancel) {
+    GCancellable*       cancel,
+    bool*               retired = nullptr) {
     const auto wait = Remaining(deadline);
     if (wait.count() == 0 || g_cancellable_is_cancelled(cancel)) {
         if (args) {
@@ -199,6 +212,10 @@ VariantResult Call(
         &g_variant_unref);
     const std::unique_ptr<GError, decltype(&g_error_free)> error(failure, &g_error_free);
     if (!response) {
+        if (retired) {
+            *retired = g_error_matches(error.get(), G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_OBJECT) ||
+                       g_error_matches(error.get(), G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD);
+        }
         return VariantResult::Failure(MapError(error.get()));
     }
     return VariantResult::Success(std::move(response));
@@ -216,7 +233,7 @@ PositionResult ReadFix(GVariant* dictionary) {
     if (!g_variant_lookup(dictionary, "Latitude", "d", &position.latitude_) ||
         !g_variant_lookup(dictionary, "Longitude", "d", &position.longitude_) ||
         !g_variant_lookup(dictionary, "Timestamp", "(tt)", &seconds, &micros) ||
-        seconds >= 9'000'000'000 || micros >= 1'000'000) {
+        seconds >= 9'000'000'000 || micros >= 1'000'000 || !IsValidPosition(position)) {
         return PositionResult::Failure(Error::INVALID_DATA);
     }
     position.timestamp_ = std::chrono::system_clock::time_point(
@@ -257,7 +274,7 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
         return PositionResult::Failure(Error::INVALID_ARGUMENT);
     }
 
-    const auto            earliest = EarliestFix(options);
+    const auto            earliest = EarliestFix(options, deadline);
     const BusCancellation cancel(deadline, stop);
     const auto            connected = OpenBus(cancel.Get());
     if (!connected) {
@@ -313,6 +330,12 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
         return PositionResult::Failure(started.GetError());
     }
 
+    // Let cancellation wake the polling delay immediately without increasing D-Bus traffic.
+    GPollFD                                                                  interrupted{};
+    const std::unique_ptr<GCancellable, decltype(&g_cancellable_release_fd)> pollGuard(
+        g_cancellable_make_pollfd(cancel.Get(), &interrupted) ? cancel.Get() : nullptr,
+        &g_cancellable_release_fd);
+
     // GeoClue replaces the location object when a new fix arrives.
     std::string previous;
     while (!g_cancellable_is_cancelled(cancel.Get())) {
@@ -336,7 +359,7 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
         }
         const char* location = g_variant_get_string(path.get(), nullptr);
         if (location != std::string_view("/") && location != previous) {
-            previous              = location;
+            bool       retired    = false;
             const auto properties = Call(
                 bus,
                 location,
@@ -345,18 +368,28 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
                 g_variant_new("(s)", kFix),
                 G_VARIANT_TYPE("(a{sv})"),
                 deadline,
-                cancel.Get());
-            if (!properties) {
+                cancel.Get(),
+                &retired);
+            if (properties) {
+                previous = location;
+                const Variant values(
+                    g_variant_get_child_value(properties.GetValue().get(), 0), &g_variant_unref);
+                const auto fix = ReadFix(values.get());
+                if (!fix || IsUsable(fix.GetValue(), earliest)) {
+                    return fix;
+                }
+            } else if (!retired) {
                 return PositionResult::Failure(properties.GetError());
             }
-            const Variant values(
-                g_variant_get_child_value(properties.GetValue().get(), 0), &g_variant_unref);
-            const auto fix = ReadFix(values.get());
-            if (!fix || IsUsable(fix.GetValue(), earliest)) {
-                return fix;
-            }
+            // A newer fix can remove this object between reading its path and properties.
         }
-        std::this_thread::sleep_for(std::min(Remaining(deadline), std::chrono::milliseconds(100)));
+        if (pollGuard) {
+            const auto wait = std::min(Remaining(deadline), std::chrono::milliseconds(100));
+            g_poll(&interrupted, 1, static_cast<int>(wait.count()));
+        } else {
+            std::this_thread::sleep_for(
+                std::min(Remaining(deadline), std::chrono::milliseconds(25)));
+        }
     }
     return PositionResult::Failure(stop.IsCancelled() ? Error::CANCELLED : Error::TIMED_OUT);
 }

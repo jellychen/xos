@@ -27,7 +27,9 @@
 #include "nerion/asset/gltf/gltf-loader.h"
 #include "nerion/asset/fbx/fbx-loader.h"
 #include "nerion/asset/model/loader.h"
+#include "../../components/nerion/adapter/device.h"
 #include "../../components/nerion/asset/gaussian/gaussian-splat-loader.h"
+#include "../../components/nerion/renderable/gaussian-depth-order.h"
 #include "../../components/nerion/renderable/gaussian-projection-cache.h"
 #include "nerion/asset/obj/obj-loader.h"
 #include "nerion/animation/mixer.h"
@@ -45,6 +47,9 @@
 #include "animation-blend-fixture.h"
 #include "world-line-benchmark.h"
 #include "glass-benchmark.h"
+#include "official-cube.h"
+#include "official-rect-area.h"
+#include "official-soldier.h"
 #include "rect-area-fixture.h"
 #include "cube-camera-fixture.h"
 #include "indirect-history-fixture.h"
@@ -189,6 +194,41 @@ void TestTextureDecoding() {
         damagedImageRejected = true;
     }
     Expect(damagedImageRejected, "A truncated PNG must be rejected");
+}
+
+/**
+ * @brief Verify closed torus-knot seams, independent UV endpoints and bounded indexed storage.
+ */
+void TestTorusKnotGeometry() {
+    using XOS::Nerion::Geometry;
+    // The default winding pair closes along the tube and around its circular cross section.
+    constexpr unsigned kRings = 40;
+    constexpr unsigned kSides = 12;
+    const auto mesh = Geometry::TorusKnot(1.5f, 0.5f, kRings, kSides);
+    const auto vertices = mesh->Vertices();
+    Expect(vertices.size() == (kRings + 1) * (kSides + 1) &&
+               mesh->Indices().size() == kRings * kSides * 6,
+           "Torus knot tessellation dropped an indexed ring");
+    const auto& start = vertices.front();
+    const auto& end = vertices.back();
+    Expect(start.position_.x_ == end.position_.x_ &&
+               start.position_.y_ == end.position_.y_ &&
+               start.position_.z_ == end.position_.z_ &&
+               start.normal_.x_ == end.normal_.x_ &&
+               start.normal_.y_ == end.normal_.y_ &&
+               start.normal_.z_ == end.normal_.z_ &&
+               start.uv_.x_ == 0 && start.uv_.y_ == 1 && end.uv_.x_ == 1 && end.uv_.y_ == 0,
+           "Torus knot lost the matching normals or independent texture seams");
+
+    // Unrepresentable input must fail before allocating a partial indexed mesh.
+    bool oversizedRejected = false;
+    try {
+        static_cast<void>(Geometry::TorusKnot(
+            1, 0.4f, std::numeric_limits<unsigned>::max(), kSides));
+    } catch (const std::length_error&) {
+        oversizedRejected = true;
+    }
+    Expect(oversizedRejected, "Torus knot accepted an unrepresentable tessellation");
 }
 
 /**
@@ -3364,12 +3404,87 @@ void AddCoverageTriangles(XOS::Nerion::Scene& scene, XOS::Nerion::PixelSize size
 }
 
 /**
+ * @brief Match WebGL's display-space multisample resolve and reuse a retained scene in linear HDR.
+ * @param renderer Native GPU used to compare the same edge in each output mode.
+ */
+void TestDisplayMsaa(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize       kSize{8, 8};
+    constexpr OutputTransform kDisplay{.srgb_ = true, .srgb_before_resolve_ = true};
+    constexpr OutputTransform kLinear{.srgb_ = true, .linear_hdr_ = true};
+    Scene                     scene;
+    scene.SetMsaaSamples(4);
+    OrthographicCamera camera{-1, 1, 1, -1, 0.1f, 10};
+    camera.position_.z_ = 3;
+    ViewGroup  group;
+    auto&      view = group.Add(SceneView{scene, camera});
+    const auto mesh = std::make_shared<Mesh>(Geometry::Plane(1.125f, 2.0f));
+    // The right edge cuts physical pixel four in half, independently of triangle winding.
+    mesh->position_.Set(-0.4375f, 0, 0);
+    scene.Add(mesh);
+    renderer.SetClearColor({0, 0, 0, 1});
+    renderer.SetTransparentBackground(false);
+    renderer.SetPostEffects({});
+
+    // Basic, and a PBR surface that produces the same white through emissive shading.
+    MeshStandardMaterial lit;
+    lit.emissive_ = {1, 1, 1, 1};
+    const std::array<MeshMaterial, 2> materials{MeshBasicMaterial{}, lit};
+    for (const auto& material : materials) {
+        mesh->material_ = material;
+        renderer.SetOutputTransform(kLinear);
+        ExpectPixel(renderer.RenderToImage(view, kSize), 4, 4, {188, 188, 188, 255});
+
+        renderer.SetOutputTransform(kDisplay);
+        const auto image = renderer.RenderToImage(view, kSize);
+        ExpectPixel(image, 4, 4, {128, 128, 128, 255});
+        ExpectPixel(image, 3, 4, {255, 255, 255, 255});
+        ExpectPixel(image, 5, 4, {0, 0, 0, 255});
+        Expect(
+            renderer.ComposeToImage(view, kSize).pixels_ == image.pixels_,
+            "A display resolve was encoded a second time during compose-only");
+
+        renderer.SetOutputTransform(kLinear);
+        ExpectPixel(renderer.ComposeToImage(view, kSize), 4, 4, {128, 128, 128, 255});
+        // The same retained image can become a translucent layer without repainting its Scene.
+        view.SetFilters({ViewFilter::Opacity(0.5f)});
+        ExpectPixel(renderer.ComposeToImage(group, kSize), 4, 4, {92, 92, 92, 255});
+        view.SetFilters({});
+    }
+
+    // Cleared pixels skip forward shading and still need to receive the display transfer.
+    renderer.SetOutputTransform(kDisplay);
+    renderer.SetClearColor({0.25f, 0.5f, 0.75f, 1});
+    ExpectPixel(renderer.RenderToImage(view, kSize), 5, 4, {137, 188, 225, 255});
+    renderer.SetClearColor({0, 0, 0, 1});
+    // Raster output metadata must preserve the orthographic depth reconstruction for fog.
+    scene.fog_ = Fog{
+        {0, 0, 1, 1},
+        2, 4
+    };
+    const auto fogged = renderer.RenderToImage(view, kSize);
+    ExpectPixel(fogged, 3, 4, {128, 128, 255, 255});
+    ExpectPixel(fogged, 4, 4, {64, 64, 128, 255});
+    scene.fog_ = std::monostate{};
+
+    renderer.SetTransparentBackground(true);
+    const auto transparent = renderer.RenderToImage(view, kSize);
+    renderer.SetOutputTransform({.srgb_ = true});
+    Expect(
+        renderer.RenderToImage(view, kSize).pixels_ == transparent.pixels_,
+        "Display resolve changed premultiplied coverage on a transparent surface");
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+}
+
+/**
  * @brief Compare single-sample and hardware-resolved transparent 3D Views.
  * @param renderer Native device under regression.
  * @return Stacked single-sample and four-sample reference images.
  */
 XOS::Nerion::Image TestSceneMsaa(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
+    TestDisplayMsaa(renderer);
     constexpr PixelSize size{112, 80};
     renderer.SetOutputTransform({});
     renderer.SetPostEffects({});
@@ -7474,15 +7589,19 @@ XOS::Nerion::Image TestSceneClipping(XOS::Nerion::Isolated& renderer) {
     renderer.SetClearColor({0, 0, 0, 1});
     auto perspectiveFrame = renderer.RenderToImage(SceneView{scene, perspective}, kSize);
     const auto orthoFrame = renderer.RenderToImage(SceneView{scene, orthographic}, kSize);
-    const auto check = [](const Image& image) {
-        // The front discards at center and must leave color and depth to the rear surface.
-        ExpectPixel(image, 64, 45, {0, 255, 0, 255});
-        ExpectPixel(image, 95, 45, {255, 0, 0, 255});
-        ExpectPixel(image, 34, 45, {0, 0, 0, 255});
-        ExpectPixel(image, 95, 76, {0, 0, 0, 255});
+    const auto check = [](const Image& image, std::string_view stage) {
+        try {
+            // The front discards at center and must leave color and depth to the rear surface.
+            ExpectPixel(image, 64, 45, {0, 255, 0, 255});
+            ExpectPixel(image, 95, 45, {255, 0, 0, 255});
+            ExpectPixel(image, 34, 45, {0, 0, 0, 255});
+            ExpectPixel(image, 95, 76, {0, 0, 0, 255});
+        } catch (const std::runtime_error& error) {
+            throw std::runtime_error(std::string(stage) + " clipping check failed. " + error.what());
+        }
     };
-    check(perspectiveFrame);
-    check(orthoFrame);
+    check(perspectiveFrame, "Perspective");
+    check(orthoFrame, "Orthographic");
     ExpectPixel(orthoFrame, 75, 23, {255, 0, 255, 255});
     ExpectPixel(orthoFrame, 69, 18, {0, 255, 0, 255});
 
@@ -7520,7 +7639,7 @@ XOS::Nerion::Image TestSceneClipping(XOS::Nerion::Isolated& renderer) {
     }
 
     scene.SetSsaa({.samples_ = 4});
-    check(renderer.RenderToImage(SceneView{scene, perspective}, kSize));
+    check(renderer.RenderToImage(SceneView{scene, perspective}, kSize), "Perspective SSAA");
     scene.SetSsaa({.samples_ = 1});
     scene.SetClippingPlanes({});
     ExpectPixel(renderer.RenderToImage(SceneView{scene, orthographic}, kSize), 34, 45, {255, 0, 0, 255});
@@ -7597,6 +7716,22 @@ XOS::Nerion::Image TestMaterialClipping(XOS::Nerion::Isolated& renderer) {
     const auto sampled = renderer.RenderToImage(SceneView{scene, perspective}, kSize);
     ExpectPixel(sampled, 50, 30, {255, 0, 0, 255});
     ExpectPixel(sampled, 49, 65, {0, 0, 255, 255});
+
+    // Put the active cut in the last legal slot. The preceding planes accept every point
+    // in the any-plane mode and reject every point in the all-planes mode.
+    scene.SetSsaa({.samples_ = 1});
+    auto& local = front->material_.clipping_;
+    std::array<ClippingPlane, kSceneClippingPlaneLimit> planes;
+    planes.back() = kLocal.back();
+    for (const bool intersection : {false, true}) {
+        std::fill(planes.begin(), planes.end() - 1,
+                  ClippingPlane{{0, 1, 0}, intersection ? -8.0f : 8.0f});
+        local.SetPlanes(planes);
+        local.clip_intersection_ = intersection;
+        const auto frame = renderer.RenderToImage(SceneView{scene, perspective}, kSize);
+        ExpectPixel(frame, 96, 30, {255, 0, 0, 255});
+        ExpectPixel(frame, 96, 62, {0, 0, 255, 255});
+    }
     return sheet;
 }
 
@@ -11039,25 +11174,35 @@ XOS::Nerion::Image CaptureGaussianReference(
 /**
  * @brief Measure unique camera poses without reusing either of the cached Gaussian projections.
  * @param renderer GPU backend used for the synchronous offscreen frame timings.
+ * @param options GPU configuration used when measuring completion without a pixel transfer.
  * @param path Gaussian asset to rotate through the same camera path on each build.
+ * @param completionOnly Wait for GPU completion without downloading the rendered pixels.
  */
-void BenchmarkGaussianOrbit(XOS::Nerion::Isolated& renderer, const std::filesystem::path& path) {
+void BenchmarkGaussianOrbit(
+    XOS::Nerion::Isolated&              renderer,
+    const XOS::Nerion::IsolatedOptions& options,
+    const std::filesystem::path&        path,
+    bool                                completionOnly) {
     using namespace XOS::Nerion;
     using Clock = std::chrono::steady_clock;
 
-    constexpr PixelSize kSize{1920, 1280};
-    constexpr unsigned kWarmup = 6;
-    constexpr unsigned kFrames = 36;
-    const auto cloud = GaussianSplatLoader{}.Load(path);
-    const glm::vec3 target{-0.12f, 0, 0};
-    const auto projection = glm::perspectiveRH_ZO(glm::radians(32.0f), 1.5f, 0.2f, 200.0f);
+    constexpr PixelSize       kSize{1920, 1280};
+    constexpr unsigned        kWarmup = 6;
+    constexpr unsigned        kFrames = 36;
+    constexpr Color           kClear{0.035f, 0.055f, 0.08f, 1};
+    constexpr OutputTransform kOutput{.srgb_ = true};
+    const auto                cloud = GaussianSplatLoader{}.Load(path);
+    const glm::vec3           target{-0.12f, 0, 0};
+    const auto        projection = glm::perspectiveRH_ZO(glm::radians(32.0f), 1.5f, 0.2f, 200.0f);
     PerspectiveCamera camera{32, 0.2f, 200};
     camera.LookAt(target.x, target.y, target.z);
     Scene scene;
     scene.Add(cloud);
     SceneView view{scene, camera};
-    renderer.SetClearColor({0.035f, 0.055f, 0.08f, 1});
-    renderer.SetOutputTransform({.srgb_ = true});
+    renderer.SetClearColor(kClear);
+    renderer.SetOutputTransform(kOutput);
+    const auto         device = completionOnly ? Detail::MakeDevice(options) : nullptr;
+    Detail::Compositor compositor;
 
     // Use the same physical pixel size and camera path for the CPU and offscreen measurements.
     for (const float scale : {0.0f, 1.0f, 0.5f}) {
@@ -11066,21 +11211,28 @@ void BenchmarkGaussianOrbit(XOS::Nerion::Isolated& renderer, const std::filesyst
             view.SetResolutionScale(scale);
         }
         std::vector<double> elapsed;
-        std::size_t instances = 0;
-        double cpuMilliseconds = 0;
+        std::size_t         instances       = 0;
+        double              cpuMilliseconds = 0;
         for (unsigned i = 0; i < kWarmup + kFrames; ++i) {
-            const float azimuth = 0.30f + 0.032f * float(i);
-            const glm::vec3 position = target +
-                glm::vec3{1.85f * std::sin(azimuth), -1.0f, 1.85f * std::cos(azimuth)};
-            const auto start = Clock::now();
+            const float     azimuth = 0.30f + 0.032f * float(i);
+            const glm::vec3 position =
+                target + glm::vec3{1.85f * std::sin(azimuth), -1.0f, 1.85f * std::cos(azimuth)};
+            const auto start    = Clock::now();
             const auto cpuStart = std::clock();
             if (submit) {
                 camera.position_.Set(position.x, position.y, position.z);
-                static_cast<void>(renderer.RenderToImage(view, kSize));
+                if (device) {
+                    // Submit the same View plan and wait for the GPU without copying its pixels.
+                    const auto& frame = compositor.Build(view, kSize, 1, kClear, kOutput);
+                    device->RenderOffscreenAndWait(frame);
+                    compositor.Finish(true);
+                } else {
+                    static_cast<void>(renderer.RenderToImage(view, kSize));
+                }
             } else {
                 const auto eye = glm::lookAtRH(position, target, glm::vec3{0, 1, 0});
-                const auto geometry = GaussianProjectionCache::Project(
-                    *cloud, projection * eye, eye, kSize);
+                const auto geometry =
+                    GaussianProjectionCache::Project(*cloud, projection * eye, eye, kSize);
                 instances += geometry ? geometry->GaussianInstances().size() : 0;
             }
             if (i >= kWarmup) {
@@ -11090,16 +11242,46 @@ void BenchmarkGaussianOrbit(XOS::Nerion::Isolated& renderer, const std::filesyst
             }
         }
         std::ranges::sort(elapsed);
-        const char* label = !submit ? "CPU projection and sort"
-            : (scale == 1 ? "Full-size View plus readback" : "Half-resolution View plus readback");
-        std::cout << label
-                  << ", p50 " << elapsed[kFrames / 2]
-                  << " ms, p95 " << elapsed[(kFrames - 1) * 95 / 100]
-                  << " ms, mean CPU " << cpuMilliseconds / kFrames << " ms";
+        const char* label      = !submit ? "CPU projection and sort"
+                                         : (scale == 1 ? "Full-size View" : "Half-resolution View");
+        const char* completion = !submit ? "" : device ? " to GPU completion" : " plus readback";
+        std::cout << label << completion << ", p50 " << elapsed[kFrames / 2] << " ms, p95 "
+                  << elapsed[(kFrames - 1) * 95 / 100] << " ms, mean CPU "
+                  << cpuMilliseconds / kFrames << " ms";
         if (!submit) {
             std::cout << ", average visible splats " << instances / (kWarmup + kFrames);
         }
         std::cout << '\n';
+    }
+}
+
+/**
+ * @brief Check that comparison sort and parallel scatter order floats and exact ties identically.
+ */
+void TestGaussianDepthOrder() {
+    using XOS::Nerion::Detail::GaussianDepthOrder;
+    constexpr std::uint32_t                      kCount = 65793;
+    GaussianDepthOrder                           sorter;
+    std::vector<std::uint64_t>                   keys;
+    std::vector<std::pair<float, std::uint32_t>> comparison;
+    keys.reserve(kCount);
+    comparison.reserve(kCount);
+    // Repeated depths cross work blocks. The odd size also exercises a partial final block.
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        const auto  value = (i * 2654435761u) % 1024;
+        const float depth =
+            i % 4 == 0 ? (i % 8 == 0 ? -0.0f : 0.0f)
+                       : std::ldexp(static_cast<float>(int(value) - 512), int(i % 129) - 64);
+        keys.push_back(GaussianDepthOrder::Key(depth, i));
+        comparison.emplace_back(depth, i);
+    }
+    std::ranges::sort(comparison);
+    const auto order = sorter.Sort(keys);
+    Expect(order.size() == comparison.size(), "Gaussian depth sort dropped keys");
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        Expect(
+            static_cast<std::uint32_t>(order[i]) == comparison[i].second,
+            "Gaussian depth sort changed depth or source tie order");
     }
 }
 
@@ -11110,11 +11292,12 @@ void BenchmarkGaussianOrbit(XOS::Nerion::Isolated& renderer, const std::filesyst
  */
 XOS::Nerion::Image TestGaussianSplats(XOS::Nerion::Isolated& renderer) {
     using namespace XOS::Nerion;
+    TestGaussianDepthOrder();
     const auto temporary = XOS::Common::TemporaryDirectory::Create();
     Expect(static_cast<bool>(temporary), "Could not create the Gaussian test directory");
-    const auto& directory = temporary.GetValue().Path();
-    const auto packedPath = directory / "model.splat";
-    const auto plyPath = directory / "model.ply";
+    const auto& directory  = temporary.GetValue().Path();
+    const auto  packedPath = directory / "model.splat";
+    const auto  plyPath    = directory / "model.ply";
     {
         std::ofstream stream{packedPath, std::ios::binary};
         const auto number = [&](float value) {
@@ -12576,6 +12759,7 @@ int main(int argc, char** argv) {
         std::filesystem::path   gaussianReference;
         // Asset for continuously changing camera workloads.
         std::filesystem::path   gaussianOrbitBench;
+        bool                    gaussianOrbitCompletion = false;
         bool                    gaussianHdr = false;
         std::size_t             wideLineBench{};
         unsigned                worldLineBands{};
@@ -12652,6 +12836,10 @@ int main(int argc, char** argv) {
         std::filesystem::path fbxAnimation;
         // Local Wavefront model captured with the pinned material-comparison setup.
         std::filesystem::path obj;
+        std::filesystem::path officialCubeTexture;
+        bool                  officialRectArea = false;
+        // Capture or time the matching stock Soldier animation sequence.
+        std::filesystem::path officialSoldierAsset;
         for (int i = 1; i < argc; ++i) {
             // Current command-line option.
             const std::string_view argument = argv[i];
@@ -12672,6 +12860,18 @@ int main(int argc, char** argv) {
                 options.gles_binding_ = XOS::Nerion::GlesBinding::DYNAMIC;
             } else if (argument.starts_with("--output=")) {
                 output = argument.substr(9);
+            } else if (argument.starts_with("--official-cube=")) {
+                officialCubeTexture = argument.substr(std::string_view("--official-cube=").size());
+                Expect(
+                    !officialCubeTexture.empty(), "Official cube requires the path to crate.gif");
+            } else if (argument == "--official-rect-area") {
+                officialRectArea = true;
+            } else if (argument.starts_with("--official-soldier=")) {
+                officialSoldierAsset =
+                    argument.substr(std::string_view("--official-soldier=").size());
+                Expect(
+                    !officialSoldierAsset.empty(),
+                    "Official Soldier requires a path to Soldier.glb");
             } else if (argument == "--three-reference") {
                 referenceColorSpace = XOS::Nerion::TextureColorSpace::LINEAR;
             } else if (argument == "--three-reference-srgb") {
@@ -12692,8 +12892,9 @@ int main(int argc, char** argv) {
                 hemisphereLighting = true;
             } else if (argument == "--three-reference-light-probe") {
                 lightProbe = true;
-            } else if (argument == "--three-reference-fog-linear" ||
-                       argument == "--three-reference-fog-exp2") {
+            } else if (
+                argument == "--three-reference-fog-linear" ||
+                argument == "--three-reference-fog-exp2") {
                 fogReference = argument == "--three-reference-fog-exp2";
             } else if (argument == "--three-reference-punctual-decay") {
                 punctualDecay = true;
@@ -12701,7 +12902,8 @@ int main(int argc, char** argv) {
                 rectAreaLight = true;
             } else if (argument == "--cube-camera" || argument == "--cube-camera-updated") {
                 cubeCapture = argument == "--cube-camera" ? 0 : 1;
-            } else if (argument == "--cube-environment" || argument == "--cube-environment-updated") {
+            } else if (
+                argument == "--cube-environment" || argument == "--cube-environment-updated") {
                 cubeEnvironment = argument == "--cube-environment" ? 0 : 1;
             } else if (argument == "--cube-environment-bench") {
                 cubeEnvironmentBenchmark = true;
@@ -12818,8 +13020,11 @@ int main(int argc, char** argv) {
                 gaussianReference = argument.substr(std::string_view{"--gaussian-reference="}.size());
             } else if (argument == "--gaussian-hdr") {
                 gaussianHdr = true;
-            } else if (argument.starts_with("--gaussian-orbit-bench=")) {
-                gaussianOrbitBench = argument.substr(std::string_view{"--gaussian-orbit-bench="}.size());
+            } else if (
+                argument.starts_with("--gaussian-orbit-bench=") ||
+                argument.starts_with("--gaussian-orbit-gpu-bench=")) {
+                gaussianOrbitBench = argument.substr(argument.find('=') + 1);
+                gaussianOrbitCompletion = argument.starts_with("--gaussian-orbit-gpu-bench=");
             } else if (argument == "--wide-lines-bench") {
                 wideLineBench = 32768;
             } else if (argument == "--wide-lines-bench=1000000") {
@@ -12827,10 +13032,12 @@ int main(int argc, char** argv) {
             } else if (argument == "--wide-lines-cull-bench") {
                 wideLineBench = 1000000;
                 wideLineCullBench = true;
-            } else if (argument == "--wide-lines-world-cull-bench" ||
-                       argument == "--wide-lines-world-cull-bench=64") {
+            } else if (
+                argument == "--wide-lines-world-cull-bench" ||
+                argument == "--wide-lines-world-cull-bench=64") {
                 worldLineBands = argument.ends_with("=64") ? 64 : 16;
-            } else if (argument == "--wide-lines-spatial" || argument == "--wide-lines-spatial-dashed") {
+            } else if (
+                argument == "--wide-lines-spatial" || argument == "--wide-lines-spatial-dashed") {
                 wideLineSpatialCapture = argument == "--wide-lines-spatial-dashed";
             } else if (argument == "--wireframe") {
                 wireframeCapture = true;
@@ -12874,8 +13081,8 @@ int main(int argc, char** argv) {
                 khronosUv = true;
             } else if (argument == "--frosted-glass" || argument == "--frosted-glass-msaa") {
                 frostedGlassSamples = argument == "--frosted-glass-msaa" ? 4 : 1;
-            } else if (argument == "--frosted-glass-bench" ||
-                       argument == "--frosted-glass-lit-bench") {
+            } else if (
+                argument == "--frosted-glass-bench" || argument == "--frosted-glass-lit-bench") {
                 glassBenchmark = argument == "--frosted-glass-lit-bench";
             } else if (argument.starts_with("--reflection-strength=")) {
                 screenReflections = std::stof(std::string(argument.substr(22)));
@@ -13051,6 +13258,40 @@ int main(int argc, char** argv) {
         }
         if (glassBenchmark) {
             XOS::Nerion::test::BenchmarkGlass(options, *glassBenchmark);
+            return 0;
+        }
+        if (!officialCubeTexture.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialCube(options, officialCubeTexture);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(
+                    XOS::Nerion::test::CaptureOfficialCube(renderer, officialCubeTexture), output);
+            }
+            return 0;
+        }
+        if (officialRectArea) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialRectArea(options);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialRectArea(renderer), output);
+            }
+            return 0;
+        }
+        if (!officialSoldierAsset.empty()) {
+            if (!skinState.empty()) {
+                Expect(
+                    output.empty(), "Soldier skin snapshots use --skin-state=DIR without --output");
+                XOS::Nerion::test::WriteOfficialSoldierSkinStates(officialSoldierAsset, skinState);
+            } else if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialSoldier(options, officialSoldierAsset);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(
+                    XOS::Nerion::test::CaptureOfficialSoldier(renderer, officialSoldierAsset),
+                    output);
+            }
             return 0;
         }
         XOS::Nerion::Isolated renderer(options);
@@ -13383,7 +13624,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (!gaussianOrbitBench.empty()) {
-            BenchmarkGaussianOrbit(renderer, gaussianOrbitBench);
+            BenchmarkGaussianOrbit(renderer, options, gaussianOrbitBench, gaussianOrbitCompletion);
             return 0;
         }
         if (gaussianCapture) {
@@ -14079,6 +14320,7 @@ int main(int argc, char** argv) {
         static_cast<void>(XOS::Nerion::test::VerifyDrawRanges(renderer));
         static_cast<void>(TestSceneSsaa(renderer));
         static_cast<void>(TestSceneTaa(renderer));
+        TestTorusKnotGeometry();
         TestIndexedGeometry(renderer);
         TestObjLoading(renderer);
         TestObjPrimitiveFixtures(renderer);

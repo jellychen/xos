@@ -88,6 +88,11 @@ struct DrawPass {
     glm::vec2 clip_shift_{};
 
     /**
+     * @brief Allow native placement storage to be shared across repeated reads of this draw range.
+     */
+    bool reuse_sample_instances_{};
+
+    /**
      * @brief Allow this beauty pass to prepare a backdrop containing transmissive back faces.
      */
     bool transmission_backfaces_enabled_{};

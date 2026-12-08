@@ -40,6 +40,13 @@ void QuerySystemStatus(LocationStatus& status);
 [[nodiscard]] std::chrono::milliseconds Remaining(Deadline deadline) noexcept;
 
 /**
+ * @brief Check that a fix timestamp could have been produced by the current time.
+ * @param timestamp UTC timestamp supplied by the position source.
+ * @return True when the fix is no more than one second ahead of the system clock.
+ */
+[[nodiscard]] bool IsPlausibleTimestamp(std::chrono::system_clock::time_point timestamp) noexcept;
+
+/**
  * @brief Check a fix against a request's permitted age.
  * @param position Fix to inspect.
  * @param earliestFix Earliest permitted wall-clock timestamp.
@@ -52,10 +59,12 @@ void QuerySystemStatus(LocationStatus& status);
 /**
  * @brief Compute a freshness threshold from the start of a one-shot request.
  * @param options Request preferences.
+ * @param deadline Submission time plus the requested timeout.
  * @return Earliest accepted wall-clock timestamp.
  */
 [[nodiscard]] std::chrono::system_clock::time_point EarliestFix(
-    const RequestOptions& options) noexcept;
+    const RequestOptions& options,
+    Deadline              deadline) noexcept;
 
 }  // namespace XOS::Location::Detail
 

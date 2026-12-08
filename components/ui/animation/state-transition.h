@@ -48,6 +48,16 @@ struct StateTransition {
     std::optional<AffineInterpolation> transform_;
 
     /**
+     * @brief Residual transform velocity carried over from an interrupted spring, when present.
+     */
+    std::optional<AffineInterpolation::Velocity> velocity_;
+
+    /**
+     * @brief Normalized time of the most recently submitted transform sample.
+     */
+    double sample_time_ = 0;
+
+    /**
      * @brief Monotonic start time of the active transition.
      */
     Window::Clock::time_point start_{};

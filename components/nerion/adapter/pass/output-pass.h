@@ -15,7 +15,7 @@ namespace XOS::Nerion::Detail {
  */
 struct OutputPass {
     /**
-     * @brief Index of the completed linear color target.
+     * @brief Index of the source color target.
      */
     unsigned source_;
 
@@ -28,6 +28,11 @@ struct OutputPass {
      * @brief Requested tone-mapping and color-space settings.
      */
     OutputTransform transform_;
+
+    /**
+     * @brief Decode a display-resolved View before any linear operation reads it.
+     */
+    bool decode_srgb_{};
 };
 
 }  // namespace XOS::Nerion::Detail

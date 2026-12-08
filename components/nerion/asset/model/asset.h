@@ -10,6 +10,7 @@
 #include "../../scene/camera/projection.h"
 #include "../../scene/group.h"
 
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,6 +51,14 @@ struct ModelAsset {
      * control them. Empty for assets without authored variants.
      */
     std::shared_ptr<const Detail::MaterialVariantSet> material_variants_{};
+
+    /**
+     * @brief Find an animation clip by its exported name.
+     * @param name Case-sensitive name from the asset.
+     * @return Owned handle to the first matching clip in source order, or empty if absent.
+     * @details Pass a found clip to AnimationMixer::ClipAction to play it on this instance.
+     */
+    [[nodiscard]] std::shared_ptr<const AnimationClip> FindAnimation(std::string_view name) const noexcept;
 
     /**
      * @brief Borrow the display names of the available choices in authored index order.

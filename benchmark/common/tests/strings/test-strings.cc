@@ -294,6 +294,25 @@ void TestScalars() {
 }
 
 /**
+ * @brief Exercise ASCII word boundaries, unaligned views and scalars crossing into the tail.
+ */
+void TestUtf8ValidationBoundaries() {
+    for (std::size_t prefix = 0; prefix < 24; ++prefix) {
+        std::string storage(1 + prefix, 'x');
+        storage += "\xf0\x9f\x98\x80";
+        storage += std::string(20 - prefix % 8, 'y');
+        if (prefix != 0) {
+            storage[1 + prefix / 2] = '\0';
+        }
+        const auto view = std::string_view(storage).substr(1);
+        CHECK(IsValidUtf8(view));
+        CHECK(!IsValidUtf8(view.substr(0, prefix + 3)));
+        storage[1 + prefix + 1] = '!';
+        CHECK(!IsValidUtf8(view));
+    }
+}
+
+/**
  * @brief Exercise canonical UTF-8 encodings at every scalar width boundary.
  */
 void TestUtf8Boundaries() {
@@ -345,6 +364,7 @@ void TestStrings() {
     TestSplit();
     TestTransforms();
     TestScalars();
+    TestUtf8ValidationBoundaries();
     TestUtf8Boundaries();
     // Protocol comparison folds only ASCII. UTF-8 accepts NUL but rejects invalid scalars.
     std::string header = "hEADer";

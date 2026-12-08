@@ -172,7 +172,7 @@ Common 链接目标平台安装的 Abseil LTS `20260817.0`。构建时可将安�
 - 字符串格式化包含 `<common/format/format.h>` 后可直接调用 `XOS::Common::Format` 或写入输出迭代器的 `format_to`，字面量格式串在编译期检查。通过 `XOS::Common::Fmt` 访问随 SDK 分发的上游接口，按需包含 `<common/format/fmt/chrono.h>` 等扩展头。[{fmt} 12.2.1](https://github.com/fmtlib/fmt/releases/tag/12.2.1)
 - `synchronization/` 直接提供 Abseil 的 `Mutex`、`CondVar`、`Barrier`、`BlockingCounter` 和 `Notification`。
 - `container/` 在 `XOS::Common` 下提供 Abseil 内联向量、固定长度数组、哈希表、B 树和分块队列的类型别名。按需包含 `<common/container/sequence.h>`、`<common/container/swiss-table.h>` 或 `<common/container/btree.h>`。[Abseil 容器指南](https://abseil.io/docs/cpp/guides/container)
-- `threading/` 提供同步的 `ParallelFor`、`ParallelForRanges`、`ParallelForEach` 和 `ParallelInvoke`。包含 `<common/threading/parallel.h>` 后，可在 `XOS::Common::Threading` 使用这些接口。回调和数据按引用借用，调用返回前会完成工作。使用 `--common_onetbb=y` 启用项目的 oneTBB 包，或通过 `--tbb_root=/path/to/oneTBB` 使用已有安装。默认使用串行后端，`HasOneTbb()` 可查询实际后端。
+- `threading/` 提供同步的 `ParallelFor`、`ParallelForRanges`、`ParallelForEach` 和 `ParallelInvoke`。包含 `<common/threading/parallel.h>` 后，可在 `XOS::Common::Threading` 使用这些接口。回调和数据按引用借用，调用返回前会完成工作。默认使用串行后端。用 `--common_onetbb=y` 启用 oneTBB，可同时用 `--tbb_root=/path/to/oneTBB` 指定已有安装。`HasOneTbb()` 可查询实际后端。
 - `metrics` 提供支持并发采样和一致快照的直方图。
 
 `TaskRunner` 负责工作线程的创建和回收。用 `CreateSequencedTaskRunner()` 创建共享线程池的独立任务序列。同一序列的即时任务按接收顺序执行，两次回调之间可以更换工作线程。不同序列可以并行，共用线程池的待执行任务容量。需要固定线程时可使用单工作线程的 `TaskRunner`。关闭时停止接收任务，取消尚未到期的任务，排空已就绪的工作。`RunLoop` 在创建它的线程上调度任务，支持跨线程投递。`Quit` 丢弃待执行任务，`QuitWhenIdle` 执行完已就绪的任务后退出。
@@ -329,7 +329,7 @@ python3 benchmark/run-clean.py --common_only=y -m release -- sh -c 'xmake build 
 python3 benchmark/run-clean.py --common_only=y -m release -- sh -c 'xmake build common_tests && xmake run common_tests --module strings'
 ```
 
-发行验收可用 `python3 benchmark/common/release-check.py`。它运行 Release 回归，安装并移动 SDK，再单独编译每个公开头文件，最后从独立 CMake 工程运行链接测试。
+发行验收可用 `python3 benchmark/common/release-check.py`。它先在独立进程中逐个验收模块，再运行完整的 Release 回归。随后安装并移动 SDK，单独编译每个公开头文件，并从独立 CMake 工程运行链接测试。
 
 使用 Clang 和同版本的 LLVM 工具可运行覆盖率验收。`coverage.txt` 和 `coverage.json` 汇总当前构建配置中有覆盖数据的 Common 自维护源码。`coverage-detail.txt` 包含执行次数及分支的两个结果，可用于定位具体缺口。`coverage-inventory.json` 列出有覆盖记录和未测量的文件，包括当前平台未编入的后端及没有独立运行记录的头文件。行、函数或分支未达到 100% 时命令以失败退出。各平台应在自己的构建配置与运行环境中采集数据。
 
@@ -450,6 +450,8 @@ const auto status = renderer.Render();
 用 `scene.SetMsaaSamples(4)` 为场景开启 MSAA。该场景的 SceneView 默认继承设置，可用 `sceneView.SetMsaaSamples(1)` 对某个 View 关闭，或用 `std::nullopt` 恢复继承。可请求 `1`、`2`、`4`、`8` 个样本，设备选择色彩和深度附件共同支持且不超过请求值的采样数。桌面预览可用 `xmake run viewer --msaa=4`。
 
 三个后端复用同尺寸、格式和采样数的 3D 附件，在 View 后处理和合成前把色彩与预乘 Alpha 解析到单采样纹理。玻璃读取已解析的透射背景，同时继续使用相机的深度样本做遮挡测试。支持的 Apple GPU 会对无需跨 Pass 保留样本的 View 使用 tile memory。使用深度预览、Bokeh 或有效的屏幕空间光照时，View 走单采样深度路径。 [Metal 多采样解析](https://developer.apple.com/documentation/Metal/improving-edge-rendering-quality-with-multisample-antialiasing-msaa)
+
+单个全屏不透明 SceneView 可用 `renderer.SetOutputTransform({.srgb_ = true, .srgb_before_resolve_ = true})` 匹配 WebGL 画布的抗锯齿。前向着色器先编码样本，GPU 再解析到普通 RGBA8 附件。保留的图层参与线性合成时按需解码到复用的浮点附件。HDR、透射、半透明和带后处理的场景使用线性解析。 [Three.js r187 画布输出色彩空间](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLPrograms.js#L164-L199)
 
 #### 3D View 的 SSAA
 
@@ -1448,8 +1450,36 @@ Apple M4 上，四种材质样片在三个原生后端的 RGB 输出逐字节相
 ```sh
 NXR_PLAYWRIGHT_MODULE=/path/to/node_modules/playwright \
 NXR_CHROMIUM=/path/to/Chrome \
-node benchmark/tests/three-examples-audit.mjs --site "$THREE_R187" --output "$reference_dir"
+node benchmark/tests/three-examples-audit.mjs --site "$THREE_R187" --output "$reference_dir" \
+    --nerion-scope --strict
 ```
+
+`--nerion-scope` 排除 XR 专属示例、纯视频和纯 Canvas2D。用作 3D 贴图或辅助面板的视频与 Canvas2D 仍在范围内。没有可用 GPU 环境的普通 3D 示例仍计入失败。`--strict` 要求保留项有渲染证据和截图，出现加载或渲染问题时返回非零退出码。可用 `--resume --retry-failed` 复跑失败项。
+
+r187 官方清单共 621 项。本次排除 31 项 XR、1 项纯视频和 1 项纯 Canvas2D，其余 588 项继续验收。Chrome 158 的参考巡检有 583 项通过，另有 5 项仍待解决。逐例报告保存清单哈希、问题信息和排除原因。Nerion 的逐例通过状态还需要原生画面和性能证据。
+
+```sh
+node benchmark/tests/three-official-acceptance.mjs --site "$THREE_R187" \
+    --render-tests "$RENDER_TESTS" --angle-dir "$ANGLE_DIR" \
+    --browser-report "$reference_dir/examples.json" --output "$reference_dir/acceptance.json"
+```
+
+原生验收逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。这两个指标相对同机 Chrome 均须严格超过 100×，并核查软件驱动回退。缺少原生用例、画面对照或性能证据会让验收失败。当前已有 2 项可执行原生对照，两项均通过画面门槛，0 项通过完整验收。
+
+`webgl_geometry_cube` 使用官网原页的 GIF、相机、材质和 `animate()` 逐像素对照第 1、44、98 帧。以 640×432 和 4× MSAA 运行，Metal、GLES 和 Vulkan 的整图平均 RGB 误差最高为 `0.0108/255`。Nerion 的 GIF 纹理解码读取首帧。
+
+```sh
+for backend in metal gles vulkan; do
+    xmake run render_tests --backend="$backend" \
+        --official-cube="$THREE_R187/examples/textures/crate.gif" --output="$reference_dir/cube-$backend.ppm"
+done
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs "$THREE_R187" \
+    --official-cube "$reference_dir"/cube-{metal,gles,vulkan}.ppm
+```
+
+原生去掉 `--output` 可测 100 个连续姿势的更新到 GPU 完成延迟。浏览器以 `--official-cube-bench` 测同一序列。Apple M4 三轮交错测量的 p50 / p95 中位数为 Chrome ANGLE Metal `0.705 / 0.965 ms`、Nerion Metal `0.286 / 0.356 ms`、GLES/ANGLE Desktop OpenGL `0.389 / 1.070 ms`、Vulkan/MoltenVK `0.347 / 0.562 ms`。截图读回和实际窗口呈现吞吐单独计量。
+
+`webgl_lights_rectarealight` 对照原始官网页的三盏旋转矩形灯、粗糙度棋盘格和 `Geometry::TorusKnot(1.5f, 0.5f, 200, 16)`。原生程序和浏览器对照脚本均使用 `--official-rect-area` 采集画面。启用 sRGB 预编码后，三个后端的整图平均 RGB 误差最高从 `0.1928/255` 降至 `0.0710/255`。单个姿势中超过 `8/255` 的像素比例最高从 `0.9393%` 降至 `0.4000%`，三后端均通过画面对照。更新到 GPU 完成的 p50 / p95 中位数为 Chrome `1.310 / 2.030 ms`、Nerion Metal `0.484 / 1.069 ms`、GLES `0.767 / 1.399 ms`、Vulkan `0.512 / 1.120 ms`。 [Three.js r187 矩形灯原例](https://github.com/mrdoob/three.js/blob/r187/examples/webgl_lights_rectarealight.html)
 
 ### 模型和 View 生命周期回归
 
@@ -1765,6 +1795,8 @@ node benchmark/tests/three-reference.mjs "$reference_dir/node_modules/three" \
 ```
 
 Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 的裁剪样例与 Three.js r187 的 RGB 数据逐字节一致。原生回归另检查裁剪后的深度遮挡、SSAA、多 View 隔离、粗线、高斯点云和平面反射。
+
+GLES 受光片元的硬裁剪用常量索引访问八个平面，处理 ANGLE Desktop OpenGL 在动态索引路径丢失 discard 的情况。局部平面的任意拒绝与全部拒绝规则都验证了第八个槽位。Apple M4 上，GLES 的场景与材质裁剪图与 Chrome ANGLE Metal 的 Three.js r187 逐字节一致。
 
 ### 材质裁剪平面
 
@@ -2672,7 +2704,22 @@ Metal 通过函数常量选择 PBR 着色路径，GLES 按是否需要清漆、�
 
 Metal 与 GLES/ANGLE 各 35 张改动前后的对照帧逐字节一致，覆盖光照、阴影、环境反射、PBR 扩展、玻璃龙及四倍 MSAA。Android Emulator 随附的另一版 ANGLE 通过其桌面 OpenGL 路径完成光照和四倍 MSAA 玻璃的像素回归。
 
-全局性能验收比较同机同画质的完整帧。固定资产、动画帧序列、相机、物理分辨率和效果设置，记录场景更新到 GPU 完成的 p50 和 p95，并记录实际呈现吞吐。截图读回和显示刷新等待各自计量。上述 GPU 微基准用于定位阶段耗时。
+全局性能目标严格大于 100×，按同机同画质的完整帧验收。固定资产、动画帧序列、相机、物理分辨率和效果设置，记录场景更新到 GPU 完成的 p50 和 p95，并独立记录实际呈现吞吐。截图读回和显示刷新等待各自计量。
+
+两个玻璃基准另测 100 个移动镜头的离屏帧，从更新相机到 GPU 完成。双方均按 1280 × 960 将场景渲染进 RGBA16F，再转到线性 RGBA8。原生使用 GPU 队列完成等待，Chrome 使用 WebGL2 fence 并计入浏览器观察到信号的耗时。取像素和计算色差在计时区间外进行。 [WebGL2 fenceSync](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/fenceSync)
+
+Apple M4 上三轮交错测量 `--frosted-glass-lit-bench`，下列数值为各轮 p50 / p95 的中位数，单位为毫秒。
+
+- Chrome ANGLE Metal 的 Three.js r187，不透明 PBR 为 `0.660 / 1.345`，磨砂玻璃为 `2.645 / 3.360`。
+- Nerion Metal，不透明 PBR 为 `0.434 / 0.524`，磨砂玻璃为 `0.750 / 0.851`。
+- Nerion GLES 经 ANGLE Desktop OpenGL，不透明 PBR 为 `0.727 / 0.830`，磨砂玻璃为 `1.099 / 1.430`。
+- Nerion Vulkan 经 MoltenVK，不透明 PBR 为 `0.466 / 0.593`，磨砂玻璃为 `2.272 / 3.052`。
+
+以上为离屏帧延迟，窗口呈现吞吐需单独测量。同机玻璃画面对照中，三个原生后端与 Three.js r187 的整帧平均 RGB 误差最高为 `0.0347/255`，各后端均无单通道误差超过 `8/255` 的像素。
+
+Vulkan 磨砂玻璃的诊断中，GPU 透射绘制区间约 `0.816 ms`，单像素诊断约 `0.559 ms`，背板 mip 链约 `0.182 ms`。合并 mip 链末尾的两次同步命令后，九轮交错测量的透明玻璃整帧 p50 由 `1.337 ms` 升至 `1.489 ms`，已撤回这项改动。
+
+Metal、GLES 和 Vulkan 均通过 macOS 完整渲染回归。GLES 的裁剪覆盖修复另见场景裁剪平面验收。
 
 采集与对照都可换用 `--frosted-glass-msaa`，在同一场景验证四倍采样下的透射和边缘覆盖。Android Emulator 附带的 ANGLE Metal `fbf66f49c7cc` 会在中途解析多采样目标时丢失部分颜色或深度。NXR 在该构建上先生成透射背景，再连续提交正式的多采样场景。两次绘制复用 View 的多采样附件和原有透射贴图。没有不透明几何时直接用清屏色生成透射背景。
 
@@ -2790,7 +2837,9 @@ scene.Add(cloud);
 
 每个 View 投影并按中心深度排序云内的椭圆。像素滤波扩大亚像素椭圆时会相应降低峰值不透明度，保留原有的覆盖量。高斯体受不透明物体遮挡，其透明合成不会写入深度缓冲。多个云节点与其他透明对象按现有的对象级透明队列合成。桌面示例可直接打开资产，按住鼠标左键拖动可环绕观察，滚轮可缩放。
 
-Nerion 默认使用 oneTBB 并行计算高斯投影和深度排序、场景变换、环境光预滤波及材质纹理预处理。用 `xmake f --nerion_parallel=n` 构建单线程版，或用 `--nerion_parallel=y` 恢复 oneTBB。两个版本都按源顺序处理等深度高斯体。用 `render_tests --gaussian-orbit-bench=/path/to/capture.splat` 测量连续 36 帧的投影和排序，以及包含 GPU 离屏渲染与读回的帧时间。
+Nerion 默认使用 oneTBB 并行计算高斯投影和深度排序、场景变换、环境光预滤波及材质纹理预处理。用 `xmake f --nerion_parallel=n` 构建串行版，或用 `--nerion_parallel=y` 恢复 oneTBB。`--tbb_root` 只指定 SDK 路径。Common 的 `--common_onetbb` 独立控制。两个构建都保留浮点深度精度，等深度高斯体按源顺序混合。
+
+用 `render_tests --gaussian-orbit-gpu-bench=/path/to/capture.splat` 测量 36 帧的投影与排序，以及更新到 GPU 完成的时间。用 `--gaussian-orbit-bench` 测量相同相机路径及画质设置下包含像素读回的帧时间。
 
 `sceneView.SetResolutionScale(0.5f)` 将该 View 的宽和高减半，保持布局、相机视野和其他 View 的分辨率。桌面样例对较大的高斯资产在拖动和滚轮操作期间使用半分辨率和最多 49,152 个实例的预览节点。操作结束后恢复原始高斯体和全分辨率。`viewer --model=/path/to/capture.splat --profile-orbit=full --frames=120` 可测量全分辨率的上屏帧率，改用 `--profile-orbit=half` 测量交互预览。
 

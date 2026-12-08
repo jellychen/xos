@@ -70,8 +70,8 @@ public:
     /**
      * @brief Own a copy of a string literal or a null-terminated string.
      * @param text Borrowed null-terminated text.
+     * @throws std::invalid_argument If text is null.
      * @throws std::bad_alloc If copying the text cannot allocate storage.
-     * @pre text is non-null.
      */
     explicit Value(const char* text);
 

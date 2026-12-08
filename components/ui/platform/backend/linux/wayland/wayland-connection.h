@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_BACKEND_LINUX_WAYLAND_CONNECTION_H
 
 #include "../../desktop-backend.h"
+#include "../desktop-egl-displays.h"
 
 #include "../../../cursor.h"
 
@@ -106,9 +107,18 @@ public:
 
     /**
      * @brief Lazily initialize EGL on the Wayland connection.
-     * @return Borrowed native EGL display, or EGL_NO_DISPLAY for raster presentation.
+     * @param angle True for the ANGLE provider.
+     * @return Borrowed EGL display and its driver, or empty when unavailable.
      */
-    [[nodiscard]] EGLDisplay GetEglDisplay() noexcept;
+    [[nodiscard]] EglDisplay GetEglDisplay(bool angle);
+
+    /**
+     * @brief Borrow the native compositor connection for a Vulkan surface.
+     * @return Wayland display valid for the lifetime of this connection.
+     */
+    [[nodiscard]] wl_display* GetNativeDisplay() const noexcept {
+        return display_;
+    }
 
     /**
      * @brief Obtain the xdg desktop shell global.
@@ -230,14 +240,9 @@ private:
     wl_display* display_ = nullptr;
 
     /**
-     * @brief Initialized graphics display shared by native EGL windows.
+     * @brief Initialized graphics displays shared by native EGL windows.
      */
-    EGLDisplay egl_display_ = EGL_NO_DISPLAY;
-
-    /**
-     * @brief Whether this connection has already probed native EGL support.
-     */
-    bool egl_probed_ = false;
+    DesktopEglDisplays egl_displays_;
 
     /**
      * @brief Owned registry used to discover desktop capabilities.

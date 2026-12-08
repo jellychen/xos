@@ -10,7 +10,7 @@ namespace XOS::UI {
 /**
  * @brief Initialize a readable neutral separator color.
  */
-Divider::Divider() {
+Divider::Divider() : Element(true, false) {
     SetBackground(SkColorSetRGB(216, 222, 233));
 }
 

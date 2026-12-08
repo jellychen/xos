@@ -42,14 +42,21 @@ bool Popup::Open(Element& anchor, std::shared_ptr<Element> content, SkSize prefe
  * @param anchor Main-tree control that retains keyboard focus.
  * @param content Detached content to display in the dropdown.
  * @param preferredSize Requested logical popup extent.
+ * @param origin Optional pointer or anchor-local position.
+ * @param beside True for a cascading submenu alongside the anchor.
+ * @param renderMode Renderer requested by the popup window.
  * @return True if the content was attached.
  */
 bool Popup::OpenToolWindow(
     Element&                 anchor,
     std::shared_ptr<Element> content,
-    SkSize                   preferredSize) {
+    SkSize                   preferredSize,
+    std::optional<SkPoint>   origin,
+    bool                     beside,
+    RenderMode               renderMode) {
     const auto host = FindHost(anchor);
-    return host && host->OpenPopup(anchor, std::move(content), preferredSize, true);
+    return host && host->OpenPopup(
+                       anchor, std::move(content), preferredSize, true, origin, beside, renderMode);
 }
 
 /**

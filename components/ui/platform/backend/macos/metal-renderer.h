@@ -53,6 +53,13 @@ public:
     void Attach(CALayer* parent);
 
     /**
+     * @brief Resize the visible Metal layer and its next drawable with the native view.
+     * @param metrics Current physical dimensions and backing scale.
+     * @param bounds Current native view bounds in logical points.
+     */
+    void UpdateGeometry(WindowMetrics metrics, CGRect bounds) noexcept;
+
+    /**
      * @brief Wrap the next display texture in a Skia GPU render target.
      * @param metrics Desired drawable size and scale.
      * @param bounds Current AppKit content bounds in logical coordinates.

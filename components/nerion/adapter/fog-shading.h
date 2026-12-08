@@ -9,7 +9,7 @@
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Evaluate scene fog with shared linear-color and premultiplied-alpha semantics.
+ * @brief Evaluate scene fog in the selected working or display space with premultiplied coverage.
  */
 inline constexpr auto fogShading = R"shader(
 struct NxrFogData {
@@ -25,6 +25,12 @@ float NxrFogVisibility(float4 rasterPosition, NxrFogData fog, bool disabled) {
     // Perspective fragment W is the reciprocal of positive eye depth. Orthographic W
     // is constant, so use the corresponding inverse projection on the raster coordinate.
     float depth;
+#ifdef NXR_MULTISAMPLE_SRGB
+    // Negative W marks a directly presented multisample target. Its camera height stays exact.
+    if (fog.range.w < 0.0) {
+        fog.range.w = -fog.range.w - 1.0;
+    }
+#endif
     if (fog.range.w > 0.0) {
         float y = rasterPosition.y;
 #ifdef NXR_FOG_BOTTOM_UP
@@ -42,6 +48,16 @@ float NxrFogVisibility(float4 rasterPosition, NxrFogData fog, bool disabled) {
 }
 
 float4 NxrFogged(float4 premultiplied, NxrFogData fog, float visibility) {
+#ifdef NXR_MULTISAMPLE_SRGB
+    if (fog.range.w < 0.0) {
+        // The planner enables this only for opaque forward coverage, with a UNORM resolve.
+        // WebGL mixes fog in display coordinates and clamps color when writing the sample.
+        float4 linear = max(premultiplied, float4(0.0));
+        float4 toe = 12.92 * linear;
+        float4 shoulder = 1.055 * pow(linear, float4(1.0 / 2.4)) - 0.055;
+        premultiplied.rgb = mix(toe, shoulder, step(float4(0.0031308), linear)).rgb;
+    }
+#endif
     premultiplied.rgb = mix(fog.color.rgb * premultiplied.a, premultiplied.rgb, visibility);
     return premultiplied;
 }

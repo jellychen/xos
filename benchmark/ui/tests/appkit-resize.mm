@@ -12,11 +12,14 @@
 #include "ui/view/controller/canvas-view.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkPixmap.h"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -31,9 +34,10 @@ namespace {
  * @param view Native drawing view whose layer stores the Skia image.
  * @param child Yoga child sized at half the window width and the entire height.
  * @param size Expected client size in points.
+ * @param expectedType Optional native image type, or zero to accept either CPU path.
  * @return True if layout and the backing image match the requested size in tracking mode.
  */
-bool WaitForTrackingFrame(NSView* view, const Element& child, NSSize size) {
+bool WaitForTrackingFrame(NSView* view, const Element& child, NSSize size, CFTypeID expectedType = 0) {
     const auto mode    = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
     const auto backing = [view convertSizeToBacking:size];
     const auto width   = static_cast<std::size_t>(std::lround(backing.width));
@@ -42,11 +46,23 @@ bool WaitForTrackingFrame(NSView* view, const Element& child, NSSize size) {
     for (auto remaining = end - CFAbsoluteTimeGetCurrent(); remaining > 0;
          remaining      = end - CFAbsoluteTimeGetCurrent()) {
         CFRunLoopRunInMode(mode, remaining, true);
-        const auto bounds   = child.GetBounds();
-        const auto contents = (__bridge CGImageRef)view.layer.contents;
-        if (contents && CGImageGetWidth(contents) == width &&
-            CGImageGetHeight(contents) == height && bounds.width() == size.width / 2 &&
-            bounds.height() == size.height) {
+        const auto bounds = child.GetBounds();
+        const id contents = view.layer.contents;
+        if (!contents || bounds.width() != size.width / 2 || bounds.height() != size.height) {
+            continue;
+        }
+        const auto type = CFGetTypeID((__bridge CFTypeRef)contents);
+        if (expectedType && type != expectedType) {
+            continue;
+        }
+        if (type == IOSurfaceGetTypeID()) {
+            const auto image = (__bridge IOSurfaceRef)contents;
+            if (IOSurfaceGetWidth(image) == width && IOSurfaceGetHeight(image) == height) {
+                return true;
+            }
+        } else if (type == CGImageGetTypeID() &&
+                   CGImageGetWidth((__bridge CGImageRef)contents) == width &&
+                   CGImageGetHeight((__bridge CGImageRef)contents) == height) {
             return true;
         }
     }
@@ -113,6 +129,7 @@ bool CheckRasterReuse() {
     spare.reset();
     const auto [reused, reusedPixels]     = paint(4096, 2064, SK_ColorGREEN);
     const auto [restored, restoredPixels] = paint(800, 600, SK_ColorCYAN);
+    renderer->ReleaseCachedBuffers();
     renderer.reset();
     return third && thirdPixels == firstPixels && ReadFirstPixel(second.get()) == SK_ColorBLUE &&
            ReadFirstPixel(third.get()) == SK_ColorGREEN && reused && restored &&
@@ -146,7 +163,7 @@ SkColor ReadSharedPixel(id contents) {
  */
 bool CheckSharedRaster() {
     Detail::AppKitSharedRaster renderer;
-    const WindowMetrics        metrics{3200, 1800, 2, 60};
+    const WindowMetrics        metrics{1960, 1340, 2, 60};
     CALayer*                   layer = [CALayer layer];
     const auto                 paint = [&](SkColor color, bool opaque = true) {
         const auto surface = renderer.Acquire(metrics, opaque);
@@ -162,7 +179,8 @@ bool CheckSharedRaster() {
                IOSurfaceGetHeight(image) == metrics.pixel_height_;
     };
 
-    if (renderer.Acquire({800, 600, 1, 60}, true) || !paint(SK_ColorRED)) {
+    if (renderer.Acquire({800, 600, 1, 60}, true) || renderer.Acquire(metrics, true) ||
+        !paint(SK_ColorRED)) {
         return false;
     }
     const id first = layer.contents;
@@ -178,6 +196,53 @@ bool CheckSharedRaster() {
            ReadSharedPixel(first) == SK_ColorRED && ReadSharedPixel(layer.contents) == SK_ColorBLUE &&
            paint(SkColorSetARGB(128, 255, 0, 0), false) &&
            ReadSharedPixel(layer.contents) == SkColorSetARGB(128, 128, 0, 0);
+}
+
+/**
+ * @brief Switch the real window between shared and bitmap frames without changing old pixels.
+ * @param native AppKit window using the CPU renderer.
+ * @param child Canvas occupying half the window and providing an identifiable first pixel.
+ * @return True when both paths present correct sizes and retain the previous image.
+ */
+bool CheckSharedResizeRoundTrip(NSWindow* native, Element& child) {
+    auto* view = native.contentView;
+    const auto sharedSize = [view convertSizeFromBacking:NSMakeSize(1960, 1340)];
+    child.SetBackground(SK_ColorCYAN);
+    [native setContentSize:sharedSize];
+    if (!WaitForTrackingFrame(view, child, sharedSize)) {
+        return false;
+    }
+    child.SetBackground(SK_ColorRED);
+    if (!WaitForTrackingFrame(view, child, sharedSize, IOSurfaceGetTypeID())) {
+        return false;
+    }
+    const id retained = view.layer.contents;
+    if (ReadSharedPixel(retained) != SK_ColorRED) {
+        return false;
+    }
+
+    const auto smallSize = NSMakeSize(376, 268);
+    child.SetBackground(SK_ColorBLUE);
+    [native setContentSize:smallSize];
+    if (!WaitForTrackingFrame(view, child, smallSize)) {
+        return false;
+    }
+    const id bitmap = view.layer.contents;
+    if (CFGetTypeID((__bridge CFTypeRef)bitmap) != CGImageGetTypeID() ||
+        ReadFirstPixel((__bridge CGImageRef)bitmap) != SK_ColorBLUE) {
+        return false;
+    }
+
+    child.SetBackground(SK_ColorCYAN);
+    [native setContentSize:sharedSize];
+    if (!WaitForTrackingFrame(view, child, sharedSize)) {
+        return false;
+    }
+    child.SetBackground(SK_ColorGREEN);
+    return WaitForTrackingFrame(view, child, sharedSize, IOSurfaceGetTypeID()) &&
+           ReadSharedPixel(view.layer.contents) == SK_ColorGREEN &&
+           ReadSharedPixel(retained) == SK_ColorRED &&
+           ReadFirstPixel((__bridge CGImageRef)bitmap) == SK_ColorBLUE;
 }
 
 /**
@@ -443,9 +508,154 @@ bool CheckAppKitLiveResize(Application& app) {
         app.CancelTimer(timer);
         const bool paced      = shrank && CheckDisplayPacedResize(app, *window, native, *child);
         const bool superseded = paced && CheckResizeDuringDraw(app, *window, native, *child);
+        const bool shared     = superseded && CheckSharedResizeRoundTrip(native, *child);
         window->Close();
-        return host && grew && shrank && retained && timerFired && paced && superseded;
+        return host && grew && shrank && retained && timerFired && paced && superseded && shared;
     }
+}
+
+/**
+ * @brief Verify painting and native layer coverage after maximizing and restoring a window.
+ * @param app Application driving AppKit events.
+ * @param mode Requested CPU or Metal renderer.
+ * @return True if the drawable and the painted pixels cover the client area at each size.
+ */
+bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode) {
+    using namespace std::chrono_literals;
+    const auto* title = mode == RenderMode::CPU ? "NXR CPU maximize" : "NXR Metal maximize";
+    auto window = app.OpenWindow(
+        {.title_ = title, .width_ = 320, .height_ = 240, .render_mode_ = mode});
+    if (!window) {
+        return false;
+    }
+    NSWindow* native = nil;
+    for (NSWindow* candidate in NSApp.windows) {
+        if (std::string_view(candidate.title.UTF8String ?: "") == title) {
+            native = candidate;
+            break;
+        }
+    }
+    auto canvas = std::make_shared<CanvasView>();
+    if (!native || !canvas->SetAttribute("width", "100%") ||
+        !canvas->SetAttribute("height", "100%")) {
+        window->Close();
+        return false;
+    }
+    SkISize painted{};
+    canvas->SetDrawHandler([&](SkCanvas& target, const SkRect& bounds) {
+        const auto device = target.imageInfo().dimensions();
+        const auto clip   = target.getDeviceClipBounds();
+        constexpr std::array kColors{SK_ColorRED, SK_ColorGREEN, SK_ColorBLUE, SK_ColorYELLOW};
+        const auto halfWidth  = bounds.width() * .5f;
+        const auto halfHeight = bounds.height() * .5f;
+        for (std::size_t index = 0; index < kColors.size(); ++index) {
+            SkPaint paint;
+            paint.setColor(kColors[index]);
+            target.drawRect(
+                SkRect::MakeXYWH(
+                    index % 2 * halfWidth, index / 2 * halfHeight, halfWidth, halfHeight),
+                paint);
+        }
+        // Check the full clip in both modes and inspect the readable CPU backing.
+        bool       complete  = clip == SkIRect::MakeSize(device);
+        const auto pixelInfo = SkImageInfo::Make(1, 1, kBGRA_8888_SkColorType, kOpaque_SkAlphaType);
+        for (std::size_t index = 0;
+             mode == RenderMode::CPU && complete && index < kColors.size(); ++index) {
+            SkColor    pixel = SK_ColorTRANSPARENT;
+            const auto x     = device.width() * (index % 2 == 0 ? 1 : 3) / 4;
+            const auto y     = device.height() * (index / 2 == 0 ? 1 : 3) / 4;
+            complete = target.readPixels(pixelInfo, &pixel, sizeof(pixel), x, y) &&
+                       pixel == kColors[index];
+        }
+        painted = complete ? device : SkISize{};
+    });
+    auto host = ElementHost::Attach(window, canvas);
+    SkISize submitted{};
+    bool maximizeAfterFrame = false;
+    bool requestedFromFrame = false;
+    bool zoomedInsideFrame  = false;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (frame.render_mode_ == mode) {
+            submitted = SkISize::Make(frame.metrics_.pixel_width_, frame.metrics_.pixel_height_);
+        }
+        if (std::exchange(maximizeAfterFrame, false)) {
+            requestedFromFrame = window->Maximize();
+            zoomedInsideFrame  = native.zoomed;
+        }
+    });
+    const auto metalLayer = [&]() -> CAMetalLayer* {
+        for (CALayer* layer in native.contentView.layer.sublayers) {
+            if ([layer isKindOfClass:CAMetalLayer.class]) {
+                return static_cast<CAMetalLayer*>(layer);
+            }
+        }
+        return nil;
+    };
+    const auto layerCoversClient = [&] {
+        auto* layer = metalLayer();
+        return mode == RenderMode::CPU ||
+               (layer && CGRectEqualToRect(layer.frame, native.contentView.bounds));
+    };
+    const auto waitForFrame = [&] {
+        const auto deadline = Window::Clock::now() + 2s;
+        do {
+            auto*      view    = native.contentView;
+            const auto backing = [view convertRectToBacking:view.bounds].size;
+            const auto size =
+                SkISize::Make(std::lround(backing.width), std::lround(backing.height));
+            if (!size.isEmpty() && size == painted && size == submitted) {
+                if (mode == RenderMode::CPU) {
+                    return true;
+                }
+                auto* layer = metalLayer();
+                if (layer && CGSizeEqualToSize(layer.drawableSize, backing) &&
+                    layerCoversClient()) {
+                    return true;
+                }
+            }
+        } while (Window::Clock::now() < deadline && app.Pump(16ms));
+        std::cerr << "AppKit maximize drawable " << submitted.width() << 'x' << submitted.height()
+                  << ", painted " << painted.width() << 'x' << painted.height() << '\n';
+        if (mode == RenderMode::GPU) {
+            auto*     layer = metalLayer();
+            NSString* frame = layer ? NSStringFromRect(layer.frame) : @"missing";
+            std::cerr << "Metal layer " << frame.UTF8String
+                      << ", drawable " << NSStringFromSize(layer.drawableSize).UTF8String
+                      << ", view " << NSStringFromRect(native.contentView.bounds).UTF8String
+                      << '\n';
+        }
+        return false;
+    };
+    const bool initial = host && waitForFrame();
+    [native setContentSize:NSMakeSize(640, 420)];
+    const bool coversAfterResize = layerCoversClient();
+    const bool resized = initial && coversAfterResize && waitForFrame();
+    const auto restoredSize = submitted;
+    const bool maximized = resized && window->Maximize() && native.zoomed && layerCoversClient() &&
+                           waitForFrame() &&
+                           submitted.width() > restoredSize.width() &&
+                           submitted.height() > restoredSize.height();
+    const bool restored = maximized && window->Restore() && !native.zoomed && layerCoversClient() &&
+                          waitForFrame() && submitted == restoredSize;
+    if (restored) {
+        maximizeAfterFrame = true;
+        window->RequestFrame();
+        const auto deadline = Window::Clock::now() + 2s;
+        while (!native.zoomed && Window::Clock::now() < deadline && app.Pump(16ms)) {
+        }
+    }
+    const bool deferred = requestedFromFrame && !zoomedInsideFrame && native.zoomed &&
+                          layerCoversClient() && waitForFrame();
+    window->SetFrameSubmissionCallback({});
+    window->Close();
+    if (!restored || !deferred) {
+        std::cerr << "AppKit maximize coverage mode " << static_cast<int>(mode) << ": initial="
+                  << initial << ", resized=" << resized << ", maximized=" << maximized
+                  << ", restored=" << restored << ", deferred=" << deferred
+                  << ", immediate layer coverage="
+                  << coversAfterResize << '\n';
+    }
+    return restored && deferred;
 }
 
 /**

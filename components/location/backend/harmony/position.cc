@@ -102,13 +102,18 @@ void OnLocation(Location_Info* info, void* data) {
     if (!info) {
         return;
     }
-    const auto            id = reinterpret_cast<std::uintptr_t>(data);
-    const std::lock_guard lock(requests_mutex);
-    const auto            request = requests.find(id);
-    if (request == requests.end()) {
-        return;
+    const auto                  id = reinterpret_cast<std::uintptr_t>(data);
+    std::optional<PositionFeed> feed;
+    {
+        const std::lock_guard lock(requests_mutex);
+        const auto            request = requests.find(id);
+        if (request == requests.end()) {
+            return;
+        }
+        feed.emplace(request->second);
     }
 
+    // Retain only this feed while decoding. Other requests can unsubscribe concurrently.
     const auto raw = GetKit().read_(info);
     if (raw.timeForFix <= 0 || raw.timeForFix >= 9'000'000'000'000LL) {
         return;
@@ -138,7 +143,7 @@ void OnLocation(Location_Info* info, void* data) {
     case LOCATION_SOURCE_TYPE_NETWORK: position.source_ = PositionSource::NETWORK; break;
     default:                           break;
     }
-    request->second.Publish(position);
+    feed->Publish(position);
 }
 
 }  // namespace

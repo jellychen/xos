@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace XOS::UI::Detail {
 namespace {
@@ -27,9 +28,19 @@ constexpr std::uint32_t kFingerTimeout = 80;
 constexpr double kMinimumFlingSpeed = 0.08;
 
 /**
- * @brief Nominal post-release settling time away from an edge, in milliseconds.
+ * @brief Exponential time constant for client-managed finger momentum, in milliseconds.
  */
-constexpr double kFlingDuration = 480;
+constexpr double kFlingTimeConstant = 180;
+
+/**
+ * @brief Maximum traversal time before the remaining motion drops below display precision.
+ */
+constexpr auto kFlingDuration = std::chrono::milliseconds(600);
+
+/**
+ * @brief Freshness window that tolerates normal touch report intervals without slowing release.
+ */
+constexpr std::uint32_t kReleaseGrace = 24;
 }
 
 /**
@@ -56,6 +67,7 @@ bool ScrollMotion::IsEnabled() const noexcept {
  */
 void ScrollMotion::Cancel() noexcept {
     start_.reset();
+    native_target_.reset();
     finger_time_.reset();
     finger_velocity_ = 0;
     wheel_segment_   = false;
@@ -69,6 +81,9 @@ void ScrollMotion::Translate(double delta) noexcept {
     if (start_) {
         origin_ += delta;
         target_ += delta;
+    }
+    if (native_target_) {
+        *native_target_ += delta;
     }
 }
 
@@ -88,6 +103,7 @@ bool ScrollMotion::Queue(
     if (!enabled_ || !std::isfinite(delta) || delta == 0) {
         return false;
     }
+    native_target_.reset();
     offset               = std::clamp(offset, 0.0, limit);
     const auto pending   = std::clamp(target_, 0.0, limit);
     const auto direction = start_ ? (pending - offset) * delta : 0.0;
@@ -140,6 +156,9 @@ std::optional<double> ScrollMotion::Handle(
     double                                viewportExtent) noexcept {
     using Source      = PointerEvent::ScrollSource;
     const auto source = event.scroll_source_;
+    if (source != Source::MOMENTUM) {
+        native_target_.reset();
+    }
     if (source == Source::FINGER_END) {
         if (!enabled_ || !paced) {
             Cancel();
@@ -151,6 +170,16 @@ std::optional<double> ScrollMotion::Handle(
     const auto distance = event.ResolveScrollDistance(event.scroll_y_, viewportExtent);
     if (!std::isfinite(event.scroll_y_) || !std::isfinite(distance)) {
         return {};
+    }
+    if (source == Source::MOMENTUM && enabled_ && paced) {
+        const auto pending = std::clamp(native_target_.value_or(offset), 0.0, limit);
+        const auto next    = std::clamp(pending + distance, 0.0, limit);
+        if (next == pending) {
+            return native_target_ ? std::optional(offset) : std::nullopt;
+        }
+        Cancel();
+        native_target_ = next;
+        return offset;
     }
     const auto target = std::clamp(offset + distance, 0.0, limit);
     const bool wheel  = source == Source::WHEEL || source == Source::WHEEL_FRACTION;
@@ -205,7 +234,7 @@ void ScrollMotion::TrackFinger(double distance, std::uint32_t time) noexcept {
 }
 
 /**
- * @brief Transfer contact velocity to a bounded segment that settles at zero velocity.
+ * @brief Transfer recent contact velocity to a bounded exponential glide.
  * @param offset Displayed position before the release.
  * @param limit Maximum scroll position.
  * @param time Device timestamp in wrapping milliseconds.
@@ -217,28 +246,32 @@ bool ScrollMotion::StartFling(
     double                                limit,
     std::uint32_t                         time,
     std::chrono::steady_clock::time_point now) noexcept {
-    const bool fresh = finger_time_ && time - *finger_time_ <= kFingerTimeout;
-    const auto speed = finger_velocity_;
+    const auto age       = time - finger_time_.value_or(time - kFingerTimeout);
+    const auto freshness = std::clamp(
+        (static_cast<double>(kFingerTimeout) - age) / (kFingerTimeout - kReleaseGrace), 0.0, 1.0);
+    const auto speed = finger_velocity_ * freshness;
     finger_time_.reset();
     finger_velocity_ = 0;
-    if (!fresh || std::abs(speed) < kMinimumFlingSpeed) {
+    if (std::abs(speed) < kMinimumFlingSpeed) {
         return false;
     }
-    const auto target = std::clamp(offset + speed * kFlingDuration / 3.0, 0.0, limit);
+    const auto travel =
+        speed * kFlingTimeConstant * -std::expm1(-kFlingDuration.count() / kFlingTimeConstant);
+    const auto target = std::clamp(offset + travel, 0.0, limit);
     if (target == offset) {
         return false;
     }
     origin_        = offset;
     target_        = target;
-    initial_slope_ = 3.0 * (target - offset);
-    duration_      = std::chrono::duration<double, std::milli>(std::abs(initial_slope_ / speed));
+    initial_slope_ = speed * kFlingDuration.count();
+    duration_      = kFlingDuration;
     start_         = now;
     wheel_segment_ = false;
     return true;
 }
 
 /**
- * @brief Sample continuous wheel movement with zero velocity at the destination.
+ * @brief Apply accumulated system momentum or sample the current client-side scroll curve.
  * @param now Animation sample time.
  * @param limit Maximum current scroll offset.
  * @return Current bounded position, or no value when inactive.
@@ -246,6 +279,9 @@ bool ScrollMotion::StartFling(
 std::optional<double> ScrollMotion::Advance(
     std::chrono::steady_clock::time_point now,
     double                                limit) noexcept {
+    if (const auto native = std::exchange(native_target_, std::nullopt)) {
+        return std::clamp(*native, 0.0, limit);
+    }
     if (!start_) {
         return {};
     }
@@ -269,11 +305,18 @@ double ScrollMotion::GetProgress(std::chrono::steady_clock::time_point now) cons
 }
 
 /**
- * @brief Interpolate between the starting position and destination using the incoming slope.
+ * @brief Sample accumulated wheel easing or exponential client-side inertia.
  * @param progress Normalized time of the current segment.
  * @return Unclamped position in logical pixels.
  */
 double ScrollMotion::SamplePosition(double progress) const noexcept {
+    if (!wheel_segment_) {
+        if (progress == 1) {
+            return target_;
+        }
+        const auto decay = -std::expm1(-duration_.count() * progress / kFlingTimeConstant);
+        return origin_ + initial_slope_ * (kFlingTimeConstant / duration_.count()) * decay;
+    }
     const auto remaining = 1.0 - progress;
     const auto blend     = progress * progress * (3.0 - 2.0 * progress);
     return std::lerp(origin_, target_, blend) + initial_slope_ * progress * remaining * remaining;
@@ -294,7 +337,7 @@ double ScrollMotion::SampleSlope(double progress) const noexcept {
  * @return True while a damping segment is active.
  */
 bool ScrollMotion::IsActive() const noexcept {
-    return start_.has_value();
+    return start_ || native_target_;
 }
 
 }

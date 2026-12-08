@@ -5,8 +5,9 @@
 
 #include "lit-frame.h"
 #include "deformation-frame.h"
-#include "../../lit-draw.h"
+#include "../../lit-draw-cache.h"
 #include "../../rect-area-tables.h"
+#include "../../shadow-draw.h"
 #include "../../../scene/ibl/specular-integration.h"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -111,8 +113,10 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
     }
     for (const auto& plan : frame.shadow_plans_) {
         for (const auto caster : plan->casters_) {
-            // Shadow vertices still read the individual model and authored coverage uniforms.
-            if (draws[caster].Material().UsesSurfaceShader()) {
+            // A rigid depth-only caster needs no additional surface block. A lit silhouette
+            // needs its own block even when the color draw is natively instanced.
+            if (!(material_use_[caster] & kOrdinary) &&
+                ShadowDraw{draws[caster]}.NeedsSurfaceShader(draws[caster])) {
                 material_use_[caster] |= kOrdinary;
             }
         }
@@ -144,7 +148,8 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
         throw std::length_error("Vulkan clipping offsets exceed the device descriptor range");
     }
     const auto required = clipping_base_ + clipCount * clipping_stride_;
-    if (!buffer_ || buffer_->Bytes().size() < required) {
+    const bool replace = !buffer_ || buffer_->Size() < required;
+    if (replace) {
         auto buffer = std::make_unique<VulkanBuffer>(
             context_, std::bit_ceil(required), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         std::memcpy(buffer->Bytes().data(), dfg.data(), sizeof(dfg));
@@ -203,6 +208,11 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
         buffer_ = std::move(buffer);
     }
 
+    // Only compare a fenced, host-cached mapping whose previous material layout matches.
+    // Updating light or clipping data can otherwise overwrite bytes belonging to an old layout.
+    const auto previous = std::exchange(material_range_, {});
+    const bool compare = !replace && buffer_->HostCached() &&
+                         previous == std::array{lightBytes, clipping_base_};
     auto bytes = buffer_->Bytes();
     for (std::size_t i = 0; i < frame.lighting_.size(); ++i) {
         std::memcpy(
@@ -218,27 +228,43 @@ void VulkanLitFrame::Prepare(const Frame& frame, VkDescriptorSetLayout layout,
     offsets_.resize(frame.draws_.size());
     instance_offsets_.resize(frame.draws_.size());
     auto position = lightBytes;
+    const auto write    = [&](const Draw& draw, const LitDraw& lit) {
+        auto* const destination = bytes.data() + position;
+        const auto  offset      = static_cast<std::uint32_t>(position);
+        position += stride;
+        // Copy each field from its producer directly into the mapped std140 layout. Avoid
+        // constructing a second full material block just to write its matrix and parameter rows.
+        std::memcpy(
+            destination + offsetof(MaterialBlock, model_), &draw.model_, sizeof(draw.model_));
+        std::memcpy(
+            destination + offsetof(MaterialBlock, normal_),
+            &lit.normal_matrix_,
+            sizeof(lit.normal_matrix_));
+        auto* const material   = destination + offsetof(MaterialBlock, parameters_);
+        const auto* parameters = lit.parameters_.data();
+        if (!compare || std::memcmp(material, parameters, sizeof(lit.parameters_)) != 0) {
+            std::memcpy(material, parameters, sizeof(lit.parameters_));
+        }
+        return offset;
+    };
+    LitDrawCache packedLit;
     for (std::size_t i = 0; i < draws.size(); ++i) {
         const auto usage = material_use_[i];
         if (!usage) {
             continue;
         }
         const auto& draw = draws[i];
-        const LitDraw lit{draw};
-        MaterialBlock block{draw.model_, lit.normal_matrix_, lit.parameters_};
+        auto&       lit  = packedLit.Prepare(draw);
         if (usage & kOrdinary) {
-            std::memcpy(bytes.data() + position, &block, sizeof(block));
-            offsets_[i] = static_cast<std::uint32_t>(position);
-            position += stride;
+            offsets_[i] = write(draw, lit);
         }
         if (usage & kInstanced) {
             // Native placements supply their own tinted RGB while retaining shared alpha.
-            block.parameters_[0] = {1, 1, 1, block.parameters_[0].w};
-            std::memcpy(bytes.data() + position, &block, sizeof(block));
-            instance_offsets_[i] = static_cast<std::uint32_t>(position);
-            position += stride;
+            lit.UseInstanceTint();
+            instance_offsets_[i] = write(draw, lit);
         }
     }
+    material_range_ = {lightBytes, clipping_base_};
 }
 
 /**

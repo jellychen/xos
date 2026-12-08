@@ -9,6 +9,7 @@
 #include <wayland-server.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -161,7 +162,7 @@ void ConfigureNext(Scenario& scenario, wl_resource* surface) {
 }
 
 /**
- * @brief Check the marker written into the client buffer.
+ * @brief Check both corner markers written into the client buffer.
  * @param resource Native shared-memory buffer handle.
  * @param index Expected frame index.
  * @param layered True to require a premultiplied translucent marker.
@@ -173,13 +174,25 @@ bool HasMarker(wl_resource* resource, std::size_t index, bool layered) {
     if (!buffer || wl_shm_buffer_get_format(buffer) != format) {
         return false;
     }
-    std::uint32_t pixel = 0;
+    const auto width  = wl_shm_buffer_get_width(buffer);
+    const auto height = wl_shm_buffer_get_height(buffer);
+    if (width <= 0 || height <= 0) {
+        return false;
+    }
+    std::uint32_t first = 0;
+    std::uint32_t last  = 0;
     wl_shm_buffer_begin_access(buffer);
-    std::memcpy(&pixel, wl_shm_buffer_get_data(buffer), sizeof(pixel));
+    const auto* pixels = static_cast<const std::byte*>(wl_shm_buffer_get_data(buffer));
+    const auto  row    = static_cast<std::size_t>(height - 1) * wl_shm_buffer_get_stride(buffer);
+    std::memcpy(&first, pixels, sizeof(first));
+    std::memcpy(
+        &last, pixels + row + static_cast<std::size_t>(width - 1) * sizeof(last), sizeof(last));
     wl_shm_buffer_end_access(buffer);
     // At alpha 128 the marker's even RGB components round to exactly half their inputs.
-    return layered ? pixel == (0x80123400u | static_cast<std::uint32_t>(index))
-                   : (pixel & 0xFFFFFFu) == (GetConfigureMarker(index) & 0xFFFFFFu);
+    const auto expected = layered ? 0x80123400u | static_cast<std::uint32_t>(index)
+                                  : GetConfigureMarker(index) & 0xFFFFFFu;
+    const auto mask     = layered ? 0xFFFFFFFFu : 0xFFFFFFu;
+    return (first & mask) == expected && (last & mask) == expected;
 }
 
 /**

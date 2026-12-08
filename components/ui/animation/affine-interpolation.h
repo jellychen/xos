@@ -19,6 +19,11 @@ class AffineInterpolation final {
 public:
 
     /**
+     * @brief Velocity per normalized duration in the interpolation's affine coordinate space.
+     */
+    using Velocity = std::array<double, 6>;
+
+    /**
      * @brief Prepare translation, scale, shear and shortest-arc angular components.
      * @param from Initial finite affine matrix.
      * @param to Target finite affine matrix.
@@ -26,11 +31,31 @@ public:
     AffineInterpolation(const SkMatrix& from, const SkMatrix& to) noexcept;
 
     /**
+     * @brief Project sampled motion into the new interpolation's coordinate space.
+     * @param before Matrix just before the interrupted sample.
+     * @param after Matrix just after the interrupted sample.
+     * @param interval Normalized time between those samples, strictly positive.
+     * @return Incoming velocity, preserving translation, scale and angular motion.
+     */
+    [[nodiscard]] Velocity
+    MeasureVelocity(const SkMatrix& before, const SkMatrix& after, double interval) noexcept;
+
+    /**
      * @brief Read an affine transform at the requested eased fraction.
      * @param progress Eased fraction, including finite overshoot.
      * @return Sampled matrix, with exact endpoints at zero and one.
      */
     [[nodiscard]] SkMatrix Sample(double progress) const noexcept;
+
+    /**
+     * @brief Sample with the residual motion of the interrupted transition.
+     * @param progress Eased fraction, including finite overshoot.
+     * @param velocity Incoming velocity from MeasureVelocity, or null.
+     * @param weight Spring contribution of the incoming velocity at the current time.
+     * @return Sampled matrix.
+     */
+    [[nodiscard]] SkMatrix Sample(double progress, const Velocity* velocity, double weight)
+        const noexcept;
 
 private:
 

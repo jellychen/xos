@@ -8,6 +8,7 @@
 
 #include "buffer.h"
 #include "image.h"
+#include "../../shadow-atlas-cache.h"
 
 #include <memory>
 #include <span>
@@ -63,6 +64,24 @@ public:
         VkDescriptorSetLayout                      layout);
 
     /**
+     * @brief Select reuse or schedule a new depth pass into this slot's atlas.
+     * @param frame Compiled frame retaining the caster data.
+     * @param plan Depth inputs for the view about to read the atlas.
+     * @return True when a shadow raster pass must be encoded before the view.
+     */
+    [[nodiscard]] bool NeedsDepthPass(const Frame& frame, const ShadowPlan& plan);
+
+    /**
+     * @brief Forget any writer that a previous recording left unsubmitted.
+     */
+    void DiscardUnsubmittedDepth() noexcept;
+
+    /**
+     * @brief Commit the recorded atlas writes after successful queue submission.
+     */
+    void CommitDepth() noexcept;
+
+    /**
      * @brief Borrow the shared atlas framebuffer for the next shadow pass.
      */
     [[nodiscard]] VkFramebuffer Framebuffer() const noexcept {
@@ -100,6 +119,12 @@ private:
     std::unique_ptr<VulkanImage>  atlas_;
     VkFramebuffer                 framebuffer_{VK_NULL_HANDLE};
     std::unique_ptr<VulkanBuffer> uniforms_;
+
+    /**
+     * @brief Depth dependencies and whether their writer still belongs to an open recording.
+     */
+    ShadowAtlasCache depth_cache_;
+    bool             depth_pending_{};
 
     /**
      * @brief Descriptor allocator and live bindings for this submission.

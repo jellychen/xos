@@ -53,4 +53,6 @@ Android Vulkan 把方向转换交给系统呈现层。交换链使用宿主窗�
 
 在 Android API 35 的 ARM64 SwiftShader 模拟器上，GLES 与 Vulkan 均通过 Canvas2D 和 Skia 的完整用例。两种 HUD 模式的窗口都从 360×640 转为 640×360，首次同尺寸重挂直接合成保留内容。横屏中央场景的跨后端平均 RGB 通道差为 `0.0213/255`，Canvas2D 与 Skia 的 HUD 区域分别为 `0.0434/255` 和 `0.0539/255`。
 
-Android API 35 ARM64 主机加速模拟器也完成了 Canvas2D 用例。系统 GLES 报告 Apple M4 的 OpenGL ES Translator，Vulkan 报告 Apple M4，并由主机 KosmicKrisp 驱动。两条路径均通过 FBX 导入、首次呈现、离屏保留、同进程重挂和横屏验证。横屏中央场景的平均 RGB 通道差为 `0.0764/255`，HUD 为 `0.0000/255`。结果适用于主机加速模拟器，Android 设备上的原生 GPU 驱动仍待实机验证。
+同一个 APK 也通过了 Android API 35 ARM64 主机加速模拟器的 Canvas2D 和 GPU Skia 用例。系统 GLES 报告 Apple M4 的 OpenGL ES Translator，Vulkan 报告 Apple M4，并由主机 KosmicKrisp 驱动。两种 HUD 模式下，横屏中央场景的跨后端平均 RGB 通道差均为 `0.0575/255`，HUD 为 `0.0000/255`。
+
+两种模拟器的系统 GLES 和 Vulkan 都通过 ASCII FBX 检查。Draco GLB 和原始 glTF 在两个动画姿势逐字节一致。同尺寸窗口重挂前后，中央场景和 HUD 的采样区域逐像素一致。此次验收使用串行构建，Android 真机驱动仍待验证。

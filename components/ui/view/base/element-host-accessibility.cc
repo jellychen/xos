@@ -6,6 +6,7 @@
 #include "element-host.h"
 
 #include "anchored-popup-state.h"
+#include "element-children.h"
 
 namespace XOS::UI {
 namespace {
@@ -63,8 +64,9 @@ std::vector<std::shared_ptr<Element>> ElementHost::GetAccessibleElements() const
             elements.push_back(element);
             return;
         }
-        if (element->children_ && element->ExposesAccessibleDescendants()) {
-            for (const auto& child : *element->children_) {
+        if (const auto children = element->children_;
+            children && element->ExposesAccessibleDescendants()) {
+            for (const auto& child : children->order_) {
                 visit(visit, child, clip);
             }
         }

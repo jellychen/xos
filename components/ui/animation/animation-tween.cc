@@ -56,11 +56,31 @@ AnimationOptions AnimationTween::GetTiming(
 }
 
 /**
+ * @brief Convert prior samples into the coordinate space of the new endpoint interpolation.
+ * @param before Matrix just before interruption.
+ * @param after Matrix just after interruption.
+ * @param interval Time between samples, normalized to the new duration.
+ * @return Velocity per normalized duration.
+ */
+AffineInterpolation::Velocity AnimationTween::MeasureTransformVelocity(
+    const SkMatrix& before,
+    const SkMatrix& after,
+    double          interval) noexcept {
+    return transform_->MeasureVelocity(before, after, interval);
+}
+
+/**
  * @brief Sample only fields that have not already been supplied by a later timeline clip.
  * @param sample Values to fill.
  * @param progress Eased progress for endpoints or linear progress for keyframes.
+ * @param velocity Optional initial velocity of a spring transform.
+ * @param weight Current contribution of a unit of initial velocity.
  */
-void AnimationTween::Sample(AnimationPose& sample, double progress) const noexcept {
+void AnimationTween::Sample(
+    AnimationPose&                       sample,
+    double                               progress,
+    const AffineInterpolation::Velocity* velocity,
+    double                               weight) const noexcept {
     if (keyframes_) {
         keyframes_->Sample(sample, progress);
         return;
@@ -70,7 +90,7 @@ void AnimationTween::Sample(AnimationPose& sample, double progress) const noexce
         sample.opacity_ = static_cast<float>(std::lerp(from, to, std::clamp(progress, 0.0, 1.0)));
     }
     if (!sample.transform_ && transform_) {
-        sample.transform_ = transform_->Sample(progress);
+        sample.transform_ = transform_->Sample(progress, velocity, weight);
     }
 }
 

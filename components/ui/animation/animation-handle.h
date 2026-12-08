@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace XOS::UI {
 
@@ -57,6 +58,20 @@ public:
      * @details Seeking does not deliver completion. A running track continues on the frame clock.
      */
     bool Seek(std::chrono::milliseconds position) const;
+
+    /**
+     * @brief Read the full finite playback length after the initial delay.
+     * @return Duration including all repeats, or no value for an indefinite or retired track.
+     */
+    [[nodiscard]] std::optional<std::chrono::milliseconds> GetDuration() const noexcept;
+
+    /**
+     * @brief Preview a fraction of a finite animation or timeline while retaining its play state.
+     * @param fraction Fraction of total playback time, clamped to the range zero to one.
+     * @return True when sampled. Nonfinite fractions and indefinite or retired tracks fail.
+     * @details A seek to one displays the final pose without invoking completion.
+     */
+    bool SeekProgress(double fraction) const;
 
     /**
      * @brief Restore the starting pose and start playback again with its original delay.

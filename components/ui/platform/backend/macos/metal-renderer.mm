@@ -77,15 +77,13 @@ void MetalRenderer::Attach(CALayer* parent) {
 }
 
 /**
- * @brief Acquire an attachment of the current backing dimensions for Ganesh.
+ * @brief Cover the new content area before AppKit composites a resize.
  * @param metrics Current client geometry in physical pixels.
  * @param bounds Current AppKit content bounds in logical coordinates.
- * @return GPU surface wrapping the drawable, or empty when unavailable.
  */
-sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
-    if (!layer_.device) {
-        Invalidate();
-        return nullptr;
+void MetalRenderer::UpdateGeometry(WindowMetrics metrics, CGRect bounds) noexcept {
+    if (metrics.pixel_width_ <= 0 || metrics.pixel_height_ <= 0) {
+        return;
     }
     const auto size = CGSizeMake(metrics.pixel_width_, metrics.pixel_height_);
     if (!CGRectEqualToRect(layer_.frame, bounds) || layer_.contentsScale != metrics.scale_ ||
@@ -97,6 +95,20 @@ sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
         layer_.drawableSize  = size;
         [CATransaction commit];
     }
+}
+
+/**
+ * @brief Acquire an attachment of the current backing dimensions for Ganesh.
+ * @param metrics Current client geometry in physical pixels.
+ * @param bounds Current AppKit content bounds in logical coordinates.
+ * @return GPU surface wrapping the drawable, or empty when unavailable.
+ */
+sk_sp<SkSurface> MetalRenderer::Acquire(WindowMetrics metrics, CGRect bounds) {
+    if (!layer_.device) {
+        Invalidate();
+        return nullptr;
+    }
+    UpdateGeometry(metrics, bounds);
     auto drawable = [layer_ nextDrawable];
     if (!drawable) {
         return nullptr;

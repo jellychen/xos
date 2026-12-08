@@ -92,6 +92,12 @@ vec4 NxrOutputColor(vec4 premultiplied, vec4 parameters) {
     if (alpha <= 0.0) return vec4(0.0);
     // Tone mapping and transfer functions operate on straight RGB. Keep coverage linear.
     vec3 straight = max(premultiplied.rgb / alpha, vec3(0.0));
+    if (parameters.w > 0.0) {
+        // Restore retained display values before entering a linear View composition.
+        vec3 toe = straight / 12.92;
+        vec3 shoulder = pow((straight + 0.055) / 1.055, vec3(2.4));
+        return vec4(mix(toe, shoulder, step(vec3(0.04045), straight)) * alpha, alpha);
+    }
     // A frame-uniform curve ID selects one operator in the existing output pass.
     switch (int(parameters.y)) {
     case 1:

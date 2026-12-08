@@ -6,6 +6,7 @@
 #include "element-host.h"
 
 #include "anchored-popup-state.h"
+#include "element-children.h"
 #include "../controller/web-view.h"
 #include "common/functional/scope-exit.h"
 
@@ -28,6 +29,7 @@ std::string_view GetPointerType(PointerEvent::Type type) {
     case PointerEvent::Type::UP:     return "pointer-up";
     case PointerEvent::Type::CANCEL: return "pointer-cancel";
     case PointerEvent::Type::SCROLL: return "scroll";
+    case PointerEvent::Type::CONTEXT_MENU: return "context-menu";
     }
     return "pointer";
 }
@@ -186,11 +188,52 @@ bool ElementHost::HasActiveKeyboardFocus(const Element& view) const noexcept {
 }
 
 /**
+ * @brief Check whether focus changes affect the active scene.
+ * @return True for focused controls, popups that close on blur or hosted browsers.
+ */
+bool ElementHost::NeedsPaintOnKeyboardFocusChange() const noexcept {
+    return !focused_.expired() || popup_ || !web_views_.empty();
+}
+
+/**
+ * @brief Start or stop sampling work within each completed host draw.
+ * @param enabled True to collect new samples.
+ */
+void ElementHost::SetDrawTimingEnabled(bool enabled) noexcept {
+    if (enabled) {
+        draw_timing_.emplace();
+    } else {
+        draw_timing_.reset();
+    }
+}
+
+/**
+ * @brief Return a complete draw sample while timing is active.
+ * @return Recent timing, or null when none has completed.
+ */
+const ElementDrawTiming* ElementHost::GetLastDrawTiming() const noexcept {
+    return draw_timing_ && draw_timing_->ended_ != Window::Clock::time_point{} ? &*draw_timing_
+                                                                               : nullptr;
+}
+
+/**
  * @brief Size the root in logical pixels and run the Skia paint traversal.
  * @param canvas Borrowed logical canvas.
  * @param metrics Current physical size and scale.
  */
 void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
+    std::optional<ElementDrawTiming> timing;
+    Window::Clock::time_point        checkpoint;
+    if (draw_timing_) {
+        checkpoint                = Window::Clock::now();
+        timing.emplace().started_ = checkpoint;
+    }
+    const auto record = [&](Window::Clock::duration ElementDrawTiming::* stage) {
+        if (timing) {
+            const auto now = Window::Clock::now();
+            (*timing).*stage += now - std::exchange(checkpoint, now);
+        }
+    };
     auto       root = root_;
     const auto viewport =
         SkSize::Make(metrics.pixel_width_ / metrics.scale_, metrics.pixel_height_ / metrics.scale_);
@@ -210,11 +253,13 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
             }
         });
         root->Layout(viewport, root_direction_);
+        record(&ElementDrawTiming::layout_);
         if (root != root_) {
             return;
         }
         timestamp = Window::Clock::now();
         animate   = root->AdvanceFrame(timestamp, window_->HasVSync());
+        record(&ElementDrawTiming::frame_update_);
         if (root != root_) {
             return;
         }
@@ -224,7 +269,9 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         }
         prepared = true;
     }
+    record(&ElementDrawTiming::layout_);
     SynchronizeWebViews(canvas, metrics.scale_);
+    record(&ElementDrawTiming::native_children_);
     if (root != root_ || window_->IsClosed()) {
         return;
     }
@@ -233,6 +280,7 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         return;
     }
     const bool animatePopup = DrawPopup(canvas, timestamp);
+    record(&ElementDrawTiming::paint_);
     UpdatePointerCursor();
     if (auto focused = focused_.lock()) {
         if (!focused->CanReceiveFocus() || !GetTransformToWindow(*focused)) {
@@ -245,6 +293,11 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
         // A native tick is required to continue playback. The next draw advances the scene.
         static_cast<void>(window_->RequestVSync([](Window::Clock::time_point) {}));
     }
+    if (timing && draw_timing_) {
+        record(&ElementDrawTiming::finish_);
+        timing->ended_ = checkpoint;
+        draw_timing_ = *timing;
+    }
 }
 
 /**
@@ -252,6 +305,10 @@ void ElementHost::Draw(SkCanvas& canvas, WindowMetrics metrics) {
  * @param event Logical pointer event from the native window.
  */
 void ElementHost::OnPointer(PointerEvent event) {
+    if (event.type_ == PointerEvent::Type::CONTEXT_MENU) {
+        DispatchContextMenu(event);
+        return;
+    }
     using Source            = PointerEvent::ScrollSource;
     using Phase             = PointerEvent::ScrollPhase;
     const bool scroll       = event.type_ == PointerEvent::Type::SCROLL;
@@ -300,7 +357,9 @@ void ElementHost::OnPointer(PointerEvent event) {
     const auto             scrollRevision = scroll_revision_;
     XOS::Common::ScopeExit finishMomentum([&]() noexcept {
         if (momentum && event.scroll_phase_ == Phase::ENDED && scrollRevision == scroll_revision_) {
-            CancelScroll();
+            // Reject late packets while retaining the receiver until its final delta can paint.
+            scroll_sequence_ = ScrollSequence::NONE;
+            ++scroll_revision_;
         }
     });
     if (native && event.scroll_x_ == 0 && event.scroll_y_ == 0) {
@@ -462,6 +521,34 @@ void ElementHost::OnPointer(PointerEvent event) {
                 GetTransformToWindow(*view) && window_->BeginMove()) {
                 break;
             }
+        }
+    }
+}
+
+/**
+ * @brief Give capture, target and bubble listeners priority over the default context menu.
+ * @param event Pointer position in the window hosting the target tree.
+ */
+void ElementHost::DispatchContextMenu(PointerEvent event) {
+    std::vector<std::shared_ptr<Element>> path;
+    const auto point = SkPoint::Make(event.x_, event.y_);
+    if (!point.isFinite() || !HitWindow(point, &path) || !path.back()->IsEnabled()) {
+        return;
+    }
+    ViewEvent routed(GetPointerType(event.type_), *path.back(), event);
+    DispatchEvent(routed, this, path);
+    if (routed.IsDefaultPrevented() || window_->IsClosed() || window_->IsInputBlocked()) {
+        return;
+    }
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        const auto& element = *it;
+        const auto transform = GetTransformToWindow(*element);
+        if (!element->IsEnabled() || !transform) {
+            continue;
+        }
+        if (const auto inverse = transform->invert();
+            inverse && element->OnContextMenu(inverse->mapPoint(point))) {
+            return;
         }
     }
 }
@@ -923,7 +1010,7 @@ bool ElementHost::FocusNext(bool backwards) {
         if (!children) {
             return;
         }
-        for (const auto& child : *children) {
+        for (const auto& child : children->order_) {
             if (child->parent_ != view.get()) {
                 continue;
             }

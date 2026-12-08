@@ -90,6 +90,51 @@ void Window::SetClient(std::weak_ptr<WindowClient> client) noexcept {
 }
 
 /**
+ * @brief Replace the window's optional receiver for application messages.
+ * @param handler Owned receiver, or empty to clear it.
+ */
+void Window::SetWindowMessageHandler(WindowMessageHandler handler) {
+    if (!IsClosed()) {
+        window_message_handler_ =
+            handler ? std::make_shared<WindowMessageHandler>(std::move(handler)) : nullptr;
+    }
+}
+
+/**
+ * @brief Dispatch an in-process message without going through native input handling.
+ * @param message Borrowed message for this call.
+ * @return True when the window is live and its receiver handled the message.
+ */
+bool Window::SendWindowMessage(const WindowMessage& message) {
+    if (IsClosed()) {
+        return false;
+    }
+    // A synchronous receiver can release the caller's last reference to this window.
+    const auto retained = weak_from_this().lock();
+    return OnRecvMessage(message);
+}
+
+/**
+ * @brief Transfer the message to the owning application's UI queue.
+ * @param message Owned payload for the pending delivery.
+ * @return True when the target is live and the application accepted the message.
+ */
+bool Window::PostWindowMessage(WindowMessage message) {
+    return application_ && !IsClosed() &&
+           application_->QueueWindowMessage(weak_from_this(), std::move(message));
+}
+
+/**
+ * @brief Invoke the registered receiver while allowing it to replace its own callback.
+ * @param message Borrowed message for the receiver.
+ * @return True when a registered receiver handled the message.
+ */
+bool Window::OnRecvMessage(const WindowMessage& message) {
+    const auto handler = window_message_handler_;
+    return handler && (*handler)(message);
+}
+
+/**
  * @brief Forward component picking to the current client independently of input routing.
  * @param position Logical position within this window's client area.
  * @return Shared element from the current layout, or empty while closed or detached.
@@ -681,13 +726,15 @@ void Window::PaintFromNativeCallback(bool exposed) noexcept {
 }
 
 /**
- * @brief Repaint focus-dependent content when the window gains or loses native focus.
+ * @brief Update native focus and schedule a frame when client content depends on it.
  * @param focused True for the native keyboard recipient.
  */
 void Window::SetNativeKeyboardFocus(bool focused) noexcept {
     if (keyboard_focused_ != focused) {
         keyboard_focused_ = focused;
-        RequestFrame();
+        if (const auto client = client_.lock(); client && client->NeedsPaintOnKeyboardFocusChange()) {
+            RequestFrame();
+        }
     }
 }
 
@@ -915,7 +962,7 @@ void Window::DispatchPointer(PointerEvent event) {
 }
 
 /**
- * @brief Release a frame currently waiting for a native display tick.
+ * @brief Release a frame waiting for a display tick and wake the native paint dispatcher.
  * @param sequence Native refresh counter when supplied by the display backend.
  * @param nativeTimeUs Display-server timestamp in microseconds when supplied by the backend.
  * @param posted Local enqueue time for a callback relayed from another thread.
@@ -933,6 +980,7 @@ void Window::SignalVSync(
             observed_tick_->native_time_us_ = nativeTimeUs;
             observed_tick_->posted_         = posted;
         }
+        // Keep layout and drawing out of the display callback's dispatch stack.
         ScheduleWork();
     }
 }
@@ -1130,7 +1178,8 @@ void Window::PaintFrame(bool exposed) {
         frame_submission_callback_ ? std::optional(Clock::now()) : std::nullopt;
     const XOS::Common::ScopeExit finishSurface([this]() noexcept { FinishFrameSurface(); });
     const auto                   surface = AcquireFrameSurface(metrics);
-    if (!surface) {
+    // Native acquisition can dispatch a geometry change or close before returning its surface.
+    if (!surface || geometry_dirty_ || IsClosed()) {
         return;
     }
     const auto surfaceReady = drawStarted ? Clock::now() : Clock::time_point{};
@@ -1264,6 +1313,7 @@ void Window::Release() noexcept {
     }
     vsync_callbacks_.clear();
     frame_submission_callback_.reset();
+    window_message_handler_.reset();
     close_handler_.reset();
     client_.reset();
     dialog_completion_ = {};

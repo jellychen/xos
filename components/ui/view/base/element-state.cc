@@ -82,6 +82,9 @@ std::optional<Easing> ParseTransitionEasing(std::string_view value) noexcept {
     if (value == "ease-in-out") {
         return Easing::EaseInOut();
     }
+    if (value == "spring") {
+        return Easing::InteractiveSpring();
+    }
 
     constexpr std::string_view kBezier = "cubic-bezier(";
     if (value.starts_with(kBezier)) {
@@ -159,7 +162,7 @@ void Element::RefreshEnabled(bool parentEnabled) noexcept {
     const bool enabled = enabled_ && parentEnabled;
     if (effective_enabled_ != enabled) {
         const auto previous = GetState();
-        effective_enabled_ = enabled;
+        effective_enabled_  = enabled;
         ++paint_revision_;
         UpdateStateTransition(previous);
         for (const auto& child : ReadChildren()) {
@@ -288,6 +291,9 @@ std::optional<bool> Element::SetStateAttribute(std::string_view name, std::strin
         value = TrimTiming(value);
         if (value == "none") {
             return SetStateTransition({});
+        }
+        if (value == "spring") {
+            return SetStateTransition();
         }
         const auto separator = value.find_first_of(kTransitionWhitespace);
         const auto duration  = ParseTransitionDuration(value.substr(0, separator));

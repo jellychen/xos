@@ -12,10 +12,9 @@
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/gl/GrGLTypes.h"
 
-#include <EGL/egl.h>
+#include "egl-driver.h"
 
 #include <optional>
-#include <vector>
 
 namespace XOS::UI::Detail {
 
@@ -34,18 +33,11 @@ public:
      * @param allowPacedSwap True when the platform can use a one-tick EGL swap interval.
      */
     EglRenderer(
-        EGLDisplay            display,
+        EglDisplay            display,
         void*                 nativeWindow,
         std::optional<EGLint> visual,
         bool                  requireAlpha,
         bool                  allowPacedSwap);
-
-    /**
-     * @brief Enumerate native X11 visuals that can host an alpha-capable EGL framebuffer.
-     * @param display Initialized X11 EGL display, or EGL_NO_DISPLAY if unavailable.
-     * @return Candidates to match against the XRender formats for the current X11 screen.
-     */
-    [[nodiscard]] static std::vector<EGLint> GetAlphaVisuals(EGLDisplay display);
 
     /**
      * @brief Release Skia resources before retiring EGL objects.
@@ -100,6 +92,11 @@ private:
 
     /**
      * @brief Borrowed platform EGL display.
+     */
+    const EglDriver& driver_;
+
+    /**
+     * @brief Initialized EGL display owned by the desktop connection.
      */
     EGLDisplay display_ = EGL_NO_DISPLAY;
 

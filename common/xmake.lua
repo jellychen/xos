@@ -12,7 +12,9 @@ local function process_targets(...)
     return is_plat(...) or table.contains({...}, process_cross_os)
 end
 local tbb_root = get_config("tbb_root") or ""
-local common_onetbb = tbb_root ~= "" or has_config("common_onetbb")
+-- A supplied SDK path selects the installation for enabled modules. Common remains optional
+-- so it does not pull oneTBB into a serial Nerion build through its dependency on Common.
+local common_onetbb = has_config("common_onetbb")
 
 if common_onetbb and tbb_root == "" then
     add_requires("tbb 2022.1.0")

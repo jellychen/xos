@@ -5,6 +5,7 @@
 
 #include "../../../../common/diagnostics/check.h"
 #include "../../../../common/json/codec.h"
+#include "../../../../common/json/nlohmann/json.hpp"
 #include "../../../../common/json/parser-input.h"
 
 #include <array>
@@ -36,6 +37,45 @@ void CheckParserOffset() {
     CHECK(*position++ == '!' && position == end && offset == 3);
 }
 
+/**
+ * @brief Compare lexical output with the bundled codec, including all ASCII escape cases.
+ */
+void CheckWriterCompatibility() {
+    std::string text;
+    for (unsigned byte = 0; byte < 128; ++byte) {
+        text.push_back(static_cast<char>(byte));
+    }
+    text += "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80";
+    Value::Object object;
+    object.entries_.try_emplace(text, Value(text));
+    const auto encoded = WriteJson(Value(std::move(object)));
+    const auto escaped = nlohmann::json(text).dump();
+    CHECK(encoded && encoded.GetValue() == '{' + escaped + ':' + escaped + '}');
+    CHECK(
+        WriteJson(Value(std::numeric_limits<std::int64_t>::min())).GetValue() ==
+        "-9223372036854775808");
+
+    for (const double decimal :
+         {0.0,
+          -0.0,
+          1.0,
+          -1.25,
+          1e-8,
+          1e16,
+          1e21,
+          std::numeric_limits<double>::denorm_min(),
+          std::numeric_limits<double>::min(),
+          std::numeric_limits<double>::max(),
+          std::nextafter(1.0, 2.0)}) {
+        const auto actual = WriteJson(Value(decimal));
+        CHECK(actual && actual.GetValue() == nlohmann::json(decimal).dump());
+    }
+
+    // Malformed input after a valid prefix must discard the entire partial output.
+    const auto invalid = WriteJson(Value(Value::Array{Value("valid"), Value("prefix\xe4\xb8")}));
+    CHECK(!invalid && invalid.GetError() == "JSON strings must contain valid UTF-8");
+}
+
 }  // namespace
 
 /**
@@ -43,6 +83,7 @@ void CheckParserOffset() {
  */
 void TestJson() {
     CheckParserOffset();
+    CheckWriterCompatibility();
     constexpr auto kDocument =
         R"({"z":[true,null,false],"text":"\u4e2d\ud83d\ude00\u0000\n","integer":9223372036854775807,"decimal":-1.25e2})"sv;
     auto document = XOS::Common::ParseJson(kDocument);

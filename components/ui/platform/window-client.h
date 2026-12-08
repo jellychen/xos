@@ -53,6 +53,14 @@ public:
     virtual void Draw(SkCanvas& canvas, WindowMetrics metrics) = 0;
 
     /**
+     * @brief Check whether a native keyboard focus change needs a client frame.
+     * @return True by default for clients with focus-dependent drawing or native child updates.
+     */
+    [[nodiscard]] virtual bool NeedsPaintOnKeyboardFocusChange() const noexcept {
+        return true;
+    }
+
+    /**
      * @brief Dispatch a primary-pointer action to this client.
      * @param event Input in window coordinates.
      */

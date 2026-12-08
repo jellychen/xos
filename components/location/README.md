@@ -22,7 +22,7 @@ if (status.permission_ == GPS::LocationPermissionStatus::DENIED) {
 
 `IsCurrentSystemSupported()` 只查询构建能力，可在打开系统服务前调用。`SUPPORTED` 表示构建包含系统后端。`PARTIALLY_SUPPORTED` 表示可以接入外部数据源，或通过浏览器异步定位。`GetLocationStatus()` 还会读取系统开关和应用授权。系统未提供查询能力，或当前服务不可达时，相应字段为 `UNKNOWN`。这三个状态可以分别判断。查询不会请求权限或获取坐标。
 
-同一状态也可以通过 `GetLocationStatusAsync()` 返回 Future，或者由 `GetLocationStatusWithCallback(callback)` 交付。浏览器的异步状态查询使用 Permissions API 获取站点授权状态。设备的定位总开关在浏览器中为 `UNKNOWN`。
+同一状态也可以通过 `GetLocationStatusAsync()` 返回 Future，或者由 `GetLocationStatusWithCallback(callback)` 交付。浏览器的异步状态查询使用 Permissions API 获取站点授权状态。设备的定位总开关在浏览器中为 `UNKNOWN`。浏览器系统定位和权限查询的回调在页面主线程执行。
 
 ## 获取坐标
 
@@ -79,7 +79,7 @@ void Example() {
 
 ## 已有 GPS 或宿主定位数据
 
-外接 GPS 的串口、蓝牙或网络读取器收到一行完整的 NMEA 数据时，可调用 `PositionFeed::PublishNmea()`。已有宿主定位数据时也可直接调用 `PositionFeed::Publish()`。组件校验 NMEA 校验和，支持 RMC、GGA、GNS 和 GLL。外部传输由调用方管理。
+外接 GPS 的串口、蓝牙或网络读取器收到一行完整的 NMEA 数据时，可调用 `PositionFeed::PublishNmea()`。已有宿主定位数据时也可直接调用 `PositionFeed::Publish()`。组件校验 NMEA 校验和，支持 RMC、GGA、GNS 和 GLL。同一时刻、同一坐标的 NMEA 报告可以补全已有的高度、速度和航向。外部传输由调用方管理。
 
 ```cpp
 #include "components/location/location.h"

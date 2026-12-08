@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 #import <CoreLocation/CoreLocation.h>
 #import <Foundation/Foundation.h>
@@ -54,7 +55,9 @@
         return;
     }
     for (CLLocation* location in [locations reverseObjectEnumerator]) {
-        if (location.horizontalAccuracy < 0) {
+        const auto seconds = location.timestamp.timeIntervalSince1970;
+        if (!std::isfinite(seconds) || std::abs(seconds) >= 9.0e9 ||
+            !std::isfinite(location.horizontalAccuracy) || location.horizontalAccuracy < 0) {
             continue;
         }
         Position fix;
@@ -62,16 +65,17 @@
         fix.longitude_ = location.coordinate.longitude;
         fix.timestamp_ = std::chrono::system_clock::time_point(
             std::chrono::duration_cast<std::chrono::system_clock::duration>(
-                std::chrono::duration<double>(location.timestamp.timeIntervalSince1970)));
+                std::chrono::duration<double>(seconds)));
         if (!Detail::IsUsable(fix, earliest_)) {
             continue;
         }
         fix.horizontal_accuracy_meters_ = location.horizontalAccuracy;
-        if (location.verticalAccuracy >= 0 && std::isfinite(location.altitude)) {
+        if (std::isfinite(location.verticalAccuracy) && location.verticalAccuracy >= 0 &&
+            std::isfinite(location.altitude)) {
             fix.vertical_accuracy_meters_ = location.verticalAccuracy;
             fix.altitude_meters_          = location.altitude;
         }
-        if (location.speed >= 0) {
+        if (std::isfinite(location.speed) && location.speed >= 0) {
             fix.speed_meters_per_second_ = location.speed;
         }
         if (location.course >= 0 && location.course < 360) {
@@ -130,7 +134,7 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
         }
 
         NXRLocationDelegate* listener = [[NXRLocationDelegate alloc] init];
-        listener->earliest_           = EarliestFix(options);
+        listener->earliest_           = EarliestFix(options, deadline);
         manager.delegate              = listener;
         manager.desiredAccuracy =
             options.high_accuracy_ ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters;
@@ -154,8 +158,12 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
                 [manager requestLocation];
             }
 #endif
-            CFRunLoopRunInMode(
+            const auto run = CFRunLoopRunInMode(
                 kCFRunLoopDefaultMode, std::chrono::duration<double>(wait).count(), false);
+            if (run == kCFRunLoopRunFinished) {
+                // An empty run loop returns immediately during provider startup or teardown.
+                std::this_thread::sleep_for(std::min(wait, Remaining(deadline)));
+            }
         }
 
         manager.delegate = nil;

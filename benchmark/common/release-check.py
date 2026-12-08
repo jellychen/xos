@@ -4,17 +4,45 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 
-def verify_sdk(benchmark: Path, scratch: Path, abseil_root: Path | None = None) -> None:
+def verify_modules() -> None:
+    """Run every registered Common module in its own process."""
+    command = ["xmake", "run", "common_tests"]
+    modules = subprocess.check_output([*command, "--list-modules"], text=True).splitlines()
+    if (not modules or len(set(modules)) != len(modules)
+            or any(not re.fullmatch(r"[a-z][a-z-]*", module) for module in modules)):
+        raise SystemExit(f"Invalid Common module inventory: {modules!r}")
+
+    failures = []
+    for module in modules:
+        try:
+            result = subprocess.run([*command, "--module", module], timeout=90, check=False)
+            status = "PASS" if result.returncode == 0 else f"FAIL ({result.returncode})"
+        except subprocess.TimeoutExpired:
+            status = "TIMEOUT"
+        if status != "PASS":
+            failures.append(module)
+        print(f"MODULE {module} {status}", flush=True)
+
+    print(f"COMMON_MODULES={len(modules) - len(failures)}/{len(modules)}", flush=True)
+    if failures:
+        raise SystemExit("Common module checks failed: " + ", ".join(failures))
+
+
+def verify_sdk(benchmark: Path, scratch: Path, dependency_roots: dict[str, Path]) -> None:
     """Install Common and build an external consumer without source-tree includes."""
     install = scratch / "install"
     sdk = scratch / "relocated Common SDK"
     build = scratch / "sdk-consumer"
     jobs = str(min(os.cpu_count() or 1, 8))
 
+    subprocess.run(["xmake", "build", "-j", jobs, "common_tests"], check=True)
+    verify_modules()
+    # The combined run also catches process-wide state left behind by a previous module.
     subprocess.run(["xmake", "test", "-j", jobs, "common_tests/common"], check=True)
     subprocess.run(["xmake", "install", "-o", str(install), "common"], check=True)
     install.rename(sdk)
@@ -33,9 +61,8 @@ def verify_sdk(benchmark: Path, scratch: Path, abseil_root: Path | None = None) 
         "cmake", "-S", str(benchmark / "sdk-consumer"), "-B", str(build),
         f"-DCOMMON_SDK={sdk}", "-DCMAKE_BUILD_TYPE=Release",
     ]
-    if abseil_root is not None:
-        # Match the dependency used by xmake when the system has another release.
-        configure.append(f"-Dabsl_ROOT:PATH={abseil_root}")
+    # Point the external consumer at the same explicitly selected SDKs as xmake.
+    configure.extend(f"-D{name}:PATH={path}" for name, path in dependency_roots.items())
     subprocess.run(configure, check=True)
     subprocess.run(
         ["cmake", "--build", str(build), "--config", "Release", "--parallel", jobs],
@@ -54,12 +81,17 @@ def main() -> int:
     scratch = os.environ.get("NXR_TEST_RUN_DIR")
     arguments = sys.argv[1:]
     if scratch:
-        abseil_root = None
+        root_options = {"--abseil_root": "absl_ROOT", "--tbb_root": "TBB_ROOT"}
+        dependency_roots = {}
         for argument in arguments:
-            if argument.startswith("--abseil_root="):
-                value = argument.partition("=")[2]
-                abseil_root = Path(value).resolve() if value else None
-        verify_sdk(benchmark, Path(scratch), abseil_root)
+            option, _, value = argument.partition("=")
+            if option in root_options:
+                name = root_options[option]
+                if value:
+                    dependency_roots[name] = Path(value).resolve()
+                else:
+                    dependency_roots.pop(name, None)
+        verify_sdk(benchmark, Path(scratch), dependency_roots)
         return 0
     return subprocess.call(
         [sys.executable, str(benchmark.parent / "run-clean.py"), "-y", "--common_only=y",

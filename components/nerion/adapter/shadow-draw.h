@@ -91,6 +91,19 @@ struct ShadowDraw {
         }
         alpha_mask_ = coverage_.y > std::min(0.0f, coverage_.x);
     }
+
+    /**
+     * @brief Check whether a caster needs the surface vertex or alpha-cutout shader.
+     * @param draw Caster whose surface and pose produced these shadow parameters.
+     * @return True when the forward shader is needed to preserve its shadow silhouette.
+     */
+    [[nodiscard]] bool NeedsSurfaceShader(const Draw& draw) const noexcept {
+        // Only rigid casters may use the basic depth vertex stage. It does not perform the
+        // same deformation or displacement, and surface masks use their own texture layout.
+        return draw.Material().UsesSurfaceShader() &&
+               (alpha_mask_ || displacement_map_ || !draw.Palette().empty() ||
+                !draw.Morph().empty());
+    }
 };
 
 }  // namespace XOS::Nerion::Detail

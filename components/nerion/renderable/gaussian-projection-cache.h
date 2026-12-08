@@ -6,6 +6,7 @@
 #ifndef NXR_RENDERABLE_GAUSSIAN_PROJECTION_CACHE_H
 #define NXR_RENDERABLE_GAUSSIAN_PROJECTION_CACHE_H
 
+#include "gaussian-depth-order.h"
 #include "gaussian-projection-range.h"
 #include "projected-gaussian.h"
 #include "../core/matrix.h"
@@ -14,6 +15,7 @@
 #include <glm/mat3x3.hpp>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -83,8 +85,9 @@ private:
      * @brief Reusable projection and sorting storage. Each worker writes its own source range.
      */
     std::vector<ProjectedGaussian> projected_;
-    std::vector<std::pair<float, unsigned>> order_;
+    std::vector<std::uint64_t> order_;
     std::vector<GaussianProjectionRange> ranges_;
+    Detail::GaussianDepthOrder depth_order_;
 };
 
 }  // namespace XOS::Nerion

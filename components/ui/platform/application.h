@@ -11,7 +11,9 @@
 #include "window.h"
 
 #include <cstdint>
+#include <deque>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace XOS::UI {
@@ -142,7 +144,15 @@ private:
     explicit Application(std::unique_ptr<Detail::DesktopBackend> backend);
 
     /**
-     * @brief Dispatch ready timer and frame work, then retire closed windows.
+     * @brief Enqueue an application message addressed to a specific window.
+     * @param recipient Weak window identity that does not extend the window's lifetime.
+     * @param message Owned data retained until dispatch or shutdown.
+     * @return True when the application is still accepting work.
+     */
+    bool QueueWindowMessage(std::weak_ptr<Window> recipient, WindowMessage message);
+
+    /**
+     * @brief Dispatch ready window messages, timers and frames, then retire closed windows.
      */
     void DispatchWork();
 
@@ -163,7 +173,7 @@ private:
     void UpdateModalWindows();
 
     /**
-     * @brief Find the first timer or drawable deadline.
+     * @brief Find the first deadline for a posted message, timer or drawable window.
      * @return Next monotonic wake time, or no value while idle.
      */
     [[nodiscard]] std::optional<Window::Clock::time_point> GetWorkDeadline() const noexcept;
@@ -184,6 +194,11 @@ private:
      * @brief Live windows in creation order.
      */
     std::vector<std::shared_ptr<Window>> windows_;
+
+    /**
+     * @brief Posted messages in insertion order with weak recipients and owned payloads.
+     */
+    std::deque<std::pair<std::weak_ptr<Window>, WindowMessage>> window_messages_;
 
     /**
      * @brief Registered application timers keyed by cancellation ID.

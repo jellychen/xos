@@ -49,6 +49,7 @@ def main() -> int:
         ("Win32 UI Automation", ["run", "ui_tests", "--native-win32-accessibility"]),
         ("Native frame and animation", ["run", "ui_tests", "--native"]),
         ("Native frame coalescing", ["run", "ui_tests", "--native-frame-coalescing"]),
+        ("Native window messages", ["run", "ui_tests", "--native-window-messages"]),
         ("Native GPU tiles and teardown", ["run", "ui_tests", "--native-gpu"]),
     ]
     if options.layered_gpu:

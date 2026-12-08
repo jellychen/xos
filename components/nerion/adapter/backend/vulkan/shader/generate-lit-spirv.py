@@ -482,6 +482,17 @@ void main() {
                     + point_variants + wide_variants + gaussian_variants
                     + ambient_mesh_variants + ambient_pass_variants + indirect_variants
                     + reflection_variants + mirror_variants)
+    # Only standalone forward raster can resolve encoded samples. Keep the display transfer
+    # out of the guide, transmission, point and auxiliary stages.
+    display_fragments = {
+        "basicFragment", "coloredBasicFragment", "texturedFragment", "coloredTexturedFragment",
+        "litFragment", "coloredLitFragment", "shadowedFragment", "coloredShadowedFragment",
+    }
+    variants = tuple(
+        (name, stage, source.replace("\n", "\n#define NXR_MULTISAMPLE_SRGB\n", 1), output)
+        if name in display_fragments else (name, stage, source, output)
+        for name, stage, source, output in variants
+    )
     # Stage complete headers on the destination filesystem so interruption cannot truncate
     # a tracked shader while replacing its previously generated contents.
     with tempfile.TemporaryDirectory(prefix=".spirv-", dir=backend) as directory:

@@ -237,6 +237,9 @@ private:
 
     /**
      * @brief Borrow a cached vertex/index allocation or upload a newly visible geometry.
+     * @param geometry Shared source of immutable vertex and index streams.
+     * @param endpointsOnly Whether the stroke uses only a compact endpoint stream.
+     * @return Cache owner to retain through the submitting frame slot's fence.
      */
     [[nodiscard]] const std::shared_ptr<VulkanBuffer>& GeometryBuffer(
         const std::shared_ptr<const Geometry>& geometry,

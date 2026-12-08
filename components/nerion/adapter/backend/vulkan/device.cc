@@ -1122,12 +1122,14 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
     }
     slot.transmissions_.clear();
     slot.reflection_inputs_.clear();
-    VkRenderPass shadowPass    = VK_NULL_HANDLE;
-    bool         smaaNeeded    = false;
-    bool         lutNeeded     = false;
-    bool         overlayNeeded = false;
-    bool         ambientNeeded = false;
-    bool         indirectNeeded = false;
+    // Sampled camera passes can reference the same light plan without new shadow variants.
+    const ShadowPlan* preparedShadow = nullptr;
+    VkRenderPass      shadowPass     = VK_NULL_HANDLE;
+    bool              smaaNeeded     = false;
+    bool              lutNeeded      = false;
+    bool              overlayNeeded  = false;
+    bool              ambientNeeded  = false;
+    bool              indirectNeeded = false;
     for (const auto& operation : frame.passes_) {
         smaaNeeded |= std::holds_alternative<SmaaWeightsPass>(operation);
         lutNeeded |= std::holds_alternative<LutPass>(operation);
@@ -1183,8 +1185,9 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                         guideMode),
                     fullResponse);
             }
-            if (draw->shadows_) {
-                shadowPass = scene_pipeline_->PrepareShadowRaster(frame, *draw->shadows_);
+            if (draw->shadows_ && draw->shadows_ != preparedShadow) {
+                shadowPass     = scene_pipeline_->PrepareShadowRaster(frame, *draw->shadows_);
+                preparedShadow = draw->shadows_;
             }
             if (reflection || draw->transmission_start_) {
                 const auto extent = draw->clip_.Size();
@@ -1647,7 +1650,9 @@ unsigned VulkanDevice::EncodeScene(
             VkDescriptorSet shadows = VK_NULL_HANDLE;
             if (draw->shadows_) {
                 if (draw->shadows_ != residentShadow) {
-                    scene_pipeline_->DrawShadows(frame, *draw, slot);
+                    if (slot.shadows_->NeedsDepthPass(frame, *draw->shadows_)) {
+                        scene_pipeline_->DrawShadows(frame, *draw, slot);
+                    }
                     residentShadow = draw->shadows_;
                 }
                 shadows = slot.shadows_->At(shadowIndex++);
@@ -1888,7 +1893,7 @@ unsigned VulkanDevice::EncodeScene(
             output_->DrawOutput(
                 slot.commands_,
                 *slot.targets_[conversion->target_],
-                conversion->transform_,
+                *conversion,
                 slot.outputs_[outputIndex++]);
             if (measure) {
                 endInterval(10);
@@ -1981,6 +1986,11 @@ bool VulkanDevice::CanBegin(const VulkanFrameSlot& slot, bool wait) const {
  * @param slot Per-frame resource slot used for command recording.
  */
 void VulkanDevice::Begin(const VulkanFrameSlot& slot) const {
+    if (slot.shadows_) {
+        // This slot's last submitted writes are fenced. A failed recording may have an
+        // unpublished atlas candidate that the reset below is about to discard.
+        slot.shadows_->DiscardUnsubmittedDepth();
+    }
     CheckVulkan(vkResetCommandBuffer(slot.commands_, 0), "Resetting Vulkan frame commands");
     constexpr VkCommandBufferBeginInfo begin{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -2012,6 +2022,9 @@ void VulkanDevice::Submit(const VulkanFrameSlot& slot, VkSemaphore signal) const
     CheckVulkan(
         vkQueueSubmit(context_.graphics_queue_, 1, &submission, slot.complete_),
         "Submitting Vulkan frame");
+    if (slot.shadows_) {
+        slot.shadows_->CommitDepth();
+    }
 }
 
 /**

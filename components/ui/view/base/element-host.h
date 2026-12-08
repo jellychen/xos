@@ -8,6 +8,7 @@
 
 #include "../../platform/tool-popup-placement.h"
 #include "../../platform/window-client.h"
+#include "element-draw-timing.h"
 #include "element.h"
 
 #include <cstdint>
@@ -56,6 +57,18 @@ public:
     void Draw(SkCanvas& canvas, WindowMetrics metrics) override;
 
     /**
+     * @brief Enable or disable CPU-side stage timestamps for future draws on the UI thread.
+     * @param enabled True to collect timings, false to discard the last sample and stop sampling.
+     */
+    void SetDrawTimingEnabled(bool enabled) noexcept;
+
+    /**
+     * @brief Read the timing of the last completed draw since collection was enabled.
+     * @return Borrowed until the next draw or setting change, or null before a complete sample.
+     */
+    [[nodiscard]] const ElementDrawTiming* GetLastDrawTiming() const noexcept;
+
+    /**
      * @brief Pick the frontmost element at a position in this host's client area.
      * @param position Logical client coordinates from the upper-left corner.
      * @return Shared deepest hit in the latest laid out tree, or empty outside the scene.
@@ -93,6 +106,12 @@ public:
      * @return True if consumed.
      */
     bool OnKeyInput(const KeyEvent& event) override;
+
+    /**
+     * @brief Check for scene content that observes native keyboard focus.
+     * @return True when a focused element, popup or browser needs to process the change.
+     */
+    [[nodiscard]] bool NeedsPaintOnKeyboardFocusChange() const noexcept override;
 
     /**
      * @brief Clear native composition in the focused view without dispatching a user edit.
@@ -289,13 +308,25 @@ private:
      * @param content Detached popup root.
      * @param preferredSize Requested logical size before clipping to the viewport.
      * @param useToolWindow Whether the content can use a nonactivating native window.
+     * @param origin Optional top-left request anchored to a local logical point.
+     * @param beside True to place a native submenu alongside the anchor.
+     * @param renderMode Renderer requested when the popup has its own window.
      * @return True once the popup has valid placement.
      */
     bool OpenPopup(
         Element&                 anchor,
         std::shared_ptr<Element> content,
         SkSize                   preferredSize,
-        bool                     useToolWindow);
+        bool                     useToolWindow,
+        std::optional<SkPoint>   origin = {},
+        bool                     beside = false,
+        RenderMode               renderMode = RenderMode::CPU);
+
+    /**
+     * @brief Route a context-menu request without entering the primary press or drag path.
+     * @param event Pointer event in window coordinates.
+     */
+    void DispatchContextMenu(PointerEvent event);
 
     /**
      * @brief Schedule new placement for the same attached popup.
@@ -544,6 +575,11 @@ private:
      * @brief View invalidation raised while preparing the current frame.
      */
     bool preparation_invalidated_ = false;
+
+    /**
+     * @brief Most recent complete host timing, engaged only during opted-in collection.
+     */
+    std::optional<ElementDrawTiming> draw_timing_;
 
     /**
      * @brief True when a popup consumed an outside down and must consume its next up.

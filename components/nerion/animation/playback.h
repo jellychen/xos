@@ -8,6 +8,7 @@
 
 #include "clip.h"
 #include "fade.h"
+#include "playback-clock.h"
 
 #include <variant>
 
@@ -30,9 +31,9 @@ struct Playback {
      */
     std::shared_ptr<const AnimationClip> clip_;
     /**
-     * @brief Mixer clock at which the repeating clip began.
+     * @brief Action-local clock and playback policy, independent of the blend weights.
      */
-    double start_{};
+    PlaybackClock clock_;
     /**
      * @brief Effective authored weight before applying a crossfade.
      */
@@ -41,6 +42,7 @@ struct Playback {
      * @brief Optional weight interval relative to the mixer's clock.
      */
     std::optional<Fade> fade_;
+
     /**
      * @brief One stable accumulator pointer per track, precomputed on activation.
      */

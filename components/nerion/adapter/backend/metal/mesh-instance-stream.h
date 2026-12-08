@@ -11,6 +11,7 @@
 
 #import <Metal/Metal.h>
 
+#include <unordered_map>
 #include <vector>
 
 namespace XOS::Nerion::Detail {
@@ -38,16 +39,27 @@ public:
     void Reset() noexcept;
 
     /**
+     * @brief Recover a compatible rigid batch already encoded for an earlier sample.
+     * @param candidates Remaining draws in this render range.
+     * @return Reusable count, or zero when the current range needs fresh batch planning.
+     */
+    [[nodiscard]] std::size_t SampledCount(std::span<const Draw> candidates) const noexcept;
+
+    /**
      * @brief Bind the packed placement and influence records for one command.
      * @param device Metal device used to grow the page pool if required.
      * @param encoder Render encoder receiving the vertex bindings.
      * @param draws Consecutive compatible placements within both batch limits.
-     * @param shift Clip translation for the current subpixel sample.
+     * @param reuseSample Whether this immutable draw range is repeated within this submission.
      * @param stats Submission counters updated with written and retained instance bytes.
      * @return True when the caller must bind the geometry's Morph delta stream.
      */
-    [[nodiscard]] bool Bind(id<MTLDevice> device, id<MTLRenderCommandEncoder> encoder,
-                            std::span<const Draw> draws, glm::vec2 shift, MeshInstanceStats& stats);
+    [[nodiscard]] bool Bind(
+        id<MTLDevice>               device,
+        id<MTLRenderCommandEncoder> encoder,
+        std::span<const Draw>       draws,
+        bool                        reuseSample,
+        MeshInstanceStats&          stats);
 
 private:
 
@@ -87,6 +99,11 @@ private:
      */
     std::vector<Range> ranges_;
     std::size_t batch_{};
+
+    /**
+     * @brief Indices of rigid mapped ranges borrowed by later samples in the current submission.
+     */
+    std::unordered_map<const Draw*, std::size_t> sampled_ranges_;
 };
 
 }  // namespace XOS::Nerion::Detail

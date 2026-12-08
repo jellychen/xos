@@ -95,7 +95,7 @@ std::filesystem::path StageAsset(const ANativeActivity& activity, const char* fi
  * @param activity Framework asset manager and private file directory.
  */
 void CheckAsciiAsset(const ANativeActivity& activity) {
-    const auto path = StageAsset(activity, "fbx-concave.fbx");
+    const auto path   = StageAsset(activity, "fbx-concave.fbx");
     const auto model  = XOS::Nerion::FBXLoader{}.Load(path);
     const auto bounds = model.scene_ ? XOS::Nerion::SceneBounds::From(*model.scene_) : std::nullopt;
     if (!bounds || bounds->minimum_.x_ != 0.25f || bounds->maximum_.x_ != 2.25f) {
@@ -113,8 +113,8 @@ void CheckAnimatedAsset(const ANativeActivity& activity, XOS::Nerion::Isolated& 
     using XOS::Nerion::test::CaptureDraco;
 
     // Reuse the desktop fixture to check shared geometry, independent skeletons and two poses.
-    const auto raw  = CaptureDraco(renderer, StageAsset(activity, "gltf-draco-raw.gltf"));
-    const auto glb  = CaptureDraco(renderer, StageAsset(activity, "gltf-draco.glb"));
+    const auto raw = CaptureDraco(renderer, StageAsset(activity, "gltf-draco-raw.gltf"));
+    const auto glb = CaptureDraco(renderer, StageAsset(activity, "gltf-draco.glb"));
     if (raw[0].pixels_ != glb[0].pixels_ || raw[1].pixels_ != glb[1].pixels_) {
         throw std::runtime_error("Android Draco GLB animation differs from the raw glTF fixture");
     }

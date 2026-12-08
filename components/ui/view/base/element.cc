@@ -7,6 +7,7 @@
 
 #include "../../animation/animation-tracks.h"
 #include "../../animation/state-transition.h"
+#include "element-children.h"
 #include "element-spatial-index.h"
 #include "element-transform.h"
 
@@ -577,6 +578,31 @@ bool Element::OnPointer(const PointerEvent& event) {
 }
 
 /**
+ * @brief Leave context-menu requests available to enclosing controls by default.
+ * @param position Element-local pointer position.
+ * @return False when this element has no default menu.
+ */
+bool Element::OnContextMenu(SkPoint position) {
+    static_cast<void>(position);
+    return false;
+}
+
+/**
+ * @brief Route a menu's editing action only if the intended editor still owns focus.
+ * @param command Portable editing command sent through the host.
+ * @return True if the intended editor handled the command.
+ */
+bool Element::DispatchFocusedTextCommand(TextCommand command) {
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    const auto host = root->host_ ? root->host_->weak_from_this().lock() : nullptr;
+    return host && host->focused_.lock().get() == this &&
+           host->OnTextInput(MakeTextCommand(command));
+}
+
+/**
  * @brief Leave stateless elements unchanged when scroll input is cancelled.
  */
 void Element::OnScrollCancelled() noexcept {
@@ -720,7 +746,7 @@ YGSize Element::Measure(
  * @return Borrowed sequence invalidated by a structural edit.
  */
 std::span<const std::shared_ptr<Element>> Element::ReadChildren() const noexcept {
-    return children_ ? std::span<const std::shared_ptr<Element>>(*children_)
+    return children_ ? std::span<const std::shared_ptr<Element>>(children_->order_)
                      : std::span<const std::shared_ptr<Element>>{};
 }
 
@@ -731,11 +757,13 @@ std::span<const std::shared_ptr<Element>> Element::ReadChildren() const noexcept
 Element::Children& Element::EditChildren() {
     InvalidateChildStacking();
     if (!children_) {
-        children_ = std::make_shared<Children>();
+        children_ = std::make_shared<Detail::ElementChildren>();
     } else if (children_.use_count() != 1) {
-        children_ = std::make_shared<Children>(*children_);
+        children_ = std::make_shared<Detail::ElementChildren>(children_->order_);
+    } else {
+        children_->frame_indices_.reset();
     }
-    return *children_;
+    return children_->order_;
 }
 
 /**
@@ -759,7 +787,7 @@ bool Element::UpdateBounds() {
     }
     bool changed = resized;
     if (const auto children = children_) {
-        for (const auto& child : *children) {
+        for (const auto& child : children->order_) {
             if (child->parent_ == this) {
                 changed = child->UpdateBounds() || changed;
             }
@@ -796,11 +824,11 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
         animations_ && animations_->active_ != 0 && AdvanceAnimations(timestamp, paced);
     const bool transition = state_transition_ && state_transition_->running_ &&
                             AdvanceStateTransition(timestamp, paced);
-    const bool content    = automatic_frame_ && OnFrame(timestamp);
+    const bool content = automatic_frame_ && OnFrame(timestamp);
     if (content || frame_animated_) {
         MarkPaintDirty();
     }
-    frame_animated_ = content;
+    frame_animated_       = content;
     bool       more       = properties || transition || content;
     const auto ownSources = static_cast<std::size_t>(automatic_frame_) +
                             (animations_ && animations_->active_ != 0) +
@@ -808,14 +836,53 @@ bool Element::AdvanceFrame(Window::Clock::time_point timestamp, bool paced) {
     if (frame_sources_ == ownSources) {
         return more;
     }
-    if (const auto children = children_) {
-        for (const auto& child : *children) {
-            if (child->frame_sources_ != 0 && child->parent_ == this) {
-                more = child->AdvanceFrame(timestamp, paced) || more;
+    const auto children = children_;
+    if (!children) {
+        return more;
+    }
+
+    const auto& order   = children->order_;
+    std::size_t next    = 0;
+    const auto  advance = [&](std::size_t index) {
+        const auto& child = order[index];
+        if (child->frame_sources_ != 0 && child->parent_ == this) {
+            more = child->AdvanceFrame(timestamp, paced) || more;
+        }
+    };
+    // Dense branches are cheaper to traverse in place. The subtree source count bounds the
+    // number of direct child candidates without scanning the children to estimate sparsity.
+    constexpr std::size_t kMinimumIndexedChildren = 32;
+    constexpr std::size_t kSparseDivisor          = 8;
+    const auto            descendantSources       = frame_sources_ - ownSources;
+    if (order.size() >= kMinimumIndexedChildren &&
+        descendantSources <= order.size() / kSparseDivisor) {
+        if (!children->frame_indices_) {
+            auto active = std::make_shared<std::vector<std::size_t>>();
+            active->reserve(descendantSources);
+            for (std::size_t index = 0; index < order.size(); ++index) {
+                if (order[index]->frame_sources_ != 0) {
+                    active->push_back(index);
+                }
+            }
+            children->frame_indices_ = std::move(active);
+        }
+        const auto snapshot = children->frame_indices_;
+        for (const auto index : *snapshot) {
+            advance(index);
+            if (children != children_ || children->frame_indices_ != snapshot) {
+                // A callback can awaken a later sibling. Continue in the original tree order
+                // with the same live eligibility checks as a dense traversal.
+                next = index + 1;
+                break;
             }
         }
+        if (next == 0) {
+            return more;
+        }
+    }
+    for (; next < order.size(); ++next) {
+        advance(next);
     }
     return more;
 }
-
 }

@@ -11,7 +11,7 @@
 namespace XOS::Location::Detail {
 
 /**
- * @brief Start a Geolocation API request on the calling browser event loop.
+ * @brief Start a Geolocation API request on the browser window thread.
  * @param callback Completion callback owned until the browser finishes.
  * @param options Browser accuracy and cache options, read before returning.
  * @param deadline End of the total wait, including any permission prompt.

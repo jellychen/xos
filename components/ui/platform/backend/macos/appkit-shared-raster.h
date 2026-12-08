@@ -8,6 +8,7 @@
 
 #include "../../window-metrics.h"
 
+#include "include/core/SkSize.h"
 #include "include/core/SkSurface.h"
 
 #import <IOSurface/IOSurfaceRef.h>
@@ -88,6 +89,11 @@ private:
      * @brief Surface still installed on the native layer, even during a gap in native use.
      */
     IOSurfaceID displayed_ = 0;
+
+    /**
+     * @brief Previous requested size in backing pixels, also recorded on a bitmap fallback.
+     */
+    SkISize previous_size_{};
 
     /**
      * @brief True while Skia is allowed to write to the current drawable.

@@ -10,7 +10,6 @@
 
 #if defined(__EMSCRIPTEN__)
 #include "backend/web/position.h"
-
 #endif
 
 #include <utility>
@@ -35,6 +34,22 @@ bool AreOptionsValid(const RequestOptions& options) noexcept {
 }
 
 /**
+ * @brief Resolve end-of-request conditions in order of precedence.
+ * @param deadline End of the total request budget.
+ * @param stop Shared cancellation handle.
+ * @return Cancellation or timeout, or an empty result while the request is active.
+ */
+std::optional<Error> RequestFailure(Detail::Deadline deadline, const Cancellation& stop) noexcept {
+    if (stop.IsCancelled()) {
+        return Error::CANCELLED;
+    }
+    if (Detail::Remaining(deadline).count() == 0) {
+        return Error::TIMED_OUT;
+    }
+    return std::nullopt;
+}
+
+/**
  * @brief Read through the selected provider and normalize its result.
  * @param options Validated request preferences.
  * @param deadline End of the total request budget.
@@ -43,11 +58,8 @@ bool AreOptionsValid(const RequestOptions& options) noexcept {
  */
 PositionResult
 ReadPosition(const RequestOptions& options, Detail::Deadline deadline, const Cancellation& stop) {
-    if (stop.IsCancelled()) {
-        return PositionResult::Failure(Error::CANCELLED);
-    }
-    if (Detail::Remaining(deadline).count() == 0) {
-        return PositionResult::Failure(Error::TIMED_OUT);
+    if (const auto failure = RequestFailure(deadline, stop)) {
+        return PositionResult::Failure(*failure);
     }
 
     // A provider exception must reach callers through the same result as a platform failure.
@@ -56,19 +68,18 @@ ReadPosition(const RequestOptions& options, Detail::Deadline deadline, const Can
 #endif
         auto result = options.provider_ ? options.provider_(options, deadline, stop)
                                         : Detail::GetSystemPosition(options, deadline, stop);
-        if (stop.IsCancelled()) {
-            return PositionResult::Failure(Error::CANCELLED);
+        if (const auto failure = RequestFailure(deadline, stop)) {
+            return PositionResult::Failure(*failure);
         }
-        if (Detail::Remaining(deadline).count() == 0) {
-            return PositionResult::Failure(Error::TIMED_OUT);
-        }
-        if (result && !IsValidPosition(result.GetValue())) {
+        if (result && (!IsValidPosition(result.GetValue()) ||
+                       !Detail::IsPlausibleTimestamp(result.GetValue().timestamp_))) {
             return PositionResult::Failure(Error::INVALID_DATA);
         }
         return result;
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     } catch (...) {
-        return PositionResult::Failure(Error::PLATFORM_ERROR);
+        return PositionResult::Failure(
+            RequestFailure(deadline, stop).value_or(Error::PLATFORM_ERROR));
     }
 #endif
 }

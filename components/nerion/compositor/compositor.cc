@@ -230,10 +230,11 @@ const Frame& Compositor::Build(
         throw std::invalid_argument("NXR frame post-processing accepts only one output conversion");
     }
     const bool hasOutputTransform = hasMarker || frame_.Hdr() || output.srgb_;
-    // A full-size HDR scene can already hold the background and all coverage the output needs.
+    const bool displayResolve     = output.srgb_before_resolve_ && output.srgb_ && !frame_.Hdr();
+    // A full-size scene can already hold the background and all coverage its output needs.
     const bool directScene = [&] {
-        if (!frame_.Hdr() || !effects.empty() || !root.visible_ || root.Bounds() ||
-            !root.Filters().empty() || !root.PostEffects().empty()) {
+        if ((!frame_.Hdr() && !displayResolve) || !effects.empty() || !root.visible_ ||
+            root.Bounds() || !root.Filters().empty() || !root.PostEffects().empty()) {
             return false;
         }
         const auto* scene = dynamic_cast<const SceneView*>(&root);
@@ -241,14 +242,16 @@ const Frame& Compositor::Build(
             return false;
         }
         if (update) {
-            return scene->ResolutionScale() == 1.0f &&
-                   (!scene->GetScene().background_ || clearColor.a_ == 0.0f);
+            const auto background = scene->GetScene().background_;
+            return scene->ResolutionScale() == 1.0f && (!background || clearColor.a_ == 0.0f ||
+                                                        (displayResolve && background->a_ == 1.0f));
         }
         // A compose-only operation must use the last completed paint's extent and backdrop.
         const auto* retained = Find(root, false);
-        return retained && retained->target_.image_ && retained->target_.hdr_ &&
-               retained->target_.size_ == size &&
-               (retained->includes_backdrop_ || clearColor.a_ == 0.0f);
+        return retained && retained->target_.image_ && retained->target_.size_ == size &&
+               ((displayResolve && retained->target_.srgb_resolved_) ||
+                (retained->target_.hdr_ &&
+                 (retained->includes_backdrop_ || clearColor.a_ == 0.0f)));
     }();
     // Fullscreen stages sample their input, so the initial composite needs a sampleable target.
     if (!directScene && (hasOutputTransform || !effects.empty())) {
@@ -266,11 +269,25 @@ const Frame& Compositor::Build(
         screen.y_ = -bounds->y_;
     }
     std::optional<unsigned> directSource;
-    Visit(root, screen, region, CompositionTarget{target, region}, true,
-          directScene ? &directSource : nullptr);
+    Visit(
+        root,
+        screen,
+        region,
+        CompositionTarget{target, region},
+        true,
+        directScene ? &directSource : nullptr);
     if (directScene) {
         if (directSource) {
             target = *directSource;
+            if (displayResolve && update) {
+                EncodeSceneSamples(target);
+            }
+            if (displayResolve && frame_.targets_[target].srgb_resolved_) {
+                // The native MSAA resolve has already produced the final display values.
+                frame_.passes_.emplace_back(OutputPass{target, 0, {}});
+                shared_morph_.Prepare(frame_.draws_);
+                return frame_;
+            }
         } else {
             // Preserve the ordinary output of an empty paint, including the selected color curve.
             target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = true});
@@ -555,6 +572,76 @@ unsigned Compositor::AddTarget(FrameTarget target) {
     const auto index = static_cast<unsigned>(frame_.targets_.size());
     frame_.targets_.push_back(std::move(target));
     return index;
+}
+
+/**
+ * @brief Use the native UNORM resolve to average already-encoded color for a standalone scene.
+ * @param target Retained image that will be presented as a full-screen replacement.
+ */
+void Compositor::EncodeSceneSamples(unsigned target) {
+    // Auxiliary color consumers, including planar reflections and temporal accumulation,
+    // require a linear image. Their extra passes exclude them from this presentation path.
+    if (frame_.passes_.size() != 1 || pending_.size() != 1 ||
+        frame_.targets_[target].samples_ <= 1) {
+        return;
+    }
+    auto* draw = std::get_if<DrawPass>(&frame_.passes_.front());
+    if (!draw || draw->target_ != target || draw->clear_color_.a_ != 1.0f ||
+        draw->screen_lighting_ || draw->transmission_start_) {
+        return;
+    }
+
+    // The supported forward shaders write either an opaque sample or no sample at all.
+    // Coverage blending and specialized primitives continue to use the linear path.
+    const auto entries   = std::span{frame_.draws_}.subspan(draw->first_, draw->count_);
+    const bool supported = std::ranges::all_of(entries, [](const Draw& item) {
+        const auto& material = item.Material();
+        const auto  topology = item.Topology();
+        // Basic's default mode samples texture and vertex alpha. The untextured white fallback
+        // is also opaque when neither vertex colors nor active morphs can supply coverage.
+        const bool opaqueBasic = !material.UsesSurfaceShader() &&
+                                 (material.UnlitAlphaThreshold() >= -1.0f ||
+                                  (!material.map_ && material.color_.a_ == 1.0f &&
+                                   item.geometry_->Colors().empty() && item.Morph().empty()));
+        return topology != PrimitiveTopology::POINTS && topology != PrimitiveTopology::WIDE_LINES &&
+               topology != PrimitiveTopology::GAUSSIAN_SPLATS && !item.reflector_ &&
+               !material.Transparent() && !item.AlphaToCoverage() && !material.alpha_hash_ &&
+               (material.Lit() || opaqueBasic);
+    });
+    if (!supported) {
+        return;
+    }
+
+    // A clear bypasses the fragment shader, so it needs the identical transfer before resolve.
+    const auto encode = [](float value) {
+        const float linear = std::max(value, 0.0f);
+        return linear < 0.0031308f ? 12.92f * linear
+                                   : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+    };
+    auto& clear = draw->clear_color_;
+    clear       = {encode(clear.r_), encode(clear.g_), encode(clear.b_), clear.a_};
+    auto& fog   = frame_.lighting_[draw->lighting_].raster_.fog_;
+    // WebGL blends its fog color after converting the surface to the canvas color space.
+    fog.color_ = {encode(fog.color_.r), encode(fog.color_.g), encode(fog.color_.b), fog.color_.w};
+    fog.EncodeBeforeResolve();
+    frame_.targets_[target].srgb_resolved_        = true;
+    pending_.back().second.target_.srgb_resolved_ = true;
+}
+
+/**
+ * @brief Decode a retained display resolve when it is sampled for linear composition.
+ * @param source Retained scene image selected by layout.
+ * @return A sampleable linear image that preserves the decoded fractional RGB values.
+ */
+unsigned Compositor::LinearSource(unsigned source) {
+    const auto& image = frame_.targets_[source];
+    if (!image.srgb_resolved_) {
+        return source;
+    }
+    // Display bytes decoded directly to a linear byte target lose shadow detail.
+    const auto linear = AcquireScratch(frame_, image.size_, true, std::array{source});
+    frame_.passes_.emplace_back(OutputPass{source, linear, {}, true});
+    return linear;
 }
 
 /**
@@ -984,7 +1071,7 @@ void Compositor::Visit(
         PostMask mask{rasterRatio};
         const auto filtered = AppendPostEffects(
             frame_,
-            *source,
+            LinearSource(*source),
             effects,
             mask,
             saved_,

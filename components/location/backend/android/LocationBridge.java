@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 
 import java.util.concurrent.CountDownLatch;
@@ -64,7 +65,8 @@ public final class LocationBridge {
     }
 
     private static boolean HasPermission(Context context, String permission) {
-        return context.checkCallingOrSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+        return context.checkPermission(permission, Process.myPid(), Process.myUid())
+            == PackageManager.PERMISSION_GRANTED;
     }
 
     private static LocationManager Manager() {
@@ -82,8 +84,8 @@ public final class LocationBridge {
     }
 
     /** Start a request whose callbacks are independent of the application's UI loop. */
-    private static Request Start(long maximumAge, boolean highAccuracy) {
-        Request request = new Request(Manager(), maximumAge);
+    private static Request Start(long maximumAgeAtSetup, boolean highAccuracy) {
+        Request request = new Request(Manager(), maximumAgeAtSetup);
         request.Start(highAccuracy);
         return request;
     }
@@ -119,44 +121,55 @@ public final class LocationBridge {
             }
 
             boolean fine = HasPermission(application, Manifest.permission.ACCESS_FINE_LOCATION);
+            int denied = 0;
+            // Try the preferred provider first. A failure in one provider must not discard
+            // an existing subscription or prevent attempting another available provider.
+            if (highAccuracy && fine) {
+                denied |= Subscribe(LocationManager.GPS_PROVIDER);
+            }
+            if (!highAccuracy || activeProviders == 0) {
+                denied |= Subscribe(LocationManager.NETWORK_PROVIDER);
+            }
+            if (!highAccuracy && fine) {
+                denied |= Subscribe(LocationManager.GPS_PROVIDER);
+            }
+            if (activeProviders == 0) {
+                Finish(denied != 0 ? 1 : 3);
+            }
+        }
+
+        /** Returns 1 for a rejected permission check or 0 otherwise. */
+        private int Subscribe(String provider) {
             try {
-                // Tap both providers in balanced mode. High accuracy uses GPS when authorized.
-                if (!highAccuracy || !fine || !manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    Subscribe(LocationManager.NETWORK_PROVIDER);
+                if (result != null || !manager.isProviderEnabled(provider)) {
+                    return 0;
                 }
-                if (fine) {
-                    Subscribe(LocationManager.GPS_PROVIDER);
+                Accept(manager.getLastKnownLocation(provider));
+                if (result == null) {
+                    manager.requestLocationUpdates(provider, 0, 0, this, CallbackLooper());
+                    ++activeProviders;
                 }
+            } catch (SecurityException error) {
+                return 1;
+            } catch (RuntimeException ignored) {
+                // Provider availability can change while a request is being installed.
+            }
+            return 0;
+        }
+
+        private void Close() {
+            synchronized (this) {
+                closed = true;
                 if (activeProviders == 0) {
-                    Finish(3);
+                    return;
                 }
-            } catch (SecurityException exception) {
-                Finish(1);
-            } catch (RuntimeException exception) {
-                Finish(3);
+                activeProviders = 0;
             }
-        }
-
-        private void Subscribe(String provider) {
-            if (result != null || !manager.isProviderEnabled(provider)) {
-                return;
-            }
-            Location cached = manager.getLastKnownLocation(provider);
-            Accept(cached);
-            if (result == null) {
-                manager.requestLocationUpdates(provider, 0, 0, this, CallbackLooper());
-                ++activeProviders;
-            }
-        }
-
-        private synchronized void Close() {
-            closed = true;
-            if (activeProviders != 0) {
-                try {
-                    manager.removeUpdates(this);
-                } catch (RuntimeException ignored) {
-                    // The system can revoke permission or stop the service during cleanup.
-                }
+            // The listener can receive a concurrent event while Android removes it.
+            try {
+                manager.removeUpdates(this);
+            } catch (RuntimeException ignored) {
+                // The system can revoke permission or stop the service during cleanup.
             }
         }
 

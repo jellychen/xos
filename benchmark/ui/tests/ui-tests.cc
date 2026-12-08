@@ -33,10 +33,12 @@
 #include "modules/skunicode/include/SkUnicode.h"
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -236,6 +238,13 @@ bool CheckAppKitWindowStyles();
 bool CheckAppKitWindowActions(Application& app);
 
 /**
+ * @brief Verify a three-level menu opens and closes real AppKit tool panels.
+ * @param app Application hosting the native menu owner.
+ * @return True after hovering and activating the nested command.
+ */
+bool CheckAppKitMenuCascade(Application& app);
+
+/**
  * @brief Check whether AppKit blocks mouse input on the owned test windows.
  * @param blocked Expected state for the owner and utility window.
  * @return True when both windows have the expected state.
@@ -254,6 +263,14 @@ bool CheckAppKitClipboard();
  * @return True if tracking mode handles layout and presentation at each size.
  */
 bool CheckAppKitLiveResize(Application& app);
+
+/**
+ * @brief Check complete viewport coverage across native maximize and restore.
+ * @param app Current native test application.
+ * @param mode Requested renderer.
+ * @return True if all client quadrants are drawn and presented at each size.
+ */
+bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode);
 
 /**
  * @brief Check an explicit CPU choice and the GPU default on separate transparent AppKit windows.
@@ -354,6 +371,12 @@ bool CheckWin32Accessibility(Application& app);
  * @return True when the manager applies the requested window actions.
  */
 bool CheckX11WindowActions();
+
+/**
+ * @brief Verify X11 client chrome can hand an edge drag to the window manager.
+ * @return True when resize hits the configured limits and a fixed window still receives clicks.
+ */
+bool CheckX11ClientFrameResize();
 
 /**
  * @brief Retire native X11 windows from inside a synchronized frame callback.
@@ -482,6 +505,23 @@ public:
     }
 
     /**
+     * @brief Simulate a native geometry notification.
+     * @param metrics New physical size and scale of the native window.
+     */
+    void SetTestGeometry(WindowMetrics metrics) noexcept {
+        metrics_ = metrics;
+        RequestGeometryFrame();
+    }
+
+    /**
+     * @brief Run an event when the next paint allocates a backing.
+     * @param action One-shot event on the UI thread.
+     */
+    void OnNextSurfaceAllocation(std::function<void()> action) {
+        surface_action_ = std::move(action);
+    }
+
+    /**
      * @brief Deliver a display tick before the benchmark samples the drawable.
      */
     void SignalTestFrame() noexcept {
@@ -541,10 +581,23 @@ private:
 
     /**
      * @brief Return the synthetic test viewport.
-     * @return 320 by 240 logical and physical pixels.
+     * @return Current simulated drawable geometry.
      */
     WindowMetrics GetNativeMetrics() const noexcept override {
-        return {320, 240, 1, 0};
+        return metrics_;
+    }
+
+    /**
+     * @brief Deliver a synthetic nested event while allocating a native backing.
+     * @param width Physical target width.
+     * @param height Physical target height.
+     * @return Raster allocated for the original request.
+     */
+    sk_sp<SkSurface> CreateSurface(int width, int height) override {
+        if (auto action = std::exchange(surface_action_, {})) {
+            action();
+        }
+        return Window::CreateSurface(width, height);
     }
 
     /**
@@ -635,6 +688,16 @@ private:
      * @brief Whether the fixture accepts requests and manually delivered display ticks.
      */
     bool display_clock_;
+
+    /**
+     * @brief Current synthetic drawable geometry.
+     */
+    WindowMetrics metrics_{320, 240, 1, 0};
+
+    /**
+     * @brief Optional event fired during the next backing allocation.
+     */
+    std::function<void()> surface_action_;
 
     /**
      * @brief Count of accepted synthetic native moves.
@@ -2823,6 +2886,54 @@ void CheckAccessibilityUpdates() {
 }
 
 /**
+ * @brief Reject a backing overtaken by a native resize, scale change or close during allocation.
+ */
+void CheckGeometryDuringSurfaceAllocation() {
+    const auto window = std::make_shared<TestWindow>();
+    const auto root   = std::make_shared<CanvasView>();
+    Require(
+        root->SetAttribute("width", "100%") && root->SetAttribute("height", "100%"),
+        "build a view that fills the logical viewport");
+    const auto host = ElementHost::Attach(window, root);
+    Require(static_cast<bool>(host), "attach a view to the geometry fixture");
+
+    int           draws        = 0;
+    int           submissions  = 0;
+    float         drawingScale = 0;
+    SkRect        drawnBounds  = SkRect::MakeEmpty();
+    WindowMetrics submitted;
+    root->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
+        ++draws;
+        drawingScale = canvas.getTotalMatrix().getScaleX();
+        drawnBounds  = bounds;
+    });
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        ++submissions;
+        submitted = frame.metrics_;
+    });
+
+    constexpr WindowMetrics kResized{624, 408, 1.5f, 60};
+    window->OnNextSurfaceAllocation([&] { window->SetTestGeometry(kResized); });
+    window->PaintForTest();
+    Require(
+        root->GetBounds().isEmpty() && draws == 0 && submissions == 0,
+        "skip layout and painting for a superseded backing");
+    window->PaintForTest();
+    Require(
+        draws == 1 && submissions == 1 && submitted.pixel_width_ == kResized.pixel_width_ &&
+            submitted.pixel_height_ == kResized.pixel_height_ &&
+            drawnBounds == SkRect::MakeWH(416, 272) && drawingScale == kResized.scale_,
+        "draw and submit once with the new physical dimensions and logical viewport");
+
+    window->SetTestGeometry({800, 600, 2, 60});
+    window->OnNextSurfaceAllocation([&] { window->Close(); });
+    window->PaintForTest();
+    Require(
+        window->IsClosed() && draws == 1 && submissions == 1,
+        "skip painting after a close during backing allocation");
+}
+
+/**
  * @brief Verify a 200000-row scroll draws only intersecting rows and reuses its viewport pool.
  */
 void CheckListViewportPainting() {
@@ -3271,10 +3382,12 @@ void CheckFingerScrollInertia() {
         "start a fling at the last displayed position");
     const auto early = motion.Advance(start + 16ms, 500);
     const auto later = motion.Advance(start + 32ms, 500);
+    const auto settled = motion.Advance(start + 600ms, 500);
     Require(
         early && later && *early > 32 && *later > *early && *later - *early < *early - 32 &&
-            motion.Advance(start + 480ms, 500) == 192 && !motion.IsActive(),
-        "decelerate the release to a finite destination");
+            settled && std::abs(*settled - (32 - 180 * std::expm1(-600.0 / 180))) < .001 &&
+            !motion.IsActive(),
+        "decelerate the release exponentially to a finite destination");
 
     Require(
         motion.Handle(finger(-10, 100), 192, 500, true, start) == 182 &&
@@ -3284,6 +3397,12 @@ void CheckFingerScrollInertia() {
     Require(
         !motion.Handle(stop(210), 172, 500, true, start + 110ms) && !motion.IsActive(),
         "discard stale velocity when the fingers lift after pausing");
+    Require(
+        motion.Handle(finger(10, 210), 100, 500, true, start) == 110 &&
+            motion.Handle(finger(10, 220), 110, 500, true, start + 10ms) == 120 &&
+            motion.Handle(stop(286), 120, 500, true, start + 76ms) == 120 &&
+            motion.Advance(start + 676ms, 500).value_or(500) < 170,
+        "reduce momentum when the fingers pause briefly before release");
     Require(
         motion.Handle(finger(16, 220), 465, 500, true, start) == 481 &&
             motion.Handle(finger(16, 236), 481, 500, true, start) == 497 &&
@@ -3431,8 +3550,12 @@ void CheckNativeScrollRouting() {
     send(Source::PRECISE, Phase::ENDED, 40, 0);
 
     int  routed          = 0;
+    int  scrollChanges   = 0;
     bool prevent         = true;
     bool replaceReceiver = false;
+    left->AddEventListener("scroll-changed", EventPhase::TARGET, [&](ViewEvent&) {
+        ++scrollChanges;
+    });
     root->AddEventListener("scroll", EventPhase::CAPTURE, [&](ViewEvent& event) {
         const auto& pointer = std::get<PointerEvent>(event.GetValue());
         if (pointer.scroll_source_ == Source::MOMENTUM) {
@@ -3454,9 +3577,14 @@ void CheckNativeScrollRouting() {
     send(Source::MOMENTUM, Phase::CHANGED, 200, 8);
     send(Source::MOMENTUM, Phase::ENDED, 200, 2);
     send(Source::MOMENTUM, Phase::CHANGED, 200, 8);
+    Require(routed == 3 && left->GetScrollOffset() == 18 && left->IsScrollAnimating() &&
+                scrollChanges == 0,
+            "queue accepted momentum packets without moving or rebinding rows before the frame");
+    draw();
     Require(
-        routed == 3 && left->GetScrollOffset() == 28 && right->GetScrollOffset() == 0,
-        "deliver the last delta before ending the sequence and ignore a late packet");
+        left->GetScrollOffset() == 28 && right->GetScrollOffset() == 0 && scrollChanges == 1 &&
+            !left->IsScrollAnimating(),
+        "apply the full momentum distance once and ignore a late packet");
 
     send(Source::PRECISE, Phase::BEGAN, 40, 4);
     replaceReceiver = true;
@@ -3472,6 +3600,14 @@ void CheckNativeScrollRouting() {
     Require(
         !left->IsScrollAnimating() && left->GetScrollOffset() == 32,
         "a press in another viewport cancels the pending wheel travel");
+
+    send(Source::PRECISE, Phase::BEGAN, 40, 4);
+    send(Source::MOMENTUM, Phase::BEGAN, 200, 8);
+    send(Source::MOMENTUM, Phase::ENDED, 200, 0);
+    window->SendPointer({PointerEvent::Type::DOWN, 200, 40});
+    draw();
+    Require(!left->IsScrollAnimating() && left->GetScrollOffset() == 36,
+            "a new press interrupts a final system delta queued for the next frame");
 }
 
 /**
@@ -3706,6 +3842,14 @@ void CheckViewAnimations() {
             critical->Evaluate(.30) < 1 && std::abs(spring->Evaluate(.00001)) < 1e-7 &&
             std::abs(spring->Evaluate(.99999) - 1) < 1e-7,
         "offer controllable spring overshoot with zero endpoint velocity");
+    double weight = 0;
+    const auto responsive = Easing::InteractiveSpring();
+    const auto initial = responsive.Evaluate(.00001, &weight);
+    Require(responsive.IsSpring() && initial < 1e-7 && std::abs(weight / .00001 - 1) < .001,
+            "add the original velocity at the start of an interrupted spring");
+    const auto final = responsive.Evaluate(.99999, &weight);
+    Require(std::abs(final - 1) < 1e-7 && std::abs(weight) < 1e-8,
+            "settle position and velocity at the exact end of a spring");
     const SkMatrix                    start = SkMatrix::RotateDeg(170);
     const SkMatrix                    end   = SkMatrix::RotateDeg(-170);
     const Detail::AffineInterpolation turn(start, end);
@@ -3714,6 +3858,15 @@ void CheckViewAnimations() {
         std::abs(halfway.x() + 1) < .001f && std::abs(halfway.y()) < .001f &&
             turn.Sample(0) == start && turn.Sample(1) == end,
         "rotate through the shortest arc across 180 degrees with accurate endpoints");
+    const auto crossing = SkMatrix::RotateDeg(180);
+    Detail::AffineInterpolation retarget(crossing, crossing);
+    const auto angularVelocity = retarget.MeasureVelocity(
+        SkMatrix::RotateDeg(179), SkMatrix::RotateDeg(-179), .02);
+    const auto continued = retarget.Sample(0, &angularVelocity, .02).mapPoint({1, 0});
+    Require(std::abs(continued.y() + .0349f) < .001f &&
+                retarget.Sample(0, &angularVelocity, 0) == crossing &&
+                retarget.Sample(1, &angularVelocity, 0) == crossing,
+            "preserve angular motion through 180 degrees even when the destination is unchanged");
     const Detail::AffineInterpolation halfTurn(SkMatrix::I(), SkMatrix::RotateDeg(180));
     const auto                        quarterTurn = halfTurn.Sample(.5).mapPoint({1, 0});
     Require(
@@ -3840,6 +3993,48 @@ void CheckViewAnimations() {
 }
 
 /**
+ * @brief Verify spring handoff between direct and grouped transform tracks at known playheads.
+ */
+void CheckDirectSpringRetargeting() {
+    using namespace std::chrono_literals;
+    const auto target = std::make_shared<Element>();
+    const auto translate = [](float x) { return SkMatrix::Translate(x, 0); };
+    const auto position = [&] { return target->GetTransform().getTranslateX(); };
+    const AnimationOptions spring{.duration_ = 600ms, .easing_ = Easing::InteractiveSpring()};
+    int completions = 0;
+    const auto forward = Animate(
+        *target, {.transform_ = translate(160)}, {.duration_ = 800ms, .easing_ = Easing{}},
+        [&](Element&) { ++completions; });
+    Require(forward.SeekProgress(.5) && position() == 80, "prepare an outgoing transform sample");
+    const auto first = Animate(*target, {.transform_ = translate(0)}, spring);
+    const auto second = Animate(
+        *target, {.opacity_ = .5f, .transform_ = translate(-20)}, spring,
+        [&](Element&) { ++completions; });
+    Require(!forward && !first && position() == 80 && second.SeekProgress(.005) && position() > 80.2f,
+            "preserve velocity over two consecutive retargets before the next sample");
+    Require(second.Complete() && position() == -20 && target->GetOpacity() == .5f && completions == 1,
+            "settle the new group and complete only the surviving callback");
+
+    const auto keyframes = Animate(
+        *target,
+        {.transform_ = translate(180), .keyframes_ = {{.offset_ = .5, .transform_ = translate(80)}}},
+        {.duration_ = 800ms, .easing_ = Easing{}});
+    Require(keyframes.SeekProgress(.35) && std::abs(position() - 50) < .001,
+            "preview an outgoing keyframe segment");
+    const auto legacy = target->AnimateTransform(translate(0), spring);
+    Require(legacy != 0 && !keyframes && std::abs(position() - 50) < .001 &&
+                target->FinishAnimation(legacy) && position() == 0,
+            "use one registry for keyframes and the component's direct transform API");
+
+    const auto moved = Animate(*target, {.transform_ = translate(160)}, {.easing_ = Easing{}});
+    Require(moved.SeekProgress(.5) && target->SetTransform(translate(40)),
+            "override the transform after sampling an outgoing animation");
+    const auto independent = Animate(*target, {.transform_ = translate(0)}, spring);
+    Require(independent.SeekProgress(.02) && position() < 40 && independent.Cancel(),
+            "start at rest when an application write supersedes the old sample");
+}
+
+/**
  * @brief Verify typed property groups and fluent timelines through normal element hosts.
  */
 void CheckAnimationInterface() {
@@ -3876,15 +4071,35 @@ void CheckAnimationInterface() {
         {.duration_ = 100ms, .delay_ = 80ms, .easing_ = Easing{}, .autoplay_ = false},
         [&](Element&) { ++completions; });
     Require(
-        scrubbed.Seek(25ms) && panel->GetOpacity() == .25f &&
+        scrubbed.GetDuration() == 100ms && !scrubbed.SeekProgress(std::nan("")) &&
+            scrubbed.SeekProgress(-1) && panel->GetOpacity() == 0 &&
+            scrubbed.SeekProgress(.255) && std::abs(panel->GetOpacity() - .255f) < .00001f &&
+            scrubbed.Seek(25ms) && panel->GetOpacity() == .25f &&
             scrubbed.Seek(std::chrono::milliseconds::max()) && panel->GetOpacity() == 1,
         "preview a paused animation with finite clamping and without resuming playback");
     draw();
     Require(
         scrubbed && panel->GetOpacity() == 1 && completions == 1 && scrubbed.Restart() &&
             panel->GetOpacity() == 0 && scrubbed.Pause() && scrubbed.Cancel() &&
-            !scrubbed.Seek(0ms) && !scrubbed.Restart(),
+            !scrubbed.GetDuration() && !scrubbed.SeekProgress(.5) && !scrubbed.Restart(),
         "restart a live track and leave canceled handles inert");
+
+    const auto repeated = Animate(
+        *panel,
+        {.opacity_ = 1, .from_opacity_ = 0},
+        {.duration_ = 100ms, .easing_ = Easing{}, .iterations_ = 2, .alternate_ = true,
+         .autoplay_ = false});
+    Require(repeated.GetDuration() == 200ms && repeated.SeekProgress(.875) &&
+                panel->GetOpacity() == .25f && repeated.SeekProgress(2) && panel->GetOpacity() == 0 &&
+                repeated.Cancel(),
+            "seek across every traversal and clamp normalized progress to the terminal pose");
+    const auto looping = Animate(
+        *panel,
+        {.opacity_ = 1, .from_opacity_ = 0},
+        {.duration_ = 100ms, .easing_ = Easing{}, .iterations_ = 0, .autoplay_ = false});
+    Require(!looping.GetDuration() && !looping.SeekProgress(.5) && looping.Seek(145ms) &&
+                panel->GetOpacity() == .45f && looping.Cancel(),
+            "leave indefinite loops seekable by elapsed time");
 
     const auto replaced =
         Animate(*panel, {.opacity_ = .25f, .transform_ = SkMatrix::I()}, {.autoplay_ = false});
@@ -3943,7 +4158,9 @@ void CheckAnimationInterface() {
     Require(centered.GetDuration() == 340ms, "append after the last offset in a centered batch");
     const auto centeredPlayback = centered.Prepare();
     Require(
-        centeredPlayback && centeredPlayback.Complete() && panel->GetOpacity() == 1 &&
+        centeredPlayback && centeredPlayback.GetDuration() == 340ms &&
+            centeredPlayback.SeekProgress(1.0) && panel->GetOpacity() == 1 &&
+            centeredPlayback.Complete() && panel->GetOpacity() == 1 &&
             note->GetOpacity() == 1 && root->GetOpacity() == 1,
         "play the centered batch as part of a longer timeline");
 
@@ -4206,6 +4423,128 @@ void CheckAnimationFrameWork(std::ostream& output) {
 }
 
 /**
+ * @brief Measure native-paced animation dispatch in a large, cached sibling list.
+ * @param output Stream receiving warmed frame latencies.
+ */
+void CheckSparseFrameDispatch(std::ostream& output) {
+    using namespace std::chrono_literals;
+    constexpr std::size_t kChildren = 50000;
+    const auto            root      = std::make_shared<ElementGroup>();
+    const auto window  = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(32, 32));
+    Require(host && surface, "attach a cached animation dispatch fixture");
+    root->SetTileCaching(true);
+    const auto active = std::make_shared<CanvasView>();
+    for (std::size_t index = 0; index < kChildren; ++index) {
+        const auto child = index == kChildren / 2 ? active : std::make_shared<CanvasView>();
+        Require(child->SetSize({1, 1}) && root->AddChild(child), "attach a frame dispatch sibling");
+    }
+    const auto draw = [&] { host->Draw(*surface->getCanvas(), {32, 32, 1}); };
+    draw();
+    std::size_t samplesApplied = 0;
+    Require(
+        active->Animate(60s, Easing{}, [&](Element&, double) { ++samplesApplied; }) != 0,
+        "schedule one actual component animation");
+    for (int frame = 0; frame < 16; ++frame) {
+        window->SignalTestFrame();
+        draw();
+    }
+    std::array<double, 360> samples;
+    for (auto& latency : samples) {
+        window->SignalTestFrame();
+        const auto start = Window::Clock::now();
+        draw();
+        latency = std::chrono::duration<double, std::micro>(Window::Clock::now() - start).count();
+    }
+    Require(
+        samplesApplied == samples.size() + 16, "advance the active child exactly once per frame");
+    std::ranges::sort(samples);
+    output << kChildren << " siblings with one scheduled animation, frame p50 "
+           << samples[samples.size() / 2] << " us, p95 " << samples[samples.size() * 95 / 100 - 1]
+           << " us\n";
+}
+
+/**
+ * @brief Preserve tree-order frame delivery while callbacks alter sparse sibling membership.
+ */
+void CheckSparseFrameMutation() {
+    using namespace std::chrono_literals;
+    const auto root         = std::make_shared<ElementGroup>();
+    const auto middleBranch = std::make_shared<ElementGroup>();
+    const auto middle       = std::make_shared<CanvasView>();
+    const auto first        = std::make_shared<CanvasView>();
+    const auto removed      = std::make_shared<CanvasView>();
+    const auto added        = std::make_shared<CanvasView>();
+    Require(middleBranch->SetSize({2, 2}), "build an initially inactive nested branch");
+    for (int index = 0; index < 96; ++index) {
+        std::shared_ptr<Element> child;
+        if (index == 2) {
+            child = first;
+        } else if (index == 50) {
+            child = middleBranch;
+        } else if (index == 90) {
+            child = removed;
+        } else {
+            child = std::make_shared<CanvasView>();
+        }
+        Require(child->SetSize({2, 2}) && root->AddChild(child), "attach a sparse sibling");
+    }
+    Require(middle->SetSize({2, 2}) && added->SetSize({2, 2}), "give the callback content bounds");
+    middle->Layout({2, 2});
+    added->Layout({2, 2});
+    const auto window  = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    const auto host    = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(32, 32));
+    Require(host && surface, "host a real sparse frame traversal");
+    const auto draw = [&] {
+        window->SignalTestFrame();
+        host->Draw(*surface->getCanvas(), {32, 32, 1});
+    };
+    draw();
+
+    std::vector<int> order;
+    const auto       record = [&](Element& target, int key) {
+        return target.Animate(60s, Easing{}, [&, key](Element&, double) { order.push_back(key); });
+    };
+    const auto removedTrack = record(*removed, 4);
+    const auto middleTrack  = record(*middle, 2);
+    const auto addedTrack   = record(*added, 3);
+    int        mutation     = 0;
+    const auto firstTrack   = first->Animate(60s, Easing{}, [&](Element&, double) {
+        order.push_back(1);
+        if (mutation == 0) {
+            Require(middleBranch->AddChild(middle), "activate a nested branch later in tree order");
+        } else if (mutation == 1) {
+            Require(
+                root->RemoveChild(*removed) == removed && root->AddChild(added),
+                "replace a later sibling inside a frame");
+        }
+        ++mutation;
+    });
+    Require(firstTrack && removedTrack && middleTrack && addedTrack, "register the frame sources");
+    draw();
+    Require(order == std::vector{1, 2, 4}, "visit the newly active branch in the same frame");
+    order.clear();
+    draw();
+    Require(
+        order == std::vector{1, 2}, "skip removed and newly attached siblings in the old snapshot");
+    order.clear();
+    Require(root->MoveChild(50, 1), "establish a new order for the next frame");
+    draw();
+    Require(
+        order == std::vector{2, 1, 3},
+        "sample the rebuilt order including the newly attached child");
+    order.clear();
+    Require(
+        first->CancelAnimation(firstTrack) && middle->CancelAnimation(middleTrack) &&
+            added->CancelAnimation(addedTrack),
+        "retire the indexed child sources");
+    draw();
+    Require(order.empty(), "retire the parent source after the last scheduled child stops");
+}
+
+/**
  * @brief Verify self-drawn caption buttons honor click cancellation and the window close policy.
  */
 void CheckFrameActions() {
@@ -4232,6 +4571,100 @@ void CheckFrameActions() {
     view->RemoveEventListener(listener);
     click();
     Require(window->IsClosed(), "unprevented custom caption closes the window");
+}
+
+/**
+ * @brief Verify synchronous window messages, payloads and handler lifetime.
+ */
+void CheckWindowMessages() {
+    auto                window = std::make_shared<TestWindow>();
+    const WindowMessage message{7, std::string("window data")};
+    Require(!window->SendWindowMessage(message), "report a message with no receiver as unhandled");
+    window->SetWindowMessageHandler([&window](const WindowMessage& received) {
+        const auto* text = std::any_cast<std::string>(&received.data_);
+        window->SetWindowMessageHandler(
+            [](const WindowMessage& next) { return next.id_ == 8 && !next.data_.has_value(); });
+        return received.id_ == 7 && text && *text == "window data";
+    });
+    Require(
+        window->SendWindowMessage(message), "deliver typed data while a receiver replaces itself");
+    Require(
+        !window->SendWindowMessage(message) && window->SendWindowMessage({8, {}}),
+        "the replacement receives subsequent messages");
+    window->Close();
+    Require(
+        !window->SendWindowMessage({8, {}}) && !window->PostWindowMessage(message),
+        "reject message delivery to a closed window");
+}
+
+/**
+ * @brief Verify queued messages through a native application loop, including closure during
+ * dispatch.
+ * @param kind Native desktop connection to exercise.
+ */
+void CheckNativeWindowMessages(BackendKind kind) {
+    using namespace std::chrono_literals;
+    auto app = Application::Create(kind);
+    Require(static_cast<bool>(app), "open a native application for the window message test");
+    const auto first = app->OpenWindow(
+        {.title_       = "NXR message receiver one",
+         .width_       = 180,
+         .height_      = 100,
+         .vsync_       = false,
+         .render_mode_ = RenderMode::CPU});
+    const auto second = app->OpenWindow(
+        {.title_       = "NXR message receiver two",
+         .width_       = 180,
+         .height_      = 100,
+         .vsync_       = false,
+         .render_mode_ = RenderMode::CPU});
+    Require(first && second, "open two independent message recipients");
+
+    std::vector<std::uint64_t> delivered;
+    auto                       payload       = std::make_shared<int>(9);
+    const std::weak_ptr<int>   queuedPayload = payload;
+    bool                       timedOut      = false;
+    first->SetWindowMessageHandler([&](const WindowMessage& message) {
+        delivered.push_back(message.id_);
+        if (message.id_ == 1) {
+            Require(std::any_cast<int>(message.data_) == 17, "preserve posted message data");
+            Require(
+                first->PostWindowMessage({5, {}}), "allow a receiver to schedule another message");
+        } else if (message.id_ == 3) {
+            second->Close();
+        } else if (message.id_ == 5) {
+            app->Quit();
+        }
+        return true;
+    });
+    second->SetWindowMessageHandler([&](const WindowMessage& message) {
+        delivered.push_back(message.id_);
+        return true;
+    });
+    Require(
+        first->PostWindowMessage({1, 17}) && second->PostWindowMessage({2, {}}) &&
+            first->PostWindowMessage({3, {}}) &&
+            second->PostWindowMessage({4, std::move(payload)}) && delivered.empty(),
+        "queue messages without synchronously invoking a receiver");
+    Require(
+        app->StartTimer(
+            2s,
+            false,
+            [&] {
+                timedOut = true;
+                app->Quit();
+            }) != 0,
+        "bound the native window message test");
+    app->Run();
+    Require(
+        !timedOut && delivered == std::vector<std::uint64_t>{1, 2, 3, 5},
+        "deliver queued messages in order and skip a closed recipient");
+    Require(
+        queuedPayload.expired() && !first->PostWindowMessage({6, {}}),
+        "release discarded data and reject posts after application quit");
+    app.reset();
+    Require(
+        !first->SendWindowMessage({7, {}}), "reject retained windows after application teardown");
 }
 
 /**
@@ -5002,6 +5435,7 @@ void CheckDebugConsole() {
     scroll.scroll_y_      = -30;
     scroll.scroll_source_ = PointerEvent::ScrollSource::MOMENTUM;
     window->SendPointer(scroll);
+    draw();
     Require(
         list->GetScrollOffset() == bottom - 34,
         "continue a native gesture accepted by the prompt even after the cursor leaves");
@@ -6473,6 +6907,8 @@ void CheckClipboardAndDragging() {
     Require(
         host && root->AddChild(button) && root->AddChild(field) && root->AddChild(other),
         "create clipboard and drag test tree");
+    Require(!host->NeedsPaintOnKeyboardFocusChange(),
+            "native focus alone does not damage a scene without a focused component");
     Require(
         !ElementHost::Attach(window, std::make_shared<ElementGroup>()),
         "reject a conflicting host");
@@ -6496,7 +6932,9 @@ void CheckClipboardAndDragging() {
     fixed->SendPointer({PointerEvent::Type::DOWN, 10, 10});
     Require(fixed->GetMoveCount() == 0, "window can disable native dragging");
 
-    Require(field->RequestFocus() && field->SetText("你好"), "focus test editor");
+    Require(
+        field->RequestFocus() && host->NeedsPaintOnKeyboardFocusChange() && field->SetText("你好"),
+        "keep focus repainting for a focused editor");
     field->SetSelection(0, 1);
     Require(
         host->OnTextInput(MakeTextCommand(TextCommand::COPY)) && window->GetClipboard() == u"你" &&
@@ -6538,6 +6976,53 @@ void CheckClipboardAndDragging() {
     host->OnTextInput(MakeTextCommand(TextCommand::PASTE));
     window->DeliverClipboard();
     Require(field->GetText() == "甲 乙", "private fields still accept explicit paste");
+}
+
+/**
+ * @brief Verify default editor menus use DOM cancellation, clipboard privacy and the undo path.
+ */
+void CheckEditorContextMenu() {
+    const auto window = std::make_shared<TestWindow>();
+    const auto field = std::make_shared<TextField>();
+    const auto host = ElementHost::Attach(window, field);
+    Require(host && field->SetText("copy sample"), "attach and populate the context-menu editor");
+    window->PaintForTest();
+    field->SetSelection(0, 4);
+    const auto menu = [&] {
+        window->SendPointer({PointerEvent::Type::CONTEXT_MENU, 24, 20});
+        window->PaintForTest();
+    };
+    const auto click = [&](float y) {
+        window->SendPointer({PointerEvent::Type::DOWN, 40, y});
+        window->SendPointer({PointerEvent::Type::UP, 40, y});
+    };
+    const auto listener = field->AddEventListener("context-menu", EventPhase::TARGET, [](ViewEvent& event) {
+        event.PreventDefault();
+    });
+    menu();
+    Require(!Popup::IsOpen(*field), "DOM default cancellation intercepts the editor menu");
+    field->RemoveEventListener(listener);
+    menu();
+    Require(Popup::IsOpen(*field), "open the editor context menu at the pointer");
+    click(70);
+    Require(window->GetClipboard() == u"copy" && !Popup::IsOpen(*field),
+            "copy the original selection and dismiss the menu");
+    field->SetSelection(11, 11);
+    menu();
+    click(100);
+    window->DeliverClipboard();
+    Require(field->GetText() == "copy samplecopy", "paste through the focused clipboard command");
+    menu();
+    click(168);
+    Require(field->GetText().empty() && host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                field->GetText() == "copy samplecopy", "clear text through the undoable edit path");
+    Require(field->SetInputType(TextField::InputType::PASSWORD) && field->SetText("hidden"),
+            "enable secure editor mode");
+    field->SetSelection(0, 4);
+    menu();
+    click(70);
+    Require(window->GetClipboard() == u"copy", "secure text cannot be copied by its menu");
+    Popup::Close(*field);
 }
 
 /**
@@ -7029,6 +7514,36 @@ void CheckNativeAnimationPlayback(Application& app, Window& window, ElementGroup
             root.GetOpacity() == .5f,
         "submit an intermediate keyframe pose and settle on the native display clock");
     window.SetFrameSubmissionCallback({});
+
+    const auto moving = Animate(
+        *note, {.transform_ = SkMatrix::Translate(300, 0)},
+        {.duration_ = 650ms, .easing_ = Easing{}}, [&](Element&) { ++completed; });
+    AnimationHandle returning;
+    float interrupted = 0;
+    float destination = 0;
+    bool carried = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (!frame.display_paced_) {
+            return;
+        }
+        const auto translation = note->GetTransform().getTranslateX();
+        if (!returning && completed == 6 && translation >= 130 && translation < 220) {
+            interrupted = translation;
+            destination = interrupted - 25;
+            returning = Animate(
+                *note, {.transform_ = SkMatrix::Translate(destination, 0)},
+                {.duration_ = 720ms, .easing_ = Easing::InteractiveSpring()},
+                [&](Element&) { ++completed; });
+            Require(returning && !moving && note->GetTransform().getTranslateX() == interrupted,
+                    "replace the native transform track without displacing the submitted pose");
+        } else if (interrupted != 0) {
+            carried |= translation > interrupted + 2;
+        }
+    });
+    Require(moving && pumpUntil([&] { return completed == 7; }) && carried &&
+                interrupted != 0 && !returning && note->GetTransform().getTranslateX() == destination,
+            "continue past the interruption before turning and settling the new target on VSync");
+    window.SetFrameSubmissionCallback({});
 }
 
 /**
@@ -7156,6 +7671,32 @@ void CheckNativeStateTransitions(
             std::to_string(peakDisplacement) + " final=" + std::to_string(lastDisplacement) +
             " elapsed_ms=" +
             std::to_string(std::chrono::duration<double, std::milli>(lastFrameTime).count()));
+    window.SetFrameSubmissionCallback({});
+
+    Require(view->SetAttribute("transition", "spring") && view->SetStateTransition() &&
+                view->SetAttribute("transition", "720ms spring"),
+            "configure the interaction preset from XML or C++");
+    view->SetEnabled(false);
+    float interrupted = 0;
+    bool keptMomentum = false;
+    bool finished = false;
+    window.SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        if (!frame.display_paced_) {
+            return;
+        }
+        const auto shift = view->GetTransform().getTranslateX();
+        if (interrupted == 0 && shift < 125 && shift > 60) {
+            interrupted = shift;
+            view->SetEnabled(true);
+            Require(view->RequestFocus() && view->GetTransform().getTranslateX() == interrupted,
+                    "retarget twice between display ticks without shifting the displayed pose");
+        } else if (interrupted != 0) {
+            keptMomentum |= shift < interrupted - 2;
+            finished = shift == 160;
+        }
+    });
+    Require(pumpUntil([&] { return finished; }) && keptMomentum,
+            "continue toward the old destination briefly before returning to the new destination");
     window.SetFrameSubmissionCallback({});
     CheckNativeAnimationPlayback(app, window, *root);
     Require(host.SetRoot(restore), "restore the native input fixture after exercising transitions");
@@ -7429,6 +7970,7 @@ int main(int argc, char** argv) {
         auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
         XOS::UI::Require(XOS::UI::CheckAppKitWindowActions(*app), "apply AppKit window actions");
+        XOS::UI::Require(XOS::UI::CheckAppKitMenuCascade(*app), "place and activate a native menu cascade");
         std::cout << "AppKit window actions passed\n";
         return 0;
     }
@@ -7438,6 +7980,15 @@ int main(int argc, char** argv) {
         XOS::UI::Require(
             XOS::UI::CheckAppKitLiveResize(*app), "reflow and present during AppKit event tracking");
         std::cout << "AppKit raster and live resize checks passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-maximize") {
+        using namespace XOS::UI;
+        auto app = Application::Create(BackendKind::APPKIT);
+        Require(static_cast<bool>(app), "open AppKit desktop");
+        Require(CheckAppKitMaximizedFrame(*app, RenderMode::CPU), "cover a maximized CPU window");
+        Require(CheckAppKitMaximizedFrame(*app, RenderMode::GPU), "cover a maximized Metal window");
+        std::cout << "AppKit maximize and restore coverage passed\n";
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-layered") {
@@ -7512,6 +8063,7 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && std::string_view(argv[1]) == "--native-x11-window") {
         XOS::UI::Require(XOS::UI::CheckX11WindowActions(), "apply X11 window actions and stacking");
+        XOS::UI::Require(XOS::UI::CheckX11ClientFrameResize(), "resize X11 client decorations");
         XOS::UI::Require(XOS::UI::CheckX11PresentReentrancy(), "retire windows during X11 Present");
         XOS::UI::Require(
             XOS::UI::CheckX11PresentedPixels(), "present oriented GPU pixels after resize");
@@ -7688,6 +8240,10 @@ int main(int argc, char** argv) {
         XOS::UI::CheckAnimationFrameWork(std::cout);
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-frame-dispatch") {
+        XOS::UI::CheckSparseFrameDispatch(std::cout);
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--native-animation") {
         using namespace XOS::UI;
         auto app = Application::Create();
@@ -7729,6 +8285,19 @@ int main(int argc, char** argv) {
                                    : XOS::UI::BackendKind::AUTOMATIC);
         return 0;
     }
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-window-messages") {
+        const std::string_view backend = argc == 3 ? argv[2] : "";
+        XOS::UI::Require(
+            backend.empty() || backend == "x11" || backend == "wayland",
+            "select the default, X11 or Wayland backend");
+        XOS::UI::CheckNativeWindowMessages(
+            backend == "x11"       ? XOS::UI::BackendKind::X11
+            : backend == "wayland" ? XOS::UI::BackendKind::WAYLAND
+                                   : XOS::UI::BackendKind::AUTOMATIC);
+        std::cout << "Native window message checks passed\n";
+        return 0;
+    }
+    XOS::UI::CheckWindowMessages();
     XOS::UI::CheckBuilder();
     XOS::UI::CheckUnavailableWebView();
     XOS::UI::CheckWaylandKeyRepeatSchedule();
@@ -7751,6 +8320,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckSizedListUpdates();
     XOS::UI::CheckListViewportPainting();
     XOS::UI::CheckAccessibilityUpdates();
+    XOS::UI::CheckGeometryDuringSurfaceAllocation();
     XOS::UI::CheckMeasuredList();
     XOS::UI::CheckLayoutDirtiness();
     XOS::UI::CheckYogaFlexLines();
@@ -7767,6 +8337,8 @@ int main(int argc, char** argv) {
     XOS::UI::CheckLocalizedLayout();
     XOS::UI::CheckAnimationTimeline();
     XOS::UI::CheckViewAnimations();
+    XOS::UI::CheckDirectSpringRetargeting();
+    XOS::UI::CheckSparseFrameMutation();
     XOS::UI::CheckAnimationInterface();
     XOS::UI::CheckAnimationKeyframes();
     XOS::UI::CheckFrameActions();
@@ -7803,6 +8375,7 @@ int main(int argc, char** argv) {
     XOS::UI::CheckReentrantFocus();
     XOS::UI::CheckByteAddressedIme();
     XOS::UI::CheckClipboardAndDragging();
+    XOS::UI::CheckEditorContextMenu();
     XOS::UI::CheckClosePolicy();
     if (argc > 1) {
         const std::string_view mode(argv[1]);

@@ -34,6 +34,11 @@ struct VulkanDeformedDraw {
     std::array<std::uint32_t, 4> offsets_{};
 
     /**
+     * @brief First pose packet responsible for copying its shared joint palette.
+     */
+    bool uploads_palette_{};
+
+    /**
      * @brief Earlier packet that prepares this exact geometry and pose, when shared.
      */
     std::optional<std::size_t> pose_source_;

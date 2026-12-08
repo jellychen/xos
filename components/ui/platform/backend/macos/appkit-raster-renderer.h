@@ -44,6 +44,12 @@ public:
      */
     void Finish() noexcept;
 
+    /**
+     * @brief Drop cached bitmap storage after the window publishes a shared surface.
+     * @details Outstanding Skia and Core Graphics references keep their own pixels alive.
+     */
+    void ReleaseCachedBuffers() noexcept;
+
 private:
 
     /**

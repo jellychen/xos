@@ -19,7 +19,8 @@ namespace XOS::UI {
 /**
  * @brief Construct an empty asset view.
  */
-ImageView::ImageView() = default;
+ImageView::ImageView() : Element(true, false) {
+}
 
 /**
  * @brief Dispose of the current Skia asset.

@@ -4,6 +4,42 @@
  */
 
 /**
+ * @brief Record the glTF skin topology, bind matrices and stock Three.js vertex deformation.
+ * @param {THREE.Object3D} root Loaded and evaluated character scene.
+ * @param {object} THREE Namespace owning the source scene's Three.js types.
+ * @returns {string} Tab-delimited mesh, joint, index and vertex records.
+ */
+export function DescribeSkin(root, THREE) {
+    const records = [];
+    const point = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const vector = new THREE.Vector4();
+    root.traverse(mesh => {
+        if (!mesh.isSkinnedMesh) return;
+        records.push("mesh\t" + (mesh.userData.name ?? mesh.parent?.userData.name ?? ""));
+        const { bones, boneInverses } = mesh.skeleton;
+        const indices = new Map(bones.map((bone, index) => [bone, index]));
+        for (const [index, joint] of bones.entries()) {
+            let parent = joint.parent;
+            while (parent && !indices.has(parent)) parent = parent.parent;
+            matrix.multiplyMatrices(joint.matrixWorld, boneInverses[index]);
+            records.push(["joint", joint.userData.name ?? "", indices.get(parent) ?? bones.length,
+                ...boneInverses[index].elements, ...matrix.elements].join("\t"));
+        }
+        const { index, attributes } = mesh.geometry;
+        records.push(index ? "indices\t" + index.array.join("\t") : "indices");
+        const { position, skinIndex, skinWeight } = attributes;
+        for (let i = 0; i < position.count; ++i) {
+            mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
+            records.push(["vertex", position.getX(i), position.getY(i), position.getZ(i),
+                ...vector.fromBufferAttribute(skinIndex, i), ...vector.fromBufferAttribute(skinWeight, i),
+                ...point].join("\t"));
+        }
+    });
+    return records.join("\n") + "\n";
+}
+
+/**
  * @brief Split a capture into independently loaded mesh records.
  */
 function ReadMeshes(capture) {

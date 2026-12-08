@@ -5,10 +5,10 @@
 
 #include "element.h"
 
-#include "../../animation/affine-interpolation.h"
 #include "../../animation/animate.h"
 #include "../../animation/animation-tracks.h"
-#include "../../animation/animation-tween.h"
+#include "../../animation/direct-animation.h"
+#include "element-children.h"
 #include "element-host.h"
 
 #include <algorithm>
@@ -43,10 +43,14 @@ void Element::ChangeFrameSources(std::size_t count, bool added) noexcept {
         return;
     }
     for (auto* view = this; view; view = view->parent_) {
+        const bool hadSources = view->frame_sources_ != 0;
         if (added) {
             view->frame_sources_ += count;
         } else {
             view->frame_sources_ -= count;
+        }
+        if (view->parent_ && hadSources != (view->frame_sources_ != 0)) {
+            view->parent_->children_->frame_indices_.reset();
         }
     }
 }
@@ -92,9 +96,9 @@ void Element::InvalidateCompositeOpacity() noexcept {
  * @return Animation ID or zero for invalid input.
  */
 Element::AnimationId Element::Animate(
-    std::chrono::milliseconds  duration,
-    Easing                     easing,
-    AnimationStep              step,
+    std::chrono::milliseconds     duration,
+    Easing                        easing,
+    AnimationStep                 step,
     std::function<void(Element&)> complete) {
     return Animate(
         {.duration_ = duration, .easing_ = easing}, std::move(step), std::move(complete));
@@ -230,14 +234,7 @@ Element::AnimationId Element::AnimateTransform(
     if (!matrix.isFinite() || matrix.hasPerspective()) {
         return 0;
     }
-    return AnimateProperty(
-        Detail::AnimationProperty::TRANSFORM,
-        options,
-        [path = Detail::AffineInterpolation(GetBaseTransform(), matrix)](
-            Element& target, double progress) {
-            static_cast<void>(target.SetTransform(path.Sample(progress)));
-        },
-        std::move(complete));
+    return AnimateValues({.transform_ = matrix}, options, std::move(complete));
 }
 
 /**
@@ -286,14 +283,52 @@ AnimationHandle Animate(
     if (owner.expired() || !values.IsValid()) {
         return {};
     }
+    return AnimationHandle(owner, target.AnimateValues(values, options, std::move(complete)));
+}
+
+/**
+ * @brief Use linear clock progress for direct transform tweens that can pass on their velocity.
+ * @param values Validated endpoints and keyframes.
+ * @param options Original animation timing and direction.
+ * @param complete Optional completion callback.
+ * @return Track identity or zero if timing was invalid or registration failed.
+ */
+Element::AnimationId Element::AnimateValues(
+    const AnimationValues&        values,
+    const AnimationOptions&       options,
+    std::function<void(Element&)> complete) {
+    if (!Detail::AnimationTimeline::IsValid(options)) {
+        return 0;
+    }
     using Detail::AnimationProperty;
-    const auto property = values.HasOpacity()
-                              ? (values.HasTransform() ? AnimationProperty::OPACITY_AND_TRANSFORM
-                                                       : AnimationProperty::OPACITY)
-                              : AnimationProperty::TRANSFORM;
-    const Detail::AnimationPose current{
-        .opacity_ = target.opacity_, .transform_ = target.GetBaseTransform()};
-    const auto id = target.AnimateProperty(
+    const bool                  moves    = values.HasTransform();
+    const auto                  property = !values.HasOpacity() ? AnimationProperty::TRANSFORM
+                                           : moves ? AnimationProperty::OPACITY_AND_TRANSFORM
+                                                   : AnimationProperty::OPACITY;
+    const Detail::AnimationPose current{.opacity_ = opacity_, .transform_ = GetBaseTransform()};
+    if (moves && options.iterations_ == 1 && !options.reversed_) {
+        const Detail::DirectAnimation* previous = nullptr;
+        if (animations_ && options.easing_.IsSpring() && options.autoplay_ &&
+            options.delay_.count() == 0 && values.transform_ && !values.from_transform_ &&
+            values.keyframes_.GetFrames().empty()) {
+            for (const auto& track : animations_->entries_) {
+                if (!track->timeline_.IsPaused()) {
+                    previous = track->step_.target<Detail::DirectAnimation>();
+                    if (previous) {
+                        break;
+                    }
+                }
+            }
+        }
+        auto clock    = options;
+        clock.easing_ = Easing{};
+        return AnimateProperty(
+            property,
+            clock,
+            Detail::DirectAnimation(current, values, options, previous),
+            std::move(complete));
+    }
+    return AnimateProperty(
         property,
         Detail::AnimationTween::GetTiming(values, options),
         [tween = Detail::AnimationTween(current, values, options.easing_)](
@@ -303,7 +338,6 @@ AnimationHandle Animate(
             Detail::AnimationTween::Apply(view, sample);
         },
         std::move(complete));
-    return AnimationHandle(owner, id);
 }
 
 /**
@@ -360,7 +394,7 @@ bool Element::ResumeAnimation(AnimationId id) noexcept {
  * @param position Requested logical time.
  * @return True when the track sampled the requested position.
  */
-bool Element::SeekAnimation(AnimationId id, std::chrono::milliseconds position) {
+bool Element::SeekAnimation(AnimationId id, std::chrono::duration<double, std::milli> position) {
     if (!animations_) {
         return false;
     }
@@ -378,6 +412,20 @@ bool Element::SeekAnimation(AnimationId id, std::chrono::milliseconds position) 
     }
     track->step_(*this, *progress);
     return true;
+}
+
+/**
+ * @brief Resolve the total duration through the live track registry.
+ * @param id Registered animation identity.
+ * @return Total finite duration when the track is still available.
+ */
+std::optional<std::chrono::milliseconds> Element::GetAnimationDuration(
+    AnimationId id) const noexcept {
+    if (!animations_) {
+        return {};
+    }
+    const auto found = FindTrack(*animations_, id);
+    return found == animations_->entries_.end() ? std::nullopt : (*found)->timeline_.GetDuration();
 }
 
 /**

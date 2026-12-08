@@ -20,6 +20,7 @@ struct wl_egl_window;
 namespace XOS::UI::Detail {
 
 class EglRenderer;
+class VulkanSwapchain;
 
 class ShmBuffer;
 class WaylandConnection;
@@ -302,6 +303,11 @@ private:
     [[nodiscard]] bool HasNativeVSync() const noexcept override;
 
     /**
+     * @brief Paint pending damage from the application event loop after protocol dispatch.
+     */
+    void ScheduleNativePaint() noexcept override;
+
+    /**
      * @brief Attach a shared-memory buffer and commit the raster frame.
      * @param pixels Current borrowed BGRA raster.
      * @return True after queuing the surface commit.
@@ -377,10 +383,22 @@ private:
      */
     wl_egl_window* egl_window_ = nullptr;
 
+#if defined(NXR_UI_VULKAN)
     /**
-     * @brief True until the first configured frame probes direct GPU presentation.
+     * @brief Vulkan renderer presenting native buffers to this Wayland surface.
      */
-    bool try_egl_ = false;
+    std::unique_ptr<VulkanSwapchain> vulkan_;
+
+    /**
+     * @brief Whether the first configured frame should probe native Vulkan.
+     */
+    bool try_vulkan_ = false;
+#endif
+
+    /**
+     * @brief Number of remaining EGL providers in the ANGLE then system sequence.
+     */
+    unsigned egl_candidates_ = 0;
 
     /**
      * @brief Owned xdg_surface role.

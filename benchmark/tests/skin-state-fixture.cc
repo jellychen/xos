@@ -47,7 +47,7 @@ void WriteMatrix(std::ostream& file, const Detail::Matrix& matrix) {
  * @param draw Camera draw packet containing the evaluated joint palette.
  */
 void WriteJoints(std::ostream& file, const Skin& skin, const Detail::Draw& draw) {
-    const auto& palette = draw.pose_->palette_;
+    const auto palette = draw.Palette();
     if (palette.size() != skin.joints_.size()) {
         throw std::runtime_error("Skin state found a different joint count in the draw packet");
     }
@@ -85,6 +85,7 @@ void WriteVertices(std::ostream& file, const Detail::Draw& draw) {
     const auto  vertices = geometry.Vertices();
     const auto  skin     = geometry.SkinVertices();
     const auto& pose     = *draw.pose_;
+    const auto  palette  = draw.Palette();
 
     // Read the same packed displacement offsets and weights as the vertex shader.
     std::vector<glm::vec4> deltas;
@@ -117,7 +118,10 @@ void WriteVertices(std::ostream& file, const Detail::Draw& draw) {
         glm::vec4 local{};
         for (unsigned influence = 0; influence < 4; ++influence) {
             const auto joint = static_cast<std::size_t>(skin[i].joints_[influence]);
-            local += (pose.palette_.at(joint) * position) * skin[i].weights_[influence];
+            if (joint >= palette.size()) {
+                throw std::runtime_error("Skin state vertex refers to a missing palette joint");
+            }
+            local += (palette[joint] * position) * skin[i].weights_[influence];
         }
         const glm::vec4 world = draw.model_ * local;
         file << '\t' << world.x << '\t' << world.y << '\t' << world.z << '\n';
@@ -151,7 +155,7 @@ void WriteSkinState(
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
     std::size_t meshes = 0;
     for (const auto& draw : draws) {
-        if (!draw.pose_ || draw.pose_->palette_.empty()) {
+        if (draw.Palette().empty()) {
             continue;
         }
         const auto& mesh = static_cast<const Mesh&>(*draw.object_);

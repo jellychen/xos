@@ -37,7 +37,8 @@ vertex NormalColorVarying NormalColorVertex(uint index [[vertex_id]],
 vertex NormalColorVarying InstancedNormalColorVertex(uint index [[vertex_id]],
         uint instance [[instance_id]], device const Vertex* vertices [[buffer(0)]],
         constant uint4* entries [[buffer(9)]], device const float4* deltas [[buffer(10)]],
-        device const NxrRasterInstance* instances [[buffer(14)]]) {
+        device const NxrRasterInstance* instances [[buffer(14)]],
+        constant float2& clipShift [[buffer(15)]]) {
     const Vertex v = vertices[index];
     device const NxrRasterInstance& placement = instances[instance];
     float3 p = float3(v.position), n = float3(v.normal);
@@ -47,7 +48,8 @@ vertex NormalColorVarying InstancedNormalColorVertex(uint index [[vertex_id]],
         float4 ignoredColor(1.0);
         NxrApplyMorph(index, morph.y, entries + morph.x, deltas, p, n, ignoredTangent, ignoredColor);
     }
-    return NxrNormalColorVertex(p, n, placement.transform, placement.model, placement.normal);
+    return NxrNormalColorVertex(
+        p, n, NxrInstanceClip(placement.transform, clipShift), placement.model, placement.normal);
 }
 
 #if __METAL_VERSION__ >= 230

@@ -16,6 +16,7 @@
 namespace XOS::UI::Detail {
 
 class EglRenderer;
+class VulkanSwapchain;
 
 class X11Connection;
 
@@ -174,6 +175,28 @@ private:
     bool BeginNativeMove() override;
 
     /**
+     * @brief Hand a press on an undecorated window edge to the active window manager.
+     * @param event Press in physical client coordinates.
+     * @return True when an EWMH resize started and the application should skip the press.
+     */
+    bool BeginEdgeResize(PointerEvent event);
+
+    /**
+     * @brief Release the input grab and request native movement or resizing for the current press.
+     * @param direction Pointer operation encoded as an EWMH move/resize direction.
+     * @return True when the active window manager advertised support and the request was sent.
+     */
+    bool BeginMoveResize(std::uint32_t direction);
+
+    /**
+     * @brief Send a client message to the window manager for the active native frame operation.
+     * @param operation The EWMH move/resize atom.
+     * @param direction EWMH move, direction of resizing or cancellation.
+     * @return True after the X server accepted the message.
+     */
+    bool SendMoveResize(xcb_atom_t operation, std::uint32_t direction);
+
+    /**
      * @brief Claim the X11 clipboard for this session.
      * @param text Borrowed UTF-16 clipboard text.
      * @return True if the X server accepted ownership.
@@ -226,6 +249,11 @@ private:
     [[nodiscard]] bool HasNativeVSync() const noexcept override;
 
     /**
+     * @brief Post a local X11 exposure event without clearing the current window pixels.
+     */
+    void ScheduleNativePaint() override;
+
+    /**
      * @brief Acquire the configured GPU or CPU frame surface.
      * @param metrics Current physical drawable dimensions.
      * @return Surface for the current native paint pass.
@@ -275,6 +303,28 @@ private:
      * @brief EGL drawing device when GPU mode was selected at startup.
      */
     std::unique_ptr<EglRenderer> egl_;
+
+#if defined(NXR_UI_VULKAN)
+    /**
+     * @brief Native Vulkan GPU renderer, selected before EGL during the first paint.
+     */
+    std::unique_ptr<VulkanSwapchain> vulkan_;
+
+    /**
+     * @brief Whether this GPU window still needs to try a Vulkan surface.
+     */
+    bool try_vulkan_ = false;
+#endif
+
+    /**
+     * @brief Number of remaining EGL providers in the ANGLE then system sequence.
+     */
+    unsigned egl_candidates_ = 0;
+
+    /**
+     * @brief X11 visual matched by the native EGL configuration if Vulkan is unavailable.
+     */
+    xcb_visualid_t native_visual_ = XCB_NONE;
 
     /**
      * @brief Owned X11 graphics context used for raster upload.
@@ -393,6 +443,16 @@ private:
     int press_device_ = 0;
 
     /**
+     * @brief Pending native frame operation, retained in case the client receives its release.
+     */
+    xcb_atom_t move_resize_atom_ = XCB_ATOM_NONE;
+
+    /**
+     * @brief True for resizable client-decorated windows managed by the window manager.
+     */
+    bool resize_from_client_ = false;
+
+    /**
      * @brief True when XI2 supplies the window's native pointer events.
      */
     bool xi_pointer_ = false;
@@ -411,6 +471,11 @@ private:
      * @brief Whether the current native event batch contains a completed exposure sequence.
      */
     bool expose_pending_ = false;
+
+    /**
+     * @brief Whether an internally posted paint reached the native event batch.
+     */
+    bool redraw_pending_ = false;
 
     /**
      * @brief True once the X server has already destroyed this window.

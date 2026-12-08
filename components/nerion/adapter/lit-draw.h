@@ -156,18 +156,12 @@ struct LitDraw {
         const auto* depth    = draw.Material().Depth();
         const auto* sprite   = draw.Material().SpriteSettings();
         const auto& surface  = draw.Material().ForwardSurface();
-        // Nonuniform scaling requires the inverse-transpose for vertex normals.
-        const glm::mat3 basis{draw.model_};
-        normal_matrix_ = RasterNormalMatrix(draw.model_);
-
         // Float4 packing uses the same column stride on each backend.
-        const auto  color    = draw.MaterialColor();
         const auto  emission = surface.emissive_;
         const float normalSource =
             surface.normal_map_
                 ? (surface.normal_map_space_ == NormalMapSpace::TANGENT ? 1.0f : 2.0f)
                 : (surface.bump_map_ ? 3.0f : 0.0f);
-        parameters_[0] = {color.r_, color.g_, color.b_, color.a_};
         parameters_[1] = {
             emission.r_ * surface.emissive_intensity_,
             emission.g_ * surface.emissive_intensity_,
@@ -252,6 +246,7 @@ struct LitDraw {
                     0};
             }
             if (draw.Material().Transmissive()) {
+                scales_transmission_ = true;
                 // Thickness is measured before node scaling, absorption after it.
                 const float distance = standard->attenuation_distance_;
                 const auto  color    = standard->attenuation_color_;
@@ -261,8 +256,6 @@ struct LitDraw {
                     ior,
                     distance > 0 ? 1.0f / distance : 0};
                 parameters_[7] = {color.r_, color.g_, color.b_, parameters_[7].w};
-                parameters_[8] = {
-                    glm::length(basis[0]), glm::length(basis[1]), glm::length(basis[2]), 0};
                 // Split the F-to-C separation equally around the green reference index.
                 // The legacy zero-IOR limit keeps a single ray along the normal.
                 const float spread =
@@ -466,6 +459,36 @@ struct LitDraw {
         }
         const auto& rows = material_data_.Rows();
         std::ranges::copy(rows, parameters_.begin() + material_data_offset_);
+        output_mode_   = parameters_[5].y;
+        base_uv_flags_ = parameters_[uv_offset_ + 1].w;
+        UpdatePlacement(draw, true);
+    }
+
+    /**
+     * @brief Let the native instance tint supply RGB while retaining the material's alpha.
+     */
+    void UseInstanceTint() noexcept {
+        parameters_[0] = {1, 1, 1, parameters_[0].w};
+    }
+
+    /**
+     * @brief Set the GLES shadow-reception lane when the current output mode supports it.
+     * @param receives Whether this draw samples the View's shadow atlas.
+     */
+    void SetShadowReception(bool receives) noexcept {
+        if (output_mode_ == 0) {
+            parameters_[5].y = receives ? 1.0f : 0.0f;
+        }
+    }
+
+    /**
+     * @brief Set the Metal pass's auxiliary surface lanes before binding its uniforms.
+     * @param emissive Whether screen-space lighting treats this placement as an emitter.
+     * @param attributes Presence of secondary UVs and vertex colors in the bound streams.
+     */
+    void SetAuxiliarySurface(bool emissive, float attributes) noexcept {
+        parameters_[5].z              = emissive ? 1.0f : 0.0f;
+        parameters_[uv_offset_ + 1].w = attributes;
     }
 
     /**
@@ -496,6 +519,48 @@ struct LitDraw {
         return specular_color_slot_ ? *specular_color_slot_ : empty;
     }
 
+private:
+
+    friend class LitDrawCache;
+
+    /**
+     * @brief Refresh draw-local rows after validating material and geometry reuse.
+     * @param draw Placement sharing the packed material and geometry variant.
+     * @param modelChanged True when the model differs from the previous placement.
+     */
+    void UpdatePlacement(const Draw& draw, bool modelChanged) noexcept {
+        const auto color = draw.MaterialColor();
+        parameters_[0]   = {color.r_, color.g_, color.b_, color.a_};
+        // Previous native commands may have supplied pass-local overrides in these lanes.
+        parameters_[5].y              = output_mode_;
+        parameters_[5].z              = 0.0f;
+        parameters_[uv_offset_ + 1].w = base_uv_flags_;
+        if (modelChanged) {
+            // Nonuniform scaling needs a new inverse transpose and the local thickness scale.
+            normal_matrix_ = RasterNormalMatrix(draw.model_);
+            if (scales_transmission_) {
+                const glm::mat3 basis{draw.model_};
+                parameters_[8].x = glm::length(basis[0]);
+                parameters_[8].y = glm::length(basis[1]);
+                parameters_[8].z = glm::length(basis[2]);
+            }
+        }
+    }
+
+    /**
+     * @brief Original output selector before adding the GLES shadow reception flag.
+     */
+    float output_mode_{};
+
+    /**
+     * @brief Original UV lane before Metal binds its vertex attribute presence flags.
+     */
+    float base_uv_flags_{};
+
+    /**
+     * @brief Whether material row eight contains the model-dependent PBR thickness scale.
+     */
+    bool scales_transmission_{};
 };
 
 }  // namespace XOS::Nerion::Detail

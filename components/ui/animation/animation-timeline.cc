@@ -43,6 +43,17 @@ std::chrono::steady_clock::time_point AnimationTimeline::GetStart() const noexce
 }
 
 /**
+ * @brief Compute the configured playback length without converting to clock ticks.
+ * @return Total finite duration or no value for an indefinite track.
+ */
+std::optional<std::chrono::milliseconds> AnimationTimeline::GetDuration() const noexcept {
+    if (options_.iterations_ == 0) {
+        return {};
+    }
+    return options_.duration_ * options_.iterations_;
+}
+
+/**
  * @brief Query the paused marker used to freeze progress and remaining delay.
  * @return True while suspended.
  */
@@ -84,16 +95,15 @@ bool AnimationTimeline::Resume(std::chrono::steady_clock::time_point now) noexce
  * @return Eased progress when the seek was representable.
  */
 std::optional<double> AnimationTimeline::Seek(
-    std::chrono::milliseconds             position,
-    std::chrono::steady_clock::time_point now) noexcept {
+    std::chrono::duration<double, std::milli> position,
+    std::chrono::steady_clock::time_point     now) noexcept {
     using Clock = std::chrono::steady_clock;
-    position    = std::max(position, std::chrono::milliseconds{});
-    if (options_.iterations_ != 0) {
-        position = std::min(position, options_.duration_ * options_.iterations_);
+    position    = std::max(position, decltype(position)::zero());
+    if (const auto duration = GetDuration()) {
+        position = std::min(position, decltype(position)(*duration));
     }
     // Leave room for monotonic timestamps and future pause/resume adjustments.
-    if (position >
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration::max() / 2)) {
+    if (!(position <= Clock::duration::max() / 2)) {
         return {};
     }
     const auto elapsed = std::chrono::duration_cast<Clock::duration>(position);

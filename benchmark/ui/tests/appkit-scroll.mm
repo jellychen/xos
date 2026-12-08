@@ -98,9 +98,22 @@ bool CheckAppKitScrollRouting(Application& app) {
         !SendNativeScroll(view, 40, 0, kCGScrollPhaseEnded, 0) ||
         !SendNativeScroll(view, 200, 8, 0, kCGMomentumScrollPhaseBegin) ||
         !SendNativeScroll(view, 200, 4, 0, kCGMomentumScrollPhaseContinue) ||
-        !SendNativeScroll(view, 200, 0, 0, kCGMomentumScrollPhaseEnd) ||
+        !SendNativeScroll(view, 200, 2, 0, kCGMomentumScrollPhaseEnd) ||
         !SendNativeScroll(view, 200, 4, 0, kCGMomentumScrollPhaseContinue) ||
-        left->GetScrollOffset() != 30 || right->GetScrollOffset() != 0) {
+        left->GetScrollOffset() != 18 || !left->IsScrollAnimating() || right->GetScrollOffset() != 0) {
+        return false;
+    }
+
+    bool momentumSubmitted = false;
+    window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+        momentumSubmitted |= frame.display_paced_ && left->GetScrollOffset() == 32;
+    });
+    const XOS::Common::ScopeExit clearCallback(
+        [&]() noexcept { window->SetFrameSubmissionCallback({}); });
+    const auto momentumDeadline = Window::Clock::now() + 2s;
+    while (!momentumSubmitted && Window::Clock::now() < momentumDeadline && app.Pump(8ms)) {
+    }
+    if (!momentumSubmitted || left->IsScrollAnimating() || right->GetScrollOffset() != 0) {
         return false;
     }
 
@@ -114,8 +127,6 @@ bool CheckAppKitScrollRouting(Application& app) {
             settled |= offset == 24 && !right->IsScrollAnimating();
         }
     });
-    const XOS::Common::ScopeExit clearCallback(
-        [&]() noexcept { window->SetFrameSubmissionCallback({}); });
     if (!window->HasVSync() || !SendNativeScroll(view, 200, 24, 0, 0) ||
         right->GetScrollOffset() != 0 || !right->IsScrollAnimating()) {
         return false;
@@ -123,6 +134,6 @@ bool CheckAppKitScrollRouting(Application& app) {
     const auto settleDeadline = Window::Clock::now() + 2s;
     while (!settled && Window::Clock::now() < settleDeadline && app.Pump(8ms)) {
     }
-    return intermediate && settled && left->GetScrollOffset() == 30;
+    return intermediate && settled && left->GetScrollOffset() == 32;
 }
 }

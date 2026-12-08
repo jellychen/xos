@@ -472,6 +472,7 @@ public:
         UINT32 wheel = 0;
         auto   kind  = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
         switch (event.type_) {
+        case PointerEvent::Type::CONTEXT_MENU: return false;
         case PointerEvent::Type::DOWN:
             kind     = COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN;
             pressed_ = true;

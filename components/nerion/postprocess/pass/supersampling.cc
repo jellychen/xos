@@ -93,12 +93,14 @@ void AppendJitteredSamples(
         // Positive camera offsets move the projected geometry left and up.
         const auto&     offset = kOffsets[pattern.samples_ - 2 + index];
         const glm::vec2 shift{-offset[0] / (8.0f * size.width_), offset[1] / (8.0f * size.height_)};
-        auto            draw     = pass;
-        draw.target_             = source;
-        draw.lighting_           = frame.lighting_.size();
-        draw.clip_shift_         = shift;
-        auto& projected          = frame.lighting_.emplace_back(lighting);
-        projected.world_to_clip_ = ShiftClip(lighting.world_to_clip_, shift);
+        auto            draw = pass;
+        draw.target_         = source;
+        draw.lighting_       = frame.lighting_.size();
+        draw.clip_shift_     = shift;
+        // Sample offsets are separate from the immutable draw transforms and placement data.
+        draw.reuse_sample_instances_ = end - first > 1;
+        auto& projected              = frame.lighting_.emplace_back(lighting);
+        projected.world_to_clip_     = ShiftClip(lighting.world_to_clip_, shift);
         projected.raster_.clipping_.SetRaster(frame.targets_[source].size_, shift);
         // Wide lines undo these two perspective offsets when recovering eye-space positions.
         if (projected.eye_direction_.w == 0) {

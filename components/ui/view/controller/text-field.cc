@@ -8,6 +8,7 @@
 #include "scroll-bar.h"
 #include "text-block-layout.h"
 #include "text-word-navigation.h"
+#include "../container/menu-window.h"
 #include "../../attr/attributes.h"
 #include "../../renderer/text/text-layout.h"
 #include "../../renderer/paint-border-style.h"
@@ -575,6 +576,57 @@ bool TextField::OnPointer(const PointerEvent& event) {
     const auto hit = HitIndex(event.x_, event.y_);
     SetSelection(start ? hit : edit_.anchor_, hit);
     return true;
+}
+
+/**
+ * @brief Offer clipboard and clearing commands without changing the current selection.
+ * @param position Pointer location inside the editor.
+ * @return True when a context menu was opened.
+ */
+bool TextField::OnContextMenu(SkPoint position) {
+    if (!RequestFocus()) {
+        return false;
+    }
+    const auto weak = weak_from_this();
+    const auto action = [weak](TextCommand command) {
+        return [weak, command] {
+            if (const auto element = weak.lock()) {
+                auto& field = static_cast<TextField&>(*element);
+                field.DispatchFocusedTextCommand(command);
+            }
+        };
+    };
+    const auto localized = [](std::string_view id, const char* fallback) {
+        return LocalizationManager::GetInstance().Format(id).value_or(fallback);
+    };
+    const bool selection = edit_.anchor_ != edit_.caret_ && input_type_ != InputType::PASSWORD;
+    const bool hasText = !edit_.text_.empty();
+    return MenuWindow::Open(
+        *this,
+        {{.text_ = localized("ui.edit.cut", "Cut"),
+          .on_select_ = action(TextCommand::CUT),
+          .enabled_ = selection},
+         {.text_ = localized("ui.edit.copy", "Copy"),
+          .on_select_ = action(TextCommand::COPY),
+          .enabled_ = selection},
+         {.text_ = localized("ui.edit.paste", "Paste"),
+          .on_select_ = action(TextCommand::PASTE)},
+         {},
+         {.text_ = localized("ui.edit.select-all", "Select All"),
+          .on_select_ = action(TextCommand::SELECT_ALL),
+          .enabled_ = hasText},
+         {.text_ = localized("ui.edit.clear", "Clear"),
+          .on_select_ = [weak] {
+              if (const auto element = weak.lock()) {
+                  auto& field = static_cast<TextField&>(*element);
+                  if (field.DispatchFocusedTextCommand(TextCommand::SELECT_ALL)) {
+                      field.DispatchFocusedTextCommand(TextCommand::DELETE_FORWARD);
+                  }
+              }
+          },
+          .enabled_ = hasText}},
+        position,
+        {.width_ = 184});
 }
 
 /**

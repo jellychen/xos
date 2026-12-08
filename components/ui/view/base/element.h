@@ -50,6 +50,7 @@ enum class AnimationProperty;
 struct AnimationTrack;
 struct AnimationTracks;
 struct ChildSpatialIndex;
+struct ElementChildren;
 struct ElementTransform;
 struct PaintBorderStyle;
 struct StateTransition;
@@ -268,12 +269,19 @@ public:
     bool SetStateStyle(ElementState state, const ElementStateStyle& style);
 
     /**
+     * @brief Enable the default 240 ms interaction spring for this element's state styles.
+     * @return True after storing the preset.
+     */
+    bool SetStateTransition();
+
+    /**
      * @brief Ease interaction style changes on the window's native frame clock.
      * @param duration Positive running time up to 24 hours, or zero to use immediate changes.
      * @param easing Timing curve for changes in either direction.
      * @return True if the duration is valid.
      * @details Color transitions require a solid state override at both ends, including normal
      *          style fallback. Opacity and transform can interpolate to and from base values.
+     *          Springs carry transform velocity across interrupted transitions.
      */
     bool SetStateTransition(std::chrono::milliseconds duration, Easing easing = Easing::Ease());
 
@@ -378,6 +386,8 @@ public:
      * @param options Playback timing and direction.
      * @param complete Callback invoked when this track settles, if supplied.
      * @return Animation ID or zero on invalid input.
+     * @details An immediate one-shot forward spring carries velocity from a running direct
+     *          forward animation of this base transform.
      */
     AnimationId AnimateTransform(
         const SkMatrix&               matrix,
@@ -659,6 +669,20 @@ protected:
     virtual bool OnPointer(const PointerEvent& event);
 
     /**
+     * @brief Open this element's default context menu after DOM event dispatch.
+     * @param position Pointer location in element-local logical pixels.
+     * @return True if the element handled the menu request.
+     */
+    virtual bool OnContextMenu(SkPoint position);
+
+    /**
+     * @brief Send an editor command through the focused host, including clipboard mediation.
+     * @param command Portable editing command.
+     * @return True when this element was focused and consumed the command.
+     */
+    bool DispatchFocusedTextCommand(TextCommand command);
+
+    /**
      * @brief Notify a component after hover moves to another pointer path.
      */
     virtual void OnPointerLeave() noexcept {}
@@ -917,7 +941,14 @@ private:
      * @param position Logical position in milliseconds.
      * @return True when the track accepted and applied the requested position.
      */
-    bool SeekAnimation(AnimationId id, std::chrono::milliseconds position);
+    bool SeekAnimation(AnimationId id, std::chrono::duration<double, std::milli> position);
+
+    /**
+     * @brief Read the duration of a live finite track.
+     * @param id Registered animation identity.
+     * @return Duration excluding the initial delay, or no value if unavailable.
+     */
+    [[nodiscard]] std::optional<std::chrono::milliseconds> GetAnimationDuration(AnimationId id) const noexcept;
 
     /**
      * @brief Reset a registered track to its starting pose and reactivate its frame source.
@@ -1372,6 +1403,18 @@ private:
         std::function<void(Element&)> complete);
 
     /**
+     * @brief Play typed base properties and continue transform motion where applicable.
+     * @param values Validated endpoints and optional keyframes.
+     * @param options Settings for the new animation.
+     * @param complete Optional normal or explicit completion callback.
+     * @return Animation identity, or zero when registration failed.
+     */
+    AnimationId AnimateValues(
+        const AnimationValues& values,
+        const AnimationOptions& options,
+        std::function<void(Element&)> complete);
+
+    /**
      * @brief Queue the first useful paint for a started or resumed track.
      * @param track Currently registered animation.
      */
@@ -1390,7 +1433,7 @@ private:
     /**
      * @brief Current child sequence. Active traversals retain its old contents across edits.
      */
-    std::shared_ptr<Children> children_;
+    std::shared_ptr<Detail::ElementChildren> children_;
 
     /**
      * @brief Cached sibling order allocated only for containers with a nonzero child z-index.

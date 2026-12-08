@@ -84,6 +84,34 @@ void CheckNmea() {
         "Out-of-range longitude was accepted");
     const auto noFix = ParseNmeaPosition(Sentence("GNGGA,000100,,,,,0,00,99.99,,,,,,"));
     Require(!noFix && noFix.GetError() == Error::PROVIDER_UNAVAILABLE, "No fix was reported");
+
+    const auto fractional =
+        ParseNmeaPosition(Sentence("GNGLL,3450.0,S,05830.0,W,000000.000001,A,A"), midnight);
+    Require(
+        fractional && fractional.GetValue().timestamp_ == midnight + 1us,
+        "A one-microsecond fix lost precision");
+    const auto malformedSecond =
+        ParseNmeaPosition(Sentence("GNGLL,3450.0,S,05830.0,W,120060.0,A,A"), midnight);
+    Require(
+        !malformedSecond && malformedSecond.GetError() == Error::INVALID_DATA,
+        "Non-midnight leap second was accepted");
+    const auto pole =
+        ParseNmeaPosition(Sentence("GNGLL,9000.0000000000001,N,05830.0,W,000001.0,A,A"), midnight);
+    Require(
+        !pole && pole.GetError() == Error::INVALID_DATA,
+        "Latitude within rounding distance beyond the pole was accepted");
+
+    const auto oldest       = system_clock::time_point::min();
+    const auto newest       = system_clock::time_point::max();
+    const auto edgeSentence = Sentence("GNGLL,3450.0,S,05830.0,W,225444,A,A");
+    const auto nearMinimum  = ParseNmeaPosition(edgeSentence, oldest);
+    const auto nearMaximum  = ParseNmeaPosition(edgeSentence, newest);
+    Require(
+        !nearMinimum || nearMinimum.GetValue().timestamp_ < oldest + 24h,
+        "Calendar resolution wrapped around the minimum clock value");
+    Require(
+        !nearMaximum || nearMaximum.GetValue().timestamp_ > newest - 24h,
+        "Calendar resolution wrapped around the maximum clock value");
 }
 
 /**
@@ -146,6 +174,26 @@ void CheckRequests() {
     };
     const auto failed = GetCurrentPosition(options);
     Require(!failed && failed.GetError() == Error::PLATFORM_ERROR, "Provider exception leaked");
+
+    options.provider_ =
+        [](const RequestOptions&, auto, const Cancellation& stop) -> PositionResult {
+        stop.Cancel();
+        throw std::runtime_error("Provider interrupted while cancelling");
+    };
+    const auto cancelled = GetCurrentPositionAsync(options).Get();
+    Require(
+        !cancelled && cancelled.GetError() == Error::CANCELLED,
+        "Provider exception masked cancellation");
+
+    options.timeout_  = 1ms;
+    options.provider_ = [](const RequestOptions&, auto, const Cancellation&) -> PositionResult {
+        std::this_thread::sleep_for(10ms);
+        throw std::runtime_error("Provider failed after the deadline");
+    };
+    const auto timedOut = GetCurrentPosition(options);
+    Require(
+        !timedOut && timedOut.GetError() == Error::TIMED_OUT,
+        "Provider exception masked the deadline");
 }
 
 /**
@@ -185,6 +233,70 @@ void CheckFeed() {
     Require(feed.Publish(fix), "Older valid fix was rejected");
     const auto cached = GetCurrentPosition(options);
     Require(cached && cached.GetValue().longitude_ == 102.1, "An older fix overwrote the feed");
+
+    fix.timestamp_ = std::chrono::system_clock::now() + 24h;
+    Require(!feed.Publish(fix), "Future timestamp poisoned the fix cache");
+    const auto stillCached = GetCurrentPosition(options);
+    Require(
+        stillCached && stillCached.GetValue().longitude_ == 102.1,
+        "Future fix replaced the last valid fix");
+
+    PositionFeed starting;
+    const auto   read    = starting.MakeProvider();
+    options.maximum_age_ = 0ms;
+    options.provider_ =
+        [&](const RequestOptions& request, auto deadline, const Cancellation& stop) {
+            Position update;
+            update.timestamp_ = std::chrono::system_clock::now();
+            Require(starting.Publish(update), "Could not publish the startup fix");
+            std::this_thread::sleep_for(10ms);
+            return read(request, deadline, stop);
+        };
+    Require(bool(GetCurrentPositionAsync(options).Get()), "Fresh fix during startup was ignored");
+}
+
+/**
+ * @brief Check that standalone NMEA messages can complete a single cached fix.
+ */
+void CheckNmeaFeed() {
+    using namespace std::chrono;
+    PositionFeed         receiver;
+    const auto           timestamp = floor<seconds>(system_clock::now() - 1s);
+    const auto           midnight  = floor<days>(timestamp);
+    const year_month_day date(midnight);
+    const hh_mm_ss       time(timestamp - midnight);
+
+    char gga[128]{};
+    char rmc[128]{};
+    std::snprintf(
+        gga,
+        sizeof(gga),
+        "GNGGA,%02lld%02lld%02lld.0,3450.0,S,05830.0,W,1,08,0.9,45.5,M,0.0,M,,",
+        static_cast<long long>(time.hours().count()),
+        static_cast<long long>(time.minutes().count()),
+        static_cast<long long>(time.seconds().count()));
+    std::snprintf(
+        rmc,
+        sizeof(rmc),
+        "GNRMC,%02lld%02lld%02lld,A,3450.0,S,05830.0,W,22.4,84.4,%02u%02u%02d,,,A",
+        static_cast<long long>(time.hours().count()),
+        static_cast<long long>(time.minutes().count()),
+        static_cast<long long>(time.seconds().count()),
+        static_cast<unsigned>(date.day()),
+        static_cast<unsigned>(date.month()),
+        static_cast<int>(date.year()) % 100);
+    Require(bool(receiver.PublishNmea(Sentence(gga))), "Could not publish NMEA altitude");
+    Require(bool(receiver.PublishNmea(Sentence(rmc))), "Could not publish NMEA speed and course");
+
+    RequestOptions options;
+    options.maximum_age_ = 1min;
+    options.timeout_     = 100ms;
+    options.provider_    = receiver.MakeProvider();
+    const auto fix       = GetCurrentPosition(options);
+    Require(
+        fix && fix.GetValue().altitude_meters_ == 45.5 && fix.GetValue().speed_meters_per_second_ &&
+            fix.GetValue().course_degrees_,
+        "A matching NMEA sentence erased other measurements for the fix");
 }
 
 }  // namespace
@@ -197,5 +309,6 @@ int main() {
     CheckNmea();
     CheckRequests();
     CheckFeed();
+    CheckNmeaFeed();
     return EXIT_SUCCESS;
 }

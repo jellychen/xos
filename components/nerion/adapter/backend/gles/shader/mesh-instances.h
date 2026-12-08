@@ -40,6 +40,17 @@ static_assert(kGlesInstanceWidth <= 2048 && kGlesLargeMeshInstances / kGlesInsta
     }
     std::string source = R"glsl(#define NXR_MESH_INSTANCES
 struct NxrRasterInstance { mat4 transform; mat4 model; mat4 normal; vec4 tint; };
+uniform vec2 instanceClipShift;
+
+mat4 NxrInstanceClip(mat4 transform) {
+    if (instanceClipShift.x != 0.0 || instanceClipShift.y != 0.0) {
+        // Shift the clip matrix rows before multiplying vertices, matching the centered CPU path.
+        for (int column = 0; column < 4; ++column) {
+            transform[column].xy += instanceClipShift * transform[column].w;
+        }
+    }
+    return transform;
+}
 )glsl";
     if (texture) {
         // The integer format preserves the packed Morph offsets and counts exactly.

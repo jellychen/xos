@@ -13,6 +13,7 @@
 #include "ui/view/controller/canvas-view.h"
 #include "ui/view/controller/label.h"
 
+#include "include/core/SkBlendMode.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 
@@ -177,8 +178,12 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
     auto root   = std::make_shared<ElementGroup>();
     auto marker = std::make_shared<CanvasView>();
     auto list   = std::make_shared<ListView>();
+    auto corner = std::make_shared<CanvasView>();
     if (!marker->SetAttribute("height", "32") || !list->SetAttribute("flex-grow", "1") ||
-        !root->AddChild(marker) || !root->AddChild(list) ||
+        !corner->SetAttribute("position", "absolute") || !corner->SetAttribute("right", "0") ||
+        !corner->SetAttribute("bottom", "0") || !corner->SetAttribute("width", "8") ||
+        !corner->SetAttribute("height", "8") || !root->AddChild(marker) || !root->AddChild(list) ||
+        !root->AddChild(corner) ||
         !list->SetMeasuredItems(
             kConfigureRows,
             32,
@@ -218,6 +223,13 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
     marker->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
         SkPaint paint;
         paint.setColor(GetConfigureMarker(draws++, layered));
+        canvas.drawRect(bounds, paint);
+    });
+    corner->SetDrawHandler([&](SkCanvas& canvas, const SkRect& bounds) {
+        SkPaint paint;
+        paint.setColor(GetConfigureMarker(submitted, layered));
+        // The marker belongs to the frame even where list contents under it are opaque.
+        paint.setBlendMode(SkBlendMode::kSrc);
         canvas.drawRect(bounds, paint);
     });
     window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
@@ -268,6 +280,7 @@ bool CheckWaylandConfigure(RenderMode renderer, bool layered) {
     }
     window->SetFrameSubmissionCallback({});
     marker->SetDrawHandler({});
+    corner->SetDrawHandler({});
     if (!tick || !valid || submitted != kConfigureFrames) {
         std::cerr << "Wayland configure sequence failed after " << submitted << " submissions and "
                   << draws << " draw calls\n";

@@ -117,11 +117,40 @@ std::optional<Easing> Easing::Spring(double dampingRatio, double naturalCycles) 
 }
 
 /**
+ * @brief Prepare a quick, lightly overshooting interaction spring.
+ * @return A spring using fixed damping and period parameters.
+ */
+Easing Easing::InteractiveSpring() noexcept {
+    return *Spring(.78, 2.1);
+}
+
+/**
+ * @brief Determine whether initial velocity contributes to the curve.
+ * @return True for a damped spring.
+ */
+bool Easing::IsSpring() const noexcept {
+    return std::holds_alternative<DampedSpring>(curve_);
+}
+
+/**
  * @brief Solve the monotonic time axis before computing the progress coordinate.
  * @param time Normalized elapsed time.
  * @return Eased progress.
  */
 double Easing::Evaluate(double time) const noexcept {
+    return Evaluate(time, nullptr);
+}
+
+/**
+ * @brief Solve the timing curve and, for springs, the contribution of the initial velocity.
+ * @param time Normalized elapsed time.
+ * @param velocityWeight Optional destination for the initial velocity multiplier.
+ * @return Eased progress.
+ */
+double Easing::Evaluate(double time, double* velocityWeight) const noexcept {
+    if (velocityWeight) {
+        *velocityWeight = 0;
+    }
     if (!(time > 0)) {
         return 0;
     }
@@ -130,11 +159,19 @@ double Easing::Evaluate(double time) const noexcept {
     }
     if (const auto* spring = std::get_if<DampedSpring>(&curve_)) {
         const auto frequency = spring->frequency_;
-        const auto residual =
-            std::exp(-spring->decay_ * time) *
-            (std::cos(frequency * time) + spring->decay_ * SineOverFrequency(frequency, time));
+        const auto decay     = spring->decay_;
+        const auto envelope  = std::exp(-decay * time);
+        const auto sine      = SineOverFrequency(frequency, time);
+        const auto residual  = envelope * (std::cos(frequency * time) + decay * sine);
         // A cubic Hermite correction preserves rest at the start and removes the remaining
         // position and velocity at the destination, without a frame-rate-dependent integrator.
+        if (velocityWeight) {
+            const auto impulseEnd =
+                spring->endpoint_velocity_ / (decay * decay + frequency * frequency);
+            const auto slopeEnd = spring->endpoint_offset_ - 2 * decay * impulseEnd;
+            *velocityWeight     = envelope * sine -
+                              time * time * ((3 - 2 * time) * impulseEnd + (time - 1) * slopeEnd);
+        }
         return 1 - residual +
                time * time *
                    ((3 - 2 * time) * spring->endpoint_offset_ +

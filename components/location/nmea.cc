@@ -16,7 +16,7 @@ using namespace std::chrono;
 
 /**
  * @brief Parse a full numeric field regardless of the user's locale.
- * @tparam Number Integer or floating-point field type.
+ * @tparam Number Integer field type.
  * @param text Exact field text.
  * @return Parsed value or an empty optional.
  */
@@ -91,10 +91,11 @@ ReadCoordinate(std::string_view text, std::string_view hemisphere, bool latitude
         return std::nullopt;
     }
 
-    const double value = *degrees + *minutes / 60;
-    if (value > (latitude ? 90 : 180)) {
+    const unsigned limit = latitude ? 90 : 180;
+    if (*degrees > limit || (*degrees == limit && *minutes > 0)) {
         return std::nullopt;
     }
+    const double value = *degrees + *minutes / 60;
     if (hemisphere == (latitude ? "S" : "W")) {
         return -value;
     }
@@ -102,6 +103,39 @@ ReadCoordinate(std::string_view text, std::string_view hemisphere, bool latitude
         return value;
     }
     return std::nullopt;
+}
+
+/**
+ * @brief Convert a UTC day and time of day without overflowing the system clock.
+ * @param utcDay Day containing the fix.
+ * @param offset Microseconds after midnight on that day.
+ * @return Representable time or an empty optional.
+ */
+std::optional<system_clock::time_point> ComposeTimestamp(
+    sys_days     utcDay,
+    microseconds offset) noexcept {
+    using Duration = system_clock::duration;
+
+    // A leap second may roll into the next day. Use an anchor toward the epoch so
+    // converting the day itself cannot overflow at the negative edge of the clock.
+    utcDay += floor<days>(offset);
+    offset %= days(1);
+    if (utcDay.time_since_epoch().count() < 0 && offset.count() > 0) {
+        utcDay += days(1);
+        offset -= days(1);
+    }
+    if (utcDay < ceil<days>(system_clock::time_point::min()) ||
+        utcDay > floor<days>(system_clock::time_point::max())) {
+        return std::nullopt;
+    }
+
+    const auto base  = time_point_cast<Duration>(utcDay);
+    const auto delta = duration_cast<Duration>(offset);
+    if ((delta.count() > 0 && base.time_since_epoch() > Duration::max() - delta) ||
+        (delta.count() < 0 && base.time_since_epoch() < Duration::min() - delta)) {
+        return std::nullopt;
+    }
+    return base + delta;
 }
 
 /**
@@ -122,20 +156,37 @@ std::optional<system_clock::time_point> ReadTimestamp(
     }
     const auto hour   = ReadNumber<unsigned>(time.substr(0, 2));
     const auto minute = ReadNumber<unsigned>(time.substr(2, 2));
-    const auto second = ReadDecimal(time.substr(4));
-    if (!hour || !minute || !second || *hour >= 24 || *minute >= 60 || *second >= 61) {
+    const auto second = ReadNumber<unsigned>(time.substr(4, 2));
+    if (!hour || !minute || !second || *hour >= 24 || *minute >= 60 || *second > 60 ||
+        (*second == 60 && (*hour != 23 || *minute != 59))) {
         return std::nullopt;
     }
 
-    // Date-less reports belong to the day nearest the actual reception time.
-    auto       utcDay = floor<days>(receivedAt);
-    const auto timeOfDay =
-        hours(*hour) + minutes(*minute) + duration_cast<microseconds>(duration<double>(*second));
+    // Decode decimal microseconds exactly so whole fixes from different sentences align.
+    microseconds subseconds{};
+    if (whole != std::string_view::npos) {
+        const auto digits   = time.substr(whole + 1, 6);
+        const auto fraction = ReadNumber<unsigned>(digits);
+        if (!fraction || time.find('.', whole + 1) != std::string_view::npos) {
+            return std::nullopt;
+        }
+        subseconds = microseconds(*fraction);
+        for (auto width = digits.size(); width < 6; ++width) {
+            subseconds *= 10;
+        }
+    }
+    const auto timeOfDay = hours(*hour) + minutes(*minute) + seconds(*second) + subseconds;
+    auto       utcDay    = floor<days>(receivedAt);
     if (date.empty()) {
-        const auto candidate = utcDay + timeOfDay;
-        if (candidate - receivedAt > hours(12)) {
+        // Compare offsets within a day to avoid overflowing near the system clock limits.
+        auto receivedTimeOfDay = receivedAt.time_since_epoch() % days(1);
+        if (receivedTimeOfDay.count() < 0) {
+            receivedTimeOfDay += days(1);
+        }
+        const auto difference = timeOfDay - receivedTimeOfDay;
+        if (difference > hours(12)) {
             utcDay -= days(1);
-        } else if (receivedAt - candidate > hours(12)) {
+        } else if (difference < -hours(12)) {
             utcDay += days(1);
         }
     } else {
@@ -154,7 +205,7 @@ std::optional<system_clock::time_point> ReadTimestamp(
         }
         utcDay = sys_days(fullDate);
     }
-    return time_point_cast<system_clock::duration>(utcDay + timeOfDay);
+    return ComposeTimestamp(utcDay, timeOfDay);
 }
 
 /**

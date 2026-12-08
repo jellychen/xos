@@ -62,8 +62,9 @@ public:
      * @param limit Scroll limit for the current viewport.
      * @return Updated logical position, or no value while idle.
      */
-    [[nodiscard]] std::optional<double>
-    Advance(std::chrono::steady_clock::time_point now, double limit) noexcept;
+    [[nodiscard]] std::optional<double> Advance(
+        std::chrono::steady_clock::time_point now,
+        double                                limit) noexcept;
 
     /**
      * @brief Report whether another native frame is needed.
@@ -158,6 +159,11 @@ private:
      * @brief Destination after all accepted wheel steps.
      */
     double target_ = 0;
+
+    /**
+     * @brief Latest position from system momentum packets, applied together on the next draw.
+     */
+    std::optional<double> native_target_;
 
     /**
      * @brief Duration of the active wheel or post-release segment.

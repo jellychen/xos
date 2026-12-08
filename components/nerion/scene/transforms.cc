@@ -16,17 +16,21 @@
 #include "../renderable/points.h"
 #include "../renderable/reflector.h"
 #include "../renderable/sprite.h"
+#include "draw-order.h"
 #include "light/ambient.h"
 #include "light/directional.h"
 #include "light/hemisphere.h"
 #include "group.h"
 #include "instance-culling.h"
+#include "instance-placement-cache.h"
+#include "joint-palette-cache.h"
 #include "lod-history.h"
 #include "lod.h"
 #include "mesh.h"
 #include "object-transform.h"
 #include "point-culling.h"
 #include "scene-bounds.h"
+#include "shadow-culling.h"
 #include "wide-line-culling.h"
 #include "camera/frustum.h"
 #include "camera/reflected.h"
@@ -55,8 +59,10 @@
 namespace XOS::Nerion::Detail {
 namespace {
 
-/** @brief Half-open range of frame-local draw indices. */
-using DrawInterval = std::pair<std::size_t, std::size_t>;
+/**
+ * @brief Half-open range of frame-local draw indices.
+ */
+using DrawInterval = InstancePlacementCache::Range;
 
 /**
  * @brief Keep override inputs in traversal order while the authored draw packets are sorted.
@@ -310,30 +316,6 @@ void PackRasterMaterials(
 constexpr Matrix identity{1.0f};
 
 /**
- * @brief Build local joint matrices so the common mesh model transform can be applied on the GPU.
- * @param skin Skin binding used to compute joint transforms.
- * @param model Model transform used to express results in the required coordinate space.
- * @return Joint deformation matrices in the skin’s joint order.
- */
-std::vector<Matrix> JointPalette(const Skin& skin, const Matrix& model) {
-    if (skin.joints_.size() != skin.inverse_bind_.size() || skin.joints_.size() > Skin::capacity_) {
-        throw std::invalid_argument("Invalid joint palette");
-    }
-    const Matrix        inverseModel = glm::inverse(model);
-    std::vector<Matrix> palette;
-    palette.reserve(skin.joints_.size());
-    for (std::size_t i = 0; i < skin.joints_.size(); ++i) {
-        const auto joint = skin.joints_[i].lock();
-        if (!joint) {
-            throw std::invalid_argument("A skin refers to a joint outside its retained scene");
-        }
-        palette.push_back(
-            inverseModel * WorldTransform(*joint) * glm::make_mat4(skin.inverse_bind_[i].data()));
-    }
-    return palette;
-}
-
-/**
  * @brief Build a right-handed world-to-clip transform from camera pose and viewport aspect.
  * @param camera Camera and projection used by the scene.
  * @param aspect Aspect ratio used by the camera or target.
@@ -519,7 +501,9 @@ void AddPointShadow(ShadowPlan& plan, unsigned index, const PointLight& light, g
         { 0,  0,  1},
         { 0,  0, -1}
     };
-    const auto first      = AddShadow(plan, index, light.shadow_, std::size(directions));
+    const auto first     = AddShadow(plan, index, light.shadow_, std::size(directions));
+    const auto cubeFaces = (ShadowPlan::FaceMask{1} << std::size(directions)) - 1;
+    plan.point_faces_ |= cubeFaces << first;
     const auto projection = glm::perspectiveRH_ZO(
         glm::radians(90.0f),
         1.0f,
@@ -773,36 +757,117 @@ std::optional<Matrix> SpriteModel(
 }
 
 /**
- * @brief Expand one opaque group into final placement packets in authored order.
+ * @brief Visit independent packet offsets for one projection operation.
+ * @param count Number of packet offsets available before the end of this range.
+ * @param visit Callable accepting an offset from the first packet.
+ */
+void ForEachProjectedInstance(std::size_t count, const auto& visit) {
+    const auto fill = [&](std::size_t begin, std::size_t end) {
+        // Each worker owns distinct records. Authored inputs remain read-only.
+        for (auto index = begin; index < end; ++index) {
+            visit(index);
+        }
+    };
+    constexpr std::size_t kProjectionGrain = 512;
+    if (count < 2 * kProjectionGrain) {
+        // A small visible run is cheaper to populate on the traversal thread.
+        fill(0, count);
+    } else {
+        ParallelForRanges(std::size_t{0}, count, kProjectionGrain, fill);
+    }
+}
+
+/**
+ * @brief Expand a group into final projected packets and extend its recorded coverage interval.
+ * @param prototype Common material, geometry, and raster flags for this group.
+ * @param count Number of visible placements to append, always positive.
+ * @param draws Frame output that receives the new packets.
+ * @param projected Draw indices already carrying final clip matrices.
+ * @param groupFirst First possible packet index for this material group.
+ * @param project Fills the placement's transform and tint without changing group properties.
+ */
+void AppendProjectedInstances(
+    const Draw&                prototype,
+    std::size_t                count,
+    std::vector<Draw>&         draws,
+    std::vector<DrawInterval>& projected,
+    std::size_t                groupFirst,
+    const auto&                project) {
+    const auto first = draws.size();
+    draws.resize(first + count, prototype);
+    ForEachProjectedInstance(
+        count, [&](std::size_t index) { project(index, draws[first + index]); });
+    // Rejected slots leave no gap in output. Join their neighboring projected runs only within
+    // this material group, so the caller can still recognize a uniform single-group camera pass.
+    if (!projected.empty() && projected.back().first >= groupFirst &&
+        projected.back().second == first) {
+        projected.back().second = draws.size();
+    } else {
+        projected.emplace_back(first, draws.size());
+    }
+}
+
+/**
+ * @brief Expand an opaque visible range with no independent pose overrides.
  * @param prototype Common geometry, color, deformation and ordering snapshot.
- * @param placements Entire visible active prefix, with no independent pose overrides.
+ * @param placements Active range whose placements use the same inherited pose.
+ * @param selected Visible offsets, or an empty span when the whole range is visible.
  * @param world Mesh-local to world transform before applying each placement.
  * @param projection World-to-clip matrix for the current View.
  * @param draws Frame output that receives the new packets.
- * @param projected Ranges whose clip matrices are already resolved.
+ * @param projected Draw indices already carrying final clip matrices.
+ * @param groupFirst First possible packet index for this material group.
  */
 void AppendSharedInstances(
-    const Draw&                      prototype,
-    std::span<const MeshInstance>    placements,
-    const Matrix&                    world,
-    const Matrix&                    projection,
-    std::vector<Draw>&               draws,
-    std::vector<DrawInterval>&       projected) {
-    const auto first = draws.size();
-    draws.resize(first + placements.size(), prototype);
-    const auto fill = [&](std::size_t begin, std::size_t end) {
-        // Each worker fills disjoint records. The snapshot and authored slots are read-only.
-        for (auto index = begin; index < end; ++index) {
-            const auto& instance = placements[index];
-            auto&       item     = draws[first + index];
+    const Draw&                   prototype,
+    std::span<const MeshInstance> placements,
+    std::span<const std::size_t>  selected,
+    const Matrix&                 world,
+    const Matrix&                 projection,
+    std::vector<Draw>&            draws,
+    std::vector<DrawInterval>&    projected,
+    std::size_t                   groupFirst) {
+    const auto count = selected.empty() ? placements.size() : selected.size();
+    AppendProjectedInstances(
+        prototype, count, draws, projected, groupFirst, [&](std::size_t index, Draw& item) {
+            const auto& instance = placements[selected.empty() ? index : selected[index]];
             // Preserve the rounding order used when recording placements individually.
             item.model_         = world * glm::make_mat4(instance.matrix_.data());
             item.transform_     = projection * item.model_;
             item.instance_tint_ = instance.color_;
-        }
+        });
+}
+
+/**
+ * @brief Finish only the unprojected gaps in a group before publishing it for reuse.
+ * @param draws Unsorted packets that already carry their final world matrices.
+ * @param projected Ordered list of preprojected ranges.
+ * @param firstRange First entry in projected that belongs to this group.
+ * @param groupFirst First draw packet written for the group.
+ * @param projection World-to-clip matrix of the current pass.
+ */
+void CompleteInstanceProjection(
+    std::vector<Draw>&         draws,
+    std::vector<DrawInterval>& projected,
+    std::size_t                firstRange,
+    std::size_t                groupFirst,
+    const Matrix&              projection) {
+    auto       pending = groupFirst;
+    const auto finish  = [&](std::size_t end) {
+        ForEachProjectedInstance(end - pending, [&](std::size_t index) {
+            auto& item      = draws[pending + index];
+            item.transform_ = projection * item.model_;
+        });
     };
-    ParallelForRanges(std::size_t{0}, placements.size(), 512, fill);
-    projected.emplace_back(first, draws.size());
+    // Inside and compacted ranges already contain final projection. Only the serial fallback
+    // packets between them still carry their local-to-world matrix in the clip slot.
+    for (const auto& [first, end] : std::span{projected}.subspan(firstRange)) {
+        finish(first);
+        pending = end;
+    }
+    finish(draws.size());
+    projected.resize(firstRange);
+    projected.emplace_back(groupFirst, draws.size());
 }
 
 /**
@@ -822,6 +887,8 @@ void AppendSharedInstances(
  * @param pointCulling Conservative coverage of point sprites in this View.
  * @param cameraMaterial Deferred replacement snapshots and instance coverage inputs.
  * @param materialPool Stable storage for authored mesh group snapshots.
+ * @param jointPalettes Frame-local palettes shared by primitives using the same skin and model.
+ * @param instancePlacements Preprojected placements shared by compatible material groups.
  * @param targetSize Full physical raster extent for projecting Gaussian covariance.
  * @param groupOrder Priority inherited from the closest Group on one of the camera's layers.
  * @param coverageOnly Whether to collect drawable silhouettes independently of opacity.
@@ -829,26 +896,28 @@ void AppendSharedInstances(
  * @param selectedLevel Whether a multi-level LOD selected this subtree's root for the camera.
  */
 void Collect(
-    const Object3D&           node,
-    const Matrix&             parent,
-    float                     parentOpacity,
-    const Camera&             camera,
-    const LodHistory&         previousLods,
-    LodHistory&               nextLods,
-    std::vector<Draw>&        draws,
+    const Object3D&            node,
+    const Matrix&              parent,
+    float                      parentOpacity,
+    const Camera&              camera,
+    const LodHistory&          previousLods,
+    LodHistory&                nextLods,
+    std::vector<Draw>&         draws,
     std::vector<DrawInterval>& projected,
-    SceneLighting&            lighting,
-    ShadowPlan*               shadows,
-    const CameraFrustum*      frustum,
-    const WideLineCulling&    lineCulling,
-    const PointCulling&       pointCulling,
-    CameraMaterial&           cameraMaterial,
-    DrawMaterialPool&         materialPool,
-    PixelSize                 targetSize,
-    float                     groupOrder,
-    bool                      coverageOnly,
-    bool                      reflected,
-    bool                      selectedLevel = false) {
+    SceneLighting&             lighting,
+    ShadowPlan*                shadows,
+    const CameraFrustum*       frustum,
+    const WideLineCulling&     lineCulling,
+    const PointCulling&        pointCulling,
+    CameraMaterial&            cameraMaterial,
+    DrawMaterialPool&          materialPool,
+    JointPaletteCache&         jointPalettes,
+    InstancePlacementCache&    instancePlacements,
+    PixelSize                  targetSize,
+    float                      groupOrder,
+    bool                       coverageOnly,
+    bool                       reflected,
+    bool                       selectedLevel = false) {
     if (!node.visible_ && !selectedLevel) {
         return;
     }
@@ -861,7 +930,7 @@ void Collect(
     // Resolve the transform and opacity for children once, including non-mesh group nodes.
     const Matrix world       = parent * LocalTransform(node);
     const float  nodeOpacity = parentOpacity * node.Opacity();
-    const auto* mesh = dynamic_cast<const Mesh*>(&node);
+    const auto*  mesh        = dynamic_cast<const Mesh*>(&node);
     if (mesh && match) {
         const auto* mirror      = dynamic_cast<const Reflector*>(mesh);
         const auto& geometry    = mesh->GetGeometry();
@@ -870,6 +939,11 @@ void Collect(
         const auto& weights     = mesh->GetMorphWeights();
         const bool  depthMirror = mirror && mirror->Options().depth_fade_.has_value();
         const auto  inherited   = weights ? weights->ResolvedValues() : std::span<const float>{};
+        const bool  batchPlacements = instanced && instanced->Count() >= 256 &&
+                                     !InstanceCulling::HasActiveOverrides(*instanced);
+        const bool sharePlacements =
+            batchPlacements && ((!mesh->materials_.empty() && geometry->Groups().size() > 1) ||
+                                InstanceCulling::SharesPlacements(*instanced));
 
         // All inheriting placements and material groups can share one deformed local extent.
         std::optional<GeometryBounds> inheritedBounds;
@@ -904,9 +978,9 @@ void Collect(
             }
             const auto preparePose = [&] {
                 if (!pose) {
-                    pose = DrawPose::Make(
-                        mesh->skin_ && !depthMirror ? JointPalette(*mesh->skin_, world)
-                                                    : std::vector<Matrix>{},
+                    pose = jointPalettes.Capture(
+                        depthMirror ? nullptr : mesh->skin_.get(),
+                        world,
                         weights && !depthMirror ? ActiveMorphs(*geometry, *weights)
                                                 : std::vector<glm::uvec4>{});
                     inheritedColorMorph = instanced && *pose && HasMorphColor((*pose)->morph_);
@@ -958,28 +1032,11 @@ void Collect(
             };
             const auto* bounds = *commonBounds ? &**commonBounds : nullptr;
             std::optional<Draw> prototype;
-            if (instanced && instanced->Count() >= 256 && !authored.Transparent() &&
-                !authored.Transmissive() && !replacement) {
-                const auto placements = InstanceCulling::SharedPlacements(
-                    *instanced, bounds, world, cull ? frustum : nullptr);
-                if (!placements.empty()) {
-                    preparePose();
-                    // Color Morph consumes each tint in its pose records before deformation.
-                    if (!inheritedColorMorph) {
-                        prototype.emplace(packet());
-                        // Inherited opacity can move an authored opaque material into the
-                        // transparent queue, which still needs a depth key for every position.
-                        if (!prototype->Material().Transparent()) {
-                            AppendSharedInstances(*prototype, placements, world,
-                                                  lighting.world_to_clip_, draws, projected);
-                            return;
-                        }
-                    }
-                }
-            }
-
-            const auto append = [&](const Matrix& model, Vec3 tint, std::size_t slot,
-                                    std::span<const float> slotWeights, bool fineCull) {
+            const auto          append = [&](const Matrix&          model,
+                                    Vec3                   tint,
+                                    std::size_t            slot,
+                                    std::span<const float> slotWeights,
+                                    bool                   fineCull) {
                 const bool overridesMorph = !slotWeights.empty();
                 if (fineCull) {
                     // Exclude invisible placements before allocating pose records or draw items.
@@ -1005,12 +1062,11 @@ void Collect(
                                                       : (*pose)->morph_;
                         const bool tintMorph = hasTint && HasMorphColor(records);
                         if (tintMorph) {
-                            PrependMorphColorTint(records, *geometry,
-                                                  overridesMorph ? slotWeights : inherited, tint);
+                            PrependMorphColorTint(
+                                records, *geometry, overridesMorph ? slotWeights : inherited, tint);
                         }
-                        position->second = DrawPose::Make(
-                            *pose ? std::vector<Matrix>{(*pose)->palette_} : std::vector<Matrix>{},
-                            std::move(records), tintMorph);
+                        position->second =
+                            DrawPose::WithMorph(*pose, std::move(records), tintMorph);
                     }
                     snapshot = &position->second;
                 }
@@ -1024,13 +1080,144 @@ void Collect(
                 item.instance_tint_ = *snapshot && (*snapshot)->vertex_tint_ ? Vec3{1, 1, 1} : tint;
             };
             if (instanced) {
+                const auto* visibility = cull ? frustum : nullptr;
+                if (batchPlacements && !authored.Transparent() && !authored.Transmissive() &&
+                    !replacement) {
+                    using Coverage        = CameraFrustum::Coverage;
+                    const auto placements = instanced->Instances();
+                    const auto groupFirst = draws.size();
+                    const auto firstRange = projected.size();
+                    if (sharePlacements) {
+                        const auto source =
+                            instancePlacements.Find(placements, world, bounds, visibility);
+                        if (source) {
+                            if (source->first == source->second) {
+                                return;
+                            }
+                            preparePose();
+                            if (!inheritedColorMorph) {
+                                prototype.emplace(packet());
+                                if (!prototype->Material().Transparent()) {
+                                    // Read by index after resizing the draw list, which may have
+                                    // moved the original group's packets to a new allocation.
+                                    AppendProjectedInstances(
+                                        *prototype,
+                                        source->second - source->first,
+                                        draws,
+                                        projected,
+                                        groupFirst,
+                                        [&](std::size_t index, Draw& item) {
+                                            const auto& prior   = draws[source->first + index];
+                                            item.model_         = prior.model_;
+                                            item.transform_     = prior.transform_;
+                                            item.instance_tint_ = prior.instance_tint_;
+                                        });
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    InstanceCulling::VisitRanges(
+                        *instanced,
+                        bounds,
+                        world,
+                        visibility,
+                        [&](std::size_t first, std::size_t end, Coverage cover) {
+                            if (cover == Coverage::OUTSIDE) {
+                                // No slot has a separate Morph bound that could escape this range.
+                                return;
+                            }
+                            const auto candidates = placements.subspan(first, end - first);
+                            // Large boundary ranges can be tested independently without first
+                            // creating a complete draw packet for each candidate.
+                            const auto selected =
+                                cover == Coverage::INTERSECTING && bounds && visibility
+                                    ? InstanceCulling::SelectSlots(
+                                          candidates, *bounds, world, *visibility)
+                                    : std::nullopt;
+                            const auto slots = selected
+                                                   ? std::span<const std::size_t>{selected->slots_}
+                                                   : std::span<const std::size_t>{};
+                            if (selected && slots.empty() && !selected->all_visible_) {
+                                return;
+                            }
+                            if (cover == Coverage::INSIDE || selected) {
+                                preparePose();
+                                if (!prototype && !inheritedColorMorph) {
+                                    prototype.emplace(packet());
+                                }
+                                // Inherited opacity can require sorting, and color Morph may
+                                // consume a placement tint before adding its vertex deltas.
+                                if (!inheritedColorMorph && !prototype->Material().Transparent()) {
+                                    AppendSharedInstances(
+                                        *prototype,
+                                        candidates,
+                                        slots,
+                                        world,
+                                        lighting.world_to_clip_,
+                                        draws,
+                                        projected,
+                                        groupFirst);
+                                    return;
+                                }
+                            }
+                            const bool fineCull      = cover == Coverage::INTERSECTING && !selected;
+                            const auto AppendVisible = [&](std::size_t index) {
+                                const auto& instance = candidates[index];
+                                append(
+                                    world * glm::make_mat4(instance.matrix_.data()),
+                                    instance.color_,
+                                    first + index,
+                                    {},
+                                    fineCull);
+                            };
+                            if (!slots.empty()) {
+                                // Color Morph and sorted transparency still use their original
+                                // packet path, but their selected slots need no further tests.
+                                std::ranges::for_each(slots, AppendVisible);
+                            } else {
+                                for (std::size_t index = 0; index < candidates.size(); ++index) {
+                                    AppendVisible(index);
+                                }
+                            }
+                        });
+                    if (sharePlacements) {
+                        const bool empty = groupFirst == draws.size();
+                        if (empty || (!inheritedColorMorph && prototype &&
+                                      !prototype->Material().Transparent())) {
+                            // Publish a uniform final transform layout for the next group even
+                            // when some visible slots needed individual fine tests.
+                            if (!empty) {
+                                CompleteInstanceProjection(
+                                    draws,
+                                    projected,
+                                    firstRange,
+                                    groupFirst,
+                                    lighting.world_to_clip_);
+                            }
+                            instancePlacements.Remember(
+                                placements, world, bounds, visibility, {groupFirst, draws.size()});
+                        }
+                    }
+                    return;
+                }
                 // Consecutive placements of a single material group can share one native draw.
                 // Use a different batch identity for every group, including overlapping ranges.
-                InstanceCulling::Visit(*instanced, bounds, world, cull ? frustum : nullptr,
-                    [&](std::size_t index, const MeshInstance& instance,
-                        std::span<const float> slotWeights, bool fineCull) {
-                        append(world * glm::make_mat4(instance.matrix_.data()), instance.color_,
-                               index, slotWeights, fineCull);
+                InstanceCulling::Visit(
+                    *instanced,
+                    bounds,
+                    world,
+                    visibility,
+                    [&](std::size_t            index,
+                        const MeshInstance&    instance,
+                        std::span<const float> slotWeights,
+                        bool                   fineCull) {
+                        append(
+                            world * glm::make_mat4(instance.matrix_.data()),
+                            instance.color_,
+                            index,
+                            slotWeights,
+                            fineCull);
                     });
             } else {
                 append(world, {1, 1, 1}, 0, {}, cull);
@@ -1231,6 +1418,8 @@ void Collect(
                     pointCulling,
                     cameraMaterial,
                     materialPool,
+                    jointPalettes,
+                    instancePlacements,
                     targetSize,
                     groupOrder,
                     coverageOnly,
@@ -1258,6 +1447,8 @@ void Collect(
                             pointCulling,
                             cameraMaterial,
                             materialPool,
+                            jointPalettes,
+                            instancePlacements,
                             targetSize,
                             groupOrder,
                             coverageOnly,
@@ -1300,63 +1491,13 @@ void Collect(
             pointCulling,
             cameraMaterial,
             materialPool,
+            jointPalettes,
+            instancePlacements,
             targetSize,
             groupOrder,
             coverageOnly,
             reflected);
     }
-}
-
-/**
- * @brief Compare the authored priorities shared by the three material queues.
- * @param left Candidate draw.
- * @param right Candidate drawn after left when the result is true.
- * @return True for a lower group priority, or a lower object priority within that group.
- */
-bool LowerPriority(const Draw& left, const Draw& right) noexcept {
-    return left.group_order_ != right.group_order_ ? left.group_order_ < right.group_order_
-                                                   : left.render_order_ < right.render_order_;
-}
-
-/**
- * @brief Order beauty draws and return the relative start of the opaque backdrop consumer.
- * @param draws Mutable draw suffix for the current camera pass.
- * @return Offset of the first transmissive draw, or empty when there is no backdrop consumer.
- */
-std::optional<std::size_t> OrderDraws(std::span<Draw> draws) {
-    const auto opaque = [](const Draw& draw) {
-        return !draw.Material().Transparent() && !draw.Material().Transmissive();
-    };
-    auto glass = std::ranges::find_if_not(draws, opaque);
-    if (glass != draws.end()) {
-        // Leave the existing opaque prefix alone and move later opaque packets to its end.
-        glass = std::stable_partition(glass, draws.end(), opaque);
-    }
-    if (!std::is_sorted(draws.begin(), glass, LowerPriority)) {
-        // Equal priorities keep the scene's opaque order, including consecutive instance batches.
-        std::stable_sort(draws.begin(), glass, LowerPriority);
-    }
-    if (glass == draws.end()) {
-        return std::nullopt;
-    }
-
-    // Transmission takes precedence over blended coverage and always samples the opaque prefix.
-    const auto blended = std::stable_partition(glass, draws.end(), [](const Draw& draw) {
-        return draw.Material().Transmissive();
-    });
-    const auto farFirst = [](const Draw& left, const Draw& right) {
-        if (left.group_order_ != right.group_order_ || left.render_order_ != right.render_order_) {
-            return LowerPriority(left, right);
-        }
-        if (left.sort_depth_ != right.sort_depth_) {
-            return left.sort_depth_ > right.sort_depth_;
-        }
-        return left.sort_id_ < right.sort_id_;
-    };
-    std::stable_sort(glass, blended, farFirst);
-    std::stable_sort(blended, draws.end(), farFirst);
-    return glass != blended ? std::optional{static_cast<std::size_t>(glass - draws.begin())}
-                             : std::nullopt;
 }
 
 }  // namespace
@@ -1455,6 +1596,9 @@ SceneDrawRange AppendSceneDraws(
         minimumRaster, pixelRatio, camera.IsOrthographic() ? 0.0f : logicalHeight * 0.5f};
     CameraMaterial cameraMaterial{coverageOnly ? nullptr : scene.override_material_.get(), {}};
     DrawMaterialPool materialPool;
+    // Cache frame-local pose data before any camera or light pass can borrow its storage.
+    JointPaletteCache jointPalettes;
+    InstancePlacementCache instancePlacements;
     // Large opaque ranges may already have their final clip transforms from collection.
     std::vector<DrawInterval> projected;
     Collect(
@@ -1473,6 +1617,8 @@ SceneDrawRange AppendSceneDraws(
         pointCulling,
         cameraMaterial,
         materialPool,
+        jointPalettes,
+        instancePlacements,
         targetSize,
         0.0f,
         coverageOnly,
@@ -1555,22 +1701,36 @@ SceneDrawRange AppendSceneDraws(
     } else if (transmissionStart) {
         *transmissionStart += first;
     }
+    bool hasAuthoredCasters = false;
     if (shadows || !cameraMaterial.overrides_.empty()) {
         // Camera and shadow draws usually share a packet. Only overridden casters need a
         // separate material and silhouette, with the same geometry and deformation.
         std::vector<Draw> originalCasters;
-        const auto        end = first + count;
+        const auto        faceMasks =
+            shadows ? BuildShadowFaceMasks(pass, *shadows) : std::vector<ShadowPlan::FaceMask>{};
+        const auto end = first + count;
         for (std::size_t index = first; index < end; ++index) {
-            auto& draw     = draws[index];
+            auto&      draw    = draws[index];
             const bool replace = draw.override_material_ != 0;
             if (shadows && draw.cast_shadow_) {
+                hasAuthoredCasters = true;
+                const auto faces =
+                    faceMasks.empty() ? shadows->AllFaces() : faceMasks[index - first];
+                if (faces) {
+                    if (!faceMasks.empty()) {
+                        shadows->caster_faces_.push_back(faces);
+                    }
+                    if (replace) {
+                        shadows->casters_.push_back(end + originalCasters.size());
+                        originalCasters.push_back(draw);
+                        originalCasters.back().override_material_ = 0;
+                    } else {
+                        shadows->casters_.push_back(index);
+                    }
+                }
+                // A camera-only material must never become the caster's silhouette.
                 if (replace) {
-                    shadows->casters_.push_back(end + originalCasters.size());
-                    originalCasters.push_back(draw);
-                    originalCasters.back().override_material_ = 0;
                     draw.cast_shadow_ = false;
-                } else {
-                    shadows->casters_.push_back(index);
                 }
             }
             if (replace) {
@@ -1581,14 +1741,17 @@ SceneDrawRange AppendSceneDraws(
             shadows->standalone_first_ = end;
             shadows->standalone_count_ = originalCasters.size();
             // Append only after the loop so growing the buffer cannot invalidate a live packet.
-            draws.insert(draws.end(), std::make_move_iterator(originalCasters.begin()),
-                         std::make_move_iterator(originalCasters.end()));
+            draws.insert(
+                draws.end(),
+                std::make_move_iterator(originalCasters.begin()),
+                std::make_move_iterator(originalCasters.end()));
         }
     }
     if (shadows) {
-        if (shadows->casters_.empty()) {
+        if (!hasAuthoredCasters) {
             shadows.reset();
         } else {
+            // Even an empty culled atlas is cleared and sampled with the authored bias settings.
             const auto extent         = shadows->Extent();
             shadows->uniforms_.atlas_ = {
                 static_cast<float>(extent.width_ / shadows->tile_size_),

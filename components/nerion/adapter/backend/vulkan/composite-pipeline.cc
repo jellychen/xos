@@ -869,20 +869,20 @@ void VulkanCompositePipeline::DrawLut(
  * @brief Apply tone mapping and display encoding after linear-alpha composition.
  * @param commands Recording command buffer that receives the GPU work.
  * @param target Destination selected for this pass.
- * @param transform Color transform applied before presentation.
+ * @param pass Color conversion and retained source encoding.
  * @param set Descriptor set for the textures or buffers consumed by the draw.
  */
 void VulkanCompositePipeline::DrawOutput(
     VkCommandBuffer          commands,
     const VulkanSceneTarget& target,
-    const OutputTransform&   transform,
+    const OutputPass&        pass,
     VkDescriptorSet          set) const {
     const PixelRect  region{0, 0, target.color_.size_.width_, target.color_.size_.height_};
     const std::array controls{
-        transform.exposure_,
-        static_cast<float>(transform.tone_mapping_),
-        transform.srgb_ ? 1.0f : 0.0f,
-        0.0f};
+        pass.transform_.exposure_,
+        static_cast<float>(pass.transform_.tone_mapping_),
+        pass.transform_.srgb_ ? 1.0f : 0.0f,
+        pass.decode_srgb_ ? 1.0f : 0.0f};
     DrawQuad(commands, region, region, target, set, controls);
 }
 

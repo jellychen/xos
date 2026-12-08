@@ -7,6 +7,7 @@
 #define NXR_UI_PLATFORM_WINDOWS_WIN32_WINDOW_H
 
 #include "../../window.h"
+#include "win32-character-input.h"
 #include "win32-ime-session.h"
 #include "win32-wheel-settings.h"
 
@@ -18,8 +19,8 @@
 
 namespace XOS::UI::Detail {
 
-class WglRenderer;
-class D3dLayeredRenderer;
+class Win32GpuRenderer;
+enum class Win32GpuBackend;
 
 class LayeredSurface;
 class VerticalBlank;
@@ -163,6 +164,14 @@ private:
     void SynchronizeEditorFocus();
 
     /**
+     * @brief Deliver a complete native character to its original editor.
+     * @param message Native character message kind.
+     * @param value UTF-16 code unit or UTF-32 scalar.
+     * @param flags Native message flags, including the repeat count.
+     */
+    void DispatchCharacter(UINT message, WPARAM value, LPARAM flags);
+
+    /**
      * @brief Query candidate placement for IMM updates.
      * @return Caret geometry and session metadata.
      */
@@ -280,19 +289,22 @@ private:
     /**
      * @brief Hardware renderer when GPU mode was selected at startup.
      */
-    std::unique_ptr<WglRenderer> gpu_;
+    std::unique_ptr<Win32GpuRenderer> gpu_;
 
-#if defined(NXR_UI_WINDOWS_D3D)
     /**
-     * @brief Direct3D renderer when a transparent client selected GPU mode.
+     * @brief Whether the current GPU drawable reported exposure before the next host paint.
      */
-    std::unique_ptr<D3dLayeredRenderer> layered_gpu_;
+    bool gpu_drawable_exposed_ = false;
+
+    /**
+     * @brief Next GPU candidate to try if the current transport fails.
+     */
+    Win32GpuBackend next_gpu_backend_;
 
     /**
      * @brief Restore the bitmap transport after a transparent GPU initialization or device failure.
      */
     void RestoreLayeredBitmap() noexcept;
-#endif
 
     /**
      * @brief True when the borderless frame exposes resize hit zones.
@@ -369,9 +381,9 @@ private:
     WPARAM display_generation_ = 0;
 
     /**
-     * @brief Leading surrogate received in a previous WM_CHAR.
+     * @brief Character decoder for the currently focused editor.
      */
-    char16_t pending_surrogate_ = 0;
+    Win32CharacterInput character_input_;
 
     /**
      * @brief Logical editor focus session that owns the native composition.

@@ -128,6 +128,21 @@ std::shared_ptr<Window> Application::OpenWindow(const WindowOptions& options) {
 }
 
 /**
+ * @brief Append an owned message and wake the normal native event loop.
+ * @param recipient Weak identity of the target window.
+ * @param message Data retained until this queue entry is consumed.
+ * @return True when the live application accepted the message.
+ */
+bool Application::QueueWindowMessage(std::weak_ptr<Window> recipient, WindowMessage message) {
+    if (quit_) {
+        return false;
+    }
+    window_messages_.emplace_back(std::move(recipient), std::move(message));
+    ScheduleWork();
+    return true;
+}
+
+/**
  * @brief Record a timer deadline relative to the monotonic clock.
  * @param interval Positive interval in milliseconds.
  * @param repeating True for an ongoing timer.
@@ -242,10 +257,23 @@ void Application::DispatchHostWork() {
  * @brief Run a stable batch while allowing callbacks to create or cancel work.
  */
 void Application::DispatchWork() {
-    const bool outerDispatch = std::exchange(dispatching_, true);
+    const bool                   outerDispatch = std::exchange(dispatching_, true);
     const XOS::Common::ScopeExit resume([&]() noexcept { dispatching_ = outerDispatch; });
-    const auto              now = Window::Clock::now();
-    std::vector<TimerId>    ready;
+
+    // Bound the batch so busy receivers yield to timers and frames.
+    constexpr std::size_t kMessageBatchSize = 64;
+    const auto            messageCount      = std::min(window_messages_.size(), kMessageBatchSize);
+    for (std::size_t index = 0; index < messageCount && !quit_ && !window_messages_.empty();
+         ++index) {
+        auto [recipient, message] = std::move(window_messages_.front());
+        window_messages_.pop_front();
+        if (const auto window = recipient.lock()) {
+            window->SendWindowMessage(message);
+        }
+    }
+
+    const auto           now = Window::Clock::now();
+    std::vector<TimerId> ready;
     for (const auto& [id, timer] : timers_) {
         if (timer.due_ <= now) {
             ready.push_back(id);
@@ -338,10 +366,13 @@ void Application::UpdateModalWindows() {
 }
 
 /**
- * @brief Choose the earliest deadline from the registered timers and drawable windows.
+ * @brief Choose the earliest deadline for posted messages, timers and drawable windows.
  * @return Monotonic wake time, or no value when no work is ready or scheduled.
  */
 std::optional<Window::Clock::time_point> Application::GetWorkDeadline() const noexcept {
+    if (!window_messages_.empty()) {
+        return Window::Clock::time_point{};
+    }
     auto due = Window::Clock::time_point::max();
     for (const auto& [id, timer] : timers_) {
         due = std::min(due, timer.due_);
@@ -355,7 +386,7 @@ std::optional<Window::Clock::time_point> Application::GetWorkDeadline() const no
 }
 
 /**
- * @brief Select the first timer or frame deadline within the caller's wait budget.
+ * @brief Select the first work deadline within the caller's wait budget.
  * @param limit Maximum wait.
  * @return Nonnegative idle timeout.
  */
@@ -364,7 +395,7 @@ std::chrono::milliseconds Application::GetWait(std::chrono::milliseconds limit) 
     auto wait = std::clamp(limit, milliseconds::zero(), duration_cast<milliseconds>(hours(1)));
     if (const auto due = GetWorkDeadline()) {
         const auto now = Window::Clock::now();
-        // A default-constructed deadline denotes already eligible frame work.
+        // A default-constructed deadline denotes work ready now.
         if (*due <= now) {
             return milliseconds::zero();
         }
@@ -372,5 +403,4 @@ std::chrono::milliseconds Application::GetWait(std::chrono::milliseconds limit) 
     }
     return std::max(wait, milliseconds::zero());
 }
-
 }

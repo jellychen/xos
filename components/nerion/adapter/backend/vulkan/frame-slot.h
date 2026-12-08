@@ -270,20 +270,27 @@ struct VulkanFrameSlot {
     std::vector<VkDescriptorSet> depths_;
 
     /**
-     * @brief GPU buffers referenced by this slot's recorded scene draws.
+     * @brief Owns the geometry allocations referenced by the draw tables through the slot fence.
+     * @details Consecutive packets with the same source share one owner per used vertex or index
+     * allocation. The preparation path clears the tables before releasing the owners.
      */
-    std::vector<std::shared_ptr<VulkanBuffer>> geometry_;
+    std::vector<std::shared_ptr<VulkanBuffer>> geometry_owners_;
 
     /**
-     * @brief Optional compact vertex streams for draws also used by a guide pass.
+     * @brief Primary vertex and index allocations in draw order, borrowing from geometry_owners_.
      */
-    std::vector<std::shared_ptr<VulkanBuffer>> line_endpoints_;
+    std::vector<const VulkanBuffer*> geometry_;
 
     /**
-     * @brief Alternate element buffers indexed by draw, retained through this slot's fence.
+     * @brief Optional compact stroke streams in draw order, borrowing from geometry_owners_.
+     */
+    std::vector<const VulkanBuffer*> line_endpoints_;
+
+    /**
+     * @brief Alternate element buffers in draw order, borrowing from geometry_owners_.
      * @details Empty when the submission contains no wireframes.
      */
-    std::vector<std::shared_ptr<VulkanBuffer>> wireframes_;
+    std::vector<const VulkanBuffer*> wireframes_;
 
     /**
      * @brief Descriptor and pose memory retained through the slot's fence.

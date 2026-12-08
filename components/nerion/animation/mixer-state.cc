@@ -38,24 +38,6 @@ void ValidateTrack(const AnimationTrack& track, std::size_t keyCount, std::size_
     }
 }
 
-/**
- * @brief Convert unwrapped, signed mixer time to a clip-local repeating sample time.
- * @param time Current finite mixer clock in seconds.
- * @param action Playing clip and the mixer clock at which it was started.
- * @return Wrapped time in seconds, or zero for a stationary clip.
- */
-float LocalTime(double time, const Playback& action) noexcept {
-    const double duration = action.clip_->duration_;
-    if (duration == 0) {
-        return 0;
-    }
-    // Reducing separately avoids overflow when finite time and start have opposite signs.
-    const auto delta = time - action.start_;
-    auto local = std::isfinite(delta) ? std::fmod(delta, duration) :
-        std::fmod(std::fmod(time, duration) - std::fmod(action.start_, duration), duration);
-    return static_cast<float>(local < 0 ? local + duration : local);
-}
-
 }  // namespace
 
 /**
@@ -85,6 +67,11 @@ std::shared_ptr<Playback> MixerState::Bind(const std::shared_ptr<const Animation
  */
 void MixerState::Activate(const std::shared_ptr<Playback>& action) {
     if (action->active_) {
+        // A finite clip may still own its bindings for seeking after its motion stops.
+        if (action->clock_.Finished(time_, action->clip_->duration_)) {
+            action->clock_.Reset(time_);
+            action->fade_.reset();
+        }
         return;
     }
     action->bindings_.reserve(action->clip_->tracks_.size());
@@ -101,7 +88,8 @@ void MixerState::Activate(const std::shared_ptr<Playback>& action) {
                         if (width > weights.size() || std::ranges::any_of(indices, [&](auto i) {
                                 return i >= weights.size();
                             })) {
-                            throw std::invalid_argument("Morph animation refers to an unknown target");
+                            throw std::invalid_argument(
+                                "Morph animation refers to an unknown target");
                         }
                         ValidateTrack(track, track.weight_keys_.size(), width);
                         auto& slot = morphs_[track.morph_];
@@ -143,7 +131,7 @@ void MixerState::Activate(const std::shared_ptr<Playback>& action) {
         });
         throw;
     }
-    action->start_  = time_;
+    action->clock_.Reset(time_);
     action->active_ = true;
 }
 
@@ -162,6 +150,7 @@ void MixerState::Unbind(Playback& action) noexcept {
     }
     action.bindings_.clear();
     action.fade_.reset();
+    action.clock_.Reset(time_);
     action.active_ = false;
 }
 
@@ -181,8 +170,8 @@ void MixerState::Play(const std::shared_ptr<Playback>& action, bool together) {
             Unbind(*current);
             return true;
         });
-        time_          = 0;
-        action->start_ = 0;
+        time_ = 0;
+        action->clock_.Reset(time_);
         action->fade_.reset();
     }
     Sample();
@@ -201,28 +190,57 @@ void MixerState::Stop(const std::shared_ptr<Playback>& action) {
 }
 
 /**
- * @brief Crossfade the action weights without changing either action's playback speed.
+ * @brief Crossfade the action weights, with optional matching of their cycle speeds.
  * @param source Outgoing action already bound to this timeline.
  * @param target Incoming action, optionally already running.
  * @param duration Interval length in seconds.
+ * @param warp Whether to ramp the outgoing and incoming playback rates during the fade.
  */
 void MixerState::CrossFade(
     const std::shared_ptr<Playback>& source,
     const std::shared_ptr<Playback>& target,
-    double                           duration) {
+    double                           duration,
+    bool                             warp) {
     if (!source->active_ || source == target) {
         throw std::invalid_argument("A crossfade requires a running source and distinct target");
     }
-    const float targetStart = target->active_ ? target->Multiplier(time_) : 0;
+    const bool continuing =
+        target->active_ && !target->clock_.Finished(time_, target->clip_->duration_);
+    const float targetStart = continuing ? target->Multiplier(time_) : 0;
     Activate(target);
     // Start from the current multipliers so interrupting a fade does not snap the pose.
-    source->fade_ = Fade{time_, duration, source->Multiplier(time_), 0};
-    target->fade_ = Fade{time_, duration, targetStart, 1};
+    source->fade_             = Fade{time_, duration, source->Multiplier(time_), 0};
+    target->fade_             = Fade{time_, duration, targetStart, 1};
+    const double sourceLength = source->clip_->duration_;
+    const double targetLength = target->clip_->duration_;
+    // Stationary clips and instantaneous transitions have no new speed interval to schedule.
+    if (warp && duration > 0 && sourceLength > 0 && targetLength > 0) {
+        source->clock_.Warp(time_, duration, sourceLength, 1, sourceLength / targetLength);
+        target->clock_.Warp(time_, duration, targetLength, targetLength / sourceLength, 1);
+    }
     Sample();
 }
 
 /**
- * @brief Advance or seek the shared clock, then evaluate a complete pose.
+ * @brief Advance the shared clock and pass the same frame step to any warped clip.
+ * @param delta Signed elapsed seconds supplied by the caller.
+ * @param observe Whether there is a listener for crossed playback boundaries.
+ * @return Events for this committed frame, retaining their clip handles.
+ */
+std::vector<AnimationEvent> MixerState::Advance(double delta, bool observe) {
+    const auto time = time_ + delta;
+    if (!std::isfinite(time)) {
+        throw std::invalid_argument("Animation time must be finite");
+    }
+    std::vector<AnimationEvent> events;
+    const AnimationStep step{time_, delta, observe && delta != 0 ? &events : nullptr};
+    time_ = time;
+    Sample(&step);
+    return events;
+}
+
+/**
+ * @brief Seek the shared clock and recover deterministic phases for the active ramps.
  * @param time Finite unwrapped time in seconds.
  */
 void MixerState::SetTime(double time) {
@@ -230,13 +248,17 @@ void MixerState::SetTime(double time) {
         throw std::invalid_argument("Animation time must be finite");
     }
     time_ = time;
+    for (const auto& action : active_) {
+        action->clock_.Seek(time, action->clip_->duration_);
+    }
     Sample();
 }
 
 /**
  * @brief Apply weighted values using fixed bindings and one commit per live property.
+ * @param step Update interval and optional event destination, or null when resampling.
  */
-void MixerState::Sample() {
+void MixerState::Sample(const AnimationStep* step) {
     for (auto& entry : transforms_) {
         for (auto& slot : entry.second) {
             slot.weight_ = 0;
@@ -248,12 +270,30 @@ void MixerState::Sample() {
         }
     }
     for (const auto& action : active_) {
+        // Keep an active zero-weight clip in time so a later blend can sample its current pose.
+        const auto length = action->clip_->duration_;
+        if (step && step->events_) {
+            const auto boundary =
+                action->clock_.ObserveAdvance(step->previous_, time_, step->delta_, length);
+            if (boundary.finished_ || boundary.loop_delta_) {
+                step->events_->push_back({action->clip_,
+                    boundary.finished_ ? AnimationEventType::FINISHED : AnimationEventType::LOOP,
+                    boundary.loop_delta_, step->delta_ < 0 ? -1 : 1});
+            }
+        } else if (step) {
+            action->clock_.Advance(time_, step->delta_, length);
+        }
         const double weight = double(action->weight_) * action->Multiplier(time_);
         if (weight == 0) {
             // An evaluated fade can be revisited without rebinding its authored rest values.
             continue;
         }
-        const auto time = LocalTime(time_, *action);
+        const auto sample = action->clock_.Sample(time_, length);
+        if (!sample) {
+            // Release this action's contribution while preserving the bindings for a later seek.
+            continue;
+        }
+        const auto time = static_cast<float>(*sample);
         for (std::size_t i = 0; i < action->bindings_.size(); ++i) {
             const auto& binding = action->bindings_[i];
             const auto& track   = action->clip_->tracks_[i];
@@ -263,7 +303,7 @@ void MixerState::Sample() {
                 const auto width = track.morph_indices_.empty() ? (*morph)->slots_.size()
                                                                 : track.morph_indices_.size();
                 std::array<float, MorphWeights::capacity_> values;
-                const auto sample = std::span{values}.first(width);
+                const auto                                 sample = std::span{values}.first(width);
                 SampleMorph(track, time, sample);
                 (*morph)->Add(sample, track.morph_indices_, weight);
             }

@@ -6,6 +6,8 @@
 #include "mixer.h"
 #include "mixer-state.h"
 
+#include <utility>
+
 namespace XOS::Nerion {
 
 /**
@@ -24,12 +26,28 @@ AnimationAction AnimationMixer::ClipAction(const std::shared_ptr<const Animation
 }
 
 /**
+ * @brief Set the recipient of completed playback boundary events.
+ * @param callback New callback, or empty to stop publishing events.
+ */
+void AnimationMixer::SetEventCallback(EventCallback callback) {
+    event_callback_ = callback ? std::make_shared<const EventCallback>(std::move(callback)) : nullptr;
+}
+
+/**
  * @brief Advance the current timeline and apply the mixed scene pose.
  * @param delta Signed elapsed seconds.
  */
 void AnimationMixer::Update(double delta) {
-    if (state_) {
-        state_->SetTime(state_->Time() + delta);
+    if (!state_) {
+        return;
+    }
+    const auto events = state_->Advance(delta, event_callback_ != nullptr);
+    if (!events.empty()) {
+        // The active actions can be changed freely now that evaluation and scene writes are done.
+        const auto callback = event_callback_;
+        for (const auto& event : events) {
+            (*callback)(event);
+        }
     }
 }
 

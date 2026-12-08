@@ -4,12 +4,14 @@
  */
 
 import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
+import { KnownExclusion, ObservedExclusion } from "./three-example-scope.mjs";
 
 const args = parseArgs({
     options: {
@@ -21,6 +23,9 @@ const args = parseArgs({
         jobs: { type: "string", default: "4" },
         timeout: { type: "string", default: "7500" },
         resume: { type: "boolean" },
+        strict: { type: "boolean" },
+        "nerion-scope": { type: "boolean" },
+        "retry-failed": { type: "boolean" },
     },
 }).values;
 const jobCount = Number(args.jobs);
@@ -28,7 +33,8 @@ const settleLimit = Number(args.timeout);
 if (!args.output || (!args.site && (!args.manifest || !args["example-base"])) ||
     !Number.isInteger(jobCount) || jobCount < 1 || jobCount > 8 ||
     !Number.isInteger(settleLimit) || settleLimit < 1000 || settleLimit > 60000) {
-    throw new Error("Use --site THREE_DIRECTORY --output DIRECTORY [--jobs 4] [--timeout 7500]. " +
+    throw new Error("Use --site THREE_DIRECTORY --output DIRECTORY [--jobs 4] [--timeout 7500] " +
+        "[--strict] [--nerion-scope] [--resume --retry-failed]. " +
         "For a hosted reference use --manifest FILE --example-base URL --output DIRECTORY.");
 }
 
@@ -47,16 +53,28 @@ const mime = new Map(Object.entries({
  * @return {Promise<import("node:http").Server>} Server bound only to loopback.
  */
 async function StartExampleServer(root) {
+    const inside = candidate => {
+        const child = relative(root, candidate);
+        return child !== ".." && !child.startsWith(".." + sep) && !isAbsolute(child);
+    };
     const server = createServer(async (request, response) => {
+        let path;
         try {
-            const path = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
-            const candidate = await realpath(resolve(root, "." + path));
-            const child = relative(root, candidate);
-            if (child === ".." || child.startsWith(".." + sep) || isAbsolute(child)) {
+            path = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
+            let candidate = await realpath(resolve(root, "." + path));
+            if (!inside(candidate)) {
                 response.writeHead(403).end();
                 return;
             }
-            const file = await stat(candidate);
+            let file = await stat(candidate);
+            if (file.isDirectory()) {
+                candidate = await realpath(resolve(candidate, "index.html"));
+                if (!inside(candidate)) {
+                    response.writeHead(403).end();
+                    return;
+                }
+                file = await stat(candidate);
+            }
             if (!file.isFile()) {
                 response.writeHead(404).end();
                 return;
@@ -94,6 +112,9 @@ async function StartExampleServer(root) {
             stream.pipe(response);
         } catch (error) {
             if (response.headersSent) response.destroy();
+            // Chrome requests a favicon from a new origin even when the demo
+            // declares none. Like a static host with no icon, return no content.
+            else if (error.code === "ENOENT" && path === "/favicon.ico") response.writeHead(204).end();
             else response.writeHead(error.code === "ENOENT" ? 404 : 400).end();
         }
     });
@@ -107,8 +128,22 @@ async function StartExampleServer(root) {
  */
 function InstallRenderEvidence() {
     const evidence = { webgl: 0, webgpu: 0, canvas2d: 0, workers: 0, lost: 0 };
+    // Track contexts separately from draw counts. A loading 3D page may draw only
+    // its Canvas2D stats until the model arrives, and must stay in the renderer scope.
+    const canvasContexts = new WeakMap();
+    const drawnCanvases = new WeakSet();
     Object.defineProperty(window, "__threeAudit", { value: evidence });
-    const monitor = (prototype, names, evidenceKey) => {
+    Object.defineProperty(window, "__threeAuditCanvases", { value: { canvasContexts, drawnCanvases } });
+    const contextDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "getContext");
+    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        ...contextDescriptor,
+        value: function (kind, ...parameters) {
+            const context = Reflect.apply(contextDescriptor.value, this, [kind, ...parameters]);
+            if (context && typeof kind === "string") canvasContexts.set(this, kind);
+            return context;
+        },
+    });
+    const monitor = (prototype, names, evidenceKey, afterDraw) => {
         if (!prototype) return;
         for (const name of names) {
             const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
@@ -119,6 +154,7 @@ function InstallRenderEvidence() {
                 value: function (...parameters) {
                     const result = Reflect.apply(delegate, this, parameters);
                     ++evidence[evidenceKey];
+                    afterDraw?.(this);
                     return result;
                 },
             });
@@ -130,7 +166,7 @@ function InstallRenderEvidence() {
     }
     monitor(window.GPUQueue?.prototype, ["submit"], "webgpu");
     monitor(window.CanvasRenderingContext2D?.prototype, ["drawImage", "fillRect", "fill", "stroke",
-        "fillText", "putImageData"], "canvas2d");
+        "fillText", "strokeText", "putImageData"], "canvas2d", context => drawnCanvases.add(context.canvas));
     monitor(window.HTMLCanvasElement?.prototype, ["transferControlToOffscreen"], "workers");
     addEventListener("webglcontextlost", () => ++evidence.lost, true);
 }
@@ -147,15 +183,32 @@ function ReadEvidence() {
     };
     const body = document.body;
     const text = body?.innerText || "";
+    const canvases = [...document.querySelectorAll("canvas")].filter(visible);
+    const { canvasContexts, drawnCanvases } = window.__threeAuditCanvases;
     return {
         ...window.__threeAudit,
-        canvases: [...document.querySelectorAll("canvas")].filter(visible).length,
+        canvases: canvases.length,
+        gpuCanvases: canvases.filter(canvas => /^(?:experimental-)?webgl2?$|^webgpu$/
+            .test(canvasContexts.get(canvas) || "")).length,
+        paintedCanvases2d: canvases.filter(canvas => drawnCanvases.has(canvas)).length,
+        visibleVideos: [...document.querySelectorAll("video")].filter(video =>
+            visible(video) && video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0).length,
         vector: document.querySelectorAll("svg path, svg polygon, svg circle").length,
         transformed: [...document.querySelectorAll("div, img")].slice(0, 2000).filter(element =>
             element.style.transform && visible(element)).length,
         platformMessage: text.match(/(?:WebGL\s*2?|WebGPU|WebXR|AR|VR) (?:is )?(?:NOT SUPPORTED|unavailable|not available)[^\n]*/i)?.[0] || "",
         title: document.title,
     };
+}
+
+/**
+ * @brief Confirm the page produced clean render and screenshot evidence.
+ * @param {object} result Recorded page navigation and render outcome.
+ * @return {boolean} True when the browser has a complete reference for the example.
+ */
+function ReferencePassed(result) {
+    const rendered = ["rendered", "dom-rendered", "worker-canvas", "video-rendered"];
+    return rendered.includes(result.status) && !!result.screenshot && result.failures.length === 0;
 }
 
 /**
@@ -223,9 +276,11 @@ async function AuditPage(context, example, frames) {
                 }
                 if (evidence.platformMessage) status = "platform-required";
                 else if (drew) status = "rendered";
+                else if (evidence.visibleVideos) status = "video-rendered";
                 else if (hasScene) status = "dom-rendered";
                 else if (evidence.workers && evidence.canvases) status = "worker-canvas";
-                const observed = ["rendered", "dom-rendered", "worker-canvas", "platform-required"].includes(status);
+                const observed = ["rendered", "dom-rendered", "worker-canvas", "video-rendered",
+                    "platform-required"].includes(status);
                 stable = observed && active.size === 0 ? stable + 1 : 0;
                 if (stable >= 2 || (failures.some(item => item.category === "script") && active.size === 0)) break;
                 await new Promise(resolve => setTimeout(resolve, 160));
@@ -233,7 +288,7 @@ async function AuditPage(context, example, frames) {
             if (status === "no-render-evidence" && failures.some(entry => entry.category === "script")) {
                 status = "startup-error";
             }
-            if (["rendered", "dom-rendered", "worker-canvas"].includes(status) &&
+            if (["rendered", "dom-rendered", "worker-canvas", "video-rendered"].includes(status) &&
                 (evidence.lost || failures.length || active.size)) {
                 status = "rendered-with-issues";
             }
@@ -255,7 +310,9 @@ const output = resolve(args.output);
 const frames = resolve(output, "frames");
 await mkdir(frames, { recursive: true });
 const root = args.site ? await realpath(args.site) : null;
-const examples = JSON.parse(await readFile(args.manifest || resolve(root, "examples/files.json"), "utf8"));
+const manifest = await readFile(args.manifest || resolve(root, "examples/files.json"), "utf8");
+const examples = JSON.parse(manifest);
+const manifestSha256 = createHash("sha256").update(manifest).digest("hex");
 const seen = new Set();
 const entries = [];
 for (const [group, identifiers] of Object.entries(examples)) {
@@ -291,7 +348,16 @@ try {
             "--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream",
             "--use-fake-ui-for-media-stream"],
     });
-    const pending = entries.filter(example => !completed.has(example.id));
+    const pending = entries.filter(example => {
+        if (args["nerion-scope"] && KnownExclusion(example)) return false;
+        const existing = completed.get(example.id);
+        if (existing && args["retry-failed"] && !ReferencePassed(existing) &&
+            (!args["nerion-scope"] || !ObservedExclusion(existing.evidence))) return true;
+        // Older journals can still prove GPU draws. Collect visible media evidence
+        // when a resumed page's renderer could not be established by those draws.
+        return !existing || (args["nerion-scope"] && !existing.evidence.webgl &&
+            !existing.evidence.webgpu && !Number.isInteger(existing.evidence.visibleVideos));
+    });
     let next = 0;
     const lane = async () => {
         const context = await browser.newContext({ viewport: { width: 640, height: 432 }, deviceScaleFactor: 1 });
@@ -311,8 +377,38 @@ try {
         }
     };
     await Promise.all(Array.from({ length: Math.min(jobCount, pending.length) }, lane));
-    const results = entries.map(({ id }) => completed.get(id));
-    await writeFile(resolve(output, "examples.json"), JSON.stringify({ browser: browser.version(), results }, null, 2));
+    const results = entries.map(entry => {
+        const known = args["nerion-scope"] && KnownExclusion(entry);
+        if (known) return { ...entry, status: "skipped", exclusion: known, evidence: {}, failures: [] };
+        const result = completed.get(entry.id);
+        const exclusion = args["nerion-scope"] ? ObservedExclusion(result.evidence) : null;
+        return exclusion ? { ...result, exclusion } : result;
+    });
+    const summary = {};
+    const exclusions = {};
+    const issues = [];
+    for (const result of results) {
+        summary[result.status] = (summary[result.status] ?? 0) + 1;
+        if (result.exclusion) {
+            exclusions[result.exclusion] = (exclusions[result.exclusion] ?? 0) + 1;
+            continue;
+        }
+        // A screenshot error occurs after page classification. Include it in the strict gate.
+        if (!ReferencePassed(result)) {
+            issues.push(result.id);
+        }
+    }
+    await writeFile(resolve(output, "examples.json"), JSON.stringify({
+        browser: browser.version(), manifestSha256,
+        scope: args["nerion-scope"] ? "nerion" : "all",
+        summary, exclusions, results,
+    }, null, 2));
+    if (args.strict && issues.length) {
+        const inScope = results.filter(result => !result.exclusion).length;
+        console.error(`Browser reference did not pass ${issues.length} of ${inScope} in-scope examples`);
+        console.error(issues.join(", "));
+        process.exitCode = 1;
+    }
 } finally {
     await browser?.close();
     server?.close();

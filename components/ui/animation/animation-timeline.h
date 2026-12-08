@@ -56,6 +56,12 @@ public:
     [[nodiscard]] std::chrono::steady_clock::time_point GetStart() const noexcept;
 
     /**
+     * @brief Determine the length of all finite traversals, excluding the initial delay.
+     * @return Total playback duration, or no value for an indefinite track.
+     */
+    [[nodiscard]] std::optional<std::chrono::milliseconds> GetDuration() const noexcept;
+
+    /**
      * @brief Query whether the track currently holds its displayed value.
      * @return True while suspended.
      */
@@ -82,8 +88,8 @@ public:
      * @return Eased progress, or no value when the offset exceeds the clock range.
      */
     [[nodiscard]] std::optional<double> Seek(
-        std::chrono::milliseconds             position,
-        std::chrono::steady_clock::time_point now) noexcept;
+        std::chrono::duration<double, std::milli> position,
+        std::chrono::steady_clock::time_point     now) noexcept;
 
     /**
      * @brief Restore the original delay and start playback, even when paused.

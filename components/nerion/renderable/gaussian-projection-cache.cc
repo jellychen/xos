@@ -238,7 +238,8 @@ std::shared_ptr<const Geometry> GaussianProjectionCache::Project(
             }
             range.minimum_ = glm::min(range.minimum_, position);
             range.maximum_ = glm::max(range.maximum_, position);
-            cache.order_[first + range.visible_++] = {depth, static_cast<unsigned>(i)};
+            cache.order_[first + range.visible_++] =
+                Detail::GaussianDepthOrder::Key(depth, static_cast<std::uint32_t>(i));
             cache.projected_[i] = *projected;
         }
         cache.ranges_[block] = range;
@@ -265,11 +266,11 @@ std::shared_ptr<const Geometry> GaussianProjectionCache::Project(
 
     std::shared_ptr<const Geometry> geometry;
     if (totals.visible_) {
-        Detail::ParallelSort(begin, begin + totals.visible_);
+        const auto order = cache.depth_order_.Sort(std::span{cache.order_}.first(totals.visible_));
         std::vector<ProjectedGaussian> sorted(totals.visible_);
         const auto gather = [&](std::size_t first, std::size_t end) {
             for (auto i = first; i < end; ++i) {
-                sorted[i] = cache.projected_[cache.order_[i].second];
+                sorted[i] = cache.projected_[static_cast<std::uint32_t>(order[i])];
             }
         };
         if (totals.visible_ < kBlock) {

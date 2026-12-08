@@ -5,12 +5,10 @@
 
 #include "win32-window.h"
 
-#include "wgl-renderer.h"
-
-#include "d3d-layered-renderer.h"
 #include "layered-surface.h"
 #include "vertical-blank.h"
 #include "win32-accessibility.h"
+#include "win32-gpu-renderer.h"
 
 #include "../../pointer-event.h"
 #include "../../text-input-event.h"
@@ -150,14 +148,13 @@ Win32Window::Win32Window(const WindowOptions& options)
     : Window(options),
       borderless_(options.borderless_ || options.layered_),
       layered_(options.layered_),
+      next_gpu_backend_(options.render_mode_ == RenderMode::GPU
+                            ? Win32GpuBackend::ANGLE_VULKAN : Win32GpuBackend::END),
       resizable_(options.resizable_),
       draggable_window_(options.draggable_),
       min_size_{options.min_width_, options.min_height_},
       max_size_{options.max_width_, options.max_height_} {
-    const bool directGpu = !layered_ && GetRequestedRenderMode() == RenderMode::GPU;
-#if defined(NXR_UI_WINDOWS_D3D)
-    const bool layeredGpu = layered_ && GetRequestedRenderMode() == RenderMode::GPU;
-#endif
+    const bool useGpu = next_gpu_backend_ != Win32GpuBackend::END;
     wheel_settings_.Refresh();
     SetNativeKeyboardFocus(false);
     SetNativeCursor(GetCursor());
@@ -184,11 +181,7 @@ Win32Window::Win32Window(const WindowOptions& options)
                           : borderless_ && !owner ? WS_EX_APPWINDOW
                                                   : 0;
     if (layered_) {
-#if defined(NXR_UI_WINDOWS_D3D)
-        extended |= layeredGpu ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
-#else
-        extended |= WS_EX_LAYERED;
-#endif
+        extended |= useGpu ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED;
     }
     if (options.always_on_top_) {
         extended |= WS_EX_TOPMOST;
@@ -216,20 +209,12 @@ Win32Window::Win32Window(const WindowOptions& options)
         instance,
         this);
     if (handle) {
-        if (directGpu) {
-            gpu_ = std::make_unique<WglRenderer>(handle);
-            if (!gpu_->IsValid()) {
-                gpu_.reset();
-            }
-        }
-#if defined(NXR_UI_WINDOWS_D3D)
-        if (layeredGpu) {
-            layered_gpu_ = std::make_unique<D3dLayeredRenderer>(handle);
-            if (!layered_gpu_->IsValid()) {
+        if (useGpu) {
+            gpu_ = CreateWin32GpuRenderer(handle, layered_, next_gpu_backend_);
+            if (layered_ && !gpu_) {
                 RestoreLayeredBitmap();
             }
         }
-#endif
         if (!options.closable_) {
             if (const auto menu = GetSystemMenu(handle, FALSE)) {
                 EnableMenuItem(menu, SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
@@ -308,7 +293,8 @@ bool Win32Window::PositionNativeToolPopup(Window& owner, const ToolPopupPlacemen
             std::min(placement.size_.width(), 16384.f) * scale,
             std::min(placement.size_.height(), 16384.f) * scale),
         SkRect::MakeLTRB(work.left, work.top, work.right, work.bottom),
-        placement.align_right_);
+        placement.align_right_,
+        placement.beside_);
     if (!result) {
         return false;
     }
@@ -368,8 +354,11 @@ Win32Window::HandleMessage(HWND handle, UINT message, WPARAM wParam, LPARAM lPar
  * @return Native message result.
  */
 LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM lParam) {
-    if (message == WM_CHAR || message == WM_KEYDOWN || message == WM_IME_CHAR ||
-        message == WM_IME_KEYDOWN ||
+    if (message == WM_UNICHAR && wParam == UNICODE_NOCHAR) {
+        return TRUE;
+    }
+    if (message == WM_CHAR || message == WM_UNICHAR || message == WM_KEYDOWN ||
+        message == WM_IME_CHAR || message == WM_IME_KEYDOWN ||
         (message >= WM_IME_STARTCOMPOSITION && message <= WM_IME_COMPOSITION)) {
         if (canceling_composition_ || !HasNativeKeyboardFocus()) {
             return 0;
@@ -496,7 +485,7 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_IME_STARTCOMPOSITION:
         if (editor_enabled_) {
-            pending_surrogate_ = 0;
+            character_input_.Reset();
             ime_session_.Begin();
         }
         break;
@@ -516,11 +505,13 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         break;
     case WM_IME_KEYDOWN:
+        character_input_.Reset();
         if (editor_enabled_) {
             ime_session_.OnImeKey();
         }
         break;
     case WM_KEYDOWN: {
+        character_input_.Reset();
         if (editor_enabled_ && wParam == VK_PROCESSKEY) {
             ime_session_.OnImeKey();
         }
@@ -542,24 +533,12 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         // This is a Unicode HWND. Interpret IMM's character as the UTF-16 unit it supplies.
         [[fallthrough]];
     case WM_CHAR:
-        if (editor_enabled_ && wParam >= 32 && wParam != 127) {
-            // TranslateMessage emits surrogate pairs as two separate UTF-16 messages.
-            const auto unit = static_cast<char16_t>(wParam);
-            if (unit >= 0xd800 && unit <= 0xdbff) {
-                pending_surrogate_ = unit;
-                return 0;
-            }
-            TextInputEvent event;
-            event.type_ = TextInputEvent::Type::COMMIT;
-            if (unit >= 0xdc00 && unit <= 0xdfff) {
-                if (!pending_surrogate_) {
-                    return 0;
-                }
-                event.text_.push_back(pending_surrogate_);
-            }
-            pending_surrogate_ = 0;
-            event.text_.push_back(unit);
-            DispatchTextInput(event);
+    case WM_UNICHAR:
+        if (editor_enabled_) {
+            DispatchCharacter(message, wParam, lParam);
+            return 0;
+        }
+        if (message == WM_UNICHAR) {
             return 0;
         }
         break;
@@ -574,6 +553,13 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         pointer_tracking_ = false;
         DispatchPointerLeave();
         return 0;
+    case kWin32GpuDrawableExposed:
+        if (wParam && gpu_ && gpu_->GetNativeDrawable() == reinterpret_cast<HWND>(wParam) &&
+            !gpu_drawable_exposed_) {
+            gpu_drawable_exposed_ = true;
+            RedrawWindow(handle_, nullptr, nullptr, RDW_INTERNALPAINT | RDW_NOCHILDREN);
+        }
+        return 0;
     case WM_PAINT: {
         const auto              window = handle_;
         PAINTSTRUCT             paint{};
@@ -582,7 +568,10 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             paint_dc_ = previousDc;
             EndPaint(window, &paint);
         });
-        PaintFromNativeCallback(!layered_);
+        // A clipped host can have an empty paint rectangle even when the child needs pixels.
+        const bool exposed = std::exchange(gpu_drawable_exposed_, false) ||
+            (!layered_ && !IsRectEmpty(&paint.rcPaint));
+        PaintFromNativeCallback(exposed);
         return 0;
     }
     case WM_DPICHANGED: {
@@ -646,6 +635,15 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
             }
         }
         return 0;
+    }
+    case WM_CONTEXTMENU: {
+        POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (lParam != -1 && ScreenToClient(handle_, &point)) {
+            DispatchPointer({PointerEvent::Type::CONTEXT_MENU, point.x / metrics_.scale_,
+                             point.y / metrics_.scale_});
+            return 0;
+        }
+        break;
     }
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
@@ -728,10 +726,22 @@ void Win32Window::UpdateMetrics(bool displayChanged) noexcept {
             metrics_.refresh_hz_ = static_cast<float>(mode.dmDisplayFrequency);
         }
     }
-    if (metrics_.pixel_width_ != previous.pixel_width_ ||
-        metrics_.pixel_height_ != previous.pixel_height_ || metrics_.scale_ != previous.scale_) {
+    const bool sizeChanged = metrics_.pixel_width_ != previous.pixel_width_ ||
+        metrics_.pixel_height_ != previous.pixel_height_;
+    if (sizeChanged || metrics_.scale_ != previous.scale_) {
         RequestGeometryFrame();
         if (metrics_.pixel_width_ > 0 && metrics_.pixel_height_ > 0) {
+            if (const auto drawable = sizeChanged && gpu_ ? gpu_->GetNativeDrawable() : nullptr) {
+                // Match the host before its next paint, preserving child visibility and stacking.
+                SetWindowPos(
+                    drawable,
+                    nullptr,
+                    0,
+                    0,
+                    metrics_.pixel_width_,
+                    metrics_.pixel_height_,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             ScheduleNativePaint();
         }
     }
@@ -910,6 +920,33 @@ void Win32Window::SynchronizeEditorFocus() {
 }
 
 /**
+ * @brief Deliver each repeat as a character edit while the original session is active.
+ * @param message Native character message kind.
+ * @param value UTF-16 code unit or UTF-32 scalar.
+ * @param flags Native message flags, including the repeat count.
+ */
+void Win32Window::DispatchCharacter(UINT message, WPARAM value, LPARAM flags) {
+    TextInputEvent event;
+    event.type_ = TextInputEvent::Type::COMMIT;
+    event.text_ = character_input_.Consume(message, value);
+    if (event.text_.empty()) {
+        return;
+    }
+
+    auto       remaining  = std::max<WORD>(1, LOWORD(flags));
+    const auto editor     = editor_focus_session_;
+    const auto generation = ime_session_.GetGeneration();
+    do {
+        // Repeats must obey length and numeric constraints one character at a time.
+        if (!DispatchTextInput(event) || --remaining == 0 || IsClosed() || IsInputBlocked()) {
+            return;
+        }
+        SynchronizeEditorFocus();
+    } while (editor_enabled_ && editor_focus_session_ == editor &&
+             ime_session_.GetGeneration() == generation);
+}
+
+/**
  * @brief Update the Win32 composition and candidate placement from the logical caret.
  * @param state Current input method state.
  */
@@ -920,7 +957,7 @@ void Win32Window::UpdateNativeTextInput(const TextInputState& state) {
     editor_enabled_       = enabled;
     editor_focus_session_ = state.focus_session_;
     if (editorChanged) {
-        pending_surrogate_ = 0;
+        character_input_.Reset();
         ime_session_.RetireEditor();
     }
     if (!enabled && !editorChanged) {
@@ -973,6 +1010,7 @@ bool Win32Window::HandleComposition(LPARAM flags) {
                                         GCS_CURSORPOS | GCS_DELTASTART | GCS_RESULTSTR |
                                         GCS_RESULTCLAUSE | GCS_RESULTREADSTR | GCS_RESULTREADCLAUSE;
     if (!(flags & kCompositionData)) {
+        character_input_.Reset();
         CancelTextComposition();
         return true;
     }
@@ -1002,6 +1040,7 @@ bool Win32Window::HandleComposition(LPARAM flags) {
         return true;
     }
     if ((result && !result->empty()) || marked || cursor >= 0) {
+        character_input_.Reset();
         ime_session_.ObserveText();
     }
     // A missing or empty result must never replace the user's selected text.
@@ -1108,12 +1147,10 @@ sk_sp<SkSurface> Win32Window::CreateSurface(int width, int height) {
     return surface;
 }
 
-#if defined(NXR_UI_WINDOWS_D3D)
 /**
- * @brief Retire a failed composition swap chain and restore per-pixel bitmap presentation.
+ * @brief Restore per-pixel bitmap presentation after the GPU candidates are exhausted.
  */
 void Win32Window::RestoreLayeredBitmap() noexcept {
-    layered_gpu_.reset();
     if (handle_) {
         const auto style = GetWindowLongPtrW(handle_, GWL_EXSTYLE);
         SetWindowLongPtrW(handle_, GWL_EXSTYLE, (style & ~WS_EX_NOREDIRECTIONBITMAP) | WS_EX_LAYERED);
@@ -1129,7 +1166,6 @@ void Win32Window::RestoreLayeredBitmap() noexcept {
         RetryGeometryFrame();
     }
 }
-#endif
 
 /**
  * @brief Acquire the frame backing requested during window creation.
@@ -1137,62 +1173,59 @@ void Win32Window::RestoreLayeredBitmap() noexcept {
  * @return GPU target or CPU bitmap in the configured mode.
  */
 sk_sp<SkSurface> Win32Window::AcquireFrameSurface(WindowMetrics metrics) {
-#if defined(NXR_UI_WINDOWS_D3D)
-    if (layered_gpu_) {
-        if (auto surface = layered_gpu_->Acquire(metrics)) {
-            return surface;
+    if (!gpu_ && next_gpu_backend_ != Win32GpuBackend::END) {
+        gpu_ = CreateWin32GpuRenderer(handle_, layered_, next_gpu_backend_);
+        if (!gpu_ && layered_) {
+            RestoreLayeredBitmap();
+            return nullptr;
         }
-        RestoreLayeredBitmap();
-        return nullptr;
     }
-#endif
     if (gpu_) {
-        if (auto surface = gpu_->Acquire(metrics)) {
+        if (gpu_->IsValid()) {
+            auto surface = gpu_->Acquire(metrics);
+            if (!surface && gpu_->IsValid()) {
+                RequestFrame();
+            }
             return surface;
         }
-        gpu_.reset();
-        // BeginPaint clipped this DC around the GPU child. Acquire a new DC next paint.
-        RetryGeometryFrame();
         return nullptr;
     }
     return Window::AcquireFrameSurface(metrics);
 }
 
 /**
- * @brief Swap the native WGL frame or present a raster through the bitmap transport.
+ * @brief Present a GPU frame or pass raster pixels to the native bitmap transport.
  * @param surface Completed Skia frame.
  * @return True when the native transport accepted the frame.
  */
 bool Win32Window::PresentFrameSurface(SkSurface& surface) {
-    if (!surface.recordingContext()) {
-        return Window::PresentFrameSurface(surface);
+    if (gpu_) {
+        const bool submitted = gpu_->Present(surface);
+        if (!submitted && gpu_->IsValid()) {
+            RequestFrame();
+        }
+        return submitted;
     }
-#if defined(NXR_UI_WINDOWS_D3D)
-    if (layered_gpu_) {
-        return layered_gpu_->Present(surface);
-    }
-#endif
-    return gpu_ && gpu_->Swap(surface);
+    return Window::PresentFrameSurface(surface);
 }
 
 /**
  * @brief Restore the previous graphics context after native bitmap submission.
  */
 void Win32Window::FinishFrameSurface() noexcept {
-#if defined(NXR_UI_WINDOWS_D3D)
-    if (layered_gpu_) {
-        layered_gpu_->Finish();
-        if (!layered_gpu_->IsValid()) {
-            RestoreLayeredBitmap();
-        }
-    }
-#endif
     if (gpu_) {
         gpu_->Finish();
         if (!gpu_->IsValid()) {
-            // The frame has released its surface. Remove the child before asking for GDI paint.
+            // Retire the child before the next WM_PAINT acquires a newly clipped native DC.
             gpu_.reset();
-            RetryGeometryFrame();
+            gpu_drawable_exposed_ = false;
+            if (!IsClosed()) {
+                if (layered_ && next_gpu_backend_ == Win32GpuBackend::END) {
+                    RestoreLayeredBitmap();
+                } else {
+                    RetryGeometryFrame();
+                }
+            }
         }
     }
 }
@@ -1243,9 +1276,6 @@ bool Win32Window::Present(const SkPixmap& pixels) {
 void Win32Window::DestroyNative() noexcept {
     accessibility_.reset();
     gpu_.reset();
-#if defined(NXR_UI_WINDOWS_D3D)
-    layered_gpu_.reset();
-#endif
     composition_.reset();
     ReleaseNativeCursor();
     layered_surface_.reset();

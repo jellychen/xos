@@ -50,11 +50,30 @@ public:
         const AnimationOptions& options) noexcept;
 
     /**
+     * @brief Prepare momentum for an endpoint-only transform tween from two earlier samples.
+     * @param before Matrix just before the previous tween's current position.
+     * @param after Matrix just after that position.
+     * @param interval Time separating the samples as a positive fraction of this tween's duration.
+     * @return Velocity in the transform interpolation's coordinate space.
+     * @pre The tween has a transform endpoint and no keyframes.
+     */
+    [[nodiscard]] AffineInterpolation::Velocity MeasureTransformVelocity(
+        const SkMatrix& before,
+        const SkMatrix& after,
+        double          interval) noexcept;
+
+    /**
      * @brief Merge animated fields into a sample without replacing fields already resolved.
      * @param sample Accumulator receiving only the remaining properties.
      * @param progress Eased endpoint progress or linear keyframe position, as set by GetTiming.
+     * @param velocity Optional initial transform velocity for an interrupted spring.
+     * @param weight Displacement factor at the current time for one unit of initial velocity.
      */
-    void Sample(AnimationPose& sample, double progress) const noexcept;
+    void Sample(
+        AnimationPose&                       sample,
+        double                               progress,
+        const AffineInterpolation::Velocity* velocity = nullptr,
+        double                               weight   = 0) const noexcept;
 
     /**
      * @brief Apply all supplied properties in a single callback on the UI thread.

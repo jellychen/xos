@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <stdexcept>
 
@@ -113,6 +114,17 @@ std::optional<char32_t> ConsumeUtf8(std::string_view& text) noexcept {
  * @return True for valid UTF-8, including the empty string.
  */
 bool IsValidUtf8(std::string_view text) noexcept {
+    constexpr std::uint64_t kHighBits = 0x8080808080808080ULL;
+    while (text.size() >= sizeof(kHighBits)) {
+        // memcpy permits unaligned input and reads only the bytes within the view.
+        std::uint64_t word;
+        std::memcpy(&word, text.data(), sizeof(word));
+        if ((word & kHighBits) != 0) {
+            // Repeated word checks would slow down text with frequent multibyte scalars.
+            break;
+        }
+        text.remove_prefix(sizeof(word));
+    }
     while (!text.empty()) {
         if (!ConsumeUtf8(text)) {
             return false;

@@ -44,12 +44,13 @@
 #include "shader/wide-line.h"
 #include "shadow-program.h"
 #include "wide-line-program.h"
-#include "../../lit-draw.h"
+#include "../../lit-draw-cache.h"
 #include "../../depth-function-index.h"
 #include "../../material-blend-state.h"
 #include "../../material-data-cache.h"
 #include "../../morph-deltas.h"
 #include "../../wireframe-indices.h"
+#include "../../shadow-atlas-cache.h"
 #include "../../shadow-draw.h"
 #include "../../vertex-bytes.h"
 #include "../../wide-line-endpoints.h"
@@ -473,12 +474,28 @@ private:
     /**
      * @brief Fill and bind the active prefix of a native instance allocation.
      * @param draws Consecutive compatible placements in this render pass.
-     * @param shift Subpixel offset for the sample being rendered.
      * @param texture Whether this batch exceeds the uniform block limit.
+     * @param reuseSample Whether the draw range may be repeated in this submission.
      * @param stats Counts of instance bytes retained or uploaded by this submission.
      */
-    void BindMeshInstances(std::span<const XOS::Nerion::Detail::Draw> draws, glm::vec2 shift,
-                           bool texture, MeshInstanceStats& stats);
+    void BindMeshInstances(
+        std::span<const XOS::Nerion::Detail::Draw> draws,
+        bool                                       texture,
+        bool                                       reuseSample,
+        MeshInstanceStats&                         stats);
+
+    /**
+     * @brief Bind the selected instance allocation to its vertex-stage slot.
+     * @param name Native texture or uniform buffer name created for this batch.
+     * @param texture True for the integer texture variant. False for the uniform block.
+     */
+    void BindInstanceStorage(GLuint name, bool texture);
+
+    /**
+     * @brief Poll completion before updating an existing retained instance allocation in place.
+     * @return True when every preceding read of the allocation has completed.
+     */
+    [[nodiscard]] bool CanPatchInstanceStorage() noexcept;
 
     /**
      * @brief Submit a single batch of wide-line instances.
@@ -744,6 +761,23 @@ private:
     std::size_t                          instance_texture_batch_{};
 
     /**
+     * @brief Covers prior reads of retained instance allocations on this context.
+     */
+    GLsync instance_fence_{};
+
+    /**
+     * @brief Cached zero-timeout fence result, polled only on a changed retained batch.
+     */
+    std::optional<bool> instance_storage_idle_;
+
+    /**
+     * @brief Placement count and retained native name of a rigid batch used by earlier samples.
+     * @details The key borrows the draw span only for the current Execute() call.
+     */
+    std::unordered_map<const XOS::Nerion::Detail::Draw*, std::pair<std::size_t, GLuint>>
+        sampled_instance_batches_;
+
+    /**
      * @brief Linked custom programs retained independently of each pass's uniforms.
      */
     std::map<const FullscreenShader*, GlesShaderProgram> custom_programs_;
@@ -762,6 +796,12 @@ private:
      * @brief Reusable depth storage and framebuffer for the current scene light atlas.
      */
     GLuint shadow_texture_{}, shadow_framebuffer_{};
+
+    /**
+     * @brief Rigidity and raster inputs of the depth currently stored in shadow_texture_.
+     */
+    ShadowAtlasCache shadow_depth_cache_;
+
     /**
      * @brief Read the depth atlas with comparisons disabled during blocker search.
      */
@@ -806,9 +846,9 @@ private:
     GLuint morph_buffer_{};
 
     /**
-     * @brief Borrowed pose identities last uploaded into the two private GL blocks this frame.
+     * @brief Borrowed palette and morph identities last uploaded into the private GL blocks.
      */
-    const DrawPose* uploaded_palette_{};
+    const Matrix*   uploaded_palette_{};
     const DrawPose* uploaded_morph_{};
 
     /**
@@ -1305,6 +1345,9 @@ void GlesDevice::Reset() noexcept {
                 api_.gl_delete_textures_(1, &entry.second);
             }
             api_.gl_delete_buffers_(1, &morph_buffer_);
+            if (instance_fence_) {
+                api_.gl_delete_sync_(instance_fence_);
+            }
             api_.gl_delete_buffers_(1, &instance_scratch_.name_);
             for (const auto& block : instance_blocks_) {
                 api_.gl_delete_buffers_(1, &block.name_);
@@ -1422,6 +1465,9 @@ void GlesDevice::Reset() noexcept {
     instance_textures_ = {};
     instance_texture_scratch_ = {};
     instance_texture_batch_ = 0;
+    instance_fence_ = nullptr;
+    instance_storage_idle_.reset();
+    sampled_instance_batches_.clear();
 #if defined(NXR_HAS_SKIA)
     if (skia_) {
         skia_->abandonContext();
@@ -1432,6 +1478,7 @@ void GlesDevice::Reset() noexcept {
     shadow_texture_ = shadow_framebuffer_ = shadow_buffer_ = shadow_depth_sampler_ = 0;
     shadow_size_                                                                   = {};
     shadow_programs_                                                               = {};
+    shadow_depth_cache_.Invalidate();
     lit_programs_                                                                  = {};
     mesh_programs_ = {};
     custom_programs_.clear();
@@ -2200,28 +2247,69 @@ void GlesDevice::DrawGeometry(
 }
 
 /**
+ * @brief Check the previous submission's instance reads without waiting for the GPU.
+ * @return True only when retained storage is no longer referenced by those commands.
+ */
+bool GlesDevice::CanPatchInstanceStorage() noexcept {
+    // Every retained slot is used at most once in this submission, so one poll covers them all.
+    if (!instance_storage_idle_) {
+        const auto status =
+            instance_fence_ ? api_.gl_client_wait_sync_(instance_fence_, 0, 0) : GL_TIMEOUT_EXPIRED;
+        instance_storage_idle_ = status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED;
+    }
+    return *instance_storage_idle_;
+}
+
+/**
+ * @brief Bind the instance stream according to its shader interface.
+ * @param name Native texture or uniform buffer prepared for this batch.
+ * @param texture Whether the vertex shader reads an integer texture.
+ */
+void GlesDevice::BindInstanceStorage(GLuint name, bool texture) {
+    if (texture) {
+        // Use the texture's nearest-only sampling parameters, not an earlier pass's sampler.
+        api_.gl_active_texture_(GL_TEXTURE0 + kInstanceTextureUnit);
+        api_.gl_bind_sampler_(kInstanceTextureUnit, 0);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, name);
+    } else {
+        api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kInstanceBinding, name);
+    }
+}
+
+/**
  * @brief Upload instance transforms without overwriting data still referenced by the GL queue.
  * @param draws Adjacent placements whose raster and material state match.
- * @param shift Current subpixel projection offset.
  * @param texture Whether to bind a texture-backed batch instead of a uniform block.
+ * @param reuseSample Whether the centered draw span can serve consecutive camera samples.
  * @param stats Bytes retained or sent through GLES for this command's instance data.
  */
 void GlesDevice::BindMeshInstances(
     std::span<const XOS::Nerion::Detail::Draw> draws,
-    glm::vec2                                shift,
-    bool                                     texture,
-    MeshInstanceStats&                       stats) {
+    bool                                       texture,
+    bool                                       reuseSample,
+    MeshInstanceStats&                         stats) {
+    const auto liveBytes = draws.size() * sizeof(RasterInstance);
+    if (reuseSample) {
+        const auto known = sampled_instance_batches_.find(draws.data());
+        if (known != sampled_instance_batches_.end() && known->second.first == draws.size()) {
+            // Storage kind follows the count for the lifetime of this GLES context.
+            BindInstanceStorage(known->second.second, texture);
+            stats.reused_bytes_ += liveBytes;
+            return;
+        }
+    }
+
     constexpr std::size_t kRetainedBytes = 8 * 1024 * 1024;
-    const auto blockSize = mesh_instance_capacity_ * sizeof(RasterInstance);
+    const auto            blockSize      = mesh_instance_capacity_ * sizeof(RasterInstance);
     // Keep one bounded store per batch. Beyond the cap the ordinary orphaning path still works.
     const bool retained = texture ? instance_texture_batch_ < instance_textures_.size()
                                   : instance_batch_ < kRetainedBytes / blockSize;
     if (!texture && retained && instance_blocks_.size() == instance_batch_) {
         instance_blocks_.emplace_back();
     }
-    auto& block = texture
-        ? (retained ? instance_textures_[instance_texture_batch_++] : instance_texture_scratch_)
-        : (retained ? instance_blocks_[instance_batch_++] : instance_scratch_);
+    auto&      block   = texture ? (retained ? instance_textures_[instance_texture_batch_++]
+                                             : instance_texture_scratch_)
+                                 : (retained ? instance_blocks_[instance_batch_++] : instance_scratch_);
     const auto rows = (draws.size() + kGlesInstanceRow - 1) / kGlesInstanceRow;
     const auto records = texture ? rows * kGlesInstanceRow : mesh_instance_capacity_;
     // The last texture row is padded with unused records. Growing storage keeps the valid prefix.
@@ -2230,7 +2318,7 @@ void GlesDevice::BindMeshInstances(
     }
     const auto bytes = std::as_writable_bytes(std::span{block.records_});
     std::array<glm::uvec4, morphRecordCapacity> morph;
-    const auto result = PackRasterInstanceBatch(draws, shift, bytes, morph,
+    const auto result = PackRasterInstanceBatch(draws, bytes, morph,
                                                  retained ? block.published_ : 0);
     if (result.influences_) {
         api_.gl_active_texture_(GL_TEXTURE13);
@@ -2241,41 +2329,81 @@ void GlesDevice::BindMeshInstances(
         // The stream now holds a batch, so the next individual draw must refresh its block.
         uploaded_morph_ = nullptr;
     }
-    const auto liveBytes = draws.size() * sizeof(RasterInstance);
+    std::size_t transferred = result.written_bytes_ ? liveBytes : 0;
+    // A larger texture needs new storage even if its previous rows are idle.
+    const bool patch = transferred && retained && block.published_ &&
+                       (!texture || rows <= block.texture_rows_) && CanPatchInstanceStorage();
     if (texture) {
-        api_.gl_active_texture_(GL_TEXTURE0 + kInstanceTextureUnit);
-        api_.gl_bind_sampler_(kInstanceTextureUnit, 0);
-        if (!block.name_) {
+        const bool allocateName = !block.name_;
+        if (allocateName) {
             api_.gl_gen_textures_(1, &block.name_);
-            api_.gl_bind_texture_(GL_TEXTURE_2D, block.name_);
+        }
+        BindInstanceStorage(block.name_, true);
+        if (allocateName) {
             // Integer textures are complete only with nearest filtering on this single level.
             api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             api_.gl_tex_parameteri_(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        } else {
-            api_.gl_bind_texture_(GL_TEXTURE_2D, block.name_);
         }
-        if (result.modified_) {
-            // Redefine the image only on a write. Earlier queued draws retain their old contents.
-            api_.gl_tex_image2_d_(GL_TEXTURE_2D, 0, GL_RGBA32UI, kGlesInstanceWidth,
-                static_cast<GLsizei>(rows), 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT, bytes.data());
+        if (patch) {
+            // Each texture row contains whole records. Include the two bordering rows so the
+            // update is one contiguous transfer in the integer texture's native format.
+            const auto firstRow = result.first_changed_ / kGlesInstanceRow;
+            const auto endRow   = (result.end_changed_ + kGlesInstanceRow - 1) / kGlesInstanceRow;
+            const auto firstRecord = firstRow * kGlesInstanceRow;
+            api_.gl_tex_sub_image2_d_(
+                GL_TEXTURE_2D,
+                0,
+                0,
+                static_cast<GLint>(firstRow),
+                kGlesInstanceWidth,
+                static_cast<GLsizei>(endRow - firstRow),
+                GL_RGBA_INTEGER,
+                GL_UNSIGNED_INT,
+                bytes.data() + firstRecord * sizeof(RasterInstance));
+            transferred = (std::min(draws.size(), endRow * kGlesInstanceRow) - firstRecord) *
+                          sizeof(RasterInstance);
+        } else if (transferred) {
+            // Redefinition lets earlier queued draws finish with their existing texture storage.
+            api_.gl_tex_image2_d_(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA32UI,
+                kGlesInstanceWidth,
+                static_cast<GLsizei>(rows),
+                0,
+                GL_RGBA_INTEGER,
+                GL_UNSIGNED_INT,
+                bytes.data());
+            block.texture_rows_ = rows;
         }
     } else {
         if (!block.name_) {
             api_.gl_gen_buffers_(1, &block.name_);
         }
-        if (result.modified_) {
-            // Orphan data on change, preserving full uniform block addressing for the new draw.
+        if (patch) {
+            // Update only the changed records when the preceding consumer is finished.
+            const auto offset = result.first_changed_ * sizeof(RasterInstance);
+            transferred = (result.end_changed_ - result.first_changed_) * sizeof(RasterInstance);
+            api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, block.name_);
+            api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, offset, transferred, bytes.data() + offset);
+        } else if (transferred) {
+            // Orphan busy storage while preserving full uniform block addressing.
             api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, block.name_);
             api_.gl_buffer_data_(GL_UNIFORM_BUFFER, blockSize, nullptr, GL_STREAM_DRAW);
             api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, liveBytes, bytes.data());
         }
-        api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, kInstanceBinding, block.name_);
+        BindInstanceStorage(block.name_, false);
     }
-    if (result.modified_) {
-        block.published_      = draws.size();
-        stats.uploaded_bytes_ += liveBytes;
-    } else {
-        stats.reused_bytes_ += liveBytes;
+    if (transferred) {
+        block.published_ = draws.size();
+    }
+    stats.uploaded_bytes_ += transferred;
+    stats.reused_bytes_ += liveBytes - transferred;
+    if (reuseSample && retained && !result.influences_) {
+        // Scratch allocations can be reused by the next unrelated batch. Publish only retained
+        // rigid storage, whose name and contents stay valid for every remaining sample.
+        sampled_instance_batches_.insert_or_assign(
+            draws.data(), std::pair{draws.size(), block.name_});
     }
 }
 
@@ -2397,10 +2525,10 @@ void GlesDevice::DrawGaussians(const XOS::Nerion::Detail::Draw& draw, glm::vec2 
 void GlesDevice::BindSkin(GLint location, const XOS::Nerion::Detail::Draw& item) {
     const auto palette = item.Palette();
     api_.gl_uniform1i_(location, !palette.empty());
-    if (!palette.empty() && uploaded_palette_ != item.pose_.get()) {
+    if (!palette.empty() && uploaded_palette_ != palette.data()) {
         api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, palette_buffer_);
         api_.gl_buffer_sub_data_(GL_UNIFORM_BUFFER, 0, palette.size_bytes(), palette.data());
-        uploaded_palette_ = item.pose_.get();
+        uploaded_palette_ = palette.data();
     }
 }
 
@@ -2574,6 +2702,10 @@ const GlesMeshProgram& GlesDevice::MeshProgram(
             api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
     }
     program.transform_       = api_.gl_get_uniform_location_(program.name_, "transform");
+    if (instanced) {
+        program.instance_clip_shift_ =
+            api_.gl_get_uniform_location_(program.name_, "instanceClipShift");
+    }
     program.tint_            = api_.gl_get_uniform_location_(program.name_, "tint");
     program.alpha_threshold_ = api_.gl_get_uniform_location_(program.name_, "alphaThreshold");
     program.no_fog_          = api_.gl_get_uniform_location_(program.name_, "noFog");
@@ -2663,6 +2795,10 @@ const GlesLitProgram& GlesDevice::LitProgram(
             api_.gl_get_uniform_block_index_(program.name_, "MeshInstances"), kInstanceBinding);
     }
     program.transform_ = api_.gl_get_uniform_location_(program.name_, "transform");
+    if (instanced) {
+        program.instance_clip_shift_ =
+            api_.gl_get_uniform_location_(program.name_, "instanceClipShift");
+    }
     program.model_     = api_.gl_get_uniform_location_(program.name_, "model");
     program.normal_    = api_.gl_get_uniform_location_(program.name_, "normalMatrix");
     program.material_  = api_.gl_get_uniform_location_(
@@ -2780,10 +2916,21 @@ const GlesShadowProgram& GlesDevice::ShadowProgram(bool alphaMask, bool clipped)
  * @param plan Compiled pass plan to execute.
  */
 void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
-    PrepareShadowAtlas(plan.Extent());
+    // The EGL context orders the depth writes before later atlas reads. Sampling uniforms
+    // still follow the current view even when its light-space depth can be kept.
+    const bool reuse = shadow_depth_cache_.MatchOrRemember(frame, plan);
     api_.gl_bind_buffer_(GL_UNIFORM_BUFFER, shadow_buffer_);
     api_.gl_buffer_data_(
         GL_UNIFORM_BUFFER, sizeof(plan.uniforms_), &plan.uniforms_, GL_STREAM_DRAW);
+    if (reuse) {
+        api_.gl_active_texture_(GL_TEXTURE11);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+        api_.gl_active_texture_(GL_TEXTURE12);
+        api_.gl_bind_texture_(GL_TEXTURE_2D, shadow_texture_);
+        api_.gl_active_texture_(GL_TEXTURE0);
+        return;
+    }
+    PrepareShadowAtlas(plan.Extent());
     api_.gl_disable_(GL_SCISSOR_TEST);
     api_.gl_disable_(GL_BLEND);
     api_.gl_enable_(GL_DEPTH_TEST);
@@ -2792,26 +2939,38 @@ void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
     api_.gl_clear_depthf_(1);
     api_.gl_clear_(GL_DEPTH_BUFFER_BIT);
     api_.gl_bind_vertex_array_(vao_);
-    GLuint vertexBuffer   = 0;
-    GLuint elementBuffer  = 0;
-    GLuint currentProgram = 0;
-    GLenum selectedCull   = GL_BACK;
-    GLenum winding        = GL_NONE;
-    bool   cullEnabled    = false;
-    std::optional<unsigned> boundClipping;
+    // Each shadow program keeps its uniforms until another caster supplies new values.
+    const XOS::Nerion::Detail::Draw* previousCaster = nullptr;
+    GLuint                           vertexBuffer   = 0;
+    GLuint                           elementBuffer  = 0;
+    GLuint                           currentProgram = 0;
+    GLenum                           selectedCull   = GL_BACK;
+    GLenum                           winding        = GL_NONE;
+    bool                             cullEnabled    = false;
+    std::optional<unsigned>          boundClipping;
+    // Adjacent casters can land in the same atlas tile after cube-face culling.
+    auto       boundTile = plan.faces_;
+    const auto SetTile   = [&](unsigned face) {
+        if (boundTile != face) {
+            const auto tile = plan.Tile(face);
+            api_.gl_viewport_(tile.x_, tile.y_, tile.width_, tile.height_);
+            boundTile = face;
+        }
+    };
     for (std::size_t caster = 0; caster < plan.casters_.size(); ++caster) {
         const auto&      item = frame.draws_[plan.casters_[caster]];
         const ShadowDraw shadow{item};
-        const bool       clipped = plan.Clipping(caster) != 0;
-        const auto&      program = ShadowProgram(shadow.alpha_mask_, clipped);
-        if (program.name_ != currentProgram) {
+        const bool       clipped        = plan.Clipping(caster) != 0;
+        const auto&      program        = ShadowProgram(shadow.alpha_mask_, clipped);
+        const bool       programChanged = program.name_ != currentProgram;
+        const bool sameGeometry = previousCaster && previousCaster->geometry_ == item.geometry_;
+        if (programChanged) {
             api_.gl_use_program_(program.name_);
             currentProgram = program.name_;
         }
-        const auto buffer = Buffer(item.geometry_);
-        if (buffer != vertexBuffer) {
-            BindVertexStreams(buffer, *item.geometry_);
-            vertexBuffer = buffer;
+        if (!sameGeometry) {
+            vertexBuffer = Buffer(item.geometry_);
+            BindVertexStreams(vertexBuffer, *item.geometry_);
         }
         const GLenum cull = GlesCulledFace(shadow.side_);
         // Casters share an atlas and can change face policy without changing their shader.
@@ -2835,33 +2994,39 @@ void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
                 winding = front;
             }
         }
-        BindSkin(program.skinned_, item);
-        BindMorph(program.morph_count_, item);
-        api_.gl_active_texture_(GL_TEXTURE6);
-        api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.displacement_map_));
-        api_.gl_uniform4fv_(program.displacement_, 1, glm::value_ptr(shadow.height_));
-        const bool secondaryUvs   = !item.geometry_->SecondaryUvs().empty();
-        const auto baseUv         = PackTextureUv(item.Material().map_, secondaryUvs);
-        const auto displacementUv = PackTextureUv(shadow.displacement_map_, secondaryUvs);
-        api_.gl_uniform4fv_(program.base_uv_, 2, glm::value_ptr(baseUv.front()));
-        api_.gl_uniform4fv_(program.displacement_uv_, 2, glm::value_ptr(displacementUv.front()));
-        if (shadow.alpha_mask_) {
-            api_.gl_active_texture_(GL_TEXTURE0);
-            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(item.Material().map_));
-            const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0.0f};
-            api_.gl_uniform4fv_(program.coverage_, 1, glm::value_ptr(coverage));
-            if (shadow.alpha_map_) {
-                const auto alphaUv = PackTextureUv(shadow.alpha_map_, secondaryUvs);
-                api_.gl_uniform4fv_(program.alpha_uv_, 2, glm::value_ptr(alphaUv.front()));
-                api_.gl_active_texture_(GL_TEXTURE4);
-                api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.alpha_map_));
+        // The morph atlas is addressed by the current geometry, even when the pose is shared.
+        if (programChanged || !sameGeometry || previousCaster->pose_ != item.pose_) {
+            BindSkin(program.skinned_, item);
+            BindMorph(program.morph_count_, item);
+        }
+        // Coverage and displacement are fixed by the immutable material and its available UVs.
+        if (programChanged || !sameGeometry || !previousCaster->material_.Shares(item.material_)) {
+            api_.gl_active_texture_(GL_TEXTURE6);
+            api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.displacement_map_));
+            api_.gl_uniform4fv_(program.displacement_, 1, glm::value_ptr(shadow.height_));
+            const bool secondaryUvs   = !item.geometry_->SecondaryUvs().empty();
+            const auto baseUv         = PackTextureUv(item.Material().map_, secondaryUvs);
+            const auto displacementUv = PackTextureUv(shadow.displacement_map_, secondaryUvs);
+            api_.gl_uniform4fv_(program.base_uv_, 2, glm::value_ptr(baseUv.front()));
+            api_.gl_uniform4fv_(
+                program.displacement_uv_, 2, glm::value_ptr(displacementUv.front()));
+            if (shadow.alpha_mask_) {
+                api_.gl_active_texture_(GL_TEXTURE0);
+                api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(item.Material().map_));
+                const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0.0f};
+                api_.gl_uniform4fv_(program.coverage_, 1, glm::value_ptr(coverage));
+                if (shadow.alpha_map_) {
+                    const auto alphaUv = PackTextureUv(shadow.alpha_map_, secondaryUvs);
+                    api_.gl_uniform4fv_(program.alpha_uv_, 2, glm::value_ptr(alphaUv.front()));
+                    api_.gl_active_texture_(GL_TEXTURE4);
+                    api_.gl_bind_texture_(GL_TEXTURE_2D, GetTexture(shadow.alpha_map_));
+                }
             }
         }
-        // Use each light's atlas tile as both viewport and scissor so depth writes cannot change
-        // adjacent faces.
-        for (unsigned face = 0; face < plan.faces_; ++face) {
-            const auto tile = plan.Tile(face);
-            api_.gl_viewport_(tile.x_, tile.y_, tile.width_, tile.height_);
+        previousCaster = &item;
+        // Relevant faces share the caster's bindings while selecting their own atlas tile.
+        plan.ForEachCasterFace(caster, [&](unsigned face, bool) {
+            SetTile(face);
             const auto clipping = plan.Clipping(caster, face);
             if ((shadow.alpha_mask_ || clipped) && boundClipping != clipping) {
                 BindClipping(frame.RasterState(clipping));
@@ -2869,8 +3034,8 @@ void GlesDevice::DrawShadows(const Frame& frame, const ShadowPlan& plan) {
             }
             const Matrix transform = plan.uniforms_.transforms_[face] * item.model_;
             api_.gl_uniform_matrix4fv_(program.transform_, 1, GL_FALSE, glm::value_ptr(transform));
-            DrawGeometry(buffer, item, elementBuffer);
-        }
+            DrawGeometry(vertexBuffer, item, elementBuffer);
+        });
     }
     api_.gl_disable_(GL_CULL_FACE);
     api_.gl_cull_face_(GL_BACK);
@@ -3063,8 +3228,9 @@ void GlesDevice::DrawScene(
     api_.gl_bind_buffer_base_(GL_UNIFORM_BUFFER, 0, lighting_buffer_);
 
     // Cache pipeline selection and activate the refraction source only for lit draws.
-    GLuint currentProgram = 0;
-    bool   lightingBound  = false;
+    GLuint       currentProgram = 0;
+    bool         lightingBound  = false;
+    LitDrawCache packedLit;
     // execute() enters drawing with culling disabled; each scene restores that state.
     GLenum frontWinding  = 0;
     GLenum culledFace    = GL_NONE;
@@ -3156,8 +3322,10 @@ void GlesDevice::DrawScene(
         }
         setCull(culled);
     };
-    // Previously bound vertex buffer within this scene pass.
-    GLuint lastBuffer = 0;
+    // The mesh VAO retains attribute bindings across points, wide lines and Gaussian draws,
+    // which restore it after working on their own VAOs.
+    const Geometry* boundGeometry = nullptr;
+    GLuint          lastBuffer    = 0;
     // Previously bound element buffer for an indexed draw in this pass.
     GLuint lastElementBuffer = 0;
     // Preserve the compositor's opaque, glass and translucent sequence when switching native shader
@@ -3366,38 +3534,56 @@ void GlesDevice::DrawScene(
             currentProgram = program.name_;
             continue;
         }
-        // GPU buffer containing the current mesh's triangle list.
-        const auto name = Buffer(item.geometry_);
-        if (name != lastBuffer) {
-            BindVertexStreams(name, *item.geometry_);
-            lastBuffer = name;
+        // Avoid probing the resource cache when this mesh already supplies the bound streams.
+        if (boundGeometry != item.geometry_.get()) {
+            boundGeometry = item.geometry_.get();
+            lastBuffer    = Buffer(item.geometry_);
+            BindVertexStreams(lastBuffer, *boundGeometry);
         }
+        const auto name = lastBuffer;
         // Cache the advanced program only when a coated material becomes visible.
         const auto* standard = item.Material().Standard();
         const bool  coated   = standard && standard->clearcoat_ > 0;
         const auto candidates = std::span{frame.draws_}.subspan(index, end - index);
+        const auto sampled = pass.reuse_sample_instances_
+            ? sampled_instance_batches_.find(candidates.data()) : sampled_instance_batches_.end();
+        // Retained rigid batches keep their raster compatibility across subpixel samples.
         const auto instanceCount =
-            RasterInstanceCount(candidates, kGlesLargeMeshInstances, morphRecordCapacity);
+            sampled != sampled_instance_batches_.end() && sampled->second.first <= candidates.size()
+                ? sampled->second.first
+                : RasterInstanceCount(candidates, kGlesLargeMeshInstances, morphRecordCapacity);
         const bool instanced = instanceCount > 1;
         // Keep short runs in uniform memory. Longer runs amortize material and draw state once.
         const bool instanceTexture = instanceCount > mesh_instance_capacity_;
-        const bool normalOutput = item.UsesUntexturedNormalOutput(
+        const bool normalOutput    = item.UsesUntexturedNormalOutput(
             ambientGuides, !instanced && (!item.Palette().empty() || !item.Morph().empty()));
         const auto* lit =
             item.Material().UsesSurfaceShader()
                 ? &LitProgram(
                       &item.Material(), ambientGuides, instanced, instanceTexture, normalOutput)
                 : nullptr;
-        const auto* basic = lit ? nullptr : &MeshProgram(
-            ambientGuides, item.reflection_depth_.has_value(), instanced, instanceTexture);
+        const auto*  basic   = lit ? nullptr
+                                   : &MeshProgram(
+                                      ambientGuides,
+                                      item.reflection_depth_.has_value(),
+                                      instanced,
+                                      instanceTexture);
         const GLuint program = lit ? lit->name_ : basic->name_;
         if (program != currentProgram) {
             api_.gl_use_program_(program);
             currentProgram = program;
+            if (instanced) {
+                // Sample offsets belong to this draw range, independent of retained instances.
+                const auto location = lit ? lit->instance_clip_shift_ : basic->instance_clip_shift_;
+                api_.gl_uniform2f_(location, pass.clip_shift_.x, pass.clip_shift_.y);
+            }
         }
         if (instanced) {
-            BindMeshInstances(candidates.first(instanceCount), pass.clip_shift_, instanceTexture,
-                              frame.mesh_instance_stats_);
+            BindMeshInstances(
+                candidates.first(instanceCount),
+                instanceTexture,
+                pass.reuse_sample_instances_,
+                frame.mesh_instance_stats_);
         } else if (!normalOutput) {
             BindSkin(lit ? lit->skinned_ : basic->skinned_, item);
             BindMorph(lit ? lit->morph_count_ : basic->morph_count_, item);
@@ -3425,18 +3611,18 @@ void GlesDevice::DrawScene(
                 }
                 lightingBound = true;
             }
-            LitDraw settings{item};
+            auto& settings = packedLit.Prepare(item);
             if (instanced) {
-                settings.parameters_[0] = {1, 1, 1, settings.parameters_[0].w};
+                settings.UseInstanceTint();
             }
-            if (settings.parameters_[5].y == 0) {
-                settings.parameters_[5].y = pass.shadows_ && item.receive_shadow_ ? 1.0f : 0.0f;
-            }
+            settings.SetShadowReception(pass.shadows_ && item.receive_shadow_);
             mirrored = settings.normal_matrix_[3][3] < 0;
-            api_.gl_uniform4fv_(
-                lit->material_,
-                settings.parameters_.size(),
-                glm::value_ptr(settings.parameters_[0]));
+            if (lit->bound_material_.Update(settings.parameters_)) {
+                api_.gl_uniform4fv_(
+                    lit->material_,
+                    settings.parameters_.size(),
+                    glm::value_ptr(settings.parameters_[0]));
+            }
             api_.gl_uniform_matrix4fv_(
                 lit->transform_, 1, GL_FALSE,
                 glm::value_ptr(ShiftClip(item.transform_, pass.clip_shift_)));
@@ -3447,7 +3633,7 @@ void GlesDevice::DrawScene(
                 bindMap(slot, settings.Map(slot));
             }
             // The data texture borrows the BRDF unit while the lookup is read from its UBO.
-            const auto& data = material_data_.Get(settings.material_data_);
+            const auto& data = packedLit.DataTexture(material_data_);
             bindMap(5, data ? data : SpecularIntegration());
             bindMap(6, settings.displacement_map_);
             // The cached unit alternates between the view irradiance atlas and authored cubes.
@@ -3848,6 +4034,8 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
     uploaded_morph_   = nullptr;
     instance_batch_   = 0;
     instance_texture_batch_ = 0;
+    instance_storage_idle_.reset();
+    sampled_instance_batches_.clear();
     bool drawsAmbient = false;
     for (const auto& operation : frame.passes_) {
         const auto* draw = std::get_if<DrawPass>(&operation);
@@ -3988,7 +4176,7 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
                 conversion->transform_.exposure_,
                 static_cast<float>(conversion->transform_.tone_mapping_),
                 conversion->transform_.srgb_ ? 1.0f : 0.0f,
-                0.0f);
+                conversion->decode_srgb_ ? 1.0f : 0.0f);
             api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             if (!bokeh_program_) {
@@ -4252,12 +4440,21 @@ void GlesDevice::Execute(const Frame& frame, bool offscreen) try {
     if (drawsAmbient) {
         ambient_.EndFrame();
     }
+    // Publish one completion point after the last read of any retained instance allocation.
+    // Reading unchanged data also extends its lifetime into this submission.
+    if (instance_batch_ || instance_texture_batch_) {
+        if (instance_fence_) {
+            api_.gl_delete_sync_(instance_fence_);
+        }
+        instance_fence_ = api_.gl_fence_sync_(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
     if (const auto error = api_.gl_get_error_(); error != GL_NO_ERROR) {
         throw std::runtime_error(
             "Executing GLES frame failed (GL error " + std::to_string(error) + ")");
     }
 } catch (...) {
-    // A failed allocation or write can leave the device's retained block behind its CPU copy.
+    // A failed command stream can leave the retained depth or instance buffers incomplete.
+    shadow_depth_cache_.Invalidate();
     for (auto& block : instance_blocks_) {
         block.published_ = 0;
     }
@@ -4287,6 +4484,8 @@ PresentResult GlesDevice::Present(const Frame& frame) {
         timer_->End(true);
     }
     if (!api_.egl_swap_buffers_(display_, window_)) {
+        // The swap can surface a context failure after GL reports successful command encoding.
+        shadow_depth_cache_.Invalidate();
         throw EglError(api_, "Presenting the GLES window");
     }
     return {FrameStatus::RENDERED};

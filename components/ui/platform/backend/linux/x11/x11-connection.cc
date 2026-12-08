@@ -18,6 +18,7 @@
 #include <EGL/eglext.h>
 #include <xcb/present.h>
 #include <X11/Xlib-xcb.h>
+#include <X11/Xresource.h>
 #include <xcb/randr.h>
 
 #include <algorithm>
@@ -73,26 +74,33 @@ float ReadScale(const X11Connection& connection) {
     const auto resource = xcb_get_property(
         connection.connection_,
         false,
-        connection.screen_->root,
-        connection.GetAtom("RESOURCE_MANAGER"),
+        RootWindow(connection.display_, 0),
+        XCB_ATOM_RESOURCE_MANAGER,
         XCB_ATOM_STRING,
         0,
         32768);
     const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
         xcb_get_property_reply(connection.connection_, resource, nullptr), std::free);
-    if (!reply) {
+    if (!reply || reply->type != XCB_ATOM_STRING || reply->format != 8) {
         return 1;
     }
-    const std::string_view values(
+    const std::string values(
         static_cast<const char*>(xcb_get_property_value(reply.get())),
         xcb_get_property_value_length(reply.get()));
-    const auto key = values.find("Xft.dpi:");
-    if (key == std::string_view::npos) {
+    const std::unique_ptr<std::remove_pointer_t<XrmDatabase>, decltype(&XrmDestroyDatabase)>
+        database(XrmGetStringDatabase(values.c_str()), XrmDestroyDatabase);
+    XrmValue value{};
+    char*    type = nullptr;
+    if (!database || !XrmGetResource(database.get(), "Xft.dpi", "Xft.Dpi", &type, &value) ||
+        !value.addr) {
         return 1;
     }
-    const std::string value(values.substr(key + std::string_view("Xft.dpi:").size(), 24));
-    const auto        dpi = std::strtof(value.c_str(), nullptr);
-    return dpi >= 48 && dpi <= 768 ? dpi / 96.f : 1.f;
+    char*      end = nullptr;
+    const auto dpi = std::strtof(value.addr, &end);
+    if (end) {
+        end += std::strspn(end, " \t\r\n");
+    }
+    return end && !*end && dpi >= 48 && dpi <= 768 ? dpi / 96.f : 1.f;
 }
 
 /**
@@ -123,7 +131,13 @@ float GetModeRate(const xcb_randr_mode_info_t& mode) {
  * @param screen Borrowed setup screen.
  */
 X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb_screen_t* screen)
-    : display_(display), connection_(connection), screen_(screen), scale_(ReadScale(*this)) {
+    : display_(display), connection_(connection), screen_(screen) {
+    // RESOURCE_MANAGER is shared on screen zero and can change after all windows are mapped.
+    constexpr std::uint32_t kResourceEvents = XCB_EVENT_MASK_PROPERTY_CHANGE;
+    xcb_change_window_attributes(
+        connection_, RootWindow(display_, 0), XCB_CW_EVENT_MASK, &kResourceEvents);
+    XrmInitialize();
+    scale_ = ReadScale(*this);
     XSetLocaleModifiers("");
     input_method_ = XOpenIM(display_, nullptr, nullptr, nullptr);
     if (input_method_) {
@@ -164,9 +178,7 @@ X11Connection::X11Connection(Display* display, xcb_connection_t* connection, xcb
  * @brief Close the XCB file descriptor and release its setup data.
  */
 X11Connection::~X11Connection() {
-    if (egl_display_ != EGL_NO_DISPLAY) {
-        eglTerminate(egl_display_);
-    }
+    egl_displays_.Close();
     clipboard_.reset();
     if (input_method_) {
         XCloseIM(input_method_);
@@ -286,19 +298,11 @@ bool X11Connection::SelectPointerInput(xcb_window_t window) {
 
 /**
  * @brief Open the X11 EGL platform on the same screen and lifetime as the XCB windows.
- * @return Initialized EGL display or EGL_NO_DISPLAY for the offscreen fallback.
+ * @param angle True for the ANGLE provider, false for linked EGL.
+ * @return Initialized EGL display and its driver, or empty when unavailable.
  */
-EGLDisplay X11Connection::GetEglDisplay() noexcept {
-    if (!egl_probed_) {
-        egl_probed_ = true;
-        const EGLAttrib attributes[]{
-            EGL_PLATFORM_X11_SCREEN_KHR, DefaultScreen(display_), EGL_NONE};
-        const auto display = eglGetPlatformDisplay(EGL_PLATFORM_X11_KHR, display_, attributes);
-        if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
-            egl_display_ = display;
-        }
-    }
-    return egl_display_;
+EglDisplay X11Connection::GetEglDisplay(bool angle) {
+    return egl_displays_.Get(EGL_PLATFORM_X11_KHR, display_, angle, DefaultScreen(display_));
 }
 
 /**
@@ -455,6 +459,11 @@ void X11Connection::Dispatch(XEvent& event) {
         RefreshScreens();
         return;
     }
+    if (event.type == PropertyNotify && event.xproperty.window == RootWindow(display_, 0) &&
+        event.xproperty.atom == XCB_ATOM_RESOURCE_MANAGER) {
+        UpdateScale();
+        return;
+    }
     xcb_window_t xid = static_cast<xcb_window_t>(event.xany.window);
     switch (event.type) {
     case ConfigureNotify: xid = static_cast<xcb_window_t>(event.xconfigure.window); break;
@@ -464,6 +473,25 @@ void X11Connection::Dispatch(XEvent& event) {
     }
     if (const auto window = FindWindow(xid)) {
         window->Dispatch(event);
+    }
+}
+
+/**
+ * @brief Apply a desktop DPI change to screen snapshots and every live X11 window.
+ */
+void X11Connection::UpdateScale() {
+    const auto scale = ReadScale(*this);
+    if (scale == scale_) {
+        return;
+    }
+    scale_ = scale;
+    for (auto& screen : screens_) {
+        screen.scale_ = scale;
+    }
+    for (const auto& [xid, entry] : windows_) {
+        if (const auto window = entry.lock()) {
+            window->UpdateScale(scale);
+        }
     }
 }
 

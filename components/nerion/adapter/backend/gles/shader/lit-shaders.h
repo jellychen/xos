@@ -75,7 +75,7 @@ void main() {
     vec3 localTangent = tangent.xyz;
 #ifdef NXR_MESH_INSTANCES
     NxrRasterInstance instance = NxrLoadInstance(gl_InstanceID, true);
-    mat4 transform = instance.transform;
+    mat4 transform = NxrInstanceClip(instance.transform);
     mat4 model = instance.model;
     mat4 normalMatrix = instance.normal;
     interpolatedColor = vertexColor;
@@ -217,6 +217,7 @@ precision highp sampler2DShadow;
     source += "#define NXR_MAX_LIGHTS " + std::to_string(SceneLighting::capacity_) + '\n';
     source += "#define NXR_SHADOW_FACES " + std::to_string(ShadowUniforms::capacity_) + '\n';
     source.append("#define NXR_FOG_BOTTOM_UP\n")
+        .append("#define NXR_MULTISAMPLE_SRGB\n")
         .append(fogShading)
         .append(sceneRasterShading)
         .append("layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n")
@@ -292,14 +293,50 @@ layout(location=2) out uvec4 guideResponse;
         .append(kDepthMaterialShading)
         .append(kSpriteShading)
         .append(R"glsl(
+void NxrDiscardHardClip(vec4 position, NxrRasterClipping clipping) {
+    int count = int(clipping.viewport.z);
+    int intersection = int(clipping.viewport.w);
+    bool outsideIntersection = count > intersection;
+    // ANGLE's Desktop OpenGL path can lose a discard driven by dynamically indexed
+    // clipping planes in the full surface shader. Keep every plane access constant.
+#define NXR_TEST_PLANE(i) \
+    if (i < count) { \
+        float distance = dot(clipping.planes[i], position); \
+        if (i < intersection && distance < 0.0) { discard; } \
+        if (i >= intersection && distance >= 0.0) { outsideIntersection = false; } \
+    }
+    NXR_TEST_PLANE(0)
+    NXR_TEST_PLANE(1)
+    NXR_TEST_PLANE(2)
+    NXR_TEST_PLANE(3)
+    NXR_TEST_PLANE(4)
+    NXR_TEST_PLANE(5)
+    NXR_TEST_PLANE(6)
+    NXR_TEST_PLANE(7)
+#undef NXR_TEST_PLANE
+    if (outsideIntersection) {
+        discard;
+    }
+}
+
 void main() {
     vec2 uv = texcoord;
     float face = gl_FrontFacing ? 1.0 : -1.0;
     bool alphaToCoverage = rasterMaterial.coverage.x > 0.0;
-    float clipCoverage = NxrCameraCoverage(
-        gl_FragCoord, lighting.raster.clipping, rasterMaterial.clipping, alphaToCoverage);
-    if (clipCoverage == 0.0) {
-        discard;
+    float clipCoverage = 1.0;
+    if (alphaToCoverage) {
+        clipCoverage = NxrCameraCoverage(
+            gl_FragCoord, lighting.raster.clipping, rasterMaterial.clipping, true);
+        if (clipCoverage == 0.0) {
+            discard;
+        }
+    } else if (lighting.raster.clipping.viewport.z != 0.0 ||
+               rasterMaterial.clipping.viewport.z != 0.0) {
+        vec4 position = NxrClipFromRaster(gl_FragCoord, lighting.raster.clipping);
+        NxrDiscardHardClip(position, lighting.raster.clipping);
+        // Local equations use the undisplaced camera sample and undo its clip-space jitter.
+        position.xy -= position.w * lighting.raster.clipping.rasterOffset.zw;
+        NxrDiscardHardClip(position, rasterMaterial.clipping);
     }
 )glsl");
     return source.append(litShadingBody).append("}\n");

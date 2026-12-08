@@ -49,15 +49,48 @@ void InstanceBoundsIndex::Invalidate(std::size_t index) noexcept {
 }
 
 /**
- * @brief Synchronize publication of the last edit's bounds before readers access the tree.
+ * @brief Publish active subtrees before readers access their immutable bounds.
  * @param instances All allocated slots in original order.
- * @return Stable bounds for the current unmodified placement source.
+ * @param activeCount Number of placements in the queried prefix.
+ * @return Stable heap-order bounds for the complete subtrees in the prefix.
  */
 std::span<const InstanceTransformBounds> InstanceBoundsIndex::Resolve(
-    std::span<const MeshInstance> instances) const {
+    std::span<const MeshInstance> instances,
+    std::size_t                   activeCount) const {
     const std::lock_guard lock{mutex_};
-    Refresh(1, 0, Width(), instances);
+    RefreshPrefix(1, 0, Width(), instances, activeCount);
     return tree_;
+}
+
+/**
+ * @brief Refresh complete active subtrees without visiting any inactive matrices.
+ * @param index Heap-order node index.
+ * @param first First authored slot in the subtree.
+ * @param width Width of the subtree including any padding.
+ * @param instances All allocated placements, stable throughout collection.
+ * @param activeCount End of the real slot prefix being rendered.
+ */
+void InstanceBoundsIndex::RefreshPrefix(
+    std::size_t                   index,
+    std::size_t                   first,
+    std::size_t                   width,
+    std::span<const MeshInstance> instances,
+    std::size_t                   activeCount) const noexcept {
+    if (first >= activeCount || !tree_[index].dirty_) {
+        return;
+    }
+    if (std::min(first + width, instances.size()) <= activeCount) {
+        Refresh(index, first, width, instances);
+        return;
+    }
+    // Do not publish a partial leaf as a bound for the full leaf. The culler will test its
+    // remaining active slots directly, leaving the full leaf available to other readers.
+    if (width > leaf_capacity_) {
+        const auto half = width / 2;
+        const auto left = 2 * index;
+        RefreshPrefix(left, first, half, instances, activeCount);
+        RefreshPrefix(left + 1, first + half, half, instances, activeCount);
+    }
 }
 
 /**

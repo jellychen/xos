@@ -16,6 +16,7 @@
 #include "xdg-activation.h"
 #include "xdg-shell.h"
 #include "../egl-renderer.h"
+#include "../vulkan-surfaces.h"
 #include "../../../pointer-event.h"
 #include "common/functional/scope-exit.h"
 #include "../../../window-options.h"
@@ -48,7 +49,10 @@ std::shared_ptr<NativeWebView> WaylandWindow::CreateNativeWebView(
 WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& options)
     : Window(options),
       backend_(backend),
-      try_egl_(GetRequestedRenderMode() == RenderMode::GPU),
+#if defined(NXR_UI_VULKAN)
+      try_vulkan_(GetRequestedRenderMode() == RenderMode::GPU),
+#endif
+      egl_candidates_(GetRequestedRenderMode() == RenderMode::GPU ? 2 : 0),
       width_(options.width_),
       height_(options.height_),
       normal_width_(options.width_),
@@ -146,7 +150,7 @@ bool WaylandWindow::IsValid() const noexcept {
  * @return True when the installed xdg-shell version supports the required lifecycle.
  */
 bool WaylandWindow::SupportsNativeToolPopup() const noexcept {
-    return toplevel_ && mapped_ && wl_proxy_get_version(shell_surface_) >= 3;
+    return (toplevel_ || popup_) && mapped_ && wl_proxy_get_version(shell_surface_) >= 3;
 }
 
 /**
@@ -161,7 +165,8 @@ bool WaylandWindow::PositionNativeToolPopup(Window& owner, const ToolPopupPlacem
     }
     if (!mapped_ || (popup_placement_ && popup_placement_->anchor_ == placement.anchor_ &&
                      popup_placement_->size_ == placement.size_ &&
-                     popup_placement_->align_right_ == placement.align_right_)) {
+                     popup_placement_->align_right_ == placement.align_right_ &&
+                     popup_placement_->beside_ == placement.beside_)) {
         return true;
     }
     if (!XdgShell::RepositionPopup(backend_.GetShell(), popup_, placement, ++reposition_token_)) {
@@ -526,9 +531,6 @@ void WaylandWindow::OnFrame(void* data, wl_callback* callback, std::uint32_t tim
     wl_callback_destroy(callback);
     self.frame_ = nullptr;
     self.SignalVSync({}, UpdateWaylandFrameTimestamp(self.compositor_frame_ms_, time));
-    if (!self.needs_geometry_frame_) {
-        self.PaintFromNativeCallback();
-    }
 }
 
 /**
@@ -593,19 +595,44 @@ bool WaylandWindow::HasNativeVSync() const noexcept {
 }
 
 /**
+ * @brief Paint pending damage on the host work source because Wayland has no expose event.
+ */
+void WaylandWindow::ScheduleNativePaint() noexcept {
+    PaintFromNativeCallback();
+}
+
+/**
  * @brief Select the frame surface established when the window was opened.
  * @param metrics Current drawable size.
  * @return Skia surface in the configured rendering mode.
  */
 sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
-    if (std::exchange(try_egl_, false)) {
-        const auto display = backend_.GetEglDisplay();
-        if (display != EGL_NO_DISPLAY) {
+#if defined(NXR_UI_VULKAN)
+    if (std::exchange(try_vulkan_, false)) {
+        vulkan_ = CreateWaylandVulkan(backend_.GetNativeDisplay(), surface_, IsPerPixelTransparent());
+    }
+    if (vulkan_) {
+        if (auto frame = vulkan_->Acquire(metrics)) {
+            return frame;
+        }
+        if (vulkan_->IsValid()) {
+            RequestFrame();
+            return {};
+        }
+        vulkan_.reset();
+    }
+#endif
+    while (!egl_ && egl_candidates_) {
+        const auto display = backend_.GetEglDisplay(--egl_candidates_ != 0);
+        if (display.handle_ != EGL_NO_DISPLAY) {
             egl_window_ =
                 wl_egl_window_create(surface_, metrics.pixel_width_, metrics.pixel_height_);
             if (egl_window_) {
                 egl_ = std::make_unique<EglRenderer>(
                     display, egl_window_, std::nullopt, IsPerPixelTransparent(), false);
+                if (!egl_->IsValid()) {
+                    RetireEgl();
+                }
             }
         }
     }
@@ -615,6 +642,10 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
             return surface;
         }
         RetireEgl();
+        if (egl_candidates_) {
+            RequestFrame();
+            return {};
+        }
     }
     // Skip layout and CPU drawing while all raster buffers are held by the compositor.
     if (std::ranges::all_of(
@@ -629,6 +660,11 @@ sk_sp<SkSurface> WaylandWindow::AcquireFrameSurface(WindowMetrics metrics) {
  * @brief Restore the previous graphics context after committing the rendered buffer.
  */
 void WaylandWindow::FinishFrameSurface() noexcept {
+#if defined(NXR_UI_VULKAN)
+    if (vulkan_) {
+        vulkan_->Finish();
+    }
+#endif
     if (egl_) {
         egl_->Finish();
     }
@@ -657,8 +693,13 @@ bool WaylandWindow::PresentFrameSurface(SkSurface& surface) {
     if (IsVSyncEnabled() && !frame_) {
         QueueFrameCallback();
     }
-    // EGL attaches the GPU buffer and commits it together with scale and our frame callback.
-    if (egl_->Swap(surface)) {
+    // Both WSI implementations attach the GPU buffer and commit pending scale and callback state.
+#if defined(NXR_UI_VULKAN)
+    const bool submitted = vulkan_ ? vulkan_->Present(surface) : egl_ && egl_->Swap(surface);
+#else
+    const bool submitted = egl_ && egl_->Swap(surface);
+#endif
+    if (submitted) {
         OnFrameCommitted();
         return true;
     }
@@ -756,6 +797,9 @@ void WaylandWindow::RetireEgl() noexcept {
  * @brief Destroy frame listeners, buffers and native surface roles.
  */
 void WaylandWindow::DestroyNative() noexcept {
+#if defined(NXR_UI_VULKAN)
+    vulkan_.reset();
+#endif
     RetireEgl();
     if (!surface_) {
         return;

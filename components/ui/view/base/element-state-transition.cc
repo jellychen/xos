@@ -14,6 +14,24 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Default running time for the interaction spring preset.
+ */
+constexpr auto kInteractionDuration = std::chrono::milliseconds(240);
+
+/**
+ * @brief Read the transform at a normalized time, including any inherited motion.
+ * @param transition Active state transition with a prepared transform.
+ * @param time Normalized sample position.
+ * @return Animated transform at that time.
+ */
+SkMatrix SampleTransform(const Detail::StateTransition& transition, double time) noexcept {
+    const auto* velocity = transition.velocity_ ? &*transition.velocity_ : nullptr;
+    double      weight   = 0;
+    const auto  progress = transition.easing_.Evaluate(time, velocity ? &weight : nullptr);
+    return transition.transform_->Sample(progress, velocity, weight);
+}
+
+/**
  * @brief Interpolate colors in premultiplied sRGB to avoid dark fades from transparency.
  * @param from Starting ARGB color.
  * @param to Ending ARGB color.
@@ -52,6 +70,14 @@ std::optional<Value> InterpolationStart(
     return from && to && from != to ? from : std::nullopt;
 }
 
+}
+
+/**
+ * @brief Configure the standard interaction spring used by the XML shorthand.
+ * @return True after storing the preset.
+ */
+bool Element::SetStateTransition() {
+    return SetStateTransition(kInteractionDuration, Easing::InteractiveSpring());
 }
 
 /**
@@ -131,21 +157,42 @@ void Element::UpdateStateTransition(ElementState previous) noexcept {
             current.opacity_ = sample->opacity_;
         }
     }
-    const ElementStateStyle from{
+    ElementStateStyle from{
         .background_   = InterpolationStart(current.background_, to.background_),
         .border_color_ = InterpolationStart(current.border_color_, to.border_color_),
         .opacity_      = InterpolationStart(current.opacity_, to.opacity_),
         .transform_    = InterpolationStart(current.transform_, to.transform_)};
-    if (from.background_ || from.border_color_ || from.opacity_ || from.transform_) {
-        transition->from_    = from;
-        transition->to_      = to;
-        transition->current_ = from;
-        transition->start_   = Window::Clock::now();
-        if (from.transform_) {
-            transition->transform_.emplace(*from.transform_, *to.transform_);
+    std::optional<Detail::AffineInterpolation>           transform;
+    std::optional<Detail::AffineInterpolation::Velocity> velocity;
+    if (transition->running_ && transition->transform_ && transition->easing_.IsSpring() &&
+        (transition->sample_time_ > 0 || transition->velocity_)) {
+        // Measure the derivative around the displayed sample, independently of display cadence.
+        constexpr double kStep  = 0.0001;
+        const auto       before = std::max(transition->sample_time_ - kStep, 0.0);
+        const auto       after  = std::min(transition->sample_time_ + kStep, 1.0);
+        transform.emplace(*current.transform_, *to.transform_);
+        auto incoming = transform->MeasureVelocity(
+            SampleTransform(*transition, before),
+            SampleTransform(*transition, after),
+            after - before);
+        if (std::ranges::any_of(incoming, [](double value) { return value != 0; })) {
+            velocity.emplace(incoming);
+            from.transform_ = current.transform_;
         } else {
-            transition->transform_.reset();
+            transform.reset();
         }
+    }
+    if (from.transform_ && !transform) {
+        transform.emplace(*from.transform_, *to.transform_);
+    }
+    if (from.background_ || from.border_color_ || from.opacity_ || from.transform_) {
+        transition->from_        = from;
+        transition->to_          = to;
+        transition->current_     = from;
+        transition->start_       = Window::Clock::now();
+        transition->transform_   = transform;
+        transition->velocity_    = velocity;
+        transition->sample_time_ = 0;
         if (!transition->running_) {
             transition->running_ = true;
             ChangeFrameSources(1, true);
@@ -182,9 +229,14 @@ bool Element::AdvanceStateTransition(Window::Clock::time_point timestamp, bool p
     if (!paced || elapsed >= transition.duration_) {
         StopStateTransition();
     } else {
-        const auto progress = std::chrono::duration<double>(elapsed) /
-                              std::chrono::duration<double>(transition.duration_);
-        const auto  eased   = transition.easing_.Evaluate(progress);
+        transition.sample_time_ = std::max(
+            0.0,
+            std::chrono::duration<double>(elapsed) /
+                std::chrono::duration<double>(transition.duration_));
+        const auto* velocity = transition.velocity_ ? &*transition.velocity_ : nullptr;
+        double      weight   = 0;
+        const auto  eased =
+            transition.easing_.Evaluate(transition.sample_time_, velocity ? &weight : nullptr);
         const auto  amount  = std::clamp(eased, 0.0, 1.0);
         const auto& from    = transition.from_;
         const auto& to      = transition.to_;
@@ -199,7 +251,7 @@ bool Element::AdvanceStateTransition(Window::Clock::time_point timestamp, bool p
             current.opacity_ = static_cast<float>(std::lerp(*from.opacity_, *to.opacity_, amount));
         }
         if (transition.transform_) {
-            current.transform_ = transition.transform_->Sample(eased);
+            current.transform_ = transition.transform_->Sample(eased, velocity, weight);
         }
     }
     if (transition.from_.background_ || transition.from_.border_color_) {

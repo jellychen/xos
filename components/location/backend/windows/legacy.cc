@@ -5,11 +5,12 @@
 
 #include "legacy.h"
 
+#include "report-events.h"
+
 #if __has_include(<locationapi.h>)
 #include <algorithm>
 #include <cmath>
 #include <memory>
-#include <thread>
 
 #include <windows.h>
 #include <locationapi.h>
@@ -135,7 +136,7 @@ PositionResult ConvertReport(ILocationReport& report) {
 #endif
 
 /**
- * @brief Poll the Win32 provider for a report within the request budget.
+ * @brief Subscribe and read a Win32 location report within the request budget.
  * @param options Desired accuracy and maximum age.
  * @param deadline End of the wait.
  * @param stop Shared cancellation handle.
@@ -159,7 +160,23 @@ PositionResult GetLegacyWindowsPosition(
     const auto  accuracy =
         options.high_accuracy_ ? LOCATION_DESIRED_ACCURACY_HIGH : LOCATION_DESIRED_ACCURACY_DEFAULT;
     location->SetDesiredAccuracy(reportType, accuracy);
-    const auto earliest = EarliestFix(options);
+
+    // Register for fresh reports before checking the provider's current cached report.
+    const ComPtr<ReportEvents> listener(new ReportEvents, &Release);
+    if (!listener->IsReady()) {
+        return PositionResult::Failure(Error::PLATFORM_ERROR);
+    }
+    const HRESULT registered = location->RegisterForReport(listener.get(), reportType, 0);
+    if (FAILED(registered)) {
+        return PositionResult::Failure(
+            registered == E_ACCESSDENIED ? Error::PERMISSION_DENIED : Error::PROVIDER_UNAVAILABLE);
+    }
+    const auto unsubscribe = [](ILocation* instance) {
+        instance->UnregisterForReport(__uuidof(ILatLongReport));
+    };
+    const std::unique_ptr<ILocation, decltype(unsubscribe)> subscription(location, unsubscribe);
+
+    const auto earliest = EarliestFix(options, deadline);
     while (!stop.IsCancelled() && Remaining(deadline).count() > 0) {
         ILocationReport*              raw    = nullptr;
         const HRESULT                 result = location->GetReport(reportType, &raw);
@@ -176,7 +193,10 @@ PositionResult GetLegacyWindowsPosition(
                 return fix;
             }
         }
-        std::this_thread::sleep_for(std::min(Remaining(deadline), std::chrono::milliseconds(50)));
+        if (FAILED(result) && result != HRESULT_FROM_WIN32(ERROR_NO_DATA)) {
+            return PositionResult::Failure(Error::PLATFORM_ERROR);
+        }
+        listener->Wait(std::min(Remaining(deadline), std::chrono::milliseconds(25)));
     }
     return PositionResult::Failure(stop.IsCancelled() ? Error::CANCELLED : Error::TIMED_OUT);
 #else

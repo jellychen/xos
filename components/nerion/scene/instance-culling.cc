@@ -5,39 +5,105 @@
 
 #include "instance-culling.h"
 
+#include "../core/parallel-work.h"
+
 #include <glm/common.hpp>
+
+#if defined(NXR_NERION_PARALLEL)
+#include <glm/gtc/type_ptr.hpp>
+
+#include <bit>
+#include <cstdint>
+#include <new>
+#endif
 
 namespace XOS::Nerion::Detail {
 
 /**
- * @brief Reuse the placement hierarchy's root decision for one inherited-pose batch.
- * @param mesh Source of the active prefix and per-slot pose overrides.
- * @param inherited Local geometry bounds after inherited deformation.
- * @param world Local-to-world transform applied before the individual placements.
- * @param frustum Camera culling volume, or null when placements must all be kept.
- * @return Entire active prefix when it needs neither fine culling nor slot-specific poses.
+ * @brief Check the first authored override against the active prefix.
+ * @param mesh Source of the active count and sorted per-slot overrides.
+ * @return True when a rendered slot needs independent Morph handling.
  */
-std::span<const MeshInstance> InstanceCulling::SharedPlacements(
-    const InstancedMesh&  mesh,
-    const GeometryBounds* inherited,
-    const Matrix&         world,
-    const CameraFrustum*  frustum) {
-    const auto placements = mesh.Instances();
-    const auto override   = mesh.morph_overrides_.begin();
-    if (override != mesh.morph_overrides_.end() && override->first < placements.size()) {
-        // An explicit position or color pose must still be resolved for its own slot.
-        return {};
+bool InstanceCulling::HasActiveOverrides(const InstancedMesh& mesh) noexcept {
+    const auto first = mesh.morph_overrides_.begin();
+    return first != mesh.morph_overrides_.end() && first->first < mesh.Count();
+}
+
+/**
+ * @brief Identify potential glTF siblings that use the same authored placement source.
+ * @param mesh Mesh retaining the immutable placement data for this traversal.
+ * @return True when more than one owner currently retains the data.
+ */
+bool InstanceCulling::SharesPlacements(const InstancedMesh& mesh) noexcept {
+    return mesh.data_.use_count() > 1;
+}
+
+/**
+ * @brief Evaluate separate visibility masks and compact their surviving bits in source order.
+ * @param placements Consecutive placements using the same local geometry extent.
+ * @param inherited Finite extent before each placement's model transform.
+ * @param world Mesh-local to world transform applied to every placement.
+ * @param frustum Camera that tests each candidate after composing the model matrix.
+ * @return Surviving placement offsets, or no result when direct traversal is cheaper or safer.
+ */
+std::optional<InstanceCulling::Selection> InstanceCulling::SelectSlots(
+    [[maybe_unused]] std::span<const MeshInstance> placements,
+    [[maybe_unused]] const GeometryBounds&         inherited,
+    [[maybe_unused]] const Matrix&                 world,
+    [[maybe_unused]] const CameraFrustum&          frustum) {
+#if defined(NXR_NERION_PARALLEL)
+    // Give each worker a run of masks large enough to amortize scheduling overhead.
+    constexpr std::size_t kMinimumPlacements = 4096;
+    constexpr std::size_t kMaskWidth         = 64;
+    constexpr std::size_t kMasksPerTask      = 16;
+    if (placements.size() >= kMinimumPlacements) {
+        try {
+            const auto                 maskCount = 1 + (placements.size() - 1) / kMaskWidth;
+            std::vector<std::uint64_t> masks(maskCount);
+            ParallelForRanges(
+                std::size_t{0}, maskCount, kMasksPerTask, [&](std::size_t begin, std::size_t end) {
+                    for (auto block = begin; block < end; ++block) {
+                        const auto first = block * kMaskWidth;
+                        const auto count = std::min(kMaskWidth, placements.size() - first);
+                        auto       mask  = std::uint64_t{0};
+                        // Preserve the original per-slot composition and conservative plane test.
+                        for (std::size_t bit = 0; bit < count; ++bit) {
+                            const auto model =
+                                world * glm::make_mat4(placements[first + bit].matrix_.data());
+                            if (!frustum.Excludes(inherited, model)) {
+                                mask |= std::uint64_t{1} << bit;
+                            }
+                        }
+                        masks[block] = mask;
+                    }
+                });
+
+            std::size_t count = 0;
+            for (const auto mask : masks) {
+                count += std::popcount(mask);
+            }
+            if (count == placements.size()) {
+                // Every slot survived. Let the consumer use the contiguous source directly.
+                return Selection{.all_visible_ = true};
+            }
+            Selection selection;
+            selection.slots_.reserve(count);
+            // Iterate only set bits. Disconnected visible slots still have stable draw order.
+            for (std::size_t block = 0; block < maskCount; ++block) {
+                auto mask = masks[block];
+                while (mask) {
+                    selection.slots_.push_back(block * kMaskWidth + std::countr_zero(mask));
+                    mask &= mask - 1;
+                }
+            }
+            return selection;
+        } catch (const std::bad_alloc&) {
+            // None of the draws have been committed yet. Direct traversal needs no masks.
+            return std::nullopt;
+        }
     }
-    if (!frustum || !inherited) {
-        return placements;
-    }
-    const auto* index = mesh.data_->bounds_.get();
-    // The root covers inactive slots too. Its inside result is conservative for any prefix.
-    if (index && Classify(index->Resolve(mesh.data_->Instances())[1], *inherited, world, *frustum) ==
-                     CameraFrustum::Coverage::INSIDE) {
-        return placements;
-    }
-    return {};
+#endif
+    return std::nullopt;
 }
 
 /**
@@ -47,16 +113,14 @@ std::span<const MeshInstance> InstanceCulling::SharedPlacements(
  * @param world Owning node's world matrix, before applying the individual instance matrix.
  * @param frustum Padded visibility planes in world coordinates.
  * @return Explicit range coverage, or intersecting for unsafe arithmetic.
+ * @pre The owning node's world transform is affine.
  */
 CameraFrustum::Coverage InstanceCulling::Classify(
-    const InstanceTransformBounds& transforms, const GeometryBounds& local,
-    const Matrix& world, const CameraFrustum& frustum) noexcept {
+    const InstanceTransformBounds& transforms,
+    const GeometryBounds&          local,
+    const Matrix&                  world,
+    const CameraFrustum&           frustum) noexcept {
     using Coverage = CameraFrustum::Coverage;
-    // Explicit node matrices can be projective. Such draws use the original per-slot tests.
-    if (world[0].w != 0 || world[1].w != 0 || world[2].w != 0 || world[3].w != 1) {
-        return Coverage::INTERSECTING;
-    }
-
     const glm::dvec3 positionsLow{local.minimum_.x_, local.minimum_.y_, local.minimum_.z_};
     const glm::dvec3 positionsHigh{local.maximum_.x_, local.maximum_.y_, local.maximum_.z_};
     glm::dvec3       low{transforms.minimum_[3]};
@@ -66,8 +130,8 @@ CameraFrustum::Coverage InstanceCulling::Classify(
     for (glm::length_t axis = 0; axis < 3; ++axis) {
         const glm::dvec3 a{transforms.minimum_[axis]};
         const glm::dvec3 b{transforms.maximum_[axis]};
-        const auto a0   = a * positionsLow[axis];
-        const auto a1   = a * positionsHigh[axis];
+        const auto       a0   = a * positionsLow[axis];
+        const auto       a1   = a * positionsHigh[axis];
         const auto b0   = b * positionsLow[axis];
         const auto b1   = b * positionsHigh[axis];
         // Independent signed extrema may originate from separate slots, enclosing both of them.

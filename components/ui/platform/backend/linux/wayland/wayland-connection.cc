@@ -402,6 +402,7 @@ struct PointerState {
         static_cast<void>(pointer);
         static_cast<void>(time);
         constexpr std::uint32_t kButtonLeft = 0x110;
+        constexpr std::uint32_t kButtonRight = 0x111;
         if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
             static_cast<PointerState*>(data)->backend_->Clipboard().SetSerial(serial);
         }
@@ -412,6 +413,8 @@ struct PointerState {
                 0,
                 0,
                 serial);
+        } else if (button == kButtonRight && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            static_cast<PointerState*>(data)->Deliver(PointerEvent::Type::CONTEXT_MENU, 0, 0, serial);
         }
     }
 
@@ -607,9 +610,7 @@ WaylandConnection::WaylandConnection(wl_display* display)
  * @brief Destroy every bound global before disconnecting.
  */
 WaylandConnection::~WaylandConnection() {
-    if (egl_display_ != EGL_NO_DISPLAY) {
-        eglTerminate(egl_display_);
-    }
+    egl_displays_.Close();
     clipboard_.reset();
     input_.reset();
     pointer_.reset();
@@ -642,20 +643,15 @@ bool WaylandConnection::IsValid() const noexcept {
 
 /**
  * @brief Probe the graphics driver on the compositor's native Wayland connection.
- * @return Initialized EGL display, or EGL_NO_DISPLAY if pixel damage or EGL is unavailable.
+ * @param angle True for the ANGLE provider, false for linked EGL.
+ * @return Initialized display and its driver, or empty without EGL or pixel damage.
  */
-EGLDisplay WaylandConnection::GetEglDisplay() noexcept {
-    if (!egl_probed_) {
-        egl_probed_ = true;
-        // Keep buffer damage in physical coordinates through output scale changes.
-        if (wl_compositor_get_version(compositor_) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
-            const auto display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display_, nullptr);
-            if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
-                egl_display_ = display;
-            }
-        }
+EglDisplay WaylandConnection::GetEglDisplay(bool angle) {
+    // Keep buffer damage in physical coordinates through output scale changes.
+    if (wl_compositor_get_version(compositor_) < WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
+        return {};
     }
-    return egl_display_;
+    return egl_displays_.Get(EGL_PLATFORM_WAYLAND_KHR, display_, angle);
 }
 
 /**

@@ -728,6 +728,7 @@ function PopulateFrostedGlassScene(scene, camera) {
  */
 export async function BenchmarkGlass(lighting) {
     const { ProfileOffscreenFrames } = await import("/wide-lines-bench.mjs");
+    const { ProfileCompletedFrames } = await import("/frame-completion.mjs");
     const width = 1280, height = 960, samples = 21, warmup = 7, frameSamples = 100;
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
     renderer.toneMapping = THREE.NoToneMapping;
@@ -759,36 +760,6 @@ export async function BenchmarkGlass(lighting) {
         renderer.autoClear = true;
     };
     const read = () => renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
-    // WebGL fences are observed in a later task so Chrome can deliver GPU service progress.
-    // MessageChannel avoids putting the browser timer clamp into every measured frame.
-    const tasks = new MessageChannel();
-    const completeFrame = async index => {
-        const start = performance.now();
-        camera.position.x = (index % 16 - 8) / 128;
-        render();
-        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        if (!fence) throw new Error("WebGL2 could not create a frame completion fence");
-        try {
-            gl.flush();
-            return await new Promise((resolve, reject) => {
-                tasks.port1.onmessage = () => {
-                    const status = gl.clientWaitSync(fence, 0, 0);
-                    const now = performance.now();
-                    if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
-                        resolve(now - start);
-                    } else if (status === gl.WAIT_FAILED || now - start >= 5000) {
-                        reject(new Error("WebGL2 did not signal frame completion"));
-                    } else {
-                        tasks.port2.postMessage(null);
-                    }
-                };
-                tasks.port2.postMessage(null);
-            });
-        } finally {
-            tasks.port1.onmessage = null;
-            gl.deleteSync(fence);
-        }
-    };
     const modes = ["Opaque PBR", "Alpha blended PBR", "Clear glass", "Frosted glass"];
     const timings = [];
     renderer.setRenderTarget(target);
@@ -807,21 +778,15 @@ export async function BenchmarkGlass(lighting) {
                 read();
             }
             const stages = await ProfileOffscreenFrames(gl, render, read, samples);
-            // Warm the moving workload, then measure full frames without a pixel transfer.
-            for (let i = 0; i < warmup; ++i) await completeFrame(i);
-            const completion = [];
-            for (let i = 0; i < frameSamples; ++i) completion.push(await completeFrame(i));
-            if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) {
-                throw new Error("WebGL2 could not complete the benchmark frames");
-            }
+            const completion = await ProfileCompletedFrames(gl, index => {
+                camera.position.x = (index % 16 - 8) / 128;
+                render();
+            }, warmup, frameSamples);
             camera.position.x = 0;
-            completion.sort((a, b) => a - b);
-            timings.push({ name, ...stages, frameP50: completion[49], frameP95: completion[94] });
+            timings.push({ name, ...stages, ...completion });
         }
         return { width, height, samples, frameSamples, revision: THREE.REVISION, timings };
     } finally {
-        tasks.port1.close();
-        tasks.port2.close();
         output.dispose();
         hdr.dispose();
         target.dispose();

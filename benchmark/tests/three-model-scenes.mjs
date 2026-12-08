@@ -5,6 +5,7 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DescribeSkin } from "./three-skin-state.mjs";
 
 /**
  * @brief Read a top-down linear RGB image from the reference renderer.
@@ -1230,10 +1231,10 @@ export async function CaptureDraco(captureSkin = false) {
         renderer.setRenderTarget(target);
         renderer.setClearColor(new THREE.Color().setRGB(16 / 255, 24 / 255, 32 / 255), 1);
         const rest = CaptureFrame(renderer, target, scene, camera);
-        if (captureSkin) rest.skin = DescribeSkin(scene);
+        if (captureSkin) rest.skin = DescribeSkin(scene, THREE);
         mixer.setTime(0.75);
         const posed = CaptureFrame(renderer, target, scene, camera);
-        if (captureSkin) posed.skin = DescribeSkin(scene);
+        if (captureSkin) posed.skin = DescribeSkin(scene, THREE);
         if (rest.base64 === posed.base64) {
             throw new Error("Three.js Draco animation did not change the rest pose");
         }
@@ -1431,7 +1432,7 @@ export async function CaptureModel(fixture, captureSkin = false) {
                 }
             }
             const frame = CaptureFrame(renderer, target, scene, camera);
-            if (captureSkin) frame.skin = DescribeSkin(gltf.scene);
+            if (captureSkin) frame.skin = DescribeSkin(gltf.scene, THREE);
             frames.push(frame);
         }
     } finally {
@@ -1441,39 +1442,4 @@ export async function CaptureModel(fixture, captureSkin = false) {
 
     return { frames, jointCounts, materials: pbrMaterials.length, textured: texturedMaterials.length,
         physical: physicalMaterials.length };
-}
-
-/**
- * @brief Record the glTF skin topology, bind matrices and stock Three.js vertex deformation.
- * @param {THREE.Object3D} root Loaded and evaluated character scene.
- * @returns {string} Tab-delimited mesh, joint, index and vertex records.
- */
-function DescribeSkin(root) {
-    const records = [];
-    const point = new THREE.Vector3();
-    const matrix = new THREE.Matrix4();
-    const vector = new THREE.Vector4();
-    root.traverse(mesh => {
-        if (!mesh.isSkinnedMesh) return;
-        records.push("mesh\t" + (mesh.userData.name ?? mesh.parent?.userData.name ?? ""));
-        const { bones, boneInverses } = mesh.skeleton;
-        const indices = new Map(bones.map((bone, index) => [bone, index]));
-        for (const [index, joint] of bones.entries()) {
-            let parent = joint.parent;
-            while (parent && !indices.has(parent)) parent = parent.parent;
-            matrix.multiplyMatrices(joint.matrixWorld, boneInverses[index]);
-            records.push(["joint", joint.userData.name ?? "", indices.get(parent) ?? bones.length,
-                ...boneInverses[index].elements, ...matrix.elements].join("\t"));
-        }
-        const { index, attributes } = mesh.geometry;
-        records.push(index ? "indices\t" + index.array.join("\t") : "indices");
-        const { position, skinIndex, skinWeight } = attributes;
-        for (let i = 0; i < position.count; ++i) {
-            mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
-            records.push(["vertex", position.getX(i), position.getY(i), position.getZ(i),
-                ...vector.fromBufferAttribute(skinIndex, i), ...vector.fromBufferAttribute(skinWeight, i),
-                ...point].join("\t"));
-        }
-    });
-    return records.join("\n") + "\n";
 }

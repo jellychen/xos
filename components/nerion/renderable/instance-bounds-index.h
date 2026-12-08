@@ -48,14 +48,33 @@ public:
     }
 
     /**
-     * @brief Publish accurate intervals after edits and borrow them until the next edit.
-     * @param instances Complete array, including slots outside an InstancedMesh's draw prefix.
-     * @return Tree with root at index 1 and children at 2i and 2i+1.
+     * @brief Publish complete transform intervals for one active placement prefix.
+     * @param instances Complete source array shared by all readers of this index.
+     * @param activeCount Prefix length in slots, bounded by the source array size.
+     * @return Borrowed heap-order tree. Read only nodes whose real slots are wholly active.
+     * @details Nodes crossing the active prefix may still be dirty. Readers of different
+     * prefixes share clean nodes without storing any view-specific bounds in the tree.
      */
     [[nodiscard]] std::span<const InstanceTransformBounds> Resolve(
-        std::span<const MeshInstance> instances) const;
+        std::span<const MeshInstance> instances,
+        std::size_t                   activeCount) const;
 
 private:
+
+    /**
+     * @brief Refresh the complete subtrees that cover the requested active prefix.
+     * @param index Node offset in the tree buffer.
+     * @param first Beginning of this subtree's authored slot interval.
+     * @param width Width of the subtree including padded slots.
+     * @param instances Complete source array, including inactive slots.
+     * @param activeCount Number of active slots for this query.
+     */
+    void RefreshPrefix(
+        std::size_t                   index,
+        std::size_t                   first,
+        std::size_t                   width,
+        std::span<const MeshInstance> instances,
+        std::size_t                   activeCount) const noexcept;
 
     /**
      * @brief Repair a dirty subtree, descending only into children with changed matrices.

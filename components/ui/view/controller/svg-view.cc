@@ -21,7 +21,8 @@ namespace XOS::UI {
 /**
  * @brief Construct an empty asset view.
  */
-SvgView::SvgView() = default;
+SvgView::SvgView() : Element(true, false) {
+}
 
 /**
  * @brief Dispose of the current Skia asset.

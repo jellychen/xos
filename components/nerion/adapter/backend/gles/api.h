@@ -81,6 +81,9 @@ namespace XOS::Nerion::Detail {
     F(glBufferData, gl_buffer_data_)                               \
     F(glBufferSubData, gl_buffer_sub_data_)                        \
     F(glDeleteBuffers, gl_delete_buffers_)                         \
+    F(glFenceSync, gl_fence_sync_)                                 \
+    F(glClientWaitSync, gl_client_wait_sync_)                       \
+    F(glDeleteSync, gl_delete_sync_)                               \
     F(glGenTextures, gl_gen_textures_)                             \
     F(glBindTexture, gl_bind_texture_)                             \
     F(glTexImage2D, gl_tex_image2_d_)                              \

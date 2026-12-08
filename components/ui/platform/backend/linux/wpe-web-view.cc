@@ -353,6 +353,7 @@ public:
             pressed_ ? WPE_MODIFIER_POINTER_BUTTON1 : static_cast<WPEModifiers>(0);
         WPEEvent* native = nullptr;
         switch (event.type_) {
+        case PointerEvent::Type::CONTEXT_MENU: return false;
         case PointerEvent::Type::DOWN:
             pressed_ = true;
             native   = wpe_event_pointer_button_new(

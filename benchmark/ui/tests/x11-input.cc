@@ -487,11 +487,24 @@ bool CheckX11WindowActions() {
     if (!app) {
         return false;
     }
-    auto window = app->OpenWindow({.title_ = "NXR X11 frame actions", .always_on_top_ = true});
+    constexpr int initialWidth = 320;
+    auto window = app->OpenWindow({
+        .title_         = "NXR X11 frame actions",
+        .width_         = initialWidth,
+        .height_        = 240,
+        .always_on_top_ = true,
+        .render_mode_   = RenderMode::CPU});
     auto tool = app->OpenWindow({.title_ = "NXR X11 stacking tool", .tool_window_ = true});
+    auto scene = std::make_shared<CanvasView>();
+    scene->SetDrawHandler([](SkCanvas& canvas, const SkRect& bounds) {
+        SkPaint paint;
+        paint.setColor(bounds.width() > initialWidth ? SK_ColorGREEN : SK_ColorRED);
+        canvas.drawRect(bounds, paint);
+    });
+    auto host = ElementHost::Attach(window, scene);
     const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
         XOpenDisplay(nullptr), XCloseDisplay);
-    if (!window || !tool || !connection || !PumpUntil(*app, [&] {
+    if (!host || !tool || !connection || !PumpUntil(*app, [&] {
             return window->GetMetrics().pixel_width_ > 0 && tool->GetMetrics().pixel_width_ > 0;
         })) {
         return false;
@@ -533,17 +546,156 @@ bool CheckX11WindowActions() {
             return top != values.end() && bottom < top;
         });
     };
+    const auto initial = window->GetMetrics();
+    const auto coversClient = [&](bool maximized) {
+        const auto metrics = window->GetMetrics();
+        const auto bounds  = scene->GetBounds();
+        const bool sizeMatches =
+            maximized ? metrics.pixel_width_ > initial.pixel_width_
+                      : metrics.pixel_width_ == initial.pixel_width_ &&
+                            metrics.pixel_height_ == initial.pixel_height_;
+        XWindowAttributes attributes{};
+        if (!sizeMatches || !XGetWindowAttributes(display, native, &attributes) ||
+            attributes.map_state != IsViewable || attributes.width != metrics.pixel_width_ ||
+            attributes.height != metrics.pixel_height_ || metrics.pixel_width_ < 2 ||
+            metrics.pixel_height_ < 2 ||
+            std::lround(bounds.width() * metrics.scale_) != metrics.pixel_width_ ||
+            std::lround(bounds.height() * metrics.scale_) != metrics.pixel_height_) {
+            return false;
+        }
+        // The far corner lies outside the old client area after maximizing.
+        const auto destroy = [](XImage* image) { XDestroyImage(image); };
+        const std::unique_ptr<XImage, decltype(destroy)> image(
+            XGetImage(
+                display, native, attributes.width - 2, attributes.height - 2, 1, 1, AllPlanes,
+                ZPixmap),
+            destroy);
+        if (!image) {
+            return false;
+        }
+        const auto channels = image->red_mask | image->green_mask | image->blue_mask;
+        const auto expected = maximized ? image->green_mask : image->red_mask;
+        return channels != 0 && (XGetPixel(image.get(), 0, 0) & channels) == expected;
+    };
     return hasState(native, above) && window->SetAlwaysOnTop(false) &&
            PumpUntil(*app, [&] { return !hasState(native, above); }) &&
            tool->SetAlwaysOnTop(true) && PumpUntil(*app, [&] { return hasState(panel, above); }) &&
            tool->SetAlwaysOnTop(false) && PumpUntil(*app, [&] { return !hasState(panel, above); }) &&
            tool->BringToTop() && PumpUntil(*app, [&] { return onTop(panel, native); }) &&
            window->BringToTop() && PumpUntil(*app, [&] { return onTop(native, panel); }) &&
-           window->Maximize() && PumpUntil(*app, [&] { return hasState(native, zoom); }) &&
+           window->Maximize() &&
+           PumpUntil(*app, [&] { return hasState(native, zoom) && coversClient(true); }) &&
            window->Minimize() && PumpUntil(*app, [&] { return window->GetMetrics().pixel_width_ == 0; }) &&
            window->Restore() && PumpUntil(*app, [&] { return window->GetMetrics().pixel_width_ > 0; }) &&
            hasState(native, zoom) && window->Restore() &&
-           PumpUntil(*app, [&] { return !hasState(native, zoom); }) && window->RequestClose();
+           PumpUntil(*app, [&] { return !hasState(native, zoom) && coversClient(false); }) &&
+           window->RequestClose();
+}
+
+/**
+ * @brief Drive a real X11 borderless edge press and confirm the WM owns both resize and constraints.
+ * @return True when the WM grows the resizable window and leaves the fixed window's edge interactive.
+ */
+bool CheckX11ClientFrameResize() {
+    auto app = Application::Create(BackendKind::X11);
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> connection(
+        XOpenDisplay(nullptr), XCloseDisplay);
+    if (!app || !connection) {
+        return false;
+    }
+    auto* display = connection.get();
+    const auto desktop = DefaultRootWindow(display);
+    const auto moveResize = XInternAtom(display, "_NET_WM_MOVERESIZE", False);
+    XSelectInput(display, desktop, SubstructureNotifyMask);
+    XSync(display, False);
+
+    for (const bool resizable : {true, false}) {
+        const auto* title = resizable ? "NXR resizable client frame" : "NXR fixed client frame";
+        auto window = app->OpenWindow({
+            .title_ = title,
+            .width_ = 250,
+            .height_ = 180,
+            .resizable_ = resizable,
+            .vsync_ = false,
+            .borderless_ = true,
+            .draggable_ = false,
+            .max_width_ = 292,
+            .max_height_ = 218,
+            .render_mode_ = RenderMode::CPU,
+        });
+        auto content = std::make_shared<CanvasView>();
+        auto host = ElementHost::Attach(window, content);
+        if (!host || !PumpUntil(*app, [&] { return !content->GetBounds().isEmpty(); })) {
+            std::cerr << title << " did not finish its initial frame\n";
+            return false;
+        }
+        int primaryPresses = 0;
+        content->SetPointerHandler([&](const PointerEvent& event) {
+            primaryPresses += event.type_ == PointerEvent::Type::DOWN;
+            return true;
+        });
+        const auto native = FindWindow(display, desktop, title);
+        const auto before = window->GetMetrics();
+        int rootX = 0;
+        int rootY = 0;
+        ::Window child = None;
+        if (!native || !XTranslateCoordinates(
+                display, native, desktop, before.pixel_width_ - 2, before.pixel_height_ - 2,
+                &rootX, &rootY, &child)) {
+            std::cerr << title << " could not resolve the bottom-right client corner\n";
+            return false;
+        }
+        // Keep the checkpoint after the matching event has been consumed by PumpUntil.
+        bool resizeReceived = false;
+        const auto receivedResize = [&] {
+            XEvent observed{};
+            while (!resizeReceived && XCheckTypedEvent(display, ClientMessage, &observed)) {
+                if (observed.xclient.window == native && observed.xclient.message_type == moveResize &&
+                    observed.xclient.format == 32 &&
+                    observed.xclient.data.l[2] == 4) {
+                    resizeReceived = true;
+                }
+            }
+            return resizeReceived;
+        };
+        XTestFakeMotionEvent(display, DefaultScreen(display), rootX, rootY, CurrentTime);
+        XTestFakeButtonEvent(display, 1, True, CurrentTime);
+        XFlush(display);
+        const auto start = resizable
+                               ? PumpUntil(*app, receivedResize)
+                               : PumpUntil(*app, [&] { return primaryPresses == 1; });
+        // Continue the drag while the window manager takes ownership of the pointer asynchronously.
+        int dragDistance = 100;
+        const auto reachedLimit = start && resizable && PumpUntil(*app, [&] {
+            const auto now = window->GetMetrics();
+            if (now.pixel_width_ == std::lround(292 * now.scale_) &&
+                now.pixel_height_ == std::lround(218 * now.scale_) &&
+                std::abs(content->GetBounds().width() - 292) < 1 &&
+                std::abs(content->GetBounds().height() - 218) < 1) {
+                return true;
+            }
+            XTestFakeMotionEvent(
+                display, DefaultScreen(display), rootX + dragDistance, rootY + dragDistance,
+                CurrentTime);
+            XFlush(display);
+            dragDistance = 201 - dragDistance;
+            return false;
+        });
+        XTestFakeButtonEvent(display, 1, False, CurrentTime);
+        XSync(display, False);
+        const auto now = window->GetMetrics();
+        if (!start || (resizable ? (!reachedLimit || primaryPresses != 0)
+                                 : (receivedResize() || now.pixel_width_ != before.pixel_width_ ||
+                                    now.pixel_height_ != before.pixel_height_))) {
+            std::cerr << title << " received start=" << start << " primary presses="
+                      << primaryPresses << " and resized from "
+                      << before.pixel_width_ << 'x' << before.pixel_height_ << " to "
+                      << now.pixel_width_ << 'x' << now.pixel_height_ << '\n';
+            return false;
+        }
+        window->Close();
+    }
+    return true;
 }
 
 /**

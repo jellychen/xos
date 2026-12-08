@@ -56,6 +56,11 @@ struct FrameTarget {
      * @brief Requested scene raster samples. The published color image is single-sample.
      */
     unsigned samples_{1};
+
+    /**
+     * @brief Color stores resolved display sRGB and must be decoded before linear composition.
+     */
+    bool srgb_resolved_{};
 };
 
 }  // namespace XOS::Nerion::Detail

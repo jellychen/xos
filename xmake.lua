@@ -267,6 +267,19 @@ if has_config("lanhello_only") then
     return
 end
 
+option("memberlist_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the memberlist component and its verification targets")
+option_end()
+
+includes("components/memberlist/xmake.lua")
+includes("benchmark/memberlist/xmake.lua")
+
+if has_config("memberlist_only") then
+    return
+end
+
 option("interpreter")
     set_default(false)
     set_showmenu(true)
@@ -374,7 +387,7 @@ end
 option("tbb_root")
     set_default("")
     set_showmenu(true)
-    set_description("Use an existing oneTBB installation")
+    set_description("Use an existing oneTBB installation for modules with oneTBB enabled")
 option_end()
 
 option("nerion_parallel")
@@ -495,7 +508,13 @@ option_end()
 option("ui_windows_d3d")
     set_default(false)
     set_showmenu(true)
-    set_description("Enable Win32 transparent GPU windows with a Skia SDK built with Direct3D")
+    set_description("Enable the native Win32 D3D12 fallback with a Skia SDK built with Direct3D")
+option_end()
+
+option("ui_vulkan")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable native desktop Vulkan presentation with a Skia SDK built with Vulkan")
 option_end()
 
 option("ui_webview2_sdk")
@@ -1132,12 +1151,21 @@ target("nerion")
     if nerion_parallel then
         add_defines("NXR_NERION_PARALLEL")
         if tbb_root and tbb_root ~= "" then
-            add_includedirs(path.join(tbb_root, "include"))
-            add_linkdirs(path.join(tbb_root, "lib"), {public = true})
-            add_links("tbb", {public = true})
-            if not is_plat("windows") then
-                add_rpathdirs(path.join(tbb_root, "lib"), {public = true})
+            local tbb_libdir = path.join(tbb_root, "lib")
+            local tbb_lib = "tbb"
+            if is_plat("windows", "mingw") then
+                -- Match external oneTBB distributions that ship versioned import libraries.
+                if os.isfile(path.join(tbb_libdir, "tbb12.lib")) or
+                    os.isfile(path.join(tbb_libdir, "libtbb12.dll.a")) then
+                    tbb_lib = "tbb12"
+                end
+                add_defines("__TBB_NO_IMPLICIT_LINKAGE")
+            else
+                add_rpathdirs(tbb_libdir, {public = true})
             end
+            add_includedirs(path.join(tbb_root, "include"))
+            add_linkdirs(tbb_libdir, {public = true})
+            add_links(tbb_lib, {public = true})
         else
             add_packages("tbb", {public = true})
         end

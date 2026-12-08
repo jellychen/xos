@@ -1,6 +1,6 @@
 /**
  * @file glass-benchmark.cc
- * @brief Separate CPU planning, CPU encoding and GPU time on a matched transmission workload.
+ * @brief Measure full-frame latency and separate diagnostic stages on a matched glass workload.
  */
 
 #include "glass-benchmark.h"
@@ -30,8 +30,8 @@ namespace XOS::Nerion::test {
 void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
     using Detail::ReadbackProfile;
     constexpr PixelSize  kExtent{1280, 960};
-    constexpr unsigned   kWarmup  = 7;
-    constexpr unsigned   kSamples = 21;
+    constexpr unsigned   kWarmup       = 7;
+    constexpr unsigned   kSamples      = 21;
     constexpr unsigned   kFrameSamples = 100;
     constexpr std::array kModes{"Opaque PBR", "Alpha blended PBR", "Clear glass", "Frosted glass"};
     constexpr std::array kStages{"CPU plan", "CPU encode", "GPU render", "CPU wait + transfer"};
@@ -163,10 +163,10 @@ void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
 
         // Exercise frame updates with the same periodic camera motion as the WebGL benchmark.
         const auto completeFrame = [&](unsigned index) {
-            const auto start = ReadbackProfile::Clock::now();
+            const auto start    = ReadbackProfile::Clock::now();
             camera.position_.x_ = (static_cast<float>(index % 16) - 8.0f) / 128.0f;
-            const auto& frame = compositor.Build(
-                view, kExtent, 1, {0, 0, 0, 0}, {.linear_hdr_ = true});
+            const auto& frame =
+                compositor.Build(view, kExtent, 1, {0, 0, 0, 0}, {.linear_hdr_ = true});
             device->RenderOffscreenAndWait(frame);
             compositor.Finish(true);
             return ReadbackProfile::Elapsed(start);
@@ -187,8 +187,9 @@ void BenchmarkGlass(const IsolatedOptions& options, bool lighting) {
         camera.position_.x_ = 0.0f;
         std::ranges::sort(completion);
         // Use nearest-rank percentiles on both renderers.
-        std::cout << "  Update to GPU completion p50 " << completion[49] << " ms, p95 "
-                  << completion[94] << " ms (" << completion.size() << " frames)\n";
+        std::cout << "  Update to GPU completion p50 " << completion[kFrameSamples / 2 - 1]
+                  << " ms, p95 " << completion[kFrameSamples * 95 / 100 - 1] << " ms ("
+                  << completion.size() << " frames)\n";
 
         if (options.backend_ == Backend::VULKAN) {
             // Collect extra query markers separately so they cannot change the frame comparison.

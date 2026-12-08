@@ -279,6 +279,16 @@ private:
     NSWindow* window_ = nullptr;
 
     /**
+     * @brief True while AppKit is updating the backing layer.
+     */
+    bool updating_layer_ = false;
+
+    /**
+     * @brief Latest window size or visibility action requested inside a layer update.
+     */
+    std::optional<WindowFrameAction> pending_frame_action_;
+
+    /**
      * @brief GPU renderer, absent while drawing with the CPU renderer.
      */
     std::unique_ptr<MetalRenderer> metal_;

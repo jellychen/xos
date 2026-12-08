@@ -217,11 +217,19 @@ GetSystemPosition(const RequestOptions& options, Deadline deadline, const Cancel
         env->CallVoidMethod(request, close);
         ClearException(env);
     };
+    // Android compares elapsed-realtime timestamps. Include time since submission without
+    // mixing the Java elapsed-realtime epoch with the C++ steady clock's epoch.
+    const auto wait = Remaining(deadline);
+    if (stop.IsCancelled() || wait.count() == 0) {
+        return PositionResult::Failure(stop.IsCancelled() ? Error::CANCELLED : Error::TIMED_OUT);
+    }
+    const auto maximumAgeAtSetup =
+        options.maximum_age_ + options.timeout_ - std::min(wait, options.timeout_);
     const std::unique_ptr<_jobject, decltype(release)> request(
         env->CallStaticObjectMethod(
             bridge,
             start,
-            static_cast<jlong>(options.maximum_age_.count()),
+            static_cast<jlong>(maximumAgeAtSetup.count()),
             static_cast<jboolean>(options.high_accuracy_)),
         release);
     if (ClearException(env) || !request) {

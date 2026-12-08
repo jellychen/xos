@@ -45,10 +45,15 @@ Value::Value(std::string text) noexcept : data_(std::move(text)) {
 
 /**
  * @brief Copy a null-terminated string into the text alternative.
- * @param text Borrowed non-null pointer to terminated text.
+ * @param text Borrowed pointer to terminated text.
+ * @throws std::invalid_argument If text is null.
  * @throws std::bad_alloc If string storage cannot be allocated.
  */
-Value::Value(const char* text) : Value(std::string(text)) {
+Value::Value(const char* text) {
+    if (!text) {
+        throw std::invalid_argument("Value requires a non-null string");
+    }
+    data_.emplace<std::string>(text);
 }
 
 /**

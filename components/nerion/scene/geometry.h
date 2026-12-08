@@ -417,6 +417,28 @@ public:
     [[nodiscard]] static std::shared_ptr<const Geometry>
     Sphere(float radius = 1.0f, unsigned widthSegments = 32, unsigned heightSegments = 16);
 
+    /**
+     * @brief Sweep a round tube along a torus knot centered at the origin.
+     * @param radius Positive radius of the torus curve.
+     * @param tubeRadius Positive radius of the swept cross section.
+     * @param tubularSegments Number of closed segments along the curve, at least three.
+     * @param radialSegments Number of segments around each tube section, at least three.
+     * @param p Positive winding count around the torus axis.
+     * @param q Positive winding count around the torus cross section.
+     * @return Shared indexed geometry with outward normals and top-down UVs.
+     * @throws std::invalid_argument If a dimension, winding count or segment count is invalid.
+     * @throws std::length_error If the tessellation exceeds the indexed draw range.
+     * @details Coprime winding counts traverse the curve once. For example,
+     * `Geometry::TorusKnot(1.5f, 0.5f, 200, 16)` creates the stock (2, 3) knot.
+     */
+    [[nodiscard]] static std::shared_ptr<const Geometry> TorusKnot(
+        float    radius          = 1.0f,
+        float    tubeRadius      = 0.4f,
+        unsigned tubularSegments = 64,
+        unsigned radialSegments  = 8,
+        unsigned p               = 2,
+        unsigned q               = 3);
+
 private:
 
     /**

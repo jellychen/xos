@@ -8,12 +8,14 @@
 #include "../../indirect-history-uniforms.h"
 #include "../../clip-shift.h"
 #include "../../gpu-frame-times.h"
-#include "../../lit-draw.h"
+#include "../../lit-draw-cache.h"
+#include "../../lit-material-binding.h"
 #include "../../depth-function-index.h"
 #include "../../material-blend-state.h"
 #include "../../material-data-cache.h"
 #include "../../morph-deltas.h"
 #include "../../wireframe-indices.h"
+#include "../../shadow-atlas-cache.h"
 #include "../../shadow-draw.h"
 #include "shader/postprocess/screen-space-indirect-light-uniforms.h"
 #include "../../../postprocess/pass/emissive-lighting.h"
@@ -684,9 +686,9 @@ private:
     id<MTLRenderPipelineState> accumulator_;
 
     /**
-     * @brief Final RGBA8 output conversion.
+     * @brief Output conversion for byte presentation and floating-point View composition.
      */
-    id<MTLRenderPipelineState> output_;
+    id<MTLRenderPipelineState> output_, output_hdr_;
 
     /**
      * @brief Current buffer page for newly generated line-loop closing edges.
@@ -709,9 +711,9 @@ private:
     std::unordered_map<const void*, id<MTLRenderPipelineState>> masked_color_pipelines_;
 
     /**
-     * @brief Shared-storage palettes encoded once per immutable pose in this command buffer.
+     * @brief Shared-storage palettes keyed by immutable joint matrices in this command buffer.
      */
-    std::unordered_map<const DrawPose*, id<MTLBuffer>> frame_palettes_;
+    std::unordered_map<const Matrix*, id<MTLBuffer>> frame_palettes_;
 
     /**
      * @brief Pose records that exceed the inline constant limit, retained for this command.
@@ -840,6 +842,13 @@ private:
      */
     id<MTLTexture>                            shadow_atlas_;
     std::array<id<MTLRenderPipelineState>, 3> shadow_pipelines_{};
+
+    /**
+     * @brief Inputs of the last atlas write and command buffer that must finish it.
+     */
+    ShadowAtlasCache     shadow_depth_cache_;
+    id<MTLCommandBuffer> shadow_writer_;
+
     // RGBA texture sampled by untextured meshes.
     id<MTLTexture> white_;
     // Number of window submission slots available to the CPU.
@@ -1691,18 +1700,25 @@ void MetalDevice::PrepareTextureMipmaps(const Frame& frame) {
     try {
         // Stage missing mip chains before opening an encoder that samples material textures; blit
         // and render encoders cannot overlap.
+        const MeshMaterial* lastMaterial = nullptr;
         for (const auto& item : frame.draws_) {
-            prepare(item.Material().map_);
-            const auto* standard = item.Material().Standard();
-            const auto* phong    = item.Material().Phong();
-            const auto* lambert  = item.Material().Diffuse();
-            const auto* toon     = item.Material().Toon();
-            const auto* matcap   = item.Material().Matcap();
-            const auto* settings = item.Material().Surface();
+            const auto& material = item.Material();
+            // All placement packets of one frozen material use the same authored mip sources.
+            if (&material == lastMaterial) {
+                continue;
+            }
+            lastMaterial = &material;
+            prepare(material.map_);
+            const auto* standard = material.Standard();
+            const auto* phong    = material.Phong();
+            const auto* lambert  = material.Diffuse();
+            const auto* toon     = material.Toon();
+            const auto* matcap   = material.Matcap();
+            const auto* settings = material.Surface();
             if (!settings) {
-                if (item.Material().MappedUnlit()) {
-                    const auto& basic = item.Material().unlit_;
-                    prepare(item.Material().AlphaMap());
+                if (material.MappedUnlit()) {
+                    const auto& basic = material.unlit_;
+                    prepare(material.AlphaMap());
                     prepare(basic.light_map_);
                     if (basic.ao_map_intensity_ != 0.0f) {
                         prepare(basic.ao_map_);
@@ -1714,7 +1730,7 @@ void MetalDevice::PrepareTextureMipmaps(const Frame& frame) {
             prepare(surface.normal_map_ ? surface.normal_map_ : surface.bump_map_);
             prepare(surface.emissive_map_);
             prepare(surface.displacement_map_);
-            prepare(item.Material().AlphaMap());
+            prepare(material.AlphaMap());
             if (standard) {
                 prepare(standard->metallic_roughness_map_);
                 prepare(standard->ao_map_);
@@ -2137,7 +2153,7 @@ void MetalDevice::BindSkin(
         const auto offset =
             item.geometry_->Vertices().size_bytes() + item.geometry_->Indices().size_bytes();
         [encoder setVertexBuffer:buffer offset:offset atIndex:5];
-        const auto [palette, first] = frame_palettes_.try_emplace(item.pose_.get(), nil);
+        const auto [palette, first] = frame_palettes_.try_emplace(paletteData.data(), nil);
         if (first) {
             palette->second = [device_ newBufferWithBytes:paletteData.data()
                                                   length:paletteData.size_bytes()
@@ -2323,6 +2339,11 @@ id<MTLTexture> MetalDevice::DrawShadows(
     const Frame&         frame,
     const ShadowPlan&    plan,
     id<MTLCommandBuffer> commands) {
+    // A preceding pass in this command buffer or a completed earlier writer can supply depth.
+    if (shadow_depth_cache_.MatchOrRemember(frame, plan)) {
+        return shadow_atlas_;
+    }
+    shadow_writer_  = commands;
     const auto size = plan.Extent();
     if (!shadow_atlas_ || shadow_atlas_.width != unsigned(size.width_) ||
         shadow_atlas_.height != unsigned(size.height_)) {
@@ -2335,9 +2356,41 @@ id<MTLTexture> MetalDevice::DrawShadows(
     descriptor.depthAttachment.loadAction  = MTLLoadActionClear;
     descriptor.depthAttachment.storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
+    if (!encoder) {
+        shadow_depth_cache_.Invalidate();
+        throw MetalError("Creating Metal shadow atlas encoder failed", commands.error);
+    }
     [encoder setDepthStencilState:shadow_depth_state_];
     id<MTLRenderPipelineState> current = nil;
+    // Shadow casters use the same fixed vertex slots even when their shaders differ.
+    const XOS::Nerion::Detail::Draw* previousCaster = nullptr;
+    id<MTLBuffer>                    buffer         = nil;
+    float                            attributes     = 0;
+    std::optional<MTLWinding>        winding;
+    std::optional<MTLCullMode>       cull;
     try {
+        // The light projection carries each model transform. Keep the auxiliary matrices fixed.
+        constexpr Matrix identity{1};
+        [encoder setVertexBytes:glm::value_ptr(identity) length:sizeof(identity) atIndex:2];
+        [encoder setVertexBytes:glm::value_ptr(identity) length:sizeof(identity) atIndex:3];
+        // The viewport and scissor stay valid for the next caster using this same face.
+        auto       boundTile = plan.faces_;
+        const auto SetTile   = [&](unsigned face) {
+            if (boundTile == face) {
+                return;
+            }
+            const auto tile = plan.Tile(face);
+            [encoder setViewport:MTLViewport{
+                                     double(tile.x_),
+                                     double(tile.y_),
+                                     double(tile.width_),
+                                     double(tile.height_),
+                                     0,
+                                     1}];
+            [encoder setScissorRect:AsScissor(tile)];
+            boundTile = face;
+        };
+
         // Reuse the same geometry and deformation layout as the color draw so animated and masked
         // silhouettes stay aligned.
         std::optional<unsigned> boundClipping;
@@ -2345,6 +2398,7 @@ id<MTLTexture> MetalDevice::DrawShadows(
             const auto&      item = frame.draws_[plan.casters_[caster]];
             const ShadowDraw shadow{item};
             const bool       clipped = plan.Clipping(caster) != 0;
+            const bool sameGeometry = previousCaster && previousCaster->geometry_ == item.geometry_;
             auto& pipeline = shadow_pipelines_[shadow.alpha_mask_ ? 1u : 2u * unsigned(clipped)];
             if (!pipeline) {
                 pipeline = Pipeline(
@@ -2359,55 +2413,66 @@ id<MTLTexture> MetalDevice::DrawShadows(
                 [encoder setRenderPipelineState:pipeline];
                 current = pipeline;
             }
-            const auto buffer = GetGeometry(item.geometry_);
-            [encoder setVertexBuffer:buffer offset:0 atIndex:0];
-            const auto attributes = BindAuxiliaryStreams(encoder, *item.geometry_, buffer);
-
-            // The depth pass only needs the base and displacement mappings from the shared stage.
-            const bool secondaryUvs   = !item.geometry_->SecondaryUvs().empty();
-            const auto baseUv         = PackTextureUv(item.Material().map_, secondaryUvs);
-            const auto displacementUv = PackTextureUv(shadow.displacement_map_, secondaryUvs);
-            std::array<glm::vec4, 16> vertexUvs{};
-            std::ranges::copy(baseUv, vertexUvs.begin());
-            vertexUvs[1].w = attributes;
-            std::ranges::copy(
-                displacementUv, vertexUvs.begin() + 2 * unsigned(TextureUvSlot::DISPLACEMENT));
-            [encoder setVertexBytes:vertexUvs.data() length:sizeof(vertexUvs) atIndex:13];
-            BindSkin(encoder, item, buffer);
-            BindMorph(encoder, item, buffer);
-            constexpr Matrix identity{1};
-            [encoder setVertexBytes:glm::value_ptr(identity) length:sizeof(identity) atIndex:2];
-            [encoder setVertexBytes:glm::value_ptr(identity) length:sizeof(identity) atIndex:3];
-            // Shadow projections keep the cube controls disabled in the shared vertex block.
-            const std::array<glm::vec4, 3> vertexControls{shadow.height_, glm::vec4{0}, glm::vec4{0}};
-            [encoder setVertexBytes:vertexControls.data() length:sizeof(vertexControls) atIndex:4];
-            [encoder setVertexTexture:MaterialTexture(shadow.displacement_map_) atIndex:0];
-            [encoder setVertexSamplerState:MaterialSampler(shadow.displacement_map_) atIndex:0];
-            [encoder setFrontFacingWinding:shadow.mirrored_ ? MTLWindingClockwise
-                                                            : MTLWindingCounterClockwise];
-            [encoder setCullMode:MetalCullMode(shadow.side_)];
-            if (shadow.alpha_mask_) {
-                const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0};
-                const auto alphaUv = PackTextureUv(shadow.alpha_map_, secondaryUvs);
-                [encoder setFragmentBytes:&coverage length:sizeof(coverage) atIndex:0];
-                [encoder setFragmentBytes:alphaUv.data() length:sizeof(alphaUv) atIndex:1];
-                [encoder setFragmentTexture:MaterialTexture(item.Material().map_) atIndex:0];
-                [encoder setFragmentSamplerState:MaterialSampler(item.Material().map_) atIndex:0];
-                [encoder setFragmentTexture:MaterialTexture(shadow.alpha_map_) atIndex:1];
-                [encoder setFragmentSamplerState:MaterialSampler(shadow.alpha_map_) atIndex:1];
+            if (!sameGeometry) {
+                // Draw packets keep the source alive while its native streams are bound.
+                buffer = GetGeometry(item.geometry_);
+                [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+                attributes = BindAuxiliaryStreams(encoder, *item.geometry_, buffer);
             }
-            // Render a caster into the tile for each light projection. Point lights require all six
-            // directions.
-            for (unsigned face = 0; face < plan.faces_; ++face) {
-                const auto tile = plan.Tile(face);
-                [encoder setViewport:MTLViewport{
-                                         double(tile.x_),
-                                         double(tile.y_),
-                                         double(tile.width_),
-                                         double(tile.height_),
-                                         0,
-                                         1}];
-                [encoder setScissorRect:AsScissor(tile)];
+
+            // Native skin and Morph bindings depend on both the pose and vertex allocation.
+            if (!sameGeometry || previousCaster->pose_ != item.pose_) {
+                BindSkin(encoder, item, buffer);
+                BindMorph(encoder, item, buffer);
+            }
+            // Shadow variants share material binding slots. Rebuild them only when the
+            // immutable material or geometry supplying the UV streams changes.
+            if (!sameGeometry || !previousCaster->material_.Shares(item.material_)) {
+                const bool secondaryUvs   = !item.geometry_->SecondaryUvs().empty();
+                const auto baseUv         = PackTextureUv(item.Material().map_, secondaryUvs);
+                const auto displacementUv = PackTextureUv(shadow.displacement_map_, secondaryUvs);
+                std::array<glm::vec4, 16> vertexUvs{};
+                std::ranges::copy(baseUv, vertexUvs.begin());
+                vertexUvs[1].w = attributes;
+                std::ranges::copy(
+                    displacementUv, vertexUvs.begin() + 2 * unsigned(TextureUvSlot::DISPLACEMENT));
+                [encoder setVertexBytes:vertexUvs.data() length:sizeof(vertexUvs) atIndex:13];
+                // Shadow projections keep the cube controls disabled in the shared vertex block.
+                const std::array<glm::vec4, 3> vertexControls{
+                    shadow.height_, glm::vec4{0}, glm::vec4{0}};
+                [encoder setVertexBytes:vertexControls.data()
+                                 length:sizeof(vertexControls)
+                                atIndex:4];
+                [encoder setVertexTexture:MaterialTexture(shadow.displacement_map_) atIndex:0];
+                [encoder setVertexSamplerState:MaterialSampler(shadow.displacement_map_) atIndex:0];
+                if (shadow.alpha_mask_) {
+                    const glm::vec4 coverage{shadow.coverage_, shadow.alpha_map_ ? 1.0f : 0.0f, 0};
+                    const auto      alphaUv = PackTextureUv(shadow.alpha_map_, secondaryUvs);
+                    [encoder setFragmentBytes:&coverage length:sizeof(coverage) atIndex:0];
+                    [encoder setFragmentBytes:alphaUv.data() length:sizeof(alphaUv) atIndex:1];
+                    [encoder setFragmentTexture:MaterialTexture(item.Material().map_) atIndex:0];
+                    [encoder setFragmentSamplerState:MaterialSampler(item.Material().map_)
+                                             atIndex:0];
+                    [encoder setFragmentTexture:MaterialTexture(shadow.alpha_map_) atIndex:1];
+                    [encoder setFragmentSamplerState:MaterialSampler(shadow.alpha_map_) atIndex:1];
+                }
+            }
+            previousCaster = &item;
+            const auto nextWinding =
+                shadow.mirrored_ ? MTLWindingClockwise : MTLWindingCounterClockwise;
+            const auto nextCull = MetalCullMode(shadow.side_);
+            // Mirrored placements and shadow-sided materials can change independently.
+            if (winding != nextWinding) {
+                [encoder setFrontFacingWinding:nextWinding];
+                winding = nextWinding;
+            }
+            if (cull != nextCull) {
+                [encoder setCullMode:nextCull];
+                cull = nextCull;
+            }
+            // Submit the caster to each surviving light projection in atlas order.
+            plan.ForEachCasterFace(caster, [&](unsigned face, bool) {
+                SetTile(face);
                 const auto clipping = plan.Clipping(caster, face);
                 if ((shadow.alpha_mask_ || clipped) && boundClipping != clipping) {
                     const auto& block = frame.RasterState(clipping);
@@ -2419,7 +2484,7 @@ id<MTLTexture> MetalDevice::DrawShadows(
                                  length:sizeof(transform)
                                 atIndex:1];
                 DrawGeometry(encoder, item, buffer);
-            }
+            });
         }
     } catch (...) {
         [encoder endEncoding];
@@ -2567,13 +2632,41 @@ void MetalDevice::DrawSceneRange(
     id<MTLDepthStencilState>   currentDepth    = nil;
     RasterDepthBias            currentBias;
     std::optional<std::array<float, 4>> currentBlendConstant;
-    bool                       lightingBound       = false;
-    bool                       normalLightingBound = false;
-    const auto                 end             = pass.first_ + pass.count_;
-    const auto                 first           = firstRange ? pass.first_ : boundary;
+    bool                                lightingBound       = false;
+    bool                                normalLightingBound = false;
+    bool                                instanceShiftBound  = false;
+    // Fragment buffer zero is shared by lit meshes and several other primitive families.
+    LitMaterialBinding         boundLitMaterial;
+    LitDrawCache                        packedLit;
+    const auto                          end             = pass.first_ + pass.count_;
+    const auto                          first           = firstRange ? pass.first_ : boundary;
     const auto                 count           = (firstRange ? boundary : end) - first;
     const auto draws = std::span{frame.draws_}.subspan(first, count);
     std::optional<unsigned>             boundClipping;
+    // Each encoder starts with independent geometry and face state. Stroke ranges can change
+    // the byte offset of the primary stream while leaving its allocation bound.
+    const Geometry*            geometry        = nullptr;
+    bool                       compactGeometry = false;
+    id<MTLBuffer>              buffer          = nil;
+    NSUInteger                 vertexOffset    = 0;
+    id<MTLBuffer>              auxiliary       = nil;
+    float                      auxiliaryFlags  = 0;
+    std::optional<MTLCullMode> cull;
+    std::optional<MTLWinding>  winding;
+    // Track the effective face state across primitive families and both sides of transparency.
+    const auto SetCull = [&](MTLCullMode mode) {
+        if (cull != mode) {
+            [encoder setCullMode:mode];
+            cull = mode;
+        }
+    };
+    const auto SetWinding = [&](bool mirrored) {
+        const auto value = mirrored ? MTLWindingClockwise : MTLWindingCounterClockwise;
+        if (winding != value) {
+            [encoder setFrontFacingWinding:value];
+            winding = value;
+        }
+    };
     try {
         for (std::size_t index = 0; index < draws.size(); ++index) {
             const auto& item = draws[index];
@@ -2621,8 +2714,18 @@ void MetalDevice::DrawSceneRange(
             const auto segments = item.geometry_->WideLineSegments();
             const bool quad =
                 !segments.empty() && screenOutputs == 0 && WideLineUsesIndependentQuad(item);
-            id<MTLBuffer> buffer = GetGeometry(item.geometry_, quad);
-            [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+            if (geometry != item.geometry_.get() || compactGeometry != quad) {
+                // The guide and regular stroke shaders may need different vertex layouts.
+                geometry        = item.geometry_.get();
+                compactGeometry = quad;
+                buffer          = GetGeometry(item.geometry_, quad);
+                [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+                vertexOffset = 0;
+            } else if (vertexOffset != 0) {
+                // Reset the starting offset before reusing a stroke allocation on a new draw.
+                [encoder setVertexBuffer:buffer offset:0 atIndex:0];
+                vertexOffset = 0;
+            }
             const auto gaussians = item.geometry_->GaussianInstances();
             if (!gaussians.empty()) {
                 const auto key = 2 * unsigned(blend) + unsigned(hdr);
@@ -2636,7 +2739,7 @@ void MetalDevice::DrawSceneRange(
                     [encoder setRenderPipelineState:pipeline];
                     currentPipeline = pipeline;
                 }
-                [encoder setCullMode:MTLCullModeNone];
+                SetCull(MTLCullModeNone);
                 const glm::vec4 controls{pass.clip_shift_, item.Material().Opacity(), 0};
                 [encoder setVertexBytes:&controls length:sizeof(controls) atIndex:1];
                 [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
@@ -2674,19 +2777,20 @@ void MetalDevice::DrawSceneRange(
                     [encoder setRenderPipelineState:pipeline];
                     currentPipeline = pipeline;
                 }
-                [encoder setCullMode:MTLCullModeNone];
+                SetCull(MTLCullModeNone);
                 const auto controls = MakeWideLineUniforms(
                     item, pass, frame.targets_[pass.target_].size_, frame.lighting_[pass.lighting_],
                     samples == 1);
                 [encoder setVertexBytes:&controls length:sizeof(controls) atIndex:1];
                 [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+                boundLitMaterial.Reset();
                 const auto vertices = WideLineVertexCount(controls);
                 item.ForEachVisibleInstanceRange([&](std::uint32_t first, std::uint32_t count) {
-                    // Rebind only the offset. The geometry remains shared and ranges are ordered.
-                    if (first != 0) {
-                        [encoder setVertexBuffer:buffer
-                                          offset:std::size_t(first) * stride
-                                         atIndex:0];
+                    // Reuse the allocation and move the stream to the start of this range.
+                    const auto offset = NSUInteger(first) * stride;
+                    if (offset != vertexOffset) {
+                        [encoder setVertexBuffer:buffer offset:offset atIndex:0];
+                        vertexOffset = offset;
                     }
                     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
                                 vertexStart:0
@@ -2732,11 +2836,15 @@ void MetalDevice::DrawSceneRange(
                         custom,
                         alphaCoverage);
                 }
-                [encoder setRenderPipelineState:pipeline];
-                [encoder setCullMode:MTLCullModeNone];
+                if (pipeline != currentPipeline) {
+                    [encoder setRenderPipelineState:pipeline];
+                    currentPipeline = pipeline;
+                }
+                SetCull(MTLCullModeNone);
                 const auto controls = MakePointUniforms(item, pass, size, lighting, hardwareDiameter);
                 [encoder setVertexBytes:&controls length:sizeof(controls) atIndex:1];
                 [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+                boundLitMaterial.Reset();
                 // Metal requires a bound resource for the UV parameter even when the uniform
                 // disables that fetch. The existing geometry buffer provides a valid binding.
                 const auto uvOffset = HasPointMapCoordinates(item) ? points.size_bytes() : 0;
@@ -2762,16 +2870,31 @@ void MetalDevice::DrawSceneRange(
                 continue;
             }
             const auto candidates = draws.subspan(index);
-            const auto instanceCount = RasterInstanceCount(
-                candidates, MetalMeshInstanceStream::batch_capacity_,
-                MetalMeshInstanceStream::morph_capacity_);
-            const bool instanced = instanceCount > 1;
+            const auto sampledCount =
+                pass.reuse_sample_instances_ ? instances.SampledCount(candidates) : 0;
+            const auto instanceCount = sampledCount ? sampledCount
+                                                    : RasterInstanceCount(
+                                                          candidates,
+                                                          MetalMeshInstanceStream::batch_capacity_,
+                                                          MetalMeshInstanceStream::morph_capacity_);
+            const bool instanced     = instanceCount > 1;
             if (instanced) {
+                if (!instanceShiftBound) {
+                    // The native placement stream holds centered matrices for all samples.
+                    [encoder setVertexBytes:glm::value_ptr(pass.clip_shift_)
+                                     length:sizeof(pass.clip_shift_)
+                                    atIndex:15];
+                    instanceShiftBound = true;
+                }
                 const bool morphed = instances.Bind(
-                    device_, encoder, candidates.first(instanceCount), pass.clip_shift_,
+                    device_,
+                    encoder,
+                    candidates.first(instanceCount),
+                    pass.reuse_sample_instances_,
                     frame.mesh_instance_stats_);
                 [encoder setVertexBuffer:(morphed ? MorphBuffer(item.geometry_) : buffer)
-                                   offset:0 atIndex:10];
+                                  offset:0
+                                 atIndex:10];
             } else {
                 const auto transform = ShiftClip(item.transform_, pass.clip_shift_);
                 [encoder setVertexBytes:glm::value_ptr(transform) length:sizeof(Matrix) atIndex:1];
@@ -2780,20 +2903,25 @@ void MetalDevice::DrawSceneRange(
             const bool deformed     = !item.Palette().empty() || !item.Morph().empty();
             const bool normalOutput = item.UsesUntexturedNormalOutput(
                 screenOutputs != 0, !instanced && deformed);
-            const auto attributes = normalOutput ? 0.0f
-                : BindAuxiliaryStreams(encoder, *item.geometry_, buffer);
+            // Only mesh shaders needing auxiliary streams update these two vertex slots.
+            if (!normalOutput && auxiliary != buffer) {
+                auxiliaryFlags = BindAuxiliaryStreams(encoder, *geometry, buffer);
+                auxiliary      = buffer;
+            }
+            const auto  attributes  = normalOutput ? 0.0f : auxiliaryFlags;
             const auto* standard    = item.Material().Standard();
             const bool  coated      = standard && standard->clearcoat_ > 0;
 
             // Resolve the cached pipeline for this shader family and depth-write mode.
             id<MTLRenderPipelineState> pipeline;
-            std::optional<LitDraw> litSettings;
-            bool substrateEffects = false;
+            LitDraw*                   litSettings      = nullptr;
+            bool                       substrateEffects = false;
             if (normalOutput) {
-                pipeline = NormalPipeline(hdr, blend, samples, instanced, colorWrite, custom,
-                                          alphaCoverage);
+                pipeline = NormalPipeline(
+                    hdr, blend, samples, instanced, colorWrite, custom, alphaCoverage);
             } else if (lit) {
-                const auto& settings = litSettings.emplace(item);
+                auto& settings   = packedLit.Prepare(item);
+                litSettings      = &settings;
                 substrateEffects = settings.parameters_[LitDraw::anisotropy_offset_].z > 0 ||
                                    settings.material_data_.FilmEnabled() ||
                                    settings.material_data_.SheenEnabled() ||
@@ -2924,8 +3052,7 @@ void MetalDevice::DrawSceneRange(
                     normalLightingBound = true;
                 }
                 const auto normal = RasterNormalMatrix(item.model_);
-                [encoder setFrontFacingWinding:normal[3][3] < 0 ? MTLWindingClockwise
-                                                              : MTLWindingCounterClockwise];
+                SetWinding(normal[3][3] < 0);
                 if (!instanced) {
                     [encoder setVertexBytes:glm::value_ptr(item.model_)
                                      length:sizeof(Matrix)
@@ -2937,6 +3064,7 @@ void MetalDevice::DrawSceneRange(
                 const glm::vec2 controls{item.Material().Opacity(),
                     float(item.Material().Normal()->flat_shaded_)};
                 [encoder setFragmentBytes:&controls length:sizeof(controls) atIndex:0];
+                boundLitMaterial.Reset();
             } else if (lit) {
                 if (!lightingBound) {
                     // Buffer index one and texture unit five stay fixed for all lit materials.
@@ -2965,16 +3093,14 @@ void MetalDevice::DrawSceneRange(
                 }
                 auto& settings = *litSettings;
                 if (instanced) {
-                    settings.parameters_[0] = {1, 1, 1, settings.parameters_[0].w};
+                    settings.UseInstanceTint();
                 }
-                if (emission &&
+                const bool emissive =
+                    emission &&
                     emission->Contains(
-                        static_cast<std::size_t>(&item - frame.draws_.data()) - pass.first_)) {
-                    settings.parameters_[5].z = 1.0f;
-                }
-                [encoder setFrontFacingWinding:settings.normal_matrix_[3][3] < 0
-                                                   ? MTLWindingClockwise
-                                                   : MTLWindingCounterClockwise];
+                        static_cast<std::size_t>(&item - frame.draws_.data()) - pass.first_);
+                settings.SetAuxiliarySurface(emissive, attributes);
+                SetWinding(settings.normal_matrix_[3][3] < 0);
                 [encoder setVertexBytes:glm::value_ptr(item.model_)
                                  length:sizeof(Matrix)
                                 atIndex:2];
@@ -2996,7 +3122,6 @@ void MetalDevice::DrawSceneRange(
                                 atIndex:4];
                 // Only the base, displacement, and optical transforms are used in the vertex stage.
                 constexpr auto vertexRows = 2 * (unsigned(TextureUvSlot::THICKNESS) + 1);
-                settings.parameters_[LitDraw::uv_offset_ + 1].w = attributes;
                 [encoder setVertexBytes:settings.parameters_.data() + LitDraw::uv_offset_
                                  length:vertexRows * sizeof(glm::vec4)
                                 atIndex:13];
@@ -3010,9 +3135,10 @@ void MetalDevice::DrawSceneRange(
                 // Ordinary draws specialize away the extension uniforms and the data texture.
                 constexpr unsigned baseRows = LitDraw::uv_offset_ + 2 * unsigned(TextureUvSlot::ANISOTROPY);
                 const auto fragmentRows = substrateEffects ? settings.parameters_.size() : baseRows;
-                [encoder setFragmentBytes:settings.parameters_.data()
-                                   length:fragmentRows * sizeof(glm::vec4)
-                                  atIndex:0];
+                const auto fragment = std::span{settings.parameters_}.first(fragmentRows);
+                if (boundLitMaterial.Update(fragment)) {
+                    [encoder setFragmentBytes:fragment.data() length:fragment.size_bytes() atIndex:0];
+                }
                 [encoder setFragmentBytes:glm::value_ptr(settings.normal_matrix_)
                                    length:sizeof(Matrix)
                                   atIndex:2];
@@ -3041,7 +3167,7 @@ void MetalDevice::DrawSceneRange(
                 bindMap(11, settings.SpecularOrLightMap());
                 bindMap(12, settings.SpecularColorSlot());
                 if (substrateEffects) {
-                    bindMap(16, material_data_.Get(settings.material_data_));
+                    bindMap(16, packedLit.DataTexture(material_data_));
                 }
                 if (coated) {
                     bindMap(13, standard->clearcoat_map_);
@@ -3051,8 +3177,7 @@ void MetalDevice::DrawSceneRange(
             } else {
                 if (firstCull != MTLCullModeNone) {
                     const bool mirrored = glm::determinant(glm::mat3(item.model_)) < 0;
-                    [encoder setFrontFacingWinding:mirrored ? MTLWindingClockwise
-                                                            : MTLWindingCounterClockwise];
+                    SetWinding(mirrored);
                 }
                 auto tint = item.UnlitTint();
                 if (instanced) {
@@ -3095,16 +3220,17 @@ void MetalDevice::DrawSceneRange(
                 } else {
                     [encoder setFragmentBytes:settings.data() length:sizeof(settings) atIndex:0];
                 }
+                boundLitMaterial.Reset();
                 auto uv =
                     PackTextureUv(item.Material().map_, !item.geometry_->SecondaryUvs().empty());
                 uv[1].w = attributes;
                 [encoder setVertexBytes:uv.data() length:sizeof(uv) atIndex:13];
             }
-            [encoder setCullMode:firstCull];
+            SetCull(firstCull);
             DrawGeometry(encoder, item, buffer, instanceCount);
             if (splitFaces) {
                 // Keep the same pipeline and resources. Only which triangles survive changes.
-                [encoder setCullMode:MTLCullModeBack];
+                SetCull(MTLCullModeBack);
                 DrawGeometry(encoder, item, buffer, instanceCount);
             }
             frame.RecordMeshInstances(item, instanceCount, 1 + unsigned(splitFaces));
@@ -3326,6 +3452,14 @@ void MetalDevice::Encode(
     id<MTLBuffer>        canvas,
     MetalMeshInstanceStream& instances) {
     instances.Reset();
+    // A failed, abandoned or busy writer cannot prove the atlas contents. Reencode on miss
+    // without waiting for the older command buffer to finish.
+    if (shadow_writer_) {
+        if (shadow_writer_.status != MTLCommandBufferStatusCompleted) {
+            shadow_depth_cache_.Invalidate();
+        }
+        shadow_writer_ = nil;
+    }
     // Commands retain their own buffers. Never look up a borrowed pose from an earlier frame.
     frame_palettes_.clear();
     frame_morph_influences_.clear();
@@ -3405,16 +3539,24 @@ void MetalDevice::Encode(
                     destinationOrigin:MTLOriginMake(0, 0, 0)];
             [encoder endEncoding];
         } else if (const auto* conversion = std::get_if<OutputPass>(&pass)) {
+            const bool hdr = frame.targets_[conversion->target_].hdr_;
+            auto& pipeline = hdr ? output_hdr_ : output_;
+            if (!pipeline) {
+                // Only composition of an already encoded View needs a floating-point target.
+                pipeline = Pipeline(
+                    Function(@"CompositeVertex"), Function(@"OutputFragment"), false, false,
+                    MTLPixelFormatRGBA16Float);
+            }
             const float parameters[]{
                 conversion->transform_.exposure_,
                 static_cast<float>(conversion->transform_.tone_mapping_),
                 conversion->transform_.srgb_ ? 1.0f : 0.0f,
-                0.0f};
+                conversion->decode_srgb_ ? 1.0f : 0.0f};
             DrawFullscreen(
                 commands,
                 ColorTexture(conversion->source_, frame, output),
                 ColorTexture(conversion->target_, frame, output),
-                output_,
+                pipeline,
                 parameters);
         } else if (const auto* bokeh = std::get_if<BokehPass>(&pass)) {
             const bool hdr      = frame.targets_[bokeh->target_].hdr_;

@@ -43,7 +43,8 @@ public:
         const TextureSampling& sampling   = {});
 
     /**
-     * @brief Decode PNG, JPEG, WebP, AVIF or 2D Basis Universal KTX2 from memory.
+     * @brief Decode PNG, JPEG, GIF, WebP, AVIF or 2D Basis Universal KTX2 from memory.
+     * @details For GIF input, return the first displayed frame as a static texture.
      * @param bytes Complete encoded image. The memory is borrowed only during the call.
      * @param colorSpace RGB encoding. Choose SRGB for base-color and emissive textures.
      * @param sampling Filtering and addressing used at upload. A non-mipmapped sampler reads
@@ -58,7 +59,8 @@ public:
         const TextureSampling&        sampling   = {});
 
     /**
-     * @brief Read a PNG, JPEG, WebP, AVIF or 2D Basis Universal KTX2 texture on a resource worker.
+     * @brief Read a PNG, JPEG, GIF, WebP, AVIF or 2D Basis Universal KTX2 texture.
+     * @see FromEncoded for the handling of GIF frames.
      * @param path Local image path.
      * @param colorSpace RGB encoding. Choose LINEAR for normal, occlusion, and metallic-roughness
      * maps.

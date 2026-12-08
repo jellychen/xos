@@ -7,6 +7,8 @@
 
 #include "../view/base/element.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
@@ -55,6 +57,29 @@ bool AnimationHandle::Play() const noexcept {
 bool AnimationHandle::Seek(std::chrono::milliseconds position) const {
     const auto target = target_.lock();
     return target && target->SeekAnimation(id_, position);
+}
+
+/**
+ * @brief Read the full duration of the finite animation registered with the owner.
+ * @return Playback time excluding the delay, or no value when it is unavailable.
+ */
+std::optional<std::chrono::milliseconds> AnimationHandle::GetDuration() const noexcept {
+    const auto target = target_.lock();
+    return target ? target->GetAnimationDuration(id_) : std::nullopt;
+}
+
+/**
+ * @brief Resolve a normalized playhead position and preview it on the current track.
+ * @param fraction Fraction of finite playback time.
+ * @return True when the requested position was applied.
+ */
+bool AnimationHandle::SeekProgress(double fraction) const {
+    const auto target = target_.lock();
+    if (!target || !std::isfinite(fraction)) {
+        return false;
+    }
+    const auto duration = target->GetAnimationDuration(id_);
+    return duration && target->SeekAnimation(id_, *duration * std::clamp(fraction, 0.0, 1.0));
 }
 
 /**

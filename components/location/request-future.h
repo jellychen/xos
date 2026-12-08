@@ -61,6 +61,10 @@ RequestFuture<Value> MakeFuture(Submit submit) {
 #if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
         const std::lock_guard lock(completion->mutex_);
 #endif
+        // Once published, a result remains immutable for every copy of the future.
+        if (completion->result_) {
+            return;
+        }
         completion->result_.emplace(std::move(result));
 #if !defined(__wasi__) && (!defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__))
         completion->ready_.notify_all();

@@ -197,7 +197,7 @@ struct Draw {
      * @brief Borrow the current snapshot's skin matrices, or an empty range for a rigid pose.
      */
     [[nodiscard]] std::span<const Matrix> Palette() const noexcept {
-        return pose_ ? std::span{pose_->palette_} : std::span<const Matrix>{};
+        return pose_ ? pose_->Palette() : std::span<const Matrix>{};
     }
 
     /**

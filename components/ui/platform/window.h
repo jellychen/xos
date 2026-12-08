@@ -15,6 +15,7 @@
 #include "native-web-view.h"
 #include "text-input-state.h"
 #include "window-frame-action.h"
+#include "window-message.h"
 #include "window-metrics.h"
 
 #include "include/core/SkPoint.h"
@@ -70,6 +71,11 @@ public:
     using FrameSubmissionCallback = std::function<void(const FrameSubmission&)>;
 
     /**
+     * @brief Handles a message on the UI thread. The message is borrowed during the call.
+     */
+    using WindowMessageHandler = std::function<bool(const WindowMessage&)>;
+
+    /**
      * @brief Release the platform implementation after the native window has closed.
      */
     virtual ~Window();
@@ -79,6 +85,28 @@ public:
      * @param client Receiver for drawing and input, or empty to detach.
      */
     void SetClient(std::weak_ptr<WindowClient> client) noexcept;
+
+    /**
+     * @brief Set the message handler for this window on the UI thread.
+     * @param handler Owned handler, or empty to detach it.
+     */
+    void SetWindowMessageHandler(WindowMessageHandler handler);
+
+    /**
+     * @brief Deliver a message immediately to this window on the UI thread.
+     * @param message Borrowed message valid for the entire call, including nested handlers.
+     * @return True when the receiver handled the message, false for a closed window or an
+     * unhandled message.
+     */
+    bool SendWindowMessage(const WindowMessage& message);
+
+    /**
+     * @brief Queue an owned message for a later turn of the application's UI loop.
+     * @param message Value moved into the queue. Delivery is skipped if the window closes.
+     * @return True when the application accepted the message for delivery.
+     * @pre Call on the application UI thread.
+     */
+    [[nodiscard]] bool PostWindowMessage(WindowMessage message);
 
     /**
      * @brief Pick the frontmost component in the current client layout on the UI thread.
@@ -396,6 +424,13 @@ protected:
      * @param options Window properties.
      */
     explicit Window(const WindowOptions& options);
+
+    /**
+     * @brief Receive a message sent directly to this window, even while native input is blocked.
+     * @param message Borrowed message valid during this handler call.
+     * @return True when the message was handled. The default calls the registered handler.
+     */
+    virtual bool OnRecvMessage(const WindowMessage& message);
 
     /**
      * @brief Check whether the backend can present nonactivating tool popups.
@@ -795,6 +830,11 @@ private:
      * @brief Optional observer retained through its callback invocation.
      */
     std::shared_ptr<FrameSubmissionCallback> frame_submission_callback_;
+
+    /**
+     * @brief Optional application handler retained while dispatching a window message.
+     */
+    std::shared_ptr<WindowMessageHandler> window_message_handler_;
 
     /**
      * @brief Timing of an observed display tick from subscription to consumption.

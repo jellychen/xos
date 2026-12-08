@@ -91,15 +91,60 @@ bool AffineInterpolation::Decompose(const SkMatrix& matrix, Components& componen
 }
 
 /**
+ * @brief Transfer the velocity in decomposed coordinates or raw coefficients at singularities.
+ * @param before Matrix sampled before the interruption.
+ * @param after Matrix sampled after the interruption.
+ * @param interval Normalized time between the sampled matrices.
+ * @return Difference per normalized duration in this interpolation's coordinate space.
+ */
+AffineInterpolation::Velocity AffineInterpolation::MeasureVelocity(
+    const SkMatrix& before,
+    const SkMatrix& after,
+    double          interval) noexcept {
+    Components first;
+    Components last;
+    decomposed_ = Decompose(from_, start_) && Decompose(to_, end_) && Decompose(before, first) &&
+                  Decompose(after, last);
+    if (decomposed_) {
+        constexpr auto turn = 2 * std::numbers::pi;
+        end_[ROTATION] = start_[ROTATION] + std::remainder(end_[ROTATION] - start_[ROTATION], turn);
+        last[ROTATION] = first[ROTATION] + std::remainder(last[ROTATION] - first[ROTATION], turn);
+    } else {
+        for (std::size_t index = 0; index < first.size(); ++index) {
+            first[index] = before[index];
+            last[index]  = after[index];
+        }
+    }
+    Velocity velocity;
+    for (std::size_t index = 0; index < velocity.size(); ++index) {
+        velocity[index] = (last[index] - first[index]) / interval;
+    }
+    return velocity;
+}
+
+/**
  * @brief Rebuild the transform or interpolate its coefficients at a singular endpoint.
  * @param progress Eased fraction between the endpoints, allowing overshoot.
  * @return Finite affine result, falling back to an endpoint for unrepresentable coefficients.
  */
 SkMatrix AffineInterpolation::Sample(double progress) const noexcept {
-    if (progress == 0 || !std::isfinite(progress)) {
+    return Sample(progress, nullptr, 0);
+}
+
+/**
+ * @brief Add residual velocity in affine coordinates before rebuilding the matrix.
+ * @param progress Eased fraction between the endpoints.
+ * @param velocity Optional velocity measured in this interpolation's coordinate space.
+ * @param weight Displacement produced by a unit of incoming velocity.
+ * @return Finite affine result.
+ */
+SkMatrix AffineInterpolation::Sample(double progress, const Velocity* velocity, double weight)
+    const noexcept {
+    const bool moving = velocity && weight != 0;
+    if ((progress == 0 && !moving) || !std::isfinite(progress)) {
         return from_;
     }
-    if (progress == 1) {
+    if (progress == 1 && !moving) {
         return to_;
     }
 
@@ -107,7 +152,8 @@ SkMatrix AffineInterpolation::Sample(double progress) const noexcept {
     std::array<double, 6> matrix;
     if (decomposed_) {
         const auto lerp = [&](Component component) {
-            return std::lerp(start_[component], end_[component], progress);
+            const auto value = std::lerp(start_[component], end_[component], progress);
+            return moving ? value + (*velocity)[component] * weight : value;
         };
         const auto angle  = lerp(ROTATION);
         const auto cosine = std::cos(angle);
@@ -125,6 +171,9 @@ SkMatrix AffineInterpolation::Sample(double progress) const noexcept {
     } else {
         for (std::size_t index = 0; index < matrix.size(); ++index) {
             matrix[index] = std::lerp(double{from_[index]}, double{to_[index]}, progress);
+            if (moving) {
+                matrix[index] += (*velocity)[index] * weight;
+            }
         }
     }
     for (const auto value : matrix) {

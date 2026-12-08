@@ -1,0 +1,6 @@
+target("memberlist")
+    add_defines("XOS_MEMBERLIST_NATIVE")
+    add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
+    add_files("entropy.cc", "../socket-transport.cc", "socket-platform.cc")
+    add_syslinks("ws2_32", "bcrypt")
+target_end()

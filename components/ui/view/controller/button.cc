@@ -282,6 +282,7 @@ bool Button::OnPointer(const PointerEvent& event) {
             }
         }
         return pressed_;
+    case PointerEvent::Type::CONTEXT_MENU:
     case PointerEvent::Type::SCROLL: return false;
     }
     return false;

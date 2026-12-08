@@ -25,7 +25,8 @@ namespace XOS::Nerion::Detail {
 inline std::string GlesSceneFragment(std::string source) {
     constexpr std::string_view precision = "precision highp float;\n";
     const auto offset = source.find(precision) + precision.size();
-    source.insert(offset, std::string{"#define float4 vec4\n#define NXR_FOG_BOTTOM_UP\n"} +
+    source.insert(offset, std::string{"#define float4 vec4\n#define NXR_FOG_BOTTOM_UP\n"
+                                     "#define NXR_MULTISAMPLE_SRGB\n"} +
         fogShading + sceneRasterShading +
         "layout(std140) uniform SceneRasterBlock { NxrSceneRaster sceneRaster; };\n"
         "layout(std140) uniform RasterMaterialBlock { NxrRasterMaterial rasterMaterial; };\n");
@@ -61,7 +62,7 @@ void main() {
     interpolatedColor = vertexColor;
     uvec2 morph = floatBitsToUint(instance.normal[3].xy);
     NxrApplyMorphRange(morph.x, morph.y, displaced, normal, tangent, interpolatedColor);
-    gl_Position = instance.transform * vec4(displaced, 1.0);
+    gl_Position = NxrInstanceClip(instance.transform) * vec4(displaced, 1.0);
     interpolatedColor *= instance.tint;
 #else
     vec3 displaced = position;

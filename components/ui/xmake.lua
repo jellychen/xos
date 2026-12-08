@@ -33,6 +33,15 @@ target("ui")
     end
     add_links(get_config("skia_libs"):split(","), {public = true})
 
+    if has_config("ui_vulkan") and is_plat("windows", "linux") then
+        local vulkan_headers = get_config("vulkan_headers") or ""
+        add_files("platform/backend/vulkan-swapchain.cc")
+        add_defines("NXR_UI_VULKAN", {public = true})
+        add_defines("SK_GANESH", "SK_VULKAN")
+        add_sysincludedirs(vulkan_headers ~= "" and vulkan_headers
+            or path.join(skia_root, "include/third_party/vulkan"))
+    end
+
     add_files("platform/*.cc", "builder/*.cc", "builder/xml/*.cc", "i18n/*.cc", "animation/*.cc",
         "attr/*.cc", "renderer/*.cc", "renderer/*/*.cc", "view/*/*.cc", "view/layout/yoga/*.cpp",
         "view/layout/yoga/**/*.cpp")
@@ -74,6 +83,6 @@ target("ui")
         add_defines("SK_GL")
         add_syslinks("X11-xcb", "X11", "Xi", "xcb", "xcb-randr", "xcb-present", "xcb-render",
             "wayland-client", "wayland-cursor", "wayland-egl", "xkbcommon", "fontconfig",
-            "freetype", "EGL", "GLESv2", "pthread", "rt", {public = true})
+            "freetype", "EGL", "GLESv2", "dl", "pthread", "rt", {public = true})
     end
 target_end()

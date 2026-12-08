@@ -6,9 +6,13 @@
 #ifndef NXR_UI_VIEW_CONTAINER_POPUP_H
 #define NXR_UI_VIEW_CONTAINER_POPUP_H
 
+#include "../../platform/render-mode.h"
+
 #include "include/core/SkSize.h"
+#include "include/core/SkPoint.h"
 
 #include <memory>
+#include <optional>
 
 namespace XOS::UI {
 
@@ -38,10 +42,18 @@ public:
      * @param anchor Visible owner in the main tree, which keeps keyboard focus.
      * @param content Detached popup root.
      * @param preferredSize Logical size. Zero width uses the anchor width.
+     * @param origin Optional point in the anchor's local coordinates.
+     * @param beside True to place a cascading submenu beside its row.
+     * @param renderMode Renderer requested by the new window.
      * @return True when opened. Hosts without a native role use their in-window popup.
      */
-    [[nodiscard]] static bool
-    OpenToolWindow(Element& anchor, std::shared_ptr<Element> content, SkSize preferredSize);
+    [[nodiscard]] static bool OpenToolWindow(
+        Element&                 anchor,
+        std::shared_ptr<Element> content,
+        SkSize                   preferredSize,
+        std::optional<SkPoint>   origin     = {},
+        bool                     beside     = false,
+        RenderMode               renderMode = RenderMode::CPU);
 
     /**
      * @brief Reposition and resize the active popup on the next host frame.

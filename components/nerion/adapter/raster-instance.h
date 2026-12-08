@@ -6,7 +6,6 @@
 #ifndef NXR_ADAPTER_RASTER_INSTANCE_H
 #define NXR_ADAPTER_RASTER_INSTANCE_H
 
-#include "clip-shift.h"
 #include "draw.h"
 #include "raster-instance-upload.h"
 
@@ -27,7 +26,7 @@ namespace XOS::Nerion::Detail {
  */
 struct RasterInstance {
     /**
-     * @brief Model-to-clip transform including the selected sample's shift if supplied.
+     * @brief Centered model-to-clip transform. The vertex shader applies the current sample shift.
      */
     Matrix transform_;
 
@@ -137,69 +136,63 @@ static_assert(sizeof(RasterInstance) == 13 * 16);
 /**
  * @brief Refresh one placement if a retained GPU record no longer describes it.
  * @param draw Individual transformed placement with its final material tint.
- * @param shift Homogeneous clip translation for the current sample, or zero for Vulkan storage.
  * @param morphFirst First active influence in the backend's bound storage block.
  * @param destination Aligned or byte-addressable destination for a complete placement record.
  * @param initialized Whether the destination already contains a complete native record.
- * @return True if any instance storage was written.
+ * @return Number of bytes written into the destination record.
  */
-[[nodiscard]] inline bool StoreRasterInstance(
-    const Draw& draw, glm::vec2 shift, std::uint32_t morphFirst,
-    std::byte* destination, bool initialized) noexcept {
-    const auto&    rgb = draw.MaterialColor();
-    const glm::vec4 tint{rgb.r_, rgb.g_, rgb.b_, 1};
-    const auto     transform = ShiftClip(draw.transform_, shift);
-    const auto     count     = static_cast<std::uint32_t>(draw.Morph().size());
+[[nodiscard]] inline std::size_t StoreRasterInstance(
+    const Draw&   draw,
+    std::uint32_t morphFirst,
+    std::byte*    destination,
+    bool          initialized) noexcept {
+    const auto&      rgb = draw.MaterialColor();
+    const glm::vec4  tint{rgb.r_, rgb.g_, rgb.b_, 1};
+    const auto       count = static_cast<std::uint32_t>(draw.Morph().size());
     const std::array offsets{morphFirst, count};
-    // Compare the exact source values. The derived normal matrix is a function of model alone.
-    // Influence coefficients may change even when their offset and count in this record stay valid.
-    if (initialized &&
-        std::memcmp(destination + offsetof(RasterInstance, transform_), &transform,
-                    sizeof(transform)) == 0 &&
-        std::memcmp(destination + offsetof(RasterInstance, model_), &draw.model_,
-                    sizeof(draw.model_)) == 0 &&
-        std::memcmp(destination + offsetof(RasterInstance, normal_) + 3 * sizeof(glm::vec4),
-                    offsets.data(), sizeof(offsets)) == 0 &&
-        std::memcmp(destination + offsetof(RasterInstance, tint_), &tint, sizeof(tint)) == 0) {
-        return false;
+    const auto*      model = destination + offsetof(RasterInstance, model_);
+    if (!initialized || std::memcmp(model, &draw.model_, sizeof(draw.model_)) != 0) {
+        // A new or changed model needs a new inverse transpose. Write the complete record once.
+        auto normal = RasterNormalMatrix(draw.model_);
+        normal[3].x = std::bit_cast<float>(morphFirst);
+        normal[3].y = std::bit_cast<float>(count);
+        const RasterInstance record{draw.transform_, draw.model_, normal, tint};
+        std::memcpy(destination, &record, sizeof(record));
+        return sizeof(record);
     }
-    auto normal = RasterNormalMatrix(draw.model_);
-    normal[3].x = std::bit_cast<float>(morphFirst);
-    normal[3].y = std::bit_cast<float>(count);
-    const RasterInstance record{transform, draw.model_, normal, tint};
-    std::memcpy(destination, &record, sizeof(record));
-    return true;
+
+    // A camera change affects only the centered clip matrix. Sample offsets and Morph
+    // coefficients live outside the retained placements.
+    const auto update =
+        [&](std::size_t offset, const void* value, std::size_t size) -> std::size_t {
+        auto* field = destination + offset;
+        if (std::memcmp(field, value, size) == 0) {
+            return 0;
+        }
+        std::memcpy(field, value, size);
+        return size;
+    };
+    const auto transformBytes =
+        update(offsetof(RasterInstance, transform_), &draw.transform_, sizeof(draw.transform_));
+    const auto morphBytes = update(
+        offsetof(RasterInstance, normal_) + 3 * sizeof(glm::vec4), offsets.data(), sizeof(offsets));
+    const auto tintBytes = update(offsetof(RasterInstance, tint_), &tint, sizeof(tint));
+    return transformBytes + morphBytes + tintBytes;
 }
 
 /**
  * @brief Pack a batch alongside its active morph records for native GLES and Metal buffers.
  * @param draws Accepted, consecutive placements of one geometry.
- * @param shift Clip shift for the active subpixel sample.
  * @param records Writable instance bytes, including raw mapped GPU buffers.
  * @param morph Output storage covering the accepted batch's influence budget.
  * @param initialized Number of complete records already stored at the start of records.
- * @return Number of populated influences and records changed in the placement stream.
+ * @return Populated influences and the interval and byte count written in the placement stream.
  */
-[[nodiscard]] inline RasterInstanceUpload PackRasterInstanceBatch(
-    std::span<const Draw> draws, glm::vec2 shift, std::span<std::byte> records,
-    std::span<glm::uvec4> morph, std::size_t initialized = 0) noexcept {
-    RasterInstanceUpload upload;
-    std::uint32_t first = 0;
-    const DrawPose* previous = nullptr;
-    for (std::size_t index = 0; index < draws.size(); ++index) {
-        const auto& draw = draws[index];
-        if (draw.pose_.get() != previous) {
-            const auto values = draw.Morph();
-            first = static_cast<std::uint32_t>(upload.influences_);
-            std::ranges::copy(values, morph.begin() + upload.influences_);
-            upload.influences_ += values.size();
-            previous = draw.pose_.get();
-        }
-        upload.modified_ += StoreRasterInstance(draw, shift, first,
-            records.data() + index * sizeof(RasterInstance), index < initialized);
-    }
-    return upload;
-}
+[[nodiscard]] RasterInstanceUpload PackRasterInstanceBatch(
+    std::span<const Draw> draws,
+    std::span<std::byte>  records,
+    std::span<glm::uvec4> morph,
+    std::size_t           initialized = 0);
 
 }  // namespace XOS::Nerion::Detail
 #endif

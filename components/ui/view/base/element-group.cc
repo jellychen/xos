@@ -54,11 +54,12 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
     auto&      attached = **inserted;
     YGNodeInsertChild(node_, attached.node_, index);
     attached.parent_ = this;
+    // Inherited state can start or stop a transition after the child's sources are attached.
+    ChangeFrameSources(attached.frame_sources_, true);
     attached.RefreshEnabled(IsEnabled());
     if (attached.z_index_ != 0) {
         ++indexed_children_;
     }
-    ChangeFrameSources(attached.frame_sources_, true);
     attached.InvalidateAccessibilityTree();
     Invalidate();
     return true;

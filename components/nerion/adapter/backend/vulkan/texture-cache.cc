@@ -6,6 +6,7 @@
 #include "texture-cache.h"
 #include "image-transfer.h"
 #include "scene-target.h"
+#include "../../shadow-draw.h"
 
 #include <algorithm>
 #include <bit>
@@ -415,7 +416,8 @@ VkImageView VulkanTextureCache::Prepare(
         // Standalone casters can sample alpha or displacement. Their depth shaders need no IBL.
         const auto end = shadow->standalone_first_ + shadow->standalone_count_;
         for (auto index = shadow->standalone_first_; index < end; ++index) {
-            if (plan.draws_[index].Material().UsesSurfaceShader()) {
+            const auto& draw = plan.draws_[index];
+            if (ShadowDraw{draw}.NeedsSurfaceShader(draw)) {
                 prepareLit(index, {}, nullptr);
             }
         }

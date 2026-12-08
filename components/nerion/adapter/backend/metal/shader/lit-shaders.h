@@ -246,6 +246,7 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
                             device const packed_float4* colors [[buffer(12)]],
                             constant float4* uvRows [[buffer(13)]],
                             device const NxrRasterInstance* instances [[buffer(14)]],
+                            constant float2& clipShift [[buffer(15)]],
                             texture2d<float> displacementMap [[texture(0)]],
                             sampler displacementSampler [[sampler(0)]]) {
     const Vertex v = vertices[index];
@@ -262,7 +263,7 @@ vertex LitVarying InstancedLitVertex(uint index [[vertex_id]], uint instance [[i
     NxrVertexUvs(index, float2(v.uv), secondary, uvRows[1].w, uv01, uv23);
     return NxrLitVertexOutput(float3(v.position), position, normal, tangent, v.tangent.w,
         color * placement.tint, uv01, uv23,
-        placement.transform, placement.model, placement.normal, controls,
+        NxrInstanceClip(placement.transform, clipShift), placement.model, placement.normal, controls,
         uvRows, displacementMap, displacementSampler);
 }
 

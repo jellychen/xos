@@ -9,6 +9,9 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <bit>
+#include <cstdint>
+
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
 #endif
@@ -26,7 +29,17 @@ glm::mat4 LocalRotation(const Object3D& node) {
         const auto& [x, y, z, w] = *node.quaternion_;
         return glm::mat4_cast(glm::quat{w, x, y, z});
     }
-    return glm::eulerAngleXYZ(node.rotation_.x_, node.rotation_.y_, node.rotation_.z_);
+    const auto& rotation = node.rotation_;
+    // Default transforms are common on static nodes. Ask GLM for the exact zero-angle
+    // representation once, including any signed zeros in its matrix construction.
+    const auto angleBits = std::bit_cast<std::uint32_t>(rotation.x_) |
+                           std::bit_cast<std::uint32_t>(rotation.y_) |
+                           std::bit_cast<std::uint32_t>(rotation.z_);
+    if (angleBits == 0) {
+        static const auto kZeroAngles = glm::eulerAngleXYZ(0.0f, 0.0f, 0.0f);
+        return kZeroAngles;
+    }
+    return glm::eulerAngleXYZ(rotation.x_, rotation.y_, rotation.z_);
 }
 
 /**
@@ -39,9 +52,9 @@ glm::mat4 LocalTransform(const Object3D& node) {
         return glm::make_mat4(node.matrix_->data());
     }
     // Scaling the rotation columns preserves the affine bottom row.
-    glm::mat4 transform = glm::scale(
-        LocalRotation(node), {node.scale_.x_, node.scale_.y_, node.scale_.z_});
-    transform[3]        = {node.position_.x_, node.position_.y_, node.position_.z_, 1.0f};
+    glm::mat4 transform =
+        glm::scale(LocalRotation(node), {node.scale_.x_, node.scale_.y_, node.scale_.z_});
+    transform[3] = {node.position_.x_, node.position_.y_, node.position_.z_, 1.0f};
     return transform;
 }
 

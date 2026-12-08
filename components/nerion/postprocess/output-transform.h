@@ -35,6 +35,13 @@ struct OutputTransform {
     bool linear_hdr_{};
 
     /**
+     * @brief Resolve an opaque, directly presented multisampled scene in display sRGB.
+     * @details Use with srgb_ to match a WebGL canvas. Scenes that need a linear intermediate,
+     * including HDR, transmission and post effects, keep the linear resolve path.
+     */
+    bool srgb_before_resolve_{};
+
+    /**
      * @brief Return whether scene and composite intermediates need floating-point color.
      */
     [[nodiscard]] bool RequiresHdr() const noexcept {

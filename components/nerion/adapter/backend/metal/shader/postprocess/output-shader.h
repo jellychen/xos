@@ -90,6 +90,12 @@ float4 NxrOutputColor(float4 premultiplied, float4 parameters) {
     if (alpha <= 0.0) return float4(0.0);
     // Tone mapping and transfer functions operate on straight RGB. Keep coverage linear.
     float3 straight = max(premultiplied.rgb / alpha, float3(0.0));
+    if (parameters.w > 0.0) {
+        // Restore retained display values before entering a linear View composition.
+        float3 toe = straight / 12.92;
+        float3 shoulder = pow((straight + 0.055) / 1.055, float3(2.4));
+        return float4(mix(toe, shoulder, step(float3(0.04045), straight)) * alpha, alpha);
+    }
     // A frame-uniform curve ID selects one operator in the existing output pass.
     switch (int(parameters.y)) {
     case 1:

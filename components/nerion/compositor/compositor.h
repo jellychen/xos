@@ -193,6 +193,19 @@ private:
     [[nodiscard]] unsigned AddTarget(FrameTarget target);
 
     /**
+     * @brief Select display-space multisampling for an eligible standalone scene paint.
+     * @param target Verified full-size retained image to present.
+     */
+    void EncodeSceneSamples(unsigned target);
+
+    /**
+     * @brief Obtain a linear sampleable image before a View enters the compositor.
+     * @param source Retained or freshly painted View image.
+     * @return Original linear image or an HDR scratch image holding decoded RGB.
+     */
+    [[nodiscard]] unsigned LinearSource(unsigned source);
+
+    /**
      * @brief Composite the two endpoints and schedule the transition resolve.
      * @param view Transition owning the layers and their mix controls.
      * @param bounds Logical bounds shared by both endpoints.

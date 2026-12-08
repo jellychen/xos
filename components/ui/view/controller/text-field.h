@@ -219,6 +219,13 @@ protected:
     bool OnPointer(const PointerEvent& event) override;
 
     /**
+     * @brief Open the shared edit menu at a field-local pointer position.
+     * @param position Editor-local logical coordinates.
+     * @return True when the menu opened.
+     */
+    bool OnContextMenu(SkPoint position) override;
+
+    /**
      * @brief Stop viewport motion without changing selection or composition.
      */
     void OnScrollCancelled() noexcept override;

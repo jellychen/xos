@@ -23,6 +23,8 @@ namespace XOS::UI {
  * @param complete Optional callback invoked after the group reaches its terminal values.
  * @return Playback handle, or an empty handle for invalid input or an unowned element.
  * @details Starting a managed animation with overlapping properties retires the older group.
+ *          An immediate one-shot forward spring with an implicit starting transform carries
+ *          velocity from a running direct forward transform tween still controlling the base pose.
  */
 [[nodiscard]] AnimationHandle Animate(
     Element&                      target,
