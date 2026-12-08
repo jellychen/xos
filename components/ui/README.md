@@ -828,7 +828,7 @@ auto bounce = Animate(*panel,
 
 AppKit 在切换编辑器、失去窗口键盘焦点或被模态窗口阻止输入时结束当前转换。焦点切换后，同一按键触发的旧会话回调作废。Cocoa 请求确认候选文本时，编辑器将整段替换计为一次撤销。可用 `xmake run ui_tests --native-appkit-ime-sessions` 验证切换、晚到回调和撤销。 [Cocoa 转换取消接口](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext%28%29) · [Cocoa 候选确认接口](https://developer.apple.com/documentation/appkit/nstextinputclient/unmarktext%28%29)
 
-原生输入适配器按需读取会话、选区、文本和候选位置。AppKit 的普通输入和选区查询只取长度与 UTF-16 偏移，系统请求候选位置时才解析几何。Win32 IMM 和 X11 XIM 更新候选位置时无需复制正文，Wayland 本地 XKB 组合只读取会话状态。启用 Wayland text-input-v3 的编辑器继续提供协议所需的周边文本。密码输入在所有查询中省略文本、长度和选区。
+原生输入适配器按需读取会话、选区、文本和候选位置。AppKit 的普通输入和选区查询只取长度与 UTF-16 偏移，系统请求候选位置时才解析几何。窗口失去键盘焦点后，晚到的文本和编辑命令都会被丢弃。Win32 IMM 和 X11 XIM 更新候选位置时无需复制正文，Wayland 本地 XKB 组合只读取会话状态。启用 Wayland text-input-v3 的编辑器继续提供协议所需的周边文本。密码输入在所有查询中省略文本、长度和选区。
 
 `xmake run ui_tests --benchmark-appkit-input-context` 在真实 NSTextInputClient 上对比完整快照和按需快照，检查 50 万字文档中包含表情的替换范围、候选、选区和周边文本。一次同机测量中，Cocoa 提交回调从 134 ms 降至 0.038 ms，随后立刻请求候选坐标仍花费 147 ms。该成本来自超长单段落的排版。
 

@@ -128,10 +128,18 @@ bool CheckListHeightPerformance(std::ostream& output);
 #if defined(__APPLE__)
 /**
  * @brief Exercise composition through a real native AppKit text input client.
+ * @param app Application pumping native keyboard focus events.
  * @param field Focused hosted editor.
  * @return True when native text composition commits successfully.
  */
 bool CheckAppKitIme(Application& app, TextField& field);
+
+/**
+ * @brief Acquire the real AppKit key window for the integration fixture.
+ * @param app Application pumping activation and window events.
+ * @return True when the fixture can receive keyboard input.
+ */
+bool FocusAppKitIntegrationWindow(Application& app);
 
 /**
  * @brief Exercise Cocoa conversion confirmation and native or logical focus boundaries.
@@ -6601,6 +6609,9 @@ void CheckNative(BackendKind kind) {
         .render_mode_ = RenderMode::CPU,
     });
     Require(static_cast<bool>(window), "create native window");
+#if defined(__APPLE__)
+    Require(FocusAppKitIntegrationWindow(*app), "focus the AppKit integration window");
+#endif
     const bool checkStandaloneVSync = app->GetBackend() == BackendKind::WAYLAND;
     if (checkStandaloneVSync) {
         // An explicit tick must work even without a frame callback attached to the first buffer.

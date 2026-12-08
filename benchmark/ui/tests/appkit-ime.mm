@@ -377,6 +377,15 @@ bool CheckAppKitCaret(Application& app, TextField& field) {
 }
 
 /**
+ * @brief Focus the integration window before starting native keyboard-dependent checks.
+ * @param app Application pumping AppKit activation events.
+ * @return True when the integration window is the active AppKit keyboard recipient.
+ */
+bool FocusAppKitIntegrationWindow(Application& app) {
+    return FocusWindow(app, GetIntegrationView().window);
+}
+
+/**
  * @brief Deliver native marked text and a committed Chinese candidate through AppKit.
  * @param app Application driving the native keyboard focus transition.
  * @param field Focused input view attached to the active test window.
@@ -390,7 +399,11 @@ bool CheckAppKitIme(Application& app, TextField& field) {
             return false;
         }
         if (!FocusWindow(app, view.window)) {
-            std::cerr << "AppKit IME fixture did not acquire keyboard focus\n";
+            std::cerr << "AppKit IME fixture did not acquire keyboard focus, app active "
+                      << NSApp.active << ", visible " << view.window.visible << ", eligible "
+                      << view.window.canBecomeKeyWindow << ", fixture window "
+                      << view.window.windowNumber << ", key window " << NSApp.keyWindow.windowNumber
+                      << '\n';
             return false;
         }
         id<NSTextInputClient> input = static_cast<id<NSTextInputClient>>(view);
@@ -410,9 +423,8 @@ bool CheckAppKitIme(Application& app, TextField& field) {
         [input insertText:@"你" replacementRange:[input markedRange]];
         if ([input hasMarkedText] || field.GetText() != "你" || candidate.size.height <= 0 ||
             !field.SetText("one two")) {
-            std::cerr << "AppKit candidate did not commit or provide geometry, marked "
-                      << [input hasMarkedText] << ", candidate height " << candidate.size.height
-                      << '\n';
+            std::cerr << "AppKit candidate did not commit or provide geometry, marked " <<
+                [input hasMarkedText] << ", candidate height " << candidate.size.height << '\n';
             return false;
         }
         field.SetSelection(0, 0);
@@ -424,7 +436,8 @@ bool CheckAppKitIme(Application& app, TextField& field) {
         [input doCommandBySelector:@selector(moveWordForward:)];
         [input doCommandBySelector:@selector(moveWordBackwardAndModifySelection:)];
         if (!NSEqualRanges([input selectedRange], NSMakeRange(4, 3))) {
-            std::cerr << "AppKit moveWordBackwardAndModifySelection did not select the second word\n";
+            std::cerr
+                << "AppKit moveWordBackwardAndModifySelection did not select the second word\n";
             return false;
         }
         [input doCommandBySelector:@selector(deleteWordBackward:)];
@@ -452,6 +465,9 @@ bool CheckAppKitImeSessions(Application& app) {
             {.title_       = "NXR UI integration check",
              .width_       = 400,
              .height_      = 170,
+             .resizable_   = false,
+             .borderless_  = true,
+             .draggable_   = false,
              .render_mode_ = RenderMode::CPU});
         auto  root   = std::make_shared<ElementGroup>();
         auto  first  = std::make_shared<ImeSessionEditor>();
