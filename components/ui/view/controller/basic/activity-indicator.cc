@@ -6,6 +6,7 @@
 #include "activity-indicator.h"
 
 #include "attr/attributes.h"
+#include "platform/window-appearance.h"
 #include "view/layout/fit-rect.h"
 
 #include "include/core/SkCanvas.h"
@@ -44,12 +45,24 @@ bool ActivityIndicator::SetAttribute(std::string_view name, std::string_view val
  * @brief Update the running state and prepare the next visible frame.
  * @param running True when the indicator should spin.
  */
-void ActivityIndicator::SetRunning(bool running) noexcept {
+void ActivityIndicator::SetRunning(bool running) {
     if (running_ != running) {
         running_ = running;
         start_.reset();
+        SetFrameUpdatesEnabled(running);
         Invalidate();
+        if (HasEventSubscriber("running-changed")) {
+            static_cast<void>(EmitEvent("running-changed", running));
+        }
     }
+}
+
+/**
+ * @brief Return the requested activity state.
+ * @return True when the activity indicator is active.
+ */
+bool ActivityIndicator::IsRunning() const noexcept {
+    return running_;
 }
 
 /**
@@ -59,6 +72,11 @@ void ActivityIndicator::SetRunning(bool running) noexcept {
  */
 bool ActivityIndicator::OnFrame(Window::Clock::time_point time) {
     if (!running_) {
+        return false;
+    }
+    if (GetWindowAppearance().reduced_motion_ || !HasDisplayClock()) {
+        angle_ = 0;
+        start_.reset();
         return false;
     }
     if (!start_) {

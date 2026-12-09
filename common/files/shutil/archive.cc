@@ -309,11 +309,13 @@ bool UnregisterArchiveFormat(std::string_view name) {
     bool                                    builtin = false;
     {
         const std::lock_guard lock(Formats().mutex_);
-        const auto            entry = Formats().writers_.find(name);
+        // Mark a built-in as removed before detaching its replacement. A failed allocation
+        // then leaves both the built-in visibility and the registered callback unchanged.
+        builtin          = Builtin(name) && Formats().removed_writers_.emplace(name).second;
+        const auto entry = Formats().writers_.find(name);
         if (entry != Formats().writers_.end()) {
             removed = Formats().writers_.extract(entry);
         }
-        builtin = Builtin(name) && Formats().removed_writers_.emplace(name).second;
     }
     return !removed.empty() || builtin;
 }
@@ -331,19 +333,28 @@ std::error_code RegisterUnpackFormat(const ArchiveFormat& format, ArchiveReader 
     auto entry = std::make_shared<const Entry<ArchiveReader>>(format, std::move(reader));
     std::shared_ptr<const Entry<ArchiveReader>> old;
     {
-        const std::lock_guard lock(Formats().mutex_);
-        for (const auto& other : List(Formats().readers_, Formats().removed_readers_, true)) {
-            if (other.name_ == format.name_) {
-                continue;
-            }
-            for (const auto& extension : format.extensions_) {
-                if (std::find(other.extensions_.begin(), other.extensions_.end(), extension) !=
-                    other.extensions_.end()) {
-                    return Error(std::errc::file_exists);
-                }
+        auto&                 registry = Formats();
+        const std::lock_guard lock(registry.mutex_);
+        const auto            usesSuffix = [&format](std::string_view suffix) {
+            const auto& extensions = format.extensions_;
+            return std::find(extensions.begin(), extensions.end(), suffix) != extensions.end();
+        };
+        // Compare borrowed descriptors under the lock. Only listings need copies and sorting.
+        for (const auto& [name, other] : registry.readers_) {
+            const auto& extensions = other->first.extensions_;
+            if (name != format.name_ &&
+                std::any_of(extensions.begin(), extensions.end(), usesSuffix)) {
+                return Error(std::errc::file_exists);
             }
         }
-        auto& slot = Formats().readers_[format.name_];
+        for (const auto& other : BuiltinArchives()) {
+            if (other.name_ != format.name_ && !registry.removed_readers_.contains(other.name_) &&
+                !registry.readers_.contains(other.name_) &&
+                (usesSuffix(other.extension_) || usesSuffix(other.alias_))) {
+                return Error(std::errc::file_exists);
+            }
+        }
+        auto& slot = registry.readers_[format.name_];
         old        = std::exchange(slot, std::move(entry));
     }
     return {};
@@ -359,11 +370,12 @@ bool UnregisterUnpackFormat(std::string_view name) {
     bool                                    builtin = false;
     {
         const std::lock_guard lock(Formats().mutex_);
-        const auto            entry = Formats().readers_.find(name);
+        // Resolve the only allocating operation before detaching a custom reader.
+        builtin          = Builtin(name) && Formats().removed_readers_.emplace(name).second;
+        const auto entry = Formats().readers_.find(name);
         if (entry != Formats().readers_.end()) {
             removed = Formats().readers_.extract(entry);
         }
-        builtin = Builtin(name) && Formats().removed_readers_.emplace(name).second;
     }
     return !removed.empty() || builtin;
 }

@@ -9,11 +9,10 @@
 #include "rich-strings.h"
 
 #include "platform/unicode.h"
+#include "platform/system-fonts.h"
 
 #if defined(XOS_UI_HAS_ONETBB)
-#include "platform/system-fonts.h"
 #include "common/threading/parallel.h"
-#include "modules/skunicode/include/SkUnicode_icu.h"
 #endif
 #include "renderer/text/text-layout.h"
 #include "renderer/text/text-paragraph.h"
@@ -25,6 +24,7 @@
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
 #include "modules/skunicode/include/SkUnicode.h"
+#include "modules/skunicode/include/SkUnicode_icu.h"
 
 #include <algorithm>
 #include <cmath>
@@ -267,17 +267,26 @@ RichTextLayout::RichTextLayout() = default;
 RichTextLayout::~RichTextLayout() = default;
 
 /**
+ * @brief Move an independently shaped document and its indexes into the live view.
+ * @param other Layout to adopt.
+ * @return This layout.
+ */
+RichTextLayout& RichTextLayout::operator=(RichTextLayout&& other) noexcept = default;
+
+/**
  * @brief Build runs without breaking shaping across soft wraps or within a bidi paragraph.
  * @param text UTF-16 document.
  * @param runs Source text and image spans.
  * @param runEnds Exclusive UTF-16 end of each source span.
  * @param style Default paragraph style.
+ * @param independent True when the current thread must avoid the UI's caches.
  */
 void RichTextLayout::Build(
     std::u16string_view          text,
     std::span<const RichTextRun> runs,
     std::span<const std::size_t> runEnds,
-    const ParagraphStyle&        style) {
+    const ParagraphStyle&        style,
+    bool                         independent) {
     const auto hasFormattedLines =
         std::ranges::any_of(runs, [](const auto& run) { return run.line_ != RichLineStyle{}; });
     if (hard_lines_ != hasFormattedLines) {
@@ -322,12 +331,14 @@ void RichTextLayout::Build(
                     block.line_ = runs[static_cast<std::size_t>(run - runEnds.begin())].line_;
                 }
             }
-            ordinal        = block.line_.list_ == RichListMarker::ORDERED ? ordinal + 1 : 0;
+            ordinal = block.line_.list_ == RichListMarker::ORDERED
+                          ? (block.line_.ordinal_ ? *block.line_.ordinal_ : ordinal + 1)
+                          : 0;
             block.ordinal_ = ordinal;
         }
     }
 #if defined(XOS_UI_HAS_ONETBB)
-    const bool parallel = newBlocks >= kParallelRichBlocks;
+    const bool parallel = !independent && newBlocks >= kParallelRichBlocks;
 #else
     static_cast<void>(newBlocks);
 #endif
@@ -407,11 +418,17 @@ void RichTextLayout::Build(
     } else
 #endif
     {
-        const auto unicode = GetTextUnicode();
+        sk_sp<FontCollection> fonts;
+        const auto unicode = independent ? SkUnicodes::ICU::Make() : GetTextUnicode();
+        if (independent) {
+            fonts = sk_make_sp<FontCollection>();
+            fonts->setDefaultFontManager(GetSystemFontManager());
+            fonts->getParagraphCache()->turnOn(false);
+        }
         for (auto& block : blocks_) {
             if (!block.paragraph_) {
-                buildBlock(
-                    block, GetTextFonts(block.last_ - block.first_ <= 2 * kBlockLength), unicode);
+                buildBlock(block, fonts ? fonts : GetTextFonts(
+                    block.last_ - block.first_ <= 2 * kBlockLength), unicode);
             }
         }
     }
@@ -486,7 +503,7 @@ SkSize RichTextLayout::Layout(float width) {
             block.width_ = width;
             block.image_rects_.clear();
             auto* paragraph        = block.paragraph_->Get();
-            block.height_          = paragraph->getHeight();
+            block.height_          = paragraph->getHeight() + block.line_.spacing_after_;
             block.longest_line_    = paragraph->getLongestLine() + block.inset_;
             block.trailing_height_ = 0;
             if (!hardLines && paragraph->lineNumber() > 1) {
@@ -646,6 +663,30 @@ std::pair<std::size_t, bool> RichTextLayout::HitIndex(SkPoint point) const {
     return {
         std::min(block->last_, block->first_ + static_cast<std::size_t>(std::max(0, hit.position))),
         hit.affinity == Affinity::kUpstream};
+}
+
+/**
+ * @brief Return a glyph index only if the pointer intersects its laid-out cluster.
+ * @param point Position in logical document coordinates.
+ * @return UTF-16 start offset, or empty outside the text.
+ */
+std::optional<std::size_t> RichTextLayout::HitGlyph(SkPoint point) const noexcept {
+    if (!width_ || point.y() < 0) {
+        return {};
+    }
+    const auto block = std::ranges::upper_bound(blocks_, point.y(), {}, &Block::bottom_);
+    if (block == blocks_.end() || !block->paragraph_) {
+        return {};
+    }
+    const auto left = block->rtl_ ? 0.f : std::min(block->inset_, std::max(0.f, block->width_ - 1));
+    const auto x = point.x() - left;
+    const auto y = point.y() - block->top_;
+    Paragraph::GlyphInfo glyph;
+    if (block->paragraph_->Get()->getClosestUTF16GlyphInfoAt(x, y, &glyph) &&
+        glyph.fGraphemeLayoutBounds.contains(x, y)) {
+        return block->first_ + glyph.fGraphemeClusterTextRange.start;
+    }
+    return {};
 }
 
 }

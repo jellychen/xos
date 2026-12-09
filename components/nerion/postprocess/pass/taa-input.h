@@ -57,6 +57,11 @@ struct TaaInput {
     bool object_outlines_enabled_{};
 
     /**
+     * @brief Discard accumulated scene color when the effective quality preset is switched.
+     */
+    bool high_quality_rendering_{};
+
+    /**
      * @brief Geometry version published before these samples were recorded.
      */
     std::uint64_t geometry_generation_{};

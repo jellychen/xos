@@ -44,17 +44,26 @@ public:
     ~RichTextLayout();
 
     /**
+     * @brief Adopt a fully prepared set of paragraph shapes.
+     * @param other Independent layout whose storage is transferred.
+     * @return This layout.
+     */
+    RichTextLayout& operator=(RichTextLayout&& other) noexcept;
+
+    /**
      * @brief Replace the cached shaping inputs.
      * @param text Document text with one object replacement character per image.
      * @param runs Source spans and inline images in document order.
      * @param runEnds Exclusive UTF-16 end of each run.
      * @param style Default Skia paragraph and text style.
+     * @param independent True to create independent font and Unicode state on a worker.
      */
     void Build(
         std::u16string_view                     text,
         std::span<const RichTextRun>            runs,
         std::span<const std::size_t>            runEnds,
-        const skia::textlayout::ParagraphStyle& style);
+        const skia::textlayout::ParagraphStyle& style,
+        bool                                    independent = false);
 
     /**
      * @brief Retain whole blocks contained in the unchanged prefix and suffix of an edit.
@@ -108,6 +117,13 @@ public:
      * @return UTF-16 offset and whether to round forward to a grapheme boundary.
      */
     [[nodiscard]] std::pair<std::size_t, bool> HitIndex(SkPoint point) const;
+
+    /**
+     * @brief Pick an actual grapheme without snapping whitespace to the nearest caret.
+     * @param point Position relative to the document origin.
+     * @return UTF-16 offset of the grapheme, or empty off the text.
+     */
+    [[nodiscard]] std::optional<std::size_t> HitGlyph(SkPoint point) const noexcept;
 
 private:
 

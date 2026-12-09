@@ -75,8 +75,23 @@ void TransformBlend::Claim(const Object3D& node, Property property) {
  * @param property Selects the property-specific interpolation rule.
  * @param sample Key sampled in the action's local time.
  * @param weight Positive weight of the active action.
+ * @param additive True to accumulate the sample as a delta over the absolute pose.
  */
-void TransformBlend::Add(Property property, glm::vec4 sample, double weight) {
+void TransformBlend::Add(Property property, glm::vec4 sample, double weight, bool additive) {
+    if (additive) {
+        if (property == Property::ROTATION) {
+            // Weight each local delta around the identity and apply them in activation order.
+            constexpr glm::quat kIdentity{1, 0, 0, 0};
+            const auto delta = glm::slerp(kIdentity, Rotation(sample), float(weight));
+            const auto mixed = has_additive_ ? Rotation(additive_) * delta : delta;
+            additive_ = {mixed.x, mixed.y, mixed.z, mixed.w};
+        } else {
+            const auto delta = sample * float(weight);
+            additive_ = has_additive_ ? additive_ + delta : delta;
+        }
+        has_additive_ = true;
+        return;
+    }
     const auto combined = weight_ + weight;
     value_ = weight_ == 0 ? sample
                          : Interpolate(property, value_, sample, float(weight / combined));
@@ -92,13 +107,22 @@ void TransformBlend::Commit(Object3D& node, Property property) {
     if (!captured_) {
         return;
     }
-    const auto result = weight_ == 0 ? original_ :
+    auto result = weight_ == 0 ? original_ :
         weight_ < 1 ? Interpolate(property, value_, original_, float(1 - weight_)) : value_;
+    // Resolve the absolute pose and its rest weight before applying any additive layers.
+    if (has_additive_) {
+        if (property == Property::ROTATION) {
+            const auto rotation = Rotation(result) * Rotation(additive_);
+            result = {rotation.x, rotation.y, rotation.z, rotation.w};
+        } else {
+            result += additive_;
+        }
+    }
     switch (property) {
     case Property::POSITION: node.position_ = {result.x, result.y, result.z}; break;
     case Property::SCALE:    node.scale_    = {result.x, result.y, result.z}; break;
     case Property::ROTATION:
-        if (weight_ == 0) {
+        if (weight_ == 0 && !has_additive_) {
             // Restoring an Euler-authored node must also clear the animation's quaternion override.
             node.quaternion_ = original_quaternion_
                 ? std::optional{authored_quaternion_} : std::nullopt;

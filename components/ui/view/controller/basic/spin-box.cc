@@ -8,6 +8,8 @@
 #include "decimal-units.h"
 #include "spin-box-editor.h"
 #include "attr/attributes.h"
+#include "renderer/control-glyph.h"
+#include "renderer/paint-border-style.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -22,7 +24,7 @@ namespace {
 /**
  * @brief Logical width of the two-arrow stepper rail.
  */
-constexpr float kRailWidth = 24;
+constexpr float kRailWidth = 22;
 
 /**
  * @brief ASCII whitespace allowed around declarative range endpoints.
@@ -67,7 +69,7 @@ SpinBox::SpinBox(unsigned decimals)
     : editor_(std::make_shared<Detail::SpinBoxEditor>(*this)), rail_(std::make_shared<Element>()) {
     EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
-        YGNodeStyleSetMinHeight(node, 32);
+        YGNodeStyleSetMinHeight(node, 26);
     });
     editor_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexGrow(node, 1);
@@ -77,6 +79,10 @@ SpinBox::SpinBox(unsigned decimals)
         YGNodeStyleSetWidth(node, kRailWidth);
         YGNodeStyleSetFlexShrink(node, 0);
     });
+    SetBackground(SK_ColorWHITE);
+    SetCornerRadius(6);
+    SetClipToOutline(true);
+    SetBorder(1, SkColorSetRGB(203, 213, 225));
     ElementGroup::InsertChild(0, editor_);
     ElementGroup::InsertChild(1, rail_);
     editor_->SetAttribute("max-length", "64");
@@ -140,7 +146,8 @@ bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
-    if (name == "rail-color" || name == "arrow-color" || name == "pressed-color") {
+    if (name == "rail-color" || name == "arrow-color" || name == "pressed-color" ||
+        name == "focus-ring-color") {
         const auto color = Detail::ParseColor(value);
         if (!color) {
             return false;
@@ -149,16 +156,21 @@ bool SpinBox::SetAttribute(std::string_view name, std::string_view value) {
             rail_color_ = *color;
         } else if (name == "arrow-color") {
             arrow_color_ = *color;
-        } else {
+        } else if (name == "pressed-color") {
             pressed_color_ = *color;
+        } else {
+            focus_ring_color_ = *color;
         }
         Invalidate();
         return true;
     }
     if (name == "font-size" || name == "font-family" || name == "font-weight" ||
-        name == "font-style" || name == "text-color" || name == "accent-color" ||
-        name == "outline-color" || name == "outline-width") {
+        name == "font-style" || name == "text-color" || name == "accent-color") {
         return editor_->SetAttribute(name, value);
+    }
+    if (name == "outline-color" || name == "outline-width") {
+        return ElementGroup::SetAttribute(
+            name == "outline-color" ? "border-color" : "border-width", value);
     }
     return ElementGroup::SetAttribute(name, value);
 }
@@ -367,11 +379,13 @@ void SpinBox::Step(int direction) {
 /**
  * @brief Paint two clear button targets and show endpoint or press state.
  * @param canvas Borrowed Skia canvas.
- * @param bounds Unused composite bounds.
+ * @param bounds Complete composite bounds in logical pixels.
  */
 void SpinBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    static_cast<void>(bounds);
-    const auto rail = rail_->GetBounds();
+    auto rail = rail_->GetBounds();
+    if (!rail.intersect(bounds)) {
+        return;
+    }
     if (rail.isEmpty()) {
         return;
     }
@@ -387,18 +401,56 @@ void SpinBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
             paint.setColor(pressed_color_);
             canvas.drawRect(button, paint);
         }
-        const bool enabled = minimum_ != maximum_ &&
+        const bool enabled = IsEnabled() && minimum_ != maximum_ &&
                              (wrapping_ || (direction > 0 ? value_ < maximum_ : value_ > minimum_));
-        paint.setColor(
-            enabled ? arrow_color_ : SkColorSetA(arrow_color_, SkColorGetA(arrow_color_) / 2));
-        paint.setAntiAlias(true);
-        paint.setStrokeWidth(1.5f);
-        const auto x    = button.centerX();
-        const auto y    = button.centerY();
-        const auto line = std::min(4.f, std::min(button.width(), button.height()) / 4);
-        canvas.drawLine(x - line, y + direction * line / 2, x, y - direction * line / 2, paint);
-        canvas.drawLine(x, y - direction * line / 2, x + line, y + direction * line / 2, paint);
+        if (button.width() >= 9 && button.height() >= 6) {
+            const auto color =
+                enabled ? arrow_color_ : SkColorSetA(arrow_color_, SkColorGetA(arrow_color_) / 2);
+            Detail::DrawControlChevron(
+                canvas, {button.centerX(), button.centerY()}, color, direction > 0 ? 180 : 0);
+        }
     }
+    paint.setColor(ElementGroup::GetPaintBorder().color_);
+    const bool rtl = GetWritingDirection() == YGDirectionRTL;
+    if (rail.width() >= 9) {
+        canvas.drawRect(
+            SkRect::MakeXYWH(rtl ? rail.right() - 1 : rail.left(), rail.top(), 1, rail.height()),
+            paint);
+        canvas.drawRect(
+            SkRect::MakeXYWH(rail.left() + 4, rail.centerY(), rail.width() - 8, 1), paint);
+    }
+}
+
+/**
+ * @brief Paint focus as the composite's sole outer border.
+ * @return Current outer stroke appearance.
+ */
+Detail::PaintBorderStyle SpinBox::GetPaintBorder() const noexcept {
+    auto border = ElementGroup::GetPaintBorder();
+    if (editor_focused_ && IsEnabled() && SkColorGetA(focus_ring_color_) != 0 && HasActiveWindow()) {
+        border.color_ = focus_ring_color_;
+    }
+    return border;
+}
+
+/**
+ * @brief Enable region-aware cursor selection for this control.
+ * @return Default cursor for this control.
+ */
+CursorKind SpinBox::GetDefaultCursorKind() const noexcept {
+    return CursorKind::ARROW;
+}
+
+/**
+ * @brief Match the cursor to the active area or retained gesture.
+ * @param position Pointer in local logical pixels.
+ * @param captured True while this control owns the gesture.
+ * @return Preferred native cursor, or AUTO outside the interactive area.
+ */
+CursorKind SpinBox::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    const bool actionable = captured ? pressed_ != 0
+                                     : rail_->GetBounds().contains(position.x(), position.y());
+    return actionable ? CursorKind::POINTER : CursorKind::AUTO;
 }
 
 /**

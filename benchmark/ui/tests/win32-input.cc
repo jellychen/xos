@@ -32,6 +32,28 @@ bool CheckWin32ImeSession();
 bool CheckWin32CharacterInput();
 
 /**
+ * @brief Check the owned HWND's native input and caption policy.
+ * @param blocked True while the fixture owner is blocked by a modal.
+ * @return True when the owner follows the same native policy as its portable window.
+ */
+bool CheckWin32ModalInput(bool blocked) {
+    const auto owner = FindWindowW(nullptr, L"NXR UI integration check");
+    if (!owner || (IsWindowEnabled(owner) == FALSE) != blocked) {
+        return false;
+    }
+    if (!blocked) {
+        return true;
+    }
+    const auto activation = SendMessageW(
+        owner,
+        WM_MOUSEACTIVATE,
+        reinterpret_cast<WPARAM>(owner),
+        MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN));
+    SendMessageW(owner, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    return activation == MA_NOACTIVATEANDEAT && !IsIconic(owner);
+}
+
+/**
  * @brief Send UTF-16 character messages through the production Win32 window procedure.
  * @param app Current Win32 test application.
  * @return True when partial characters stay within their original focus session.

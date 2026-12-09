@@ -6,6 +6,7 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_COLOR_PICKER_WINDOW_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_COLOR_PICKER_WINDOW_H
 
+#include "platform/window-appearance.h"
 #include "platform/window-options.h"
 
 #include "include/core/SkColor.h"
@@ -59,10 +60,14 @@ public:
      * @param initial Initial color including alpha.
      * @param completed Receiver for Apply and Cancel actions.
      * @param preview Optional receiver for valid changes.
+     * @param appearance Light or dark presentation for the embedding window.
      * @return Detached content, or null if construction fails.
      */
-    [[nodiscard]] static std::shared_ptr<ElementGroup>
-    CreateContent(SkColor initial, Completion completed = {}, Preview preview = {});
+    [[nodiscard]] static std::shared_ptr<ElementGroup> CreateContent(
+        SkColor          initial,
+        Completion       completed  = {},
+        Preview          preview    = {},
+        WindowAppearance appearance = {});
 
     /**
      * @brief Get the tool window's content dimensions in logical pixels.

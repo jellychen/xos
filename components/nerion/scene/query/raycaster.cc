@@ -174,23 +174,31 @@ public:
      * @param cameraZoom Camera zoom for automatic detail selection.
      * @param orthographic Whether the supplied camera has a parallel projection.
      */
-    Query(const Raycaster& caster, const std::optional<CameraPose>& cameraPose,
-          float cameraZoom, bool orthographic)
-        : caster_(caster), origin_(ToDouble(caster.Origin())),
+    Query(
+        const Raycaster&                 caster,
+        const std::optional<CameraPose>& cameraPose,
+        float                            cameraZoom,
+        bool                             orthographic)
+        : caster_(caster),
+          origin_(ToDouble(caster.Origin())),
           direction_(glm::normalize(ToDouble(caster.Direction()))),
           camera_eye_(cameraPose ? ToDouble(cameraPose->eye_) : origin_),
-          camera_zoom_(cameraZoom), orthographic_(orthographic) {
+          camera_zoom_(cameraZoom),
+          orthographic_(orthographic) {
         if (cameraPose) {
             const auto forward = glm::normalize(ToDouble(cameraPose->forward_));
-            const auto right = glm::normalize(glm::cross(forward, ToDouble(cameraPose->up_)));
-            const auto up = glm::cross(right, forward);
+            const auto right   = glm::normalize(glm::cross(forward, ToDouble(cameraPose->up_)));
+            const auto up      = glm::cross(right, forward);
             // Build from the normalized axes without losing a short aim at a distant eye.
             view_ = Detail::Matrix{
                 {float(right.x), float(up.x), float(-forward.x), 0},
                 {float(right.y), float(up.y), float(-forward.y), 0},
                 {float(right.z), float(up.z), float(-forward.z), 0},
-                {float(-glm::dot(right, camera_eye_)), float(-glm::dot(up, camera_eye_)),
-                 float(glm::dot(forward, camera_eye_)), 1}};
+                {float(-glm::dot(right, camera_eye_)),
+                 float(-glm::dot(up, camera_eye_)),
+                 float(glm::dot(forward, camera_eye_)),
+                 1}
+            };
         }
         if (!(caster_.near_ >= 0 && std::isfinite(caster_.near_) &&
               caster_.far_ >= caster_.near_) ||
@@ -223,13 +231,14 @@ public:
             candidates_.push_back({&node, owner, world});
         }
         if (recursive) {
-            const auto* lod = dynamic_cast<const LOD*>(&node);
-            const auto levels = lod ? lod->Levels() : std::span<const LodLevel>{};
+            const auto*     lod      = dynamic_cast<const LOD*>(&node);
+            const auto      levels   = lod ? lod->Levels() : std::span<const LodLevel>{};
             const Object3D* selected = nullptr;
             if (!levels.empty()) {
-                const auto distance = glm::length(glm::dvec3{world[3]} - camera_eye_) / camera_zoom_;
+                const auto distance =
+                    glm::length(glm::dvec3{world[3]} - camera_eye_) / camera_zoom_;
                 selected = lod->auto_update_ ? lod->GetObjectForDistance(distance)
-                                            : levels[lod->GetCurrentLevel()].object_;
+                                             : levels[lod->GetCurrentLevel()].object_;
             }
             for (const auto& child : node.Children()) {
                 // Keep ordinary children and just the selected detail alternative.
@@ -248,8 +257,13 @@ public:
     [[nodiscard]] std::vector<RayIntersection> Finish() const {
         std::vector<RayIntersection> hits;
         // Batch scene candidates in tree order, using the same collector as dense geometry.
-        CollectRanges(0, candidates_.size(), candidate_batch_, true, hits,
-                      [&](std::size_t index, auto& output) { Intersect(candidates_[index], output); });
+        CollectRanges(
+            0,
+            candidates_.size(),
+            candidate_batch_,
+            true,
+            hits,
+            [&](std::size_t index, auto& output) { Intersect(candidates_[index], output); });
         std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) {
             return a.distance_ < b.distance_;
         });
@@ -280,15 +294,19 @@ private:
      * @param visit Function taking a source index and appending any hits to its output.
      */
     static void CollectRanges(
-        std::size_t first, std::size_t count, std::size_t batch, bool parallel,
-        std::vector<RayIntersection>& hits, const auto& visit) {
+        std::size_t                   first,
+        std::size_t                   count,
+        std::size_t                   batch,
+        bool                          parallel,
+        std::vector<RayIntersection>& hits,
+        const auto&                   visit) {
         if constexpr (Detail::kParallelWorkEnabled) {
             if (parallel && count >= 2 * batch) {
-                const auto countChunks = 1 + (count - 1) / batch;
+                const auto                                countChunks = 1 + (count - 1) / batch;
                 std::vector<std::vector<RayIntersection>> chunks(countChunks);
                 Detail::ParallelFor(std::size_t{0}, countChunks, [&](std::size_t chunk) {
                     const auto begin = chunk * batch;
-                    const auto end = begin + std::min(count - begin, batch);
+                    const auto end   = begin + std::min(count - begin, batch);
                     for (auto i = begin; i < end; ++i) {
                         visit(first + i, chunks[chunk]);
                     }
@@ -384,15 +402,15 @@ private:
             const auto side      = material.Side();
             const auto triangles = count / 3;
             const auto record = [&](std::uint32_t triangle, std::vector<RayIntersection>& output) {
-                const auto offset    = first + triangle * 3;
-                const auto a         = at(offset);
-                const auto b         = at(offset + 1);
-                const auto c         = at(offset + 2);
-                const auto p         = position(a);
-                const auto e1        = position(b) - p;
-                const auto e2        = position(c) - p;
-                const auto cross     = glm::cross(rayDirection, e2);
-                const auto det       = glm::dot(e1, cross);
+                const auto offset = first + triangle * 3;
+                const auto a      = at(offset);
+                const auto b      = at(offset + 1);
+                const auto c      = at(offset + 2);
+                const auto p      = position(a);
+                const auto e1     = position(b) - p;
+                const auto e2     = position(c) - p;
+                const auto cross  = glm::cross(rayDirection, e2);
+                const auto det    = glm::dot(e1, cross);
                 // Degenerate and back-facing triangles can be rejected before any normalization.
                 if (!std::isfinite(det) || det == 0 || (side == MaterialSide::FRONT && det < 0) ||
                     (side == MaterialSide::BACK && det > 0)) {
@@ -528,7 +546,8 @@ private:
      * @param hits Vector receiving at most one sprite hit.
      */
     void IntersectSprite(
-        const Candidate& candidate, const Sprite& sprite,
+        const Candidate&              candidate,
+        const Sprite&                 sprite,
         std::vector<RayIntersection>& hits) const {
         if (!view_ || (caster_.visible_only_ && !sprite.material_.visible_)) {
             return;
@@ -539,7 +558,7 @@ private:
         }
         const glm::dvec3 center{(*model)[3]};
         const glm::dvec3 normal{(*model)[2]};
-        const auto forward = glm::dot(normal, direction_);
+        const auto       forward = glm::dot(normal, direction_);
         if (forward == 0) {
             return;
         }
@@ -547,17 +566,21 @@ private:
         if (!Accept(distance)) {
             return;
         }
-        const auto point = origin_ + distance * direction_;
-        const auto delta = point - center;
+        const auto       point = origin_ + distance * direction_;
+        const auto       delta = point - center;
         const glm::dvec3 axisX{(*model)[0]};
         const glm::dvec3 axisY{(*model)[1]};
-        const auto u = glm::dot(delta, axisX) / glm::dot(axisX, axisX) + 0.5;
-        const auto v = 0.5 - glm::dot(delta, axisY) / glm::dot(axisY, axisY);
+        const auto       u = glm::dot(delta, axisX) / glm::dot(axisX, axisX) + 0.5;
+        const auto       v = 0.5 - glm::dot(delta, axisY) / glm::dot(axisY, axisY);
         if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
             hits.push_back({
-                .distance_ = distance, .point_ = ToPublic(point), .object_ = candidate.node_,
-                .object_owner_ = candidate.owner_, .uv_ = Vec2{float(u), float(v)},
-                .normal_ = ToPublic(forward < 0 ? normal : -normal)});
+                .distance_     = distance,
+                .point_        = ToPublic(point),
+                .object_       = candidate.node_,
+                .object_owner_ = candidate.owner_,
+                .uv_           = Vec2{float(u), float(v)},
+                .normal_       = ToPublic(forward < 0 ? normal : -normal)
+            });
         }
     }
 
@@ -587,13 +610,24 @@ private:
             const auto palette = pose ? pose->Palette() : std::span<const Detail::Matrix>{};
             if (const auto* instanced = dynamic_cast<const InstancedMesh*>(mesh)) {
                 const auto slots = instanced->Instances();
-                CollectRanges(0, slots.size(), 128, ParallelWithinCandidate(), hits,
-                              [&](std::size_t i, auto& output) {
-                    const auto placement =
-                        world * glm::dmat4{glm::make_mat4(slots[i].matrix_.data())};
-                    IntersectMesh(candidate, *mesh, placement, instanced->GetMorphAt(i), palette,
-                                  i, output);
-                });
+                CollectRanges(
+                    0,
+                    slots.size(),
+                    128,
+                    ParallelWithinCandidate(),
+                    hits,
+                    [&](std::size_t i, auto& output) {
+                        const auto placement =
+                            world * glm::dmat4{glm::make_mat4(slots[i].matrix_.data())};
+                        IntersectMesh(
+                            candidate,
+                            *mesh,
+                            placement,
+                            instanced->GetMorphAt(i),
+                            palette,
+                            i,
+                            output);
+                    });
             } else {
                 IntersectMesh(candidate, *mesh, world, weightsOf(*mesh), palette, {}, hits);
             }
@@ -622,22 +656,38 @@ private:
             const auto& geometry = *wide->GetGeometry();
             const auto  range    = geometry.GetDrawRange();
             const auto  segments = geometry.WideLineSegments();
-            CollectRanges(range.first_, range.count_, 4096, ParallelWithinCandidate(), hits,
-                          [&](std::size_t i, auto& output) {
-                const auto& segment = segments[i];
-                Segment(candidate, toWorld(ToDouble(segment.start_)), toWorld(ToDouble(segment.end_)),
-                        i, caster_.line_threshold_, output);
-            });
+            CollectRanges(
+                range.first_,
+                range.count_,
+                4096,
+                ParallelWithinCandidate(),
+                hits,
+                [&](std::size_t i, auto& output) {
+                    const auto& segment = segments[i];
+                    Segment(
+                        candidate,
+                        toWorld(ToDouble(segment.start_)),
+                        toWorld(ToDouble(segment.end_)),
+                        i,
+                        caster_.line_threshold_,
+                        output);
+                });
         } else if (const auto* points = dynamic_cast<const Points*>(&node)) {
             const auto& geometry = *points->GetGeometry();
             const auto  source   = geometry.PointVertices();
             const auto  deformed = Deform(geometry, weightsOf(*points), {}, true);
             const auto  range    = geometry.GetDrawRange();
-            CollectRanges(range.first_, range.count_, 4096, ParallelWithinCandidate(), hits,
-                          [&](std::size_t i, auto& output) {
-                const auto p = toWorld(deformed.empty() ? ToDouble(source[i].position_) : deformed[i]);
-                Segment(candidate, p, p, i, caster_.point_threshold_, output);
-            });
+            CollectRanges(
+                range.first_,
+                range.count_,
+                4096,
+                ParallelWithinCandidate(),
+                hits,
+                [&](std::size_t i, auto& output) {
+                    const auto p =
+                        toWorld(deformed.empty() ? ToDouble(source[i].position_) : deformed[i]);
+                    Segment(candidate, p, p, i, caster_.point_threshold_, output);
+                });
         }
     }
 
@@ -652,8 +702,8 @@ private:
      * @brief Camera-relative LOD inputs, falling back to the manual ray origin and unit zoom.
      */
     glm::dvec3 camera_eye_;
-    float camera_zoom_;
-    bool orthographic_;
+    float      camera_zoom_;
+    bool       orthographic_;
 
     /**
      * @brief View transform supplied only when the caller configured a camera.
@@ -709,7 +759,7 @@ void Raycaster::Set(Vec3 origin, Vec3 direction) {
     ray_.Set(origin, direction);
     camera_pose_.reset();
     camera_orthographic_ = false;
-    camera_zoom_ = 1;
+    camera_zoom_         = 1;
 }
 
 /**
@@ -737,8 +787,8 @@ void Raycaster::SetFromCamera(Vec2 coordinates, const Camera& camera, float aspe
     } else {
         Set(pose.eye_, ToPublic(offset + double(camera.NearPlane()) * forward));
     }
-    camera_pose_ = pose;
-    camera_zoom_ = camera.Zoom();
+    camera_pose_         = pose;
+    camera_zoom_         = camera.Zoom();
     camera_orthographic_ = camera.IsOrthographic();
 }
 
@@ -747,8 +797,8 @@ void Raycaster::SetFromCamera(Vec2 coordinates, const Camera& camera, float aspe
  * @param camera Camera supplying its current world pose and projection.
  */
 void Raycaster::SetCamera(const Camera& camera) {
-    camera_pose_ = camera.Pose();
-    camera_zoom_ = camera.Zoom();
+    camera_pose_         = camera.Pose();
+    camera_zoom_         = camera.Zoom();
     camera_orthographic_ = camera.IsOrthographic();
 }
 

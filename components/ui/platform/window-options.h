@@ -8,6 +8,7 @@
 
 #include "render-mode.h"
 #include "tool-popup-placement.h"
+#include "window-backdrop.h"
 
 #include <memory>
 #include <optional>
@@ -119,6 +120,13 @@ struct WindowOptions {
      * @brief Optional anchor for a nonactivating borderless tool window with a live owner.
      */
     std::optional<ToolPopupPlacement> popup_placement_ = {};
+
+    /**
+     * @brief Native backdrop exposed through transparent regions of the Skia client area.
+     * @details Each backend chooses its own material. Unsupported configurations use their
+     * ordinary background. Win32 gives an explicitly layered window priority.
+     */
+    WindowBackdrop backdrop_ = WindowBackdrop::NONE;
 };
 
 }

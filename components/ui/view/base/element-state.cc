@@ -236,7 +236,27 @@ void Element::SetInteractionFocused(bool focused) noexcept {
  * @return State fill, normal fill override, or no override.
  */
 std::optional<SkColor> Element::GetStateBackground() const noexcept {
-    return GetPaintStateValue(&ElementStateStyle::background_);
+    return GetPaintStateColor(&ElementStateStyle::background_);
+}
+
+/**
+ * @brief Prevent a retained logical focus from displaying the active window's colors.
+ * @param field The background or border style member.
+ * @return Resolved paint color, or empty when the normal drawing supplies it.
+ */
+std::optional<SkColor> Element::GetPaintStateColor(
+    std::optional<SkColor> ElementStateStyle::* field) const noexcept {
+    if (!state_styles_) {
+        return {};
+    }
+    const auto state = GetState();
+    if (state == ElementState::FOCUS && !HasActiveWindow()) {
+        return GetStateValue(field, ElementState::NORMAL);
+    }
+    if (const auto* sample = GetStateTransitionSample(); sample && sample->*field) {
+        return sample->*field;
+    }
+    return GetStateValue(field, state);
 }
 
 /**

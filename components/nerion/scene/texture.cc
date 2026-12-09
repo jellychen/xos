@@ -248,6 +248,7 @@ std::shared_ptr<const Texture> Texture::FromEncoded(
     if (bytes.empty() || bytes.size() > std::numeric_limits<int>::max()) {
         throw std::invalid_argument("Encoded texture must contain between 1 and INT_MAX bytes");
     }
+#if !defined(NXR_DISABLE_KTX2)
     if (Detail::IsKtx2(bytes)) {
         // Keep authored levels when sampled. Avoid decoding unused levels for non-mip samplers.
         return FromMipImages(
@@ -255,12 +256,17 @@ std::shared_ptr<const Texture> Texture::FromEncoded(
             colorSpace,
             sampling);
     }
+#endif
+#if !defined(NXR_DISABLE_WEBP)
     if (Detail::IsWebp(bytes)) {
         return std::make_shared<const Texture>(Detail::DecodeWebp(bytes), colorSpace, sampling);
     }
+#endif
+#if !defined(NXR_DISABLE_AVIF)
     if (Detail::IsAvif(bytes)) {
         return std::make_shared<const Texture>(Detail::DecodeAvif(bytes), colorSpace, sampling);
     }
+#endif
     if (stbi_is_hdr_from_memory(bytes.data(), static_cast<int>(bytes.size()))) {
         throw std::invalid_argument("HDR panoramas must be loaded through Environment::LoadHdr");
     }

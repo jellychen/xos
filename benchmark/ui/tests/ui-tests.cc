@@ -5,12 +5,16 @@
 
 #include "../rich-editor-document.h"
 
+#include "common/files/temporary-directory.h"
 #include "ui/animation/affine-interpolation.h"
 #include "ui/animation/animation-timeline.h"
+#include "ui/attr/desktop-theme.h"
+#include "ui/attr/theme-bindings.h"
 #include "ui/builder/layout-builder.h"
 #include "ui/builder/view-factory.h"
 #include "ui/platform/application.h"
 #include "ui/platform/key-event.h"
+#include "ui/platform/unicode.h"
 #include "ui/platform/backend/linux/wayland/frame-timestamp.h"
 #include "ui/platform/backend/linux/wayland/key-repeat.h"
 #include "ui/platform/utf8-surrounding-text.h"
@@ -43,6 +47,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -200,11 +205,13 @@ bool CheckAppKitAccessibility(Application& app);
 bool CheckAppKitEmojiCaret(TextField& field);
 
 /**
- * @brief Verify native AppKit cursor-update notifications on the hosted editor.
+ * @brief Verify native AppKit tracking installs the cursor for the hosted control.
  * @param window Window receiving the resolved hover cursor.
- * @return True if native cursor tracking chooses the editor's text cursor.
+ * @param point Position in window-local logical pixels.
+ * @param expected Cursor chosen by the control at that point.
+ * @return True when the corresponding AppKit cursor is installed.
  */
-bool CheckAppKitCursorUpdate(Window& window);
+bool CheckAppKitCursorUpdate(Window& window, SkPoint point, CursorKind expected);
 
 /**
  * @brief Exercise native caret blinking through the presented AppKit backing image.
@@ -249,11 +256,12 @@ bool CheckAppKitWindowActions(Application& app);
 bool CheckAppKitMenuCascade(Application& app);
 
 /**
- * @brief Check whether AppKit blocks mouse input on the owned test windows.
- * @param blocked Expected state for the owner and utility window.
- * @return True when both windows have the expected state.
+ * @brief Check native hit testing and dispatch on the visible modal owner.
+ * @param app Application dispatching the native event queue.
+ * @param blocked True while a modal blocks the owner.
+ * @return True when the owner keeps its hit area and enforces modal input policy.
  */
-bool CheckAppKitModalInput(bool blocked);
+bool CheckAppKitModalInput(Application& app, bool blocked);
 
 /**
  * @brief Exercise the actual AppKit clipboard adapter without using the user's clipboard.
@@ -282,6 +290,13 @@ bool CheckAppKitMaximizedFrame(Application& app, RenderMode mode);
  * @return True when both modes submit frames and preserve per-pixel alpha after resize.
  */
 bool CheckAppKitLayeredRenderers(Application& app);
+
+/**
+ * @brief Check native visual-effect materials with both AppKit drawing paths.
+ * @param app AppKit test application.
+ * @return True when the backgrounds stay under the foreground after appearance and size changes.
+ */
+bool CheckAppKitVisualEffects(Application& app);
 
 /**
  * @brief Check temporary Metal drawable loss and raster recovery on the original AppKit window.
@@ -342,6 +357,20 @@ bool CheckWin32LayeredPaint(Application& app, RenderMode mode);
  * @return True when native state transitions match the window facade requests.
  */
 bool CheckWin32WindowActions(Application& app);
+
+/**
+ * @brief Check native background materials and ordinary chrome on Win32.
+ * @param app Application providing window and message services.
+ * @return True when both DWM material choices submit usable client frames.
+ */
+bool CheckWin32Backdrops(Application& app);
+
+/**
+ * @brief Verify that the Win32 owner enforces modal input and caption policy.
+ * @param blocked True while a modal blocks the owner.
+ * @return True when the HWND follows that policy.
+ */
+bool CheckWin32ModalInput(bool blocked);
 
 /**
  * @brief Verify native UTF-16 input stays with its original Win32 editor.
@@ -503,6 +532,14 @@ public:
      */
     void SendKeyboardFocus(bool focused) {
         SetNativeKeyboardFocus(focused);
+    }
+
+    /**
+     * @brief Deliver a desktop motion preference through the window facade.
+     * @param reduced True to request static interaction feedback.
+     */
+    void SetTestReducedMotion(bool reduced) noexcept {
+        SetNativeAppearance({.reduced_motion_ = reduced});
     }
 
     /**
@@ -1136,6 +1173,121 @@ void CheckPointerRouteSnapshot() {
 }
 
 /**
+ * @brief Keep event observation stable while retiring default actions from a superseded press.
+ */
+void CheckPointerDefaultActionLifetime() {
+    std::string error;
+    const auto  root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex flex-direction="row">
+             <Button id="first" width="80" height="32"/>
+             <Button id="second" width="80" height="32"/>
+           </Flex>)",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto first  = std::dynamic_pointer_cast<Button>(root->FindViewById("first"));
+    const auto second = std::dynamic_pointer_cast<Button>(root->FindViewById("second"));
+    const auto window = std::make_shared<TestWindow>();
+    const auto host   = ElementHost::Attach(window, root);
+    const auto raster = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(220, 150));
+    Require(first && second && host && raster, "prepare a pair of interactive buttons");
+    const auto draw = [&] { host->Draw(*raster->getCanvas(), {220, 150, 1}); };
+    const auto send = [&](PointerEvent::Type type, float x) { window->SendPointer({type, x, 16}); };
+    const auto reattach = [&] {
+        Require(root->RemoveChild(*first) == first && root->InsertChild(0, first),
+                "detach and reattach the same button");
+    };
+    int firstClicks    = 0;
+    int secondClicks   = 0;
+    int observedDowns  = 0;
+    int observedUps    = 0;
+    int cancellations = 0;
+    first->SetOnClick([&] { ++firstClicks; });
+    second->SetOnClick([&] { ++secondClicks; });
+    first->SetPointerHandler([&](const PointerEvent& event) {
+        cancellations += event.type_ == PointerEvent::Type::CANCEL;
+        return false;
+    });
+    root->AddEventListener("pointer-down", EventPhase::BUBBLE, [&](ViewEvent&) { ++observedDowns; });
+    root->AddEventListener("pointer-up", EventPhase::BUBBLE, [&](ViewEvent&) { ++observedUps; });
+    auto listener = root->AddEventListener("pointer-down", EventPhase::CAPTURE, [&](ViewEvent&) {
+        reattach();
+    });
+    draw();
+    send(PointerEvent::Type::DOWN, 30);
+    draw();
+    send(PointerEvent::Type::UP, 30);
+    Require(observedDowns == 1 && observedUps == 0 && firstClicks == 0,
+            "finish the original route without arming a reattached target");
+    root->RemoveEventListener(listener);
+
+    send(PointerEvent::Type::DOWN, 30);
+    reattach();
+    draw();
+    send(PointerEvent::Type::UP, 30);
+    Require(cancellations == 1 && observedUps == 0 && firstClicks == 0,
+            "cancel an already captured press and swallow its stale release");
+
+    listener = first->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent&) {
+        first->SetVisible(false);
+        first->SetVisible(true);
+    });
+    send(PointerEvent::Type::DOWN, 30);
+    draw();
+    send(PointerEvent::Type::UP, 30);
+    Require(observedUps == 0 && firstClicks == 0, "retire the press across a visibility change");
+    first->RemoveEventListener(listener);
+
+    const auto popup = std::make_shared<ElementGroup>();
+    listener = first->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent&) {
+        Require(Popup::Open(*second, popup, SkSize::Make(80, 40)),
+                "open a popup from a pointer listener");
+    });
+    send(PointerEvent::Type::DOWN, 30);
+    draw();
+    send(PointerEvent::Type::UP, 30);
+    Require(Popup::IsOpen(*second) && firstClicks == 0 && observedUps == 0,
+            "keep the popup's opening press from activating the old target");
+    Popup::Close(*second);
+    first->RemoveEventListener(listener);
+
+    listener = first->AddEventListener("pointer-down", EventPhase::TARGET, [&](ViewEvent&) {
+        Require(second->RequestFocus(), "focus another control from a pointer listener");
+    });
+    send(PointerEvent::Type::DOWN, 30);
+    send(PointerEvent::Type::UP, 30);
+    Require(host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)) && firstClicks == 1 &&
+                secondClicks == 1,
+            "keep explicit focus while completing a valid pointer click");
+    first->RemoveEventListener(listener);
+
+    first->AddEventListener("pointer-up", EventPhase::TARGET, [&](ViewEvent&) {
+        send(PointerEvent::Type::DOWN, 110);
+    });
+    send(PointerEvent::Type::DOWN, 30);
+    send(PointerEvent::Type::UP, 30);
+    send(PointerEvent::Type::UP, 110);
+    Require(firstClicks == 1 && secondClicks == 2 && cancellations == 2,
+            "preserve a newer capture established inside an older release listener");
+
+    const auto editor = std::make_shared<TextField>();
+    Require(editor->SetSize("60", "32") && root->AddChild(editor),
+            "add an editor with a default context menu");
+    draw();
+    listener = root->AddEventListener("context-menu", EventPhase::CAPTURE, [&](ViewEvent& event) {
+        Require(&event.GetTarget() == editor.get() && root->RemoveChild(*editor) == editor &&
+                    root->AddChild(editor),
+                "recycle the editor from a context-menu listener");
+    });
+    send(PointerEvent::Type::CONTEXT_MENU, 185);
+    Require(!Popup::IsOpen(*editor), "discard a context menu attached to a retired target path");
+    root->RemoveEventListener(listener);
+    draw();
+    send(PointerEvent::Type::CONTEXT_MENU, 185);
+    Require(Popup::IsOpen(*editor), "allow a fresh context menu on the reattached editor");
+}
+
+/**
  * @brief Measure position queries over a stable grid and verify each returned element.
  * @param output Stream receiving query latency in microseconds.
  */
@@ -1533,6 +1685,262 @@ void CheckThemeAppearance() {
 }
 
 /**
+ * @brief Switch a shared palette across two mounted layouts while preserving editor state.
+ */
+void CheckLiveThemeSession() {
+    Theme light;
+    light.SetResource("color/panel", "#FFFFFF");
+    light.SetResource("color/ink", "#252525");
+    const auto session = std::make_shared<ThemeSession>(light);
+    int events = 0;
+    LayoutOptions options;
+    options.theme_session_ = session;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        Require(action == "theme" && event.GetPhase() == EventPhase::TARGET &&
+                    std::get<std::string>(event.GetValue()).empty(),
+                "notify a layout after committing its standalone palette");
+        ++events;
+    };
+    constexpr auto kLayout = R"(
+        <Flex background="@color/panel" on-theme-changed="theme">
+          <TextField id="editor" width="110" height="28" text-color="@color/ink"/>
+          <ScrollView id="scroll" width="110" height="30">
+            <View height="200" flex-shrink="0"/>
+          </ScrollView>
+        </Flex>)";
+    std::string error;
+    const auto first = ElementHost::Attach(std::make_shared<TestWindow>(),
+                                          BuildLayoutXml(kLayout, options, error));
+    const auto second = ElementHost::Attach(std::make_shared<TestWindow>(),
+                                           BuildLayoutXml(kLayout, options, error));
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(180, 80));
+    Require(first && second && surface, error);
+    first->SetThemeSession(session);
+    second->SetThemeSession(session);
+    const auto color = [&](const auto& host) {
+        host->Draw(*surface->getCanvas(), {180, 80, 1});
+        SkPixmap pixels;
+        Require(surface->peekPixels(&pixels), "sample each mounted palette");
+        return pixels.getColor(160, 40);
+    };
+    Require(color(first) == SK_ColorWHITE && color(second) == SK_ColorWHITE && events == 0 &&
+                first->GetThemeSession() == second->GetThemeSession(),
+            "mount separate layouts on one session");
+    const auto editor = first->Find<TextField>("editor");
+    const auto scroll = first->Find<ScrollView>("scroll");
+    Require(editor && scroll && editor->RequestFocus(), "focus the first mounted editor");
+    TextInputEvent input;
+    input.type_ = TextInputEvent::Type::COMMIT;
+    input.text_ = u"编辑";
+    Require(first->OnTextInput(input) && editor->GetText() == "编辑", "edit before switching");
+    scroll->ScrollTo(42);
+    Require(scroll->GetScrollOffset() == 42, "scroll before switching");
+    auto dark = light;
+    dark.SetResource("color/panel", "#202020");
+    dark.SetResource("color/ink", "#F0F0F0");
+    Require(session->SetTheme(dark) && events == 2 && color(first) == 0xff202020 &&
+                color(second) == 0xff202020 && first->Find("editor") == editor &&
+                scroll->GetScrollOffset() == 42,
+            "repaint both layouts while preserving element identity and scroll position");
+    Require(first->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && editor->GetText().empty(),
+            "retain the focused editor and its undo stack through the palette change");
+    Require(session->SetTheme(dark) && events == 2, "skip unchanged palettes and notifications");
+
+    Theme missing;
+    missing.SetResource("color/panel", "#00FF00");
+    auto invalid = dark;
+    invalid.SetResource("color/panel", "#00FF00");
+    invalid.SetResource("color/ink", "invalid-color");
+    Require(!session->SetTheme(missing) && !session->SetTheme(invalid) && events == 2 &&
+                session->GetTheme() == dark && color(first) == 0xff202020 &&
+                color(second) == 0xff202020,
+            "restore the previous palette when a bound attribute rejects a switch");
+}
+
+/**
+ * @brief Time shared palette updates across 50,000 existing color bindings.
+ * @param output Destination for CPU-side palette application timings.
+ */
+void CheckThemeSwitchPerformance(std::ostream& output) {
+    constexpr std::size_t kCount = 50000;
+    Theme light;
+    light.SetResource("color/cell", "#EEEEEE");
+    auto dark = light;
+    dark.SetResource("color/cell", "#252525");
+    ThemeSession session(light);
+    std::vector<std::shared_ptr<Element>> cells;
+    cells.reserve(kCount);
+    for (std::size_t index = 0; index < kCount; ++index) {
+        auto cell = std::make_shared<Element>();
+        Require(cell->SetAttribute("background", "#EEEEEE"), "initialize the timed surface color");
+        session.GetBindings().Add(cell, "background", "@color/cell", "#EEEEEE");
+        cells.push_back(std::move(cell));
+    }
+    const auto measure = [&](std::string_view workload, bool alternate) {
+        std::array<double, 30> samples{};
+        for (std::size_t index = 0; index < samples.size(); ++index) {
+            const auto start = Window::Clock::now();
+            const bool accepted = session.SetTheme(alternate && index % 2 == 0 ? dark : light);
+            samples[index] = std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+            Require(accepted, "apply the palette to each timed element");
+        }
+        std::ranges::sort(samples);
+        output << workload << ", " << kCount << " bindings (ms)  p50 " << samples[samples.size() / 2]
+               << "  p95 " << samples[samples.size() * 95 / 100 - 1] << "  max " << samples.back() << '\n';
+    };
+    measure("Palette switch", true);
+    measure("Identical palette", false);
+}
+
+/**
+ * @brief Verify semantic events are routed once and scrolling is coalesced before paint.
+ */
+void CheckSemanticNotifications() {
+    std::vector<std::pair<std::string, EventPhase>> route;
+    std::vector<float> offsets;
+    std::vector<bool> running;
+    std::vector<std::string> selections;
+    LayoutOptions options;
+    options.on_event_ = [&](std::string_view action, ViewEvent& event) {
+        if (action == "scroll") {
+            offsets.push_back(std::get<float>(event.GetValue()));
+        } else if (action == "spinner") {
+            running.push_back(std::get<bool>(event.GetValue()));
+        } else if (action == "tab") {
+            selections.push_back(std::get<std::string>(event.GetValue()));
+        } else {
+            Require(std::get<float>(event.GetValue()) == 0.75f, "publish the committed fraction");
+            route.emplace_back(action, event.GetPhase());
+        }
+    };
+    std::string error;
+    const auto root = BuildLayoutXml(R"(
+        <Flex on-capture-value-changed="capture" on-bubble-value-changed="bubble">
+          <ProgressBar id="bar" value="0.5" height="20" on-value-changed="bar"/>
+          <Slider id="slider" value="0.5" height="20" on-value-changed="slider"/>
+          <ActivityIndicator id="spinner" running="false" height="20" on-running-changed="spinner"/>
+          <TabView id="tabs" height="40" selected-index="1" on-selection-changed="tab">
+            <TabPage id="first"/><TabPage id="second"/>
+          </TabView>
+          <ScrollView id="scroll" height="40" on-scroll-changed="scroll">
+            <View height="200" flex-shrink="0"/>
+          </ScrollView>
+        </Flex>)", options, error);
+    const auto host = ElementHost::Attach(std::make_shared<TestWindow>(), root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(180, 160));
+    Require(host && surface, error);
+    Require(route.empty() && running.empty() && selections.empty(),
+            "configure controls before delivering their target events");
+    const auto bar = host->Find<ProgressBar>("bar");
+    const auto slider = host->Find<Slider>("slider");
+    const auto spinner = host->Find<ActivityIndicator>("spinner");
+    const auto tabs = host->Find<TabView>("tabs");
+    const auto scroll = host->Find<ScrollView>("scroll");
+    Require(bar && slider && spinner && tabs && scroll, "find each semantic event source");
+    int typed = 0;
+    slider->SetOnValueChanged([&](float value) { typed += value == 0.75f; });
+    bar->SetValue(0.75f);
+    bar->SetValue(0.75f);
+    slider->SetValue(0.75f);
+    spinner->SetRunning(true);
+    spinner->SetRunning(true);
+    spinner->SetRunning(false);
+    Require(tabs->Select(0) && tabs->Select(0), "select a valid tab twice");
+    Require(typed == 1 && running == std::vector<bool>{true, false} &&
+                selections == std::vector<std::string>{"0"} &&
+                route == std::vector<std::pair<std::string, EventPhase>>{
+                    {"capture", EventPhase::CAPTURE}, {"bar", EventPhase::TARGET}, {"bubble", EventPhase::BUBBLE},
+                    {"capture", EventPhase::CAPTURE}, {"slider", EventPhase::TARGET}, {"bubble", EventPhase::BUBBLE}},
+            "notify one committed change through capture, target and bubble");
+    host->Draw(*surface->getCanvas(), {180, 160, 1});
+    scroll->ScrollTo(20);
+    scroll->ScrollTo(80);
+    Require(offsets.empty(), "batch scroll updates before the native paint entry");
+    host->Draw(*surface->getCanvas(), {180, 160, 1});
+    host->Draw(*surface->getCanvas(), {180, 160, 1});
+    Require(offsets == std::vector<float>{0.5f}, "deliver only the final scroll position for the frame");
+}
+
+/**
+ * @brief Verify that fractional progress stays inside the same rounded track in both directions.
+ */
+void CheckProgressBarOutline() {
+    ProgressBar bar;
+    Require(bar.SetAttribute("track-height", "10") &&
+                bar.SetAttribute("progress-color", "#FF0000") &&
+                bar.SetAttribute("track-color", "#0000FF"),
+            "prepare distinct track colors");
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(125, 25));
+    Require(static_cast<bool>(surface), "allocate a fractional-scale progress drawable");
+    auto& canvas = *surface->getCanvas();
+    canvas.scale(1.25f, 1.25f);
+    const auto draw = [&] {
+        canvas.clear(SK_ColorTRANSPARENT);
+        bar.Layout(SkSize::Make(100, 20));
+        bar.Paint(canvas);
+    };
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "inspect the progress silhouette");
+    bar.SetValue(0.025f);
+    draw();
+    Require(pixels.getColor(2, 12) == SK_ColorRED && pixels.getColor(120, 12) == SK_ColorBLUE &&
+                pixels.getColor(0, 7) == SK_ColorTRANSPARENT,
+            "clip a short left-to-right fill at 125 percent scale");
+    Require(bar.SetAttribute("direction", "rtl"), "switch writing direction");
+    draw();
+    Require(pixels.getColor(122, 12) == SK_ColorRED && pixels.getColor(4, 12) == SK_ColorBLUE &&
+                pixels.getColor(124, 7) == SK_ColorTRANSPARENT,
+            "mirror the same fill without changing the track outline");
+}
+
+/**
+ * @brief Check CSS shadow stacking, inset clipping and stable geometry on a 2x tiled surface.
+ */
+void CheckBoxShadows() {
+    std::string error;
+    const auto root = BuildLayoutXml(R"(
+        <Flex background="#FFFFFF">
+          <View id="card" position="absolute" left="20" top="20" width="24" height="24"
+                corner-radius="4" background="#FFFFFF"
+                box-shadow="8px 0 0 4px rgba(255, 0, 0, 0.5), 8px 0 0 4px #0000FF, inset 0 0 0 3px #000000"/>
+        </Flex>)", {}, error);
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(144, 128));
+    Require(host && surface, error);
+    root->SetTileCaching(true);
+    const auto card = host->Find("card");
+    Require(static_cast<bool>(card), "find the shadowed card");
+    auto& canvas = *surface->getCanvas();
+    canvas.scale(2, 2);
+    const auto draw = [&] { host->Draw(canvas, {144, 128, 2}); };
+    draw();
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels), "sample the 2x shadow geometry");
+    const auto sample = [&](int x, int y) { return pixels.getColor(2 * x, 2 * y); };
+    const auto overlap = sample(49, 32);
+    Require(SkColorGetR(overlap) >= 127 && SkColorGetB(overlap) >= 126 &&
+                SkColorGetG(overlap) == 0 && sample(21, 32) == SK_ColorBLACK &&
+                sample(32, 32) == SK_ColorWHITE && window->PickElement({49, 32}) == root,
+            "stack outer colors and clip the inset without extending pointer hit bounds");
+    Require(!card->SetAttribute("box-shadow", "0 3px -4px #AA0000") &&
+                !card->SetAttribute("box-shadow", "0 3px rgb(0, 0, 0),") &&
+                !card->SetAttribute("box-shadow", "0 0 rgba(0,0,0,2)"),
+            "reject invalid layers before replacing the existing stack");
+    draw();
+    Require(sample(49, 32) == overlap, "retain shadows when parsing fails");
+    Require(card->SetAttribute("box-shadow", "-4px 0 6px -1px rgba(0, 0, 0, 50%)"),
+            "replace both the inner and outer layers with a blurred shadow");
+    draw();
+    Require(sample(18, 32) != SK_ColorWHITE && sample(49, 32) == SK_ColorWHITE &&
+                sample(21, 32) == SK_ColorWHITE,
+            "clear the previous shadow footprint and render the new one");
+    Require(card->SetAttribute("box-shadow", "none"), "clear the shadow stack");
+    draw();
+    Require(sample(18, 32) == SK_ColorWHITE, "remove the shadow from the painted tiles");
+}
+
+/**
  * @brief Verify each themeable button state and the geometry of a captured release.
  */
 void CheckButtonAppearance() {
@@ -1699,38 +2107,134 @@ void CheckEditorOutline() {
 }
 
 /**
+ * @brief Verify the compact slider's focus, pointer capture and keyboard endpoints.
+ */
+void CheckCompactSlider() {
+    const auto root   = std::make_shared<ElementGroup>();
+    const auto slider = std::make_shared<Slider>();
+    slider->SetSize(SkSize::Make(200, 26));
+    slider->SetValue(.5f);
+    Require(root->AddChild(slider), "attach a compact slider");
+    auto       window = std::make_shared<TestWindow>();
+    const auto host   = ElementHost::Attach(window, root);
+    root->Layout(SkSize::Make(260, 80));
+    Require(host && slider->RequestFocus(), "give the slider keyboard focus");
+    std::vector<float> events;
+    slider->SetOnValueChanged([&](float value) { events.push_back(value); });
+    window->SendPointer({PointerEvent::Type::MOVE, 103, 13});
+    Require(window->GetCursor().shape_ == CursorKind::GRAB, "show an open hand over the slider");
+    window->SendPointer({PointerEvent::Type::DOWN, 103, 13});
+    Require(window->GetCursor().shape_ == CursorKind::GRABBING, "close the hand on press");
+    Require(events.empty() && slider->GetValue() == .5f, "grab the thumb without a jump");
+    window->SendPointer({PointerEvent::Type::MOVE, 230, 13});
+    Require(window->GetCursor().shape_ == CursorKind::GRABBING, "keep the drag cursor off the slider");
+    window->SendPointer({PointerEvent::Type::UP, 230, 13});
+    Require(window->GetCursor().shape_ == CursorKind::ARROW, "restore the cursor at release");
+    Require(
+        events == std::vector<float>{1}, "clamp a captured drag past the track to its endpoint");
+    Require(
+        host->OnTextInput(MakeTextCommand(TextCommand::HOME)) && slider->GetValue() == 0 &&
+            host->OnTextInput(MakeTextCommand(TextCommand::RIGHT)) && slider->GetValue() == .01f,
+        "change the slider from the keyboard without a pointer");
+}
+
+/**
+ * @brief Verify meaningful switch state is immediate even when motion is enabled.
+ */
+void CheckSwitchMotion() {
+    auto control = std::make_shared<Switch>();
+    auto window  = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    auto host    = ElementHost::Attach(window, control);
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 32));
+    Require(
+        host && surface && control->SetAttribute("button-color", "#008040") &&
+            control->SetAttribute("indicator-border-color", "#343434"),
+        "create an active switch with contrasting stops");
+    auto& canvas = *surface->getCanvas();
+    host->Draw(canvas, {64, 32, 1, 0});
+    std::vector<bool> changes;
+    control->SetOnCheckedChanged([&](bool checked) { changes.push_back(checked); });
+    const auto activate = [&] { return host->OnTextInput(MakeTextCommand(TextCommand::ACTIVATE)); };
+    const auto thumbAt  = [&](int x) {
+        canvas.clear(SK_ColorTRANSPARENT);
+        control->Paint(canvas);
+        SkPixmap pixels;
+        return surface->peekPixels(&pixels) && pixels.getColor(x, 16) == SK_ColorWHITE;
+    };
+
+    Require(control->RequestFocus() && thumbAt(13), "show the deselected start position");
+    Require(
+        activate() && control->IsChecked() && changes == std::vector<bool>{true} && thumbAt(13) &&
+            !thumbAt(27),
+        "commit activation without jumping the thumb to its destination");
+    Require(
+        activate() && !control->IsChecked() && thumbAt(13) &&
+            changes == std::vector<bool>{true, false},
+        "accept a second reversal immediately from the visible position");
+    window->SetTestReducedMotion(true);
+    Require(
+        activate() && control->IsChecked() && thumbAt(27) && !thumbAt(13),
+        "snap on the same keyboard action when the system reduces motion");
+    window->SetTestReducedMotion(false);
+    Require(
+        control->SetAttribute("toggle-animation", "false") &&
+            !control->SetAttribute("toggle-animation", "invalid") && activate() && thumbAt(13),
+        "support a static switch override without changing semantic events");
+}
+
+/**
  * @brief Verify dropdown placement, keyboard preview and click-through prevention.
  */
 void CheckComboBox() {
-    std::string error;
+    std::string              error;
     std::vector<std::string> updates;
-    LayoutOptions options;
+    LayoutOptions            options;
     options.on_event_ = [&](std::string_view action, ViewEvent& event) {
         Require(action == "choose", "deliver the configured selection event");
         updates.push_back(std::get<std::string>(event.GetValue()));
     };
-    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(R"(
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(
         <Flex>
           <Button id="behind" position="absolute" left="14" top="64" width="104" height="40" />
           <ComboBox id="combo" position="absolute" left="14" top="200" width="104" height="32"
-              selected-index="1" items="First|Second|Third|Fourth" on-selection-changed="choose" />
+              popup-row-height="32" selected-index="1" items="First|Second|Third|Fourth"
+              on-selection-changed="choose" />
           <Button id="other" position="absolute" left="200" top="64" width="92" height="40" />
-        </Flex>)", options, error));
+        </Flex>)",
+        options,
+        error));
     Require(static_cast<bool>(root), error);
-    auto combo = std::dynamic_pointer_cast<ComboBox>(root->FindViewById("combo"));
+    auto combo  = std::dynamic_pointer_cast<ComboBox>(root->FindViewById("combo"));
     auto behind = std::dynamic_pointer_cast<Button>(root->FindViewById("behind"));
-    auto other = std::dynamic_pointer_cast<Button>(root->FindViewById("other"));
-    Require(combo && behind && other && combo->GetSelectedIndex() == 1 && updates.empty(),
-            "initialize a declarative dropdown without emitting a change");
-    int behindClicks = 0;
-    int outsideClicks = 0;
-    int outsideUps = 0;
+    auto other  = std::dynamic_pointer_cast<Button>(root->FindViewById("other"));
+    Require(
+        combo && behind && other && combo->GetSelectedIndex() == 1 && updates.empty(),
+        "initialize a declarative dropdown without emitting a change");
+    Require(
+        !combo->SetOptionsGap(-1) && !combo->SetAttribute("popup-gap", "65") &&
+            combo->SetAttribute("popup-gap", "3"),
+        "configure a bounded logical gap without changing selection");
+    int                     behindClicks  = 0;
+    int                     outsideClicks = 0;
+    int                     outsideUps    = 0;
+    std::vector<EventPhase> selectionRoute;
+    const auto recordSelection = [&](ViewEvent& event) {
+        const Element* receiver = event.GetPhase() == EventPhase::TARGET
+                                      ? static_cast<Element*>(combo.get())
+                                      : root.get();
+        Require(&event.GetTarget() == combo.get() && &event.GetCurrentTarget() == receiver,
+                "retain the dropdown as the semantic event target through each phase");
+        selectionRoute.push_back(event.GetPhase());
+    };
+    root->AddEventListener("selection-changed", EventPhase::CAPTURE, recordSelection);
+    combo->AddEventListener("selection-changed", EventPhase::TARGET, recordSelection);
+    root->AddEventListener("selection-changed", EventPhase::BUBBLE, recordSelection);
     behind->SetOnClick([&] { ++behindClicks; });
     other->SetOnClick([&] { ++outsideClicks; });
-    other->AddEventListener("pointer-up", EventPhase::TARGET,
-                            [&](ViewEvent&) { ++outsideUps; });
-    auto window = std::make_shared<TestWindow>();
-    auto host = ElementHost::Attach(window, root);
+    other->AddEventListener("pointer-up", EventPhase::TARGET, [&](ViewEvent&) { ++outsideUps; });
+    auto window  = std::make_shared<TestWindow>();
+    auto host    = ElementHost::Attach(window, root);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 400));
     Require(host && surface, "attach a raster-backed dropdown fixture");
     const auto draw = [&](int height = 240) {
@@ -1740,37 +2244,55 @@ void CheckComboBox() {
         window->SendPointer({PointerEvent::Type::DOWN, x, y});
         window->SendPointer({PointerEvent::Type::UP, x, y});
     };
-    const auto key = [&](TextCommand command) { return host->OnTextInput(MakeTextCommand(command)); };
+    const auto key = [&](TextCommand command) {
+        return host->OnTextInput(MakeTextCommand(command));
+    };
 
     draw();
     click(30, 216);
     Require(combo->IsOpen(), "open the dropdown with a complete pointer press");
     draw();
     click(30, 86);
-    Require(!combo->IsOpen() && combo->GetSelectedIndex() == 0 && behindClicks == 0 &&
-                updates == std::vector<std::string>{"0"},
-            "flip near the bottom edge and route local pointer coordinates above the main tree");
+    Require(
+        !combo->IsOpen() && combo->GetSelectedIndex() == 0 && behindClicks == 0 &&
+            updates == std::vector<std::string>{"0"},
+        "flip near the bottom edge and route local pointer coordinates above the main tree");
+    Require(
+        selectionRoute ==
+            std::vector{EventPhase::CAPTURE, EventPhase::TARGET, EventPhase::BUBBLE},
+        "route the committed option through the dropdown's actual ancestry");
 
     Require(combo->OpenOptions(), "open a second popup over the same anchor");
     draw(400);
+    const auto row = std::dynamic_pointer_cast<Label>(host->PickElement({25, 275}));
+    Require(row && combo->SetFontSize(11) && row->GetFontSize() == 11 &&
+                !combo->SetFontSize(std::numeric_limits<float>::infinity()) && combo->IsOpen(),
+            "match visible option typography to the trigger after a live edit");
+    const auto* gapTarget = host->PickElement({25, 233}).get();
+    Require(!gapTarget || gapTarget == root.get(), "keep the visible clearance outside hit bounds");
     click(25, 275);
-    Require(!combo->IsOpen() && combo->GetSelectedIndex() == 1,
-            "reposition below the anchor after enlarging the viewport");
+    Require(
+        !combo->IsOpen() && combo->GetSelectedIndex() == 1,
+        "reposition below the anchor after enlarging the viewport");
 
     Require(combo->RequestFocus() && key(TextCommand::DOWN), "open using the arrow keys");
     draw();
-    Require(key(TextCommand::DOWN) && combo->GetSelectedIndex() == 1,
-            "moving the highlight preserves the committed choice");
-    Require(key(TextCommand::ESCAPE) && !combo->IsOpen() && combo->GetSelectedIndex() == 1,
-            "Escape dismisses the keyboard preview");
-    Require(key(TextCommand::DOWN) && key(TextCommand::END) && key(TextCommand::ENTER) &&
-                combo->GetSelectedIndex() == 3 && updates.back() == "3",
-            "End followed by Enter commits the final option");
+    Require(
+        key(TextCommand::DOWN) && combo->GetSelectedIndex() == 1,
+        "moving the highlight preserves the committed choice");
+    Require(
+        key(TextCommand::ESCAPE) && !combo->IsOpen() && combo->GetSelectedIndex() == 1,
+        "Escape dismisses the keyboard preview");
+    Require(
+        key(TextCommand::DOWN) && key(TextCommand::END) && key(TextCommand::ENTER) &&
+            combo->GetSelectedIndex() == 3 && updates.back() == "3",
+        "End followed by Enter commits the final option");
     Require(combo->OpenOptions(), "reopen before the outside-click check");
     draw();
     click(220, 80);
-    Require(!combo->IsOpen() && outsideClicks == 0 && outsideUps == 0,
-            "consume both halves of a dismissing outside press");
+    Require(
+        !combo->IsOpen() && outsideClicks == 0 && outsideUps == 0,
+        "consume both halves of a dismissing outside press");
     click(220, 80);
     Require(outsideClicks == 1 && outsideUps == 1, "the next press reaches the main tree");
 
@@ -1788,7 +2310,7 @@ void CheckComboBox() {
         combo->OpenOptions() && combo->SetAttribute("popup-max-height", "100"),
         "apply a live maximum height from the shared attribute path");
     draw(400);
-    click(136, 255);
+    click(136, 265);
     Require(
         !combo->IsOpen() && combo->GetSelectedIndex() == 1,
         "hit an option beyond the original anchor width in the resized popup");
@@ -1800,9 +2322,10 @@ void CheckComboBox() {
     items.back() = "Last option";
     Require(combo->SetItems(std::move(items)) && combo->OpenOptions(), "open a 50000-option model");
     draw();
-    Require(key(TextCommand::END) && key(TextCommand::ENTER) &&
-                combo->GetSelectedIndex() == 49999 && combo->GetText() == "Last option",
-            "navigate a large virtual option model to its end");
+    Require(
+        key(TextCommand::END) && key(TextCommand::ENTER) && combo->GetSelectedIndex() == 49999 &&
+            combo->GetText() == "Last option",
+        "navigate a large virtual option model to its end");
     Require(combo->OpenOptions(), "open before disabling the trigger");
     combo->SetEnabled(false);
     Require(!combo->IsOpen() && !combo->OpenOptions(), "disable and dismiss an active dropdown");
@@ -1814,6 +2337,177 @@ void CheckComboBox() {
     Require(
         !BuildLayoutXml("<ComboBox items='A|B' selected-index='2'/>", {}, error),
         "reject an out-of-range declarative selection");
+    combo->SetVisible(true);
+    draw();
+    Require(
+        combo->OpenOptions() && combo->SetAttribute("popup-animation", "false") &&
+            !combo->IsOpen() && !combo->SetAttribute("popup-animation", "invalid") &&
+            combo->OpenOptions(),
+        "allow static dropdowns through XML while preserving the selection");
+    combo->CloseOptions();
+
+    constexpr float kScale = 1.25f;
+    const auto proof = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(400, 500));
+    Require(proof && combo->SetAttribute("popup-check-color", "#FF00FF") &&
+                combo->SetItems({"Automatic renderer for this machine", "CPU", "GPU"}) &&
+                combo->SetSelectedIndex(0) && combo->SetAttribute("popup-max-height", "120"),
+            "set up a long caption and traceable selection marks at fractional DPI");
+    auto& canvas = *proof->getCanvas();
+    canvas.scale(kScale, kScale);
+    const auto paint = [&] {
+        canvas.clear(SK_ColorBLACK);
+        host->Draw(canvas, {400, 500, kScale, 0});
+        SkPixmap pixels;
+        Require(proof->peekPixels(&pixels), "inspect the software-rendered dropdown");
+        return pixels;
+    };
+    const auto triggerPixels = [&](int left, int right) {
+        const auto           pixels = paint();
+        std::vector<SkColor> region;
+        for (int y = 255; y < 285; ++y) {
+            for (int x = left; x < right; ++x) {
+                region.push_back(pixels.getColor(x, y));
+            }
+        }
+        return region;
+    };
+    const auto ellipsized = triggerPixels(55, 118);
+    Require(combo->SetAttribute("text-overflow", "clip") && triggerPixels(55, 118) != ellipsized &&
+                !combo->SetAttribute("text-overflow", "invalid") &&
+                combo->SetAttribute("text-overflow", "ellipsis") &&
+                triggerPixels(55, 118) == ellipsized &&
+                combo->GetText() == "Automatic renderer for this machine",
+            "shape an overflow marker without changing the original option text");
+
+    const auto hasCheck = [](const SkPixmap& pixels, int row) {
+        const int centerY = 319 + 40 * row;
+        for (int y = centerY - 6; y <= centerY + 6; ++y) {
+            for (int x = 28; x <= 42; ++x) {
+                const auto color = pixels.getColor(x, y);
+                if (SkColorGetR(color) > 190 && SkColorGetB(color) > 190 && SkColorGetG(color) < 90) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    Require(combo->OpenOptions() && hasCheck(paint(), 0), "paint the initial selection check");
+    Require(key(TextCommand::DOWN) && combo->SetSelectedIndex(1),
+            "commit the row already highlighted from the keyboard");
+    Require(!hasCheck(paint(), 0) && hasCheck(paint(), 1),
+            "transfer the visible check even when the keyboard highlight did not move");
+    Require(key(TextCommand::UP) && combo->SetSelectedIndex(2),
+            "select a row distinct from the old highlight and selection");
+    Require(!hasCheck(paint(), 1) && hasCheck(paint(), 2),
+            "retire the old check independently of the old highlight");
+    Require(combo->SetSelectedIndex({}) && combo->IsOpen() && !hasCheck(paint(), 2),
+            "clear a visible selection without closing the menu");
+    combo->CloseOptions();
+
+    Require(root->SetAttribute("tile-cache", "true"), "retain the rendered dropdown in a tile");
+    const auto closedIndicator = triggerPixels(123, 142);
+    Require(combo->OpenOptions() && triggerPixels(123, 142) != closedIndicator,
+            "turn the disclosure indicator up in the retained tile");
+    Require(key(TextCommand::ESCAPE) && !combo->IsOpen() &&
+                triggerPixels(123, 142) == closedIndicator,
+            "restore the disclosure indicator after the host dismisses the popup");
+}
+
+/**
+ * @brief Verify popup opacity is scheduled independently of the stationary panel and its bounds.
+ */
+void CheckPopupMotion() {
+    const auto check = [](bool displayClock, bool reducedMotion, float initial, float resting = 1) {
+        auto window =
+            std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, displayClock);
+        window->SetTestReducedMotion(reducedMotion);
+        auto root       = std::make_shared<ElementGroup>();
+        auto anchor     = std::make_shared<Button>("Options");
+        auto panel      = std::make_shared<ElementGroup>();
+        auto option     = std::make_shared<Button>("Run");
+        int  selections = 0;
+        option->SetOnClick([&] { ++selections; });
+        Require(
+            anchor->SetSize("100", "28") && option->SetSize("100", "28") && option->SetOpacity(resting) &&
+                root->AddChild(anchor) && panel->AddChild(option),
+            "build the popup motion fixture");
+        auto host    = ElementHost::Attach(window, root);
+        auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(200, 120));
+        Require(host && surface, "attach the popup motion fixture");
+        host->Draw(*surface->getCanvas(), {200, 120, 1, 0});
+        Require(Popup::Open(*anchor, panel, {100, 28}), "open the stationary popup panel");
+        Popup::AnimateContent(*option);
+        Require(
+            option->GetOpacity() == initial && panel->GetOpacity() == 1,
+            "animate only foreground content on an available display clock");
+        host->Draw(*surface->getCanvas(), {200, 120, 1, 0});
+        window->SendPointer({PointerEvent::Type::DOWN, 40, 40});
+        window->SendPointer({PointerEvent::Type::UP, 40, 40});
+        Require(selections == 1, "receive input without waiting for the animation to end");
+        Popup::Close(*anchor);
+        Require(!Popup::IsOpen(*anchor), "retire an animated surface immediately");
+    };
+    check(true, false, .82f);
+    check(true, false, .82f * .64f, .64f);
+    check(false, false, 1);
+    check(true, true, 1);
+}
+
+/**
+ * @brief Verify scrollbar emphasis and pointer capture at integer and fractional pixel scales.
+ */
+void CheckScrollbarPaintStates() {
+    for (const float scale : {1.f, 1.5f, 2.f}) {
+        auto bar  = std::make_shared<ScrollBar>();
+        auto root = std::make_shared<ElementGroup>();
+        Require(
+            bar->SetSize("16", "120") && bar->SetAttribute("track-color", "transparent") &&
+                bar->SetAttribute("thumb-color", "#FF0000") &&
+                bar->SetAttribute("thumb-hover-color", "#00FF00") &&
+                bar->SetAttribute("thumb-drag-color", "#0000FF") &&
+                !bar->SetAttribute("thumb-drag-color", "invalid") && root->AddChild(bar),
+            "configure an overlay scrollbar with three visual states");
+        bar->SetMetrics(200, 50, 0);
+        auto       window  = std::make_shared<TestWindow>();
+        auto       host    = ElementHost::Attach(window, root);
+        const auto width   = static_cast<int>(48 * scale);
+        const auto height  = static_cast<int>(120 * scale);
+        auto       surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+        Require(host && surface, "attach the scaled scrollbar fixture");
+        const auto draw = [&] {
+            auto&               canvas = *surface->getCanvas();
+            SkAutoCanvasRestore restore(&canvas, true);
+            canvas.clear(SK_ColorWHITE);
+            canvas.scale(scale, scale);
+            host->Draw(canvas, {width, height, scale, 0});
+        };
+        const auto read = [&](int x, int y) {
+            SkPixmap pixels;
+            Require(surface->peekPixels(&pixels), "inspect the raster scrollbar fixture");
+            return pixels.getColor(static_cast<int>(x * scale), static_cast<int>(y * scale));
+        };
+
+        draw();
+        Require(
+            read(8, 12) == SK_ColorRED && read(2, 12) == SK_ColorWHITE,
+            "paint the idle thumb inside its full interaction width");
+        window->SendPointer({PointerEvent::Type::MOVE, 8, 12});
+        draw();
+        Require(
+            read(8, 12) == SK_ColorGREEN && read(2, 12) == SK_ColorWHITE,
+            "tint the hovered thumb at the same visible width");
+        window->SendPointer({PointerEvent::Type::DOWN, 8, 12});
+        draw();
+        Require(
+            read(8, 12) == SK_ColorBLUE && read(2, 12) == SK_ColorWHITE,
+            "tint the captured thumb without changing its width or offset");
+        window->SendPointer({PointerEvent::Type::MOVE, 40, 72});
+        draw();
+        Require(read(8, 72) == SK_ColorBLUE, "retain the drag state outside the track");
+        window->SendPointer({PointerEvent::Type::UP, 40, 72});
+        draw();
+        Require(read(8, 72) == SK_ColorRED, "return to the resting state when capture ends");
+    }
 }
 
 /**
@@ -1904,11 +2598,16 @@ void CheckCalendars() {
     const auto leapWeek = std::dynamic_pointer_cast<ElementGroup>(rows[6]);
     const auto leapCell = leapWeek->GetChildren()[3]->GetBounds().makeOffset(
         leapWeek->GetBounds().left(), leapWeek->GetBounds().top());
+    window->SendPointer({PointerEvent::Type::MOVE, leapCell.centerX(), leapCell.centerY()});
+    Require(window->GetCursor().shape_ == CursorKind::POINTER, "advertise a selectable calendar day");
+    const auto weekdayRow = weekdays->GetBounds();
+    window->SendPointer({PointerEvent::Type::MOVE, weekdayRow.centerX(), weekdayRow.centerY()});
+    Require(window->GetCursor().shape_ == CursorKind::ARROW, "keep the arrow over weekday headers");
     SkPixmap pixels;
     Require(
         surface->peekPixels(&pixels) && pixels.getColor(
-                                            static_cast<int>(leapCell.left()) + 6,
-                                            static_cast<int>(leapCell.top()) + 8) == 0xff087e67,
+                                            static_cast<int>(leapCell.centerX()) - 9,
+                                            static_cast<int>(leapCell.centerY())) == 0xff087e67,
         "paint the selected leap day using its XML theme resource");
     Require(
         !calendar->SetSize(SkSize::Make(230, -1)) && calendar->SetSize(SkSize::Make(240, 250)) &&
@@ -2251,9 +2950,10 @@ void CheckDateRangePicker() {
     window->SendPointer({PointerEvent::Type::MOVE, 227, 212});
     draw();
     Require(
-        pixels.getColor(125, 204) == 0xffeecb67 && picker->IsOpen() &&
+        pixels.getColor(107, 212) == 0xffeecb67 && pixels.getColor(142, 212) == 0xffeecb67 &&
+            picker->IsOpen() &&
             picker->GetDates() == committed && changes.size() == count,
-        "preview the second endpoint on pointer movement without emitting a change");
+        "preview one continuous band across the column gaps without committing the interval");
     click(335, 360);
     Require(
         !picker->IsOpen() && picker->GetDates() == committed && changes.size() == count,
@@ -2476,8 +3176,11 @@ void CheckSplitView() {
     const auto divider  = split->GetDividerBounds(0);
     Require(
         divider.width() == 8 && split->GetDividerBounds(1).width() == 8, "lay out both dividers");
+    window->SendPointer({PointerEvent::Type::MOVE, divider.centerX(), divider.centerY()});
+    Require(window->GetCursor().shape_ == CursorKind::COL_RESIZE, "show the column resize cursor");
     window->SendPointer({PointerEvent::Type::DOWN, divider.centerX(), divider.centerY()});
     window->SendPointer({PointerEvent::Type::MOVE, divider.centerX() + 24.5f, divider.centerY()});
+    Require(window->GetCursor().shape_ == CursorKind::COL_RESIZE, "retain resize during capture");
     draw();
     window->SendPointer({PointerEvent::Type::UP, divider.centerX() + 24.5f, divider.centerY()});
     draw();
@@ -2502,6 +3205,9 @@ void CheckSplitView() {
     Require(
         split->GetDividerBounds(0).height() == 8 && split->GetDividerBounds(1).height() == 8,
         "use Yoga's vertical gaps after changing orientation");
+    const auto vertical = split->GetDividerBounds(0);
+    window->SendPointer({PointerEvent::Type::MOVE, vertical.centerX(), vertical.centerY()});
+    Require(window->GetCursor().shape_ == CursorKind::ROW_RESIZE, "show the row resize cursor");
     children[1]->SetVisible(false);
     draw();
     Require(
@@ -2518,7 +3224,10 @@ void CheckSplitView() {
 void CheckSpinBox() {
     std::string         error;
     std::vector<double> values;
-    LayoutOptions       options;
+    Theme               theme;
+    InstallDesktopTheme(theme, {.dark_ = true}, DesktopThemePreset::WORKBENCH);
+    LayoutOptions options;
+    options.theme_    = &theme;
     options.on_event_ = [&](std::string_view, ViewEvent& event) {
         values.push_back(std::get<double>(event.GetValue()));
     };
@@ -2535,6 +3244,17 @@ void CheckSpinBox() {
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(320, 240));
     Require(spin && integer && host && surface, "attach integer and decimal fields");
     host->Draw(*surface->getCanvas(), window->GetMetrics());
+    SkPixmap   pixels;
+    const auto decimalBounds = spin->GetBounds();
+    const auto integerBounds = integer->GetBounds();
+    Require(
+        surface->peekPixels(&pixels) &&
+            pixels.getColor(80, static_cast<int>(decimalBounds.centerY())) == 0xff303030 &&
+            pixels.getColor(80, static_cast<int>(integerBounds.centerY())) == 0xff303030 &&
+            pixels.getColor(
+                static_cast<int>(integerBounds.right()) - 1,
+                static_cast<int>(integerBounds.top())) != 0xff323232,
+        "paint the themed integer and decimal editors and clip the rail inside the outer shape");
     auto editor = std::dynamic_pointer_cast<TextField>(spin->GetChildren().front());
     Require(
         editor && editor->RequestFocus() && editor->GetText() == "0.00", "focus a decimal editor");
@@ -2572,9 +3292,15 @@ void CheckSpinBox() {
     const auto rail = integer->GetChildren()[1]->GetBounds();
     const auto y    = integer->GetBounds().top() + rail.top() + rail.height() / 4;
     const auto x    = integer->GetBounds().left() + rail.centerX();
+    window->SendPointer({PointerEvent::Type::MOVE, integer->GetBounds().left() + 8, y});
+    Require(window->GetCursor().shape_ == CursorKind::TEXT, "show the I-beam in the numeric editor");
+    window->SendPointer({PointerEvent::Type::MOVE, x, y});
+    Require(window->GetCursor().shape_ == CursorKind::POINTER, "show the hand over an enabled stepper");
     window->SendPointer({PointerEvent::Type::DOWN, x, y});
     window->SendPointer({PointerEvent::Type::UP, x, y});
     Require(integer->GetValue() == 3, "step using the Skia arrow hit area");
+    integer->SetEnabled(false);
+    Require(window->GetCursor().shape_ == CursorKind::ARROW, "refresh the disabled stepper cursor");
     Require(
         !spin->SetRange(1, -1) && !spin->SetStep(0.001) && !spin->SetDecimals(10),
         "reject invalid range, step and precision without changing state");
@@ -3673,6 +4399,193 @@ void CheckTileCache() {
             }) &&
             pixels.getColor(510, 20) == SK_ColorGREEN,
         "rasterize the visible portion of a 3840 by 2160 physical tile grid");
+}
+
+/**
+ * @brief Verify hover uses the configured button fill and press remains immediate.
+ */
+void CheckButtonHoverFromBaseFill() {
+    std::string error;
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex>
+             <Button id="button" width="72" height="32" button-color="#274A68"
+                     hover-background="#658CB0" pressed-color="#203747" transition="100ms ease-out" />
+           </Flex>)",
+        {},
+        error));
+    const auto button = root ? std::dynamic_pointer_cast<Button>(root->FindViewById("button"))
+                             : nullptr;
+    const auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::FULL, true);
+    const auto host = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 80));
+    Require(button && host && surface, "attach a button with an implicit normal fill");
+    auto& canvas = *surface->getCanvas();
+    host->Draw(canvas, {120, 80, 1, 0});
+    const auto pixel = [&] {
+        canvas.clear(SK_ColorWHITE);
+        root->Paint(canvas);
+        SkPixmap pixels;
+        Require(surface->peekPixels(&pixels), "sample the current button paint");
+        return pixels.getColor(35, 16);
+    };
+    int clicks = 0;
+    button->SetOnClick([&] { ++clicks; });
+    window->SendPointer({PointerEvent::Type::MOVE, 35, 16});
+    Require(button->GetState() == ElementState::HOVER && pixel() == 0xff274a68,
+            "start easing from the button's custom solid fill");
+    window->SendPointer({PointerEvent::Type::DOWN, 35, 16});
+    Require(pixel() == 0xff203747, "display the pressed fill without waiting for the hover animation");
+    window->SendPointer({PointerEvent::Type::UP, 35, 16});
+    Require(clicks == 1, "activate a button while hover feedback is still in flight");
+    window->SetTestReducedMotion(true);
+    window->SendPointer({PointerEvent::Type::DOWN, 90, 55});
+    window->SendPointer({PointerEvent::Type::UP, 90, 55});
+    window->SendPointer({PointerEvent::Type::MOVE, 35, 16});
+    Require(pixel() == 0xff658cb0, "show the exact hover target when reduced motion is enabled");
+}
+
+/**
+ * @brief Check native focus colors retire from cached tiles without discarding the editing target.
+ */
+void CheckTiledFocusAppearance() {
+    std::string error;
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex tile-cache="true" background="#FFFFFF">
+             <TextField id="input" position="absolute" left="8" top="8" width="88" height="26"
+                        text="Draft" background="#FFFFFF" border-color="#334455" border-width="1"
+                        accent-color="#B41032" outline-width="1" />
+             <Button id="button" position="absolute" left="8" top="44" width="72" height="26"
+                     button-color="#253044" border-color="#334455" border-width="1"
+                     focus-border-color="#B41032" />
+           </Flex>)",
+        {},
+        error));
+    const auto input = root ? root->FindViewById("input") : nullptr;
+    const auto button = root ? root->FindViewById("button") : nullptr;
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 80));
+    Require(input && button && host && surface, "attach the cached focus fixture");
+    const auto pixel = [&](int y) {
+        surface->getCanvas()->clear(SK_ColorWHITE);
+        host->Draw(*surface->getCanvas(), {120, 80, 1, 0});
+        SkPixmap pixels;
+        Require(surface->peekPixels(&pixels), "sample the retained control outline");
+        return pixels.getColor(45, y);
+    };
+    Require(pixel(8) == 0xff334455 && input->RequestFocus() && pixel(8) == 0xffb41032,
+            "show the active field outline in a retained tile");
+    window->SendKeyboardFocus(false);
+    Require(input->GetState() == ElementState::FOCUS && pixel(8) == 0xff334455,
+            "retire the active field outline while preserving logical focus");
+    window->SendKeyboardFocus(true);
+    Require(pixel(8) == 0xffb41032 && host->OnTextInput(MakeTextCommand(TextCommand::TAB)) &&
+                button->GetState() == ElementState::FOCUS && pixel(44) == 0xffb41032,
+            "restore the field outline and continue keyboard navigation");
+    window->SendKeyboardFocus(false);
+    Require(button->GetState() == ElementState::FOCUS && pixel(44) == 0xff334455,
+            "retire a themed focus border on the same cached path");
+}
+
+/**
+ * @brief Check live backdrop sampling, rounded coverage and isolation from tile recordings.
+ * @param canvas CPU or GPU destination at least 120 by 84 physical pixels.
+ */
+void CheckBackdropBlur(SkCanvas& canvas) {
+    std::string error;
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex tile-cache="true" background="#000000">
+             <View id="source" position="absolute" left="60" top="0"
+                   width="60" height="84" background="#FFFFFF" />
+             <Flex id="panel" position="absolute" left="24" top="12" width="72" height="60"
+                   corner-radius="12" backdrop-blur="8">
+               <View position="absolute" left="17" top="17"
+                     width="10" height="10" background="#00FF00" />
+             </Flex>
+           </Flex>)",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto source = root->FindViewById("source");
+    const auto panel  = root->FindViewById("panel");
+    Require(source && panel && panel->GetBackdropBlur() == 8 &&
+                !panel->SetAttribute("backdrop-blur", "-1") && !panel->SetBackdropBlur(65) &&
+                panel->GetBackdropBlur() == 8,
+            "validate the backdrop blur standard deviation");
+    root->Layout(SkSize::Make(120, 84));
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.resetMatrix();
+    const auto draw = [&] {
+        canvas.clear(SK_ColorTRANSPARENT);
+        root->Paint(canvas);
+    };
+    const auto pixel = [&](int x, int y) {
+        std::uint32_t color = 0;
+        const SkPixmap reading(SkImageInfo::MakeN32Premul(1, 1), &color, sizeof(color));
+        Require(canvas.readPixels(reading, x, y), "sample the test surface");
+        return reading.getColor(0, 0);
+    };
+    draw();
+    const auto blurred = pixel(59, 46);
+    Require(SkColorGetR(blurred) > 40 && SkColorGetR(blurred) < 210 &&
+                SkColorGetR(blurred) == SkColorGetB(blurred) &&
+                pixel(25, 13) == SK_ColorBLACK && pixel(45, 34) == SK_ColorGREEN,
+            "blur the sibling across a rounded backdrop without blurring foreground children");
+    source->SetBackground(SK_ColorBLUE);
+    draw();
+    const auto updated = pixel(59, 46);
+    Require(SkColorGetR(updated) == 0 && SkColorGetB(updated) > 40,
+            "sample newly painted pixels beneath an otherwise unchanged backdrop");
+    panel->SetVisible(false);
+    root->Layout(SkSize::Make(120, 84));
+    draw();
+    Require(pixel(59, 46) == SK_ColorBLACK, "hide the filtered pixels with their panel");
+    panel->SetVisible(true);
+    root->Layout(SkSize::Make(120, 84));
+    draw();
+    Require(pixel(59, 46) == updated, "restore live backdrop sampling when the panel is shown");
+    Require(panel->SetAttribute("backdrop-blur", "none"), "clear an existing backdrop filter");
+    draw();
+    Require(pixel(59, 46) == SK_ColorBLACK, "return to direct color when the filter is cleared");
+    Require(panel->SetBackdropBlur(8) && root->RemoveChild(*panel) == panel,
+            "detach a subtree carrying a backdrop");
+    draw();
+    Require(pixel(59, 46) == SK_ColorBLACK, "resume tile caching after detaching the backdrop");
+}
+
+/**
+ * @brief Verify asymmetric corners clip foreground pixels and picking in the same places.
+ */
+void CheckIndependentCorners() {
+    std::string error;
+    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex background="#FFFFFF">
+             <Flex id="panel" width="72" height="48" corner-radii="16 0 12 0" clip-to-outline="true">
+               <View id="media" width="100%" height="100%" background="#FF0000" />
+             </Flex>
+           </Flex>)",
+        {},
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto panel = root->FindViewById("panel");
+    const auto media = root->FindViewById("media");
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(100, 80));
+    Require(panel && media && host && surface, "attach the asymmetric rounded fixture");
+    host->Draw(*surface->getCanvas(), {100, 80, 1, 0});
+    SkPixmap pixels;
+    Require(surface->peekPixels(&pixels) && pixels.getColor(1, 1) == SK_ColorWHITE &&
+                pixels.getColor(70, 1) == SK_ColorRED && pixels.getColor(70, 46) == SK_ColorWHITE &&
+                pixels.getColor(1, 46) == SK_ColorRED,
+            "paint two square corners alongside two independently rounded corners");
+    Require(window->PickElement({1, 1}) == root && window->PickElement({70, 1}) == media &&
+                window->PickElement({70, 46}) == root && window->PickElement({1, 46}) == media,
+            "use the same outline for clip and pointer geometry");
+    Require(!panel->SetAttribute("corner-radii", "16 0 -1 0") &&
+                window->PickElement({1, 1}) == root && panel->SetCornerRadius(0) &&
+                window->PickElement({1, 1}) == media,
+            "reject invalid corners and clear asymmetric behavior when restoring a uniform radius");
 }
 
 /**
@@ -6925,17 +7838,19 @@ void CheckLargeSurroundingContext(std::ostream& output) {
 }
 
 /**
- * @brief Compare virtualized hard paragraphs with a single Skia paragraph across block boundaries.
+ * @brief Compare rich-text blocks against independent paragraphs and the full document height.
  */
 void CheckRichTextBlockLayout() {
     using namespace skia::textlayout;
     std::string text;
+    std::vector<std::size_t> paragraphEnds;
     for (int row = 0; row < 340; ++row) {
         text += "שלום " + std::to_string(row) + " · العربية · 重点 👩‍💻 ";
         if (row % 2 == 0) {
             text += "This is a longer wrapped sentence with a soft line break.";
         }
         text += row % 3 == 0 ? "\r\n" : row % 3 == 1 ? "\n" : "\u2029";
+        paragraphEnds.push_back(text.size());
     }
     auto rich = std::make_shared<RichText>();
     ElementGroup root;
@@ -6946,18 +7861,42 @@ void CheckRichTextBlockLayout() {
     root.Layout(SkSize::Make(width, 100000), YGDirectionRTL);
 
     TextStyle defaults;
-    defaults.setFontSize(15);
+    defaults.setFontSize(13);
     defaults.setColor(SkColorSetRGB(28, 31, 38));
     ParagraphStyle style;
     style.setTextStyle(defaults);
     style.setTextAlign(TextAlign::kJustify);
     style.setTextDirection(TextDirection::kRtl);
-    auto builder = ParagraphBuilder::make(style, Detail::GetTextFonts(), Detail::GetTextUnicode());
-    builder->addText(text.data(), text.size());
-    auto reference = builder->Build();
-    reference->layout(width);
+    const auto shape = [&](std::string_view span) {
+        auto builder = ParagraphBuilder::make(style, Detail::GetTextFonts(), Detail::GetTextUnicode());
+        builder->addText(span.data(), span.size());
+        auto paragraph = builder->Build();
+        paragraph->layout(width);
+        return paragraph;
+    };
+    const auto reference = shape(text);
     Require(std::abs(rich->GetBounds().height() - reference->getHeight()) <= 1,
             "block boundaries preserve exact wrapped height without extra blank lines");
+
+    // Shape each hard paragraph independently for the pixel reference. A single Skia run
+    // can accumulate advances across thousands of glyphs before wrapping into visual lines.
+    std::vector<std::pair<float, std::unique_ptr<Paragraph>>> referenceRows;
+    std::size_t start = 0;
+    float cumulativeHeight = 0;
+    for (const auto end : paragraphEnds) {
+        auto paragraph = shape(std::string_view(text).substr(start, end - start));
+        const auto paragraphHeight = paragraph->getHeight();
+        LineMetrics trailing;
+        Require(paragraph->getLineMetricsAt(
+                    static_cast<int>(paragraph->lineNumber()) - 1, &trailing),
+                "measure the hard paragraph's final visual line");
+        referenceRows.emplace_back(cumulativeHeight, std::move(paragraph));
+        cumulativeHeight += end == text.size()
+                                ? paragraphHeight : paragraphHeight - static_cast<float>(trailing.fHeight);
+        start = end;
+    }
+    Require(std::abs(cumulativeHeight - reference->getHeight()) <= 1,
+            "independent hard paragraphs preserve the full document height");
 
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
     auto expected = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
@@ -6969,15 +7908,26 @@ void CheckRichTextBlockLayout() {
             canvas.translate(0, -top);
             rich->Paint(canvas);
         }
-        expected->getCanvas()->clear(SK_ColorWHITE);
-        reference->paint(expected->getCanvas(), 0, -top);
+        auto* canvas = expected->getCanvas();
+        canvas->clear(SK_ColorWHITE);
+        for (const auto& [offset, paragraph] : referenceRows) {
+            if (offset < top + height && offset + paragraph->getHeight() >= top) {
+                paragraph->paint(canvas, 0, offset - top);
+            }
+        }
         SkPixmap actual;
         SkPixmap referencePixels;
         Require(surface->peekPixels(&actual) && expected->peekPixels(&referencePixels),
                 "read matching paragraph viewports");
         for (int y = 0; y < height; ++y) {
-            Require(std::equal(actual.addr32(0, y), actual.addr32(0, y) + width,
-                               referencePixels.addr32(0, y)),
+            const auto* row = actual.addr32(0, y);
+            const auto mismatch = std::mismatch(row, row + width, referencePixels.addr32(0, y));
+            if (mismatch.first != row + width) {
+                std::cerr << "Rich text block pixel at " << mismatch.first - row << ','
+                          << top + y << " (viewport starts at " << top << ") actual "
+                          << *mismatch.first << ", expected " << *mismatch.second << '\n';
+            }
+            Require(mismatch.first == row + width,
                     "hard-paragraph partitioning preserves bidi, wrapping and glyph placement");
         }
     }
@@ -7152,6 +8102,23 @@ void CheckRichText() {
             "disabling selection clears the range and prevents pointer and API copy");
     Require(rich->SetAttribute(RichStrings::kSelectable, "true") && rich->IsSelectable(),
             "re-enable range selection through the declarative property");
+    Require(rich->SetRuns({{.text_ = "Docs", .link_ = "https://example.com"}}), "set a linked run");
+    std::string clicked;
+    rich->AddEventListener(RichStrings::kLinkActivated, EventPhase::TARGET, [&](ViewEvent& event) {
+        clicked = std::get<std::string>(event.GetValue());
+    });
+    host->Draw(*surface->getCanvas(), {300, 240, 1, 60});
+    window->SendPointer({PointerEvent::Type::MOVE, 14, 16});
+    Require(window->GetCursor().shape_ == CursorKind::POINTER, "show a hand inside a linked glyph");
+    window->SendPointer({PointerEvent::Type::DOWN, 14, 16});
+    window->SendPointer({PointerEvent::Type::UP, 14, 16});
+    Require(clicked == "https://example.com", "activate the link advertised by the cursor");
+    clicked.clear();
+    window->SendPointer({PointerEvent::Type::MOVE, 130, 16});
+    Require(window->GetCursor().shape_ == CursorKind::TEXT, "keep an I-beam beyond the visible link");
+    window->SendPointer({PointerEvent::Type::DOWN, 130, 16});
+    window->SendPointer({PointerEvent::Type::UP, 130, 16});
+    Require(clicked.empty(), "do not activate a link from adjacent whitespace");
 }
 
 /**
@@ -7195,7 +8162,9 @@ void CheckColorPicker() {
     const auto row      = root->FindViewById("opacity-row")->GetBounds();
     const auto opacity  = root->FindViewById("opacity")->GetBounds().makeOffset(
         channels.left() + row.left(), channels.top() + row.top());
-    window->SendPointer({PointerEvent::Type::DOWN, opacity.centerX(), opacity.centerY()});
+    const auto previewsBeforeGrab = preview.size();
+    window->SendPointer({PointerEvent::Type::DOWN, opacity.centerX() + 3, opacity.centerY()});
+    Require(preview.size() == previewsBeforeGrab, "grab the opacity thumb without jumping");
     window->SendPointer({PointerEvent::Type::MOVE, opacity.right() + 10, opacity.centerY()});
     window->SendPointer({PointerEvent::Type::UP, opacity.right() + 10, opacity.centerY()});
     Require(
@@ -7248,7 +8217,9 @@ void CheckLocalizedColorPicker() {
     Require(strings.has_value(), "build translated color picker test resources");
     auto& localization = LocalizationManager::GetInstance();
     localization.Configure(*strings, "ar-EG");
-    const auto root = ColorPickerWindow::CreateContent(0x80204060);
+    SkColor    changed = 0;
+    const auto root    = ColorPickerWindow::CreateContent(
+        0x80204060, {}, [&](SkColor value) { changed = value; }, {.dark_ = true});
     Require(root != nullptr, "build the RTL color picker");
     const auto size = ColorPickerWindow::GetContentSize();
     root->Layout(SkSize::Make(size.width(), size.height()));
@@ -7262,6 +8233,20 @@ void CheckLocalizedColorPicker() {
             entry->GetText() == "#20406080" &&
             apply->GetBounds().left() < cancel->GetBounds().left(),
         "localize opacity and actions with English fallback and preserve hex digit order");
+
+    const auto window = std::make_shared<TestWindow>();
+    const auto host   = ElementHost::Attach(window, root);
+    Require(host != nullptr, "attach the RTL picker for slider input");
+    const auto channels = root->FindViewById("channels")->GetBounds();
+    const auto row      = root->FindViewById("opacity-row")->GetBounds();
+    const auto strip    = root->FindViewById("opacity")->GetBounds().makeOffset(
+        channels.left() + row.left(), channels.top() + row.top());
+    window->SendPointer({PointerEvent::Type::DOWN, strip.right() - 2, strip.centerY()});
+    window->SendPointer({PointerEvent::Type::UP, strip.right() - 2, strip.centerY()});
+    Require(
+        changed == 0x00204060 && host->OnTextInput(MakeTextCommand(TextCommand::LEFT)) &&
+            SkColorGetA(changed) == 3,
+        "start opacity at the RTL leading edge and follow the physical arrow direction");
     localization.Configure({}, {});
 }
 
@@ -7367,6 +8352,318 @@ void CheckRichEditor() {
     std::string error;
     Require(BuildLayoutXml("<RichEditor read-only='true' />", {}, error) != nullptr,
             "register the native editor in the XML builder");
+}
+
+/**
+ * @brief Exercise Markdown fidelity, stylesheet loading, native editing and preview refresh.
+ */
+void CheckMarkdownComponents() {
+    const std::filesystem::path directory(NXR_UI_MARKDOWN_SAMPLE_DIRECTORY);
+    std::string error;
+    const auto theme = LoadThemeFile(directory / "markdown-theme.xml", error);
+    Require(static_cast<bool>(theme), error);
+    int changes = 0;
+    const auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+        R"(<Flex flex-direction="row">
+             <MarkdownEditor id="editor" width="300" height="260" src="markdown-example.md"
+                              on-markdown-edited="edited" />
+             <MarkdownView id="viewer" width="300" src="markdown-example.md" />
+           </Flex>)",
+        {.theme_ = &*theme, .directory_ = directory, .on_event_ = [&](auto action, ViewEvent& event) {
+            Require(action == "edited" && std::holds_alternative<std::monostate>(event.GetValue()),
+                    "publish a lightweight declarative edit signal");
+            ++changes;
+        }},
+        error));
+    Require(static_cast<bool>(root), error);
+    const auto editor = std::dynamic_pointer_cast<MarkdownEditor>(root->FindViewById("editor"));
+    const auto viewer = std::dynamic_pointer_cast<MarkdownView>(root->FindViewById("viewer"));
+    Require(editor && viewer && editor->GetMarkdown() == viewer->GetMarkdown() &&
+                viewer->GetText().starts_with(u"Release notes\n"),
+            "load the Markdown and theme from files using XML");
+
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, root);
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(600, 440));
+    Require(host && surface && editor->SetMarkdown("**first** &amp; *second*"),
+            "attach an editable native sample");
+    host->Draw(*surface->getCanvas(), {600, 440, 1});
+    Require(editor->RequestFocus(), "focus the Markdown source editor");
+    editor->SetSelection(2, 7);
+    Require(editor->WrapSelection("~~", "~~") && editor->GetMarkdown() == "**~~first~~** &amp; *second*" &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                editor->GetMarkdown() == "**first** &amp; *second*" &&
+                host->OnTextInput(MakeTextCommand(TextCommand::REDO)) && changes == 3,
+            "edit a selection with one undo entry and notify once per committed change");
+    Require(host->OnTextInput({.type_ = TextInputEvent::Type::MARK, .text_ = u"候補"}) &&
+                changes == 3 && !editor->WrapSelection("*", "*") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"中文"}) &&
+                changes == 4 && editor->RefreshPreview(*viewer) &&
+                viewer->GetText().find(u"中文 & second") != std::u16string_view::npos,
+            "publish committed IME text after refreshing the preview");
+
+    Require(viewer->SetMarkdown("[link](https://example.test/?a=1&amp;b=2) ![photo](test.png)\n\n"
+                                "- [x] task\n\n| Field | Value |\n| --- | --- |\n| A | B |\n\n"
+                                "<b>literal</b>\n") &&
+                viewer->GetLink(0) == "https://example.test/?a=1&b=2" &&
+                viewer->GetText().find(u"link photo\n") == 0 &&
+                viewer->GetText().find(u"<b>literal</b>") != std::u16string_view::npos &&
+                viewer->GetText().find(u"Field") != std::u16string_view::npos,
+            "decode Markdown links, preserve image fallback, and keep literal HTML inert");
+    const auto bitmap = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(12, 12));
+    Require(bitmap && viewer->SetImageResolver([&](std::string_view path) {
+                Require(path == "test.png", "pass the original decoded image destination");
+                return bitmap->makeImageSnapshot();
+            }) && viewer->GetText().find(u'\uFFFC') != std::u16string_view::npos,
+            "accept an application-supplied Skia image");
+    viewer->SetSelection(0, viewer->GetText().size());
+    Require(viewer->GetSelectedText().starts_with("link photo"), "copy image alt text with surrounding content");
+    Require(!viewer->SetMarkdown("\xC0\x80") && viewer->GetSelectedText().starts_with("link photo"),
+            "preserve the displayed document when input is not valid UTF-8");
+    Require(viewer->SetMarkdown("| Short | N |\n| --- | ---: |\n| Longer | 123 |\n") &&
+                viewer->GetText().find(u"\u2502    N") != std::u16string_view::npos &&
+                viewer->GetText().find(u"\u2502  123") != std::u16string_view::npos,
+            "align compact table columns and honor the source's alignment markers");
+
+    const auto workspace = std::dynamic_pointer_cast<MarkdownWorkspace>(BuildLayoutXml(
+        R"(<MarkdownWorkspace mode="read-only" markdown="# One editor"
+                              editor-line-numbers="false" preview-font-size="16"/>)",
+        {.theme_ = &*theme}, error));
+    Require(workspace && workspace->GetMode() == MarkdownWorkspace::Mode::READ_ONLY &&
+                !workspace->GetEditor().IsVisible() &&
+                workspace->GetPreview().GetText().starts_with(u"One editor"),
+            "build a single-pane preview with distinct native child styles");
+    workspace->SetMode(MarkdownWorkspace::Mode::SPLIT);
+    Require(workspace->GetEditor().IsVisible() && workspace->GetEditor().GetMarkdown() == "# One editor",
+            "change modes while keeping the same source editor");
+}
+
+/**
+ * @brief Verify local package loading, runtime theme validation and selection retention.
+ */
+void CheckMarkdownThemePackages() {
+    const std::filesystem::path assets(NXR_UI_MARKDOWN_SAMPLE_DIRECTORY);
+    std::string error;
+    const auto directory = assets / "markdown-theme-pack";
+    const auto package = LoadThemePackage(directory, error);
+    Require(package && error.empty() && package->GetId() == "desktop.markdown" &&
+                package->GetDefaultVariant() == "paper" &&
+                package->GetVariants() == std::vector<std::string>{"paper", "ink"} &&
+                package->GetTheme() == package->GetTheme("paper") && !package->GetTheme("absent"),
+            "read immutable variants in manifest order");
+    Require(static_cast<bool>(LoadThemePackage(directory / "theme-package.xml", error)),
+            "accept both a package directory and the explicit manifest");
+
+    Theme outerTheme;
+    outerTheme.SetResource("color/outer", "#FF0000");
+    ThemeBindings bindings;
+    int changes = 0;
+    const auto workspace = std::dynamic_pointer_cast<MarkdownWorkspace>(BuildLayoutXml(
+        R"(<MarkdownWorkspace theme-package="markdown-theme-pack" theme-variant="ink"
+                              editor-background="@color/outer" markdown="# Release notes"
+                              on-markdown-theme-changed="theme"/>)",
+        {.theme_ = &outerTheme, .directory_ = assets, .on_event_ = [&](auto action, auto& event) {
+            Require(action == "theme" && std::get<std::string>(event.GetValue()) == "paper",
+                    "deliver the selected runtime theme variant");
+            ++changes;
+        }, .theme_bindings_ = &bindings},
+        error));
+    Require(workspace && workspace->GetThemeVariant() == "ink" && changes == 0,
+            "load the relative package before the Markdown document in XML");
+    auto& preview = workspace->GetPreview();
+    preview.SetSelection(0, 7);
+    const auto selection = preview.GetSelection();
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(480, 160));
+    const auto window = std::make_shared<TestWindow>();
+    const auto host = ElementHost::Attach(window, workspace);
+    Require(host && surface, "prepare the theme package visual fixture");
+    const auto background = [&] {
+        host->Draw(*surface->getCanvas(), {480, 160, 1});
+        SkPixmap pixels;
+        Require(surface->peekPixels(&pixels), "measure the packaged editor surface");
+        return pixels.getColor(200, 120);
+    };
+    Require(background() == 0xff232322 && workspace->SetThemeVariant("paper", error) &&
+                changes == 1 && background() == 0xfffcfcfb &&
+                preview.GetSelection() == selection && preview.GetSelectedText() == "Release",
+            "apply a new palette and preserve the native preview's selection");
+    Require(bindings.Apply(outerTheme) && background() == 0xfffcfcfb,
+            "keep packaged roles when the surrounding desktop palette changes");
+    Require(!workspace->SetThemeVariant("missing", error) && !error.empty() &&
+                workspace->GetThemeVariant() == "paper" && changes == 1 &&
+                workspace->GetEditor().GetMarkdown() == "# Release notes",
+            "reject missing variants without mutating editor state or sending a change event");
+
+    const auto temporary = Common::TemporaryDirectory::Create();
+    Require(static_cast<bool>(temporary), "reserve an isolated temporary package directory");
+    const auto root = temporary.GetValue().Path();
+    const auto bundle = root / "bundle";
+    Require(std::filesystem::create_directory(bundle), "create the fixture package folder");
+    const auto write = [](const std::filesystem::path& path, std::string_view xml) {
+        std::ofstream output(path);
+        output << xml;
+        output.close();
+        return !output.fail();
+    };
+    constexpr std::string_view kRejectedTheme = R"(<Theme>
+        <Style name="Bad" component="MarkdownWorkspace">
+          <Item name="editor-background" value="#FF0000" />
+          <Item name="editor-max-length" value="1" />
+        </Style>
+      </Theme>)";
+    Require(write(root / "outside.xml", kRejectedTheme) && write(bundle / "theme-package.xml", R"(
+        <ThemePackage version="1" id="test" name="Test" default="bad">
+          <Variant name="bad" file="../outside.xml" />
+        </ThemePackage>)") && !LoadThemePackage(bundle, error),
+            "reject theme paths that escape the package directory");
+    Require(write(bundle / "bad.xml", kRejectedTheme) && write(bundle / "theme-package.xml", R"(
+        <ThemePackage version="1" id="test" name="Test" default="bad">
+          <Variant name="bad" file="bad.xml" />
+        </ThemePackage>)"), "create a valid package with an unsupported workspace setting");
+    const auto bad = LoadThemePackage(bundle, error);
+    Require(bad && !workspace->SetThemePackage(bad, {}, error) && !error.empty() && changes == 1 &&
+                background() == 0xfffcfcfb && preview.GetSelection() == selection,
+            "validate all appearance properties before applying any part of a theme");
+}
+
+/**
+ * @brief Verify asynchronous parsing, shaping and mode switches through a real desktop loop.
+ * @param app Native desktop application hosting the preview.
+ */
+void CheckNativeMarkdownPreview(Application& app) {
+    using namespace std::chrono_literals;
+    const auto window = app.OpenWindow({.title_ = "Markdown preview check", .width_ = 720,
+                                       .height_ = 440, .render_mode_ = RenderMode::CPU});
+    const auto workspace = std::make_shared<MarkdownWorkspace>();
+    const auto host = ElementHost::Attach(window, workspace);
+    Require(window && host, "attach a native split Markdown workspace");
+    const auto waitFor = [&](const auto& ready) {
+        const auto deadline = Window::Clock::now() + 10s;
+        while (!ready() && Window::Clock::now() < deadline && app.Pump(20ms)) {
+        }
+        return ready();
+    };
+    auto& editor = workspace->GetEditor();
+    auto& preview = workspace->GetPreview();
+    Require(waitFor([&] { return editor.GetBounds().width() > 0; }) && editor.RequestFocus(),
+            "start with the source pane visible and focused");
+    Require(editor.SetMarkdown("# Older") && editor.SetMarkdown("# Current") &&
+                host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u" state"}) &&
+                waitFor([&] { return preview.GetMarkdown() == "# Current state"; }),
+            "publish only the latest committed source to the live native preview");
+    workspace->SetMode(MarkdownWorkspace::Mode::READ_ONLY);
+    Require(!editor.IsVisible() && preview.GetText().starts_with(u"Current state") &&
+                !host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"ignored"}) &&
+                editor.GetMarkdown() == "# Current state",
+            "present the same document read-only without routing edits to the hidden source");
+    preview.SetSelection(0, preview.GetText().size());
+    Require(preview.GetSelectedText().starts_with("Current state"), "retain selection in read-only mode");
+    workspace->SetMode(MarkdownWorkspace::Mode::EDIT);
+    Require(waitFor([&] { return editor.GetBounds().width() >= 700; }) && editor.RequestFocus() &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) &&
+                editor.GetMarkdown() == "# Current",
+            "retain the source editor's undo history across mode changes");
+
+    std::string huge;
+    constexpr std::string_view kLine = "Markdown [reference](https://example.test) and **notes**.\n\n";
+    while (huge.size() < 500000) {
+        huge.append(kLine.substr(0, 500000 - huge.size()));
+    }
+    workspace->SetMode(MarkdownWorkspace::Mode::SPLIT);
+    Require(editor.SetMarkdown(huge), "begin a background preview of a 500,000-character document");
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(720, 440));
+    Require(static_cast<bool>(surface), "allocate native preview fixture canvas");
+    host->Draw(*surface->getCanvas(), {720, 440, 1});
+    const auto start = Window::Clock::now();
+    Require(editor.RequestFocus() && host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT,
+                .text_ = u" latest"}) &&
+                waitFor([&] { return preview.GetMarkdown().ends_with(" latest"); }) &&
+                preview.GetMarkdown().size() == huge.size() + 7,
+            "continue native editing while the large live preview catches up");
+    std::cout << "Native live preview, 500000 characters (ms)  "
+              << std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count()
+              << '\n';
+
+    const auto packageDirectory =
+        std::filesystem::path(NXR_UI_MARKDOWN_SAMPLE_DIRECTORY) / "markdown-theme-pack";
+    std::string error;
+    const auto package = LoadThemePackage(packageDirectory, error);
+    preview.SetSelection(0, 8);
+    const auto selection = preview.GetSelection();
+    const auto draft = editor.GetMarkdown();
+    const auto themeStart = Window::Clock::now();
+    Require(package && workspace->SetThemePackage(package, "paper", error) &&
+                workspace->SetThemeVariant("ink", error),
+            "queue only the final theme variant for a large live preview");
+    const auto themeElapsed =
+        std::chrono::duration<double, std::milli>(Window::Clock::now() - themeStart).count();
+    Require(waitFor([&] {
+                host->Draw(*surface->getCanvas(), {720, 440, 1});
+                SkPixmap pixels;
+                if (!surface->peekPixels(&pixels)) {
+                    return false;
+                }
+                for (int y = 17; y < 130; ++y) {
+                    for (int x = 385; x < 700; ++x) {
+                        if (pixels.getColor(x, y) == 0xffe7e7e3) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }) && preview.GetSelection() == selection && editor.GetMarkdown() == draft &&
+                host->OnTextInput(MakeTextCommand(TextCommand::UNDO)) && editor.GetMarkdown() == huge,
+            "publish theme ink on the same 500,000-character document and retain selection and undo");
+    std::cout << "Markdown theme selection on UI thread, 500000 characters (ms)  "
+              << themeElapsed << '\n';
+    window->Close();
+}
+
+/**
+ * @brief Measure editing and paint in 500,000-character Markdown source documents.
+ * @param output Stream receiving milliseconds for the UI-thread workload.
+ */
+void CheckMarkdownEditPerformance(std::ostream& output) {
+    constexpr std::size_t kCharacters = 500000;
+    constexpr std::size_t kEdits = 96;
+    constexpr std::pair<std::string_view, std::u16string_view> kDocuments[]{
+        {"many lines", u"- **Status**: update the Markdown document.\n"},
+        {"single line", u"**Status**: update the Markdown document. "},
+        {"Chinese", u"- **处理状态**：记录编辑和预览的测试结果。\n"},
+    };
+    for (const auto& [label, fragment] : kDocuments) {
+        std::u16string source;
+        source.reserve(kCharacters);
+        while (source.size() < kCharacters) {
+            source.append(fragment.substr(0, kCharacters - source.size()));
+        }
+        const auto editor = std::make_shared<MarkdownEditor>();
+        const auto window = std::make_shared<TestWindow>(WindowOptions{}, TextInputQuery::SUMMARY);
+        const auto host = ElementHost::Attach(window, editor);
+        const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(720, 460));
+        Require(host && surface && editor->SetMarkdown(Detail::ToUtf8(source)),
+                "load 500,000 Markdown characters");
+        const auto draw = [&] { host->Draw(*surface->getCanvas(), {720, 460, 1}); };
+        draw();
+        Require(editor->RequestFocus(), "focus the large native editor");
+        editor->SetSelection(kCharacters / 2, kCharacters / 2);
+        draw();
+        std::array<double, kEdits> samples;
+        for (std::size_t index = 0; index < kEdits; ++index) {
+            const auto start = Window::Clock::now();
+            Require(host->OnTextInput({.type_ = TextInputEvent::Type::COMMIT, .text_ = u"x"}),
+                    "accept a native edit inside the large Markdown document");
+            draw();
+            samples[index] =
+                std::chrono::duration<double, std::milli>(Window::Clock::now() - start).count();
+        }
+        Require(editor->GetMarkdown() == Detail::ToUtf8(source.insert(kCharacters / 2, kEdits, u'x')),
+                "preserve all source bytes outside the edited interval");
+        std::ranges::sort(samples);
+        output << "Markdown edit and CPU paint, 500000 characters ("
+               << label << ", ms)  p50 " << samples[kEdits / 2]
+               << "  p95 " << samples[kEdits * 95 / 100] << "  max " << samples.back() << '\n';
+    }
 }
 
 /**
@@ -7710,6 +9007,13 @@ void CheckNativeGpuTiles(Application& app) {
         Require(static_cast<bool>(stacking), "allocate GPU surface for sibling stacking");
         CheckElementStacking(*stacking);
         CheckElementStates(*stacking);
+#if defined(__APPLE__)
+        // Use the actual CAMetalLayer drawable. A regular GPU scratch surface is always readable
+        // by a shader and would miss a framebuffer-only configuration on the window layer.
+        CheckBackdropBlur(canvas);
+#else
+        CheckBackdropBlur(*stacking->getCanvas());
+#endif
         Require(
             CheckTileDamageAndScale(canvas),
             "GPU tile damage and fractional scale match direct pixels");
@@ -8334,6 +9638,87 @@ void CheckNativeStateTransitions(
 }
 
 /**
+ * @brief Exercise ordinary and nested modal windows through the native event loop.
+ * @param app Application owning the test windows.
+ * @param window Initially unblocked owner window.
+ * @param tool Other dependent window that should be blocked with its owner.
+ */
+void CheckWindowModality(
+    Application& app,
+    const std::shared_ptr<Window>& window,
+    const std::shared_ptr<Window>& tool) {
+    using namespace std::chrono_literals;
+#if defined(__APPLE__)
+    const bool restoreFocus = window->HasNativeKeyboardFocus();
+#endif
+    Require(!app.OpenWindow({.modal_ = true}), "reject a modal window without an owner");
+    auto dialog = app.OpenWindow({
+        .title_ = "NXR UI modal check",
+        .width_ = 230,
+        .height_ = 138,
+        .modal_ = true,
+        .owner_ = window,
+        .render_mode_ = RenderMode::CPU,
+    });
+    Require(!window->IsModal() && !tool->IsModal() && dialog && dialog->IsModal() &&
+                !dialog->IsInputBlocked(),
+            "open an ordinary window with owner-modal input policy");
+    Require(window->IsInputBlocked() && tool->IsInputBlocked(), "block the owner's other windows");
+#if defined(__APPLE__)
+    Require(CheckAppKitModalInput(app, true),
+            "AppKit hits the blocked owner and consumes the click before native controls");
+#elif defined(_WIN32)
+    Require(CheckWin32ModalInput(true), "Win32 blocks owner mouse activation and caption actions");
+#endif
+    Require(
+        !window->RequestClose() && !tool->RequestClose(), "block native close behind the modal");
+    Require(!app.OpenWindow({.modal_ = true, .owner_ = window}), "reject a second sibling modal");
+    auto nested =
+        app.OpenWindow({.title_ = "NXR UI nested check", .modal_ = true, .owner_ = dialog});
+    Require(nested && nested->IsModal() && dialog->IsInputBlocked() && !nested->IsInputBlocked(),
+            "open a nested modal without re-enabling the original owner");
+    Require(nested->RequestClose() && app.Pump(0ms), "close the nested dialog");
+    Require(!dialog->IsInputBlocked() && window->IsInputBlocked(), "restore the outer dialog");
+    Require(dialog->RequestClose() && app.Pump(0ms), "close the owner-modal dialog");
+    Require(!window->IsInputBlocked() && !tool->IsInputBlocked(), "restore the owner's input");
+    CheckDialogs(app, window);
+#if defined(_WIN32)
+    Require(CheckWin32ModalInput(false), "Win32 re-enables native owner input after the modal");
+#endif
+#if defined(__APPLE__)
+    Require(CheckAppKitModalInput(app, false), "AppKit restores native pointer input after the modal");
+    if (restoreFocus) {
+        const auto deadline = Window::Clock::now() + 800ms;
+        while (!window->HasNativeKeyboardFocus() && Window::Clock::now() < deadline &&
+               app.Pump(16ms)) {
+        }
+        Require(window->HasNativeKeyboardFocus(), "restore AppKit keyboard focus to the modal owner");
+        const auto background = app.OpenWindow({
+            .title_ = "NXR inactive modal check",
+            .modal_ = true,
+            .owner_ = window,
+            .render_mode_ = RenderMode::CPU,
+        });
+        const auto independent = app.OpenWindow({
+            .title_ = "NXR independent modal check",
+            .render_mode_ = RenderMode::CPU,
+        });
+        Require(background && independent, "open an independent window above a modal branch");
+        const auto activationDeadline = Window::Clock::now() + 800ms;
+        while ((!independent->HasNativeKeyboardFocus() || background->HasNativeKeyboardFocus()) &&
+               Window::Clock::now() < activationDeadline && app.Pump(16ms)) {
+        }
+        Require(independent->HasNativeKeyboardFocus() && !background->HasNativeKeyboardFocus(),
+                "keep unrelated windows interactive while an owner is modal-blocked");
+        Require(background->RequestClose() && app.Pump(0ms) &&
+                    independent->HasNativeKeyboardFocus() && !window->IsInputBlocked(),
+                "closing an inactive modal leaves the unrelated window focused");
+        independent->Close();
+    }
+#endif
+}
+
+/**
  * @brief Open native windows and verify display timing, IME and ownership.
  * @param kind Requested desktop backend.
  */
@@ -8427,7 +9812,8 @@ void CheckNative(BackendKind kind) {
 #if defined(__APPLE__)
     // Exercise keyboard input before the longer display-driven transition suite.
     Require(field->RequestFocus(), "focus the hosted AppKit editor");
-    Require(CheckAppKitCursorUpdate(*window), "resolve native AppKit text cursor tracking");
+    Require(CheckAppKitCursorUpdate(*window, {20, 20}, CursorKind::TEXT),
+            "resolve native AppKit text cursor tracking");
     Require(CheckAppKitIme(*app, *field), "AppKit native IME integration");
     Require(CheckAppKitEmojiCaret(*field), "AppKit places the caret after emoji before painting");
     Require(CheckAppKitCaret(*app, *field), "AppKit caret blinks and restarts after input");
@@ -8444,6 +9830,10 @@ void CheckNative(BackendKind kind) {
     const auto viewport = window->GetMetrics();
     split->Layout(SkSize::Make(
         viewport.pixel_width_ / viewport.scale_, viewport.pixel_height_ / viewport.scale_));
+    const auto divider = split->GetDividerBounds(0);
+    Require(CheckAppKitCursorUpdate(*window, divider.center(), CursorKind::COL_RESIZE) &&
+                CheckAppKitCursorUpdate(*window, {20, 20}, CursorKind::ARROW),
+            "apply and release the native AppKit splitter cursor");
     Require(
         split->RequestFocus() && CheckAppKitSplitKeyboard(*split), "AppKit native splitter arrow");
 #endif
@@ -8464,27 +9854,8 @@ void CheckNative(BackendKind kind) {
     Require(CheckAppKitWindowStyles(), "native AppKit borderless and utility styles");
     Require(CheckAppKitClipboard(), "private native pasteboard round-trip");
 #endif
-    Require(!app->OpenWindow({.modal_ = true}), "reject a modal window without an owner");
-    auto dialog =
-        app->OpenWindow({.title_ = "NXR UI modal check", .modal_ = true, .owner_ = window});
-    Require(dialog && !dialog->IsInputBlocked(), "open an interactive owner-modal window");
-    Require(window->IsInputBlocked() && tool->IsInputBlocked(), "block the owner's other windows");
+    CheckWindowModality(*app, window, tool);
 #if defined(__APPLE__)
-    Require(CheckAppKitModalInput(true), "AppKit suppresses pointer input behind the modal");
-#endif
-    Require(
-        !window->RequestClose() && !tool->RequestClose(), "block native close behind the modal");
-    Require(!app->OpenWindow({.modal_ = true, .owner_ = window}), "reject a second sibling modal");
-    auto nested =
-        app->OpenWindow({.title_ = "NXR UI nested check", .modal_ = true, .owner_ = dialog});
-    Require(nested && dialog->IsInputBlocked() && !nested->IsInputBlocked(), "open a nested modal");
-    Require(nested->RequestClose() && app->Pump(0ms), "close the nested dialog");
-    Require(!dialog->IsInputBlocked() && window->IsInputBlocked(), "restore the outer dialog");
-    Require(dialog->RequestClose() && app->Pump(0ms), "close the owner-modal dialog");
-    Require(!window->IsInputBlocked() && !tool->IsInputBlocked(), "restore the owner's input");
-    CheckDialogs(*app, window);
-#if defined(__APPLE__)
-    Require(CheckAppKitModalInput(false), "AppKit restores pointer input after the modal");
     Require(CheckAppKitLiveResize(*app), "reflow and present during AppKit event tracking");
     std::string_view popupFailure;
     const bool popupPassed = CheckAppKitToolPopup(*app, popupFailure);
@@ -8517,6 +9888,17 @@ void CheckNative(BackendKind kind) {
  * @return Zero if all checks pass.
  */
 int main(int argc, char** argv) {
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--native-window-checks") {
+        using XOS::UI::BackendKind;
+        const std::string_view backend = argc == 3 ? argv[2] : "";
+        XOS::UI::Require(backend.empty() || backend == "x11" || backend == "wayland",
+                         "select the default, X11 or Wayland backend");
+        XOS::UI::CheckNative(backend == "x11"       ? BackendKind::X11
+                             : backend == "wayland" ? BackendKind::WAYLAND
+                                                    : BackendKind::AUTOMATIC);
+        std::cout << "Native window and modality checks passed\n";
+        return 0;
+    }
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--benchmark-rich-editor") {
         const auto size = argc == 3 ? std::string_view(argv[2]) : std::string_view{};
         const auto rows = size == "100k" ? XOS::UI::Benchmark::kRichStressHundredThousandRows :
@@ -8604,6 +9986,35 @@ int main(int argc, char** argv) {
         std::cout << "AppKit non-key native display clock passed\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-modals") {
+        auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
+        XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
+        auto underneath = app->OpenWindow({
+            .title_ = "NXR modal hit-test backdrop",
+            .width_ = 420,
+            .height_ = 300,
+            .render_mode_ = XOS::UI::RenderMode::CPU,
+        });
+        auto owner = app->OpenWindow({
+            .title_ = "NXR UI integration check",
+            .width_ = 380,
+            .height_ = 270,
+            .render_mode_ = XOS::UI::RenderMode::CPU,
+        });
+        auto tool = app->OpenWindow({
+            .title_ = "NXR UI utility check",
+            .width_ = 220,
+            .height_ = 160,
+            .tool_window_ = true,
+            .owner_ = owner,
+            .render_mode_ = XOS::UI::RenderMode::CPU,
+        });
+        XOS::UI::Require(underneath && owner && tool && XOS::UI::FocusAppKitIntegrationWindow(*app),
+                         "establish native focus before opening a modal");
+        XOS::UI::CheckWindowModality(*app, owner, tool);
+        std::cout << "AppKit native modal windows passed\n";
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-window") {
         auto app = XOS::UI::Application::Create(XOS::UI::BackendKind::APPKIT);
         XOS::UI::Require(static_cast<bool>(app), "open AppKit desktop");
@@ -8634,6 +10045,13 @@ int main(int argc, char** argv) {
         auto app = Application::Create(BackendKind::APPKIT);
         Require(app && CheckAppKitLayeredRenderers(*app), "submit transparent CPU and Metal frames");
         std::cout << "AppKit per-window transparent renderers passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-appkit-visual-effects") {
+        using namespace XOS::UI;
+        auto app = Application::Create(BackendKind::APPKIT);
+        Require(app && CheckAppKitVisualEffects(*app), "install AppKit background materials for CPU and Metal");
+        std::cout << "AppKit native background materials passed\n";
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--native-appkit-metal-recovery") {
@@ -8780,16 +10198,32 @@ int main(int argc, char** argv) {
             XOS::UI::CheckWin32Pointer(*app),
             "apply Win32 wheel settings and native pointer handoff");
         XOS::UI::Require(XOS::UI::CheckWin32WindowActions(*app), "apply Win32 stacking and state");
+        XOS::UI::Require(XOS::UI::CheckWin32Backdrops(*app), "apply Win32 DWM window materials");
         std::cout << "Win32 window and input checks passed\n";
         return 0;
     }
 #endif
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-markdown-edit") {
+        XOS::UI::CheckMarkdownEditPerformance(std::cout);
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--native-markdown-preview") {
+        const auto app = XOS::UI::Application::Create();
+        XOS::UI::Require(static_cast<bool>(app), "open a native desktop session for live Markdown");
+        XOS::UI::CheckNativeMarkdownPreview(*app);
+        std::cout << "Native Markdown preview checks passed\n";
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--benchmark-dense") {
         const bool extended = argc == 3 && std::string_view(argv[2]) == "50000";
         return (argc == 2 || extended) && XOS::UI::CheckDensePaint(std::cout, extended) ? 0 : 1;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-picking") {
         XOS::UI::CheckDensePicking(std::cout);
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark-theme-switch") {
+        XOS::UI::CheckThemeSwitchPerformance(std::cout);
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark-editor-selection") {
@@ -8956,12 +10390,17 @@ int main(int argc, char** argv) {
     XOS::UI::CheckWaylandFrameTimestamp();
     XOS::UI::CheckElementTransforms();
     XOS::UI::CheckPointerRouteSnapshot();
+    XOS::UI::CheckPointerDefaultActionLifetime();
     const auto stacking = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1024, 1024));
     XOS::UI::Require(static_cast<bool>(stacking), "allocate raster surface for sibling stacking");
     XOS::UI::CheckElementStacking(*stacking);
     XOS::UI::CheckElementStates(*stacking);
     XOS::UI::CheckCustomComponent();
     XOS::UI::CheckThemeAppearance();
+    XOS::UI::CheckBoxShadows();
+    XOS::UI::CheckLiveThemeSession();
+    XOS::UI::CheckSemanticNotifications();
+    XOS::UI::CheckProgressBarOutline();
     XOS::UI::CheckEditorOutline();
     XOS::UI::CheckButtonAppearance();
     XOS::UI::CheckDrawingMutation();
@@ -8979,6 +10418,14 @@ int main(int argc, char** argv) {
     XOS::UI::CheckYogaStyleEdges();
     XOS::UI::CheckYogaPixelRounding();
     XOS::UI::CheckTileCache();
+    XOS::UI::CheckButtonHoverFromBaseFill();
+    XOS::UI::CheckTiledFocusAppearance();
+    XOS::UI::CheckIndependentCorners();
+    {
+        auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 84));
+        XOS::UI::Require(static_cast<bool>(surface), "allocate the raster backdrop test surface");
+        XOS::UI::CheckBackdropBlur(*surface->getCanvas());
+    }
     XOS::UI::CheckScrollMotion();
 #if defined(_WIN32)
     XOS::UI::Require(XOS::UI::CheckWin32WheelPolicy(), "translate Win32 wheel preferences");
@@ -8996,7 +10443,11 @@ int main(int argc, char** argv) {
     XOS::UI::CheckFrameActions();
     XOS::UI::CheckListReentrancyAndInput();
     XOS::UI::CheckContainers();
+    XOS::UI::CheckCompactSlider();
     XOS::UI::CheckComboBox();
+    XOS::UI::CheckSwitchMotion();
+    XOS::UI::CheckPopupMotion();
+    XOS::UI::CheckScrollbarPaintStates();
     XOS::UI::CheckCalendars();
     XOS::UI::CheckEditableDatePicker();
     XOS::UI::CheckDateRangePicker();
@@ -9030,6 +10481,8 @@ int main(int argc, char** argv) {
     XOS::UI::CheckColorPicker();
     XOS::UI::CheckLocalizedColorPicker();
     XOS::UI::CheckRichEditor();
+    XOS::UI::CheckMarkdownComponents();
+    XOS::UI::CheckMarkdownThemePackages();
     XOS::UI::CheckRichParagraphFormats();
     XOS::UI::CheckRichTextBlockLayout();
     XOS::UI::CheckRichTextBlockEdits();

@@ -4,6 +4,7 @@
  */
 
 #include "draw-order.h"
+#include "../adapter/raster-instance.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -173,18 +174,29 @@ std::optional<std::size_t> OrderDraws(std::span<Draw> draws) {
     auto previous = MakeDrawOrderKey(draws.front(), 0);
     auto firstGlass =
         previous.queue_ == DrawQueue::TRANSMISSIVE ? std::optional<std::size_t>{0} : std::nullopt;
-    for (std::size_t index = 1; index < draws.size(); ++index) {
-        const auto key = MakeDrawOrderKey(draws[index], index);
+    std::size_t next = 1;
+    if (previous.queue_ == DrawQueue::OPAQUE) {
+        // A rigid range shares the opaque sort priorities and is already in source order.
+        next             = RigidInstanceAdvance(draws.front(), draws.size());
+        previous.source_ = next - 1;
+    }
+    while (next < draws.size()) {
+        const auto key = MakeDrawOrderKey(draws[next], next);
         // Already ordered inputs require no temporary storage and no draw moves.
         if (key.Before(previous)) {
             break;
         }
         if (key.queue_ == DrawQueue::TRANSMISSIVE && previous.queue_ == DrawQueue::OPAQUE) {
-            firstGlass = index;
+            firstGlass = next;
         }
         previous = key;
+        // Blend depth can differ per placement. Only jump over certified opaque continuations.
+        next += key.queue_ == DrawQueue::OPAQUE
+                    ? RigidInstanceAdvance(draws[next], draws.size() - next)
+                    : 1;
+        previous.source_ = next - 1;
     }
-    if (previous.source_ == draws.size() - 1) {
+    if (next == draws.size()) {
         return firstGlass;
     }
 

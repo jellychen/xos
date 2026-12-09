@@ -22,12 +22,13 @@ namespace {
  * @brief Deliver a native pointer message inside a menu's first row.
  * @param window Auxiliary AppKit panel under test.
  * @param type Mouse move or primary press/release.
+ * @param y Top-down point in logical pixels. The default falls inside the first row.
  * @return True when the event was created and delivered to the content view.
  */
-bool SendMenuPointer(NSWindow* window, NSEventType type) {
+bool SendMenuPointer(NSWindow* window, NSEventType type, CGFloat y = 18) {
     auto*    view  = window.contentView;
     NSEvent* event = [NSEvent mouseEventWithType:type
-                                        location:NSMakePoint(42, NSHeight(view.bounds) - 18)
+                                        location:NSMakePoint(42, NSHeight(view.bounds) - y)
                                    modifierFlags:0
                                        timestamp:0
                                     windowNumber:window.windowNumber
@@ -121,11 +122,18 @@ bool CheckAppKitMenuCascade(Application& app) {
             return nil;
         };
         NSWindow* first = nextPanel(owner);
-        if (!first || metalLayer(first) || !SendMenuPointer(first, NSEventTypeMouseMoved)) {
+        if (!first || metalLayer(first) || !SendMenuPointer(first, NSEventTypeMouseMoved) ||
+            first.childWindows.count != 0 || !SendMenuPointer(first, NSEventTypeMouseMoved, 1)) {
+            return false;
+        }
+        const auto dwell = Window::Clock::now() + 180ms;
+        if (!wait([&] { return Window::Clock::now() >= dwell; }) || first.childWindows.count != 0 ||
+            !SendMenuPointer(first, NSEventTypeMouseMoved)) {
             return false;
         }
         NSWindow* second = nextPanel(first);
-        if (!second || metalLayer(second) || !SendMenuPointer(second, NSEventTypeMouseMoved)) {
+        if (!second || metalLayer(second) || !SendMenuPointer(second, NSEventTypeLeftMouseDown) ||
+            !SendMenuPointer(second, NSEventTypeLeftMouseUp) || second.childWindows.count != 1) {
             return false;
         }
         NSWindow* third = nextPanel(second);

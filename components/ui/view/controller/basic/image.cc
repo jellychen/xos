@@ -34,7 +34,25 @@ ImageView::~ImageView() = default;
  * @return True if recognized and valid.
  */
 bool ImageView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "object-fit") {
+        if (value != "cover" && value != "contain") {
+            return false;
+        }
+        SetCover(value == "cover");
+        return true;
+    }
     return name == "src" ? LoadFile(value) : Element::SetAttribute(name, value);
+}
+
+/**
+ * @brief Change image fitting without modifying its intrinsic layout size.
+ * @param cover True to crop overflow at the current viewport.
+ */
+void ImageView::SetCover(bool cover) noexcept {
+    if (cover_ != cover) {
+        cover_ = cover;
+        Invalidate();
+    }
 }
 
 /**
@@ -77,7 +95,7 @@ SkSize ImageView::MeasureContent() const noexcept {
  */
 void ImageView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     if (image_) {
-        const auto destination = Detail::FitRect(MeasureContent(), bounds);
+        const auto destination = Detail::FitRect(MeasureContent(), bounds, cover_);
         canvas.drawImageRect(image_, destination, SkSamplingOptions(SkFilterMode::kLinear));
     }
 }

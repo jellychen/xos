@@ -80,6 +80,11 @@ private:
     void RefreshSelection();
 
     /**
+     * @brief Publish the current page index once after a committed selection change.
+     */
+    void NotifySelectionChanged();
+
+    /**
      * @brief Generated horizontal selector retained as the first child.
      */
     std::shared_ptr<ElementGroup> bar_;
@@ -88,6 +93,41 @@ private:
      * @brief Page index chosen by XML or an application gesture.
      */
     std::size_t selected_ = 0;
+
+    /**
+     * @brief Generated selector panel fill.
+     */
+    SkColor tab_track_color_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Selected tab's raised fill.
+     */
+    std::string tab_color_ = "#285BC2";
+
+    /**
+     * @brief Secondary caption color.
+     */
+    SkColor tab_text_color_ = 0xFF1F3662;
+
+    /**
+     * @brief Selected caption color.
+     */
+    SkColor selected_tab_text_color_ = SK_ColorWHITE;
+
+    /**
+     * @brief Keyboard focus ring tint passed to the button.
+     */
+    std::string tab_focus_color_ = "#285BC2";
+
+    /**
+     * @brief Subtle inset outline around the selected tab.
+     */
+    SkColor tab_border_color_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Caption size of generated selector buttons in logical pixels.
+     */
+    float tab_font_size_ = 13;
 };
 
 }

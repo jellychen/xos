@@ -47,6 +47,11 @@ struct MenuItem {
      * @brief Whether this row can be activated or expanded.
      */
     bool enabled_ = true;
+
+    /**
+     * @brief Whether the command represents a currently enabled option.
+     */
+    bool checked_ = false;
 };
 
 }

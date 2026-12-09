@@ -1,0 +1,68 @@
+name: XCOM component and ABI checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/xcom.yml
+      - benchmark/run-clean.py
+      - benchmark/xcom/**
+      - common/json/**
+      - common/numerics/secure-random.*
+      - common/strings/utf8.*
+      - common/types/result.h
+      - common/types/system-support.h
+      - common/types/value.*
+      - common/uuid/**
+      - components/dll/**
+      - components/xcom/**
+      - xmake.lua
+      - xmake.config.lua
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Restore the pinned JSON build header
+        shell: bash
+        run: |
+          python - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          url = "https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp"
+          expected = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+          with urlopen(url, timeout=45) as response:
+              contents = response.read()
+          if sha256(contents).hexdigest() != expected:
+              raise SystemExit("The nlohmann/json header has an unexpected SHA-256 digest")
+          Path("common/json/nlohmann/json.hpp").write_bytes(contents)
+          PY
+      - name: Test the native tools, concurrency and plugin ABI
+        run: python benchmark/run-clean.py --xcom_only=y -m release -y -- xmake test -y "xcom_*/*"
+      - name: Build a generated plugin against the relocated SDK
+        run: python benchmark/run-clean.py --xcom_only=y -m release -y -- python benchmark/xcom/sdk-smoke.py
+      - name: Check native lifetime with ASan and UBSan
+        if: runner.os == 'Linux'
+        run: >-
+          python benchmark/run-clean.py --xcom_only=y -m debug -y
+          --cxflags=-fsanitize=address,undefined --ldflags=-fsanitize=address,undefined
+          --shflags=-fsanitize=address,undefined -- xmake test -y "xcom_*/*"

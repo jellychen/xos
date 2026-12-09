@@ -24,6 +24,7 @@
 #include "include/core/SkSurface.h"
 
 #include <windowsx.h>
+#include <dwmapi.h>
 #include <imm.h>
 
 #include <algorithm>
@@ -40,6 +41,49 @@ namespace {
  * @brief Window class registered in the current Win32 module.
  */
 constexpr wchar_t kWindowClass[] = L"NXR.DesktopWindow";
+
+/**
+ * @brief Apply the system material to the HWND and extend it into the Skia client area.
+ * @param window Native window with its regular redirection and nonclient chrome.
+ * @param backdrop Semantic backdrop requested for the client area.
+ * @return True when the desktop accepted both settings.
+ */
+bool InstallBackdrop(HWND window, WindowBackdrop backdrop) noexcept {
+    // Use the documented attribute values even when building with an SDK older than 22621.
+    constexpr DWORD kSystemBackdrop = 38;
+    constexpr DWORD kRedirectionBitmapAlpha = 39;
+    constexpr DWORD kNone = 1;
+    constexpr DWORD kMainWindow = 2;
+    constexpr DWORD kTransientWindow = 3;
+    constexpr DWORD kTabbedWindow = 4;
+    DWORD material = kMainWindow;
+    if (backdrop == WindowBackdrop::TRANSIENT) {
+        material = kTransientWindow;
+    } else if (backdrop == WindowBackdrop::SIDEBAR || backdrop == WindowBackdrop::TABBED) {
+        material = kTabbedWindow;
+    }
+    if (FAILED(DwmSetWindowAttribute(window, kSystemBackdrop, &material, sizeof(material)))) {
+        return false;
+    }
+    const MARGINS glass{-1, -1, -1, -1};
+    if (SUCCEEDED(DwmExtendFrameIntoClientArea(window, &glass))) {
+        // Windows 11 24H2 can explicitly opt the redirection bitmap into premultiplied alpha.
+        const BOOL alpha = TRUE;
+        DwmSetWindowAttribute(window, kRedirectionBitmapAlpha, &alpha, sizeof(alpha));
+        return true;
+    }
+    DwmSetWindowAttribute(window, kSystemBackdrop, &kNone, sizeof(kNone));
+    return false;
+}
+
+/**
+ * @brief Read the client-area animation preference from Windows accessibility settings.
+ * @return True when the setting was read and animations are disabled.
+ */
+bool PrefersReducedMotion() noexcept {
+    BOOL enabled = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && !enabled;
+}
 
 /**
  * @brief Convert a portable title for the Unicode window APIs.
@@ -158,6 +202,7 @@ Win32Window::Win32Window(const WindowOptions& options)
       max_size_{options.max_width_, options.max_height_} {
     const bool useGpu = next_gpu_backend_ != Win32GpuBackend::END;
     wheel_settings_.Refresh();
+    SetNativeAppearance({.reduced_motion_ = PrefersReducedMotion()});
     SetNativeKeyboardFocus(false);
     SetNativeCursor(GetCursor());
     const auto instance = GetModuleHandleW(nullptr);
@@ -211,8 +256,12 @@ Win32Window::Win32Window(const WindowOptions& options)
         instance,
         this);
     if (handle) {
+        if (!layered_ && !options.popup_placement_ && options.backdrop_ != WindowBackdrop::NONE &&
+            InstallBackdrop(handle, options.backdrop_)) {
+            SetNativeBackdrop(options.backdrop_);
+        }
         if (useGpu) {
-            gpu_ = CreateWin32GpuRenderer(handle, layered_, next_gpu_backend_);
+            gpu_ = CreateWin32GpuRenderer(handle, IsPerPixelTransparent(), next_gpu_backend_);
             if (layered_ && !gpu_) {
                 RestoreLayeredBitmap();
             }
@@ -383,6 +432,9 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         }
         break;
     case WM_MOUSEACTIVATE:
+        if (IsInputBlocked()) {
+            return MA_NOACTIVATEANDEAT;
+        }
         if (GetWindowLongPtrW(handle_, GWL_EXSTYLE) & WS_EX_NOACTIVATE) {
             return MA_NOACTIVATE;
         }
@@ -438,7 +490,8 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         return result;
     }
     case WM_SYSCOMMAND:
-        if ((!draggable_window_ && (wParam & 0xfff0u) == SC_MOVE) ||
+        if (IsInputBlocked() ||
+            (!draggable_window_ && (wParam & 0xfff0u) == SC_MOVE) ||
             (!resizable_ && (wParam & 0xfff0u) == SC_SIZE)) {
             return 0;
         }
@@ -604,6 +657,11 @@ LRESULT Win32Window::DispatchNativeMessage(UINT message, WPARAM wParam, LPARAM l
         RequestFrame();
         break;
     case WM_SETTINGCHANGE:
+        if (wParam == SPI_SETCLIENTAREAANIMATION || wParam == 0) {
+            auto appearance            = GetAppearance();
+            appearance.reduced_motion_ = PrefersReducedMotion();
+            SetNativeAppearance(appearance);
+        }
         if (wParam == SPI_SETWHEELSCROLLLINES || wParam == SPI_SETWHEELSCROLLCHARS || wParam == 0) {
             wheel_settings_.Refresh();
         }
@@ -1134,7 +1192,7 @@ void Win32Window::ScheduleNativePaint() noexcept {
  * @return The backing surface, or empty on allocation failure.
  */
 sk_sp<SkSurface> Win32Window::CreateSurface(int width, int height) {
-    if (!layered_) {
+    if (!IsPerPixelTransparent()) {
         return Window::CreateSurface(width, height);
     }
     auto backing = sk_make_sp<LayeredSurface>(width, height);
@@ -1186,7 +1244,7 @@ void Win32Window::RestoreLayeredBitmap() noexcept {
  */
 sk_sp<SkSurface> Win32Window::AcquireFrameSurface(WindowMetrics metrics) {
     if (!gpu_ && next_gpu_backend_ != Win32GpuBackend::END) {
-        gpu_ = CreateWin32GpuRenderer(handle_, layered_, next_gpu_backend_);
+        gpu_ = CreateWin32GpuRenderer(handle_, IsPerPixelTransparent(), next_gpu_backend_);
         if (!gpu_ && layered_) {
             RestoreLayeredBitmap();
             return nullptr;
@@ -1251,6 +1309,10 @@ bool Win32Window::Present(const SkPixmap& pixels) {
     if (layered_) {
         return layered_surface_ && pixels.addr() == layered_surface_->GetPixels() &&
                layered_surface_->Present(handle_);
+    }
+    if (GetBackdrop() != WindowBackdrop::NONE) {
+        return layered_surface_ && pixels.addr() == layered_surface_->GetPixels() &&
+               layered_surface_->Blit(paint_dc_);
     }
     if (pixels.rowBytes() != static_cast<std::size_t>(pixels.width()) * 4) {
         return false;

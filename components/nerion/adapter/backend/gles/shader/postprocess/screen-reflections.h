@@ -11,6 +11,7 @@
 #include "../../../../glsl-screen-reflections.h"
 #include "../../../../glsl-screen-response.h"
 #include "../../../../reflection-history-shading.h"
+#include "../../../../world-reflection-shading.h"
 
 #include <string>
 
@@ -35,6 +36,7 @@ uniform highp sampler2D normalImage;
 uniform highp usampler2D responseImage;
 uniform highp sampler2D environmentImage;
 uniform highp sampler2D previousImage;
+uniform highp sampler2D emitterImage;
 uniform mat4 worldToClip;
 uniform mat4 clipToWorld;
 uniform vec4 camera;
@@ -45,7 +47,12 @@ uniform vec4 environmentBox[3];
 uniform mat4 previousProjection;
 uniform vec4 previousEyeWeight;
 uniform vec4 eye;
+uniform vec4 emitterBounds[2];
 layout(location=0) out vec4 outputColor;
+
+vec4 NxrReadReflectionEmitter(uint index) {
+    return texelFetch(emitterImage, ivec2(int(index % 256u), int(index / 256u)), 0);
+}
 )glsl";
     return std::string{"#version 300 es\n"}
         .append(composite ? "#define NXR_SSR_COMPOSITE\n" : "")
@@ -56,6 +63,7 @@ layout(location=0) out vec4 outputColor;
         .append(glslScreenReflectionTools)
         .append(glslReflectionHistoryInputs)
         .append(reflectionHistoryShading)
+        .append(worldReflectionShading)
         .append(glslScreenReflections);
 }
 

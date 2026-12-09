@@ -130,6 +130,9 @@ WaylandWindow::WaylandWindow(WaylandConnection& backend, const WindowOptions& op
     XdgShell::SetAppId(toplevel_, "nxr-ui");
     if (auto owner = std::dynamic_pointer_cast<WaylandWindow>(options.owner_)) {
         XdgShell::SetParent(toplevel_, owner->toplevel_);
+        if (options.modal_ && owner->toplevel_) {
+            modal_dialog_ = XdgShell::CreateModalDialog(backend_.GetDialogManager(), toplevel_);
+        }
     }
     static void (*kDecorationListener[])(void) = {
         reinterpret_cast<void (*)(void)>(OnDecoration),
@@ -645,7 +648,7 @@ bool WaylandWindow::ArmVSync() {
  * @return True while a native subscription is supported.
  */
 bool WaylandWindow::HasNativeVSync() const noexcept {
-    return toplevel_ != nullptr;
+    return toplevel_ || popup_;
 }
 
 /**
@@ -884,6 +887,7 @@ void WaylandWindow::DestroyNative() noexcept {
         buffer.reset();
     }
     XdgShell::Destroy(std::exchange(decoration_, nullptr));
+    XdgShell::Destroy(std::exchange(modal_dialog_, nullptr));
     DismissNativeToolPopup();
     XdgShell::Destroy(std::exchange(toplevel_, nullptr));
     XdgShell::Destroy(std::exchange(shell_surface_, nullptr));

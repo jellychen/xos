@@ -6,6 +6,7 @@
 #include "element.h"
 
 #include "attr/attributes.h"
+#include "attr/box-shadow-attributes.h"
 #include "attr/layout-attributes.h"
 #include "attr/transform-attributes.h"
 #include "renderer/view-decoration.h"
@@ -262,6 +263,32 @@ std::optional<bool> Element::SetDecorationAttribute(std::string_view name, std::
     }
     if (name == "background-gradient") {
         return SetGradient(*this, value);
+    }
+    if (name == "corner-radii") {
+        const auto tokens = ReadTokens<4>(value);
+        if (!tokens) {
+            return false;
+        }
+        std::array<float, 4> radii;
+        for (std::size_t index = 0; index < radii.size(); ++index) {
+            const auto radius = Detail::ParseNumber((*tokens)[index]);
+            if (!radius) {
+                return false;
+            }
+            radii[index] = *radius;
+        }
+        return SetCornerRadii(radii);
+    }
+    if (name == "backdrop-blur") {
+        if (value == "none") {
+            return SetBackdropBlur(0);
+        }
+        const auto sigma = Detail::ParseNumber(value);
+        return sigma && SetBackdropBlur(*sigma);
+    }
+    if (name == "box-shadow") {
+        const auto shadows = Detail::ParseBoxShadows(value);
+        return shadows && SetBoxShadows(*shadows);
     }
     if (name == "shadow") {
         if (value == "none") {

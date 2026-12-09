@@ -16,6 +16,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace XOS::Nerion::test {
@@ -82,14 +83,71 @@ void VerifySparseBlend() {
     ExpectSample(weights->Values()[0], 0.1f);
 }
 
+/**
+ * @brief Verify cubic Morph reference conversion and noncommuting rotation deltas.
+ */
+void VerifyAdditiveReference() {
+    const auto weights = std::make_shared<MorphWeights>(3);
+    weights->Set(std::array{0.2f, 0.3f, 0.4f});
+    const AnimationClip authored{
+        .duration_ = 1,
+        .tracks_ = {{
+            .property_ = AnimationTrack::Property::MORPH_WEIGHTS,
+            .interpolation_ = AnimationTrack::Interpolation::CUBIC_SPLINE,
+            .times_ = {0, 1},
+            .morph_ = weights,
+            .weight_keys_ = {0, 0.1f, 0.4f, -0.4f, 0.9f, 0},
+            .morph_indices_ = {2}}}
+    };
+    const AnimationClip rest{
+        .duration_ = 1,
+        .tracks_ = {{
+            .property_ = AnimationTrack::Property::MORPH_WEIGHTS,
+            .times_ = {0, 1},
+            .morph_ = weights,
+            .weight_keys_ = {0.2f, 0.6f},
+            .morph_indices_ = {2}}}
+    };
+    AnimationMixer mixer;
+    const auto layer = mixer.ClipAction(MakeClipAdditive(authored, 0.5f, &rest));
+    layer.SetEffectiveWeight(0.5f).Play();
+    weights->Set(1, 0.35f);
+    mixer.SetTime(0.5);
+    // The cubic curve samples 0.6 and the linear reference samples 0.4.
+    ExpectSample(weights->Values()[2], 0.5f);
+    ExpectSample(weights->Values()[1], 0.35f);
+    layer.Stop();
+    ExpectSample(weights->Values()[2], 0.4f);
+    ExpectSample(authored.tracks_.front().weight_keys_[1], 0.1f);
+
+    const float halfTurn = std::sqrt(0.5f);
+    const auto  node     = std::make_shared<Object3D>();
+    node->quaternion_   = std::array{halfTurn, 0.0f, 0.0f, halfTurn};
+    auto rotation       = std::make_shared<AnimationClip>();
+    rotation->tracks_.push_back({
+        .node_     = node,
+        .property_ = AnimationTrack::Property::ROTATION,
+        .times_    = {0},
+        .keys_     = {{{0, 0, halfTurn, halfTurn}}}});
+    rotation->blend_mode_ = AnimationBlendMode::ADDITIVE;
+    const auto spin = mixer.ClipAction(rotation);
+    spin.Play();
+    // Multiplying the base X rotation by the local Z delta produces a negative Y component.
+    ExpectSample(node->quaternion_.value()[1], -0.5f);
+    spin.Stop();
+    ExpectSample(node->quaternion_.value()[0], halfTurn);
+    ExpectSample(node->quaternion_.value()[1], 0);
+}
+
 }  // namespace
 
 /**
- * @brief Capture normal layers and a non-warped transition on a common scene timeline.
+ * @brief Capture normal or additive layers on a common scene timeline.
  * @param renderer Backend used to sample the mesh while the joint and Morph target both move.
+ * @param additive True for the incremental transform and Morph sequence.
  * @return Four posed images for independent browser comparison.
  */
-std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer) {
+std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer, bool additive) {
     VerifySparseBlend();
     VerifyAnimationWarp();
     VerifyAnimationLoops();
@@ -106,6 +164,9 @@ std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer) {
     scene.Add(asset.scene_);
     OrthographicCamera camera{-2, 2, 1.5f, -1.5f, 0.1f, 16};
     camera.position_.z_ = 4;
+    // Offset the additive fixture by 3/16 pixel to keep its 90-degree silhouette off sample ties.
+    camera.position_.y_ = additive ? 1.0f / 256 : 0;
+    camera.LookAt(0, camera.position_.y_, 0);
     const SceneView view{scene, camera};
     renderer.SetOutputTransform({});
     renderer.SetClearColor({16 / 255.0f, 24 / 255.0f, 32 / 255.0f, 1});
@@ -113,8 +174,44 @@ std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer) {
 
     AnimationMixer mixer;
     const auto idle  = mixer.ClipAction(asset.animations_[0]);
-    const auto reach = mixer.ClipAction(asset.animations_[1]);
     std::array<Image, 4> frames;
+    if (additive) {
+        VerifyAdditiveReference();
+        // Keep the source asset playable as an absolute clip while the derived layer adds deltas.
+        const auto overlay = mixer.ClipAction(MakeClipAdditive(*asset.animations_[1]));
+        idle.SetEffectiveWeight(0.5f).Play();
+        overlay.SetEffectiveWeight(0.5f).PlayTogether();
+        mixer.SetTime(0.5);
+        ExpectSample(joint->position_.x_, -0.171875f);
+        ExpectSample(joint->scale_.x_, 0.96875f);
+        ExpectSample(influences->Values()[0], 0.15625f);
+        ExpectSample(joint->quaternion_.value()[2], std::sin(std::numbers::pi_v<float> / 16));
+        frames[0] = capture();
+
+        // Additive weights above one extrapolate the delta without consuming normal pose weight.
+        overlay.SetEffectiveWeight(1.5f);
+        mixer.SetTime(1);
+        ExpectSample(joint->position_.x_, 0.09375f);
+        ExpectSample(influences->Values()[0], 0.0625f);
+        frames[1] = capture();
+        idle.Stop();
+        ExpectSample(joint->position_.x_, 0.28125f);
+        ExpectSample(joint->scale_.x_, 0.8125f);
+        frames[2] = capture();
+
+        overlay.Stop();
+        ExpectSample(joint->position_.x_, 0);
+        ExpectSample(joint->scale_.x_, 1);
+        ExpectSample(influences->Values()[0], 0.25f);
+        if (joint->quaternion_ || asset.animations_[1]->blend_mode_ != AnimationBlendMode::NORMAL) {
+            throw std::runtime_error("Additive playback changed the source clip or rest pose");
+        }
+        frames[3] = capture();
+        std::cout << "Additive skeletal animation, Morph and rest restoration passed\n";
+        return frames;
+    }
+
+    const auto reach = mixer.ClipAction(asset.animations_[1]);
     idle.Play();
     mixer.SetTime(0.5);
     frames[0] = capture();

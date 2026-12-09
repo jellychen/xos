@@ -63,11 +63,21 @@ void Camera::SetMount(const std::shared_ptr<const Object3D>& node) noexcept {
  * @throws std::invalid_argument If the up vector is invalid or the mount has no usable basis.
  */
 CameraPose Camera::Pose() const {
+    return ResolvePose(
+        {target_.x_ - position_.x_, target_.y_ - position_.y_, target_.z_ - position_.z_});
+}
+
+/**
+ * @brief Resolve the eye and a supplied local direction without modifying the camera.
+ * @param direction Forward vector relative to the camera's input coordinate space.
+ * @return Eye, forward and up prepared for a world-space camera matrix.
+ * @throws std::invalid_argument If the up vector or mount cannot establish a camera basis.
+ */
+CameraPose Camera::ResolvePose(Vec3 direction) const {
     // Preserve the established automatic up axis at the poles and honor an authored roll.
     constexpr float kVerticalThresholdSquared = 0.999f * 0.999f;
-    glm::vec3       forward{
-        target_.x_ - position_.x_, target_.y_ - position_.y_, target_.z_ - position_.z_};
-    glm::vec3 up{up_.x_, up_.y_, up_.z_};
+    glm::vec3       forward{direction.x_, direction.y_, direction.z_};
+    glm::vec3       up{up_.x_, up_.y_, up_.z_};
     if (up == glm::vec3{0, 1, 0}) {
         // Keep the original pole test for default cameras and cube faces.
         if (!(forward.y * forward.y < kVerticalThresholdSquared * glm::dot(forward, forward))) {

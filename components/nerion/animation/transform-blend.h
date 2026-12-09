@@ -1,6 +1,6 @@
 /**
  * @file transform-blend.h
- * @brief Accumulate normal animation layers for a node transform property.
+ * @brief Accumulate absolute poses and additive deltas for a node transform property.
  */
 
 #ifndef NXR_ANIMATION_TRANSFORM_BLEND_H
@@ -25,9 +25,17 @@ struct TransformBlend {
      */
     glm::vec4 value_{0};
     /**
+     * @brief Weighted delta for this sample, as a vector offset or an ordered rotation product.
+     */
+    glm::vec4 additive_{0};
+    /**
      * @brief Sum of the current actions' weights for this property.
      */
     double weight_{};
+    /**
+     * @brief Whether an additive track contributed to this sample.
+     */
+    bool has_additive_{};
     /**
      * @brief Number of active tracks keeping the original value alive.
      */
@@ -57,8 +65,9 @@ struct TransformBlend {
      * @param property Determines whether to blend vectors or normalized rotations.
      * @param sample Interpolated key in XYZW order for rotations.
      * @param weight Positive contribution relative to other actions.
+     * @param additive True when the sample describes a delta rather than an absolute value.
      */
-    void Add(AnimationTrack::Property property, glm::vec4 sample, double weight);
+    void Add(AnimationTrack::Property property, glm::vec4 sample, double weight, bool additive);
 
     /**
      * @brief Publish the current sample or restore the pre-playback value.

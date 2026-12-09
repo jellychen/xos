@@ -1,0 +1,7 @@
+target("barcode-creator")
+    set_kind("static")
+    set_languages("cxx20")
+    add_includedirs("../..", {public = true})
+    add_headerfiles("(creator.h)", {prefixdir = "components/barcode-creator"})
+    add_files("creator.cc", "qr-codewords.cc", "qr-symbol.cc")
+target_end()

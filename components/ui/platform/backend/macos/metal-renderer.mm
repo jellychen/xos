@@ -42,6 +42,9 @@ MetalRenderer::MetalRenderer(bool opaque) {
     layer_.device = device;
     layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer_.opaque = opaque;
+    // Skia's backdrop filters sample the current drawable on the GPU. A render-only texture
+    // cannot supply the pixels already drawn behind a translucent panel.
+    layer_.framebufferOnly = NO;
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (color) {
         layer_.colorspace = color;

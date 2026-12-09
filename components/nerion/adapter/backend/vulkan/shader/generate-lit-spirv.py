@@ -447,10 +447,12 @@ void main() {
         (backend / "postprocess/screen-reflections.h").read_text(), "vulkanScreenReflections")
     reflection_source = (backend.parents[2] / "glsl-screen-reflections.h").read_text()
     reflection_history = (backend.parents[2] / "reflection-history-shading.h").read_text()
+    world_reflections = (backend.parents[2] / "world-reflection-shading.h").read_text()
     reflection_shader += (packed_response + environment + environment_box
                           + literal(reflection_source, "glslScreenReflectionTools")
                           + literal(reflection_history, "glslReflectionHistoryInputs")
                           + literal(reflection_history, "reflectionHistoryShading")
+                          + literal(world_reflections, "worldReflectionShading")
                           + literal(reflection_source, "glslScreenReflections"))
     reflection_variants = (("screenReflectionFragment", "frag", reflection_shader,
                             "postprocess/screen-reflection-fragment-spirv.h"),

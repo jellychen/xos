@@ -3,15 +3,9 @@
  * @brief Creates Vulkan devices and presentation surfaces from the SDK's native host handles.
  */
 
-// Win32 WSI types are needed only here. Keep windows.h out of the other Vulkan units.
-#if defined(_WIN32)
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-#define VK_USE_PLATFORM_WIN32_KHR
-#endif
-#endif
-
 #include "context.h"
 #include "scene-target.h"
+#include "../../../platform/presentation/vulkan-surface.h"
 
 #include <algorithm>
 #include <array>
@@ -33,22 +27,6 @@ bool HasExtension(const std::vector<VkExtensionProperties>& available, const cha
     return std::ranges::any_of(available, [name](const VkExtensionProperties& properties) {
         return std::strcmp(properties.extensionName, name) == 0;
     });
-}
-
-/**
- * @brief Return the host platform's native WSI extension, when supported by this build.
- * @return Required instance extension name for the selected presentation surface.
- */
-const char* PlatformExtension() {
-#if defined(VK_USE_PLATFORM_METAL_EXT)
-    return VK_EXT_METAL_SURFACE_EXTENSION_NAME;
-#elif defined(VK_USE_PLATFORM_WIN32_KHR)
-    return VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
-#elif defined(VK_USE_PLATFORM_ANDROID_KHR)
-    return VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
-#else
-    return nullptr;
-#endif
 }
 
 }  // namespace
@@ -90,7 +68,7 @@ VulkanContext::VulkanContext() {
         vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data()),
         "Enumerating Vulkan instance extensions");
     std::vector<const char*> extensions;
-    const auto*              platform = PlatformExtension();
+    const auto*              platform = VulkanSurfaceExtension();
     surface_enabled_ = platform && HasExtension(available, VK_KHR_SURFACE_EXTENSION_NAME) &&
                        HasExtension(available, platform);
     if (surface_enabled_) {
@@ -296,43 +274,7 @@ VkSurfaceKHR VulkanContext::CreateSurface(const Surface& surface) const {
         throw std::runtime_error(
             "Native presentation extensions are unavailable in this Vulkan runtime");
     }
-    VkSurfaceKHR result = VK_NULL_HANDLE;
-#if defined(VK_USE_PLATFORM_METAL_EXT)
-    if (surface.Kind() == SurfaceKind::APPLE_LAYER) {
-        const auto create = reinterpret_cast<PFN_vkCreateMetalSurfaceEXT>(
-            vkGetInstanceProcAddr(instance_, "vkCreateMetalSurfaceEXT"));
-        const VkMetalSurfaceCreateInfoEXT info{
-            .sType  = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
-            .pLayer = static_cast<const CAMetalLayer*>(surface.NativeHandle()),
-        };
-        CheckVulkan(create(instance_, &info, nullptr, &result), "Creating Vulkan Metal surface");
-        return result;
-    }
-#elif defined(VK_USE_PLATFORM_WIN32_KHR)
-    if (surface.Kind() == SurfaceKind::WIN32_WINDOW) {
-        const auto create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
-            vkGetInstanceProcAddr(instance_, "vkCreateWin32SurfaceKHR"));
-        const VkWin32SurfaceCreateInfoKHR info{
-            .sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
-            .hinstance = GetModuleHandleW(nullptr),
-            .hwnd      = static_cast<HWND>(surface.NativeHandle()),
-        };
-        CheckVulkan(create(instance_, &info, nullptr, &result), "Creating Vulkan Win32 surface");
-        return result;
-    }
-#elif defined(VK_USE_PLATFORM_ANDROID_KHR)
-    if (surface.Kind() == SurfaceKind::ANDROID_WINDOW) {
-        const auto create = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(
-            vkGetInstanceProcAddr(instance_, "vkCreateAndroidSurfaceKHR"));
-        const VkAndroidSurfaceCreateInfoKHR info{
-            .sType  = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
-            .window = static_cast<ANativeWindow*>(surface.NativeHandle()),
-        };
-        CheckVulkan(create(instance_, &info, nullptr, &result), "Creating Vulkan Android surface");
-        return result;
-    }
-#endif
-    throw std::invalid_argument("Surface type is incompatible with this Vulkan build");
+    return CreateVulkanSurface(instance_, surface);
 }
 
 /**

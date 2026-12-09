@@ -10,13 +10,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace XOS::UI {
 
 /**
  * @brief Set up vertical overflow, the overlay scrollbar and the display-frame hook.
  */
-ScrollView::ScrollView() : ElementGroup(true), scrollbar_(std::make_shared<ScrollBar>()) {
+ScrollView::ScrollView() : scrollbar_(std::make_shared<ScrollBar>()) {
     EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
         YGNodeStyleSetOverflow(node, YGOverflowScroll);
@@ -117,7 +118,18 @@ void ScrollView::ApplyScrollOffset(float offset) noexcept {
         offset_           = clamped;
         const auto height = GetBounds().height();
         scrollbar_->SetMetrics(maximum_ + height, height, offset_);
+        QueueScrollNotification();
         Invalidate();
+    }
+}
+
+/**
+ * @brief Coalesce scroll notifications until the same frame that paints the new position.
+ */
+void ScrollView::QueueScrollNotification() noexcept {
+    if (!scroll_notification_pending_ && HasEventSubscriber("scroll-changed")) {
+        scroll_notification_pending_ = true;
+        SetFrameUpdatesEnabled(true);
     }
 }
 
@@ -140,7 +152,11 @@ void ScrollView::OnLayout() {
         }
     }
     maximum_          = std::max(0.f, bottom - GetBounds().height());
-    offset_           = std::min(requested_, maximum_);
+    const auto clamped = std::min(requested_, maximum_);
+    if (offset_ != clamped) {
+        offset_ = clamped;
+        QueueScrollNotification();
+    }
     const auto height = GetBounds().height();
     scrollbar_->SetVisible(show_scrollbar_ && maximum_ > 0);
     scrollbar_->SetMetrics(maximum_ + height, height, offset_);
@@ -165,6 +181,7 @@ bool ScrollView::OnPointer(const PointerEvent& event) {
     }
     ApplyScrollOffset(static_cast<float>(*target));
     if (scroll_motion_.IsActive()) {
+        SetFrameUpdatesEnabled(true);
         Invalidate();
     }
     return true;
@@ -186,7 +203,16 @@ bool ScrollView::OnFrame(Window::Clock::time_point timestamp) {
     if (const auto offset = scroll_motion_.Advance(timestamp, maximum_)) {
         ApplyScrollOffset(static_cast<float>(*offset));
     }
-    return scroll_motion_.IsActive();
+    if (std::exchange(scroll_notification_pending_, false)) {
+        static_cast<void>(EmitEvent("scroll-changed", maximum_ > 0 ? offset_ / maximum_ : 0.f));
+    }
+    if (scroll_notification_pending_) {
+        // A listener can request another scroll while the current frame is being prepared.
+        InvalidateAt(timestamp);
+    }
+    const bool moving = scroll_motion_.IsActive();
+    SetFrameUpdatesEnabled(moving || scroll_notification_pending_);
+    return moving;
 }
 
 /**

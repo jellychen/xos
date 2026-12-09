@@ -105,6 +105,11 @@ private:
     void ApplyScrollOffset(float offset) noexcept;
 
     /**
+     * @brief Schedule one notification for the viewport's next displayed scroll offset.
+     */
+    void QueueScrollNotification() noexcept;
+
+    /**
      * @brief Overlaid scrollbar pinned to the viewport's right edge.
      */
     std::shared_ptr<ScrollBar> scrollbar_;
@@ -133,6 +138,11 @@ private:
      * @brief Frame-driven damping state for wheel input.
      */
     Detail::ScrollMotion scroll_motion_;
+
+    /**
+     * @brief True while a changed scroll offset is waiting for a frame notification.
+     */
+    bool scroll_notification_pending_ = false;
 };
 
 }

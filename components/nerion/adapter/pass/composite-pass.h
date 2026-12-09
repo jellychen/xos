@@ -7,6 +7,9 @@
 #define NXR_ADAPTER_COMPOSITE_PASS_H
 
 #include "../pixel-rect.h"
+#include "../../core/color.h"
+
+#include <optional>
 
 namespace XOS::Nerion::Detail {
 
@@ -48,6 +51,12 @@ struct CompositePass {
      * @brief Add both premultiplied color and coverage instead of source-over blending.
      */
     bool accumulate_{};
+
+    /**
+     * @brief Initialize the whole destination before blending the first clipped layer.
+     * @details Straight alpha in target color space, as for a separate ClearPass.
+     */
+    std::optional<Color> clear_{};
 };
 
 }  // namespace XOS::Nerion::Detail

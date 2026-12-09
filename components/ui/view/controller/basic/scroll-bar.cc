@@ -17,6 +17,26 @@
 namespace XOS::UI {
 
 /**
+ * @brief Keep the desktop arrow over the scrollbar, including inside text surfaces.
+ * @return Arrow cursor.
+ */
+CursorKind ScrollBar::GetDefaultCursorKind() const noexcept {
+    return CursorKind::ARROW;
+}
+
+/**
+ * @brief Keep the same pointer while the scrollbar owns a drag.
+ * @param position Unused pointer position in local logical pixels.
+ * @param captured Whether the scrollbar owns the pointer.
+ * @return Arrow cursor.
+ */
+CursorKind ScrollBar::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    static_cast<void>(position);
+    static_cast<void>(captured);
+    return CursorKind::ARROW;
+}
+
+/**
  * @brief Apply a scrollbar-specific color or metric.
  * @param name Declarative property.
  * @param value Attribute token.
@@ -30,6 +50,18 @@ bool ScrollBar::SetAttribute(std::string_view name, std::string_view value) {
             return true;
         }
         return false;
+    }
+    if (name == "thumb-hover-color" || name == "thumb-drag-color") {
+        const auto color = Detail::ParseColor(value);
+        if (!color && value != "inherit") {
+            return false;
+        }
+        auto& target = name == "thumb-hover-color" ? thumb_hover_color_ : thumb_drag_color_;
+        if (target != color) {
+            target = color;
+            Invalidate();
+        }
+        return true;
     }
     if (name == "content-size" || name == "viewport-size" || name == "offset") {
         if (const auto number = Detail::ParseNumber(value); number && *number >= 0) {
@@ -146,10 +178,17 @@ void PaintScrollThumb(
     }
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(trackColor);
-    canvas.drawRoundRect(track, 4, 4, paint);
+    if (SkColorGetA(trackColor) != 0) {
+        paint.setColor(trackColor);
+        canvas.drawRoundRect(track, 4, 4, paint);
+    }
     paint.setColor(thumbColor);
-    canvas.drawRoundRect(thumb, 4, 4, paint);
+    // Overlay artwork is slim; the hit-test thumb keeps its original full track width.
+    const auto paintedThumb = SkColorGetA(trackColor) == 0
+                                  ? thumb.makeInset(std::min(2.f, thumb.width() * .25f), 0)
+                                  : thumb;
+    const auto radius       = std::min(4.f, paintedThumb.width() / 2);
+    canvas.drawRoundRect(paintedThumb, radius, radius, paint);
 }
 
 }
@@ -161,7 +200,9 @@ void PaintScrollThumb(
  */
 void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     const auto thumb = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
-    Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, thumb_color_);
+    const auto hover = thumb_hovered_ || dragging_ ? thumb_hover_color_ : std::nullopt;
+    const auto color = dragging_ && thumb_drag_color_ ? thumb_drag_color_ : hover;
+    Detail::PaintScrollThumb(canvas, bounds, thumb, track_color_, color.value_or(thumb_color_));
 }
 
 /**
@@ -172,18 +213,32 @@ void ScrollBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
 bool ScrollBar::OnPointer(const PointerEvent& event) {
     const auto bounds = SkRect::MakeWH(GetBounds().width(), GetBounds().height());
     const auto thumb  = Detail::GetScrollThumb(bounds, content_, viewport_, offset_);
-    if (thumb.isEmpty() || event.type_ == PointerEvent::Type::SCROLL) {
+    if (thumb.isEmpty() || event.type_ == PointerEvent::Type::SCROLL ||
+        event.type_ == PointerEvent::Type::CONTEXT_MENU) {
         return false;
+    }
+    const bool interactiveStyle = thumb_hover_color_.has_value() || thumb_drag_color_.has_value();
+    const bool hovered =
+        event.type_ != PointerEvent::Type::CANCEL && bounds.contains(event.x_, event.y_);
+    if (std::exchange(thumb_hovered_, hovered) != hovered && interactiveStyle) {
+        Invalidate();
     }
     if (event.type_ == PointerEvent::Type::DOWN) {
         dragging_ = true;
-        grab_ = thumb.contains(event.x_, event.y_) ? (event.y_ - thumb.top()) / thumb.height() : 0.5f;
+        grab_ =
+            thumb.contains(event.x_, event.y_) ? (event.y_ - thumb.top()) / thumb.height() : 0.5f;
+        if (interactiveStyle) {
+            Invalidate();
+        }
     }
     if (!dragging_) {
         return false;
     }
     if (event.type_ == PointerEvent::Type::CANCEL || event.type_ == PointerEvent::Type::UP) {
         dragging_ = false;
+        if (interactiveStyle) {
+            Invalidate();
+        }
         if (event.type_ == PointerEvent::Type::CANCEL) {
             return true;
         }
@@ -199,6 +254,15 @@ bool ScrollBar::OnPointer(const PointerEvent& event) {
         }
     }
     return true;
+}
+
+/**
+ * @brief Restore the idle thumb after the pointer exits the track.
+ */
+void ScrollBar::OnPointerLeave() noexcept {
+    if (std::exchange(thumb_hovered_, false) && thumb_hover_color_) {
+        Invalidate();
+    }
 }
 
 }

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Strings>
+  <Locale id="en" direction="ltr">
+    <String id="demo_title" value="NXR Desktop UI"/>
+    <String id="demo_heading" value="Desktop UI"/>
+    <String id="demo_close" value="Close"/>
+    <String id="demo_search_records" value="Search records"/>
+    <String id="demo_search" value="Search"/>
+    <String id="demo_last_row" value="Last row"/>
+    <String id="demo_input_modes" value="Text input modes"/>
+    <String id="demo_number" value="Number"/>
+    <String id="demo_password" value="Password"/>
+    <String id="demo_notes" value="Multiline notes"/>
+    <String id="demo_updates" value="Enable updates"/>
+    <String id="demo_notifications" value="Notifications"/>
+    <String id="demo_initial_status" value="10,000,000 virtual rows"/>
+    <String id="demo_record" value="  Record {number}"/>
+    <String id="demo_query" value="Query: {query}"/>
+  </Locale>
+  <Locale id="zh" direction="ltr">
+    <String id="demo_title" value="NXR 桌面界面"/>
+    <String id="demo_heading" value="桌面界面"/>
+    <String id="demo_close" value="关闭"/>
+    <String id="demo_search_records" value="搜索记录"/>
+    <String id="demo_search" value="搜索"/>
+    <String id="demo_last_row" value="最后一条"/>
+    <String id="demo_input_modes" value="输入方式"/>
+    <String id="demo_number" value="数字"/>
+    <String id="demo_password" value="密码"/>
+    <String id="demo_notes" value="多行备注"/>
+    <String id="demo_updates" value="启用更新"/>
+    <String id="demo_notifications" value="通知"/>
+    <String id="demo_initial_status" value="10,000,000 条虚拟记录"/>
+    <String id="demo_record" value="  记录 {number}"/>
+    <String id="demo_query" value="搜索词：{query}"/>
+  </Locale>
+</Strings>

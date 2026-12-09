@@ -102,6 +102,26 @@ private:
     bool OnPointer(const PointerEvent& event) override;
 
     /**
+     * @brief Use the desktop arrow over the track and thumb.
+     * @return Arrow cursor even inside editors or custom-cursor containers.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
+
+    /**
+     * @brief Keep the arrow for the duration of a scrollbar gesture.
+     * @param position Unused pointer position in local logical pixels.
+     * @param captured Whether the scrollbar owns the pointer.
+     * @return Arrow cursor.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept override;
+
+    /**
+     * @brief Restore resting artwork when the pointer leaves the track.
+     */
+    void OnPointerLeave() noexcept override;
+
+    /**
      * @brief Full scrollable extent in logical pixels.
      */
     double content_ = 0;
@@ -127,9 +147,24 @@ private:
     bool dragging_ = false;
 
     /**
+     * @brief Whether the pointer is over the interactive track.
+     */
+    bool thumb_hovered_ = false;
+
+    /**
      * @brief Themeable thumb color.
      */
     SkColor thumb_color_ = SkColorSetRGB(128, 137, 158);
+
+    /**
+     * @brief Optional thumb tint for a hovered track.
+     */
+    std::optional<SkColor> thumb_hover_color_;
+
+    /**
+     * @brief Optional thumb tint during captured dragging.
+     */
+    std::optional<SkColor> thumb_drag_color_;
 
     /**
      * @brief Themeable track color.

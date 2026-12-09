@@ -288,14 +288,6 @@ public:
     explicit Geometry(std::vector<LineSegment>&& segments);
 
     /**
-     * @brief Construct the shared segment buffer of a wide line from path points.
-     * @param points Positions and colors in local path order.
-     * @param topology Independent pairs, consecutive segments, or a closed path.
-     */
-    Geometry(std::span<const PointVertex> points, PrimitiveTopology topology);
-
-
-    /**
      * @brief Borrow immutable per-instance endpoint data.
      * @return Empty span for geometry using other native topologies.
      */

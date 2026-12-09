@@ -3,9 +3,11 @@
 XOS_COMPONENTS = {
     audio                     = true,
     barcode                   = true,
+    ["barcode-creator"]       = true,
     capture                   = true,
     clipboard                 = true,
     common                    = true,
+    comet                     = true,
     crypto                    = true,
     dll                       = true,
     hooker                    = true,
@@ -27,6 +29,7 @@ XOS_COMPONENTS = {
     ["net-icmp-tracer"]       = true,
     ["net-p2p"]               = true,
     ["net-proxy"]             = true,
+    onnx                      = true,
     os                        = true,
     platform                  = true,
     rof                       = true,
@@ -41,5 +44,6 @@ XOS_COMPONENTS = {
     usb                       = true,
     val                       = true,
     video                     = true,
+    xcom                      = true,
     zlib                      = true,
 }

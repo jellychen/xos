@@ -118,6 +118,40 @@ const examples = {
         // The initial controls.update() already rotates the authored eye by one stock tick.
         render: LampOrbit([0.35, 0.05, 0.35], "frame * Math.PI / 3600"),
     },
+    "gltf-dispersion": {
+        name: "webgl_loader_gltf_dispersion",
+        sha256: "6822f939b081ebb4a99d49c74491a5e56f19704046fc0270dbbc7feee276726a",
+        assets: [{
+            relative: "models/gltf/DispersionTest.glb", mime: "model/gltf-binary",
+            sha256: "bb7710e6eaeb1c81fc5f62000ed014689e4bd8ef300c3f9e3a08b2a6db821be7",
+        }],
+        addons: ["controls/OrbitControls.js", "environments/RoomEnvironment.js",
+            "loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js", "utils/SkeletonUtils.js"],
+        ready: "Boolean(renderer && scene.environment && scene.children.length)",
+        prepare: "",
+        // The page's controls are scoped to init(). Move the same camera around its zero target.
+        render: `
+            const angle = (frame - 1) * 0.0025;
+            camera.position.set(0.1 * Math.cos(angle) + 0.15 * Math.sin(angle), 0.05,
+                                0.15 * Math.cos(angle) - 0.1 * Math.sin(angle));
+            camera.lookAt(0, 0, 0);
+            render();
+        `,
+    },
+    "gltf-sheen": {
+        name: "webgl_loader_gltf_sheen",
+        sha256: "b4b191f40cfe8b327da443119d95aa1ea43d5a9aa5a1b389be9e87cca9981ee5",
+        assets: [{
+            relative: "models/gltf/SheenChair.glb", mime: "model/gltf-binary",
+            sha256: "07c80216eb5d57fc9d4148e1e14a69e19d3436eca1af33590d8d36c04957ffd4",
+        }],
+        addons: ["controls/OrbitControls.js", "environments/RoomEnvironment.js",
+            "libs/lil-gui.module.min.js", "loaders/GLTFLoader.js", "utils/BufferGeometryUtils.js",
+            "utils/SkeletonUtils.js"],
+        ready: "Boolean(scene?.environment && scene.getObjectByName('SheenChair_fabric'))",
+        prepare: "",
+        render: LampOrbit([-0.75, 0.7, 1.25], "(frame - 1) * 0.0025"),
+    },
     "instancing-dynamic": {
         name: "webgl_instancing_dynamic",
         sha256: "1bb7cdf50e4d63065ec00435aa3f912fbc6329ffdfa104118ca557cf91593d92",
@@ -172,6 +206,36 @@ const examples = {
                 "renderer.shadowMap.enabled = false;" : ""}`,
         render: "nxrTime = frame / 60; render();",
     },
+    "instancing-performance": {
+        name: "webgl_instancing_performance",
+        sha256: "241ca59d6decbeb027fb17a13a89b364c626141bbb18fabda594a832e7514e2d",
+        assets: [{
+            relative: "models/json/suzanne_buffergeometry.json", mime: "application/json",
+            sha256: "8aa6f692a08b2ec0991b7903914cfa3154e2f553a4ca72ca3fb5d7e6c16f839f",
+        }],
+        addons: ["libs/stats.module.js", "libs/lil-gui.module.min.js", "controls/OrbitControls.js",
+            "utils/BufferGeometryUtils.js"],
+        ready: "scene.children.some(child => child.isInstancedMesh && child.count === api.count)",
+        // Seed the page's placements and the original Quaternion.random without changing
+        // other library random consumers or swapping out the example's scene and renderer.
+        deterministicSource: source => source.replace("const randomizeMatrix =", `
+            let nxrRandomState = 0x4e585231;
+            const nxrRandom = () => {
+                nxrRandomState = (Math.imul(nxrRandomState, 1664525) + 1013904223) >>> 0;
+                return nxrRandomState / 4294967296;
+            };
+            const randomizeMatrix =`
+        ).replaceAll("Math.random()", "nxrRandom()").replace("quaternion.random();", `
+            const previousRandom = Math.random;
+            try { Math.random = nxrRandom; quaternion.random(); }
+            finally { Math.random = previousRandom; }`),
+        prepare: "controls.autoRotate = false; stats.update = () => {};",
+        render: `
+            const angle = -frame * (4 * Math.PI / 3600);
+            camera.position.set(30 * Math.sin(angle), 0, 30 * Math.cos(angle));
+            animate();
+        `,
+    },
     soldier: {
         name: "webgl_animation_skinning_blending",
         sha256: "f258936939ce2940dad1f8f21e6a9fba70edea5dd4a7327a51e93c77b113d8f8",
@@ -223,6 +287,28 @@ const examples = {
         `,
     },
 };
+
+/**
+ * @brief Resolve an official example option against the original-page registry.
+ * @param {string|undefined} option The first reference CLI option.
+ * @return {{kind: string, benchmark: boolean}|undefined} A registered fixture with its mode.
+ */
+export function ParseOfficialExampleFlag(option) {
+    if (!option?.startsWith("--official-")) return undefined;
+    const name = option.slice("--official-".length);
+    const benchmark = name.endsWith("-bench");
+    const kind = benchmark ? name.slice(0, -"-bench".length) : name;
+    return Object.hasOwn(examples, kind) ? { kind, benchmark } : undefined;
+}
+
+/**
+ * @brief Share the selected capture ticks with the pixel comparison.
+ * @param {string} kind Key of an example selected by ParseOfficialExampleFlag.
+ * @return {readonly number[]} One-based frame numbers in capture order.
+ */
+export function OfficialExampleFrames(kind) {
+    return examples[kind].frames ?? officialCaptureFrames;
+}
 
 /**
  * @brief Register the original page, modules and assets with its deterministic capture hook.
@@ -321,7 +407,8 @@ async function EnableLinearResolveDiagnostic(page) {
  * @return {Promise<object[]>} Zero captures for timing, or one RGB sheet of the requested poses.
  */
 export async function ReferenceOfficialFrames(page, kind, benchmark) {
-    const { name, frames = officialCaptureFrames } = examples[kind];
+    const { name } = examples[kind];
+    const frames = OfficialExampleFrames(kind);
     await page.setViewportSize({ width: 640, height: 432 });
     await page.goto(new URL(`/examples/${name}.html`, page.url()).href);
     await page.waitForFunction(() => window.nxrOfficialExample?.ready());

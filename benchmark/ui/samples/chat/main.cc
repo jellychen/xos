@@ -5,6 +5,8 @@
 
 #include "chat-demo.h"
 
+#include "../sample-assets.h"
+
 #include "ui/platform/application.h"
 #include "ui/platform/window-options.h"
 
@@ -175,6 +177,7 @@ int RunWindow(
 int main(int argc, char** argv) {
     try {
         using namespace XOS::UI::Sample;
+        const auto assets = ResolveSampleAssets(argv[0], "chat/assets", NXR_UI_CHAT_ASSETS);
         std::string_view locale = "zh-CN";
         if (argc >= 3 && std::string_view(argv[1]) == "--locale") {
             locale = argv[2];
@@ -200,7 +203,7 @@ int main(int argc, char** argv) {
             ++argv;
         }
         std::string error;
-        auto        demo = ChatDemo::Create(NXR_UI_CHAT_ASSETS, error, locale);
+        auto        demo = ChatDemo::Create(assets, error, locale);
         if (!demo) {
             std::cerr << error << '\n';
             return 1;

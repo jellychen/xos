@@ -334,8 +334,9 @@ auto connected = socket.ConnectAsync("wss://example.com/ws", {
 ```
 
 - `ConnectAsync`、`SendTextAsync`、`SendBinaryAsync`、`PingAsync` 和 `CloseAsync` 返回可选等待的 future。回调内可以提交异步操作。跨线程持有消息时，可以把所需字段复制到应用自己的消息队列。
+- 同一个客户端可以由多个线程同时发送文本和二进制消息，无需在调用方加锁。`ConnectAsync()` 或 `ConnectWithCallback()` 建立的连接使用 future 或回调发送接口。各线程提交的消息按入队顺序完整发送，提交时复制数据。`Disconnect()` 可以与发送并发调用，已绑定到旧连接的操作始终留在旧连接。销毁客户端前应保证各线程已退出对它的成员调用。
 - 使用 `ConnectAsync()` 且省略 `on_message_` 时，可以调用 `ReceiveAsync(timeout)` 或同步 `Receive(timeout)`。省略超时会使用 `receive_timeout_`。启用 `buffer_received_messages_` 后，可以先发送再读取，消息会在配置的队列条数和字节上限内按顺序缓存。缓冲超限时连接会报告 `BACKPRESSURE` 并关闭。关闭通知通过 `on_close_` 交付。
-- 收到关闭帧时，`on_close_` 会带上对端的关闭码和原因。连接失败或本地主动断开时，关闭事件可能没有关闭码。`Disconnect()` 可以取消正在握手的连接。
+- 收到关闭帧时，`on_close_` 会带上对端的关闭码和原因。连接失败或本地主动断开时，关闭事件可能没有关闭码。`CloseAsync()` 入队后，`IsOpen()` 返回 `false`，新发送会收到连接正在关闭的错误。`Disconnect()` 可以取消正在握手的连接。
 - 接收空闲达到 `receive_timeout_` 时会回调 `on_error_`，错误类型为 `Net::ErrorKind::TIMEOUT`，随后继续监听。收到帧分片时刷新空闲计时，消息组装完整后才交付。
 - `message_timeout_` 单独限制一条消息从首段数据到组装完成的时间，默认 30 秒，适用于同步和异步接收。期限到达时连接以 `TIMEOUT` 结束，并丢弃未完成的消息。普通的单次 `Receive(timeout)` 超时后，可以继续接收仍在组装期限内的消息。
 - 异步发送、Ping 和关闭从提交时计时，包含握手期间和发送队列里的等待。发送遇到背压时，接收和事件回调可以继续运行。
@@ -372,7 +373,7 @@ socket.Close();
 ```
 
 - 支持文本、二进制和分片消息。服务端 Ping 即使分多次到达，也会在完整接收后原样回复 Pong。`Ping()` 等待匹配的 Pong，期间收到的业务消息可以用后续 `Receive()` 读取。
-- 读和写可在不同线程进行。`Receive()` 与 `Ping()` 共用接收端。`Close()` 等待对端确认，超时会断开并报告错误。`Disconnect()` 会唤醒等待中的操作。另一个线程可用它取消正在等待的同步 `Connect()`，使该次调用报告 `CANCELLED`。取消后可立即在同一客户端重新连接。
+- `Connect()` 建立的连接允许多个线程调用 `SendText()` 和 `SendBinary()`。同一连接一次写一条完整消息，等待写锁计入发送超时。发送期间，调用方应保持输入有效且内容不变。读和写可在不同线程进行，`Receive()` 与 `Ping()` 共用接收端。`Close()` 等待对端确认，超时会断开并报告错误。`Disconnect()` 会唤醒等待中的操作。另一个线程可用它取消正在等待的同步 `Connect()`，使该次调用报告 `CANCELLED`。取消后可立即在同一客户端重新连接。
 - 接收或等待 Pong 超时后可继续使用连接。发送过程中超时会断开连接，避免继续使用可能已写入部分帧的连接。消息上限默认 8 MiB，可通过 `max_message_size_` 配置。
 - HTTP 通过 libcurl Multi 运行并发请求。WebSocket 基于 libcurl 的非阻塞收发和 `curl_multi_poll`，同步调用按各自超时等待完成。
 

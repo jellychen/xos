@@ -1,75 +1,34 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Theme>
-  <Resource name="color/shell" value="#F3F6FB" />
+  <Resource name="color/ink" value="#202229" />
   <Resource name="color/panel" value="#FFFFFF" />
-  <Resource name="color/stage" value="#ECF2FA" />
-  <Resource name="color/ink" value="#172236" />
-  <Resource name="color/muted" value="#4D5F7A" />
-  <Resource name="color/line" value="#D4DEED" />
-  <Resource name="color/accent" value="#275FC9" />
-  <Resource name="color/action" value="#234FA9" />
-  <Resource name="color/highlight" value="#DAE7FC" />
-  <Resource name="color/action-text" value="#FFFFFF" />
-  <Resource name="color/focus" value="#275FC9" />
+  <Resource name="color/line" value="#D4D7DF" />
   <Style name="Heading">
     <Item name="text-color" value="@color/ink" />
-    <Item name="font-size" value="16" />
-    <Item name="font-weight" value="650" />
+    <Item name="font-size" value="13" />
+    <Item name="font-weight" value="620" />
+  </Style>
+  <Style name="Caption">
+    <Item name="text-color" value="@color/muted" />
+    <Item name="font-size" value="11" />
+  </Style>
+  <Style name="FormRow">
+    <Item name="min-height" value="46" />
+    <Item name="padding-horizontal" value="14" />
+    <Item name="flex-direction" value="row" />
+    <Item name="align-items" value="center" />
+    <Item name="justify-content" value="space-between" />
+    <Item name="gap" value="10" />
   </Style>
   <Style name="Body">
     <Item name="text-color" value="@color/ink" />
-    <Item name="font-size" value="14" />
+    <Item name="font-size" value="12" />
   </Style>
   <Style name="Inset">
     <Item name="background" value="@color/panel" />
     <Item name="border-width" value="1" />
     <Item name="border-color" value="@color/line" />
-    <Item name="corner-radius" value="8" />
+    <Item name="corner-radius" value="9" />
     <Item name="clip-to-outline" value="true" />
-  </Style>
-  <Style name="Input">
-    <Item name="background" value="@color/panel" />
-    <Item name="border-width" value="1" />
-    <Item name="border-color" value="@color/line" />
-    <Item name="text-color" value="@color/ink" />
-    <Item name="placeholder-color" value="@color/muted" />
-    <Item name="accent-color" value="@color/focus" />
-    <Item name="outline-color" value="@color/focus" />
-    <Item name="text-vertical-align" value="center" />
-    <Item name="corner-radius" value="6" />
-  </Style>
-  <Style name="Action">
-    <Item name="button-color" value="@color/action" />
-    <Item name="text-color" value="@color/action-text" />
-    <Item name="font-size" value="14" />
-    <Item name="focus-ring-color" value="@color/focus" />
-  </Style>
-  <Style name="Secondary">
-    <Item name="button-color" value="@color/highlight" />
-    <Item name="text-color" value="@color/ink" />
-    <Item name="font-size" value="14" />
-    <Item name="focus-ring-color" value="@color/focus" />
-  </Style>
-  <Style name="DateInput">
-    <Item name="background" value="@color/panel" />
-    <Item name="border-color" value="@color/line" />
-    <Item name="text-color" value="@color/ink" />
-    <Item name="placeholder-color" value="@color/muted" />
-    <Item name="clear-color" value="@color/muted" />
-    <Item name="focus-ring-color" value="@color/focus" />
-    <Item name="calendar-background" value="@color/panel" />
-    <Item name="calendar-border-color" value="@color/line" />
-    <Item name="calendar-text-color" value="@color/ink" />
-    <Item name="calendar-muted-color" value="@color/muted" />
-    <Item name="calendar-accent-color" value="@color/action" />
-    <Item name="calendar-range-color" value="@color/highlight" />
-  </Style>
-  <Style name="Calendar">
-    <Item name="background" value="@color/panel" />
-    <Item name="border-color" value="@color/line" />
-    <Item name="border-width" value="1" />
-    <Item name="text-color" value="@color/ink" />
-    <Item name="muted-color" value="@color/muted" />
-    <Item name="accent-color" value="@color/action" />
   </Style>
 </Theme>

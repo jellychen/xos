@@ -38,6 +38,10 @@ local views = {
     label = {{basic .. "label"}},
     list_view = {{container .. "list-view", container .. "list-view-accessibility"}, {"scroll_bar"}},
     lottie = {{advanced .. "lottie", advanced .. "lottie-animation"}},
+    markdown_editor = {{advanced .. "markdown-editor"}, {"markdown_view", "sublime_editor"}},
+    markdown_view = {{advanced .. "markdown-view", advanced .. "markdown/markdown-parser"},
+        {"rich_text"}},
+    markdown_workspace = {{advanced .. "markdown-workspace"}, {"markdown_editor", "scroll_view"}},
     menu_window = {{container .. "menu-window", container .. "menu-item", container .. "menu-style"},
         {"label", "popup", "scroll_view"}},
     message_box = {{advanced .. "message-box", advanced .. "message-box-options"}, {"button", "dialog"}},
@@ -159,11 +163,17 @@ target("ui")
         add_headerfiles("(view/controller/advanced/rich-delta.h)",
             "(view/controller/advanced/rich-line-style.h)",
             "(view/controller/advanced/rich-document.h)",
+            "(view/controller/advanced/rich-text-layout-request.h)",
             "(view/controller/advanced/rich-text-run.h)",
             "(view/controller/advanced/rich-strings.h)", {prefixdir = "ui"})
     end
     if enabled.rich_text then
         add_files("builder/rich-text-xml.cc")
+    end
+    if enabled.markdown_view then
+        add_files("view/controller/advanced/markdown/md4c/md4c.c",
+            "view/controller/advanced/markdown/md4c/entity.c")
+        add_headerfiles("(view/controller/advanced/markdown/markdown-style.h)", {prefixdir = "ui"})
     end
     if enabled.list_view or enabled.text_field then
         add_files("view/container/list-row-heights.cc")
@@ -206,7 +216,7 @@ target("ui")
             add_rules("xos.ui.webview2-runtime")
         end
         add_syslinks("user32", "gdi32", "shcore", "imm32", "dxgi", "dwrite", "ole32", "windowscodecs",
-            "oleaut32", "uiautomationcore", "opengl32", "dcomp", {public = true})
+            "oleaut32", "uiautomationcore", "opengl32", "dcomp", "dwmapi", {public = true})
     elseif is_plat("linux") then
         add_rules("xos.ui.linux-glib")
         add_files("platform/backend/linux/*.cc|wpe-*.cc", "platform/backend/linux/x11/*.cc",

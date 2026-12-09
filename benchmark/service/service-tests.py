@@ -180,6 +180,45 @@ def check_ws(port: int, context: ssl.SSLContext | None = None, push_port: int = 
             assert stream.recv(1) == b""
 
 
+def check_shared_link(port: int, context: ssl.SSLContext | None = None) -> None:
+    """Exchange HTTP and then WebSocket messages over one TCP or TLS connection."""
+    request = b"GET /reusable HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    large_request = b"GET /reusable-large HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    upgrade = (
+        b"GET /echo HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
+        b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+        b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    for pipelined in (False, True):
+        with socket.create_connection(("127.0.0.1", port), timeout=4) as raw:
+            stream = context.wrap_socket(raw, server_hostname="localhost") if context else raw
+            with stream:
+                stream.sendall(large_request + upgrade if pipelined else request)
+                response = headers(stream)
+                assert response.startswith(b"HTTP/1.1 200 OK\r\n")
+                expected = b"z" * (256 * 1024) if pipelined else b"ready"
+                assert b"Connection: keep-alive\r\n" in response
+                assert exact(stream, len(expected)) == expected
+                if not pipelined:
+                    stream.sendall(request)
+                    assert headers(stream).startswith(b"HTTP/1.1 200 OK\r\n")
+                    assert exact(stream, 5) == b"ready"
+                    stream.sendall(upgrade)
+                assert headers(stream).startswith(b"HTTP/1.1 101 ")
+                stream.sendall(ws_frame(1, b"same link"))
+                assert exact(stream, 11) == b"\x81\x09same link"
+                stream.sendall(ws_frame(8, b"\x03\xe8"))
+                assert exact(stream, 4) == b"\x88\x02\x03\xe8"
+                assert stream.recv(1) == b""
+
+    with socket.create_connection(("127.0.0.1", port), timeout=4) as raw:
+        stream = context.wrap_socket(raw, server_hostname="localhost") if context else raw
+        with stream:
+            stream.sendall(request[:-2] + b"Connection: close\r\n\r\n" + upgrade)
+            assert b"Connection: close\r\n" in headers(stream)
+            assert exact(stream, 5) == b"ready" and stream.recv(1) == b""
+
+
 def check_status(port: int, path: str, expected: bytes) -> None:
     """Read the fixture's recorded callback state."""
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
@@ -447,13 +486,15 @@ def run(binary: str, mode: str, temporary: Path) -> None:
             ports = server.stdout.readline()
             assert ports, f"service fixture failed to start (status {server.poll()})"
             (http, ws, dns, ipv6, https, wss, smtp, imap, pop3, ntp, mqtt,
-             smtps, imaps, pop3s, ssh, sftp) = map(int, ports.split())
+             smtps, imaps, pop3s, ssh, sftp, http_only) = map(int, ports.split())
             with socket.create_connection(("127.0.0.1", http), timeout=4) as slow:
                 slow.sendall(b"GET / HTTP/1.1\r\nHost:")
                 check_http(http)
+                check_http(http_only)
                 check_concurrent_http(http)
                 check_recovery(http)
                 check_ws(http)
+                check_shared_link(http)
                 check_ws(ws, push_port=http)
                 check_ws(ws, handler_failure=True)
                 check_status(http, "/websocket-state", b"closed")
@@ -466,6 +507,7 @@ def run(binary: str, mode: str, temporary: Path) -> None:
                 if context:
                     check_http(https, context)
                     check_ws(https, context)
+                    check_shared_link(https, context)
                     check_ws(wss, context, push_port=http)
                 if test_ssh:
                     check_ssh(ssh, sftp, temporary)

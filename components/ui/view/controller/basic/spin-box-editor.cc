@@ -14,6 +14,8 @@ namespace XOS::UI::Detail {
  * @param owner Borrowed spin box.
  */
 SpinBoxEditor::SpinBoxEditor(SpinBox& owner) : owner_(&owner) {
+    SetBackground(SK_ColorTRANSPARENT);
+    SetAttribute("outline-width", "0");
 }
 
 /**
@@ -52,8 +54,12 @@ bool SpinBoxEditor::OnTextInput(const TextInputEvent& event) {
  */
 void SpinBoxEditor::OnFocusChanged(bool focused) {
     TextField::OnFocusChanged(focused);
-    if (!focused && owner_) {
-        owner_->CommitEditor();
+    if (owner_) {
+        owner_->editor_focused_ = focused;
+        owner_->Invalidate();
+        if (!focused) {
+            owner_->CommitEditor();
+        }
     }
 }
 

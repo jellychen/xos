@@ -1,17 +1,42 @@
 /**
  * @file emissive-lighting.h
- * @brief Packs uniform emissive triangles and rigid occluders for the diffuse gather.
+ * @brief Packs uniform emissive triangles and exact mesh occluders for world-space tracing.
  */
 
 #ifndef NXR_POSTPROCESS_EMISSIVE_LIGHTING_H
 #define NXR_POSTPROCESS_EMISSIVE_LIGHTING_H
 
 #include "../../adapter/draw.h"
+#include "../screen-space-indirect-light-options.h"
 
+#include <array>
 #include <span>
 #include <vector>
 
+namespace XOS::Nerion {
+class Scene;
+}
+
 namespace XOS::Nerion::Detail {
+
+class EmissiveLighting;
+class WorldOccluderPartitions;
+
+/**
+ * @brief Check whether the scene can supply world-space light without finding visible draws.
+ * @param scene Source scene, including published mesh materials and its material override.
+ * @return False only when the material scan can rule out every world-space emitter.
+ */
+[[nodiscard]] bool MayHaveWorldEmitters(const Scene& scene) noexcept;
+
+/**
+ * @brief Test whether two temporal updates use identical world lighting records.
+ * @param previous World lighting retained by the previous frame, or null.
+ * @param current World lighting captured for the current frame, or null.
+ * @return True when no emitter or blocker bytes changed.
+ */
+[[nodiscard]] bool SameWorldLighting(
+    const EmissiveLighting* previous, const EmissiveLighting* current) noexcept;
 
 /**
  * @brief Build a bounded world-space light and visibility list from the view's opaque draws.
@@ -20,16 +45,19 @@ class EmissiveLighting final {
 public:
 
     /**
-     * @brief Collect complete eligible emitters, then the rigid geometry used for visibility.
+     * @brief Collect eligible emitters, visibility geometry, and optional diffuse reflections.
+     * @param opaque Consecutive opaque draws in scene submission order.
+     * @param partitions Per-compositor cache for dense triangle ranges.
+     * @param indirect Diffuse settings for this View, or null to build only authored emitters.
      */
-    explicit EmissiveLighting(std::span<const Draw> opaque);
+    explicit EmissiveLighting(std::span<const Draw> opaque, WorldOccluderPartitions& partitions,
+        const ScreenSpaceIndirectLightOptions* indirect = nullptr);
 
     /**
-     * @brief Return whether this draw's emission is being integrated in world space.
+     * @brief Mark the integrated sources and split rigid batches only at source boundaries.
+     * @param opaque Mutable span of the same opaque packets passed to the constructor.
      */
-    [[nodiscard]] bool Contains(std::size_t draw) const noexcept {
-        return !packed_.empty() && emitter_draws_[draw] != 0;
-    }
+    void MarkSources(std::span<Draw> opaque) const noexcept;
 
     /**
      * @brief Borrow the GPU records. An empty list enables the screen-only path.
@@ -38,17 +66,30 @@ public:
         return packed_;
     }
 
+    /**
+     * @brief Borrow the emitter bounds, with the minimum's W lane indicating a nonempty list.
+     * @return Minimum and maximum world corners for rejecting whole ray segments.
+     */
+    [[nodiscard]] const std::array<glm::vec4, 2>& Bounds() const noexcept {
+        return bounds_;
+    }
+
 private:
 
     /**
-     * @brief Whether each draw in the opaque prefix participates as a world-space source.
+     * @brief Sorted offsets of opaque draws actually integrated as world-space sources.
      */
-    std::vector<unsigned char> emitter_draws_;
+    std::vector<std::size_t> emitter_draws_;
 
     /**
      * @brief Header, emitter triangles, visibility hierarchy and occluder triangles, in that order.
      */
     std::vector<glm::vec4> packed_;
+
+    /**
+     * @brief Enclosing box of the emissive triangles, excluding visibility-only blockers.
+     */
+    std::array<glm::vec4, 2> bounds_{};
 };
 
 }  // namespace XOS::Nerion::Detail

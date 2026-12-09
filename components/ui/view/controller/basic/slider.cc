@@ -5,10 +5,14 @@
 
 #include "slider.h"
 
+#include "attr/attributes.h"
+#include "platform/text-input-event.h"
+
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace XOS::UI {
@@ -19,6 +23,24 @@ namespace {
  */
 constexpr float kThumbRadius = 7;
 
+}
+
+/**
+ * @brief Accept theme properties for the slider's distinct thumb and focus ring.
+ * @param name Declarative property name.
+ * @param value Color value.
+ * @return True for a valid attribute.
+ */
+bool Slider::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "thumb-color" || name == "focus-ring-color") {
+        if (const auto color = Detail::ParseColor(value)) {
+            (name == "thumb-color" ? thumb_color_ : focus_color_) = *color;
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
+    return ProgressBar::SetAttribute(name, value);
 }
 
 /**
@@ -42,8 +64,45 @@ void Slider::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     ProgressBar::OnDraw(canvas, track);
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(GetProgressColor());
-    canvas.drawCircle(track.left() + track.width() * GetValue(), bounds.centerY(), radius, paint);
+    const auto fraction  = GetWritingDirection() == YGDirectionRTL ? 1 - GetValue() : GetValue();
+    const auto x         = track.left() + track.width() * fraction;
+    const auto halfWidth = radius * (dragging_ ? .77f : .65f);
+    const auto thumb =
+        SkRect::MakeXYWH(x - halfWidth, bounds.centerY() - radius, halfWidth * 2, radius * 2);
+    if (HasActiveKeyboardFocus()) {
+        paint.setColor(SkColorSetA(focus_color_, 60));
+        canvas.drawRoundRect(thumb.makeOutset(2, 2), radius, radius, paint);
+    }
+    paint.setColor(0x45000000);
+    canvas.drawRoundRect(thumb.makeOffset(0, .6f), radius, radius, paint);
+    paint.setColor(SkColorSetA(thumb_color_, IsEnabled() ? SkColorGetA(thumb_color_) : 140));
+    canvas.drawRoundRect(thumb, radius, radius, paint);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setColor(dragging_ ? 0xA0000000 : 0x64000000);
+    paint.setStrokeWidth(.75f);
+    canvas.drawRoundRect(thumb, radius, radius, paint);
+}
+
+/**
+ * @brief Advertise a draggable slider track.
+ * @return Open-hand cursor.
+ */
+CursorKind Slider::GetDefaultCursorKind() const noexcept {
+    return CursorKind::GRAB;
+}
+
+/**
+ * @brief Switch to a closed hand as soon as the slider is pressed.
+ * @param position Unused pointer position in local logical pixels.
+ * @param captured True when the slider owns the pointer.
+ * @return Open or closed hand, or AUTO when the gesture has ended.
+ */
+CursorKind Slider::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    static_cast<void>(position);
+    if (captured) {
+        return dragging_ ? CursorKind::GRABBING : CursorKind::AUTO;
+    }
+    return CursorKind::GRAB;
 }
 
 /**
@@ -52,36 +111,92 @@ void Slider::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
  * @return True if the slider consumed it.
  */
 bool Slider::OnPointer(const PointerEvent& event) {
-    if (event.type_ == PointerEvent::Type::SCROLL) {
+    using Type = PointerEvent::Type;
+    if (event.type_ == Type::SCROLL || event.type_ == Type::CONTEXT_MENU) {
         return false;
     }
-    if (event.type_ == PointerEvent::Type::DOWN) {
-        dragging_ = true;
+    const auto bounds    = GetBounds();
+    const auto radius    = std::min({kThumbRadius, bounds.width() / 2, bounds.height() / 2});
+    const auto available = bounds.width() - 2 * radius;
+    const bool rtl       = GetWritingDirection() == YGDirectionRTL;
+    if (event.type_ == Type::DOWN) {
+        dragging_            = true;
+        const auto x         = radius + available * (rtl ? 1 - GetValue() : GetValue());
+        const auto distance  = event.x_ - x;
+        const bool tookThumb = std::abs(distance) <= radius;
+        grab_                = tookThumb ? distance : 0;
+        Invalidate();
+        if (tookThumb) {
+            return true;
+        }
     }
     if (!dragging_) {
         return false;
     }
-    if (event.type_ == PointerEvent::Type::CANCEL) {
+    if (event.type_ == Type::CANCEL || event.type_ == Type::UP) {
         dragging_ = false;
-        return true;
-    }
-    if (event.type_ == PointerEvent::Type::UP) {
-        dragging_ = false;
-    }
-    const auto  bounds    = GetBounds();
-    const float radius    = std::min({kThumbRadius, bounds.width() / 2, bounds.height() / 2});
-    const auto  available = bounds.width() - 2 * radius;
-    if (available > 0) {
-        const auto previous = GetValue();
-        SetValue((event.x_ - radius) / available);
-        if (previous != GetValue()) {
-            const auto value = GetValue();
-            if (auto callback = changed_; EmitEvent("value-changed", value) && callback) {
-                (*callback)(value);
-            }
+        Invalidate();
+        if (event.type_ == Type::CANCEL) {
+            return true;
         }
     }
+    if (available > 0) {
+        const auto fraction = (event.x_ - grab_ - radius) / available;
+        SetValue(rtl ? 1 - fraction : fraction);
+    }
     return true;
+}
+
+/**
+ * @brief Handle physical arrow movement and normalized endpoints.
+ * @param event Portable command.
+ * @return True for supported slider keys.
+ */
+bool Slider::OnTextInput(const TextInputEvent& event) {
+    if (event.type_ != TextInputEvent::Type::COMMAND || !IsEnabled()) {
+        return false;
+    }
+    const float step = event.extend_ ? .1f : .01f;
+    const bool  rtl  = GetWritingDirection() == YGDirectionRTL;
+    switch (event.command_) {
+    case TextCommand::LEFT:  SetValue(GetValue() + (rtl ? step : -step)); break;
+    case TextCommand::RIGHT: SetValue(GetValue() + (rtl ? -step : step)); break;
+    case TextCommand::DOWN:  SetValue(GetValue() - step); break;
+    case TextCommand::UP:    SetValue(GetValue() + step); break;
+    case TextCommand::HOME:  SetValue(0); break;
+    case TextCommand::END:   SetValue(1); break;
+    default:                 return false;
+    }
+    return true;
+}
+
+/**
+ * @brief Include the slider in keyboard navigation.
+ * @return True for a slider.
+ */
+bool Slider::AcceptsFocus() const noexcept {
+    return true;
+}
+
+/**
+ * @brief Redraw the focus ring immediately when focus moves.
+ * @param focused Whether keyboard input targets the slider.
+ */
+void Slider::OnFocusChanged(bool focused) {
+    static_cast<void>(focused);
+    Invalidate();
+}
+
+/**
+ * @brief Deliver the slider's public value notification after its value is committed.
+ * @param value Current normalized value.
+ */
+void Slider::OnValueChanged(float value) {
+    const auto callback = changed_;
+    if ((callback || HasEventSubscriber("value-changed")) && EmitEvent("value-changed", value) &&
+        callback) {
+        (*callback)(value);
+    }
 }
 
 }

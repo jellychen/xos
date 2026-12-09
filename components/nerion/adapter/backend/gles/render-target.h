@@ -38,6 +38,11 @@ struct GlesRenderTarget {
     bool hdr_{};
 
     /**
+     * @brief Whether this color attachment is sampled through a fresh backdrop mip chain.
+     */
+    bool transmission_backdrop_{};
+
+    /**
      * @brief Depth renderbuffer allocated on first use by a scene pass.
      */
     GLuint depth_{};

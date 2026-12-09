@@ -10,14 +10,23 @@ if standalone then
     includes("../../common/xmake.lua")
 end
 
+includes("xmake.config.lua")
+local use = NXR_FEATURES
+local has_gltf = use.gltf or use.glb
 local tbb_root = get_config("tbb_root")
-local nerion_parallel = has_config("nerion_parallel")
+local wasi_target = is_plat("wasi") or get_config("target_os") == "wasi" or
+    table.contains(table.wrap(get_config("toolchain")), "wasi")
+local wasm_target = is_plat("wasm") or wasi_target
+local nerion_parallel = use.parallel and has_config("nerion_parallel") and not wasm_target
+local apple_gpu_target = is_plat("macosx", "iphoneos", "appletvos", "applexros")
+local apple_target = apple_gpu_target or is_plat("watchos")
+local windows_target = is_plat("windows", "mingw")
 local glm_root = get_config("glm_root")
 local stb_root = get_config("stb_root")
 local skia_root = get_config("skia_root")
-local has_skia = skia_root and skia_root ~= ""
+local has_skia = use.skia and skia_root and skia_root ~= ""
 local bullet_root = get_config("bullet_root")
-local has_bullet = has_config("bullet") or (bullet_root and bullet_root ~= "")
+local has_bullet = use.bullet and (has_config("bullet") or (bullet_root and bullet_root ~= ""))
 local angle_headers = get_config("angle_headers")
 local has_angle_headers = angle_headers and angle_headers ~= ""
 local gles_link = get_config("gles_link") or "auto"
@@ -59,7 +68,10 @@ target("nerion")
         "asset/ktx2/zstd-license.txt",
         {prefixdir = "share/nerion/licenses"})
     add_includedirs("../..", "..", {public = true})
-    add_headerfiles("(*.h)", "(core/*.h)", "(core/spatial/*.h)", "(view/*.h)",
+    add_headerfiles("(*.h)", "(tracer/tracer.h)", "(tracer/trace-options.h)",
+        "(tracer/trace-backend.h)", "(tracer/trace-result.h)", "(tracer/trace-backend-support.h)",
+        "(tracer/trace-device-info.h)", "(tracer/trace-capabilities.h)", "(tracer/trace-cancellation.h)",
+        "(tracer/trace-callbacks.h)", "(tracer/trace-progress.h)", "(tracer/trace-error.h)", "(tracer/trace-initialization.h)", "(core/*.h)", "(core/spatial/*.h)", "(view/*.h)",
         "(adapter/backend/backend.h)", "(compositor/frame-status.h)",
         "(adapter/backend/gles/gles-binding.h)",
         "(platform/*.h)", "(platform/apple/*.h)",
@@ -83,39 +95,127 @@ target("nerion")
         "(scene/cube-texture.h)",
         "(scene/cube-render-target.h)",
         "(scene/vertex.h)", "(scene/extrude-options.h)", {prefixdir = "nerion"})
+    for _, feature in ipairs({"gltf", "glb", "fbx", "obj", "gaussian", "draco", "meshopt",
+        "webp", "avif", "ktx2", "path_tracing"}) do
+        if not use[feature] then
+            add_defines("NXR_DISABLE_" .. feature:upper(), {public = true})
+        end
+    end
     add_files("isolated.cc", "core/spatial/*.cc", "platform/*.cc", "scene/*.cc",
         "view/*.cc", "compositor/*.cc", "adapter/*.cc",
-        "asset/*/*.cc", "utils/*.cc", "animation/*.cc", "scene/ibl/*.cc",
+        "asset/geometry/*.cc", "asset/image/*.cc", "asset/model/*.cc",
+        "utils/*.cc", "animation/*.cc", "scene/ibl/*.cc",
         "scene/camera/*.cc", "scene/light/*.cc", "scene/primitive/*.cc", "scene/query/*.cc",
         "scene/material/*.cc", "renderable/*.cc")
-    add_files("asset/ktx2/vendor/transcoder/basisu_transcoder.cc",
-        "asset/ktx2/vendor/zstd/zstddeclib.c")
-    -- Keep the bundled decoder symbols separate from any Draco library used by the host.
-    add_files("asset/draco/vendor/draco/**.cc", "asset/draco/primitive.cc", {
-        defines = "draco=XOS::Nerion::Detail::Draco",
-        sysincludedirs = path.join(os.scriptdir(), "asset/draco/vendor")
-    })
-    add_files("asset/webp/vendor/src/**.c")
-    add_sysincludedirs("asset/gltf/vendor", "asset/webp/vendor")
-    local avif_vendor = "asset/avif/vendor/"
-    local avif_include = path.join(os.scriptdir(), avif_vendor)
-    local avif_defines = {"AVIF_CODEC_DAV1D=1"}
-    if is_plat("macosx", "iphoneos") then
-        table.insert(avif_defines, "_DARWIN_C_SOURCE=1")
-    elseif is_plat("linux", "android") then
-        table.insert(avif_defines, "_POSIX_C_SOURCE=200809L")
-        add_syslinks("m", {public = true})
+    if use.path_tracing then
+        on_load(function (target)
+            target:add("includedirs", path.join(target:autogendir(), "tracer"))
+        end)
+        before_build(function (target)
+            local available = table.wrap(target:get("defines"))
+            local root = path.join(target:scriptdir(), "tracer", "backend")
+            local shaders = {
+                {"NXR_TRACER_HAS_METAL", "apple/trace-compute.metal", "kMetalComputeSource"},
+                {"NXR_TRACER_HAS_METAL", "apple/trace-raytracing.metal", "kMetalRayTracingSource"},
+                {"NXR_TRACER_HAS_METAL", "apple/path-trace.metal", "kMetalPathSource"},
+                {"NXR_TRACER_HAS_CUDA", "cuda/trace-compute.cu", "kCudaTraceSource"},
+                {"NXR_TRACER_HAS_CUDA", "cuda/path-trace.cu", "kCudaPathSource"},
+                {"NXR_TRACER_HAS_DIRECTX", "windows/trace-compute.hlsl", "kDirectXTraceSource"},
+                {"NXR_TRACER_HAS_DIRECTX", "windows/path-trace.hlsl", "kDirectXPathSource"},
+                {"NXR_TRACER_HAS_WEBGPU", "webassembly/trace-compute.wgsl", "kWebGpuTraceShader"},
+                {"NXR_TRACER_HAS_WEBGPU", "webassembly/path-trace.wgsl", "kWebGpuPathShader"}
+            }
+            local sources = {}
+            for _, shader in ipairs(shaders) do
+                if table.contains(available, shader[1]) then
+                    local source = io.readfile(path.join(root, shader[2]))
+                    table.insert(sources, 'inline constexpr char ' .. shader[3] ..
+                        '[] = R"nxr_shader(\n' .. source .. ')nxr_shader";\n')
+                end
+            end
+            if #sources ~= 0 then
+                local dir = path.join(target:autogendir(), "tracer")
+                local output = path.join(dir, "trace-shader-sources.h")
+                local content = "#pragma once\n\nnamespace XOS::Nerion::Detail {\n" ..
+                    table.concat(sources, "\n") .. "}  // namespace XOS::Nerion::Detail\n"
+                if not os.isfile(output) or io.readfile(output) ~= content then
+                    os.mkdir(dir)
+                    io.writefile(output, content)
+                end
+            end
+        end)
+        add_files("tracer/*.cc")
+        if wasm_target then
+            add_files("tracer/backend/webassembly/trace-platform.cc")
+            if not wasi_target then
+                add_cxxflags("-fexceptions", {force = true})
+                add_ldflags("-fexceptions", {force = true, public = true})
+            end
+            if not wasi_target and has_config("tracer_webgpu") then
+                add_files("tracer/backend/webassembly/webgpu-tracer.cc")
+                add_defines("NXR_TRACER_HAS_WEBGPU")
+                add_ldflags("-sASYNCIFY", "-sASYNCIFY_STACK_SIZE=131072",
+                    {force = true, public = true})
+            end
+        elseif apple_target then
+            add_files("tracer/backend/apple/trace-platform.cc")
+        elseif windows_target then
+            add_files("tracer/backend/windows/trace-platform.cc")
+        else
+            add_files("tracer/backend/posix/trace-platform.cc")
+        end
+    else
+        add_files("tracer/disabled/*.cc")
     end
-    -- Compile the portable decoder and the upstream image scaler into the same static archive.
-    add_files(avif_vendor .. "libavif/src/*.c", avif_vendor .. "libavif/third_party/libyuv/source/*.c",
-        avif_vendor .. "dav1d/src/*.c", avif_vendor .. "dav1d/bitdepth/*.c", {
-            defines = avif_defines,
-            sysincludedirs = {path.join(avif_include, "libavif/include"),
-                path.join(avif_include, "libavif/third_party/libyuv/include"),
-                path.join(avif_include, "dav1d"), path.join(avif_include, "dav1d/include")}
-        })
-    -- The wrappers compile each template separately with 8-bit and 16-bit sample storage.
-    remove_files(avif_vendor .. "dav1d/src/*_tmpl.c")
+    for _, format in ipairs({"fbx", "obj", "gaussian"}) do
+        if use[format] then
+            add_files("asset/" .. format .. "/*.cc")
+        end
+    end
+    if has_gltf then
+        add_files("asset/gltf/*.cc")
+        add_sysincludedirs("asset/gltf/vendor")
+        if use.meshopt then
+            add_files("asset/meshopt/*.cc")
+        end
+        if use.draco then
+            -- Keep the bundled decoder symbols separate from any Draco library used by the host.
+            add_files("asset/draco/vendor/draco/**.cc", "asset/draco/primitive.cc", {
+                defines = "draco=XOS::Nerion::Detail::Draco",
+                sysincludedirs = path.join(os.scriptdir(), "asset/draco/vendor")
+            })
+        end
+    end
+    if use.ktx2 then
+        add_files("asset/ktx2/decode.cc", "asset/ktx2/vendor/transcoder/basisu_transcoder.cc",
+            "asset/ktx2/vendor/zstd/zstddeclib.c")
+    end
+    if use.webp then
+        add_files("asset/webp/decode.cc", "asset/webp/vendor/src/**.c")
+        add_sysincludedirs("asset/webp/vendor")
+    end
+    if use.avif then
+        add_files("asset/avif/decode.cc")
+        local avif_vendor = "asset/avif/vendor/"
+        local avif_include = path.join(os.scriptdir(), avif_vendor)
+        local avif_defines = {"AVIF_CODEC_DAV1D=1"}
+        if is_plat("macosx", "iphoneos") then
+            table.insert(avif_defines, "_DARWIN_C_SOURCE=1")
+        elseif is_plat("linux", "android") then
+            table.insert(avif_defines, "_POSIX_C_SOURCE=200809L")
+            add_syslinks("m", {public = true})
+        end
+        -- Compile the portable decoder and the upstream image scaler into the same static archive.
+        add_files(avif_vendor .. "libavif/src/*.c", avif_vendor .. "libavif/third_party/libyuv/source/*.c",
+            avif_vendor .. "dav1d/src/*.c", avif_vendor .. "dav1d/bitdepth/*.c", {
+                defines = avif_defines,
+                sysincludedirs = {path.join(avif_include, "libavif/include"),
+                    path.join(avif_include, "libavif/third_party/libyuv/include"),
+                    path.join(avif_include, "dav1d"), path.join(avif_include, "dav1d/include")}
+            })
+        -- The wrappers compile each template separately with 8-bit and 16-bit sample storage.
+        remove_files(avif_vendor .. "dav1d/src/*_tmpl.c")
+    end
     add_headerfiles("(asset/model/*.h)",
         "(asset/gaussian/*.h)",
         "(asset/gltf/gltf-loader.h)", "(asset/gltf/gltf-asset.h)",
@@ -198,13 +298,64 @@ target("nerion")
     else
         add_packages("stb")
     end
-    if is_plat("macosx", "iphoneos") then
-        add_files("adapter/backend/metal/device.mm",
-            "adapter/backend/metal/mesh-stream.mm",
-            "platform/apple/surface.mm")
-        add_defines("NXR_HAS_METAL")
+    if use.path_tracing and windows_target then
+        add_defines("NXR_TRACER_HAS_DIRECTX", "NOMINMAX")
+        add_files("tracer/backend/windows/directx-tracer.cc")
+        add_syslinks("d3d11", "dxgi", {public = true})
+    end
+    local cuda_root = get_config("cuda_root") or ""
+    if cuda_root == "" then
+        cuda_root = os.getenv("CUDA_PATH") or os.getenv("CUDA_HOME") or ""
+        if cuda_root == "" and is_plat("linux") and os.host() == "linux" then
+            cuda_root = "/usr/local/cuda"
+        end
+    end
+    local cuda_target = (windows_target and is_arch("x64", "x86_64")) or
+        (is_plat("linux") and is_arch("x86_64", "x64", "aarch64", "arm64"))
+    if use.path_tracing and cuda_target and cuda_root ~= "" and
+        os.isfile(path.join(cuda_root, "include", "cuda.h")) and
+        os.isfile(path.join(cuda_root, "include", "nvrtc.h")) then
+        add_defines("NXR_TRACER_HAS_CUDA")
+        add_files("tracer/backend/cuda/cuda-tracer.cc", "tracer/backend/cuda/cuda-nvrtc.cc")
+        add_sysincludedirs(path.join(cuda_root, "include"))
+        if is_plat("linux") then
+            add_syslinks("dl", {public = true})
+            local cpu_dir = is_arch("aarch64", "arm64") and "aarch64-linux" or "x86_64-linux"
+            for _, dir in ipairs({
+                path.join(cuda_root, "lib64"), path.join(cuda_root, "targets", cpu_dir, "lib")
+            }) do
+                if os.isdir(dir) then
+                    add_rpathdirs(dir, {public = true})
+                end
+            end
+        end
+    end
+    local oidn_root = get_config("oidn_root")
+    if use.path_tracing and use.oidn and not wasm_target and oidn_root and oidn_root ~= "" then
+        add_defines("NXR_TRACER_HAS_OIDN")
+        add_sysincludedirs(path.join(oidn_root, "include"))
+        add_linkdirs(path.join(oidn_root, "lib"), {public = true})
+        add_links("OpenImageDenoise", {public = true})
+        if is_plat("macosx", "linux") then
+            add_rpathdirs(path.join(oidn_root, "lib"), {public = true})
+        end
+    end
+    if use.path_tracing and apple_gpu_target then
+        add_files("tracer/backend/apple/metal-tracer.mm")
+        add_defines("NXR_TRACER_HAS_METAL")
         add_mxflags("-fobjc-arc", {force = true})
-        add_frameworks("CoreFoundation", "Foundation", "Metal", "QuartzCore", {public = true})
+        add_frameworks("Foundation", "Metal", {public = true})
+    end
+    if is_plat("macosx", "iphoneos") then
+        add_files("platform/apple/surface.mm")
+        add_defines("NXR_HAS_APPLE_LAYER")
+        add_mxflags("-fobjc-arc", {force = true})
+        add_frameworks("CoreFoundation", "Foundation", "QuartzCore", {public = true})
+    end
+    if use.metal and is_plat("macosx", "iphoneos") then
+        add_files("adapter/backend/metal/device.mm", "adapter/backend/metal/mesh-stream.mm")
+        add_defines("NXR_HAS_METAL")
+        add_frameworks("Metal", {public = true})
         if has_skia then
             add_defines("SK_METAL")
             add_files("adapter/backend/metal/skia-context.mm")
@@ -214,7 +365,7 @@ target("nerion")
             end
         end
     end
-    if has_angle_headers or is_plat("android") then
+    if use.gles and (has_angle_headers or is_plat("android")) then
         if has_angle_headers then
             add_includedirs(angle_headers)
         end
@@ -243,25 +394,67 @@ target("nerion")
             add_syslinks("dl", {public = true})
         end
     end
-    if has_config("vulkan") then
-        local sdk = os.getenv("VULKAN_SDK") or ""
-        local headers = get_config("vulkan_headers") or ""
-        local library = get_config("vulkan_libdir") or ""
-        if headers == "" and sdk ~= "" then
-            headers = path.join(sdk, is_plat("windows") and "Include" or "include")
+    local sdk = os.getenv("VULKAN_SDK") or ""
+    local headers = get_config("vulkan_headers") or ""
+    local library = get_config("vulkan_libdir") or ""
+    if headers == "" and sdk ~= "" then
+        headers = path.join(sdk, windows_target and "Include" or "include")
+    end
+    if library == "" and sdk ~= "" then
+        library = path.join(sdk, windows_target and "Lib" or "lib")
+    end
+    local vulkan_option = get_config("vulkan")
+    local sdk_available = headers ~= "" and
+        os.isfile(path.join(headers, "vulkan", "vulkan.h")) and library ~= "" and
+        (os.isfile(path.join(library, "vulkan-1.lib")) or
+         os.isfile(path.join(library, "libvulkan.dylib")) or
+         os.isfile(path.join(library, "libvulkan.so")) or
+         os.isfile(path.join(library, "libvulkan-1.dll.a")))
+    local raster_vulkan = use.vulkan and
+        (vulkan_option == true or vulkan_option == "y" or
+         (vulkan_option == "detect" and sdk_available))
+    local trace_vulkan_option = get_config("tracer_vulkan")
+    local trace_headers = headers
+    if trace_headers == "" and is_plat(os.host()) and not windows_target then
+        for _, directory in ipairs({"/usr/include", "/usr/local/include", "/opt/homebrew/include",
+            "/usr/pkg/include"}) do
+            local core_header = path.join(directory, "vulkan", "vulkan_core.h")
+            if os.isfile(core_header) and
+                io.readfile(core_header):find("VK_KHR_ray_query", 1, true) then
+                trace_headers = directory
+                break
+            end
         end
-        if library == "" and sdk ~= "" then
-            library = path.join(sdk, is_plat("windows") and "Lib" or "lib")
-        end
+    end
+    local trace_vulkan = use.path_tracing and not wasm_target and
+        trace_vulkan_option ~= false and trace_vulkan_option ~= "n" and
+        (trace_vulkan_option == true or trace_vulkan_option == "y" or raster_vulkan or
+         os.isfile(path.join(trace_headers, "vulkan", "vulkan.h")) or is_plat("android"))
+    if trace_vulkan or raster_vulkan then
         if headers ~= "" then
             add_sysincludedirs(headers)
         end
         if library ~= "" then
-            add_linkdirs(library, {public = true})
+            if raster_vulkan then
+                add_linkdirs(library, {public = true})
+            end
             if is_plat("macosx", "linux") then
                 add_rpathdirs(library, {public = true})
             end
         end
+    end
+    if trace_vulkan then
+        if trace_headers ~= "" and trace_headers ~= headers then
+            add_sysincludedirs(trace_headers)
+        end
+        add_defines("NXR_TRACER_HAS_VULKAN")
+        add_files("tracer/backend/vulkan/vulkan-tracer.cc", "tracer/backend/vulkan/vulkan-trace-buffer.cc",
+            "tracer/backend/vulkan/vulkan-trace-api.cc")
+        if is_plat("linux", "android", "harmony") then
+            add_syslinks("dl", {public = true})
+        end
+    end
+    if raster_vulkan then
         add_defines("NXR_HAS_VULKAN")
         add_files("adapter/backend/vulkan/*.cc")
         if has_skia then
@@ -270,13 +463,18 @@ target("nerion")
             remove_files("adapter/backend/vulkan/skia-context.cc")
         end
         if is_plat("macosx", "iphoneos") then
+            add_files("platform/apple/vulkan-surface.cc")
             add_defines("VK_USE_PLATFORM_METAL_EXT")
-        elseif is_plat("windows") then
+        elseif windows_target then
+            add_files("platform/windows/vulkan-surface.cc")
             add_defines("NOMINMAX")
         elseif is_plat("android") then
+            add_files("platform/android/vulkan-surface.cc")
             add_defines("VK_USE_PLATFORM_ANDROID_KHR")
+        else
+            add_files("platform/headless/vulkan-surface.cc")
         end
-        add_links(is_plat("windows") and "vulkan-1" or "vulkan", {public = true})
+        add_links(windows_target and "vulkan-1" or "vulkan", {public = true})
     end
 target_end()
 

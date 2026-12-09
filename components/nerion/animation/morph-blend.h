@@ -38,8 +38,13 @@ struct MorphBlend {
      * @param sample Interpolated raw Morph weights in track order.
      * @param indices Keyed target indices, or empty for an ordered full track.
      * @param weight Positive action weight.
+     * @param additive True when the sampled influences are signed offsets.
      */
-    void Add(std::span<const float> sample, std::span<const std::size_t> indices, double weight);
+    void Add(
+        std::span<const float>       sample,
+        std::span<const std::size_t> indices,
+        double                       weight,
+        bool                         additive);
 
     /**
      * @brief Apply mixed influences and restore controls no longer owned by an action.

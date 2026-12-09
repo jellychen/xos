@@ -40,6 +40,22 @@ public:
     Listen(const Endpoint& endpoint, Detail::Listener&& listener, const TlsOptions* tls = nullptr);
 
     /**
+     * @brief Execute and validate a group of listener startups on this loop.
+     * @param starters One result-producing startup callback per listener.
+     * @return New listeners or the startup error and its index.
+     */
+    ListenBatchResult ListenAll(std::initializer_list<ListenerStarter> starters);
+
+    /**
+     * @brief Match a public result to its original loop.
+     * @param result Result returned by a Listen method.
+     * @return True when the result comes from this loop.
+     */
+    bool Owns(const ListenResult& result) const noexcept {
+        return result.loop_id_ == loop_id_;
+    }
+
+    /**
      * @brief Remove the listener, its datagram socket and all related sessions.
      * @param id Listener identity.
      * @return True if removed.
@@ -87,10 +103,28 @@ public:
 private:
 
     /**
+     * @brief Group currently recording listeners for rollback, or null.
+     */
+    std::vector<ListenResult>* startup_batch_ = nullptr;
+    /**
+     * @brief Loop identity used to reject handles from other loops.
+     */
+    const std::uintptr_t loop_id_;
+
+    /**
      * @brief Dispatch a completed accept, read, or write.
      * @param event Native result with owned received bytes.
      */
     void Dispatch(Detail::IoEvent& event);
+
+    /**
+     * @brief Consume a buffered HTTP request and any frames received during its upgrade.
+     * @param id Socket identity.
+     * @param client HTTP or WebSocket session.
+     * @param listener Owning application handlers.
+     */
+    void ProcessWeb(
+        std::uintptr_t id, Detail::Connection& client, const Detail::Listener& listener);
 
     /**
      * @brief Process HTTP bytes and transition to WebSocket mode when accepted.

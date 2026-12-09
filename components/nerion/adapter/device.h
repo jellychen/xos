@@ -81,6 +81,14 @@ public:
     }
 
     /**
+     * @brief Verify the offscreen graphics device is usable before the first frame.
+     * @details Backends that open their device during construction already satisfy this step.
+     * @throws std::runtime_error If the backend cannot initialize its graphics device.
+     */
+    virtual void InitializeOffscreen() {
+    }
+
+    /**
      * @brief Bind the surface owned by the host.
      */
     virtual void Attach(const Surface& surface) = 0;

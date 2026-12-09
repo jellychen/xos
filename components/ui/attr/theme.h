@@ -25,6 +25,11 @@ public:
     using Attributes = std::map<std::string, std::string, std::less<>>;
 
     /**
+     * @brief Compare resource and style definitions for a redundant theme switch.
+     */
+    bool operator==(const Theme&) const = default;
+
+    /**
      * @brief Register or replace a resource such as color/accent.
      * @param name Nonempty resource identifier with no leading at-sign.
      * @param value String value or reference to another theme resource.
@@ -69,6 +74,11 @@ private:
      * @brief Named attribute set inheriting an optional parent style.
      */
     struct Style {
+        /**
+         * @brief Compare inherited style definitions and their property values.
+         */
+        bool operator==(const Style&) const = default;
+
         /**
          * @brief Explicit attributes overriding the inherited style.
          */

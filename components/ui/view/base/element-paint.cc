@@ -81,18 +81,20 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
         canvas.translate(bounds_.left() + offset.x(), bounds_.top() + offset.y());
     }
     const auto local = SkRect::MakeWH(bounds_.width(), bounds_.height());
+    if (!outside && decoration_ && decoration_->backdrop_filter_) {
+        PaintBackdrop(canvas, local, opacity);
+    }
     if (opacity < 1) {
         auto layer = local;
-        if (decoration_ && SkColorGetA(decoration_->shadow_color_) != 0) {
-            const auto extent = std::ceil(decoration_->shadow_sigma_ * 3) + 1;
-            layer.join(local.makeOffset(decoration_->shadow_offset_).makeOutset(extent, extent));
+        if (decoration_ && decoration_->has_outer_shadows_) {
+            layer.join(GetOuterShadowBounds(local));
         }
         canvas.saveLayerAlphaf(&layer, opacity);
     }
-    if (decoration_) {
+    if (decoration_ && decoration_->has_outer_shadows_) {
         PaintShadow(canvas, local);
     }
-    if (!tile_cache_ || !PaintTiles(canvas, local)) {
+    if (!tile_cache_ || subtree_has_backdrop_ || !PaintTiles(canvas, local)) {
         PaintContents(canvas, local);
     }
 }
@@ -105,23 +107,27 @@ void Element::PaintAt(SkCanvas& canvas, SkPoint offset, const SkRect* parentClip
  * @pre The caller owns a canvas save scope or is recording a standalone picture.
  */
 void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<const SkRect> tiles) {
-    const bool rounded = clip_to_outline_ && corner_radius_ > 0;
+    const bool rounded = clip_to_outline_ && HasRoundedOutline();
     canvas.clipRect(local);
     if (canvas.isClipEmpty()) {
         return;
     }
     auto border   = GetPaintBorder();
-    border.color_ = GetPaintStateValue(&ElementStateStyle::border_color_).value_or(border.color_);
-    const bool framed =
-        border.paint_with_background_ && PaintFramedBackground(canvas, local, border);
+    border.color_ = GetPaintStateColor(&ElementStateStyle::border_color_).value_or(border.color_);
+    const bool inset = decoration_ && decoration_->has_inset_shadows_;
+    const bool framed = !inset && border.paint_with_background_ &&
+                        PaintFramedBackground(canvas, local, border);
     if (!framed && (SkColorGetA(background_) != 0 || decoration_ || state_styles_)) {
         PaintBackground(canvas, local);
+    }
+    if (inset) {
+        PaintInsetShadows(canvas, local);
     }
     const bool paintBorder = !framed && border.width_ > 0;
     if (!children_ && !paintBorder) {
         // The caller already restores the canvas after this leaf's final draw.
         if (rounded) {
-            canvas.clipRRect(SkRRect::MakeRectXY(local, corner_radius_, corner_radius_), true);
+            canvas.clipRRect(GetPaintOutline(local), true);
         }
         OnDraw(canvas, local);
         return;
@@ -131,7 +137,7 @@ void Element::PaintContents(SkCanvas& canvas, const SkRect& local, std::span<con
     {
         SkAutoCanvasRestore restoreClip(&canvas, rounded);
         if (rounded) {
-            canvas.clipRRect(SkRRect::MakeRectXY(local, corner_radius_, corner_radius_), true);
+            canvas.clipRRect(GetPaintOutline(local), true);
         }
         {
             SkAutoCanvasRestore restoreContent(&canvas, true);

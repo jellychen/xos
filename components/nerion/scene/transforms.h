@@ -52,6 +52,7 @@ struct SceneDrawRange {
  * @param nextLods This paint's staged selections.
  * @param coverageOnly Collect raster coverage without evaluating lights or sorting for blending.
  * @param background Optional sky packet whose projection is filled for this camera.
+ * @param traceCapture Capture world-space packets without raster passes or camera culling.
  * @return Camera draw count and optional transmission start. The output can also contain
  * standalone shadow caster packets beyond the camera range.
  */
@@ -72,7 +73,8 @@ struct SceneDrawRange {
     const LodHistory&            previousLods,
     LodHistory&                  nextLods,
     bool                         coverageOnly = false,
-    const Draw*                  background   = nullptr);
+    const Draw*                  background   = nullptr,
+    bool                         traceCapture = false);
 
 /**
  * @brief Builds a clip-space rectangle transform while preserving depth and the homogeneous

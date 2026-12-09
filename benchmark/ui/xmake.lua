@@ -21,6 +21,9 @@ if has_views("activity_indicator", "button", "check_box", "divider", "label",
         add_files("samples/main.cc")
         add_defines('NXR_UI_SAMPLE_DIRECTORY="' ..
             path.join(os.scriptdir(), "samples", "assets"):gsub("\\", "/") .. '"')
+        add_installfiles("samples/assets/(layout.xml)", "samples/assets/(theme.xml)",
+            "samples/assets/(demo-strings.xml)", "samples/assets/(*.svg)", "samples/assets/(pulse.json)",
+            {prefixdir = "share/nxr-ui/demo"})
     target_end()
 end
 
@@ -92,6 +95,12 @@ if all_views then
         add_files("samples/gallery/*.cc", "samples/design/png-proof.cc")
         add_defines('NXR_UI_GALLERY_DIRECTORY="' ..
             path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
+        add_installfiles("samples/gallery/(*.xml)", "samples/gallery/(*.svg)", "samples/gallery/(*.md)",
+            {prefixdir = "share/nxr-ui/gallery"})
+        add_installfiles("samples/gallery/(markdown-theme-pack/*.xml)",
+            {prefixdir = "share/nxr-ui/gallery"})
+        add_installfiles("samples/assets/(mark.svg)", "samples/assets/(pulse.json)",
+            {prefixdir = "share/nxr-ui/assets"})
         add_tests("gallery", {runargs = {"--check"}})
     target_end()
 end
@@ -122,6 +131,7 @@ if has_views("button", "image", "list_view", "svg", "text_field") then
         end
         add_defines('NXR_UI_CHAT_ASSETS="' ..
             path.join(os.scriptdir(), "samples", "chat", "assets"):gsub("\\", "/") .. '"')
+        add_installfiles("samples/chat/assets/(**)", {prefixdir = "share/nxr-ui/chat/assets"})
         add_tests("chat", {runargs = {"--check"}})
         add_tests("chat-stress", {runargs = {"--benchmark"}})
     target_end()
@@ -143,6 +153,10 @@ if all_views then
         add_deps("ui")
         add_files("tests/ui-tests.cc", "tests/dense-paint-benchmark.cc", "tests/list-height-benchmark.cc",
             "tests/large-editor-native.cc", "tests/native-web-view.cc")
+        add_defines('NXR_UI_MARKDOWN_SAMPLE_DIRECTORY="' ..
+            path.join(os.scriptdir(), "samples", "gallery"):gsub("\\", "/") .. '"')
+        add_installfiles("tests/(release-check.py)", "tests/(webview-release.py)",
+            {prefixdir = "share/nxr-ui/tests"})
         if is_plat("macosx") then
             add_files("tests/appkit-*.mm")
             add_mxflags("-fobjc-arc", {force = true})

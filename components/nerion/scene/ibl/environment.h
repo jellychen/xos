@@ -113,6 +113,13 @@ public:
         return atlas_;
     }
 
+    /**
+     * @brief Borrow the sharpest CPU-accessible radiance atlas.
+     * @param blurred Select the prefiltered atlas when a roughness band is needed.
+     * @return Shared texture, or an empty handle for a live GPU capture.
+     */
+    [[nodiscard]] const std::shared_ptr<const Texture>& RadianceAtlas(bool blurred) const noexcept;
+
 private:
 
     friend class CubeRenderTarget;

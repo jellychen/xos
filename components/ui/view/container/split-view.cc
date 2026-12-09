@@ -226,18 +226,47 @@ void SplitView::ResizeDivider(std::size_t index, const Divider& divider, float r
  */
 void SplitView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
     static_cast<void>(bounds);
+    const bool showFocus = focused_ && HasActiveWindow();
     SkPaint paint;
     auto    active = selected_;
-    if (focused_ && (!active || !FindDivider(*active))) {
+    if (showFocus && (!active || !FindDivider(*active))) {
         active = FindNextDivider(0);
     }
     for (std::size_t index = 0; index < GetChildren().size(); ++index) {
         if (const auto divider = FindDivider(index)) {
             paint.setColor(
-                index == active && (focused_ || dragging_) ? active_color_ : divider_color_);
+                index == active && (showFocus || dragging_) ? active_color_ : divider_color_);
             canvas.drawRect(divider->bounds_, paint);
         }
     }
+}
+
+/**
+ * @brief Enable region-aware cursor selection for this control.
+ * @return Default cursor for this control.
+ */
+CursorKind SplitView::GetDefaultCursorKind() const noexcept {
+    return CursorKind::ARROW;
+}
+
+/**
+ * @brief Match the cursor to the active area or retained gesture.
+ * @param position Pointer in local logical pixels.
+ * @param captured True while this control owns the gesture.
+ * @return Preferred native cursor, or AUTO outside the interactive area.
+ */
+CursorKind SplitView::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    const auto cursor = orientation_ == Orientation::HORIZONTAL ? CursorKind::COL_RESIZE
+                                                                : CursorKind::ROW_RESIZE;
+    if (captured) {
+        return dragging_ ? cursor : CursorKind::AUTO;
+    }
+    for (std::size_t index = 0; index < GetChildren().size(); ++index) {
+        if (GetDividerBounds(index).contains(position.x(), position.y())) {
+            return cursor;
+        }
+    }
+    return CursorKind::AUTO;
 }
 
 /**
@@ -322,7 +351,7 @@ bool SplitView::OnTextInput(const TextInputEvent& event) {
     if (event.type_ != TextInputEvent::Type::COMMAND) {
         return false;
     }
-    if (event.command_ == TextCommand::ACTIVATE) {
+    if (event.command_ == TextCommand::ACTIVATE || event.command_ == TextCommand::ENTER) {
         selected_ = FindNextDivider(selected_ ? *selected_ + 1 : 0);
         Invalidate();
         return selected_.has_value();

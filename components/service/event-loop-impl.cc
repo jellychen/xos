@@ -8,6 +8,7 @@
 #include "protocol/ntp/ntp.h"
 
 #include "common/functional/scope-exit.h"
+#include "common/strings/ascii.h"
 #include "common/strings/utf8.h"
 
 #include <algorithm>
@@ -35,6 +36,16 @@ constexpr std::size_t kSendLimit = 2 * 1024 * 1024;
 constexpr unsigned kPortAttempts = 16;
 
 /**
+ * @brief Distinguish listener handles even after an event loop has been destroyed.
+ * @return A nonzero identity for the new loop.
+ */
+std::uintptr_t NextLoopId() noexcept {
+    static std::atomic<std::uintptr_t> next{1};
+    const auto id = next.fetch_add(1, std::memory_order_relaxed);
+    return id == 0 ? next.fetch_add(1, std::memory_order_relaxed) : id;
+}
+
+/**
  * @brief Return total available bytes for the connection's pending output.
  * @param client Session with bounded output and in-flight writes.
  * @return Remaining output capacity in bytes.
@@ -52,7 +63,9 @@ std::size_t Available(const Detail::Connection& client) {
  * @param idleTimeout Duration without TCP transport progress before expiration.
  */
 EventLoop::Impl::Impl(std::size_t maxConnections, std::chrono::milliseconds idleTimeout)
-    : max_connections_(maxConnections), idle_timeout_(std::max(idleTimeout, idleTimeout.zero())) {
+    : loop_id_(NextLoopId()),
+      max_connections_(maxConnections),
+      idle_timeout_(std::max(idleTimeout, idleTimeout.zero())) {
     try {
         backend_ = Detail::CreateBackend();
         if (!backend_) {
@@ -80,7 +93,15 @@ ListenResult EventLoop::Impl::Listen(
     if (dispatching_) {
         return {0, 0, std::make_error_code(std::errc::device_or_resource_busy)};
     }
-    if (endpoint.address_.empty() || endpoint.address_.find('\0') != std::string_view::npos) {
+    auto bindEndpoint = endpoint;
+    auto& address = bindEndpoint.address_;
+    if (Common::EqualsIgnoreAsciiCase(address, "localhost")) {
+        address = "127.0.0.1";
+    } else if (address.size() > 2 && address.front() == '[' && address.back() == ']' &&
+               address.find(':') != address.npos) {
+        address = address.substr(1, address.size() - 2);
+    }
+    if (address.empty() || address.find('\0') != address.npos) {
         return {0, 0, std::make_error_code(std::errc::invalid_argument)};
     }
 
@@ -104,12 +125,12 @@ ListenResult EventLoop::Impl::Listen(
             datagrams_.erase(tcp);
             listeners_.erase(tcp);
         });
-        error = backend_->Bind(endpoint, listener.ntp_.has_value(), tcp, port);
+        error = backend_->Bind(bindEndpoint, listener.ntp_.has_value(), tcp, port);
         if (error) {
             return {0, 0, error};
         }
         if (listener.dns_) {
-            error = backend_->Bind({port, endpoint.address_}, true, udp, port);
+            error = backend_->Bind({port, address}, true, udp, port);
             if (error) {
                 if (error == std::errc::address_in_use || error == std::errc::permission_denied) {
                     continue;
@@ -130,8 +151,12 @@ ListenResult EventLoop::Impl::Listen(
         if ((error = backend_->Read(tcp))) {
             return {0, 0, error};
         }
+        const ListenResult result{tcp, port, {}, loop_id_};
+        if (startup_batch_) {
+            startup_batch_->push_back(result);
+        }
         rollback.Release();
-        return {tcp, port, {}};
+        return result;
     }
     return {0, 0, error};
 }
@@ -142,7 +167,7 @@ ListenResult EventLoop::Impl::Listen(
  * @return True when the listener existed and could be removed.
  */
 bool EventLoop::Impl::Close(std::uintptr_t id) noexcept {
-    if (dispatching_) {
+    if (dispatching_ || startup_batch_) {
         return false;
     }
     const auto listener = listeners_.find(id);
@@ -222,7 +247,7 @@ std::error_code EventLoop::Impl::Poll(std::chrono::milliseconds timeout) {
     if (start_error_) {
         return start_error_;
     }
-    if (dispatching_) {
+    if (dispatching_ || startup_batch_) {
         return std::make_error_code(std::errc::device_or_resource_busy);
     }
     dispatching_ = true;
@@ -296,7 +321,7 @@ std::error_code EventLoop::Impl::Run() {
     if (start_error_) {
         return start_error_;
     }
-    if (dispatching_ || running_) {
+    if (dispatching_ || running_ || startup_batch_) {
         return std::make_error_code(std::errc::device_or_resource_busy);
     }
     running_ = true;
@@ -422,6 +447,13 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
             if (client.ssh_ && !client.closing_) {
                 client.closing_ = client.ssh_->Process(client.input_, client.output_);
             }
+#if XOS_SERVICE_HTTP
+            if (listener.http_ && !client.closing_ && !client.upgraded_ &&
+                client.output_.empty() && !client.input_.empty()) {
+                // A pipelined request waits until the preceding response reaches the transport.
+                ProcessWeb(id, client, listener);
+            }
+#endif
         } else {
             client.reading_ = false;
             if (event.data_.empty()) {
@@ -495,14 +527,7 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
 #endif
                 } else {
 #if XOS_SERVICE_HTTP || XOS_SERVICE_WEBSOCKET
-                    if (!client.upgraded_) {
-                        ProcessHttp(id, client, listener);
-                    }
-#endif
-#if XOS_SERVICE_WEBSOCKET
-                    if (client.upgraded_ && !client.closing_) {
-                        ProcessWebSocket(id, client, listener.websocket_);
-                    }
+                    ProcessWeb(id, client, listener);
 #endif
                 }
                 client.closing_ = client.closing_ || peerClosed;
@@ -525,6 +550,24 @@ void EventLoop::Impl::Dispatch(Detail::IoEvent& event) {
 }
 
 #if XOS_SERVICE_HTTP || XOS_SERVICE_WEBSOCKET
+/**
+ * @brief Advance HTTP or dispatch WebSocket frames once the stream upgrades.
+ * @param id Socket identity.
+ * @param client HTTP or WebSocket session.
+ * @param listener Owning application handlers.
+ */
+void EventLoop::Impl::ProcessWeb(
+    std::uintptr_t id, Detail::Connection& client, const Detail::Listener& listener) {
+    if (!client.upgraded_) {
+        ProcessHttp(id, client, listener);
+    }
+#if XOS_SERVICE_WEBSOCKET
+    if (client.upgraded_ && !client.closing_) {
+        ProcessWebSocket(id, client, listener.websocket_);
+    }
+#endif
+}
+
 /**
  * @brief Complete the HTTP exchange or upgrade it in place.
  * @param id Stream identity.
@@ -578,16 +621,22 @@ void EventLoop::Impl::ProcessHttp(
         response         = {};
         response.status_ = 500;
     }
-    auto wire = Detail::SerializeHttp(response, request.method_ == "HEAD", request.version_);
+    bool keepAlive = response.keep_alive_ && request.version_ == "HTTP/1.1" &&
+                     request.method_ != "CONNECT" && !Detail::HasToken(request, "connection", "close");
+    const bool head = request.method_ == "HEAD";
+    auto wire = Detail::SerializeHttp(response, head, request.version_, keepAlive);
     if (wire.size() > Available(client)) {
         response         = {};
         response.status_ = 500;
-        wire             = Detail::SerializeHttp(response, false, request.version_);
+        keepAlive        = false;
+        wire             = Detail::SerializeHttp(response, head, request.version_);
     }
     client.output_.append(wire);
-    client.closing_ = true;
-    client.input_   = {};
-    client.http_    = {};
+    client.closing_ = !keepAlive;
+    if (client.closing_) {
+        client.input_ = {};
+    }
+    client.http_ = {};
 }
 #endif
 

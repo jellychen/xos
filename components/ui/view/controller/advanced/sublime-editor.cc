@@ -113,7 +113,7 @@ SublimeEditor::SublimeEditor() {
     static_cast<void>(SetMultiline(true));
     TextField::SetAttribute("max-length", "8388608");
     TextField::SetAttribute("font-family", kMonospace);
-    TextField::SetAttribute("font-size", "14");
+    TextField::SetAttribute("font-size", "13");
     TextField::SetAttribute("text-color", "#F8F8F2");
     TextField::SetAttribute("accent-color", "#B8B687");
     TextField::SetAttribute("outline-color", "#3B3E35");

@@ -73,6 +73,22 @@ struct Frame {
     }
 
     /**
+     * @brief Determine whether glass can filter the entire resolved opaque source in place.
+     * @param pass Draw pass consuming the linear backdrop.
+     * @return True when a separate mip-capable image already stores the exact view rectangle.
+     */
+    [[nodiscard]] bool SamplesResolvedTransmission(const DrawPass& pass) const noexcept {
+        // A target still receiving draws cannot serve as their sampled color source.
+        if (!pass.transmission_source_ || *pass.transmission_source_ == pass.target_ ||
+            pass.screen_lighting_) {
+            return false;
+        }
+        const auto& source = targets_[*pass.transmission_source_];
+        return source.transmission_backdrop_ &&
+               pass.clip_ == PixelRect{0, 0, source.size_.width_, source.size_.height_};
+    }
+
+    /**
      * @brief Transient color attachments shared by isolated groups, transitions and image effects.
      */
     std::vector<unsigned> post_process_scratch_;

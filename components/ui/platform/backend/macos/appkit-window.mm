@@ -163,9 +163,9 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
     case kVK_End:              return TextCommand::END;
     case kVK_Escape:           return TextCommand::ESCAPE;
     case kVK_Tab:              return TextCommand::TAB;
-    case kVK_Space:
+    case kVK_Space:            return TextCommand::ACTIVATE;
     case kVK_Return:
-    case kVK_ANSI_KeypadEnter: return TextCommand::ACTIVATE;
+    case kVK_ANSI_KeypadEnter: return TextCommand::ENTER;
     }
     return {};
 }
@@ -312,6 +312,27 @@ std::optional<TextCommand> GetControlCommand(unsigned short keyCode) {
 - (void)updateLayer {
     if (owner_) {
         owner_->OnPaint();
+    }
+}
+
+/**
+ * @brief Follow the owning window's light, dark or contrast appearance.
+ */
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    if (owner_) {
+        owner_->OnAppearanceChanged();
+    }
+}
+
+/**
+ * @brief Refresh appearance for changes that may keep the same color scheme.
+ * @param notification System color or accessibility display notification.
+ */
+- (void)systemColorsChanged:(NSNotification*)notification {
+    static_cast<void>(notification);
+    if (owner_) {
+        owner_->OnAppearanceChanged();
     }
 }
 
@@ -864,12 +885,44 @@ CVReturn OnCoreVideoTick(
 }
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Install an AppKit material behind the layer that carries Skia content.
+ * @param window Native window retaining its existing chrome.
+ * @param foreground Layer-backed rendering and responder view.
+ * @param backdrop Role used to select AppKit's semantic material.
+ * @return Native material role accepted for this window.
+ */
+WindowBackdrop InstallBackdrop(NSWindow* window, NSView* foreground, WindowBackdrop backdrop) {
+    if (backdrop == WindowBackdrop::NONE) {
+        window.contentView = foreground;
+        return WindowBackdrop::NONE;
+    }
+    auto* effect = [[NSVisualEffectView alloc] initWithFrame:foreground.frame];
+    effect.material = NSVisualEffectMaterialUnderWindowBackground;
+    if (backdrop == WindowBackdrop::SIDEBAR) {
+        effect.material = NSVisualEffectMaterialSidebar;
+    } else if (backdrop == WindowBackdrop::TRANSIENT) {
+        effect.material = NSVisualEffectMaterialPopover;
+    }
+    effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    effect.state = NSVisualEffectStateFollowsWindowActiveState;
+    foreground.frame = effect.bounds;
+    foreground.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [effect addSubview:foreground];
+    window.contentView = effect;
+    return backdrop;
+}
+
+}
 
 /**
  * @brief Create a layer-backed client area and show the new window.
  * @param options Initial window configuration.
  */
-AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
+AppKitWindow::AppKitWindow(const WindowOptions& options)
+    : Window(options, options.popup_placement_.has_value()) {
     SetNativeKeyboardFocus(false);
     const bool        borderless = options.borderless_ || options.layered_;
     NSWindowStyleMask style =
@@ -916,9 +969,10 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     window_.alphaValue = 0;
     if (borderless) {
         // Adding NSWindowStyleMaskResizable can enable AppKit's system outline and shadow.
-        window_.hasShadow = NO;
+        window_.hasShadow = options.popup_placement_.has_value() ||
+                            options.backdrop_ != WindowBackdrop::NONE;
     }
-    if (options.layered_) {
+    if (options.layered_ || options.popup_placement_ || options.backdrop_ != WindowBackdrop::NONE) {
         // Keep the window server's background clear so the client alpha reaches the desktop.
         window_.backgroundColor = NSColor.clearColor;
         window_.opaque          = NO;
@@ -940,7 +994,7 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     window_.releasedWhenClosed = NO;
     auto* view                 = [[NXRDesktopView alloc] initWithFrame:window_.contentView.bounds];
     if (GetRequestedRenderMode() == RenderMode::GPU) {
-        metal_ = std::make_unique<MetalRenderer>(!options.layered_);
+        metal_ = std::make_unique<MetalRenderer>(window_.opaque);
         if (!metal_->IsValid()) {
             metal_.reset();
         }
@@ -951,7 +1005,18 @@ AppKitWindow::AppKitWindow(const WindowOptions& options) : Window(options) {
     view->owner_                = this;
     view.wantsLayer             = YES;
     view.layerContentsPlacement = NSViewLayerContentsPlacementScaleAxesIndependently;
-    window_.contentView         = view;
+    content_view_               = view;
+    SetNativeBackdrop(InstallBackdrop(window_, view, options.backdrop_));
+    [NSNotificationCenter.defaultCenter addObserver:view
+                                           selector:@selector(systemColorsChanged:)
+                                               name:NSSystemColorsDidChangeNotification
+                                             object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserver:view
+           selector:@selector(systemColorsChanged:)
+               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+             object:nil];
+    OnAppearanceChanged();
     if (metal_) {
         metal_->Attach(view.layer);
     }
@@ -1016,12 +1081,12 @@ bool AppKitWindow::SupportsNativeToolPopup() const noexcept {
  */
 bool AppKitWindow::PositionNativeToolPopup(Window& owner, const ToolPopupPlacement& placement) {
     auto* parent = dynamic_cast<AppKitWindow*>(&owner);
-    if (!window_ || !parent || !parent->window_.contentView) {
+    if (!window_ || !parent || !parent->content_view_) {
         return false;
     }
     const auto rect       = placement.anchor_;
     const auto logical    = NSMakeRect(rect.left(), rect.top(), rect.width(), rect.height());
-    const auto base       = [parent->window_.contentView convertRect:logical toView:nil];
+    const auto base       = [parent->content_view_ convertRect:logical toView:nil];
     const auto screenRect = [parent->window_ convertRectToScreen:base];
     NSScreen*  screen     = parent->window_.screen;
     const auto midpoint   = NSMakePoint(NSMidX(screenRect), NSMidY(screenRect));
@@ -1082,7 +1147,7 @@ void AppKitWindow::ApplyCurrentCursor() {
  * @return True when handled by the client or consumed as stale native input.
  */
 bool AppKitWindow::ForwardTextInput(const TextInputEvent& event) {
-    auto* view = static_cast<NXRDesktopView*>(window_.contentView);
+    auto* view = static_cast<NXRDesktopView*>(content_view_);
     // Responder commands can arrive after blur even when no IME callback batch is active.
     if (!window_.keyWindow || discarding_composition_ ||
         (view && view->interpreting_session_ && view->interpreting_session_ != editor_session_)) {
@@ -1106,7 +1171,7 @@ bool AppKitWindow::ForwardKeyInput(const KeyEvent& event) {
  * @return Portable editor snapshot.
  */
 TextInputState AppKitWindow::GetEditorState(TextInputQuery query) const {
-    auto* view = static_cast<NXRDesktopView*>(window_.contentView);
+    auto* view = static_cast<NXRDesktopView*>(content_view_);
     if (!editor_session_ || !window_.keyWindow || discarding_composition_ ||
         (view && view->interpreting_session_ && view->interpreting_session_ != editor_session_)) {
         return {};
@@ -1119,14 +1184,35 @@ TextInputState AppKitWindow::GetEditorState(TextInputQuery query) const {
 }
 
 /**
- * @brief Keep the platform window's input policy synchronized with its active modal child.
- * @param blocked True to disable native input.
+ * @brief Consume native input addressed to a blocked window after AppKit hit testing.
+ * @param blocked True while an active modal owns the window's input.
  */
 void AppKitWindow::UpdateNativeInputBlocked(bool blocked) {
-    window_.ignoresMouseEvents = blocked;
-    if (blocked) {
-        CancelTextComposition();
+    if (!blocked) {
+        if (modal_input_monitor_) {
+            [NSEvent removeMonitor:modal_input_monitor_];
+            modal_input_monitor_ = nil;
+        }
+        return;
     }
+    if (window_ && !modal_input_monitor_) {
+        // Keep the native window in hit testing. An ignored window sends the click to whatever
+        // is underneath it, including windows from other applications.
+        constexpr NSEventMask kInput =
+            NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged |
+            NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged |
+            NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged |
+            NSEventMaskScrollWheel | NSEventMaskGesture | NSEventMaskMagnify |
+            NSEventMaskRotate | NSEventMaskSwipe | NSEventMaskPressure | NSEventMaskKeyDown |
+            NSEventMaskKeyUp | NSEventMaskFlagsChanged;
+        __weak NSWindow* guarded = window_;
+        modal_input_monitor_ = [NSEvent addLocalMonitorForEventsMatchingMask:kInput
+           handler:^NSEvent*(NSEvent* event) {
+             NSWindow* window = guarded;
+             return window && event.window == window ? nil : event;
+           }];
+    }
+    CancelTextComposition();
 }
 
 /**
@@ -1182,10 +1268,10 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
         // Cocoa can synchronously call this view while dismissing the previous conversion.
         discarding_composition_ = true;
         const XOS::Common::ScopeExit finish([this]() noexcept { discarding_composition_ = false; });
-        [window_.contentView.inputContext discardMarkedText];
+        [content_view_.inputContext discardMarkedText];
     }
     if (editor_session_ && !discarding_composition_) {
-        [window_.contentView.inputContext invalidateCharacterCoordinates];
+        [content_view_.inputContext invalidateCharacterCoordinates];
     }
 }
 
@@ -1193,13 +1279,54 @@ void AppKitWindow::UpdateNativeTextInput(const TextInputState& state) {
  * @brief Resize the native backing and invalidate the view at the new geometry.
  */
 void AppKitWindow::OnGeometryChanged() noexcept {
-    auto* view = window_.contentView;
+    auto* view = content_view_;
     if (metal_) {
         // The compositor may show the old drawable while this resize waits for updateLayer.
         metal_->UpdateGeometry(GetNativeMetrics(), view.bounds);
     }
     RequestGeometryFrame();
     [view setNeedsDisplay:YES];
+}
+
+/**
+ * @brief Resolve semantic AppKit colors to the same sRGB space used by Skia.
+ */
+void AppKitWindow::OnAppearanceChanged() noexcept {
+    if (@available(macOS 10.14, *)) {
+        NSAppearance* appearance = content_view_.effectiveAppearance;
+        const auto    name       = [appearance bestMatchFromAppearancesWithNames:@[
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua,
+            NSAppearanceNameAccessibilityHighContrastAqua,
+            NSAppearanceNameAccessibilityHighContrastDarkAqua
+        ]];
+        const bool    dark       = [name isEqualToString:NSAppearanceNameDarkAqua] ||
+                          [name isEqualToString:NSAppearanceNameAccessibilityHighContrastDarkAqua];
+        const bool contrast =
+            [name isEqualToString:NSAppearanceNameAccessibilityHighContrastAqua] ||
+            [name isEqualToString:NSAppearanceNameAccessibilityHighContrastDarkAqua];
+        WindowAppearance resolved{
+            .dark_               = dark,
+            .increased_contrast_ = contrast,
+            .reduced_motion_ = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion};
+        if (@available(macOS 11.0, *)) {
+            __block NSColor* accent = nil;
+            [appearance performAsCurrentDrawingAppearance:^{
+              accent =
+                  [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            }];
+            if (accent) {
+                const auto channel = [](CGFloat value) {
+                    return std::lround(std::clamp(value, CGFloat{0}, CGFloat{1}) * 255);
+                };
+                resolved.accent_ = SkColorSetRGB(
+                    channel(accent.redComponent),
+                    channel(accent.greenComponent),
+                    channel(accent.blueComponent));
+            }
+        }
+        SetNativeAppearance(resolved);
+    }
 }
 
 /**
@@ -1247,7 +1374,7 @@ void AppKitWindow::OnPaint() noexcept {
 void AppKitWindow::ScheduleNativePaint() {
     // AppKit can call updateLayer while the NSWindow is still being constructed.
     initial_paint_requested_ = true;
-    auto* view               = window_.contentView;
+    auto* view               = content_view_;
     [view setNeedsDisplay:YES];
     [view displayIfNeeded];
 }
@@ -1271,7 +1398,7 @@ void AppKitWindow::OnKeyboardFocusChanged(bool focused) {
  * @brief Notify assistive clients after the focused Skia control has changed.
  */
 void AppKitWindow::OnAccessibilityFocusChanged() {
-    auto* view = static_cast<NXRDesktopView*>(window_.contentView);
+    auto* view = static_cast<NXRDesktopView*>(content_view_);
     if (view && window_.keyWindow) {
         const auto* adapter = view->accessibility_.get();
         id focused = adapter ? [view accessibilityFocusedUIElement] : nil;
@@ -1283,7 +1410,7 @@ void AppKitWindow::OnAccessibilityFocusChanged() {
  * @brief Notify assistive clients that the committed scene has changed.
  */
 void AppKitWindow::OnAccessibilityTreeChanged() noexcept {
-    if (auto* view = window_.contentView) {
+    if (auto* view = content_view_) {
         NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
     }
 }
@@ -1357,7 +1484,7 @@ WindowMetrics AppKitWindow::GetNativeMetrics() const noexcept {
         return {};
     }
 
-    auto*      view    = window_.contentView;
+    auto*      view    = content_view_;
     const auto backing = [view convertRectToBacking:view.bounds];
     float      refresh = 0;
     if (@available(macOS 12, *)) {
@@ -1387,7 +1514,7 @@ bool AppKitWindow::ArmVSync() {
         // outstanding tick survives focus transfers without a worker-thread relaying it.
         if (display_link_screen_ != screen) {
             [display_link_ invalidate];
-            display_link_        = [screen displayLinkWithTarget:window_.contentView
+            display_link_        = [screen displayLinkWithTarget:content_view_
                                                  selector:@selector(DisplayTick:)];
             display_link_screen_ = display_link_ ? screen : nil;
             if (display_link_) {
@@ -1412,7 +1539,7 @@ bool AppKitWindow::ArmVSync() {
             return false;
         }
         CVDisplayLinkSetOutputCallback(
-            video_display_link_, OnCoreVideoTick, (__bridge void*)window_.contentView);
+            video_display_link_, OnCoreVideoTick, (__bridge void*)content_view_);
     }
     const auto id = display.unsignedIntValue;
     if (CVDisplayLinkGetCurrentCGDisplay(video_display_link_) != id &&
@@ -1441,7 +1568,7 @@ bool AppKitWindow::HasNativeVSync() const noexcept {
 sk_sp<SkSurface> AppKitWindow::AcquireFrameSurface(WindowMetrics metrics) {
     if (metal_) {
         if (metal_->IsValid()) {
-            if (auto surface = metal_->Acquire(metrics, window_.contentView.bounds)) {
+            if (auto surface = metal_->Acquire(metrics, content_view_.bounds)) {
                 return surface;
             }
             if (metal_->IsValid()) {
@@ -1521,6 +1648,9 @@ void AppKitWindow::RevealFirstFrame(WindowMetrics metrics) noexcept {
     }
     first_frame_revealed_ = true;
     window_.alphaValue    = 1;
+    if (!window_.opaque && window_.hasShadow) {
+        [window_ invalidateShadow];
+    }
 }
 
 /**
@@ -1530,7 +1660,7 @@ void AppKitWindow::RevealFirstFrame(WindowMetrics metrics) noexcept {
  */
 bool AppKitWindow::Present(const SkPixmap& pixels) {
     @autoreleasepool {
-        auto* layer = window_.contentView.layer;
+        auto* layer = content_view_.layer;
         if (!layer || !raster_) {
             return false;
         }
@@ -1575,6 +1705,9 @@ void AppKitWindow::DestroyNative() noexcept {
     if (!window_) {
         return;
     }
+    NSWindow* parent = window_.parentWindow;
+    const bool restoreOwnerFocus = IsModal() && window_.keyWindow && NSApp.active;
+    UpdateNativeInputBlocked(false);
     if (@available(macOS 14, *)) {
         [display_link_ invalidate];
     }
@@ -1585,13 +1718,24 @@ void AppKitWindow::DestroyNative() noexcept {
         CVDisplayLinkRelease(video_display_link_);
         video_display_link_ = nullptr;
     }
-    auto* view       = static_cast<NXRDesktopView*>(window_.contentView);
-    view->owner_     = nullptr;
+    auto* view   = static_cast<NXRDesktopView*>(content_view_);
+    view->owner_ = nullptr;
+    [NSNotificationCenter.defaultCenter removeObserver:view];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:view];
     window_.delegate = nil;
-    [window_.parentWindow removeChildWindow:window_];
+    [parent removeChildWindow:window_];
     [window_ close];
+    if (restoreOwnerFocus && NSApp.active && parent.visible) {
+        auto* ownerView = static_cast<NXRDesktopView*>(parent.delegate);
+        auto* owner = ownerView ? ownerView->owner_ : nullptr;
+        // A close observer can open another modal. Leave its keyboard ownership intact.
+        if (owner && !owner->IsClosed() && !owner->IsInputBlocked()) {
+            [parent makeKeyWindow];
+        }
+    }
     metal_.reset();
     raster_.reset();
+    content_view_ = nil;
     window_ = nil;
 }
 

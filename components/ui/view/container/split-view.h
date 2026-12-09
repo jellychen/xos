@@ -148,6 +148,21 @@ private:
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
 
     /**
+     * @brief Report the default cursor used to enable region-specific hit testing.
+     * @return The component's default native cursor.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
+
+    /**
+     * @brief Match the cursor to the interactive region and its current gesture.
+     * @param position Pointer in local logical pixels.
+     * @param captured True during a captured press or drag.
+     * @return Native cursor, or AUTO to inherit outside the active region.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept override;
+
+    /**
      * @brief Track one divider gesture with pointer capture.
      * @param event Pointer action in splitter coordinates.
      * @return True when the splitter consumed the gesture.

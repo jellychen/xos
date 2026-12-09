@@ -40,7 +40,7 @@ void main() {
 #else
     vec4 color = vec4(1.0);
 #endif
-    NxrInstanceMorph(start, uint(gl_VertexIndex), (drawParameters.offsets.w & 1u) != 0u,
+    NxrInstanceMorph(start, uint(gl_VertexIndex), drawParameters.offsets.w,
                      displaced, normal, tangent, color);
     gl_Position = transform * vec4(displaced, 1.0);
     interpolatedColor = color * NxrInstanceTint(start, drawParameters.offsets.w);

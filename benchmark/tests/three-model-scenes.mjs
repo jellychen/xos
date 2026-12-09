@@ -307,8 +307,9 @@ export async function CaptureGltfMaterialVariants() {
 
 /**
  * @brief Render the same joint and Morph target under Three.js weighted actions and crossfade.
+ * @param {boolean} additive Capture the isolated additive-layer sequence when true.
  */
-export async function CaptureAnimationBlend() {
+async function CaptureAnimationLayers(additive) {
     const gltf = await new GLTFLoader().loadAsync("/model.glb");
     const mesh = gltf.scene.getObjectByName("Deformed");
     if (!mesh?.isSkinnedMesh || mesh.morphTargetInfluences?.length !== 1) {
@@ -316,6 +317,8 @@ export async function CaptureAnimationBlend() {
     }
     const camera = new THREE.OrthographicCamera(-2, 2, 1.5, -1.5, 0.1, 16);
     camera.position.z = 4;
+    // Match the native subpixel camera offset used to avoid a raster rule tie at 90 degrees.
+    if (additive) camera.position.y = 1 / 256;
     const renderer = new THREE.WebGLRenderer({ antialias: false });
     const target = new THREE.WebGLRenderTarget(192, 144);
     renderer.setClearColor(new THREE.Color(16 / 255, 24 / 255, 32 / 255), 1);
@@ -325,6 +328,26 @@ export async function CaptureAnimationBlend() {
     const reach = mixer.clipAction(gltf.animations[1]);
     const capture = () => CaptureFrame(renderer, target, gltf.scene, camera);
     try {
+        if (additive) {
+            const layer = THREE.AnimationUtils.makeClipAdditive(gltf.animations[1].clone());
+            const overlay = mixer.clipAction(layer).setEffectiveWeight(0.5);
+            idle.setEffectiveWeight(0.5).play();
+            overlay.play();
+            mixer.setTime(0.5);
+            if (Math.abs(mesh.morphTargetInfluences[0] - 0.15625) > 1e-6) {
+                throw new Error("Reference additive Morph pose did not retain the base weight");
+            }
+            const weighted = capture();
+            overlay.setEffectiveWeight(1.5);
+            mixer.setTime(1);
+            const extrapolated = capture();
+            idle.stop();
+            mixer.update(0);
+            const solo = capture();
+            overlay.stop();
+            mixer.update(0);
+            return [weighted, extrapolated, solo, capture()];
+        }
         idle.play();
         mixer.setTime(0.5);
         const single = capture();
@@ -356,6 +379,16 @@ export async function CaptureAnimationBlend() {
         target.dispose();
         renderer.dispose();
     }
+}
+
+/** @brief Capture the four absolute and crossfaded poses of the animated glTF. */
+export async function CaptureAnimationBlend() {
+    return CaptureAnimationLayers(false);
+}
+
+/** @brief Capture the four additive poses of the pinned animated glTF. */
+export async function CaptureAnimationAdditive() {
+    return CaptureAnimationLayers(true);
 }
 
 /** @brief Compare the stock r187 RGBA8 fallback and its authored mip sampling. */

@@ -5,8 +5,13 @@
 
 #include "switch.h"
 
+#include "attr/attributes.h"
+
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
+
+#include <cmath>
+#include <utility>
 
 namespace XOS::UI {
 
@@ -18,6 +23,92 @@ Switch::Switch(std::string_view text) : CheckBox(text) {
 }
 
 /**
+ * @brief Apply the animated toggle preference before delegating inherited properties.
+ * @param name Attribute name.
+ * @param value Declarative token.
+ * @return True when accepted.
+ */
+bool Switch::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "off-track-color") {
+        const auto color = Detail::ParseColor(value);
+        if (!color && value != "inherit") {
+            return false;
+        }
+        if (off_track_color_ != color) {
+            off_track_color_ = color;
+            Invalidate();
+        }
+        return true;
+    }
+    if (name != "toggle-animation") {
+        return CheckBox::SetAttribute(name, value);
+    }
+    if (const auto enabled = Detail::ParseBoolean(value)) {
+        SetToggleAnimationEnabled(*enabled);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Apply the optional static switch behavior.
+ * @param enabled True to animate the next eligible activation.
+ */
+void Switch::SetToggleAnimationEnabled(bool enabled) noexcept {
+    animate_ = enabled;
+    if (!enabled) {
+        if (const auto id = std::exchange(toggle_animation_, 0)) {
+            CancelAnimation(id);
+            Invalidate();
+        }
+    }
+}
+
+/**
+ * @brief Commit the checked state and animate its artwork independently of layout.
+ */
+void Switch::Activate() {
+    const float from = GetThumbPosition();
+    CheckBox::Activate();
+    if (const auto id = std::exchange(toggle_animation_, 0)) {
+        CancelAnimation(id);
+    }
+    const float to = IsChecked() ? 1.f : 0.f;
+    if (!animate_ || from == to || !IsEnabled() || !HasDisplayClock() ||
+        GetWindowAppearance().reduced_motion_) {
+        return;
+    }
+    thumb_position_   = from;
+    animation_target_ = IsChecked();
+    const auto duration =
+        std::chrono::milliseconds(std::lround(std::lerp(75.f, 145.f, std::abs(to - from))));
+    toggle_animation_ = Animate(
+        duration,
+        Easing::EaseOut(),
+        [from, to](Element& target, double progress) {
+            auto& control           = static_cast<Switch&>(target);
+            control.thumb_position_ = std::lerp(from, to, static_cast<float>(progress));
+            if (control.IsChecked() != control.animation_target_ || !control.IsEnabled() ||
+                control.GetWindowAppearance().reduced_motion_) {
+                control.CancelAnimation(std::exchange(control.toggle_animation_, 0));
+            }
+            control.MarkPaintDirty();
+        },
+        [](Element& target) { static_cast<Switch&>(target).toggle_animation_ = 0; });
+}
+
+/**
+ * @brief Use a running sample only while it still represents the committed value.
+ * @return Current presentation fraction.
+ */
+float Switch::GetThumbPosition() const noexcept {
+    if (toggle_animation_ != 0 && animation_target_ == IsChecked() && IsEnabled()) {
+        return thumb_position_;
+    }
+    return IsChecked() ? 1.f : 0.f;
+}
+
+/**
  * @brief Render a rounded track and selected or unselected thumb position.
  * @param canvas Borrowed Skia canvas.
  * @param bounds Logical bounds reserved for the indicator.
@@ -25,16 +116,39 @@ Switch::Switch(std::string_view text) : CheckBox(text) {
 void Switch::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(IsChecked() ? GetButtonColor() : SkColorSetRGB(179, 186, 199));
-    paint.setAlphaf(IsEnabled() ? 1.f : 0.45f);
+    const auto position = GetThumbPosition();
+    const auto offColor = off_track_color_.value_or(GetIndicatorBorderColor());
+    if (position > 0 && position < 1) {
+        const auto off = SkColor4f::FromColor(offColor);
+        const auto on  = SkColor4f::FromColor(GetButtonColor());
+        paint.setColor4f({
+            std::lerp(off.fR, on.fR, position),
+            std::lerp(off.fG, on.fG, position),
+            std::lerp(off.fB, on.fB, position),
+            IsArmed() ? 180.f / 255.f : std::lerp(off.fA, on.fA, position),
+        });
+    } else {
+        const auto color = position == 0 ? offColor : GetButtonColor();
+        paint.setColor(
+            IsEnabled() ? (IsArmed() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115));
+    }
     const float radius = bounds.height() / 2;
     canvas.drawRoundRect(bounds, radius, radius, paint);
-    paint.setColor(SK_ColorWHITE);
-    canvas.drawCircle(
-        IsChecked() ? bounds.right() - radius : bounds.left() + radius,
-        bounds.centerY(),
-        radius - 2,
-        paint);
+    const auto  fraction = GetWritingDirection() == YGDirectionRTL ? 1 - position : position;
+    const auto  x        = std::lerp(bounds.left() + radius, bounds.right() - radius, fraction);
+    const float thumb    = radius - (IsArmed() ? 1.5f : 2.f);
+    paint.setColor(0x42000000);
+    canvas.drawCircle(x, bounds.centerY() + .55f, thumb + .5f, paint);
+    paint.setColor(IsEnabled() ? SK_ColorWHITE : 0xDDF1F2F5);
+    canvas.drawCircle(x, bounds.centerY(), thumb, paint);
+}
+
+/**
+ * @brief Reserve a compact capsule for the switch track.
+ * @return Width in logical pixels.
+ */
+float Switch::GetIndicatorWidth() const noexcept {
+    return 30;
 }
 
 }

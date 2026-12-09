@@ -13,6 +13,7 @@
 #include "../postprocess/pass/object-outlines.h"
 #include "../postprocess/pass/saved-targets.h"
 #include "../postprocess/pass/temporal-stack.h"
+#include "../postprocess/pass/world-occluder-partitions.h"
 #include "../view/skia-view.h"
 
 #include <map>
@@ -35,9 +36,11 @@ public:
     /**
      * @brief Select a sampled texture limit when planning asset bindings.
      * @param maximumTextureExtent Maximum sampled width or height supported by the backend.
+     * @param screenLightingSupported Whether the backend supports scene GI, AO and reflections.
      */
-    explicit Compositor(int maximumTextureExtent = 4096) noexcept
-        : maximum_texture_extent_(maximumTextureExtent) {
+    explicit Compositor(int maximumTextureExtent = 4096, bool screenLightingSupported = true) noexcept
+        : maximum_texture_extent_(maximumTextureExtent),
+          screen_lighting_supported_(screenLightingSupported) {
     }
 
     /**
@@ -309,9 +312,19 @@ private:
     const int maximum_texture_extent_;
 
     /**
+     * @brief Whether the device can render the screen-lighting guide attachments.
+     */
+    const bool screen_lighting_supported_;
+
+    /**
      * @brief Retained raster geometry for heavily reused instance poses on this renderer.
      */
     SharedMorphGeometry shared_morph_;
+
+    /**
+     * @brief Reuse dense world-space blocker partitions across frames and views.
+     */
+    WorldOccluderPartitions world_occluder_partitions_;
 
     /**
      * @brief Post-effect checkpoints shared across this renderer's View and frame stacks.

@@ -158,6 +158,27 @@ private:
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) final;
 
     /**
+     * @brief Resolve the single outer outline of the complete editor and rail.
+     * @return The normal or keyboard-focused outline.
+     */
+    [[nodiscard]] Detail::PaintBorderStyle GetPaintBorder() const noexcept override;
+
+    /**
+     * @brief Report the default cursor used to enable region-specific hit testing.
+     * @return The component's default native cursor.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
+
+    /**
+     * @brief Match the cursor to the interactive region and its current gesture.
+     * @param position Pointer in local logical pixels.
+     * @param captured True during a captured press or drag.
+     * @return Native cursor, or AUTO to inherit outside the active region.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept override;
+
+    /**
      * @brief Capture or release arrow-button input without stealing field selections.
      * @param event Pointer input in local coordinates.
      * @return True for arrow button interactions.
@@ -216,6 +237,11 @@ private:
     bool armed_ = false;
 
     /**
+     * @brief Whether the nested numeric editor currently receives keyboard input.
+     */
+    bool editor_focused_ = false;
+
+    /**
      * @brief True when stepping at an endpoint wraps to the other endpoint.
      */
     bool wrapping_ = false;
@@ -234,6 +260,11 @@ private:
      * @brief Background color while an arrow is pressed.
      */
     SkColor pressed_color_ = SkColorSetRGB(192, 215, 249);
+
+    /**
+     * @brief Outline tint for the entire focused control.
+     */
+    SkColor focus_ring_color_ = SkColorSetRGB(23, 104, 209);
 };
 
 }

@@ -186,6 +186,44 @@ const wl_message    kDecorationManagerRequests[]{
     {"get_toplevel_decoration", "no", kDecorationArgs},
 };
 
+/**
+ * @brief Wire metadata for xdg-dialog-v1, including its top-level window argument.
+ */
+const wl_message kDialogRequests[]{
+    {"destroy",     "", nullptr},
+    {"set_modal",   "", nullptr},
+    {"unset_modal", "", nullptr},
+};
+const wl_interface kDialogInterface{"xdg_dialog_v1", 1, 3, kDialogRequests, 0, nullptr};
+const wl_interface* kDialogArgs[]{&kDialogInterface, &kToplevelInterface};
+const wl_message kDialogManagerRequests[]{
+    {"destroy",        "", nullptr},
+    {"get_xdg_dialog", "no", kDialogArgs},
+};
+
+}
+
+/**
+ * @brief Published xdg-dialog-v1 manager that can be bound through the registry.
+ */
+const wl_interface kDialogManagerInterface{
+    "xdg_wm_dialog_v1", 1, 2, kDialogManagerRequests, 0, nullptr};
+
+/**
+ * @brief Request an optional compositor-side modal hint for an owned toplevel.
+ * @param manager Borrowed protocol manager, if advertised.
+ * @param toplevel Borrowed top-level window with a parent.
+ * @return Owned dialog proxy or null when the hint is unavailable.
+ */
+wl_proxy* CreateModalDialog(wl_proxy* manager, wl_proxy* toplevel) {
+    if (!manager || !toplevel) {
+        return nullptr;
+    }
+    auto* dialog = wl_proxy_marshal_flags(manager, 1, &kDialogInterface, 1, 0, nullptr, toplevel);
+    if (dialog) {
+        wl_proxy_marshal_flags(dialog, 1, nullptr, 1, 0);
+    }
+    return dialog;
 }
 
 /**

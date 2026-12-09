@@ -116,15 +116,18 @@ TextBlockLayout::TextBlockLayout(
  * @param width Logical wrap width.
  * @param style Skia paragraph style for all blocks.
  * @param hardLines True when every hard line has separate paragraph formatting.
+ * @param chunkLongLines True to lay out long source lines as bounded grapheme ranges.
  * @return True when the document's paragraph ranges and estimated heights were indexed.
  */
 bool TextBlockLayout::Prepare(
     std::u16string_view                     text,
     float                                   width,
     const skia::textlayout::ParagraphStyle& style,
-    bool                                    hardLines) {
+    bool                                    hardLines,
+    bool                                    chunkLongLines) {
     ClearPreedit();
-    const bool sameStyle  = style_ == style && hard_lines_ == hardLines;
+    const bool sameStyle = style_ == style && hard_lines_ == hardLines &&
+                           chunk_long_lines_ == chunkLongLines;
     const bool sameLayout = sameStyle && width_ == width;
     if (sameStyle && !ranges_.empty() && text_ == text) {
         return Reflow(width);
@@ -147,10 +150,36 @@ bool TextBlockLayout::Prepare(
     for (std::size_t line = 0;;) {
         const auto separator = text.find_first_of(kParagraphBreaks, line);
         const auto end       = std::min(separator, text.size());
-        // Keep long paragraphs intact. A mandatory line break alone need not reset bidi state.
+        // Rich and regular text retain the whole bidi paragraph by default.
         if (end - line > kIsolatedParagraphLength && count != 0) {
             append(previousEnd);
             first = line;
+        }
+        if (chunkLongLines && end - line > kIsolatedParagraphLength) {
+            const auto unicode = GetTextUnicode();
+            auto breaks = unicode ? unicode->makeBreakIterator(SkUnicode::BreakType::kGraphemes)
+                                  : nullptr;
+            if (breaks && breaks->setText(text.data() + line, static_cast<int>(end - line))) {
+                constexpr std::size_t kChunkLength = 1536;
+                auto preferred = first;
+                for (auto position = breaks->first(); !breaks->isDone(); position = breaks->next()) {
+                    const auto boundary = line + static_cast<std::size_t>(position);
+                    if (boundary == end) {
+                        break;
+                    }
+                    if (boundary > first && text[boundary - 1] == u' ') {
+                        preferred = boundary;
+                    }
+                    if (boundary - first >= kChunkLength) {
+                        // Keep source offsets contiguous, including the space before a soft wrap.
+                        const auto split = preferred > first + kChunkLength - 96 ? preferred : boundary;
+                        count = 1;
+                        append(split);
+                        first = split;
+                        preferred = split;
+                    }
+                }
+            }
         }
         ++count;
         if (hardLines || separator == std::u16string_view::npos || count == kBlockLines ||
@@ -213,6 +242,7 @@ bool TextBlockLayout::Prepare(
     width_       = width;
     style_       = style;
     hard_lines_  = hardLines;
+    chunk_long_lines_ = chunkLongLines;
     return true;
 }
 

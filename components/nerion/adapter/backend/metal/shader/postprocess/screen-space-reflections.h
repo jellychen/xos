@@ -41,6 +41,7 @@ inline constexpr auto metalReflectionHistoryInputs = R"msl(
 #define NXR_REFLECTION_ATLAS_PARAMETER texture2d<float> historyAtlas,
 #define NXR_REFLECTION_COMPOSITE_PARAMETERS texture2d<float> historyAtlas, \
     texture2d<float> normalImage, texture2d<float> responseImage,
+#define NXR_REFLECTION_COMPOSITE_ARGUMENTS historyAtlas, normalImage, responseImage,
 #define NXR_REFLECTION_ATLAS(p, size) historyAtlas.read(uint2(p))
 #define NXR_REFLECTION_SURFACE(p, size) normalImage.read(uint2(p))
 #define NXR_REFLECTION_RESPONSE(p, size) responseImage.read(uint2(p)).rgb
@@ -62,6 +63,7 @@ struct ReflectionUniforms {
     float4x4 previousProjection;
     float4 previousEyeWeight;
     float4 eye;
+    float4 emitterBounds[2];
 };
 
 // The device's depth range is zero-to-one. Convert to distance along the view axis for thickness.
@@ -100,55 +102,19 @@ float4 ScreenReflectionMiss(bool atlas) {
     return float4(0.0);
 }
 
-fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
-    constant ReflectionUniforms& view [[buffer(0)]],
-    texture2d<float> sceneColor [[texture(0)]], depth2d<float> sceneDepth [[texture(1)]],
-    texture2d<float> normalRoughness [[texture(2)]], texture2d<float> specularResponse [[texture(3)]],
-    texture2d<float> environment [[texture(4)]], texture2d<float> historyAtlas [[texture(5)]],
-    sampler environmentSampler [[sampler(0)]]) {
+// Return radiance and world distance for the first accepted screen crossing, with its confidence.
+float4 TraceScreenReflection(constant ReflectionUniforms& view, texture2d<float> sceneColor,
+    depth2d<float> sceneDepth, float3 rayOrigin, float3 ray, float bias, float roughness,
+    float roughnessFade, bool orthographic, thread float& confidence) {
     constexpr sampler nearest(address::clamp_to_edge, filter::nearest);
     constexpr sampler radianceSampler(address::clamp_to_edge, filter::linear, mip_filter::linear);
-    const bool atlas = view.weights.w > 0.0;
-    const int sampleStride = max(1, int(view.weights.w));
-    const int2 extent = int2(sceneColor.get_width(), sceneColor.get_height());
-    const int2 grid = NxrReflectionGrid(extent, sampleStride);
-    const int2 cell = int2(in.position.xy);
-    const bool guide = atlas && cell.x >= grid.x;
-    const uint2 pixel = uint2(NxrReflectionGuidePixel(
-        cell - int2(guide ? grid.x : 0, 0), extent, sampleStride));
-    const float4 surface = normalRoughness.read(pixel);
-    if (guide) {
-        const float depth = sceneDepth.read(pixel);
-        const float3 position = NxrReflectionPosition(int2(pixel), extent, depth, view.clipToWorld);
-        return NxrReflectionReceiver(position, NxrUnit(surface.xyz), view.eye.xyz, depth);
-    }
-    const float roughness = abs(surface.w);
-    const float roughnessFade = 1.0 - smoothstep(0.28, 0.72, roughness);
-    if (roughnessFade <= 0.0) {
-        return ScreenReflectionMiss(atlas);
-    }
-    const float3 response = specularResponse.read(pixel).rgb;
-    if (NxrMaxComponent(response) < 0.002) {
-        return ScreenReflectionMiss(atlas);
-    }
-
-    // Reconstruct the shaded pixel in world space. The normal includes the material's normal map.
-    const float2 uv = atlas ? (float2(pixel) + 0.5) / float2(extent) : in.uv;
-    const float depth = sceneDepth.sample(nearest, uv, level(0));
-    const float2 ndc = uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    const float4 world = view.clipToWorld * float4(ndc, depth, 1.0);
-    const float3 origin = world.xyz / world.w;
-    const float3 normal = NxrUnit(surface.xyz);
-    const bool orthographic = view.weights.z > 0.0;
-    const float3 incident = orthographic ? -view.camera.xyz : NxrUnit(origin - view.camera.xyz);
-    const float3 ray = reflect(incident, normal);
-    const float bias = min(view.controls.w * 0.1, 0.02);
-    const float4 start = view.worldToClip * float4(origin + normal * bias, 1.0);
+    confidence = 0.0;
+    const float4 start = view.worldToClip * float4(rayOrigin, 1.0);
     const float4 delta = view.worldToClip * float4(ray, 0.0);
     // Clip the forward segment to the near/far planes before the perspective division.
     const float distance = ScreenTraceLength(start, delta, view.controls, orthographic);
     if (distance <= bias) {
-        return ScreenReflectionMiss(atlas);
+        return float4(0.0);
     }
     const float3 first = ScreenProject(start);
     const float4 finish = start + delta * distance;
@@ -161,7 +127,7 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
     const float end = clamp(min(limits.x, limits.y), 0.0, 1.0);
     const float span = max(abs(projected.x) * size.x, abs(projected.y) * size.y);
     if (span * end <= 3.0) {
-        return ScreenReflectionMiss(atlas);
+        return float4(0.0);
     }
 
     // Step in projected pixels, skip the source footprint, and refine a front-to-back depth crossing.
@@ -202,36 +168,99 @@ fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
                 // The first pixels beyond the origin skip can still contain the receiver's
                 // raster footprint. Fade from IBL so near-field hits cannot flicker on thin edges.
                 const float nearConfidence = smoothstep(2.0, 6.0, span * high);
-                const float confidence = roughnessFade * edge * range * nearConfidence * incoming.a *
+                confidence = roughnessFade * edge * range * nearConfidence * incoming.a *
                     (1.0 - smoothstep(view.controls.w * 0.4, view.controls.w, thickness));
-                float3 fallback(0.0);
-                if (view.environment.x > 0.0) {
-                    const float cosineLobe = roughness * roughness;
-                    const float3 rayDirection = NxrUnit(mix(ray, normal, cosineLobe * cosineLobe));
-                    const float3 direction = NxrEnvironmentBoxDirection(
-                        rayDirection, origin, view.environmentBox[0],
-                        view.environmentBox[1].xyz, view.environmentBox[2].xyz);
-                    fallback = view.environment.x * NxrEnvironmentRadiance(
-                        environment, environmentSampler, direction, roughness, view.environment);
-                }
-                // Exchange the split-sum environment specular for traced radiance on valid hits.
-                const float4 original = sceneColor.read(pixel);
-                const float3 correction = (incoming.rgb / max(incoming.a, 1e-4) - fallback) *
-                    response * (view.weights.x * confidence * original.a);
-                if (atlas) {
-                    const float length = distance * travel;
-                    const float3 stable = NxrStableReflection(historyAtlas, correction, length,
-                        view.controls.z, origin, normal, view.previousProjection,
-                        view.previousEyeWeight, extent, sampleStride);
-                    return float4(stable, 1.0 + length / view.controls.z);
-                }
-                return float4(max(original.rgb + correction, float3(0.0)), original.a);
+                return float4(incoming.rgb / max(incoming.a, 1e-4), distance * travel);
             }
         }
         inFront = point.z < hitDepth;
         previous = t;
     }
-    return ScreenReflectionMiss(atlas);
+    return float4(0.0);
+}
+
+fragment float4 ScreenReflectionFragment(Varying in [[stage_in]],
+    constant ReflectionUniforms& view [[buffer(0)]],
+    const device float4* records [[buffer(1)]],
+    texture2d<float> sceneColor [[texture(0)]], depth2d<float> sceneDepth [[texture(1)]],
+    texture2d<float> normalRoughness [[texture(2)]], texture2d<float> specularResponse [[texture(3)]],
+    texture2d<float> environment [[texture(4)]], texture2d<float> historyAtlas [[texture(5)]],
+    sampler environmentSampler [[sampler(0)]]) {
+    constexpr sampler nearest(address::clamp_to_edge, filter::nearest);
+    const bool atlas = view.weights.w > 0.0;
+    const int sampleStride = max(1, int(view.weights.w));
+    const int2 extent = int2(sceneColor.get_width(), sceneColor.get_height());
+    const int2 grid = NxrReflectionGrid(extent, sampleStride);
+    const int2 cell = int2(in.position.xy);
+    const bool guide = atlas && cell.x >= grid.x;
+    const uint2 pixel = uint2(NxrReflectionGuidePixel(
+        cell - int2(guide ? grid.x : 0, 0), extent, sampleStride));
+    const float4 surface = normalRoughness.read(pixel);
+    if (guide) {
+        const float depth = sceneDepth.read(pixel);
+        const float3 position = NxrReflectionPosition(int2(pixel), extent, depth, view.clipToWorld);
+        return NxrReflectionReceiver(position, NxrUnit(surface.xyz), view.eye.xyz, depth);
+    }
+    const float roughness = abs(surface.w);
+    const float roughnessFade = 1.0 - smoothstep(0.28, 0.72, roughness);
+    if (roughnessFade <= 0.0) {
+        return ScreenReflectionMiss(atlas);
+    }
+    const float3 response = specularResponse.read(pixel).rgb;
+    if (NxrMaxComponent(response) < 0.002) {
+        return ScreenReflectionMiss(atlas);
+    }
+
+    // Reconstruct the shaded pixel in world space. The normal includes the material's normal map.
+    const float2 uv = atlas ? (float2(pixel) + 0.5) / float2(extent) : in.uv;
+    const float depth = sceneDepth.sample(nearest, uv, level(0));
+    const float2 ndc = uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 world = view.clipToWorld * float4(ndc, depth, 1.0);
+    const float3 origin = world.xyz / world.w;
+    const float3 normal = NxrUnit(surface.xyz);
+    const bool orthographic = view.weights.z > 0.0;
+    const float3 incident = orthographic ? -view.camera.xyz : NxrUnit(origin - view.camera.xyz);
+    const float3 ray = reflect(incident, normal);
+    const float bias = min(view.controls.w * 0.1, 0.02);
+    const float3 rayOrigin = origin + normal * bias;
+    float screenWeight;
+    const float4 screenHit = TraceScreenReflection(view, sceneColor, sceneDepth, rayOrigin,
+        ray, bias, roughness, roughnessFade, orthographic, screenWeight);
+    // Retain the environment share for rays that miss the bounded world emitter scene.
+    const float worldWeight = max(0.0, roughnessFade - screenWeight);
+    const NxrWorldRadiance worldHit = NxrSampleWorldReflection(records, rayOrigin, ray, normal,
+        roughness, view.controls.z, view.emitterBounds[0], view.emitterBounds[1], worldWeight);
+    if (screenHit.w <= 0.0 && worldHit.coverage <= 0.0) {
+        return ScreenReflectionMiss(atlas);
+    }
+
+    float3 fallback(0.0);
+    if (view.environment.x > 0.0) {
+        const float lobe = roughness * roughness;
+        const float3 rayDirection = NxrUnit(mix(ray, normal, lobe * lobe));
+        const float3 direction = NxrEnvironmentBoxDirection(
+            rayDirection, origin, view.environmentBox[0],
+            view.environmentBox[1].xyz, view.environmentBox[2].xyz);
+        fallback = view.environment.x * NxrEnvironmentRadiance(
+            environment, environmentSampler, direction, roughness, view.environment);
+    }
+    const float4 original = sceneColor.read(pixel);
+    float3 correction = (screenHit.rgb - fallback) * response *
+                        (view.weights.x * screenWeight * original.a);
+    float length = screenHit.w;
+    if (worldHit.coverage > 0.0) {
+        correction += (worldHit.radiance - fallback * worldHit.coverage) *
+                      response * (view.weights.x * worldWeight * original.a);
+        const float contribution = worldHit.coverage * worldWeight;
+        length = mix(worldHit.distance, length, screenWeight / max(screenWeight + contribution, 1e-6));
+    }
+    if (atlas) {
+        const float3 stable = NxrStableReflection(historyAtlas, correction, length,
+            view.controls.z, origin, normal, view.previousProjection,
+            view.previousEyeWeight, extent, sampleStride);
+        return float4(stable, 1.0 + length / view.controls.z);
+    }
+    return float4(max(original.rgb + correction, float3(0.0)), original.a);
 }
 
 fragment float4 ScreenReflectionResolveFragment(Varying in [[stage_in]],
@@ -251,12 +280,13 @@ fragment float4 ScreenReflectionResolveFragment(Varying in [[stage_in]],
     const float3 position = NxrReflectionPosition(int2(pixel), extent, depth, view.clipToWorld);
     const float3 correction = NxrReconstructReflection(atlas, normalRoughness, specularResponse,
         int2(pixel), extent, int(view.weights.w), position, NxrUnit(surface.xyz),
-        view.eye.xyz, abs(surface.w), response);
+        view.eye.xyz, abs(surface.w), response, view.eye.w > 0.0);
     return float4(max(original.rgb + correction, float3(0.0)), original.a);
 }
 
 #undef NXR_REFLECTION_ATLAS_PARAMETER
 #undef NXR_REFLECTION_COMPOSITE_PARAMETERS
+#undef NXR_REFLECTION_COMPOSITE_ARGUMENTS
 #undef NXR_REFLECTION_ATLAS
 #undef NXR_REFLECTION_SURFACE
 #undef NXR_REFLECTION_RESPONSE

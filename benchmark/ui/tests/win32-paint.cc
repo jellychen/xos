@@ -16,6 +16,7 @@
 #include "include/core/SkCanvas.h"
 
 #include <windows.h>
+#include <dwmapi.h>
 
 #include <cmath>
 #include <memory>
@@ -41,6 +42,63 @@ bool CheckWin32WindowActions(Application& app) {
                        window->Maximize() && IsZoomed(native) && window->Restore() &&
                        !IsZoomed(native);
     return window && window->RequestClose() && valid;
+}
+
+/**
+ * @brief Check that native DWM materials coexist with window chrome and client submission.
+ * @param app Application owning the native desktop handle.
+ * @return True when the OS installs both materials or uses ordinary frames on older versions.
+ */
+bool CheckWin32Backdrops(Application& app) {
+    using namespace std::chrono_literals;
+    constexpr DWORD kSystemBackdrop = 38;
+    const auto verify = [&](const WindowOptions& options, const wchar_t* title, DWORD material) {
+        const auto window = app.OpenWindow(options);
+        const auto native = FindWindowW(nullptr, title);
+        const auto root = std::make_shared<CanvasView>();
+        const auto host = ElementHost::Attach(window, root);
+        if (!host || !native) {
+            return false;
+        }
+        const auto style = GetWindowLongPtrW(native, GWL_STYLE);
+        const auto extended = GetWindowLongPtrW(native, GWL_EXSTYLE);
+        DWORD actual = 0;
+        const bool supportsMaterial = SUCCEEDED(
+            DwmGetWindowAttribute(native, kSystemBackdrop, &actual, sizeof(actual)));
+        if ((style & WS_CAPTION) != WS_CAPTION || (extended & WS_EX_LAYERED) ||
+            (supportsMaterial ? (actual != material || window->GetBackdrop() != options.backdrop_) :
+                                window->GetBackdrop() != WindowBackdrop::NONE)) {
+            return false;
+        }
+        WindowMetrics rendered;
+        bool correctMode = true;
+        window->SetFrameSubmissionCallback([&](const FrameSubmission& frame) {
+            rendered = frame.metrics_;
+            correctMode &= frame.gpu_readback_ == Window::Clock::duration::zero() &&
+                           (options.render_mode_ != RenderMode::CPU || frame.render_mode_ == RenderMode::CPU);
+        });
+        const XOS::Common::ScopeExit close([&]() noexcept {
+            window->SetFrameSubmissionCallback({});
+            window->Close();
+        });
+        const auto waitForResize = [&](int previousWidth) {
+            const auto deadline = Window::Clock::now() + 2s;
+            while ((rendered.pixel_width_ <= 0 || rendered.pixel_width_ == previousWidth) &&
+                   Window::Clock::now() < deadline && app.Pump(15ms)) {
+            }
+            return rendered.pixel_width_ > 0 && rendered.pixel_width_ != previousWidth;
+        };
+        if (!waitForResize(0)) {
+            return false;
+        }
+        const auto width = rendered.pixel_width_;
+        return window->Maximize() && waitForResize(width) && correctMode;
+    };
+    return verify({.title_ = "NXR Win32 Mica", .width_ = 250, .height_ = 150,
+                   .render_mode_ = RenderMode::CPU, .backdrop_ = WindowBackdrop::WINDOW},
+                  L"NXR Win32 Mica", 2) &&
+           verify({.title_ = "NXR Win32 Acrylic", .width_ = 250, .height_ = 150,
+                   .backdrop_ = WindowBackdrop::TRANSIENT}, L"NXR Win32 Acrylic", 3);
 }
 
 namespace {

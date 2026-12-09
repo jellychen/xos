@@ -88,6 +88,37 @@ protected:
     virtual void DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const;
 
     /**
+     * @brief Get the width needed by the specific indicator artwork.
+     * @return Width in logical pixels.
+     */
+    [[nodiscard]] virtual float GetIndicatorWidth() const noexcept;
+
+    /**
+     * @brief Read the current indicator fill after pressed and disabled feedback.
+     * @param unselected Alternate track fill for a binary switch.
+     * @return ARGB fill color.
+     */
+    [[nodiscard]] SkColor GetIndicatorFill(std::optional<SkColor> unselected = {}) const noexcept;
+
+    /**
+     * @brief Read the current outline color.
+     * @return ARGB border tint.
+     */
+    [[nodiscard]] SkColor GetIndicatorBorder() const noexcept;
+
+    /**
+     * @brief Read the authored outline tint before any interaction-state adjustments.
+     * @return Configured border color.
+     */
+    [[nodiscard]] SkColor GetIndicatorBorderColor() const noexcept;
+
+    /**
+     * @brief Read the selected indicator's contrasting mark tint.
+     * @return ARGB mark color.
+     */
+    [[nodiscard]] SkColor GetIndicatorMark() const noexcept;
+
+    /**
      * @brief Apply a semantic state change and emit the value event.
      * @param checked Newly selected state.
      */
@@ -99,6 +130,21 @@ private:
      * @brief Checked state selected by the user or application.
      */
     bool checked_ = false;
+
+    /**
+     * @brief Fill for an unselected square or radio indicator.
+     */
+    SkColor indicator_color_ = SK_ColorWHITE;
+
+    /**
+     * @brief Boundary color shared by the off state and switch rails.
+     */
+    SkColor indicator_border_color_ = 0xFF777D8C;
+
+    /**
+     * @brief Check mark and radio dot on the selected fill.
+     */
+    SkColor indicator_mark_color_ = SK_ColorWHITE;
 
     /**
      * @brief Shared callback retained during reentrant value delivery.

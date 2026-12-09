@@ -21,10 +21,10 @@ class Theme;
  */
 struct MessageBoxOptions {
     /**
-     * @brief Window dimensions, caption and required modal owner.
+     * @brief Compact default window dimensions, caption and required modal owner.
      */
-    WindowOptions window_{.title_ = "Message", .width_ = 420, .height_ = 180,
-                          .min_width_ = 280, .min_height_ = 140};
+    WindowOptions window_{.title_ = "Message", .width_ = 364, .height_ = 112,
+                          .min_width_ = 280, .min_height_ = 100};
 
     /**
      * @brief Plain UTF-8 body text, which folds to the available width and can scroll.

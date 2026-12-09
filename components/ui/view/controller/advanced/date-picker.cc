@@ -9,10 +9,11 @@
 #include "date-picker-editor.h"
 #include "attr/attributes.h"
 #include "i18n/localization-manager.h"
+#include "renderer/control-glyph.h"
+#include "renderer/paint-border-style.h"
 #include "view/container/popup.h"
 
 #include "include/core/SkCanvas.h"
-#include "include/core/SkPaint.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,11 +72,6 @@ DatePicker::DatePicker(SelectionMode mode)
       trigger_(std::make_shared<DatePickerButton>()),
       calendar_(std::make_shared<CalendarView>()),
       mode_(mode) {
-    static_cast<void>(trigger_->SetSvgIcon(R"svg(
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-          <path d="M4 6l4 4 4-4" fill="none" stroke="#475569" stroke-width="1.5"
-                stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>)svg"));
     placeholder_ = LocalizationManager::GetInstance()
                        .Format(IsRange() ? "calendar.range-placeholder" : "calendar.placeholder")
                        .value_or(IsRange() ? "Choose date range" : "Choose date");
@@ -90,7 +86,7 @@ DatePicker::DatePicker(SelectionMode mode)
     EditLayout([minWidth](YGNodeRef node) {
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
         YGNodeStyleSetMinWidth(node, minWidth);
-        YGNodeStyleSetMinHeight(node, 32);
+        YGNodeStyleSetMinHeight(node, 26);
     });
     editor_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexBasis(node, 0);
@@ -98,7 +94,7 @@ DatePicker::DatePicker(SelectionMode mode)
         YGNodeStyleSetMinWidth(node, 0);
     });
     const auto styleButton = [](YGNodeRef node) {
-        YGNodeStyleSetWidth(node, 32);
+        YGNodeStyleSetWidth(node, 26);
         YGNodeStyleSetMinHeight(node, 0);
         YGNodeStyleSetFlexShrink(node, 0);
         YGNodeStyleSetPadding(node, YGEdgeHorizontal, 0);
@@ -156,6 +152,17 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
+    if (name == "calendar-gap") {
+        const auto gap = Detail::ParseNumber(value);
+        if (!gap || *gap < 0 || *gap > 64) {
+            return false;
+        }
+        if (calendar_gap_ != *gap) {
+            CloseCalendar();
+            calendar_gap_ = *gap;
+        }
+        return true;
+    }
     if (name == "placeholder") {
         placeholder_ = value;
         editor_->SetAttribute("placeholder", placeholder_);
@@ -199,9 +206,9 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
     if (name == "button-color") {
         return ElementGroup::SetAttribute("background", value);
     }
-    if (name == "focus-ring-color") {
+    if (name == "focus-ring-color" || name == "indicator-color") {
         if (const auto color = Detail::ParseColor(value)) {
-            focus_ring_color_ = *color;
+            (name == "focus-ring-color" ? focus_ring_color_ : indicator_color_) = *color;
             Invalidate();
             return true;
         }
@@ -212,8 +219,23 @@ bool DatePicker::SetAttribute(std::string_view name, std::string_view value) {
         name == "font-size" || name == "text-vertical-align") {
         return editor_->SetAttribute(name, value);
     }
-    if (name == "svg-icon" || name == "icon-src" || name == "svg-icon-src" || name == "icon-size" ||
-        name == "icon-gap" || name == "pressed-color" || name == "disabled-color") {
+    if (name == "svg-icon" || name == "icon-src" || name == "svg-icon-src") {
+        if (!trigger_->SetAttribute(name, value)) {
+            return false;
+        }
+        custom_icon_ = true;
+        Invalidate();
+        return true;
+    }
+    if (name == "icon-size") {
+        if (!trigger_->SetAttribute(name, value)) {
+            return false;
+        }
+        indicator_size_ = Detail::ParseNumber(value).value_or(indicator_size_);
+        Invalidate();
+        return true;
+    }
+    if (name == "icon-gap" || name == "pressed-color" || name == "disabled-color") {
         return trigger_->SetAttribute(name, value);
     }
     for (const std::string_view property :
@@ -404,7 +426,7 @@ bool DatePicker::OpenCalendar() {
             selected_ ? std::optional(selected_->first) : std::nullopt,
             selected_ ? std::optional(selected_->second) : std::nullopt);
     }
-    if (!Popup::Open(*this, calendar_, calendar_size_)) {
+    if (!Popup::Open(*this, calendar_, calendar_size_, calendar_gap_)) {
         return false;
     }
     if (!calendar_->RequestFocus()) {
@@ -562,27 +584,36 @@ void DatePicker::CommitDraft(bool revertInvalid) {
 }
 
 /**
- * @brief Draw one focus or validation outline around the complete field.
+ * @brief Draw the default compact calendar disclosure indicator.
  * @param canvas Borrowed Skia canvas.
  * @param bounds Picker bounds in logical pixels.
  */
 void DatePicker::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    const auto trigger = trigger_->GetBounds();
+    if (!custom_icon_ && bounds.width() >= 20 && indicator_size_ > 0 && !trigger.isEmpty()) {
+        const auto scale = std::min({indicator_size_, trigger.width(), trigger.height()}) / 16;
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.translate(trigger.centerX(), trigger.centerY());
+        canvas.scale(scale, scale);
+        const auto color = IsEnabled() ? indicator_color_ : SkColorSetA(indicator_color_, 120);
+        Detail::DrawControlChevron(canvas, {0, 0}, color, IsOpen() ? 180 : 0);
+    }
+}
+
+/**
+ * @brief Share a single silhouette between the regular and active field borders.
+ * @return Current outline style.
+ */
+Detail::PaintBorderStyle DatePicker::GetPaintBorder() const noexcept {
+    auto       border = ElementGroup::GetPaintBorder();
     const auto color = !rejected_draft_.empty() ? error_color_
-                       : focused_ && IsEnabled()   ? focus_ring_color_
-                                                : SK_ColorTRANSPARENT;
-    if (SkColorGetA(color) == 0) {
-        return;
+                     : focused_ && IsEnabled() && HasActiveWindow() ? focus_ring_color_
+                                                                   : SK_ColorTRANSPARENT;
+    if (SkColorGetA(color) != 0) {
+        border.color_ = color;
+        border.width_ = std::max(border.width_, 1.f);
     }
-    const auto border = bounds.makeInset(.5f, .5f);
-    if (!border.isEmpty()) {
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor(color);
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(1);
-        const auto radius = std::max(0.f, GetCornerRadius() - .5f);
-        canvas.drawRoundRect(border, radius, radius, paint);
-    }
+    return border;
 }
 
 /**

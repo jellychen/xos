@@ -40,8 +40,12 @@ mat4 NxrInstanceAffine(uint basis, uint origin) {
 }
 
 mat4 NxrInstanceModel(uint start, uint flags) {
-    return NxrCompactInstance(flags) ? NxrInstanceAffine(NxrInstanceBasis(flags) + 3u, start + 1u)
-                                     : NxrInstanceMatrix(start + 4u);
+    if (NxrCompactInstance(flags)) {
+        uint basis = NxrInstanceBasis(flags) + 3u;
+        return mat4(instanceWords[basis], instanceWords[basis + 1u], instanceWords[basis + 2u],
+                    vec4(instanceWords[start + 1u].xyz, 1.0));
+    }
+    return NxrInstanceMatrix(start + 4u);
 }
 
 mat4 NxrInstanceNormal(uint start, uint flags) {
@@ -49,7 +53,8 @@ mat4 NxrInstanceNormal(uint start, uint flags) {
 }
 
 vec4 NxrInstanceTint(uint start, uint flags) {
-    return instanceWords[start + (NxrCompactInstance(flags) ? 2u : 12u)];
+    return NxrCompactInstance(flags) ? vec4(instanceWords[start + 2u].rgb, 1.0)
+                                     : instanceWords[start + 12u];
 }
 
 mat4 NxrInstanceClip(uint start, uvec4 offsets) {
@@ -65,13 +70,16 @@ mat4 NxrInstanceClip(uint start, uvec4 offsets) {
     return transform;
 }
 
-void NxrInstanceMorph(uint start, uint vertex, bool hasMorphs, inout vec3 position,
+void NxrInstanceMorph(uint start, uint vertex, uint flags, inout vec3 position,
                       inout vec3 normal, inout vec3 tangent, inout vec4 color) {
-    if (!hasMorphs) {
+    if ((flags & 1u) == 0u) {
         // The command already knows that no slot in this run has a Morph influence.
         return;
     }
-    uvec2 morph = floatBitsToUint(instanceWords[start + 11u].xy);
+    // Model origin and tint leave their W components available in the compact layout.
+    uvec2 morph = NxrCompactInstance(flags)
+        ? floatBitsToUint(vec2(instanceWords[start + 1u].w, instanceWords[start + 2u].w))
+        : floatBitsToUint(instanceWords[start + 11u].xy);
     if (morph.y != 0u) {
         // Share the same base RGB prefix as the individually deformed draw path.
         uvec4 base = floatBitsToUint(instanceWords[morph.x]);

@@ -31,9 +31,15 @@ layout(std430, set=0, binding=5) readonly buffer ReflectionData {
     mat4 previousProjection;
     vec4 previousEyeWeight;
     vec4 eye;
+    vec4 emitterBounds[2];
+    vec4 emitterRecords[];
 };
 layout(set=0, binding=6) uniform sampler2D previousImage;
 layout(location=0) out vec4 outputColor;
+
+vec4 NxrReadReflectionEmitter(uint index) {
+    return emitterRecords[index];
+}
 )glsl";
 
 }  // namespace XOS::Nerion::Detail

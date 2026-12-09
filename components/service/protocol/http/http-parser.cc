@@ -311,14 +311,16 @@ bool HasToken(const HttpRequest& request, std::string_view name, std::string_vie
  * @param response Borrowed status, headers and entity bytes.
  * @param head Whether the request method is HEAD.
  * @param version HTTP version selected by the request.
+ * @param keepAlive Whether the connection accepts another request.
  * @return Fully framed response.
  */
-std::string SerializeHttp(const HttpResponse& response, bool head, std::string_view version) {
+std::string SerializeHttp(
+    const HttpResponse& response, bool head, std::string_view version, bool keepAlive) {
     const auto status = response.status_ >= 200 && response.status_ <= 599 ? response.status_ : 500;
     const bool bodyAllowed = status != 204 && status != 205 && status != 304;
     std::string output(version == "HTTP/1.0" ? "HTTP/1.0 " : "HTTP/1.1 ");
     output.append(std::to_string(status)).append(" ").append(Reason(status)).append(kLineEnd);
-    output.append("Connection: close\r\n");
+    output.append(keepAlive ? "Connection: keep-alive\r\n" : "Connection: close\r\n");
     if (bodyAllowed || status == 205) {
         output.append("Content-Length: ")
             .append(std::to_string(bodyAllowed ? response.body_.size() : 0))

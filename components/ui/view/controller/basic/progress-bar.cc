@@ -9,11 +9,18 @@
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkRRect.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace XOS::UI {
+
+/**
+ * @brief Create an indicator with no continuous frame work.
+ */
+ProgressBar::ProgressBar() : Element(true, false) {
+}
 
 /**
  * @brief Validate and apply progress number and color properties.
@@ -30,6 +37,17 @@ bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
         }
         return false;
     }
+    if (name == "track-height") {
+        const auto height = Detail::ParseNumber(value);
+        if (!height || *height <= 0) {
+            return false;
+        }
+        if (track_height_ != *height) {
+            track_height_ = *height;
+            Invalidate();
+        }
+        return true;
+    }
     if (name == "progress-color" || name == "track-color") {
         if (const auto color = Detail::ParseColor(value)) {
             (name == "progress-color" ? progress_ : track_) = *color;
@@ -45,13 +63,24 @@ bool ProgressBar::SetAttribute(std::string_view name, std::string_view value) {
  * @brief Update normalized progression and request drawing if it changed.
  * @param value Finite value to clamp to the valid range.
  */
-void ProgressBar::SetValue(float value) noexcept {
+void ProgressBar::SetValue(float value) {
     if (std::isfinite(value)) {
         const auto next = std::clamp(value, 0.f, 1.f);
         if (next != value_) {
             value_ = next;
             Invalidate();
+            OnValueChanged(next);
         }
+    }
+}
+
+/**
+ * @brief Deliver a notification after the progress value has been committed.
+ * @param value Current normalized fraction.
+ */
+void ProgressBar::OnValueChanged(float value) {
+    if (HasEventSubscriber("value-changed")) {
+        static_cast<void>(EmitEvent("value-changed", value));
     }
 }
 
@@ -77,16 +106,27 @@ SkSize ProgressBar::MeasureContent() const noexcept {
  * @param bounds Logical progress view bounds.
  */
 void ProgressBar::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    if (bounds.isEmpty()) {
+        return;
+    }
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(track_);
-    const auto height = std::min(6.f, bounds.height());
+    const auto height = std::min(track_height_, bounds.height());
     const auto top    = bounds.centerY() - height / 2;
-    canvas.drawRoundRect(SkRect::MakeXYWH(bounds.left(), top, bounds.width(), height), 3, 3, paint);
-    if (value_ > 0) {
+    const auto track = SkRRect::MakeRectXY(
+        SkRect::MakeXYWH(bounds.left(), top, bounds.width(), height), height / 2, height / 2);
+    const bool completelyFilled = value_ == 1 && SkColorGetA(progress_) == 255;
+    paint.setColor(completelyFilled ? progress_ : track_);
+    canvas.drawRRect(track, paint);
+    if (value_ > 0 && !completelyFilled) {
         paint.setColor(progress_);
-        canvas.drawRoundRect(
-            SkRect::MakeXYWH(bounds.left(), top, bounds.width() * value_, height), 3, 3, paint);
+        const auto filled = bounds.width() * value_;
+        const auto start = GetWritingDirection() == YGDirectionRTL ? bounds.right() - filled
+                                                                  : bounds.left();
+        SkAutoCanvasRestore restore(&canvas, true);
+        // The fill and the track share a silhouette even at a fractional percentage or DPI.
+        canvas.clipRect(SkRect::MakeXYWH(start, top, filled, height), true);
+        canvas.drawRRect(track, paint);
     }
 }
 

@@ -14,6 +14,8 @@
 #include "frame-submission.h"
 #include "native-web-view.h"
 #include "text-input-state.h"
+#include "window-appearance.h"
+#include "window-backdrop.h"
 #include "window-frame-action.h"
 #include "window-message.h"
 #include "window-metrics.h"
@@ -37,7 +39,6 @@ namespace XOS::UI {
 class Element;
 
 class Application;
-class Dialog;
 class ElementHost;
 class WindowClient;
 class WebView;
@@ -69,6 +70,11 @@ public:
      * @brief Receives the timing of completed native submissions on the UI thread.
      */
     using FrameSubmissionCallback = std::function<void(const FrameSubmission&)>;
+
+    /**
+     * @brief Receives the appearance of this window on the UI thread.
+     */
+    using AppearanceCallback = std::function<void(WindowAppearance)>;
 
     /**
      * @brief Handles a message on the UI thread. The message is borrowed during the call.
@@ -290,6 +296,15 @@ public:
     [[nodiscard]] WindowMetrics GetMetrics() const noexcept;
 
     /**
+     * @brief Query the native background material accepted for this window.
+     * @return Effective material role, or NONE when no system material was installed.
+     * @details The system can flatten the effect to a solid color based on user preferences.
+     */
+    [[nodiscard]] WindowBackdrop GetBackdrop() const noexcept {
+        return backdrop_;
+    }
+
+    /**
      * @brief Refresh native input-method focus, surrounding text and candidate position.
      */
     void UpdateTextInput();
@@ -326,6 +341,24 @@ public:
     void SetFrameSubmissionCallback(FrameSubmissionCallback callback);
 
     /**
+     * @brief Observe system appearance, receiving the current value immediately.
+     * @param callback Receiver for current and future changes, or empty to stop observing.
+     */
+    void SetAppearanceCallback(AppearanceCallback callback);
+
+    /**
+     * @brief Read the current native system preferences for this window.
+     * @return Current desktop appearance.
+     */
+    [[nodiscard]] WindowAppearance GetAppearance() const noexcept;
+
+    /**
+     * @brief Query whether the native window has keyboard focus.
+     * @return True while the native platform directs keyboard input to this window.
+     */
+    [[nodiscard]] bool HasNativeKeyboardFocus() const noexcept;
+
+    /**
      * @brief Hand a custom title-bar press to the system window move loop.
      * @details Call synchronously from a primary pointer-down handler.
      * @return True if this press was handed to the native window system.
@@ -337,6 +370,12 @@ public:
      * @return True while this window is outside the active modal branch.
      */
     [[nodiscard]] bool IsInputBlocked() const noexcept;
+
+    /**
+     * @brief Check whether this window was created to block input in its owner.
+     * @return True for an owner-modal window, including a nested modal window.
+     */
+    [[nodiscard]] bool IsModal() const noexcept;
 
     /**
      * @brief Return the live owner of this native window.
@@ -416,14 +455,23 @@ protected:
      * @return True for a configured transparent window.
      */
     [[nodiscard]] bool IsPerPixelTransparent() const noexcept {
-        return transparent_;
+        return transparent_ || backdrop_ != WindowBackdrop::NONE;
+    }
+
+    /**
+     * @brief Record the native material before allocating the first client backing.
+     * @param backdrop Material role accepted by the platform.
+     */
+    void SetNativeBackdrop(WindowBackdrop backdrop) noexcept {
+        backdrop_ = backdrop;
     }
 
     /**
      * @brief Initialize the shared state before constructing the native window.
      * @param options Window properties.
+     * @param transparentPopup True if the backend can composite popup alpha without a layered top-level role.
      */
-    explicit Window(const WindowOptions& options);
+    explicit Window(const WindowOptions& options, bool transparentPopup = false);
 
     /**
      * @brief Receive a message sent directly to this window, even while native input is blocked.
@@ -599,10 +647,10 @@ protected:
     void SetNativeKeyboardFocus(bool focused) noexcept;
 
     /**
-     * @brief Query whether the native window has keyboard focus.
-     * @return True while the native platform directs keyboard input to this window.
+     * @brief Update appearance from a platform notification, deferring errors to the UI loop.
+     * @param appearance Current native appearance preferences.
      */
-    [[nodiscard]] bool HasNativeKeyboardFocus() const noexcept;
+    void SetNativeAppearance(WindowAppearance appearance) noexcept;
 
     /**
      * @brief Apply a title to a live native window.
@@ -693,7 +741,6 @@ protected:
 private:
 
     friend class Application;
-    friend class Dialog;
     friend class ElementHost;
     friend class WebView;
 
@@ -792,6 +839,11 @@ private:
     bool keyboard_focused_ = true;
 
     /**
+     * @brief Whether this window was opened as an owner-modal window.
+     */
+    bool modal_ = false;
+
+    /**
      * @brief Active modal dependent registered by the application.
      */
     std::weak_ptr<Window> modal_child_;
@@ -812,9 +864,9 @@ private:
     std::weak_ptr<WindowClient> client_;
 
     /**
-     * @brief Retains a modal dialog's host and completes it after native teardown.
+     * @brief Retains a hosted scene and delivers its optional notification after native teardown.
      */
-    std::function<void()> dialog_completion_;
+    std::function<void()> close_completion_;
 
     /**
      * @brief Last selected cursor, retained while the native pointer remains over the window.
@@ -830,6 +882,16 @@ private:
      * @brief Optional observer retained through its callback invocation.
      */
     std::shared_ptr<FrameSubmissionCallback> frame_submission_callback_;
+
+    /**
+     * @brief Current system appearance of this window.
+     */
+    WindowAppearance appearance_;
+
+    /**
+     * @brief Optional receiver for changes to the system appearance.
+     */
+    std::shared_ptr<AppearanceCallback> appearance_callback_;
 
     /**
      * @brief Optional application handler retained while dispatching a window message.
@@ -935,6 +997,11 @@ private:
      * @brief Clear to transparent pixels for a configured per-pixel transparent window.
      */
     bool transparent_ = false;
+
+    /**
+     * @brief Native material visible under the premultiplied client surface.
+     */
+    WindowBackdrop backdrop_ = WindowBackdrop::NONE;
 
     /**
      * @brief Guards against a reentrant user close request from the current close handler.

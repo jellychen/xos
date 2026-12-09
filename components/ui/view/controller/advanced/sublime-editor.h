@@ -14,7 +14,7 @@ namespace XOS::UI {
 /**
  * @brief Source editor with a line gutter, syntax styling, search and indentation.
  */
-class SublimeEditor final : public TextField {
+class SublimeEditor : public TextField {
 public:
 
     /**

@@ -160,7 +160,7 @@ bool CheckAppKitMetalRecovery(Application& app) {
             return ready();
         };
         window->SetVSyncEnabled(false);
-        const bool started = pumpUntil([&] { return gpuFrames != 0; });
+        const bool started = pumpUntil([&] { return gpuFrames != 0 && native.alphaValue == 1; });
 
         DrawableProbe state{.layer_ = metal, .miss_ = true};
         const auto    method = class_getInstanceMethod(metal.class, @selector(nextDrawable));
@@ -192,7 +192,8 @@ bool CheckAppKitMetalRecovery(Application& app) {
         window->SetFrameSubmissionCallback({});
         window->Close();
         if (!recovered || !resumed || !preserved) {
-            std::cerr << "Metal recovery: missed=" << state.missed_ << " paced=" << pacedGpu
+            std::cerr << "Metal recovery: initially visible=" << started
+                      << " missed=" << state.missed_ << " paced=" << pacedGpu
                       << " presented=" << state.presented_->load() << " raster=" << drewRaster
                       << " native CPU=" << resumed << " view preserved=" << preserved << '\n';
         }

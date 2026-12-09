@@ -34,7 +34,10 @@ namespace XOS::Nerion::Detail {
  * @return Model used by the color pass, or no model when coverage is degenerate.
  */
 [[nodiscard]] std::optional<Matrix> SpriteModel(
-    const Sprite& sprite, const Matrix& world, const Matrix& view, bool orthographic) noexcept;
+    const Sprite& sprite,
+    const Matrix& world,
+    const Matrix& view,
+    bool          orthographic) noexcept;
 
 }  // namespace XOS::Nerion::Detail
 #endif

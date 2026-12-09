@@ -219,11 +219,17 @@ private:
     void CommitDraft(bool revertInvalid);
 
     /**
-     * @brief Paint the active focus or validation border on the composite.
+     * @brief Paint the default disclosure indicator in the trigger's hit bounds.
      * @param canvas Borrowed local canvas.
      * @param bounds Picker bounds in logical pixels.
      */
     void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
+
+    /**
+     * @brief Resolve the composite's normal, focused or invalid border.
+     * @return Current outline style.
+     */
+    [[nodiscard]] Detail::PaintBorderStyle GetPaintBorder() const noexcept override;
 
     /**
      * @brief Match the selection and pending calendar state to the latest date constraints.
@@ -291,6 +297,26 @@ private:
      * @brief Requested calendar popup dimensions before viewport clipping.
      */
     SkSize calendar_size_ = CalendarView::PreferredSize();
+
+    /**
+     * @brief Clearance between the field and the calendar popup in logical pixels.
+     */
+    float calendar_gap_ = 0;
+
+    /**
+     * @brief Tint of the default disclosure indicator.
+     */
+    SkColor indicator_color_ = 0xFF475569;
+
+    /**
+     * @brief Logical icon box used by the default disclosure indicator.
+     */
+    float indicator_size_ = 16;
+
+    /**
+     * @brief Whether a supplied icon takes over the disclosure artwork.
+     */
+    bool custom_icon_ = false;
 
     /**
      * @brief Value last committed to the field. Single mode uses an identical pair.

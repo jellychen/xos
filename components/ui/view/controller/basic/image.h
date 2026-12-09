@@ -29,12 +29,18 @@ public:
     ~ImageView() override;
 
     /**
-     * @brief Set src or an inherited Element attribute.
+     * @brief Set src, object-fit or an inherited Element attribute.
      * @param name Property name.
      * @param value Attribute value.
      * @return True if the attribute was applied.
      */
     bool SetAttribute(std::string_view name, std::string_view value) override;
+
+    /**
+     * @brief Fit the image to the whole viewport and crop centered overflow.
+     * @param cover True to cover, false to contain the whole image.
+     */
+    void SetCover(bool cover) noexcept;
 
     /**
      * @brief Replace the display image.
@@ -68,6 +74,11 @@ private:
      * @brief Current Skia image, shared with its resource owner.
      */
     sk_sp<SkImage> image_;
+
+    /**
+     * @brief True when the drawable should cover the viewport.
+     */
+    bool cover_ = false;
 };
 
 }

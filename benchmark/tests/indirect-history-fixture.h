@@ -11,6 +11,7 @@
 namespace XOS::Nerion {
 
 class Isolated;
+struct IsolatedOptions;
 
 namespace test {
 
@@ -20,6 +21,37 @@ namespace test {
  * @return A side-by-side atlas of the spatial-only and temporal results at the same camera pose.
  */
 [[nodiscard]] Image CaptureIndirectHistory(Isolated& renderer);
+
+/**
+ * @brief Compare off-camera morph and skeletal blockers with equivalent rigid movement.
+ * @param renderer Active offscreen device.
+ * @return Pose comparison atlas in linear output encoding.
+ */
+[[nodiscard]] Image CaptureDeformedWorldVisibility(Isolated& renderer);
+
+/**
+ * @brief Measure rigid placement submission with and without off-camera emissive geometry.
+ * @param options Device to exercise.
+ * @param withEmitters Whether to keep emissive panels in the world-space visibility list.
+ * @return Reference image captured outside the timed sequence.
+ */
+[[nodiscard]] Image BenchmarkIndirectCulling(const IsolatedOptions& options, bool withEmitters);
+
+/**
+ * @brief Verify camera pruning keeps offscreen light and shadow inputs through transmission.
+ * @param options Native renderer configuration.
+ * @return Pixel-exact result with opaque camera packets pruned.
+ */
+[[nodiscard]] Image CaptureIndirectCameraCulling(const IsolatedOptions& options);
+
+/**
+ * @brief Verify off-camera color bleeding, moving visibility, and history after a relay changes.
+ * @param renderer Native renderer used to read the fixed poses.
+ * @param timing Optional backend configuration for a separate no-readback timing sequence.
+ * @return Strip with one and two bounces, shutter poses, and a path requiring a third bounce.
+ */
+[[nodiscard]] Image CaptureWorldDiffuseBounces(Isolated& renderer,
+    const IsolatedOptions* timing = nullptr);
 
 }  // namespace test
 }  // namespace XOS::Nerion

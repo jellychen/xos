@@ -28,8 +28,12 @@ class WebSocketSession;
 /**
  * @brief A WebSocket client with an event interface and bounded synchronous operations.
  *
- * Send and receive can run on different application threads. Disconnect may cancel an
- * upgrade on another thread. Keep the client alive until its member calls return.
+ * @details Multiple threads may send on the same client. Blocking sends serialize
+ * complete frames on connections opened with Connect(). Future and callback sending
+ * overloads accept concurrent submissions on connections opened with ConnectAsync()
+ * or ConnectWithCallback() and send them in queue admission order.
+ * Disconnect() may run concurrently. An operation already bound to a connection
+ * stays with that connection. Keep the client alive until all member calls return.
  */
 class WebSocketClient final {
 public:
@@ -110,13 +114,13 @@ public:
 
     /**
      * @brief Send a UTF-8 text message.
-     * @param text UTF-8 text to copy into the outgoing operation.
+     * @param text UTF-8 text borrowed until the call returns.
      */
     void SendText(std::string_view text);
 
     /**
      * @brief Send an exact sequence of bytes, including any embedded NUL bytes.
-     * @param bytes Binary bytes, including embedded NUL bytes.
+     * @param bytes Binary bytes borrowed until the call returns.
      */
     void SendBinary(std::string_view bytes);
 
@@ -154,6 +158,8 @@ public:
 
     /**
      * @brief Drop the connection or cancel a pending handshake, waking any operations.
+     * @details May run concurrently with sending. Unfinished asynchronous work settles
+     * on the old connection as the reactor retires it.
      */
     void Disconnect();
 
@@ -164,13 +170,17 @@ public:
     std::future<void> ConnectWithCallback(std::string_view url, AsyncCallback<void> callback, WebSocketEvents events = {});
 
     /**
-     * @brief Submit an asynchronous WebSocket sendtext and dispatch its result.
+     * @brief Copy and queue a UTF-8 text message from any application thread.
+     * @param text UTF-8 text copied before the call returns.
+     * @param callback Completion handler dispatched on the shared Net callback thread.
      * @return Future for callback completion.
      */
     std::future<void> SendTextWithCallback(std::string_view text, AsyncCallback<void> callback);
 
     /**
-     * @brief Submit an asynchronous WebSocket sendbinary and dispatch its result.
+     * @brief Copy and queue a binary message from any application thread.
+     * @param bytes Binary bytes copied before the call returns.
+     * @param callback Completion handler dispatched on the shared Net callback thread.
      * @return Future for callback completion.
      */
     std::future<void> SendBinaryWithCallback(std::string_view bytes, AsyncCallback<void> callback);

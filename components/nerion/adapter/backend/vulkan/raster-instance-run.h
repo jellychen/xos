@@ -50,14 +50,15 @@ struct VulkanRasterInstanceRun {
 
     /**
      * @brief Encode the instance layout and shared basis location for the vertex shader.
-     * @param hasMorphs Whether the full layout reads sparse Morph influences.
+     * @param hasMorphs Whether the instances read sparse Morph influences.
      * @return Flags and vector offset, leaving the top bit reserved for disabling fog.
      */
     [[nodiscard]] std::uint32_t ShaderFlags(bool hasMorphs) const noexcept {
         // The storage range is at most 32 bits in bytes, so a vector offset fits in 28 bits.
         constexpr auto kBasisVectors =
             static_cast<std::uint32_t>(sizeof(RasterInstanceBasis) / sizeof(glm::uvec4));
-        return compact_ ? ((first_vector_ - kBasisVectors) << 2) | 2u : std::uint32_t{hasMorphs};
+        const auto basis = compact_ ? ((first_vector_ - kBasisVectors) << 2) | 2u : 0u;
+        return basis | std::uint32_t{hasMorphs};
     }
 };
 

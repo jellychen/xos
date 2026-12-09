@@ -427,8 +427,7 @@ WebSocketSession::TimePoint WebSocketSession::MessageDeadline() const noexcept {
  * @return True after all bytes of the outgoing frame have been sent.
  */
 bool WebSocketSession::TrySendEvent(std::string_view& payload, unsigned int flags) {
-    const auto handle = Connection(false);
-    return SendChunk(handle.get(), payload, flags);
+    return SendChunk(payload, flags, false);
 }
 
 /**
@@ -453,7 +452,12 @@ void WebSocketSession::Disconnect() noexcept {
  * @brief Close the transport and wake waiters without acquiring the reader lock.
  */
 void WebSocketSession::DropTransport() noexcept {
-    std::atomic_store(&handle_, std::shared_ptr<CURL>{});
+    std::shared_ptr<CURL> dropped;
+    {
+        // Fence off native reads and writes before publishing the disconnect.
+        std::lock_guard lock(curl_mutex_);
+        dropped = std::atomic_exchange(&handle_, std::shared_ptr<CURL>{});
+    }
     if (read_poll_) {
         curl_multi_wakeup(read_poll_.get());
         curl_multi_wakeup(write_poll_.get());
@@ -495,24 +499,27 @@ std::shared_ptr<CURL> WebSocketSession::Connection(bool allowClosing) const {
  * @param allowClosing Whether the operation may continue after a close has started.
  */
 void WebSocketSession::Wait(CURLM* poll, short events, TimePoint deadline, bool allowClosing) {
-    static_cast<void>(Connection(allowClosing));
+    // Keep the descriptor owned during polling, even if another thread disconnects.
+    const auto  handle = Connection(allowClosing);
     curl_waitfd descriptor{socket_, events, 0};
     CheckMulti(curl_multi_poll(poll, &descriptor, 1, PollTimeout(deadline), nullptr));
 }
 
 /**
  * @brief Write available bytes and advance the remaining payload view.
- * @param handle Borrowed libcurl easy handle.
  * @param payload Frame payload bytes; asynchronous calls copy them before returning.
  * @param flags libcurl WebSocket frame type flags.
+ * @param allowClosing Whether the frame can also be written while closing.
  * @return True when the current frame has been fully written.
  */
-bool WebSocketSession::SendChunk(CURL* handle, std::string_view& payload, unsigned int flags) {
+bool WebSocketSession::SendChunk(
+    std::string_view& payload, unsigned int flags, bool allowClosing) {
     std::size_t sent = 0;
     CURLcode    result;
     {
-        std::lock_guard curl_lock(curl_mutex_);
-        result = curl_ws_send(handle, payload.data(), payload.size(), &sent, 0, flags);
+        std::lock_guard curlLock(curl_mutex_);
+        const auto     handle = Connection(allowClosing);
+        result = curl_ws_send(handle.get(), payload.data(), payload.size(), &sent, 0, flags);
     }
     payload.remove_prefix(sent);
     if (result != CURLE_AGAIN) {
@@ -533,11 +540,12 @@ void WebSocketSession::SendFrame(
     unsigned int     flags,
     TimePoint        deadline,
     bool             allowClosing) {
-    auto lock   = LockUntil(write_mutex_, deadline);
-    auto handle = Connection(allowClosing);
+    auto lock = LockUntil(write_mutex_, deadline);
+    static_cast<void>(Connection(allowClosing));
     CheckDeadline(deadline);
     try {
-        while (!SendChunk(handle.get(), payload, flags)) {
+        // Once admitted, the frame can finish ahead of a concurrent graceful close.
+        while (!SendChunk(payload, flags, true)) {
             Wait(write_poll_.get(), CURL_WAIT_POLLOUT, deadline, true);
             CheckDeadline(deadline);
         }
@@ -584,7 +592,6 @@ std::optional<WebSocketMessage> WebSocketSession::ReadMessage(
     bool*                       received,
     std::optional<std::string>* pong) {
     try {
-        auto                        handle = Connection(allowClosing);
         std::array<char, 16 * 1024> buffer;
         for (std::size_t chunks = 0; !progress || chunks < 16; ++chunks) {
             const auto now = Clock::now();
@@ -596,12 +603,12 @@ std::optional<WebSocketMessage> WebSocketSession::ReadMessage(
             if (now >= deadline) {
                 CheckCurl(CURLE_OPERATION_TIMEDOUT, "WebSocket operation timed out");
             }
-            static_cast<void>(Connection(allowClosing));
             std::size_t   count = 0;
             curl_ws_frame frame{};
             CURLcode      result;
             {
-                std::lock_guard      curl_lock(curl_mutex_);
+                std::lock_guard      curlLock(curl_mutex_);
+                const auto           handle   = Connection(allowClosing);
                 const curl_ws_frame* metadata = nullptr;
                 result =
                     curl_ws_recv(handle.get(), buffer.data(), buffer.size(), &count, &metadata);

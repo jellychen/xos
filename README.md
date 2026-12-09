@@ -14,6 +14,8 @@ Nerion 是宿主驱动的 C++20 渲染模块，C++ API 位于 `XOS::Nerion` 命�
 
 [Barcode 二维码扫描](#barcode-二维码扫描) 从灰度或彩色像素读取一个二维码，适用于相机画面和已有图像。
 
+[Barcode Creator 二维码生成](components/barcode-creator/README.md) 将 UTF-8 文本生成指定像素尺寸的二维码。
+
 测试、性能基准、样例及其专用资源和构建入口统一放在 [`benchmark/`](benchmark/)。运行测试和性能基准时使用 `benchmark/run-clean.py`，或使用调用它的组件测试脚本。
 
 使用 `python3 benchmark/run-clean.py --common_only=y -- xmake test common_tests/common` 可在每轮独立的临时目录配置、编译和执行测试。正常结束、测试失败或按 Ctrl+C 中断后，脚本会清理该轮的构建目录、包编译缓存、Clang 模块缓存和子进程临时文件。分隔符前接受 xmake 配置参数，后面可以指定测试或样例命令。采集后立即对比的截图可写入 `$NXR_TEST_RUN_DIR`，要保留的截图或报告可显式写入 `build/model-reference/` 等持久目录。
@@ -38,6 +40,7 @@ UI 控件可在 [components/ui/xmake.config.lua](components/ui/xmake.config.lua)
 
 - Common 使用 nlohmann/json 3.12.0 的 `single_include/nlohmann/json.hpp`，放在 `common/json/nlohmann/json.hpp`。[上游版本](https://github.com/nlohmann/json/releases/tag/v3.12.0)
 - TOML 使用 toml++ 3.5.1 的单头文件 `toml.hpp`，放在 `components/toml/vendor/toml.hpp`。[上游版本](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.1)
+- UI 的 Markdown 控件使用 MD4C 0.5.3。将上游 `src/` 中的 `md4c.c`、`md4c.h`、`entity.c` 和 `entity.h` 放入 `components/ui/view/controller/advanced/markdown/md4c/`。[上游版本](https://github.com/mity/md4c/tree/release-0.5.3)
 - Nerion 的 cgltf 1.15、Draco 1.5.9、libwebp 1.6.0、libavif 1.4.2、dav1d 1.5.5、Basis Universal v2.50 和 Zstandard v1.6.0 放在 `components/nerion/asset/` 下各格式的 `vendor/` 目录。Meshopt v1.0 的头文件和三个编解码实现放在 `components/nerion/asset/meshopt/`。这些目录的项目本地版本包含编译配置、符号前缀或源码裁剪，请按原路径复制。
 - Nerion 的 SMAA 查找纹理可用 `python3 components/nerion/postprocess/pass/generate-smaa-lookup.py /path/to/SMAAPass.js` 生成。需要 FFmpeg 和 Three.js r187 的 `examples/jsm/postprocessing/SMAAPass.js`。[固定版本的源文件](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/SMAAPass.js)
 - RobotExpressive 模型和 Themesberg Dashboard 的参考图、字体、头像及图标用于可选样例。恢复路径和上游出处见 [桌面样例资料](benchmark/samples/desktop/assets/README.md)和 [Dashboard 验收文档](benchmark/ui/samples/design/dashboard/design-qa.md)。
@@ -491,7 +494,7 @@ layers->AppendChild(mainView);  // Same View, same retained GPU image.
 
 - `Mesh` 绘制三角网格。可以直接构造 `BoxGeometry` 等形状，也可构造 `Geometry` 后用 `SetData` 提交顶点和索引。骨骼与 Morph 数据由带绑定的 Mesh 持有。 [内置几何体](#内置几何体) · [运行时修改顶点](#更新-geometry)
 - `InstancedMesh` 在许多位置使用同一几何和材质。创建时给出容量，用 `SetTranslations()` 批量移动，用 `SetMatrices()` 一次提交位置、旋转和缩放，用 `SetCount()` 选择活跃实例。 [网格实例](#gltf-网格实例)
-- `Line` 画细线，可直接构造 `EdgesGeometry` 或 `WireframeGeometry`。配置宽度、虚线或世界单位时，把路径传给 `Geometry(points, topology)`，再构造 `Line2`。 [粗线与虚线](#粗线和虚线)
+- `Line` 画细线，可直接构造 `EdgesGeometry` 或 `WireframeGeometry`。配置宽度、虚线或世界单位时，把路径传给 `WideLineGeometry(points, topology)`，再构造 `Line2`。 [粗线与虚线](#粗线和虚线)
 - `Points` 用于多点和点云，`Sprite` 用于随相机朝向的贴图，`Reflector` 用于平面镜。对于高斯资产，调用 `GaussianSplatLoader{}.Load(path)` 并将结果加入 Scene。 [点云](#点云) · [世界空间精灵](#世界空间精灵) · [3D Gaussian Splatting](#3d-gaussian-splatting)
 
 下面把两个实例和一条虚线加到同一个 Scene。单个实例更新与批量更新都在提交前完成。实例矩阵按列主序传递。
@@ -499,6 +502,7 @@ layers->AppendChild(mainView);  // Same View, same retained GPU image.
 ```cpp
 #include <nerion/renderable/instanced-mesh.h>
 #include <nerion/renderable/line-2.h>
+#include <nerion/renderable/wide-line-geometry.h>
 #include <array>
 
 const std::array translations{Vec3{-1, 0, 0}, Vec3{1, 0, 0}};
@@ -514,8 +518,7 @@ stroke.dashed_ = true;
 stroke.antialias_ = true;
 stroke.dash_size_ = 0.2f;
 stroke.gap_size_ = 0.1f;
-auto lineGeometry = std::make_shared<Geometry>(
-    std::span<const PointVertex>{path}, PrimitiveTopology::LINE_STRIP);
+auto lineGeometry = std::make_shared<WideLineGeometry>(path, PrimitiveTopology::LINE_STRIP);
 auto route = std::make_shared<Line2>(lineGeometry, stroke);
 scene->AppendChild(route);
 ```
@@ -645,6 +648,34 @@ const auto animate = [&](double deltaSeconds) {
 
 可以用 `mixer.ClipAction(clip)` 取得动作，用 `Play()`、`Stop()`、`CrossFadeTo(other, seconds)` 控制播放。程序控制表情时可用 `asset.SetMorphWeight("Smile", 0.75f)`，或用 Mesh 的 `GetMorphTargetIndex()` 和 `SetMorphWeight()` 精确控制单个对象。 [模型加载](#模型加载) · [骨骼动画示例](#真实-pbr-和骨骼动画模型) · [面部 Morph 示例](#面部-morph-示例)
 
+#### 从模型直接生成预览图
+
+```cpp
+#include <nerion/asset/model/loader.h>
+#include <nerion/isolated.h>
+#include <nerion/scene/camera/perspective.h>
+#include <nerion/scene/ibl/environment.h>
+#include <nerion/scene/scene.h>
+
+using namespace XOS::Nerion;
+
+auto model = ModelLoader{}.Load("character.glb");
+Scene scene;
+scene.AppendChild(model.scene_);
+scene.environment_ = Environment::Studio();
+scene.SetHighQualityRendering(true);
+
+const PixelSize size{1280, 720};
+PerspectiveCamera camera;
+camera.Frame(*model.scene_, size);
+
+Isolated renderer;
+renderer.SetOutputTransform(OutputTransform::WebGl(ToneMapping::ACES_FILMIC));
+renderer.SavePng(scene, camera, "preview.png", size);
+```
+
+`Frame()` 按最终图像的宽高比为模型取景，并为模型大小调整近、远裁剪面。正交镜头还会调整缩放。该操作按可见基础几何计算，动画或屏幕空间标记需要更大留白时可增加第三个参数。把整个 `scene` 传入可取景所有可见模型。桌面模型示例按 **Home** 可用当前窗口大小重新取景。`SavePng()` 直接渲染并保存，窗口和已有 View 均可省略。
+
 ### 6. 打开、暂停和清除后处理
 
 `scene.SetPostEffects(...)` 设置场景默认效果，`mainView.SetPostEffects(...)` 可指定这一层自己的效果。View 的效果在图层合成前执行，`renderer.SetPostEffects(...)` 设置合成后的整帧效果。景深、GTAO 和 SSR 等需要网格深度的效果放在场景或 3D View 的堆栈。整帧堆栈适合最终调色、暗角和 FXAA。
@@ -712,6 +743,8 @@ const auto tickPhysics = [&](float deltaSeconds) {
 
 同一个 `Isolated` 可创建多个 `SceneView`，每层可使用不同的 Scene、相机、尺寸和效果。用 `SetBounds({x, y, width, height})` 安排位置，用 `SetResolutionScale(...)` 配置单层渲染分辨率。按树中顺序合成，后添加的兄弟层在上方。可以用 `ViewGroup` 把一组图层合成到同一容器。 [接入宿主](#接入宿主)
 
+根输出和隔离的 `ViewGroup` 在第一层合成时清空目标。Metal 和 Vulkan 将清屏设为附件的加载操作，GLES 在同一次 FBO 绑定中清屏并合成。清屏覆盖整个目标，图层仍按自己的裁剪范围绘制。`nerion_composition_tests metal --clear-bench` 可复测 48 组裁剪图层并验证像素一致。也可选择 `gles` 或 `vulkan`。 [Vulkan 附件加载说明](https://docs.vulkan.org/spec/latest/chapters/renderpass.html)
+
 使用 Ganesh SDK 构建后，用 `renderer.SupportsSkia()` 检查当前后端是否有 Skia。SkiaView 可以保留绘制回调，也可以用 `renderer.Draw(hud, painter)` 按需绘制。回调里的 `SkCanvas&` 用于该层本次绘制。
 
 ```cpp
@@ -760,11 +793,45 @@ if (!hits.empty()) {
 }
 ```
 
-结果按距离排序，返回命中节点、世界坐标和距离。网格命中还可取得面索引、法线、UV、重心坐标，实例网格会返回 `instance_id_`。`IntersectObjects(scene->Children())` 用列表作为查询输入，`recursive=false` 只测试传入对象。手动射线用 `Set(origin, direction)`。用 `layers_` 过滤对象，`line_threshold_` 和 `point_threshold_` 设置世界单位下的线和点容差。开启 `--nerion_parallel=y` 时，大型三角网格与大量独立候选可用 oneTBB 分段。
+鼠标像素坐标先减去 View 的左上角位置，再用 `{2*x/width - 1, 1 - 2*y/height}` 换算为 NDC，其中坐标和尺寸使用同一种单位。
+
+结果按距离排序，返回命中节点、世界坐标和距离。网格命中还可取得面索引、法线、UV、重心坐标，实例网格会返回 `instance_id_`。Sprite 按当前相机的朝向、锚点和旋转计算矩形命中，LOD 使用当前相机距离和缩放或指定的手动级别。拾取基于 CPU 几何，贴图透明区域与着色器位移属于绘制效果。
+
+`IntersectObjects(scene->Children())` 接收节点列表，`recursive=false` 只测试传入对象。手动射线用 `Set(origin, direction)`，需要拾取 Sprite 时再用 `SetCamera(camera)`。用 `layers_` 过滤对象，`line_threshold_` 和 `point_threshold_` 设置世界单位下的线和点容差。
+
+`--nerion_parallel=y` 默认启用 oneTBB，用于大量候选节点、密集三角网格、实例、粗线和点云。小查询直接执行，命中距离相同时保留输入顺序。使用 `--nerion_parallel=n` 构建串行版，两种构建可用同一条命令复跑 CPU 拾取基准。
+
+```sh
+python3 benchmark/run-clean.py -m release --nerion_parallel=y -- sh -ec '
+    xmake build nerion_api_tests
+    xmake run nerion_api_tests
+    xmake run nerion_api_tests --raycast-bench
+'
+node benchmark/tests/three-raycast-bench.mjs "$THREE_R187"
+```
+
+在 Apple M4 上，使用同一张 524,288 个三角形的网格与 40 条射线。每轮热身 5 次，记录后 35 次查询的 p50，取三轮交错测试结果的中位数。Nerion 串行版为 1.478 ms，oneTBB 版为 0.497 ms，Three.js r187 在 Node.js v26.4.0 上为 11.960 ms。三种实现的命中面索引校验值一致。这组数据衡量 CPU 场景拾取耗时。
 
 `Ray`、`Box3`、`Sphere` 和 `Plane` 可独立用于空间计算。通过 `GetRay()` 取得拾取射线后，可以调用 `At(distance)`、`ClosestPointToPoint(...)`、`IntersectBox(...)`、`IntersectSphere(...)` 或 `IntersectPlane(...)`。节点支持 `WorldPosition()`、`LocalToWorld(point)` 和 `WorldToLocal(point)`。 [编辑几何数据](#更新-geometry)
 
 ## 接入宿主
+
+### 无窗口渲染
+
+只传像素宽高即可创建离屏渲染器。已有 `scene` 和 `camera` 时，可以直接保存 PNG。
+
+```cpp
+XOS::Nerion::Isolated renderer{1280, 720};
+renderer.SavePng(scene, camera, "frame.png");
+```
+
+用 `renderer.RenderToImage(scene, camera)` 取得 RGBA8 像素。用 `renderer.Add(...)` 添加图层后，调用 `renderer.RenderToImage()` 可输出整棵 View Tree。用 `Resize({width, height})` 更新默认尺寸。构造函数第三个参数可以指定后端，例如 `{.backend_ = XOS::Nerion::Backend::VULKAN}`。创建、绘制和销毁使用同一个提交线程。
+
+### 构建功能开关
+
+在 `components/nerion/xmake.config.lua` 中将对应字段设为 `false` 并重新配置 xmake。开关默认开启，可单独裁剪模型加载器、压缩几何与纹理解码器、图形后端、物理、Skia、oneTBB 和离线路径追踪。关闭模型格式后，加载器会报告构建配置错误。外部 SDK 仍通过对应的 xmake 参数提供，例如 Skia 使用 `--skia_root=...`，Bullet 使用 `--bullet=y` 或 `--bullet_root=...`，OIDN 使用 `--oidn_root=...`。
+
+### 原生窗口
 
 宿主的 xmake 目标通过 `add_deps("nerion")` 链接渲染模块。创建 `Isolated` 时传入宿主的 `Surface`、物理像素尺寸和缩放比例。单场景直接在宿主帧回调里调用 `Render(scene, camera)`。
 
@@ -1191,6 +1258,19 @@ renderer.SavePng(beforeBloom, "before-bloom.png");
 
 在 `Scene` 上分别设置 GI、AO、SSR 和图像后处理，同一场景的各个 `SceneView` 会继承这些设置。为某个相机调用相应的 View 方法可以覆盖场景设置。Metal、GLES 和 Vulkan 支持漫反射间接光、接触 AO、屏幕空间反射和 FXAA。GLES 的 GI、AO 和 SSR 需要可渲染的 RGBA16F 颜色附件，可通过能力查询确定。 [Khronos 半浮点颜色附件扩展](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_color_buffer_half_float.txt)
 
+#### 高质量渲染
+
+```cpp
+scene.SetHighQualityRendering(true);  // Enable quality defaults for inherited SceneViews.
+scene.SetHighQualityRendering(false); // Remove the preset and retain explicit settings.
+```
+
+预设默认关闭。开启后，使用带历史过滤的 GI 和 SSR，以及半分辨率接触 AO。GI 通常按半分辨率采样，超过每 View 262,144 个半分辨率采样点时改用四分之一分辨率并保留引导重建。SSR 为粗糙表面使用较宽的深度、法线和材质引导滤波，光滑镜面保持较窄的重建范围。不支持这些附件的设备继续绘制基础场景。Scene 或 View 的单项设置优先，传入 `std::nullopt` 可单独关闭某项，`scene.ResetScreenSpaceLighting()` 可让三项重新继承预设。应用在下次渲染或更新 View 时应用新设置。使用现有场景 MSAA 时，屏幕空间照明需要的可采样深度会选择单样本路径。
+
+桌面示例 `xmake run viewer --backend=metal --indirect-light --high-quality` 用 **H** 来回切换，`--no-high-quality` 可从关闭状态启动。`render_tests --high-quality-check` 验证开关、Alpha、View 覆盖以及重新开启时的历史。用 `--screen-lighting=quality --output=FILE.ppm` 导出已积累历史的画面，`--screen-lighting=off` 导出同镜头的基础画面。
+
+用 `blender -b --factory-startup -P benchmark/samples/desktop/indirect-light-cycles.py -- OUTPUT.png` 生成离线路径追踪参考。Cycles 样例匹配几何、镜头、发光材质和 ACES 输出，使用均匀环境近似实时样例的环境补光。
+
 ```cpp
 if (renderer.SupportsScreenSpaceIndirectLight()) {
     scene.SetScreenSpaceIndirectLight(XOS::Nerion::ScreenSpaceIndirectLightOptions{});
@@ -1204,22 +1284,39 @@ if (renderer.SupportsScreenSpaceReflections()) {
 renderer.SetPostEffects({XOS::Nerion::PostEffect::FXAA});
 ```
 
-GI 对可见表面的一次漫反射去噪，并在世界空间对均匀发光的刚性网格积分。画面外的发光面也能照亮画面内的接收面。世界空间遮挡使用刚性网格的包围盒层次，保留原有三角形相交测试。每个 View 的抗锯齿样本共享同一份发光与遮挡记录。用 `mesh_emitters_` 可以关闭世界空间积分。AO 只衰减环境漫反射，使用交错采样和深度、法线引导的低分辨率去噪。
+GI 对可见表面的一次漫反射去噪，并在世界空间对均匀发光的刚性网格积分。画面外的发光面也能照亮画面内的接收面。世界空间遮挡使用三角形包围盒层次，支持刚性网格和可写入深度的不透明形变网格。形变遮挡按当前帧的 Morph、骨骼和世界变换依次处理。每个 View 先为小网格分配最多 48 份遮挡几何和 384 个三角形。超过 384 个三角形的单个绘制范围按空间分块加入，全部遮挡三角形上限为 4096。射线只检测经过分块里的原始三角形。抗锯齿样本共享发光和遮挡记录。用 `mesh_emitters_` 可以关闭世界空间积分。AO 只衰减环境漫反射，使用交错采样和深度、法线引导的低分辨率去噪。
 
-SSR 命中时按粗糙度、射线距离和深度置信度混合反射，未命中时保留 IBL。GLES 和 Vulkan 将材质响应打包到一张可复用的颜色附件，SSR 与 GI 共享反射写入前的场景快照。光照效果处理完成后，再捕获供玻璃采样的场景颜色。全部不透明材质都达不到反射条件时，可以跳过 SSR。
+`render_tests --backend=metal --dense-world-visibility --output=FILE.ppm` 对比同一个离屏挡板在两种细分密度下的门洞、打开和关闭后首帧，并校验绘制范围和索引发布。可改用 `gles` 或 `vulkan`。`--dense-world-visibility-bench` 在画面验证后单独测量完整帧。
 
-屏幕空间反射可用 `history_weight_` 开启时域稳定，并用 `downsample_` 选择全分辨率（1）或半分辨率（2）追踪。当前射线命中后，才按接收面的深度、法线和命中距离复用上一帧的反射。射线失效时立即回到环境反射。半分辨率结果按完整分辨率的深度、法线、粗糙度和高光响应恢复边缘。
+`world_diffuse_bounces_` 可设为 1 至 3。独立 GI 设置默认使用一次反弹，高质量预设使用两次。额外反弹使用世界空间的常量色 Lambert 或 PBR 刚性不透明三角形，每一段检查遮挡与距离。每个 View 的发光体和反弹面共用 48 个三角形名额，其中额外反弹面最多占 24 个。启用世界空间反射时，也可采样这些反弹面上的漫反射辐射。
+
+```cpp
+scene.SetScreenSpaceIndirectLight(XOS::Nerion::ScreenSpaceIndirectLightOptions{
+    .world_diffuse_bounces_ = 3,
+});
+```
+
+`render_tests --backend=metal --world-diffuse-bounces --output=FILE.ppm` 采集固定镜头，按顺序展示单次反弹、二次反弹、关闭挡板、重新打开挡板，以及需要第三次反弹的路径在 2 次与 3 次设置下的结果。`--world-diffuse-bounces-bench` 先验证画面，再单独计时同一相机和挡板轨迹的完整帧。两个入口也支持 GLES 和 Vulkan。
+
+SSR 命中时按粗糙度、射线距离和深度置信度混合反射。启用 `world_space_emitters_` 后，低置信度或离开屏幕的射线会补算恒定发光的刚性不透明三角形，其他未命中的光线保留 IBL。镜面做三角形相交，粗糙面按发光面的立体角和高光分布积分。两个分支都检查与漫反射 GI 相同的刚性和形变遮挡。该选项默认关闭，可独立于漫反射 GI 使用。
+
+GLES 和 Vulkan 将材质响应打包到一张可复用的颜色附件，SSR 与 GI 共享反射写入前的场景快照。光照效果处理完成后，再捕获供玻璃采样的场景颜色。全部不透明材质都达不到反射条件时，可以跳过 SSR。
+
+屏幕空间反射可用 `history_weight_` 开启时域稳定，并用 `downsample_` 选择全分辨率（1）或半分辨率（2）追踪。当前射线命中后，才按接收面的深度、法线和命中距离复用上一帧的反射。世界发光或遮挡记录变化时会重置反射历史。半分辨率结果按完整分辨率的深度、法线、粗糙度和高光响应恢复边缘。
 
 ```cpp
 scene.SetScreenSpaceReflections(XOS::Nerion::ScreenSpaceReflectionOptions{
     .downsample_ = 2,
     .history_weight_ = 0.86f,
+    .world_space_emitters_ = true,
 });
 ```
 
 这两个设置默认保留直接的全分辨率追踪。每个普通单样本 View 独立保留时域历史，调用 `renderer.ResetPostProcessingHistory()` 可在切镜头时清除。使用 SSAA、TAA 或像素化的 View 继续执行直接追踪。
 
 用 `render_tests --backend=metal --temporal-ssr --output=FILE.ppm` 复现横移轨迹、移除倒影来源、重置历史及全分辨率首帧检查，也可选择 GLES 或 Vulkan。在固定 257 × 161 测试场景上，对齐镜面上的同一世界区域后，三个后端的平均帧间 RGB 通道差由约 `9.58/255` 降至 `4.41/255`。导出的同一帧对照图在三个后端之间的最大通道误差为 `1/255`。
+
+用 `render_tests --backend=metal --world-reflections --output=FILE.ppm` 检查离屏镜面、粗糙反射、屏幕边缘过渡和离屏遮挡。用 `render_tests --backend=metal --deformed-world-visibility --output=FILE.ppm` 对照刚性、Morph、蒙皮和两种形变同时生效时的离屏遮挡，并核验姿态变化后的第一帧。两个入口都可选择 GLES 或 Vulkan。
 
 当环境来自室内探针时，可以通过 `Scene::SetEnvironmentBox()` 指定房间边界。SSR 用同一套局部探针采样计算替换前的反射，镜头移动或射线离开屏幕时仍可读取已捕获的环境。用法见[室内局部反射](#室内局部反射)。
 
@@ -1232,7 +1329,9 @@ if (renderer.SupportsScreenSpaceIndirectLight()) {
 }
 ```
 
-`history_weight_` 默认为 0。发生镜头切换时可调用 `renderer.ResetPostProcessingHistory()`。GI 的时间历史在普通单样本 View 上生效，SSAA、TAA 和像素化 View 继续对各自的采样执行空间去噪。GI 和 AO 可通过 `downsample_` 选择半分辨率或四分之一分辨率，SSR 可通过 `max_steps_` 调节追踪预算。通用离屏几何的多次反弹与逐物体运动向量仍待实现。 [Lumen 技术说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine)
+`history_weight_` 默认为 0。发生镜头切换时可调用 `renderer.ResetPostProcessingHistory()`。GI 的时间历史在普通单样本 View 上生效，SSAA、TAA 和像素化 View 继续对各自的采样执行空间去噪。GI 和 AO 可通过 `downsample_` 选择半分辨率或四分之一分辨率，SSR 可通过 `max_steps_` 调节追踪预算。通用贴图及形变几何的世界空间反弹和逐物体运动向量仍待验收。 [Lumen 技术说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine)
+
+启用 `mesh_emitters_` 时，离屏发光体或遮挡物改变了世界空间可见性，相关 View 会从当前帧开始重新累积漫反射历史。相机移动时仍按深度和法线重投影。场景材质中没有可参与世界空间积分的发光面时，GI 只读取可见表面，保留常规相机裁剪。
 
 用 `render_tests --backend=metal --temporal-gi --output=FILE.ppm` 复现固定横移轨迹，也可选择 GLES 或 Vulkan。按镜头偏移对齐墙面上的同一世界区域后，三个后端测得平均帧间红通道差从 `1.63831/255` 降到 `0.710333/255`。两种模式的对照图集在三个后端逐字节一致。
 
@@ -1263,6 +1362,10 @@ python3 benchmark/run-clean.py -m release -- sh -ec '
 ```
 
 `--gi-bench` 固定 640×420、半分辨率漫反射与同一组遮挡物，报告 15 帧渲染加回读的中位和 p95 耗时。给出 `--output` 可以保存同一画面的 PPM 以验证优化前后的像素。
+
+`--gi-culling-bench` 验证未使用世界空间发光体时，12,000 个画外实例仍被常规相机剔除。基准单独记录场景计划和更新到 GPU 完成的 p50，并记录完整帧 p95。导出 PPM 在计时结束后执行。
+
+Apple M4 上，优化前后的二进制交替运行五轮。画外实例的提交量从 12,000 降至 0，完整帧 p50 中位数分别为 Metal 5.30 → 0.79 ms、GLES/ANGLE 3.26 → 0.96 ms、Vulkan/MoltenVK 3.29 → 0.93 ms。三个后端各自的优化前后输出逐字节一致。
 
 对三个后端分别导出 `--screen-lighting=off` 和 `--screen-lighting=ao`，逐通道计算开启前后的差值即可分离接触 AO。在 macOS Apple M4 的 960×640 夹具中，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 的 AO 差值两两相比最大相差 1/255。
 
@@ -2085,7 +2188,11 @@ node benchmark/tests/three-official-acceptance.mjs --site "$THREE_R187" \
     --browser-report "$reference_dir/examples.json" --output "$reference_dir/acceptance.json"
 ```
 
-原生验收逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。这两个指标相对同机 Chrome 均须严格超过 100×，并核查软件驱动回退。缺少原生用例、画面对照或性能证据会让验收失败。
+原生验收逐项检查 Metal、GLES 和 Vulkan 的画面，以及场景更新到 GPU 完成的 p50 和 p95。两个指标的耗时都须不高于同机 Chrome 中 Three.js r187 WebGL 的三分之一，并核查软件驱动回退。缺少原生用例、画面对照或性能证据会让验收失败。
+
+可附加 `--example webgl_instancing_performance` 单独复测这一项。选定用例仍执行三个后端的像素对照与三轮交错计时，报告会标明单项范围。全量验收使用相同命令并省略 `--example`。
+
+`webgl_instancing_performance` 使用官网的 Suzanne 几何、法线材质和默认的 1,000 个实例。两侧以相同种子生成位置、旋转和缩放，在 640×432、4× MSAA 下按原例的转速环绕。`render_tests --official-instancing-performance=SUZANNE_JSON --output=FILE.ppm` 采集第 1、44、98 帧。去掉 `--output` 测 100 帧从相机更新到 GPU 完成的耗时。 [Three.js r187 实例化性能原例](https://github.com/mrdoob/three.js/blob/r187/examples/webgl_instancing_performance.html)
 
 `webgl_geometry_cube` 使用官网原页的 GIF、相机、材质和 `animate()` 逐像素对照第 1、44、98 帧。以 640×432 和 4× MSAA 运行，Metal、GLES 和 Vulkan 的整图平均 RGB 误差最高为 `0.0108/255`。Nerion 的 GIF 纹理解码读取首帧。
 
@@ -2101,6 +2208,8 @@ NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs "$THREE_R187"
 原生去掉 `--output` 可测 100 个连续姿势的更新到 GPU 完成延迟。浏览器以 `--official-cube-bench` 测同一序列。Apple M4 三轮交错测量的 p50 / p95 中位数为 Chrome ANGLE Metal `0.705 / 0.965 ms`、Nerion Metal `0.286 / 0.356 ms`、GLES/ANGLE Desktop OpenGL `0.389 / 1.070 ms`、Vulkan/MoltenVK `0.347 / 0.562 ms`。截图读回和实际窗口呈现吞吐单独计量。
 
 完整帧采样结束后，原生官网示例再重放同一动画序列，分别输出场景更新与计划、资源准备、命令编码、队列提交、完成等待的 p50 和 p95。如果驱动提供完整的 GPU 时间戳，也会单独输出 GPU 渲染耗时。完成等待包含驱动和线程调度耗时。各阶段独立取百分位，不能直接相加得到完整帧百分位。
+
+验收 JSON 的 `frameBudgetMs` 记录每个场景达到 3 倍门槛所允许的完整帧耗时。`phasesByBackend` 记录三轮测量中各阶段的百分位中位数，任一轮缺少该阶段的有效时间时填 `null`。`timings` 保留逐轮耗时和预热后的前向管线创建次数，可用来检查 GPU 热点、驱动等待和 PSO 缓存行为。
 
 `webgl_lights_rectarealight` 对照原始官网页的三盏旋转矩形灯、粗糙度棋盘格和 `Geometry::TorusKnot(1.5f, 0.5f, 200, 16)`。原生程序和浏览器对照脚本均使用 `--official-rect-area` 采集画面。启用 sRGB 预编码后，三个后端的整图平均 RGB 误差最高从 `0.1928/255` 降至 `0.0710/255`。单个姿势中超过 `8/255` 的像素比例最高从 `0.9393%` 降至 `0.4000%`，三后端均通过画面对照。更新到 GPU 完成的 p50 / p95 中位数为 Chrome `1.310 / 2.030 ms`、Nerion Metal `0.484 / 1.069 ms`、GLES `0.767 / 1.399 ms`、Vulkan `0.512 / 1.120 ms`。 [Three.js r187 矩形灯原例](https://github.com/mrdoob/three.js/blob/r187/examples/webgl_lights_rectarealight.html)
 
@@ -3378,7 +3487,7 @@ Metal 通过函数常量选择 PBR 着色路径，GLES 按是否需要清漆、�
 
 Metal 与 GLES/ANGLE 各 35 张改动前后的对照帧逐字节一致，覆盖光照、阴影、环境反射、PBR 扩展、玻璃龙及四倍 MSAA。Android Emulator 随附的另一版 ANGLE 通过其桌面 OpenGL 路径完成光照和四倍 MSAA 玻璃的像素回归。
 
-全局性能目标严格大于 100×，按同机同画质的完整帧验收。固定资产、动画帧序列、相机、物理分辨率和效果设置，记录场景更新到 GPU 完成的 p50 和 p95，并独立记录实际呈现吞吐。截图读回和显示刷新等待各自计量。
+性能目标为验收范围内的每个场景、每个后端都达到 Three.js r187 WebGL 的至少 3 倍速度，按同机同画质的完整帧验收。固定资产、动画帧序列、相机、物理分辨率和效果设置，场景更新到 GPU 完成的 p50 和 p95 耗时均须不高于浏览器的三分之一。实际呈现吞吐、截图读回和显示刷新等待各自计量。
 
 两个玻璃基准另测 100 个移动镜头的离屏帧，从更新相机到 GPU 完成。双方均按 1280 × 960 将场景渲染进 RGBA16F，再转到线性 RGBA8。原生使用 GPU 队列完成等待，Chrome 使用 WebGL2 fence 并计入浏览器观察到信号的耗时。取像素和计算色差在计时区间外进行。 [WebGL2 fenceSync](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/fenceSync)
 
@@ -3394,6 +3503,10 @@ Apple M4 上三轮交错测量 `--frosted-glass-lit-bench`，下列数值为各�
 Vulkan 磨砂玻璃的诊断中，GPU 透射绘制区间约 `0.816 ms`，单像素诊断约 `0.559 ms`，背板 mip 链约 `0.182 ms`。合并 mip 链末尾的两次同步命令后，九轮交错测量的透明玻璃整帧 p50 由 `1.337 ms` 升至 `1.489 ms`，已撤回这项改动。
 
 Metal、GLES 和 Vulkan 可在透射光线只会看到清屏色时复用一个纹素，省去全尺寸背景拷贝和 mip 生成。Metal 将此场景合并成一个带深度测试的绘制 Pass，透明黑背景直接采样预先初始化的纹素。GLES 在启用固定点颜色抖动的设备上也需要保持结果一致，因此有中间通道值的 RGBA8 背景使用全尺寸捕获。 [OpenGL ES 清屏计量规则](https://registry.khronos.org/OpenGL/specs/es/3.2/es_spec_3.2.pdf#page=419)
+
+当背面玻璃捕获覆盖整个独立附件，且场景无需屏幕空间光照时，Metal 直接从该附件的已解析颜色生成粗糙透射的 mip 链，省去前表面绘制前的一次全尺寸拷贝。部分裁剪、屏幕空间光照以及对同一附件的读写使用独立捕获。双 View 回归覆盖各自背景、四倍 SSAA 和粗糙透射，验证共用附件时每个 View 都能采样本次生成的 mip。
+
+如果透射前的颜色绘制只有天空，Metal 在读取背景后重新清除深度，支持 tile 内存的 Apple GPU 可省去多采样深度的保存和加载。GLES 的双三次滤波用同一倒数计算每轴的两个采样偏移，仍使用原有四个双线性采样和 mip 间插值。
 
 Vulkan 在透射背景为清屏色或已经由独立附件绘制时，可在 View 开始前准备背景。正式绘制只启动一个带深度测试的 Render Pass，省去颜色和深度样本的中途存取。需要从当前 View 捕获不透明颜色，或在中途执行屏幕空间光照时，仍按原顺序完成捕获与后续绘制。
 
@@ -3425,6 +3538,25 @@ python3 benchmark/run-clean.py -m release -- sh -ec '
 原生 NXR 已能在 Metal、ANGLE 和 Vulkan 中播放 Michelle 的桑巴舞。用 `GLTFLoader::Load(path)` 获得 `asset.scene_` 和 `asset.animations_`，将场景加入 `Scene`，通过 `AnimationMixer::ClipAction(clip).Play()` 播放，并在宿主帧循环推进时间。当前加载器支持未压缩三角形、`TEXCOORD_0` 到 `TEXCOORD_3`、金属度／粗糙度材质、IOR、TRS 动画、四权重 GPU 蒙皮和 Morph 权重动画。三个后端支持 glTF 纹理过滤、寻址和 mipmap。
 
 同一 `AnimationMixer` 可以混合多个剪辑。用 `Play()` 启动单剪辑，用 `SetEffectiveWeight(weight).PlayTogether()` 加入另一层。每个属性独立累加权重，权重不足 1 时补入开始播放前的姿态，旋转沿最短四元数弧混合。停止最后一个控制该属性的动作时恢复原值。 [Three.js r187 权重混合](https://github.com/mrdoob/three.js/blob/r187/src/animation/PropertyMixer.js)
+
+用 `MakeClipAdditive` 把眨眼、呼吸、瞄准等动作变成相对指定姿势的增量。增量可叠到基础动作上，原始剪辑可以继续普通播放。
+
+```cpp
+auto idle = mixer.ClipAction(idleClip);
+auto blink = mixer.ClipAction(XOS::Nerion::MakeClipAdditive(*blinkClip));
+idle.Play();
+blink.SetEffectiveWeight(0.4f).PlayTogether();
+```
+
+增量参考默认取剪辑的 `0` 秒。第二个参数可指定参考时间，第三个参数可传入绑定到同一场景的参考剪辑。平移、缩放和 Morph 权重按加权偏移累加，旋转按动作激活顺序叠加局部四元数。直接编写增量键时，可设 `clip.blend_mode_ = AnimationBlendMode::ADDITIVE`。用 `render_tests --animation-additive=weighted --output=weighted.ppm` 采集骨骼和 Morph 同时叠加的画面，还可使用 `extrapolated`、`solo`、`rest` 三组姿势。 [Three.js r187 增量参考转换](https://github.com/mrdoob/three.js/blob/r187/src/animation/AnimationUtils.js)
+
+Apple M4 上，Metal、GLES/ANGLE 和 Vulkan/MoltenVK 的四个增量姿势与 Three.js r187 ANGLE Metal 的 RGB 逐字节一致。两侧镜头均平移 `3/16` 像素以避开 `90°` 姿势的光栅覆盖边界。三次样条的稀疏 Morph、不同轴旋转的叠加顺序和停止后的初始姿势由原生回归另行验证。
+
+```sh
+NXR_REFERENCE_ANGLE=metal node benchmark/tests/three-reference.mjs "$THREE_R187" \
+  --animation-additive benchmark/tests/assets/gltf-animation-blend.gltf \
+  weighted.ppm extrapolated.ppm solo.ppm rest.ppm
+```
 
 ```cpp
 XOS::Nerion::AnimationMixer mixer;

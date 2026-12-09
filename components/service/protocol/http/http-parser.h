@@ -76,14 +76,19 @@ struct HttpParser {
 HasToken(const HttpRequest& request, std::string_view name, std::string_view token);
 
 /**
- * @brief Serialize a close-delimited HTTP exchange with explicit response framing.
+ * @brief Serialize an HTTP response with explicit message framing.
  * @param response Borrowed response.
  * @param head True to send headers only.
  * @param version Version string accepted from the request.
+ * @param keepAlive Whether the HTTP/1.1 connection can accept another request.
  * @return Owned response bytes.
  */
 [[nodiscard]] std::string
-SerializeHttp(const HttpResponse& response, bool head, std::string_view version = "HTTP/1.1");
+SerializeHttp(
+    const HttpResponse& response,
+    bool                head,
+    std::string_view    version = "HTTP/1.1",
+    bool                keepAlive = false);
 
 }  // namespace XOS::Service::Detail
 

@@ -4,6 +4,7 @@
  */
 
 #include "reflection-history.h"
+#include "emissive-lighting.h"
 #include "../../adapter/frame.h"
 #include "../../scene/camera/projection.h"
 #include "../../scene/scene.h"
@@ -25,6 +26,7 @@ std::optional<ReflectionHistory> AppendReflectionHistory(
     const SceneView&                        view,
     const std::optional<ReflectionHistory>& previous) {
     const auto&     options  = *draw.screen_lighting_->reflections_;
+    const auto&     emitters = draw.screen_lighting_->reflection_emitters_;
     const auto&     lighting = frame.lighting_[draw.lighting_];
     const auto      extent   = frame.targets_[draw.target_].size_;
     const int       stride   = static_cast<int>(options.downsample_);
@@ -55,7 +57,8 @@ std::optional<ReflectionHistory> AppendReflectionHistory(
         .scene_id_   = scene,
         .layers_     = layers,
         .extent_     = extent,
-        .options_    = options
+        .options_    = options,
+        .emitters_   = emitters
     };
     frame.targets_.push_back(next.atlas_);
     next.atlas_.initialized_ = true;
@@ -65,7 +68,8 @@ std::optional<ReflectionHistory> AppendReflectionHistory(
         previous->options_.strength_ == options.strength_ &&
         previous->options_.max_distance_ == options.max_distance_ &&
         previous->options_.thickness_ == options.thickness_ &&
-        previous->options_.max_steps_ == options.max_steps_) {
+        previous->options_.max_steps_ == options.max_steps_ &&
+        SameWorldLighting(previous->emitters_.get(), emitters.get())) {
         pass.previous_ = static_cast<unsigned>(frame.targets_.size());
         frame.targets_.push_back(previous->atlas_);
         pass.previous_projection_ = previous->projection_;

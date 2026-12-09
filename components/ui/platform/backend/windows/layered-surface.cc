@@ -86,4 +86,14 @@ bool LayeredSurface::Present(HWND window) const noexcept {
     return UpdateLayeredWindowIndirect(window, &update) != FALSE;
 }
 
+/**
+ * @brief Copy the existing 32-bit bitmap without flattening its alpha against a solid fill.
+ * @param destination Borrowed native paint DC.
+ * @return True when the copy was accepted.
+ */
+bool LayeredSurface::Blit(HDC destination) const noexcept {
+    return pixels_ && destination &&
+           BitBlt(destination, 0, 0, size_.cx, size_.cy, dc_, 0, 0, SRCCOPY) != FALSE;
+}
+
 }

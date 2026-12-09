@@ -413,6 +413,9 @@ void CheckArchives(const std::filesystem::path& root) {
     CHECK(
         RegisterUnpackFormat({"missing-reader", {".unused"}, ""}, {}) ==
         std::errc::invalid_argument);
+    // Built-in suffixes stay reserved even when the native archive tool is unavailable.
+    CHECK(RegisterUnpackFormat({"other-tar", {".tar"}, ""}, placeholder) == std::errc::file_exists);
+    CHECK(RegisterUnpackFormat({"other-tar", {".tgz"}, ""}, placeholder) == std::errc::file_exists);
     auto conflict  = custom;
     conflict.name_ = "conflicting-format";
     CHECK(RegisterUnpackFormat(conflict, [](const auto&, const auto&) {

@@ -1,26 +1,26 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Flex width="100%" height="100%" padding="22" gap="14" background="@color/surface">
+<Flex id="@+id/demo_root" width="100%" height="100%" padding="22" gap="14" background="@color/surface">
   <Flex style="HeaderCard" flex-direction="row" align-items="center" gap="12" height="42" window-drag="true">
     <SvgView src="mark.svg" width="28" height="28"/>
-    <Label text="Desktop UI" style="Title HeadingSize" flex-grow="1"/>
-    <Button text="Close" style="QuietButton" on-click="close"/>
+    <Label text="@string/demo_heading" style="Title HeadingSize" flex-grow="1"/>
+    <Button id="@+id/close" text="@string/demo_close" style="QuietButton" on-click="close"/>
   </Flex>
   <Divider/>
   <Flex flex-direction="row" gap="10">
-    <EditText id="@+id/query" placeholder="Search records" flex-grow="1" on-submit="search"/>
-    <Button text="Search" svg-icon-src="search.svg" on-click="search"/>
-    <Button text="Last row" style="QuietButton" on-click="jump"/>
+    <EditText id="@+id/query" placeholder="@string/demo_search_records" flex-grow="1" on-submit="search"/>
+    <Button id="@+id/search" text="@string/demo_search" svg-icon-src="search.svg" on-click="search"/>
+    <Button text="@string/demo_last_row" style="QuietButton" on-click="jump"/>
   </Flex>
   <Flex flex-direction="row" gap="16" flex-grow="1" min-height="0">
     <RecyclerView id="@+id/records" flex-grow="1" row-height="29" min-width="0"
                   scrollbar-thumb-color="@color/muted"/>
     <Flex width="230" gap="8">
-      <Label text="Text input modes" font-size="16"/>
-      <TextField input-type="number" placeholder="Number"/>
-      <TextField input-type="password" placeholder="Password"/>
-      <TextField multiline="true" height="92" placeholder="Multiline notes"/>
-      <CheckBox text="Enable updates" checked="true"/>
-      <Switch text="Notifications"/>
+      <Label text="@string/demo_input_modes" font-size="16"/>
+      <TextField input-type="number" placeholder="@string/demo_number"/>
+      <TextField input-type="password" placeholder="@string/demo_password"/>
+      <TextField multiline="true" height="92" placeholder="@string/demo_notes"/>
+      <CheckBox text="@string/demo_updates" checked="true"/>
+      <Switch text="@string/demo_notifications"/>
       <Slider value="0.4"/>
       <Divider/>
       <Flex flex-direction="row" align-items="center" gap="14">
@@ -29,5 +29,5 @@
       </Flex>
     </Flex>
   </Flex>
-  <Label id="@+id/status" text="10,000,000 virtual rows" text-color="@color/muted"/>
+  <Label id="@+id/status" text="@string/demo_initial_status" text-color="@color/muted"/>
 </Flex>

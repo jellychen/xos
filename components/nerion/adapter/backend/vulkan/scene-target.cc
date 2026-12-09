@@ -4,8 +4,11 @@
  */
 
 #include "scene-target.h"
+#include "transmission-target.h"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 
 namespace XOS::Nerion::Detail {
 
@@ -17,6 +20,7 @@ namespace XOS::Nerion::Detail {
  * @param sampleDepth Whether later passes must sample the depth attachment.
  * @param samples Native sample count of the scene framebuffer.
  * @param webGlSamples Whether depth is used with the programmable WebGL positions.
+ * @param transmissionBackdrop Whether the separate opaque resolve will be filtered in place.
  */
 VulkanSceneTarget::VulkanSceneTarget(
     const VulkanContext&  context,
@@ -24,13 +28,34 @@ VulkanSceneTarget::VulkanSceneTarget(
     bool                  hdr,
     bool                  sampleDepth,
     VkSampleCountFlagBits samples,
-    bool                  webGlSamples)
+    bool                  webGlSamples,
+    bool                  transmissionBackdrop)
     : hdr_(hdr),
       sample_depth_(sampleDepth),
       samples_(samples),
       webgl_samples_(webGlSamples),
-      color_(context, size, ColorFormat(hdr), color_usage_),
+      transmission_backdrop_(transmissionBackdrop),
+      color_(
+          context,
+          size,
+          ColorFormat(hdr),
+          color_usage_,
+          transmissionBackdrop
+              ? std::bit_width(static_cast<std::uint32_t>(std::max(size.width_, size.height_)))
+              : 1u),
       device_(context.device_) {
+    if (color_.mip_levels_ > 1) {
+        const VkImageViewCreateInfo view{
+            .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image            = color_.image_,
+            .viewType         = VK_IMAGE_VIEW_TYPE_2D,
+            .format           = ColorFormat(hdr_),
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        CheckVulkan(
+            vkCreateImageView(device_, &view, nullptr, &raster_color_),
+            "Creating Vulkan opaque resolve attachment");
+    }
 }
 
 /**
@@ -42,6 +67,7 @@ VulkanSceneTarget::~VulkanSceneTarget() {
     }
     vkDestroyFramebuffer(device_, scene_framebuffer_, nullptr);
     vkDestroyFramebuffer(device_, color_framebuffer_, nullptr);
+    vkDestroyImageView(device_, raster_color_, nullptr);
 }
 
 /**
@@ -195,8 +221,8 @@ void VulkanSceneTarget::PrepareScene(const VulkanContext& context, VkRenderPass 
                 samples_);
         }
         // The resolve attachment follows raster color and depth in the render pass layout.
-        const std::array views{
-            multisample_ ? multisample_->view_ : color_.view_, depth_->view_, color_.view_};
+        const auto       color = RasterColorView();
+        const std::array views{multisample_ ? multisample_->view_ : color, depth_->view_, color};
         scene_framebuffer_ =
             CreateFramebuffer(renderPass, std::span{views}.first(multisample_ ? 3 : 2));
     }
@@ -208,8 +234,24 @@ void VulkanSceneTarget::PrepareScene(const VulkanContext& context, VkRenderPass 
  */
 void VulkanSceneTarget::PrepareColor(VkRenderPass renderPass) {
     if (!color_framebuffer_) {
-        color_framebuffer_ = CreateFramebuffer(renderPass, std::span{&color_.view_, 1});
+        const auto color   = RasterColorView();
+        color_framebuffer_ = CreateFramebuffer(renderPass, std::span{&color, 1});
     }
+}
+
+/**
+ * @brief Keep a stable glass descriptor for the same auxiliary resolved image across frames.
+ * @param context Borrowed device that owns the color image.
+ * @param layout Scene input layout that will sample this backdrop.
+ * @return Native binding protected by the parent frame slot.
+ */
+VulkanTransmissionTarget& VulkanSceneTarget::PrepareTransmission(
+    const VulkanContext& context, VkDescriptorSetLayout layout) {
+    if (!transmission_) {
+        transmission_ = std::make_unique<VulkanTransmissionTarget>(
+            context, color_, ColorFormat(hdr_), layout);
+    }
+    return *transmission_;
 }
 
 /** @brief Prepare the optional AO guides after the standard color/depth resources exist. */
@@ -228,7 +270,7 @@ void VulkanSceneTarget::PrepareAmbient(
         const auto format = fullResponse ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32_UINT;
         response.emplace(context, color_.size_, format, usage);
     }
-    const std::array views{color_.view_, depth_->view_, normal_->view_, response->view_};
+    const std::array views{RasterColorView(), depth_->view_, normal_->view_, response->view_};
     framebuffer = CreateFramebuffer(renderPass, views);
 }
 

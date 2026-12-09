@@ -5,6 +5,8 @@
 
 #include "element-group.h"
 
+#include "element-host.h"
+
 #include <algorithm>
 
 namespace XOS::UI {
@@ -54,6 +56,9 @@ bool ElementGroup::InsertChild(std::size_t index, std::shared_ptr<Element> child
     auto&      attached = **inserted;
     YGNodeInsertChild(node_, attached.node_, index);
     attached.parent_ = this;
+    if (attached.subtree_has_backdrop_) {
+        RefreshBackdropInSubtree();
+    }
     // Inherited state can start or stop a transition after the child's sources are attached.
     ChangeFrameSources(attached.frame_sources_, true);
     attached.RefreshEnabled(IsEnabled());
@@ -102,6 +107,7 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     if (found == current.end()) {
         return {};
     }
+    const auto host     = GetElementHost();
     const auto index    = found - current.begin();
     auto&      children = EditChildren();
     auto       detached = std::move(children[index]);
@@ -111,13 +117,19 @@ std::shared_ptr<Element> ElementGroup::RemoveChild(const Element& child) {
     YGNodeRemoveChild(node_, detached->node_);
     ChangeFrameSources(detached->frame_sources_, false);
     detached->InvalidateAccessibilityTree();
-    detached->CancelScrollInSubtree();
     detached->parent_ = nullptr;
     detached->RefreshEnabled(true);
     detached->available_.reset();
     detached->SetPresented(true);
     children.erase(children.begin() + index);
+    if (detached->subtree_has_backdrop_) {
+        RefreshBackdropInSubtree();
+    }
     Invalidate();
+    if (host) {
+        // Input cancellation can edit this container again, so publish the detached tree first.
+        host->RetireSubtreeInput(*detached);
+    }
     return detached;
 }
 

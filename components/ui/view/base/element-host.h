@@ -12,12 +12,17 @@
 #include "element.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
+#include <string_view>
 
 namespace XOS::UI {
 
+class Application;
+class ThemeSession;
 class WebView;
+struct WindowOptions;
 
 namespace Detail {
 struct AnchoredPopupState;
@@ -38,6 +43,63 @@ public:
     [[nodiscard]] static std::shared_ptr<ElementHost> Attach(
         std::shared_ptr<Window>  window,
         std::shared_ptr<Element> root);
+
+    /**
+     * @brief Open a native window and keep the detached view tree alive until it closes.
+     * @param app Application which owns the new window.
+     * @param options Initial native window settings.
+     * @param root Detached view tree to display.
+     * @param onClosed Optional notification after native teardown and owner input restoration.
+     * @return Shared scene, or null if the root or native window is unavailable.
+     * @details Application shutdown releases the scene without invoking the notification.
+     */
+    [[nodiscard]] static std::shared_ptr<ElementHost> OpenWindow(
+        Application&             app,
+        const WindowOptions&     options,
+        std::shared_ptr<Element> root,
+        std::function<void()>    onClosed = {});
+
+    /**
+     * @brief Get the native window attached to this scene.
+     * @return Shared window, which may already be closed.
+     */
+    [[nodiscard]] std::shared_ptr<Window> GetWindow() const noexcept;
+
+    /**
+     * @brief Get the scene's current root element.
+     * @return Shared root element.
+     */
+    [[nodiscard]] std::shared_ptr<Element> GetRoot() const noexcept;
+
+    /**
+     * @brief Retain the theme session used to build this scene.
+     * @param theme Session whose live bindings already contain the scene's layout.
+     */
+    void SetThemeSession(std::shared_ptr<ThemeSession> theme) noexcept;
+
+    /**
+     * @brief Access this scene's live theme session, when one is attached.
+     * @return Shared theme session, or null for a scene built without one.
+     */
+    [[nodiscard]] std::shared_ptr<ThemeSession> GetThemeSession() const noexcept;
+
+    /**
+     * @brief Look up an ID in the current tree, including its root.
+     * @param id Case-sensitive element ID without the XML prefix.
+     * @return Shared element, or null when no element currently has that ID.
+     */
+    [[nodiscard]] std::shared_ptr<Element> Find(std::string_view id) const;
+
+    /**
+     * @brief Look up an ID and require the result to have the requested component type.
+     * @tparam T Expected component type.
+     * @param id Case-sensitive element ID without the XML prefix.
+     * @return Shared typed element, or null for a missing or mismatched ID.
+     */
+    template <typename T>
+    [[nodiscard]] std::shared_ptr<T> Find(std::string_view id) const {
+        return std::dynamic_pointer_cast<T>(Find(id));
+    }
 
     /**
      * @brief Detach the view tree from native drawing and input.
@@ -112,6 +174,17 @@ public:
      * @return True when a focused element, popup or browser needs to process the change.
      */
     [[nodiscard]] bool NeedsPaintOnKeyboardFocusChange() const noexcept override;
+
+    /**
+     * @brief Retire cached pixels that depend on the active window's keyboard focus.
+     */
+    void OnWindowKeyboardActivityChanged() noexcept override;
+
+    /**
+     * @brief Check native activation and owner-modal input policy.
+     * @return True when this host can receive keyboard input.
+     */
+    [[nodiscard]] bool HasActiveWindow() const noexcept;
 
     /**
      * @brief Clear native composition in the focused view without dispatching a user edit.
@@ -272,12 +345,22 @@ private:
     /**
      * @brief Select which elements can terminate a geometric hit test.
      */
-    enum class HitTestMode { INPUT, INSPECTION, ACCESSIBILITY };
+    enum class HitTestMode {
+        INPUT,
+        INSPECTION,
+        ACCESSIBILITY
+    };
 
     friend class Element;
-    friend class Dialog;
+    friend class ElementGroup;
     friend class Popup;
     friend class WebView;
+
+    /**
+     * @brief Borrow the live application backing this host.
+     * @return Application while the window is open, or null for a standalone host.
+     */
+    [[nodiscard]] Application* GetApplication() const noexcept;
 
     /**
      * @brief Request a native notification after committing a changed semantic tree.
@@ -311,6 +394,7 @@ private:
      * @param origin Optional top-left request anchored to a local logical point.
      * @param beside True to place a native submenu alongside the anchor.
      * @param renderMode Renderer requested when the popup has its own window.
+     * @param gap Clear distance between the popup and anchor in logical pixels.
      * @return True once the popup has valid placement.
      */
     bool OpenPopup(
@@ -318,9 +402,10 @@ private:
         std::shared_ptr<Element> content,
         SkSize                   preferredSize,
         bool                     useToolWindow,
-        std::optional<SkPoint>   origin = {},
-        bool                     beside = false,
-        RenderMode               renderMode = RenderMode::CPU);
+        std::optional<SkPoint>   origin     = {},
+        bool                     beside     = false,
+        RenderMode               renderMode = RenderMode::CPU,
+        float                    gap        = 0);
 
     /**
      * @brief Route a context-menu request without entering the primary press or drag path.
@@ -429,6 +514,18 @@ private:
     void CancelScroll(const Element* subtree = nullptr) noexcept;
 
     /**
+     * @brief Retire pointer defaults and captures within an invalidated input scope.
+     * @param subtree Affected branch, or null when the entire input scope changes.
+     */
+    void RetirePointerInput(const Element* subtree = nullptr);
+
+    /**
+     * @brief Cancel pointer and scroll input after a branch is hidden or detached.
+     * @param subtree Former input branch, with its descendants still linked.
+     */
+    void RetireSubtreeInput(const Element& subtree);
+
+    /**
      * @brief Clear scroll, capture, focus and popup ownership when their branch is disabled.
      */
     void RetireDisabledInput();
@@ -458,7 +555,12 @@ private:
         /**
          * @brief Enclosing dispatch when a listener causes nested input.
          */
-        const InputDispatch* previous_;
+        InputDispatch* previous_;
+
+        /**
+         * @brief True once the captured route can no longer perform its default action.
+         */
+        bool retired_ = false;
     };
 
     /**
@@ -547,6 +649,11 @@ private:
     std::shared_ptr<Element> root_;
 
     /**
+     * @brief Runtime theme retained for the lifetime of an XML scene.
+     */
+    std::shared_ptr<ThemeSession> theme_session_;
+
+    /**
      * @brief Browser elements registered by their first frame in this window.
      */
     std::vector<std::weak_ptr<WebView>> web_views_;
@@ -582,9 +689,9 @@ private:
     std::optional<ElementDrawTiming> draw_timing_;
 
     /**
-     * @brief True when a popup consumed an outside down and must consume its next up.
+     * @brief True when the next release belongs to a discarded primary press.
      */
-    bool popup_dismiss_press_ = false;
+    bool discard_pointer_release_ = false;
 
     /**
      * @brief Receiver which consumed the current primary press.
@@ -619,7 +726,7 @@ private:
     /**
      * @brief Innermost active pointer dispatch, valid only while its path is retained.
      */
-    const InputDispatch* active_input_ = nullptr;
+    InputDispatch* active_input_ = nullptr;
 
     /**
      * @brief Latest paste request generation, invalidated by focus transitions.

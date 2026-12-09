@@ -4,6 +4,7 @@
  */
 
 #include "line-2.h"
+#include "wide-line-geometry.h"
 
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
@@ -26,9 +27,11 @@ namespace {
  * @return Bound with the same midpoint used for transparent line sorting.
  */
 GeometryBounds LineBounds(const glm::vec3& low, const glm::vec3& high) noexcept {
-    return {{low.x, low.y, low.z}, {high.x, high.y, high.z},
-            {std::midpoint(low.x, high.x), std::midpoint(low.y, high.y),
-             std::midpoint(low.z, high.z)}};
+    return {
+        {low.x, low.y, low.z},
+        {high.x, high.y, high.z},
+        {std::midpoint(low.x, high.x), std::midpoint(low.y, high.y), std::midpoint(low.z, high.z)}
+    };
 }
 
 /**
@@ -91,28 +94,28 @@ Geometry::Geometry(std::vector<LineSegment>&& segments)
         throw std::length_error("Wide line geometry exceeds the native instance count");
     }
     const auto firstPoint = wide_segments_.front().start_;
-    glm::vec3 low{firstPoint.x_, firstPoint.y_, firstPoint.z_};
-    auto high = low;
+    glm::vec3  low{firstPoint.x_, firstPoint.y_, firstPoint.z_};
+    auto       high = low;
     // The double accumulator keeps short dashes stable after a long path.
-    double distance = 0;
+    double     distance = 0;
     const auto pageSize = std::size_t(kWideLineBoundsPageSize);
-    const bool paged = wide_segments_.size() > pageSize;
+    const bool paged    = wide_segments_.size() > pageSize;
     if (paged) {
         wide_line_page_bounds_.reserve((wide_segments_.size() - 1) / pageSize + 1);
     }
     // Bound consecutive ranges during the existing endpoint scan. Preserve dash phase and blend
     // order across page boundaries so different cameras can still share the same vertex buffer.
     for (auto remaining = std::span{wide_segments_}; !remaining.empty();) {
-        const auto page = remaining.first(std::min(pageSize, remaining.size()));
-        remaining = remaining.subspan(page.size());
+        const auto page  = remaining.first(std::min(pageSize, remaining.size()));
+        remaining        = remaining.subspan(page.size());
         const auto start = page.front().start_;
-        glm::vec3 pageLow{start.x_, start.y_, start.z_};
-        auto pageHigh = pageLow;
+        glm::vec3  pageLow{start.x_, start.y_, start.z_};
+        auto       pageHigh = pageLow;
         for (auto& segment : page) {
             wide_line_has_joins_ |= segment.has_previous_ != 0 || segment.has_next_ != 0;
             wide_line_varying_axes_ |= unsigned(segment.start_.x_ != segment.end_.x_) |
-                                     (unsigned(segment.start_.y_ != segment.end_.y_) << 1) |
-                                     (unsigned(segment.start_.z_ != segment.end_.z_) << 2);
+                                       (unsigned(segment.start_.y_ != segment.end_.y_) << 1) |
+                                       (unsigned(segment.start_.z_ != segment.end_.z_) << 2);
             for (const auto& endpoint : {segment.start_, segment.end_}) {
                 if (!std::isfinite(endpoint.x_) || !std::isfinite(endpoint.y_) ||
                     !std::isfinite(endpoint.z_)) {
@@ -160,7 +163,7 @@ Line2::Line2(std::shared_ptr<const Geometry> geometry, const LineMaterial& mater
  * @param points Authored path positions and vertex colors.
  * @param topology Wide line connectivity used to pack the source.
  */
-Geometry::Geometry(std::span<const PointVertex> points, PrimitiveTopology topology)
+WideLineGeometry::WideLineGeometry(std::span<const PointVertex> points, PrimitiveTopology topology)
     : Geometry(BuildWideLineSegments(points, topology)) {
 }
 
@@ -171,8 +174,9 @@ Geometry::Geometry(std::span<const PointVertex> points, PrimitiveTopology topolo
  * @return Owner of the directly constructed geometry.
  */
 std::shared_ptr<const Geometry> Line2::CreateGeometry(
-    std::span<const PointVertex> points, PrimitiveTopology topology) {
-    return std::make_shared<Geometry>(points, topology);
+    std::span<const PointVertex> points,
+    PrimitiveTopology            topology) {
+    return std::make_shared<WideLineGeometry>(points, topology);
 }
 
 }  // namespace XOS::Nerion

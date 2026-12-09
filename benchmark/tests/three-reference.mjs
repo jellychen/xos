@@ -12,7 +12,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CompareMsaaRaster, OutsideSsaaEdges } from "./msaa-fixture.mjs";
 import { CompareSkinState } from "./three-skin-state.mjs";
-import { AddOfficialExampleAssets, officialCaptureFrames, officialSoldierCaptureFrames,
+import { AddOfficialExampleAssets, OfficialExampleFrames, ParseOfficialExampleFlag,
     ReferenceOfficialFrames } from "./three-official-example.mjs";
 
 const require = createRequire(import.meta.url);
@@ -32,9 +32,9 @@ const hdrBackground = args[0] === "--hdr-background";
 const hdrEnvironmentBenchmark = hdrBackground || args[0] === "--hdr-environment-atlas";
 const glassBenchmarkLighting = args[0] === "--frosted-glass-lit-bench";
 const glassBenchmark = args[0] === "--frosted-glass-bench" || glassBenchmarkLighting;
-const official = args[0]?.match(/^--official-(cube|rect-area|soldier|instancing-dynamic|instancing-morph|transmission|gltf-anisotropy|gltf-iridescence)(-bench)?$/);
-const officialKind = official?.[1];
-const officialBenchmark = Boolean(official?.[2]);
+const official = ParseOfficialExampleFlag(args[0]);
+const officialKind = official?.kind;
+const officialBenchmark = Boolean(official?.benchmark);
 const wideLineGpuBenchmark = wideLineGpuDashedBenchmark || args[0] === "--wide-lines-gpu-bench";
 const wideLinesBenchmark = wideLineGpuBenchmark || wideLineCullBenchmark || worldLineBands !== 0 ||
     args[0] === "--wide-lines-bench=1000000";
@@ -66,6 +66,7 @@ const fixture = officialKind ? "official-" + officialKind :
     args[0] === "--gltf-instancing" ? "gltf-instancing" :
     args[0] === "--gltf-variants" ? "gltf-variants" :
     args[0] === "--animation-blend" ? "animation-blend" :
+    args[0] === "--animation-additive" ? "animation-additive" :
     args[0] === "--draco" ? "draco" :
     args[0] === "--meshopt" ? "meshopt" :
     args[0] === "--basis-textures" ? "basis-textures" :
@@ -170,6 +171,7 @@ const fixtureCaptures = new Map([
     ["gltf-instancing", "CaptureGltfInstancing"],
     ["gltf-variants", "CaptureGltfMaterialVariants"],
     ["animation-blend", "CaptureAnimationBlend"],
+    ["animation-additive", "CaptureAnimationAdditive"],
     ["draco", "CaptureDraco"],
     ["meshopt", "CaptureMeshopt"],
     ["basis-textures", "CaptureBasisTextures"],
@@ -214,7 +216,7 @@ if (!threeDirectory || (!wideLinesBenchmark && !drawRangeBenchmark && !morphCull
         !denseMorphBenchmark && !cubeEnvironmentBenchmark && !glassBenchmark && !officialBenchmark && !hdrEnvironmentBenchmark &&
         captureFiles.length === 0 && !referenceOutput) ||
     ((modelCapture || objCapture) && !args[1])) {
-    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--official-cube | --official-cube-bench | --official-rect-area | --official-rect-area-bench | --official-instancing-dynamic | --official-instancing-dynamic-bench | --official-instancing-morph | --official-instancing-morph-bench | --official-transmission | --official-transmission-bench | --official-soldier | --official-soldier-bench | --srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
+    throw new Error("Usage: node benchmark/tests/three-reference.mjs THREE_DIRECTORY [--official-cube | --official-cube-bench | --official-rect-area | --official-rect-area-bench | --official-instancing-dynamic | --official-instancing-dynamic-bench | --official-instancing-morph | --official-instancing-morph-bench | --official-instancing-performance | --official-instancing-performance-bench | --official-transmission | --official-transmission-bench | --official-soldier | --official-soldier-bench | --srgb | --lit | --lambert | --toon | --matcap | --matcap-ortho | --classic-environment | --basic-environment | --hemisphere | --light-probe | --fog-linear | --fog-exp2 | --punctual-decay | --rect-area-light | --clearcoat FILE.gltf | --anisotropy FILE.gltf | --iridescence FILE.gltf | --sheen FILE.gltf | --rough-diffuse FILE.gltf | --dispersion FILE.gltf | --fbx-morph FILE.fbx | --fbx-animation FILE.fbx | --obj FILE.obj | --unlit-alpha FILE.gltf | --vertex-colors FILE.gltf | --gltf-points FILE.gltf | --gltf-point-morph FILE.gltf | --gltf-triangle-modes FILE.gltf | --gltf-lines FILE.gltf | --gltf-lines-stock FILE.gltf | --gltf-punctual FILE.gltf | --gltf-cameras FILE.gltf | --gltf-instancing FILE.gltf | --gltf-variants FILE.gltf | --animation-blend FILE.gltf | --animation-additive FILE.gltf | --draco FILE.glb | --meshopt FILE.glb | --basis-textures FILE.gltf | --webp-textures FILE.gltf | --webp-bath FILE.glb | --avif-forest FILE.glb | --normal-tangent FILE.glb | --normal-tangent-ibl FILE.glb | --gltf-uv FILE.gltf | --gltf-uv-spec FILE.gltf | --fxaa | --fxaa-input | --smaa | --lut | --texture-overlay | --cube-texture | --cube-camera | --cube-environment | --cube-environment-bench | --render-pixelated | --outline | --halftone | --halftone-flat | --lod-layers | --camera-view-offset | --clipping-planes | --material-clipping | --points | --wireframe | --shadow-material | --sprites | --render-order | --material-blending | --custom-blending | --depth-controls | --depth-functions | --color-write | --polygon-offset | --transparent-faces | --transmission-backfaces | --material-sides | --depth-material | --wide-lines | --wide-lines-aa | --wide-lines-bench=1000000 | --wide-lines-cull-bench | --wide-lines-world-cull-bench[=64] | --wide-lines-gpu-bench | --wide-lines-gpu-bench-dashed | --msaa | --alpha-to-coverage | --alpha-hash | --basic-maps | --scene-override | --material-groups | --morph-colors | --instance-morphs | --dense-morph-bench | --dense-morph-profile | --draw-range | --draw-range-bench | --point-culling-bench | --ssaa | --taa | --hdr-output | --tone-mapping | --afterimage | --glitch | --transition | --mask | --save-pass | --ssao | --sao | --sao-stock | --gtao | --gtao-stock | --ssr | --ssr-stock | --planar-reflection | --depth-mirror | --shader-pass | --bokeh | --bokeh-ortho | --unreal-bloom | --unreal-bloom-wide | --frosted-glass | --frosted-glass-msaa | --frosted-glass-bench | --frosted-glass-lit-bench | --model FILE.glb | --dragon FILE.glb | --dragon-stress FILE.glb] [NXR.ppm ...]\nSet NXR_REFERENCE_PPM to write reference images.");
 }
 
 // GitHub's r187 binaries are pinned by hash so a substituted asset cannot alter the baseline.
@@ -559,6 +561,9 @@ if (modelCapture) {
             "gltf-cameras.glb": "ed01191fcb8c4271bc725b9ee4fb54c523b87e34d88498daa69355a6d8738a2e",
         }[basename(args[1])],
         poses: ["rest", "tracking", "orthographic", "default-aspect perspective"],
+    } : fixture === "animation-additive" && basename(args[1]) === "gltf-animation-blend.gltf" ? {
+        ...modelFixtures.get("gltf-animation-blend.gltf"),
+        poses: ["weighted", "extrapolated", "solo", "rest"],
     } : modelFixtures.get(basename(args[1]));
     if (!model) {
         throw new Error("Expected a pinned model: " + [...modelFixtures.keys()].join(", "));
@@ -1283,7 +1288,8 @@ try {
     const fullImageLimit = ["mask", "save-pass", "clipping-planes", "material-clipping", "draw-range",
         "point-culling-bench", "morph-culling-bench", "dense-morph-bench", "basic-maps", "gltf-variants"
     ].includes(fixture) ? [0, 0] :
-        fixture === "animation-blend" ? (referenceAngle === "metal" ? [0, 0] : [0.045, 0.05]) :
+        ["animation-blend", "animation-additive"].includes(fixture) ?
+            (referenceAngle === "metal" ? [0, 0] : [0.045, 0.05]) :
         ["scene-override", "material-groups", "morph-colors", "instance-morphs"].includes(fixture) ? [0.25, 0] :
         fixture === "sprites" ? [0.025, 0.05] :
         fixture === "shadow-material" ? [0.05, 0] :
@@ -1395,7 +1401,7 @@ try {
     ];
     const officialRegions = frames => frames.map((frame, index) =>
         [`frame ${frame}`, [0, index * 432, 640, (index + 1) * 432]]);
-    const officialExampleRegions = officialRegions(officialCaptureFrames);
+    const officialExampleRegions = officialKind && officialRegions(OfficialExampleFrames(officialKind));
     const clearcoatRegions = [
         ["bare substrate", [30, 69, 114, 171]],
         ["uniform clearcoat", [138, 69, 222, 171]],
@@ -1569,13 +1575,6 @@ try {
         ["fog-linear", fogRegions], ["fog-exp2", fogRegions],
         ["punctual-decay", decayRegions],
         ["frosted", frostedRegions], ["frosted-msaa", frostedRegions],
-        ["official-cube", officialExampleRegions], ["official-rect-area", officialExampleRegions],
-        ["official-instancing-dynamic", officialExampleRegions],
-        ["official-instancing-morph", officialExampleRegions],
-        ["official-transmission", officialExampleRegions],
-        ["official-gltf-anisotropy", officialExampleRegions],
-        ["official-gltf-iridescence", officialExampleRegions],
-        ["official-soldier", officialRegions(officialSoldierCaptureFrames)],
         ["clearcoat", clearcoatRegions],
         ["anisotropy", anisotropyRegions],
         ["iridescence", iridescenceRegions],
@@ -1839,7 +1838,7 @@ try {
                 process.exitCode = 1;
             }
         }
-        const boundsToCheck = regionsByFixture.get(fixture);
+        const boundsToCheck = officialExampleRegions ?? regionsByFixture.get(fixture);
         if (boundsToCheck) {
             for (const [name, bounds] of boundsToCheck) {
                 const result = Compare(reference, sample, bounds, outsideEdges);

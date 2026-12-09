@@ -273,18 +273,20 @@ CaretObservation ObserveCaretCycle(Application& app, NSView* view, TextField& fi
 }
 
 /**
- * @brief Resolve a native tracking event for the hosted TextField.
+ * @brief Resolve and apply a native tracking event for a hosted control.
  * @param window Portable window receiving the resolved cursor.
- * @return True when AppKit's synthetic cursor event selects text insertion.
+ * @param point Client point in logical pixels.
+ * @param expected Portable cursor expected for the tested region.
+ * @return True when native tracking installs the corresponding AppKit cursor.
  */
-bool CheckAppKitCursorUpdate(Window& window) {
+bool CheckAppKitCursorUpdate(Window& window, SkPoint point, CursorKind expected) {
     @autoreleasepool {
         auto* view = GetIntegrationView();
         if (!view) {
             return false;
         }
         NSEvent* event = [NSEvent enterExitEventWithType:NSEventTypeCursorUpdate
-                                                location:[view convertPoint:NSMakePoint(20, 20)
+                                                location:[view convertPoint:NSMakePoint(point.x(), point.y())
                                                                      toView:nil]
                                            modifierFlags:0
                                                timestamp:0
@@ -297,7 +299,16 @@ bool CheckAppKitCursorUpdate(Window& window) {
             return false;
         }
         [view cursorUpdate:event];
-        return window.GetCursor().shape_ == CursorKind::TEXT;
+        NSCursor* cursor = NSCursor.arrowCursor;
+        if (expected == CursorKind::TEXT) {
+            cursor = NSCursor.IBeamCursor;
+        } else if (expected == CursorKind::COL_RESIZE) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            cursor = NSCursor.resizeLeftRightCursor;
+#pragma clang diagnostic pop
+        }
+        return window.GetCursor().shape_ == expected && NSCursor.currentCursor == cursor;
     }
 }
 
@@ -892,21 +903,48 @@ bool CheckAppKitWindowActions(Application& app) {
 }
 
 /**
- * @brief Verify AppKit's native suppression of pointer input on the blocked windows.
- * @param blocked Expected native state on the owner and tool window.
- * @return True when both test windows match the requested state.
+ * @brief Exercise a native control on the modal owner's exposed area.
+ * @param app Application that dispatches the queued mouse press and release.
+ * @param blocked True while the owner has a live modal.
+ * @return True when the owner still wins hit testing and the control follows modal policy.
  */
-bool CheckAppKitModalInput(bool blocked) {
+bool CheckAppKitModalInput(Application& app, bool blocked) {
     @autoreleasepool {
-        int matches = 0;
-        for (NSWindow* window in NSApp.windows) {
-            if (([window.title isEqualToString:@"NXR UI integration check"] ||
-                 [window.title isEqualToString:@"NXR UI utility check"]) &&
-                window.ignoresMouseEvents == blocked) {
-                ++matches;
-            }
+        auto* view = GetIntegrationView();
+        auto* owner = view.window;
+        if (!owner || owner.ignoresMouseEvents) {
+            return false;
         }
-        return matches == 2;
+        auto* button = [NSButton checkboxWithTitle:@"Modal input probe" target:nil action:NULL];
+        // The modal and the tool are centered. Leave the probe in the owner's exposed edge.
+        button.frame = NSMakeRect(12, view.isFlipped ? NSHeight(view.bounds) - 40 : 18, 84, 22);
+        [view addSubview:button];
+        const auto where = [view convertPoint:NSMakePoint(NSMinX(button.frame) + 8,
+                                                         NSMidY(button.frame))
+                                       toView:nil];
+        const auto point = [owner convertPointToScreen:where];
+        const auto hit = [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0];
+        if (hit != owner.windowNumber) {
+            [button removeFromSuperview];
+            return false;
+        }
+        NSWindow* focused = NSApp.keyWindow;
+        for (const auto type : {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp}) {
+            NSEvent* event = [NSEvent mouseEventWithType:type
+                                              location:where
+                                         modifierFlags:0
+                                             timestamp:0
+                                          windowNumber:hit
+                                               context:nil
+                                           eventNumber:0
+                                            clickCount:1
+                                              pressure:1];
+            [NSApp postEvent:event atStart:NO];
+        }
+        const bool pumped = app.Pump(std::chrono::milliseconds(60));
+        const bool delivered = button.state == NSControlStateValueOn;
+        [button removeFromSuperview];
+        return pumped && delivered != blocked && (!blocked || NSApp.keyWindow == focused);
     }
 }
 

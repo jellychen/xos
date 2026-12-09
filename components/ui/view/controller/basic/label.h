@@ -64,10 +64,29 @@ public:
     void SetFont(const SkFont& font);
 
     /**
+     * @brief Set the logical font size without changing the configured typeface.
+     * @param size Positive finite size in logical pixels.
+     * @return True when the size is valid.
+     */
+    virtual bool SetFontSize(float size);
+
+    /**
+     * @brief Read the current logical font size.
+     * @return Text size in logical pixels before device scaling.
+     */
+    [[nodiscard]] float GetFontSize() const noexcept;
+
+    /**
      * @brief Update the text paint color.
      * @param color New sRGB text color.
      */
     void SetTextColor(SkColor color) noexcept;
+
+    /**
+     * @brief Show an ellipsis when a single line exceeds its display width.
+     * @param enabled True to truncate the rendered line at a shaped text boundary.
+     */
+    void SetTextEllipsis(bool enabled) noexcept;
 
 protected:
 
@@ -165,6 +184,16 @@ private:
     SkColor text_color_ = SkColorSetRGB(28, 31, 38);
 
     /**
+     * @brief Optional caption color while the view is disabled.
+     */
+    std::optional<SkColor> disabled_text_color_;
+
+    /**
+     * @brief Ink used by the cached paragraph.
+     */
+    mutable SkColor paragraph_color_ = SK_ColorTRANSPARENT;
+
+    /**
      * @brief Optional family, weight and slant applied before shaping.
      */
     std::unique_ptr<Detail::TextAppearance> appearance_;
@@ -188,6 +217,11 @@ private:
      * @brief True to wrap within the measured or painted width.
      */
     bool wrap_ = false;
+
+    /**
+     * @brief True to ellipsize the single-line display without changing its intrinsic width.
+     */
+    bool text_ellipsis_ = false;
 };
 
 }

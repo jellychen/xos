@@ -396,6 +396,18 @@ VkRenderPass VulkanCompositePipeline::PrepareRaster(
 }
 
 /**
+ * @brief Cache the load-clear variant without allocating another graphics pipeline.
+ * @param hdr Whether the destination stores linear color as RGBA16F.
+ */
+void VulkanCompositePipeline::PrepareClear(bool hdr) {
+    if (!clear_passes_[hdr]) {
+        // Attachment format, samples, layout and dependencies match the normal blend pass.
+        clear_passes_[hdr] = VulkanSceneTarget::CreateRenderPass(
+            device_, hdr, false, VK_ATTACHMENT_LOAD_OP_CLEAR);
+    }
+}
+
+/**
  * @brief Destroy the pipeline and bindings after submitted frames have completed.
  */
 VulkanCompositePipeline::~VulkanCompositePipeline() {
@@ -409,6 +421,7 @@ void VulkanCompositePipeline::Reset() noexcept {
     for (std::size_t format = 0; format < render_passes_.size(); ++format) {
         vkDestroyPipeline(device_, pipelines_[format], nullptr);
         vkDestroyRenderPass(device_, render_passes_[format], nullptr);
+        vkDestroyRenderPass(device_, clear_passes_[format], nullptr);
     }
     vkDestroyPipelineLayout(device_, layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_, bindings_, nullptr);
@@ -526,7 +539,8 @@ void VulkanCompositePipeline::Draw(
     const VulkanSceneTarget& target,
     VkDescriptorSet          set) const {
     const std::array filters{pass.grayscale_, pass.opacity_};
-    DrawQuad(commands, pass.destination_, pass.clip_, target, set, filters);
+    DrawQuad(commands, pass.destination_, pass.clip_, target, set, filters,
+             pass.clear_ ? &*pass.clear_ : nullptr);
 }
 
 /**
@@ -916,6 +930,7 @@ void VulkanCompositePipeline::DrawDepth(
  * @param target Destination selected for this pass.
  * @param set Descriptor set for the textures or buffers consumed by the draw.
  * @param parameters Per-draw values passed to the shader.
+ * @param clearColor Optional straight-alpha color for an attachment-wide clear.
  */
 void VulkanCompositePipeline::DrawQuad(
     VkCommandBuffer          commands,
@@ -923,22 +938,31 @@ void VulkanCompositePipeline::DrawQuad(
     PixelRect                clip,
     const VulkanSceneTarget& target,
     VkDescriptorSet          set,
-    std::span<const float>   parameters) const {
+    std::span<const float>   parameters,
+    const Color*             clearColor) const {
     const VkRect2D scissor{
         {              clip.x_,                clip.y_},
         {uint32_t(clip.width_), uint32_t(clip.height_)}
     };
     const VkViewport viewport{
         float(rect.x_), float(rect.y_), float(rect.width_), float(rect.height_), 0, 1};
-    const bool                  custom = mode_ == Mode::CUSTOM_SHADER;
-    constexpr VkClearValue      clear{};
+    const bool custom = mode_ == Mode::CUSTOM_SHADER;
+    VkClearValue clear{};
+    auto area = scissor;
+    if (clearColor) {
+        // The load action covers the entire target; the subsequent blend stays clipped.
+        const auto extent = target.color_.size_;
+        area = {{0, 0}, {uint32_t(extent.width_), uint32_t(extent.height_)}};
+        const auto c = *clearColor;
+        clear.color = {{c.r_ * c.a_, c.g_ * c.a_, c.b_ * c.a_, c.a_}};
+    }
     const VkRenderPassBeginInfo render{
         .sType           = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass      = render_passes_[target.hdr_],
+        .renderPass      = clearColor ? clear_passes_[target.hdr_] : render_passes_[target.hdr_],
         .framebuffer     = target.color_framebuffer_,
-        .renderArea      = scissor,
-        .clearValueCount = custom ? 1u : 0u,
-        .pClearValues    = custom ? &clear : nullptr};
+        .renderArea      = area,
+        .clearValueCount = custom || clearColor ? 1u : 0u,
+        .pClearValues    = custom || clearColor ? &clear : nullptr};
     vkCmdBeginRenderPass(commands, &render, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines_[target.hdr_]);
     vkCmdSetViewport(commands, 0, 1, &viewport);

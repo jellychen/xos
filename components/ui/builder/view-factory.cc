@@ -35,7 +35,7 @@ bool HasValidPhases(const std::vector<std::string>& names) {
  */
 ViewFactory::ViewFactory() {
 #if !defined(XOS_UI_DISABLE_VIEW_ACTIVITY_INDICATOR)
-    Register<ActivityIndicator>("ActivityIndicator");
+    Register<ActivityIndicator>("ActivityIndicator", {.after_configuration_ = {"on-running-changed"}});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_BUTTON)
     Register<Button>("Button");
@@ -104,6 +104,26 @@ ViewFactory::ViewFactory() {
     Register<ListView>("ListView", {.accepts_children_ = false});
     Register<ListView>("RecyclerView", {.accepts_children_ = false});
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_EDITOR)
+    Register<MarkdownEditor>("MarkdownEditor", {
+        .after_children_ = {"src", "markdown", "text"},
+        .accepts_children_ = false,
+    });
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
+    Register<MarkdownView>("MarkdownView", {
+        .after_children_ = {"src", "markdown", "text"},
+        .accepts_children_ = false,
+    });
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_WORKSPACE)
+    Register<MarkdownWorkspace>("MarkdownWorkspace", {
+        .after_children_ = {"theme-package", "theme-variant", "mode", "src", "markdown", "text"},
+        .after_configuration_ = {"on-markdown-mode-changed", "on-markdown-theme-changed"},
+        .file_attributes_ = {"theme-package"},
+        .accepts_children_ = false,
+    });
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_EDITOR)
     Register<RichEditor>(RichStrings::kRichEditorTag, {.accepts_children_ = false});
 #endif
@@ -114,7 +134,7 @@ ViewFactory::ViewFactory() {
     Register<LottieView>("LottieView");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_PROGRESS_BAR)
-    Register<ProgressBar>("ProgressBar");
+    Register<ProgressBar>("ProgressBar", {.after_configuration_ = {"on-value-changed"}});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_RADIO_BUTTON)
     Register<RadioButton>("RadioButton");
@@ -127,8 +147,8 @@ ViewFactory::ViewFactory() {
     Register<ScrollView>("ScrollView");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SLIDER)
-    Register<Slider>("SeekBar");
-    Register<Slider>("Slider");
+    Register<Slider>("SeekBar", {.after_configuration_ = {"on-value-changed"}});
+    Register<Slider>("Slider", {.after_configuration_ = {"on-value-changed"}});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_SPIN_BOX)
     Register<SpinBox>("SpinBox", {.accepts_children_ = false});
@@ -157,7 +177,8 @@ ViewFactory::ViewFactory() {
     Register<TabPage>("TabPage");
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TAB_VIEW)
-    Register<TabView>("TabView", {.after_children_ = {"selected-index"}});
+    Register<TabView>("TabView", {.after_children_ = {"selected-index"},
+                                  .after_configuration_ = {"on-selection-changed"}});
 #endif
 #if !defined(XOS_UI_DISABLE_VIEW_TEXT_FIELD)
     Register<TextField>("TextField");

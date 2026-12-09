@@ -7,6 +7,9 @@
 #define NXR_COMPOSITOR_COMPOSITION_TARGET_H
 
 #include "../adapter/pixel-rect.h"
+#include "../core/color.h"
+
+#include <optional>
 
 namespace XOS::Nerion::Detail {
 
@@ -23,6 +26,12 @@ struct CompositionTarget {
      * @brief Root-relative screen region mapped to this target.
      */
     PixelRect region_;
+
+    /**
+     * @brief Borrow the target's pending clear until its first blend consumes it.
+     * @details The pointer lives only through layout traversal. Offscreen paints omit it.
+     */
+    std::optional<Color>* pending_clear_{};
 };
 
 }  // namespace XOS::Nerion::Detail

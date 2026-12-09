@@ -501,11 +501,13 @@ CursorKind TextField::GetDefaultCursorKind() const noexcept {
  * @brief Avoid advertising text insertion on the scrollbar rail.
  * @param position Pointer in editor-local logical pixels.
  * @param captured True when the editor owns an active pointer gesture.
- * @return Arrow for the scrollbar, text for the body, or AUTO for other captured gestures.
+ * @return Arrow for the scrollbar and an I-beam while selecting text.
  */
 CursorKind TextField::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
     if (captured) {
-        return scrollbar_grab_ ? CursorKind::ARROW : CursorKind::AUTO;
+        return scrollbar_grab_ ? CursorKind::ARROW
+               : dragging_   ? CursorKind::TEXT
+                             : CursorKind::AUTO;
     }
     if (vertical_scrollbar_) {
         const auto viewport = GetLocalTextViewport();
@@ -655,6 +657,8 @@ bool TextField::OnContextMenu(SkPoint position) {
     };
     const bool selection = edit_.anchor_ != edit_.caret_ && input_type_ != InputType::PASSWORD;
     const bool hasText   = !edit_.text_.empty();
+    auto style = MenuStyle::FromAppearance(GetWindowAppearance());
+    style.width_ = 184;
     return MenuWindow::Open(
         *this,
         {
@@ -682,7 +686,7 @@ bool TextField::OnContextMenu(SkPoint position) {
                  }, .enabled_ = hasText}
     },
         position,
-        {.width_ = 184});
+        style);
 #else
     return Element::OnContextMenu(position);
 #endif
@@ -922,7 +926,8 @@ TextInputState TextField::QueryTextInputState(TextInputQuery query) const {
  * @return Logical editor dimensions.
  */
 SkSize TextField::MeasureContent() const noexcept {
-    return SkSize::Make(180, font_size_ * (multiline_ ? 4.5f : 1.4f) + 2 * kInset);
+    return SkSize::Make(180, multiline_ ? font_size_ * 4.5f + 2 * kInset
+                                        : std::max(24.f, font_size_ * 1.4f + 8));
 }
 
 /**
@@ -970,7 +975,7 @@ bool TextField::OnFrame(Window::Clock::time_point timestamp) {
  */
 Detail::PaintBorderStyle TextField::GetPaintBorder() const noexcept {
     auto border = Element::GetPaintBorder();
-    if (focused_ && outline_width_ > 0) {
+    if (focused_ && outline_width_ > 0 && HasActiveWindow()) {
         border.width_ = std::max(border.width_, outline_width_);
         border.color_ = accent_;
     } else if (border.width_ <= 0 || SkColorGetA(border.color_) == 0) {
@@ -1854,6 +1859,14 @@ bool TextField::UsesHardLineLayout() const noexcept {
 }
 
 /**
+ * @brief Keep regular text and rich paragraphs intact across soft wraps.
+ * @return False unless a source editor explicitly opts into bounded shaping.
+ */
+bool TextField::ChunksLongLines() const noexcept {
+    return false;
+}
+
+/**
  * @brief Preserve the default paragraph style for ordinary editors.
  * @param style Inherited Skia style.
  * @param source Block start in committed offsets.
@@ -1948,7 +1961,7 @@ void TextField::LayoutText(float width) const {
                     return ConfigureEditorParagraph(paragraph, offset);
                 });
         }
-        if (block_layout_->Prepare(*display, width, style, hardLines)) {
+        if (block_layout_->Prepare(*display, width, style, hardLines, ChunksLongLines())) {
             use_block_layout_ = true;
             return;
         }
@@ -2096,7 +2109,7 @@ bool TextField::IsCenteredSingleLine() const noexcept {
  * @return Logical top and bottom text inset.
  */
 float TextField::GetTextInsetY() const noexcept {
-    return IsCenteredSingleLine() ? kSingleLineVerticalInset : kInset;
+    return multiline_ ? kInset : IsCenteredSingleLine() ? kSingleLineVerticalInset : 4.f;
 }
 
 /**

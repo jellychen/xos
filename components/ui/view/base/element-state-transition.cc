@@ -129,7 +129,8 @@ void Element::UpdateStateTransition(ElementState previous) noexcept {
     }
     const auto previousMatrix = GetVisualTransform(previous);
     auto*      transition     = state_transition_.get();
-    if (!transition || !IsPresented() || bounds_.isEmpty() || !HasDisplayClock()) {
+    if (!transition || !IsPresented() || bounds_.isEmpty() || !HasDisplayClock() ||
+        GetWindowAppearance().reduced_motion_) {
         StopStateTransition();
         InvalidateStateStyle(previousMatrix);
         return;
@@ -143,8 +144,12 @@ void Element::UpdateStateTransition(ElementState previous) noexcept {
             .transform_ =
                 GetStateValue(&ElementStateStyle::transform_, state).value_or(GetBaseTransform())};
     };
-    auto       current = endpoints(previous);
-    const auto to      = endpoints(target);
+    auto current = endpoints(previous);
+    auto to      = endpoints(target);
+    if (current.background_.has_value() != to.background_.has_value()) {
+        const auto base = GetBaseTransitionFill();
+        (current.background_ ? to.background_ : current.background_) = base;
+    }
     current.transform_ = previousMatrix;
     if (const auto* sample = GetStateTransitionSample()) {
         if (sample->background_) {

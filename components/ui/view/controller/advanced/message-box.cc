@@ -5,6 +5,7 @@
 
 #include "message-box.h"
 
+#include "attr/desktop-theme.h"
 #include "builder/layout-builder.h"
 #include "platform/window.h"
 #include "view/base/element-group.h"
@@ -24,19 +25,25 @@ namespace XOS::UI {
  * @param completed Optional asynchronous result receiver.
  * @return Opened window or null when validation, construction or native creation fails.
  */
-std::shared_ptr<Window> MessageBox::Show(
-    Application& app,
-    const MessageBoxOptions& options,
-    Completion completed) {
+std::shared_ptr<Window>
+MessageBox::Show(Application& app, const MessageBoxOptions& options, Completion completed) {
     if (options.default_button_ >= options.buttons_.size() ||
         (options.cancel_button_ && *options.cancel_button_ >= options.buttons_.size()) ||
         std::ranges::any_of(options.buttons_, [](const auto& text) { return text.empty(); })) {
         return {};
     }
 
-    std::string error;
-    const LayoutOptions layout{.theme_ = options.theme_};
-    auto root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
+    Theme       fallback;
+    const auto* theme = options.theme_;
+    if (!theme) {
+        InstallDesktopTheme(
+            fallback,
+            options.window_.owner_ ? options.window_.owner_->GetAppearance() : WindowAppearance{});
+        theme = &fallback;
+    }
+    std::string         error;
+    const LayoutOptions layout{.theme_ = theme};
+    auto                root = std::dynamic_pointer_cast<ElementGroup>(BuildLayoutXml(
         R"(<Flex padding="18" gap="14">
             <ScrollView flex-grow="1" flex-shrink="1" min-height="0">
                 <Label id="message" wrap="true" flex-shrink="0" padding-right="14" />
@@ -48,27 +55,33 @@ std::shared_ptr<Window> MessageBox::Show(
     if (!root) {
         return {};
     }
-    auto message = std::dynamic_pointer_cast<Label>(root->FindViewById("message"));
-    auto actions = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("actions"));
+    if (const auto fill = theme->Resolve("@color/panel")) {
+        root->SetAttribute("background", *fill);
+    }
+    const bool hasPrimary = theme->GetAttributes("Button", "DesktopPrimary").has_value();
+    auto       message    = std::dynamic_pointer_cast<Label>(root->FindViewById("message"));
+    auto       actions    = std::dynamic_pointer_cast<ElementGroup>(root->FindViewById("actions"));
     if (!message || !actions) {
         return {};
     }
     message->SetText(options.message_);
     std::vector<std::shared_ptr<Button>> buttons;
     buttons.reserve(options.buttons_.size());
-    for (const auto& caption : options.buttons_) {
-        auto button = std::dynamic_pointer_cast<Button>(
-            BuildLayoutXml(R"(<Button min-width="72" min-height="34" />)", layout, error));
+    for (std::size_t index = 0; index < options.buttons_.size(); ++index) {
+        const auto xml    = hasPrimary && index == options.default_button_
+                                ? R"(<Button style="DesktopPrimary" min-width="72" />)"
+                                : R"(<Button min-width="72" />)";
+        auto       button = std::dynamic_pointer_cast<Button>(BuildLayoutXml(xml, layout, error));
         if (!button || !actions->AddChild(button)) {
             return {};
         }
-        button->SetText(caption);
+        button->SetText(options.buttons_[index]);
         buttons.push_back(std::move(button));
     }
 
     auto selected = std::make_shared<std::optional<std::size_t>>();
-    auto window = Dialog::Open(app, options.window_, root,
-        [selected, receiver = std::move(completed)] {
+    auto window =
+        Dialog::Open(app, options.window_, root, [selected, receiver = std::move(completed)] {
             if (receiver) {
                 receiver(*selected);
             }
@@ -77,7 +90,8 @@ std::shared_ptr<Window> MessageBox::Show(
         return {};
     }
     XOS::Common::ScopeExit closeOnFailure([&]() noexcept { window->Close(); });
-    const auto resolve = [native = std::weak_ptr(window), selected](std::optional<std::size_t> index) {
+    const auto             resolve = [native = std::weak_ptr(window),
+                          selected](std::optional<std::size_t> index) {
         if (auto dialog = native.lock(); dialog && !dialog->IsClosed()) {
             *selected = index;
             dialog->Close();
@@ -86,14 +100,15 @@ std::shared_ptr<Window> MessageBox::Show(
     for (std::size_t index = 0; index < buttons.size(); ++index) {
         buttons[index]->SetOnClick([resolve, index] { resolve(index); });
     }
-    const auto handleKeys = [resolve, cancel = options.cancel_button_,
+    const auto handleKeys = [resolve,
+                             cancel        = options.cancel_button_,
                              defaultButton = options.default_button_](ViewEvent& event) {
         const auto* command = std::get_if<TextCommand>(&event.GetValue());
         if (command && *command == TextCommand::ESCAPE) {
             event.PreventDefault();
             resolve(cancel);
-        } else if (command && *command == TextCommand::ENTER &&
-                   event.GetPhase() == EventPhase::TARGET) {
+        } else if (
+            command && *command == TextCommand::ENTER && event.GetPhase() == EventPhase::TARGET) {
             // With no focused child, Enter still activates the default action.
             event.PreventDefault();
             resolve(defaultButton);

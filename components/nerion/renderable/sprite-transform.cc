@@ -30,14 +30,17 @@ glm::vec2 SpriteWorldScale(const Matrix& world) noexcept {
  * @return Render model, or empty when the sprite has no finite coverage.
  */
 std::optional<Matrix> SpriteModel(
-    const Sprite& sprite, const Matrix& world, const Matrix& view, bool orthographic) noexcept {
+    const Sprite& sprite,
+    const Matrix& world,
+    const Matrix& view,
+    bool          orthographic) noexcept {
     auto scale = SpriteWorldScale(world);
     if (!orthographic && !sprite.material_.size_attenuation_) {
         // Cancel the division by eye depth. Each vertex of the billboard shares that depth.
         scale *= -(view * world[3]).z;
     }
     const auto& anchor = sprite.center_;
-    const float angle = sprite.material_.rotation_;
+    const float angle  = sprite.material_.rotation_;
     if (!(scale.x > 0 && scale.y > 0) || !std::isfinite(scale.x) || !std::isfinite(scale.y) ||
         !std::isfinite(anchor.x_) || !std::isfinite(anchor.y_) || !std::isfinite(angle)) {
         return std::nullopt;
@@ -47,14 +50,18 @@ std::optional<Matrix> SpriteModel(
     const glm::vec3 right{view[0][0], view[1][0], view[2][0]};
     const glm::vec3 up{view[0][1], view[1][1], view[2][1]};
     const glm::vec3 facing{view[0][2], view[1][2], view[2][2]};
-    const float cosine = std::cos(angle);
-    const float sine   = std::sin(angle);
-    const auto  xAxis  = (cosine * right + sine * up) * scale.x;
-    const auto  yAxis  = (cosine * up - sine * right) * scale.y;
-    const auto  center = glm::vec3{world[3]} + (0.5f - anchor.x_) * xAxis +
-                         (0.5f - anchor.y_) * yAxis;
-    return Matrix{glm::vec4{xAxis, 0}, glm::vec4{yAxis, 0}, glm::vec4{facing, 0},
-                  glm::vec4{center, 1}};
+    const float     cosine = std::cos(angle);
+    const float     sine   = std::sin(angle);
+    const auto      xAxis  = (cosine * right + sine * up) * scale.x;
+    const auto      yAxis  = (cosine * up - sine * right) * scale.y;
+    const auto      center =
+        glm::vec3{world[3]} + (0.5f - anchor.x_) * xAxis + (0.5f - anchor.y_) * yAxis;
+    return Matrix{
+        glm::vec4{ xAxis, 0},
+        glm::vec4{ yAxis, 0},
+        glm::vec4{facing, 0},
+        glm::vec4{center, 1}
+    };
 }
 
 }  // namespace XOS::Nerion::Detail

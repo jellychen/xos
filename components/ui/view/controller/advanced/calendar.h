@@ -11,6 +11,7 @@
 
 #include <array>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace XOS::UI {
@@ -129,11 +130,33 @@ private:
     void OnFocusChanged(bool focused) override;
 
     /**
+     * @brief Paint continuous week bands and the selected or focused day markers.
+     * @param canvas Borrowed calendar-local destination.
+     * @param bounds Logical calendar bounds.
+     */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
+
+    /**
      * @brief Browse and commit without converting dates through local timestamps.
      * @param event Native editing or keyboard command.
      * @return True when a calendar command was consumed.
      */
     bool OnTextInput(const TextInputEvent& event) override;
+
+    /**
+     * @brief Report the default cursor used to enable region-specific hit testing.
+     * @return The component's default native cursor.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
+
+    /**
+     * @brief Match the cursor to the interactive region and its current gesture.
+     * @param position Pointer in local logical pixels.
+     * @param captured True during a captured press or drag.
+     * @return Native cursor, or AUTO to inherit outside the active region.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept override;
 
     /**
      * @brief Activate a cell only when the tracked press ends on the same target.
@@ -173,6 +196,12 @@ private:
      * @param last Second chosen date, or empty to preview the focused or hovered day.
      */
     void SetHighlightedRange(std::optional<Date> first, std::optional<Date> last);
+
+    /**
+     * @brief Resolve the ordered range including any active selection preview.
+     * @return Endpoints when the interval starts on an eligible date.
+     */
+    [[nodiscard]] std::optional<std::pair<Date, Date>> GetDisplayRange() const noexcept;
 
     /**
      * @brief Commit the current cursor and emit a user-activation event.

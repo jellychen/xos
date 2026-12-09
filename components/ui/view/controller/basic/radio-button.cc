@@ -65,14 +65,16 @@ void RadioButton::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
     const auto x      = bounds.left() + bounds.height() / 2;
     SkPaint    paint;
     paint.setAntiAlias(true);
-    paint.setColor(IsChecked() ? GetButtonColor() : SkColorSetRGB(143, 153, 170));
-    paint.setAlphaf(IsEnabled() ? 1.f : 0.45f);
-    paint.setStrokeWidth(2);
+    paint.setColor(GetIndicatorFill());
+    canvas.drawCircle(x, bounds.centerY(), radius, paint);
+    paint.setColor(GetIndicatorBorder());
+    paint.setStrokeWidth(1);
     paint.setStyle(SkPaint::kStroke_Style);
     canvas.drawCircle(x, bounds.centerY(), radius, paint);
     if (IsChecked()) {
+        paint.setColor(GetIndicatorMark());
         paint.setStyle(SkPaint::kFill_Style);
-        canvas.drawCircle(x, bounds.centerY(), radius * 0.53f, paint);
+        canvas.drawCircle(x, bounds.centerY(), radius * .48f, paint);
     }
 }
 

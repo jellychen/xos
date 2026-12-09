@@ -53,10 +53,10 @@ public:
 private:
 
     /**
-     * @brief Physical device context and per-scene data stride.
+     * @brief Physical device context and required offset alignment for aligned scene records.
      */
     const VulkanContext& context_;
-    std::size_t          stride_{};
+    std::size_t          alignment_{};
 
     /**
      * @brief One fullscreen pipeline family, cached for byte and HDR destinations.

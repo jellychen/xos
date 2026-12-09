@@ -8,6 +8,7 @@
 
 #include "i18n/localization-manager.h"
 #include "attr/theme.h"
+#include "attr/theme-package.h"
 
 #include <filesystem>
 #include <functional>
@@ -21,6 +22,8 @@ namespace XOS::UI {
 class Element;
 class ViewEvent;
 class ViewFactory;
+class ThemeBindings;
+class ThemeSession;
 
 /**
  * @brief Controls theme, custom components, local assets and event bindings during loading.
@@ -51,6 +54,16 @@ struct LayoutOptions {
      * @brief Values borrowed when resolving templates referenced by the layout.
      */
     const LocalizationManager::Arguments* string_arguments_ = nullptr;
+
+    /**
+     * @brief Optional collector for live @color/ references in this tree.
+     */
+    ThemeBindings* theme_bindings_ = nullptr;
+
+    /**
+     * @brief Shared runtime palette. When present it supplies the theme and live color collector.
+     */
+    std::shared_ptr<ThemeSession> theme_session_;
 };
 
 /**
@@ -70,6 +83,15 @@ struct LayoutOptions {
 [[nodiscard]] std::optional<Theme> LoadThemeFile(
     const std::filesystem::path& file,
     std::string&                 error);
+
+/**
+ * @brief Load every variant declared by a local versioned theme package.
+ * @param path Package directory containing theme-package.xml, or its manifest path.
+ * @param error Output file-aware diagnostic, cleared on success.
+ * @return Shared immutable bundle, or null when any declaration or theme fails to load.
+ */
+[[nodiscard]] std::shared_ptr<const ThemePackage>
+LoadThemePackage(const std::filesystem::path& path, std::string& error);
 
 /**
  * @brief Build a detached view tree from XML.

@@ -43,11 +43,20 @@ void MorphBlend::Release(std::span<const std::size_t> indices) noexcept {
  * @param sample Values in track component order.
  * @param indices Optional destination mapping for a sparse track.
  * @param weight Positive contribution of the sampled action.
+ * @param additive True to blend the sample as an offset over the absolute influence.
  */
 void MorphBlend::Add(
-    std::span<const float> sample, std::span<const std::size_t> indices, double weight) {
+    std::span<const float>       sample,
+    std::span<const std::size_t> indices,
+    double                       weight,
+    bool                         additive) {
     for (std::size_t i = 0; i < sample.size(); ++i) {
-        auto&      slot     = slots_[indices.empty() ? i : indices[i]];
+        auto& slot = slots_[indices.empty() ? i : indices[i]];
+        if (additive) {
+            // A delta can be negative and does not consume the absolute blend's rest weight.
+            slot.additive_ += double(sample[i]) * weight;
+            continue;
+        }
         const auto combined = slot.weight_ + weight;
         slot.value_ = slot.weight_ == 0 ? sample[i]
                                        : std::lerp(slot.value_, sample[i], float(weight / combined));
@@ -74,6 +83,9 @@ bool MorphBlend::Commit(MorphWeights& weights) {
         result[i] = slot.weight_ == 0 ? *slot.original_ :
             slot.weight_ < 1 ? std::lerp(slot.value_, *slot.original_, float(1 - slot.weight_))
                              : slot.value_;
+        if (slot.additive_ != 0) {
+            result[i] = static_cast<float>(double(result[i]) + slot.additive_);
+        }
         if (slot.users_ == 0) {
             slot.original_.reset();
         } else {

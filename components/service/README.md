@@ -11,7 +11,21 @@ xmake build service
 
 在应用的 xmake 目标中添加 `add_deps("service")`。与项目其他模块一起构建时使用 `--service=y`。
 
-只需要一个 HTTP 服务时，可以直接调用 `ServeHttp()`。它会在当前线程运行并返回启动或运行错误。
+只启动一种服务时，可以把任意 `Listen…()` 交给 `Serve()`。它在调用线程运行事件循环，并返回启动或运行错误。HTTP 还可以直接调用 `ServeHttp()`。
+
+```cpp
+#include <service/service.h>
+
+#include <iostream>
+
+int main() {
+    using namespace XOS::Service;
+    if (const auto error = Serve([](EventLoop& loop) { return loop.ListenNtp({9123}); })) {
+        std::cerr << error.message() << '\n';
+        return 1;
+    }
+}
+```
 
 ```cpp
 #include <service/service.h>
@@ -55,11 +69,29 @@ int main() {
 }
 ```
 
-同时运行多个服务时，在同一个 `EventLoop` 上调用多个 `Listen…()`，逐个检查结果，最后调用一次 `Run()`。已有主循环时用 `Poll()`，用 `Close(result.id_)` 关闭一个监听器。可以从其他线程调用 `Stop()`，唤醒阻塞的 `Poll()` 并让 `Run()` 返回。其余操作与回调都在事件循环所属线程执行。
+多个协议可以分别调用各自的 `Listen…()`，最后在同一个 `EventLoop` 上调用一次 `Run()`。如果这组服务需要一起启动，用 `ListenAll()`。每个回调在该循环上调用一次 `Listen…()`，并直接返回它的结果。任何一项失败或抛异常，都会撤回本批已经打开的监听器。普通启动失败会返回失败项的下标和错误。
+
+```cpp
+const auto services = loop.ListenAll({
+    [&] { return loop.ListenNtp({9123}); },
+    [&] { return loop.ListenMqtt({1883}); },
+});
+if (!services) {
+    std::cerr << "Listener " << *services.failed_index_ << ": "
+              << services.error_.message() << '\n';
+    return 1;
+}
+if (const auto error = loop.Run()) {
+    std::cerr << error.message() << '\n';
+    return 1;
+}
+```
+
+已有主循环时用 `Poll()`，用 `Close(result)` 关闭一个监听器。结果只能在开出它的循环上使用，传给其他循环时 `Close()` 会返回 `false`。批量启动的结果从 `services.listeners_` 读取。可以从其他线程调用 `Stop()`，唤醒阻塞的 `Poll()` 并让 `Run()` 返回。其余操作与回调都在事件循环所属线程执行。
 
 TCP 接受连接、UDP 收发、TLS 握手和协议读写由同一个事件循环推进。Windows 提交重叠 I/O 后从 IOCP 取完成事件，POSIX 在 epoll、kqueue 或 poll 报告就绪后操作非阻塞套接字。库无需为 I/O 创建工作线程。`Run()` 会等待就绪事件，`Poll()` 默认只处理已就绪事件。回调在循环线程内执行，需要访问慢速存储或外部服务的业务逻辑应使用应用自己的异步 I/O。
 
-`{端口}` 默认绑定 IPv4 回环 `127.0.0.1`。传 `{0}` 可以让系统分配端口，通过 `result.port_` 读取实际端口。传 `{8080, "::1"}` 可绑定 IPv6 回环，传 `{8080, "0.0.0.0"}` 可绑定所有本机 IPv4 地址。以下示例均使用回环地址。
+`{端口}` 和 `{端口, "localhost"}` 都绑定 IPv4 回环 `127.0.0.1`，无需查 DNS。传 `{0}` 可以让系统分配端口，通过 `result.port_` 读取实际端口。`{8080, "::1"}` 和 `{8080, "[::1]"}` 均可绑定 IPv6 回环，`{8080, "0.0.0.0"}` 绑定所有本机 IPv4 地址。以下示例均使用回环地址。
 
 可以用 `loop.Supports(Protocol::HTTPS)` 等接口检查协议是否已编译且有对应后端。端口占用和身份文件错误通过 `ListenResult::error_` 返回。传入 `SetErrorHandler()` 的回调可以收集运行错误。单个会话失败只会关闭该会话，监听器暂时无法接收时会间隔重试，事件队列故障通过 `Run()` 返回。
 
@@ -88,7 +120,7 @@ const auto server = loop.ListenHttps(
     [](const HttpRequest&) { return HttpResponse::Text("Hello over TLS!\n"); });
 ```
 
-`pkcs12` 是应用已读取的 `std::string` 或 `std::string_view`，保留数据内的零字节。WSS、SMTPS、IMAPS 和 POP3S 用同一个参数。SSH/SFTP 也接受内存中的 SEC1 PEM 或 PKCS#12 主机密钥。传入字节时将文件路径和 Windows 证书指纹留空。
+`pkcs12` 是应用已读取的 `std::string` 或 `std::string_view`，保留数据内的零字节。WSS、SMTPS、IMAPS 和 POP3S 用同一个参数。SSH/SFTP 也接受内存中的 SEC1 PEM 或 PKCS#12 主机密钥。凭据来源只选一种。文件不存在、路径指向目录或文件超过大小限制时，`ListenResult::error_` 会返回对应错误。
 
 ## HTTP、HTTPS 与 WebSocket
 
@@ -158,15 +190,35 @@ const auto server = loop.ListenWss(
     });
 ```
 
-### HTTP 与 WebSocket 共用端口
+### HTTP 与 WebSocket 独立监听或共用链路
 
-把 WebSocket 回调传给 `ListenHttp()` 或 `ListenHttps()`。普通 HTTP 请求进入 HTTP 回调，符合条件的升级请求进入 WebSocket 回调。以下示例在一个端口提供 HTTPS 和 WSS。
+独立启动时使用 `ListenHttp()` 或 `ListenHttps()` 提供 HTTP 服务，使用 `ListenWebSocket()` 或 `ListenWss()` 提供 WebSocket 服务。两种服务可以在同一个 `EventLoop` 上监听不同端口。
+
+共用端口时，把 WebSocket 回调传给 `ListenHttp()` 或 `ListenHttps()`。普通请求进入 HTTP 回调，符合条件的升级请求进入 WebSocket 回调。开启 `response.keep_alive_` 后，客户端可以先读取普通 HTTP 响应，再在同一条 HTTP/1.1 TCP 或 TLS 连接上发起 WebSocket 升级。收到 `101 Switching Protocols` 后，该连接进入 WebSocket 模式。
+
+```cpp
+const auto server = loop.ListenHttp(
+    {8080},
+    [](const HttpRequest&) {
+        auto response = HttpResponse::Text("HTTP and WebSocket\n");
+        response.keep_alive_ = true;
+        return response;
+    },
+    echo,
+    [](const HttpRequest& request) { return request.target_ == "/echo"; });
+```
+
+客户端可以访问 `http://127.0.0.1:8080/`，也可以连接 `ws://127.0.0.1:8080/echo`。需要在同一 TCP 连接上连续使用时，由客户端在读取 HTTP 响应后在原连接上提交 Upgrade。使用 TLS 时，配置同一个证书即可提供 HTTPS 和 WSS：
 
 ```cpp
 const auto server = loop.ListenHttps(
     {8443},
     {"localhost.p12", "demo-password"},
-    [](const HttpRequest&) { return HttpResponse::Text("HTTP and WebSocket\n"); },
+    [](const HttpRequest&) {
+        auto response = HttpResponse::Text("HTTPS and WSS\n");
+        response.keep_alive_ = true;
+        return response;
+    },
     echo,
     [](const HttpRequest& request) { return request.target_ == "/echo"; });
 ```
@@ -441,7 +493,7 @@ xmake build service
 
 - Windows 原生套接字使用 IOCP，Linux、Android 和 HarmonyOS 使用 epoll，Apple 和 BSD 目标使用 kqueue。运行环境没有提供或禁止创建 epoll 或 kqueue 时，服务会改用 `poll`。其他已列入构建的 POSIX 平台直接使用 `poll`。通用交叉工具链通过 `--target_os` 声明目标操作系统，具备 BSD 套接字和 `poll` 的其他系统可指定 `--target_os=posix`。
 - TLS 1.2 在 macOS 15+、iOS/iPadOS 和 tvOS 18+、watchOS 11+、visionOS 2+ 使用 Apple Security，在 Windows 使用 Schannel。SSH 和 SFTP 在这些 Apple 目标使用 Apple Security，在 Windows 8.1 及以上使用 CNG。Apple 移动和嵌入式目标的监听受系统权限和前后台策略限制。缺少加密后端的 Linux、Android 等构建，以及缺少入站套接字的 Wasm 运行时，会在对应监听调用中返回 `operation_not_supported`。
-- HTTP 每连接处理一个请求，支持分块请求体和 `100 Continue`。DNS 提供非递归的单问题应答。邮件服务提供 SMTP 接收及 IMAP/POP3 只读访问。NTP 使用宿主系统时钟。MQTT 支持清理会话、通配订阅、取消订阅、入站 QoS 0/1 和出站 QoS 0。SSH 支持密码认证和由应用处理的 exec，SFTP v3 支持列目录和下载。
+- HTTP 默认在响应后关闭连接。返回 `keep_alive_ = true` 的 HTTP/1.1 响应可以复用连接，客户端的 `Connection: close` 优先。支持分块请求体和 `100 Continue`。DNS 提供非递归的单问题应答。邮件服务提供 SMTP 接收及 IMAP/POP3 只读访问。NTP 使用宿主系统时钟。MQTT 支持清理会话、通配订阅、取消订阅、入站 QoS 0/1 和出站 QoS 0。SSH 支持密码认证和由应用处理的 exec，SFTP v3 支持列目录和下载。
 - 默认最多保留 1024 个 TCP 会话，空闲超时 60 秒。分段发送时，每次成功发送都会刷新空闲计时。HTTP 请求体和 WebSocket 单条消息上限为 1 MiB。SMTP 单封 10 MiB，最多 100 个收件人。MQTT 支持最长 65,535 字节的主题过滤器。每个会话最多保存 128 条订阅，过滤器文本合计最多 64 KiB，取消订阅后可重新使用释放的额度。
 
 协议参考 [HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html)、[WebSocket](https://www.rfc-editor.org/rfc/rfc6455.html)、[DNS over TCP](https://www.rfc-editor.org/rfc/rfc7766.html)、[SMTP](https://www.rfc-editor.org/rfc/rfc5321.html)、[NTP](https://www.rfc-editor.org/rfc/rfc5905.html)、[MQTT](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html) 和 [SSH](https://www.rfc-editor.org/rfc/rfc4253.html)。

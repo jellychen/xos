@@ -61,6 +61,11 @@ public:
     }
 
     /**
+     * @brief Invalidate retained focus drawing after native activation or modal input changes.
+     */
+    virtual void OnWindowKeyboardActivityChanged() noexcept {}
+
+    /**
      * @brief Dispatch a primary-pointer action to this client.
      * @param event Input in window coordinates.
      */

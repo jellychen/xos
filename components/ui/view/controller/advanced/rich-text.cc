@@ -4,6 +4,7 @@
  */
 
 #include "rich-text.h"
+#include "rich-text-layout-request.h"
 
 #include "rich-delta.h"
 #include "rich-strings.h"
@@ -74,6 +75,8 @@ bool ValidateRun(RichTextRun& run, std::size_t& bytes) {
     const auto length = RunBytes(run);
     if (length > INT_MAX - bytes || run.text_.size() > INT_MAX ||
         (run.font_size_ && (!std::isfinite(*run.font_size_) || *run.font_size_ <= 0)) ||
+        !std::isfinite(run.line_.spacing_after_) || run.line_.spacing_after_ < 0 ||
+        run.line_.heading_ > 6 ||
         (run.image_ && !ResolveImageSize(run))) {
         return false;
     }
@@ -212,6 +215,20 @@ bool RichText::SetDocument(RichDocument document) {
  * @return True when the new document was installed.
  */
 bool RichText::SetRuns(std::vector<RichTextRun> runs) {
+    return InstallRuns(std::move(runs), {});
+}
+
+/**
+ * @brief Install validated runs and use matching worker shaping when available.
+ * @param runs Owned styled content.
+ * @param prepared Optional ready shape for these exact runs.
+ * @param preserveSelection Keep the caret and selection when the Unicode text is unchanged.
+ * @return True when installed.
+ */
+bool RichText::InstallRuns(
+    std::vector<RichTextRun> runs,
+    std::unique_ptr<Detail::RichTextLayout> prepared,
+    bool preserveSelection) {
     std::size_t byteCount = 0;
     for (auto& run : runs) {
         if (!ValidateRun(run, byteCount)) {
@@ -221,6 +238,14 @@ bool RichText::SetRuns(std::vector<RichTextRun> runs) {
     const auto prefix =
         static_cast<std::size_t>(std::ranges::mismatch(runs_, runs).in1 - runs_.begin());
     if (prefix == runs_.size() && prefix == runs.size()) {
+        if (prepared && !prepared->NeedsBuild()) {
+            layout_ = std::move(*prepared);
+            layout_direction_ = GetWritingDirection();
+            InvalidateMeasurement();
+        }
+        if (preserveSelection) {
+            return true;
+        }
         dragging_               = false;
         const bool hadSelection = anchor_ != caret_;
         anchor_ = caret_ = 0;
@@ -278,20 +303,28 @@ bool RichText::SetRuns(std::vector<RichTextRun> runs) {
             {newSuffix + (image->offset_ - oldSuffix),
              newSuffixRun + (image->run_ - oldSuffixRun)});
     }
-    layout_.RetainOutsideChange(prefixEnd, oldSuffix, newSuffix, oldSuffixRun, newSuffixRun);
+    if (prepared && !prepared->NeedsBuild()) {
+        layout_ = std::move(*prepared);
+        layout_direction_ = GetWritingDirection();
+    } else {
+        layout_.RetainOutsideChange(prefixEnd, oldSuffix, newSuffix, oldSuffixRun, newSuffixRun);
+    }
     document_bytes_ = byteCount;
 
+    const bool sameSelectionSpace = preserveSelection && text_ == text;
     runs_     = std::move(runs);
     text_     = std::move(text);
     images_   = std::move(images);
     run_ends_ = std::move(runEnds);
-    grapheme_breaks_.clear();
-    dragging_               = false;
-    const bool hadSelection = anchor_ != caret_;
-    anchor_ = caret_ = 0;
+    const bool selectionCleared = !sameSelectionSpace && anchor_ != caret_;
+    if (!sameSelectionSpace) {
+        grapheme_breaks_.clear();
+        dragging_ = false;
+        anchor_ = caret_ = 0;
+    }
     InvalidateMeasurement();
     InvalidateAccessibilityTree();
-    if (hadSelection) {
+    if (selectionCleared) {
         NotifySelectionChanged();
     }
     return true;
@@ -552,8 +585,8 @@ bool RichText::OnPointer(const PointerEvent& event) {
     dragging_           = event.type_ != Type::UP;
     SetSelection(event.type_ == Type::DOWN ? hit : anchor_, hit);
     if (activate && HasEventSubscriber(RichStrings::kLinkActivated)) {
-        if (auto link = GetLink(hit)) {
-            static_cast<void>(EmitEvent(RichStrings::kLinkActivated, std::move(*link)));
+        if (const auto link = HitLink({event.x_, event.y_}); !link.empty()) {
+            static_cast<void>(EmitEvent(RichStrings::kLinkActivated, std::string(link)));
         }
     }
     return true;
@@ -578,6 +611,8 @@ bool RichText::OnContextMenu(SkPoint position) {
         };
     };
     const auto& locale = LocalizationManager::GetInstance();
+    auto style = MenuStyle::FromAppearance(GetWindowAppearance());
+    style.width_ = 184;
     return MenuWindow::Open(
         *this,
         {
@@ -589,7 +624,7 @@ bool RichText::OnContextMenu(SkPoint position) {
              .on_select_ = action(TextCommand::SELECT_ALL)}
     },
         position,
-        {.width_ = 184});
+        style);
 #else
     return Element::OnContextMenu(position);
 #endif
@@ -609,6 +644,22 @@ bool RichText::AcceptsFocus() const noexcept {
  */
 CursorKind RichText::GetDefaultCursorKind() const noexcept {
     return AcceptsFocus() ? CursorKind::TEXT : CursorKind::AUTO;
+}
+
+/**
+ * @brief Advertise link activation while preserving the I-beam during selection.
+ * @param position Pointer in local logical pixels.
+ * @param captured True when the document owns the gesture.
+ * @return Hand for a link, I-beam for selectable text, or AUTO for passive content.
+ */
+CursorKind RichText::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    if (captured) {
+        return dragging_ ? CursorKind::TEXT : CursorKind::AUTO;
+    }
+    if (HasEventSubscriber(RichStrings::kLinkActivated) && !HitLink(position).empty()) {
+        return CursorKind::POINTER;
+    }
+    return GetDefaultCursorKind();
 }
 
 /**
@@ -681,18 +732,26 @@ SkSize RichText::EnsureLayout(float width) const {
         layout_direction_ = direction;
     }
     if (layout_.NeedsBuild() && !text_.empty()) {
-        TextStyle defaults;
-        defaults.setFontSize(font_size_);
-        defaults.setColor(text_color_);
-        Detail::ApplyTextAppearance(defaults, appearance_.get());
-        ParagraphStyle style;
-        style.setTextStyle(defaults);
-        style.setTextDirection(
-            direction == YGDirectionRTL ? TextDirection::kRtl : TextDirection::kLtr);
-        style.setTextAlign(alignment_);
-        layout_.Build(text_, runs_, run_ends_, style);
+        layout_.Build(text_, runs_, run_ends_, GetLayoutRequest().style_);
     }
     return layout_.Layout(width);
+}
+
+/**
+ * @brief Capture typography without letting a worker reach into the live element tree.
+ * @return By-value style and logical wrap width.
+ */
+Detail::RichTextLayoutRequest RichText::GetLayoutRequest() const {
+    TextStyle defaults;
+    defaults.setFontSize(font_size_);
+    defaults.setColor(text_color_);
+    Detail::ApplyTextAppearance(defaults, appearance_.get());
+    ParagraphStyle style;
+    style.setTextStyle(defaults);
+    style.setTextDirection(
+        GetWritingDirection() == YGDirectionRTL ? TextDirection::kRtl : TextDirection::kLtr);
+    style.setTextAlign(alignment_);
+    return {GetContentBounds().width(), std::move(style)};
 }
 
 /**
@@ -714,6 +773,25 @@ std::size_t RichText::HitIndex(SkPoint position) const {
     const auto [offset, forward] = layout_.HitIndex(
         SkPoint::Make(position.x() - content.left(), position.y() - content.top()));
     return AlignOffset(offset, forward);
+}
+
+/**
+ * @brief Resolve the linked run for the glyph actually under the pointer.
+ * @param position Pointer in local logical pixels.
+ * @return Borrowed destination or an empty view.
+ */
+std::string_view RichText::HitLink(SkPoint position) const noexcept {
+    const auto content = GetContentBounds();
+    if (!content.contains(position.x(), position.y())) {
+        return {};
+    }
+    const auto glyph = layout_.HitGlyph({position.x() - content.left(), position.y() - content.top()});
+    if (!glyph) {
+        return {};
+    }
+    const auto end = std::ranges::upper_bound(run_ends_, *glyph);
+    return end == run_ends_.end() ? std::string_view{}
+                                  : runs_[static_cast<std::size_t>(end - run_ends_.begin())].link_;
 }
 
 /**

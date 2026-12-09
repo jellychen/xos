@@ -18,7 +18,6 @@
 #include "frame-pacer.h"
 #include "frosted-glass-scene.h"
 #include "indirect-light-scene.h"
-#include "model-camera.h"
 #include "model-orbit.h"
 #include "point-showcase.h"
 #include "morph-showcase.h"
@@ -119,6 +118,16 @@ public:
      * @brief Whether the presentation needs a new frame.
      */
     bool dirty_{true};
+
+    /**
+     * @brief Whether the next frame should switch the Scene's quality preset.
+     */
+    bool toggle_quality_{};
+
+    /**
+     * @brief Whether Home should restore the fit for the current window size.
+     */
+    bool frame_model_{};
 
     /**
      * @brief Orbit controls used by directly imported model previews.
@@ -278,6 +287,8 @@ void Run(int argc, char** argv) {
     bool                fatlineDashed    = false;
     bool                fatlineOverhead  = false;
     bool                indirectDemo     = false;
+    // The indirect-light demo starts in high quality unless the host overrides it.
+    std::optional<bool> highQuality;
     bool                enableGi         = true;
     bool                enableAo         = true;
     bool                enableSsr        = true;
@@ -361,6 +372,10 @@ void Run(int argc, char** argv) {
             fatlineShowcase = fatlineOverhead = true;
         } else if (argument == "--indirect-light") {
             indirectDemo = true;
+        } else if (argument == "--high-quality") {
+            highQuality = true;
+        } else if (argument == "--no-high-quality") {
+            highQuality = false;
         } else if (argument == "--no-gi") {
             enableGi = false;
         } else if (argument == "--no-ao") {
@@ -629,19 +644,6 @@ void Run(int argc, char** argv) {
     } else if (!emptyScene && indirectDemo) {
         camera = XOS::Nerion::sample::ConfigureIndirectLight(scene);
         renderer.SetOutputTransform({XOS::Nerion::ToneMapping::ACES_FILMIC, exposure, true});
-        if (enableGi && renderer.SupportsScreenSpaceIndirectLight()) {
-            scene.SetScreenSpaceIndirectLight(
-                XOS::Nerion::ScreenSpaceIndirectLightOptions{.downsample_ = screenDownsample});
-        }
-        if (enableAo && renderer.SupportsScreenSpaceAmbientOcclusion()) {
-            scene.SetScreenSpaceAmbientOcclusion(
-                XOS::Nerion::ScreenSpaceAmbientOcclusionOptions{.downsample_ = screenDownsample});
-        }
-        if (enableSsr && renderer.SupportsScreenSpaceReflections()) {
-            scene.SetScreenSpaceReflections(
-                XOS::Nerion::ScreenSpaceReflectionOptions{.max_steps_ = screenDownsample == 4 ? 20u : 32u});
-        }
-        glfwSetWindowTitle(window.get(), "Nerion — Indirect Light");
     } else if (!emptyScene && dragonGallery) {
         camera = XOS::Nerion::sample::ConfigureDragonGallery(scene, modelPath);
         renderer.SetOutputTransform({XOS::Nerion::ToneMapping::ACES_FILMIC, exposure, true});
@@ -708,7 +710,13 @@ void Run(int argc, char** argv) {
             camera.position_.Set(0.85f, 1.55f, 3.4f);
             camera.LookAt(0, 0.88f, 0);
         } else {
-            camera = XOS::Nerion::sample::FitModelCamera(*asset.scene_);
+            // Keep an oblique preview while fitting the actual View aspect and model scale.
+            camera = XOS::Nerion::PerspectiveCamera{40};
+            camera.position_.Set(0.37f, 0.24f, 1.35f);
+            XOS::Nerion::PixelSize pixels;
+            glfwGetFramebufferSize(window.get(), &pixels.width_, &pixels.height_);
+            camera.Frame(*asset.scene_, pixels.width_ > 0 && pixels.height_ > 0 ? pixels : windowSize,
+                         1.18f);
         }
         input.orbit_.emplace(camera);
         renderer.SetOutputTransform({XOS::Nerion::ToneMapping::ACES_FILMIC, exposure, true});
@@ -730,11 +738,45 @@ void Run(int argc, char** argv) {
         scene.Add(std::make_shared<XOS::Nerion::AmbientLight>(XOS::Nerion::Color{0.72f, 0.81f, 1, 1}, 0.65f));
         const auto title = std::string{"Nerion — "} + modelPath.stem().string() +
                            (clipName.empty() ? "" : " — " + std::string{clipName}) +
-                           " · 拖动旋转 · 滚轮缩放";
+                           " · 拖动旋转 · 滚轮缩放 · Home 取景";
         glfwSetWindowTitle(window.get(), title.c_str());
         glfwFocusWindow(window.get());
         std::cout << "Loaded " << modelPath.filename().string() << ' ' << clipName << std::endl;
     }
+    // The viewer's reduced-resolution override applies only to the enabled preview mode.
+    const auto setQuality = [&](bool enabled) {
+        scene.SetHighQualityRendering(enabled);
+        if (screenDownsample == 4) {
+            scene.ResetScreenSpaceLighting();
+            if (enabled) {
+                scene.SetScreenSpaceIndirectLight(
+                    XOS::Nerion::ScreenSpaceIndirectLightOptions{
+                        .downsample_ = 4, .history_weight_ = 0.85f});
+                scene.SetScreenSpaceAmbientOcclusion(
+                    XOS::Nerion::ScreenSpaceAmbientOcclusionOptions{.downsample_ = 4});
+                scene.SetScreenSpaceReflections(XOS::Nerion::ScreenSpaceReflectionOptions{
+                    .max_steps_ = 20, .downsample_ = 2, .history_weight_ = 0.86f,
+                    .prefilter_rough_reflections_ = true});
+            }
+        }
+        // Explicit effect switches take precedence over either set of preview defaults.
+        if (!enableGi) {
+            scene.SetScreenSpaceIndirectLight(std::nullopt);
+        }
+        if (!enableAo) {
+            scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+        }
+        if (!enableSsr) {
+            scene.SetScreenSpaceReflections(std::nullopt);
+        }
+        if (indirectDemo && !emptyScene) {
+            glfwSetWindowTitle(window.get(), enabled
+                ? "Nerion — 间接光 · 高质量开启 · H 切换"
+                : "Nerion — 间接光 · 高质量关闭 · H 切换");
+        }
+    };
+    setQuality(highQuality.value_or(indirectDemo));
+
     if (msaaSamples) {
         // Use the host override after the selected sample has configured its default quality.
         scene.SetMsaaSamples(*msaaSamples);
@@ -861,11 +903,6 @@ void Run(int argc, char** argv) {
     } else if (fatline) {
         // Input requests a new frame. A resting inspection camera keeps its last drawable.
         glfwSetInputMode(window.get(), GLFW_STICKY_KEYS, GLFW_TRUE);
-        glfwSetKeyCallback(window.get(), [](GLFWwindow* handle, int key, int, int, int) {
-            if (key == GLFW_KEY_W || key == GLFW_KEY_D) {
-                OnWindowRefresh(handle);
-            }
-        });
         glfwSetMouseButtonCallback(window.get(), [](GLFWwindow* handle, int button, int, int) {
             if (button == GLFW_MOUSE_BUTTON_LEFT) {
                 OnWindowRefresh(handle);
@@ -877,6 +914,22 @@ void Run(int argc, char** argv) {
             }
         });
     }
+    // Wake a resting window for a single redraw and ignore repeat for mode changes.
+    glfwSetKeyCallback(window.get(), [](GLFWwindow* handle, int key, int, int action, int) {
+        if (key == GLFW_KEY_H && action == GLFW_PRESS) {
+            auto& state = PreviewWindowInput::From(handle);
+            state.toggle_quality_ = !state.toggle_quality_;
+            state.dirty_ = true;
+        } else if (key == GLFW_KEY_HOME && action == GLFW_PRESS) {
+            auto& state = PreviewWindowInput::From(handle);
+            if (state.orbit_) {
+                state.frame_model_ = true;
+                state.dirty_       = true;
+            }
+        } else if (key == GLFW_KEY_W || key == GLFW_KEY_D) {
+            OnWindowRefresh(handle);
+        }
+    });
     const bool              animated   = mesh || points || !clipName.empty() || simulatePhysics;
     const bool              continuous = animated || face || frameLimit > 0;
     // Static model inspection sleeps between input events. Its default budget measures total
@@ -946,6 +999,10 @@ void Run(int argc, char** argv) {
                 continue;
             }
             glfwPollEvents();
+            if (input.toggle_quality_) {
+                input.toggle_quality_ = false;
+                setQuality(!scene.IsHighQualityRenderingEnabled());
+            }
             if (frameLimit == 0 && glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED)) {
                 glfwWaitEvents();
                 continue;
@@ -953,6 +1010,16 @@ void Run(int argc, char** argv) {
             // Physical framebuffer extent reported by GLFW.
             XOS::Nerion::PixelSize size;
             glfwGetFramebufferSize(window.get(), &size.width_, &size.height_);
+            if (input.frame_model_ && size.width_ > 0 && size.height_ > 0) {
+                input.frame_model_ = false;
+                auto fit = camera;
+                fit.SetZoom(1);
+                if (fit.Frame(scene, size, 1.18f)) {
+                    // Restore a stable orbit and clear the drag state only after a successful fit.
+                    camera = std::move(fit);
+                    input.orbit_.emplace(camera);
+                }
+            }
             // GLFW content scales. Logical coordinates use the horizontal scale.
             float scaleX, scaleY;
             glfwGetWindowContentScale(window.get(), &scaleX, &scaleY);

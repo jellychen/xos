@@ -68,6 +68,11 @@ struct FrameTarget {
     bool webgl_msaa_{};
 
     /**
+     * @brief Resolve a whole auxiliary transmission capture into a mipmapped color attachment.
+     */
+    bool transmission_backdrop_{};
+
+    /**
      * @brief Resolve the requested sample positions before pipeline and depth allocation.
      * @return True when a backend that resolves to four samples should use the WebGL pattern.
      */

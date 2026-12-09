@@ -36,7 +36,7 @@ Win32 GPU 透明窗口使用 `WS_EX_NOREDIRECTIONBITMAP`，只选择支持预乘
 
 ## 组件调试台
 
-`ui_gallery` 在一个原生窗口里展示当前公开的组件。左侧按组件名、类别或 XML 别名搜索，中间直接操作控件。右侧可以切换预览的浅色和深色主题，输入逻辑像素、百分比或 `auto` 调整当前组件宽高，查看布局后的实际尺寸与事件值。原生弹窗、SVG、Lottie 和 5 万行虚拟列表可在各自的样例中试用。
+`ui_gallery` 在一个原生窗口里展示当前公开的组件。左侧按组件名、类别或 XML 别名搜索，中间直接操作控件。顶部可选择跟随系统、浅色或深色。右侧可输入逻辑像素、百分比或 `auto` 调整当前组件宽高，查看布局后的实际尺寸与事件值。原生弹窗、SVG、Lottie 和 5 万行虚拟列表可在各自的样例中试用。
 
 ```sh
 xmake build ui_gallery
@@ -113,6 +113,23 @@ auto tool = app->OpenWindow({
 
 `WindowOptions::layered_ = true` 启用无边框逐像素透明窗口，支持 Skia 绘制的圆角、半透明区域和自定义外形。AppKit 通过系统合成透明的 CPU 帧或 Metal 纹理。Windows CPU 位图的完全透明像素可让鼠标命中下方的窗口，因此拖动或缩放区域应保留可命中的像素。Windows GPU 合成后端按窗口区域命中。通过 `xmake run ui_chat_demo --layered` 体验，或追加 `--preview FILE` 导出带 Alpha 的预览。 [AppKit 窗口透明度](https://developer.apple.com/documentation/appkit/nswindow/isopaque) [Microsoft Win32 分层窗口](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows)
 
+### 系统窗体材质
+
+打开窗口时用 `WindowOptions::backdrop_` 选择系统材质。`WINDOW` 用于普通窗口，`SIDEBAR` 用于侧边栏风格的窗口，`TRANSIENT` 用于临时窗口，`TABBED` 用于带标签页的窗口。使用默认窗口样式时，标题栏、窗口按钮和系统缩放行为由平台提供。Skia 根布局和希望露出材质的区域应使用透明或半透明背景。`GetBackdrop()` 返回后端接受的材质角色，系统可以根据外观和辅助功能设置将材质显示为实色。
+
+macOS 使用 AppKit 的 `NSVisualEffectView`，覆盖普通窗口、侧边栏和弹出面板材质。Windows 11 Build 22621 起使用 DWM，`WINDOW` 对应 Mica，`TRANSIENT` 对应 Desktop Acrylic，`SIDEBAR` 和 `TABBED` 对应 Mica Alt。Windows 显式启用 `layered_` 时沿用原有逐像素透明窗口。较早的 Windows 与 Linux 使用普通背景。 [AppKit 视觉效果视图](https://developer.apple.com/documentation/appkit/nsvisualeffectview) · [DWM 窗体材质](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)
+
+```cpp
+auto window = app->OpenWindow({
+    .title_ = "工具",
+    .width_ = 900,
+    .height_ = 600,
+    .backdrop_ = XOS::UI::WindowBackdrop::SIDEBAR,
+});
+```
+
+运行 `xmake run ui_gallery --backdrop sidebar` 可在组件调试台查看效果。追加 `--cpu` 可验证 CPU 绘制。macOS 可用 `xmake run ui_tests --native-appkit-visual-effects` 检查材质层、原生窗口按钮、外观切换和调整大小。Windows 用 `xmake run ui_tests --native-win32-window` 检查 DWM 材质和最大化后的原生提交。
+
 X11 使用 ARGB32 visual，需要由桌面合成器混合透明区域。Wayland 使用预乘 ARGB8888 共享缓冲，或直接交换带八位 Alpha 的 EGL 缓冲。GPU 直呈不可用时，CPU 后端仍提交带 Alpha 的帧。Linux 原生套件检查 X11 缩放前后的透明像素、Wayland CPU 共享缓冲的 Alpha，以及 Weston 下 CPU 和 GPU 窗口的帧提交。 [X11 合成管理器规范](https://specifications.freedesktop.org/wm/latest/ar01s08.html) [Wayland 共享缓冲协议](https://wayland.freedesktop.org/docs/html/apa.html)
 
 `xmake run ui_tests --native-appkit-layered` 验证单窗口显式选择 CPU、其他窗口默认使用 GPU，以及透明窗口在缩放前后的原生提交。
@@ -133,7 +150,9 @@ AppKit 无边框窗口关闭系统阴影和描边，包括开启 `resizable_` �
 
 `BringToTop()` 请求一次提升。AppKit、Win32 和 X11 支持用 `SetAlwaysOnTop(bool)` 设置持续置顶，也可以在创建窗口时设置 `WindowOptions::always_on_top_`。Wayland 上的一次提升和从最小化恢复由可选的 xdg-activation 协议交给合成器决定，持续置顶会返回 `false`。 [Wayland xdg-activation 协议](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/staging/xdg-activation/xdg-activation-v1.xml)
 
-给窗口同时设置 `modal_ = true` 和 `owner_`，可以在它打开时暂停所属窗口及其其他从属窗口的组件输入。嵌套对话框以当前模态窗口为所属窗口。关闭对话框后恢复输入。在 Wayland 上，系统级窗口操作由合成器管理。
+给窗口同时设置 `modal_ = true` 和 `owner_`，可以在它打开时暂停所属窗口及其其他从属窗口的组件输入。嵌套对话框以当前模态窗口为所属窗口。关闭对话框后恢复输入。AppKit 保留所属窗口在系统点击命中中的可见区域，由应用在分发前消费已命中该窗口的输入。Wayland 在合成器提供 `xdg_wm_dialog_v1` 时声明模态关系，客户区输入由框架拦截。
+
+普通窗口可通过 `app.OpenWindow({.title_ = "Settings", .modal_ = true, .owner_ = parent})` 进入模态。用 `IsModal()` 查看自身的模态属性，用 `IsInputBlocked()` 查看当前是否被其他模态窗口阻止交互。模态窗口继续使用应用的事件循环。
 
 ```sh
 xmake run ui_demo --borderless
@@ -162,11 +181,43 @@ const bool queued = window->PostWindowMessage({kRefresh, std::string("settings")
 
 ## 使用 XML 写界面
 
+`OpenLayoutWindow()` 先读取主题并构建组件树，再打开原生窗口。返回的场景提供 `GetWindow()` 和按 ID 查找的 `Find<T>()`。窗口会保留场景到关闭为止。已有 C++ 组件树可以直接交给 `ElementHost::OpenWindow()`。布局、主题或资源读取失败时，诊断带上对应文件名。
+
+```cpp
+#include <ui/builder/layout-window.h>
+#include <ui/platform/application.h>
+#include <iostream>
+
+int main() {
+    auto app = XOS::UI::Application::Create();
+    if (!app) {
+        std::cerr << "Could not open the desktop session.\n";
+        return 1;
+    }
+    std::string error;
+    auto scene = XOS::UI::OpenLayoutWindow(*app, "layout.xml", {
+        .layout_ = {.on_event_ = [](std::string_view action, XOS::UI::ViewEvent& event) {
+            if (action == "close") {
+                if (const auto host = event.GetCurrentTarget().GetElementHost()) {
+                    host->GetWindow()->Close();
+                }
+            }
+        }},
+    }, error);
+    if (!scene) {
+        std::cerr << error << '\n';
+        return 1;
+    }
+    app->Run();
+}
+```
+
+`theme_file_` 可指定相对于布局文件的主题路径。这个入口沿用 `WindowOptions` 和 `LayoutOptions`，可以指定 CPU 渲染、模态所有者、自定义组件工厂及文本模板参数。
+
 ```xml
 <Flex width="100%" height="100%" padding="16" gap="10">
-  <TextField id="@+id/query" placeholder="搜索" on-submit="search"/>
-  <Button text="搜索" svg-icon-src="search.svg" on-click="search"/>
-  <RecyclerView id="@+id/results" flex-grow="1" row-height="32"/>
+  <Label text="桌面应用"/>
+  <Button text="关闭" on-click="close"/>
 </Flex>
 ```
 
@@ -190,9 +241,9 @@ const bool queued = window->PostWindowMessage({kRefresh, std::string("settings")
 
 构建时通过 `LayoutOptions::string_arguments_` 传入 `LocalizationManager::Arguments{{"count", std::int64_t{3}}, {"price", 19.9}}`，示例文案输出 `3 items · USD 19.90`。C++ 代码可以用 `element.SetLocalizedAttribute("text", "cart_summary", arguments)` 更新控件文案。需要自行组合文本时也可以调用 `LocalizationManager::GetInstance().Format(id, arguments)`。用户输入、聊天内容和显式传入的原始字符串按原文显示。模板采用 {fmt} 命名参数和数字精度。 [fmt 格式语法](https://fmt.dev/latest/syntax/)
 
-`cursor` 使用与 CSS 相同的关键词和继承方式，也支持 `cursor="url('cursor.png') 4 4, pointer"`。图片路径相对于布局文件，数字表示从图片左上角计算的热点坐标，最后的关键词作为后备。输入框默认使用文本指针，可交互按钮使用手形。 [CSS Cursor](https://www.w3.org/TR/css-ui-4/#cursor)
+`cursor` 使用与 CSS 相同的关键词和继承方式，也支持 `cursor="url('cursor.png') 4 4, pointer"`。图片路径相对于布局文件，数字表示从图片左上角计算的热点坐标，最后的关键词作为后备。输入区使用工字形，按钮、日历可选日期和可点击链接使用手形，分隔条按方向使用缩放指针，滚动条使用普通箭头。拖动期间保留对应的操作指针，释放后按当前位置恢复。 [CSS Cursor](https://www.w3.org/TR/css-ui-4/#cursor)
 
-完整程序演示如何通过 `LayoutOptions::on_event_` 接收 XML 注册的事件，以及如何将解析后的布局挂到窗口。在仓库根目录运行 `xmake run ui_demo`。 [UI 样例源码](../../benchmark/ui/samples/main.cc)
+完整程序演示如何通过 `LayoutOptions::on_event_` 接收 XML 注册的事件、在回调中按 ID 查找组件，以及从同一份布局切换中英文。在仓库根目录运行 `xmake run ui_demo --locale zh-CN`。使用 `xmake run ui_demo --cpu --smoke` 可验证原生首帧、局部文本替换、事件路由和关闭后的场景释放。 [UI 样例源码](../../benchmark/ui/samples/main.cc)
 
 ### 富文本和行内图片
 
@@ -215,6 +266,45 @@ const bool queued = window->PostWindowMessage({kRefresh, std::string("settings")
 鼠标拖动可选中内容，支持 Ctrl/Cmd+A、Ctrl/Cmd+C 和右键复制。剪贴板输出纯文本，保留显式换行，并把选中的图片替换成 `alt`。C++ 使用 `SetRuns()` 更新内容，用 `SetSelection()` 和 `GetSelection()` 操作 UTF-16 范围，每张图片占一个位置。运行 `xmake run ui_gallery --component RichText` 查看样例。
 
 长文档沿硬段落边界拆分布局，滚动时按视口定位绘制块，行内图片的坐标在需要绘制时解析。`SetRuns()` 会保留未改动段落的布局。单个没有段落边界的长段落保留完整的 Skia 排版，改变宽度时需要重新换行。运行 `xmake run ui_rich_text_benchmark 50000` 测量 5 万个片段，追加 `updates` 测试局部更新，追加 `unique` 测试不同内容的段落，追加 `continuous` 测试单个长段落，追加 `list` 测试回收式 RichText 列表。
+
+### Markdown 阅读、编辑和实时预览
+
+`MarkdownView` 是可选择和复制的 Skia 阅读组件，支持 CommonMark 标题、引用、列表、链接、代码、分隔线，以及 GFM 删除线、任务清单和表格。紧凑的等宽表格会按列对齐，复杂表格保留为可选择的内容行。订阅 `link-activated` 后由应用决定如何处理链接。配置 `SetImageResolver()` 可接入应用的图片资源，缺少图片时显示替代文本。
+
+`MarkdownEditor` 直接编辑 UTF-8 源码，支持高亮、行号、搜索、原生输入法、撤销和重做。`WrapSelection()` 可以把加粗、斜体或链接格式作为一次编辑。`markdown-edited` 事件适合大文档，它只通知已发生编辑。需要完整源码时调用 `GetMarkdown()`。
+
+`MarkdownWorkspace` 把两者放在同一个控件里，`mode="edit|split|read-only"` 分别选择源码、实时分栏或只读预览。切换模式保留同一编辑器和历史。分栏模式在提交文字后合并短时间内的改动，由后台解析并准备预览，旧任务结果会被丢弃。应用自行布局时可以用 `MarkdownEditor::SetLivePreview()` 绑定一个独立的 `MarkdownView`。
+
+```xml
+<MarkdownWorkspace id="notes" width="100%" height="440" mode="split"
+    src="notes.md" editor-font-size="13" editor-line-numbers="true"
+    preview-font-size="14" preview-markdown-paragraph-gap="9" />
+```
+
+用 `LoadThemeFile()` 载入主题 XML，将它交给 `LayoutOptions::theme_`，或者在 `OpenLayoutWindow()` 的选项中传入主题文件。独立组件可配置 `markdown-syntax-color`、`markdown-link-color`、`markdown-code-color` 和 `markdown-code-background` 等属性。工作区用 `editor-` 和 `preview-` 前缀转发两侧属性。可复制 [`markdown-theme.xml`](../../benchmark/ui/samples/gallery/markdown-theme.xml) 配置独立组件和工作区，也可使用桌面主题的 `DesktopMarkdownWorkspace` 样式作为工作区默认样式。
+
+#### 主题包
+
+主题包是一个目录，`theme-package.xml` 声明包标识、名称、默认变体以及每个变体的 XML。变体文件使用现有 `<Theme>` 格式，可以复用资源引用和样式继承。`LoadThemePackage()` 接受包目录或清单文件，完整加载后才返回，变体文件保留在包目录内。
+
+```xml
+<ThemePackage version="1" id="desktop.markdown" name="Paper and Ink" default="paper">
+  <Variant name="paper" file="paper.xml" />
+  <Variant name="ink" file="ink.xml" />
+</ThemePackage>
+```
+
+整个窗口可以用 `LayoutWindowOptions::theme_package_` 和 `theme_variant_` 指定初始样式。Markdown 工作区也可独立指定主题包，通过 `SetThemeVariant()` 在运行时换色，或通过 `SetThemePackage()` 换用另一包。供工作区实时切换的变体应声明 `component="MarkdownWorkspace"`，可配置编辑区与预览区的颜色、字体、行号和段间距。换色保留源码、选区和撤销历史。
+
+```xml
+<MarkdownWorkspace id="notes" width="100%" height="440" mode="split"
+    src="notes.md" theme-package="markdown-theme-pack" theme-variant="ink"
+    on-markdown-theme-changed="themeChanged" />
+```
+
+可复制 [Paper and Ink 示例包](../../benchmark/ui/samples/gallery/markdown-theme-pack/theme-package.xml)。调试台用 `xmake run ui_gallery --theme-variant ink` 打开深色变体，也可以用工作区上方的主题下拉框切换。
+
+运行 `xmake run ui_gallery --component MarkdownWorkspace` 体验三种模式。使用 `xmake run ui_tests --benchmark-markdown-edit` 测量 50 万字符的单行和多行编辑及 CPU 绘制，使用 `xmake run ui_tests --native-markdown-preview` 验证原生窗口的实时预览。Markdown 解析使用 MD4C 0.5.3，源码准备步骤见 [首次检出与本地依赖](../../README.md#首次检出与本地依赖)。
 
 ### 自定义主题与外观
 
@@ -257,6 +347,38 @@ const bool queued = window->PostWindowMessage({kRefresh, std::string("settings")
 ```
 
 用 `LoadThemeFile` 加载主题，再把主题传给 `LayoutOptions::theme_`。同一份布局可以用不同的主题文件构建。`background-gradient` 使用 `角度 起始色 结束色`，零度向右、九十度向下。`shadow` 使用 `水平偏移 垂直偏移 模糊标准差 颜色`，两个属性都可以设为 `none`。边框和阴影属于绘制属性，布局空间通过 `padding`、`gap`、尺寸等 Yoga 属性配置。
+
+`backdrop-blur` 和 C++ 的 `SetBackdropBlur()` 接受 0 到 64 个逻辑像素的高斯标准差。`none` 或 `0` 关闭效果。滤镜采样当前 Skia 合成层里先画的内容，用组件圆角裁剪。配合带 Alpha 的 `background` 可以叠加主题底色，文字和图标保持清晰。GPU 窗口在 Skia 的 GPU 表面上完成过滤。包含模糊面的父级仍可复用其他子树的瓦片，并直接绘制依赖背景的分支。原生工具窗口独立合成，滤镜在各自窗口的 Skia 内容上工作。
+
+```xml
+<Flex backdrop-blur="12" background="#D8262626" corner-radius="9"
+      clip-to-outline="true" border-width="0.75" border-color="#535353" padding="14">
+  <Label text="Image caption" />
+</Flex>
+```
+
+`ImageView` 的 `object-fit="cover"` 按原比例填满视口并居中裁切。配合 `clip-to-outline="true"`，图片会沿组件圆角裁切。默认的 `contain` 保留整张图片。
+
+`corner-radii="5 10 10 10"` 从左上角开始按顺时针设置四个圆角。C++ 可调用 `SetCornerRadii()`。描边、背景模糊、阴影和键鼠拾取共用同一个轮廓，只有启用 `clip-to-outline` 时才裁切子元素并排除圆角之外的命中位置。
+
+元素可用 `box-shadow` 或 C++ 的 `SetBoxShadows()` 设置多层阴影。每层支持水平和垂直偏移、模糊半径、带符号的扩散半径、颜色和 `inset`。尺寸使用逻辑像素，可附加 `px`。颜色支持项目现有的 `#RRGGBB`、`#AARRGGBB` 和 `rgb()`、`rgba()`。逗号分隔阴影层，第一层绘制在同类阴影的最上面。用 `box-shadow="none"` 清空。阴影跟随元素圆角和变换，布局与点击区域仍使用元素本身的几何范围。
+
+```xml
+<Flex background="#FFFFFF" corner-radius="12"
+      box-shadow="0 8px 24px -4px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.08)"/>
+```
+
+标准桌面控件的正文默认使用 13 个逻辑像素。普通按钮和单行输入框的默认高度约为 26 个逻辑像素，仍可按页面需要设置 `height` 和 `font-size`。构建布局前可用 `InstallDesktopTheme(theme, appearance)` 安装共享桌面主题。
+
+将同一个 `std::shared_ptr<ThemeSession>` 传给各窗口的 `LayoutOptions::theme_session_`，即可统一切换它们的配色。可用 `SetTheme()` 更新普通主题，用 `SetPackage()` 装入主题包，再用 `SetVariant()` 切换包内变体。若希望跟随系统，在 `Window::SetAppearanceCallback` 中复制当前主题，调用 `UpdateDesktopColors()` 后提交给 `SetTheme()`。组件展台顶部的主题选择器采用这套接口。
+
+运行时会原地更新 XML 和 XML 样式中绑定的 `@color/` 属性，保留已有组件、键盘焦点、撤销记录和滚动位置。完整样式、布局属性和资源文件在构建时应用。切换成功后，每个顶层布局可用 `on-theme-changed` 接收一次通知。事件值为主题包的变体 ID，普通主题使用空字符串。选择当前主题会跳过绑定更新和重复通知。`xmake run ui_tests --benchmark-theme-switch` 可以测量 5 万条颜色绑定的更新成本。
+
+macOS ARM64 Release 上交替应用两套颜色到 5 万个已有元素，绑定更新耗时 p95 为 2.83 ms。该测试只计颜色应用，窗口绘制和原生提交由渲染基准单独测量。
+
+组件展台使用可选的 `DesktopThemePreset::WORKBENCH`。它提供浅色和深色调色板，正文默认使用 12 个逻辑像素，按钮、单行输入和选项行约为 24–25 个逻辑像素高。将该预设作为 `InstallDesktopTheme` 和 `UpdateDesktopColors` 的第三个参数即可在应用中使用。普通、强调和弱化按钮分别使用 `DesktopButton`、`DesktopPrimary` 和 `DesktopQuiet`。
+
+当控制需要悬停或拖动提示时，可为 `ScrollBar` 分别设置 `thumb-hover-color` 和 `thumb-drag-color`。滚动容器在属性名前加 `scrollbar-`。这些状态只调整颜色，滑块的可见宽度和命中范围保持一致。
 
 标签、按钮、输入框和数值编辑器支持 `font-family`、`font-weight` 和 `font-style`，字体通过桌面系统字体查找和回退。标签和按钮上的 `text-align` 支持 `left`、`center`、`right` 和 `auto`。按钮还支持 `focus-ring-width`，输入框支持 `outline-color`、`outline-width` 和焦点态 `accent-color`。
 
@@ -441,6 +563,12 @@ options.factory_ = &factory;
 自定义组件可使用 `Popup::Open(anchor, content, preferredSize)` 在同一个窗口叠放任意已分离的 XML 或 C++ 视图树。锚点需要先完成布局，弹出层随布局和滚动移动，底边空间不足时可翻转至上方，并按窗口边界裁剪。每个宿主保留一个临时弹出层。点击外部关闭时，同一按下与释放不会触发底层控件。
 
 `ComboBox` 通过 `Popup::OpenToolWindow()` 使用单独的原生下拉窗口。AppKit 使用无激活工具面板，Win32 使用无激活工具窗口，X11 使用 override-redirect 窗口，Wayland 使用 xdg-shell v3 的 `xdg_popup`。菜单仍由 Skia 绘制，键盘焦点保留在触发控件。旧版 xdg-shell 和无原生窗口的测试宿主使用同窗弹层。
+
+下拉框和菜单展开时，面板立即出现，内容在 110 ms 内淡入。选项的悬停高亮使用 75 ms 缓动。动画复用平台帧回调和原生重绘路径，选项从第一帧就能操作。macOS 和 Windows 会读取系统减少动态效果设置。也可以用 `popup-animation="false"`、`ComboBox::SetPopupAnimationEnabled(false)` 或 `MenuStyle::animate_ = false` 关闭。
+
+`ComboBox` 可用 `popup-gap` 指定触发器与弹出面板之间的距离，单位为逻辑像素。WorkBench 预设使用 3 px，面板在屏幕边缘翻转时沿用同一距离。多级菜单可通过 `MenuStyle::gap_` 设置首层间距。
+
+多级菜单默认在指针停留 140 ms 后切换子菜单，划过一行或移开指针会取消待执行动作，点击立即打开。`MenuStyle::submenu_delay_` 可调整停留时间。开关的值和事件在激活时立即更新，滑块和轨道在原生帧回调驱动下短暂过渡。`off-track-color` 可单独设置关闭轨道的颜色。可用 `toggle-animation="false"` 或 `Switch::SetToggleAnimationEnabled(false)` 关闭开关动效，系统启用减少动态效果时也会直接切换。
 
 ### 多级菜单与输入框右键菜单
 
@@ -654,6 +782,18 @@ Apple M4 在 1960×1340、2×、60 Hz 下按窗口级、屏幕级、屏幕级、
 
 原生聊天基准同时记录进程峰值和各阶段的当前常驻内存，最后一次基准绘制后再等两个原生显示节拍采样。macOS 额外报告系统内存账本中的 `phys_footprint`，Windows 读取当前和峰值工作集，Linux 的当前值取自 `/proc/self/statm`，用于同机同场景的近似比较。 [Windows 工作集计数器](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) · [Linux statm](https://man7.org/linux/man-pages/man5/proc_pid_statm.5.html)
 
+### 候选发布验收
+
+把目标平台的 Skia 和其他 SDK 配置参数传给 `benchmark/run-clean.py`。在 `--` 后运行下面的命令，构建并安装工作台、聊天样例和测试程序。安装目录自带 XML、主题和媒体资源，可复制到目标机器验证。
+
+```sh
+python3 -B benchmark/ui/tests/release-check.py --build --native --report /path/to/ui-release.json
+```
+
+默认安装目录随本轮编译产物一起清理。指定 `--stage /path/to/empty-directory` 可保留候选包。对已复制的候选包运行 `python3 -B /path/to/candidate/share/nxr-ui/tests/release-check.py --stage /path/to/candidate --native`，无需源码构建。报告单独保存在候选包之外，记录构建提交、工作区变更状态、包内文件哈希、逐项结果和日志。
+
+省略 `--native` 时只跑安装包内容和离屏用例，报告将原生验收标记为待执行。传入 `--native` 后，缺少所选桌面会话或用例失败均返回非零。Linux 默认分别检查 X11 和 Wayland，可用 `--backend x11` 或 `--backend wayland` 指定当前会话。专用 Linux 服务端协议和修改 X11 DPI 的测试继续通过下文的隔离原生套件执行。附加 `--verify-performance` 启用既有显示节拍和性能门槛。
+
 ### macOS 原生回归
 
 macOS 14 及以上的 CPU 和 Metal 窗口从 `NSScreen` 获取原生显示节拍。窗口跨屏时重新绑定，焦点变化和 Metal 回退到 CPU 时继续使用同一屏幕的节拍。旧系统或创建屏幕显示链失败时使用 Core Video。`xmake run ui_tests --native-appkit-clock` 验证可见但失焦的 Metal 窗口仍然提交画面，并在应用能够获得焦点时检查两个窗口之间的键盘焦点转移。 [AppKit 屏幕显示链](https://developer.apple.com/documentation/appkit/nsscreen/displaylink%28target%3Aselector%3A%29)
@@ -850,7 +990,9 @@ EGL 窗口表面接入后，在同一 ARM64 Xvfb 会话以直呈、离屏、离�
 
 ## 事件、渲染与输入
 
-用 `AddEventListener` 监听捕获、目标和冒泡阶段，也可以用按钮、文本框、滑块等组件的类型化回调。XML 的 `on-click`、`on-submit` 等属性把事件交给应用的 `on_event_`。事件沿开始时保留的路径传播。可用 `xmake run ui_tests --benchmark-picking` 复跑 5 万元素的命中查询和指针派发。指针事件的 `GetValue()` 提供当前监听者的局部点，`GetWindowPointerPosition()` 在捕获、目标和冒泡阶段都返回原始的窗口客户区逻辑坐标。可以从 UI 线程增删子树或替换根。绘制期间增删子树会请求下一帧，测量回调应只计算尺寸。
+所有 `Element` 都可以用 `AddEventListener` 监听捕获、目标和冒泡阶段。按钮、文本框和滑块等组件还提供类型化回调。XML 用 `on-click` 或 `on-submit` 监听目标，用 `on-capture-click` 和 `on-bubble-click` 在容器上集中处理后代事件。这些属性把应用动作名和 `ViewEvent` 一起传给 `LayoutOptions::on_event_`。事件沿开始时保留的路径传播。可用 `xmake run ui_tests --benchmark-picking` 复跑 5 万元素的命中查询和指针派发。指针事件的 `GetValue()` 提供当前监听者的局部点，`GetWindowPointerPosition()` 在捕获、目标和冒泡阶段都返回原始的窗口客户区逻辑坐标。可以从 UI 线程增删子树或替换根。绘制期间增删子树会请求下一帧，测量回调应只计算尺寸。
+
+进度条和滑块通过 `value-changed` 发送归一化数值，活动指示器通过 `running-changed` 发送布尔状态。标签页的 `selection-changed` 值是从零开始的索引字符串，空标签页为 `-1`。`ScrollView` 在绘制帧内合并 `scroll-changed`，发送最终的归一化位置。进度条的 `track-height` 用逻辑像素指定厚度。活动指示器会遵循窗口的减少动态效果设置。
 
 `ListView::SetItems` 接收行工厂和数据绑定回调。列表适合固定行高的超大数据集，滚动位置用双精度表示。可见行范围不变时，滚动只更新绘制和命中坐标。离开可见范围的行由复用池回收，仍有焦点或在处理指针输入的行会直接退役。固定行高的数据源可以用 `SetUniformItemCount(count, dropped)` 报告追加和头部淘汰。仍在视口内的条目保留原组件、编辑焦点和相对位置，绑定回调会收到新索引。行回调里可以请求替换数据源，新数据源会在当前回调返回后生效。`ScrollView` 和 `ListView` 提供比例滚动条，支持拖动、轨道点击和主题颜色。
 
@@ -898,7 +1040,9 @@ macOS ARM64 Release 的 2,000 批滚动更新中，已知行高和估算行高�
 
 `Element::Animate()` 将当前缓动进度传给属性回调，支持线性、常用 `ease`、三次 Bézier 和 `Easing::Spring()`。弹簧在指定时长内从静止启动并平稳停止。`AnimateOpacity()` 和 `AnimateTransform()` 可分别驱动透明度与矩阵，同属性的新动画从当前值接管，两种属性可并行，用 `CancelAnimation()` 停止指定动画。动画随原生 VSync 推进，无原生帧时钟时应用最终值。
 
-组件的 `transition` 可以直接写在 XML 或主题里，也可用 C++ 的 `SetStateTransition()` 设置。悬停、聚焦和禁用状态切换时，背景色、边框颜色、透明度和矩阵使用同一进度。旋转沿最短角度变化，位移、缩放和斜切可组合。每帧的矩阵同时用于绘制和鼠标命中，Yoga 布局尺寸保持不变。快速切换时从最后显示的值接着过渡。颜色两端都要有状态色，`normal-*` 可作为回退。透明度和矩阵可以分别回退到 `opacity`、`transform`。`transition="none"` 关闭过渡。
+组件的 `transition` 可以直接写在 XML 或主题里，也可用 C++ 的 `SetStateTransition()` 设置。悬停、聚焦和禁用状态切换时，背景色、边框颜色、透明度和矩阵使用同一进度。旋转沿最短角度变化，位移、缩放和斜切可组合。每帧的矩阵同时用于绘制和鼠标命中，Yoga 布局尺寸保持不变。快速切换时从最后显示的值接着过渡。`normal-*` 可作为颜色回退，纯色背景也可直接从已配置的 `background` 或 `button-color` 开始过渡。透明度和矩阵可以分别回退到 `opacity`、`transform`。`transition="none"` 关闭过渡。
+
+窗口失去键盘焦点或被模态窗口阻止交互时，焦点配色恢复为普通配色。编辑位置和逻辑焦点会保留，窗口恢复交互时重新显示焦点反馈。
 
 `transition="spring"` 或 C++ 的 `SetStateTransition()` 启用 240 毫秒的轻微回弹预设。弹簧被悬停、聚焦或禁用状态中断时，位移、缩放和旋转从已显示的位置接续，并带着原来的速度转向新目标。`transition="320ms spring"` 可覆盖时长。 [Apple 的弹簧动画说明](https://developer.apple.com/videos/play/wwdc2023/10158/)
 

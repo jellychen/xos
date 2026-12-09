@@ -40,9 +40,14 @@ void TestSshKey() {
         "credential selection");
     Check(!Detail::IsPemHostKey({.identity_bytes_ = "PKCS#12"}), "non-PEM memory identity");
     reject({.password_ = "password", .identity_bytes_ = "unsupported"});
-    reject({}, std::errc::io_error);
+    reject({});
+    reject({.identity_ = std::string("host.pem\0suffix"sv)});
+    reject({.identity_ = "."}, std::errc::is_a_directory);
     reject({.identity_ = "host.pem", .identity_bytes_ = "conflict"});
-    reject({.identity_bytes_ = std::string(8193, 'a')});
+    reject({.windows_thumbprint_ = "00", .identity_bytes_ = "conflict"});
+    reject({.identity_ = "host.pem", .windows_thumbprint_ = "00"});
+    reject({.windows_thumbprint_ = "00"}, std::errc::operation_not_supported);
+    reject({.identity_bytes_ = std::string(8193, 'a')}, std::errc::file_too_large);
     reject({.identity_bytes_ = "unrecognized"});
     reject({.identity_bytes_ = "-----BEGIN EC PRIVATE KEY-----\r\nmissing end"});
     reject({.identity_bytes_ = "-----BEGIN EC PRIVATE KEY----------END EC PRIVATE KEY-----"});

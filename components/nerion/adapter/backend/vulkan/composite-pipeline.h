@@ -190,6 +190,12 @@ public:
         std::span<const std::uint32_t> vertex   = {});
 
     /**
+     * @brief Prepare the compatible load-clear pass used by an initial composition.
+     * @param hdr Whether the destination stores linear color as RGBA16F.
+     */
+    void PrepareClear(bool hdr);
+
+    /**
      * @brief Destroy the pipeline and bindings after submitted frames have completed.
      */
     ~VulkanCompositePipeline();
@@ -411,6 +417,13 @@ private:
 
     /**
      * @brief Record the fullscreen draw with the parameters for this pipeline variant.
+     * @param commands Recording command buffer receiving the draw.
+     * @param destination Destination rectangle before clipping.
+     * @param clip Scissor for the draw, which may be smaller than the attachment.
+     * @param target Prepared color attachment for the draw.
+     * @param set Descriptor set for the textures and buffers consumed by the draw.
+     * @param parameters Per-draw shader values.
+     * @param clearColor Optional straight-alpha color for an attachment-wide clear.
      */
     void DrawQuad(
         VkCommandBuffer          commands,
@@ -418,7 +431,8 @@ private:
         PixelRect                clip,
         const VulkanSceneTarget& target,
         VkDescriptorSet          set,
-        std::span<const float>   parameters) const;
+        std::span<const float>   parameters,
+        const Color*             clearColor = nullptr) const;
 
     /**
      * @brief Destroy whatever objects were created before a failure or shutdown.
@@ -439,6 +453,11 @@ private:
      * @brief Color-only render passes compatible with the corresponding framebuffers.
      */
     std::array<VkRenderPass, 2> render_passes_{};
+
+    /**
+     * @brief Load-clear variants that reuse the ordinary draw pipeline and framebuffer.
+     */
+    std::array<VkRenderPass, 2> clear_passes_{};
 
     /**
      * @brief Binding layout for the sampled view image.

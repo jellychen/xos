@@ -34,6 +34,7 @@
 #include "postprocess/depth-preview.h"
 #include "postprocess/screen-space-reflections.h"
 #include "../../../reflection-history-shading.h"
+#include "../../../world-reflection-shading.h"
 #include "postprocess/emissive-light-shader.h"
 #include "postprocess/screen-space-indirect-light.h"
 #include "postprocess/indirect-history.h"
@@ -308,6 +309,7 @@ inline std::string MetalShaderSource() {
         .append(MetalLitShaderSource())
         .append(metalReflectionHistoryInputs)
         .append(reflectionHistoryShading)
+        .append(worldReflectionShading)
         .append(metalScreenSpaceReflections)
         .append(metalEmissiveLight)
         .append(metalScreenSpaceIndirectLight)

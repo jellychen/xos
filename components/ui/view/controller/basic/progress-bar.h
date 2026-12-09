@@ -17,6 +17,11 @@ class ProgressBar : public Element {
 public:
 
     /**
+     * @brief Create a determinate indicator that updates on value changes.
+     */
+    ProgressBar();
+
+    /**
      * @brief Apply value, progress-color, track-color and inherited attributes.
      * @param name Attribute name.
      * @param value Attribute token.
@@ -28,7 +33,7 @@ public:
      * @brief Set a normalized progress value.
      * @param value Finite fraction, clamped to the interval from zero to one.
      */
-    void SetValue(float value) noexcept;
+    void SetValue(float value);
 
     /**
      * @brief Report the currently displayed progress fraction.
@@ -37,6 +42,12 @@ public:
     [[nodiscard]] float GetValue() const noexcept;
 
 protected:
+
+    /**
+     * @brief Publish a committed normalized value to DOM or control-specific listeners.
+     * @param value Current fraction from zero to one.
+     */
+    virtual void OnValueChanged(float value);
 
     /**
      * @brief Provide a natural logical progress indicator size.
@@ -63,6 +74,11 @@ private:
      * @brief Displayed progress fraction from zero to one.
      */
     float value_ = 0;
+
+    /**
+     * @brief Maximum track thickness in logical pixels.
+     */
+    float track_height_ = 6;
 
     /**
      * @brief Completed portion of the track.

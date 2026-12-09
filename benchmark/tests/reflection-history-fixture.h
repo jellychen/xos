@@ -10,6 +10,7 @@
 
 namespace XOS::Nerion {
 class Isolated;
+struct IsolatedOptions;
 
 namespace test {
 
@@ -19,6 +20,13 @@ namespace test {
  * @return Two images at the same camera pose, assembled side by side.
  */
 [[nodiscard]] Image CaptureReflectionHistory(Isolated& renderer);
+
+/**
+ * @brief Measure offscreen mirror and rough reflections, including a moving occluder.
+ * @param options Native offscreen renderer configuration.
+ * @return Screen-only, world fallback, visible source and blocked captures in matching rows.
+ */
+[[nodiscard]] Image CaptureWorldReflections(const IsolatedOptions& options);
 
 }  // namespace test
 }  // namespace XOS::Nerion

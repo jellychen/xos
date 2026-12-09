@@ -12,6 +12,7 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkRRect.h"
+#include "include/effects/SkImageFilters.h"
 #if __has_include("include/effects/SkGradient.h")
 #include "include/effects/SkGradient.h"
 #else
@@ -132,11 +133,63 @@ bool Element::SetCornerRadius(float radius) noexcept {
     if (!std::isfinite(radius) || radius < 0) {
         return false;
     }
-    if (corner_radius_ != radius) {
+    if (corner_radius_ != radius || (decoration_ && decoration_->corner_radii_)) {
+        if (decoration_) {
+            decoration_->corner_radii_.reset();
+        }
         corner_radius_ = radius;
         Invalidate();
     }
     return true;
+}
+
+/**
+ * @brief Store unequal corner radii without increasing the default element footprint.
+ * @param radii Four logical radii in clockwise order from top left.
+ * @return True when the radii are finite and nonnegative.
+ */
+bool Element::SetCornerRadii(const std::array<float, 4>& radii) {
+    if (std::ranges::all_of(radii, [&](float radius) { return radius == radii.front(); })) {
+        return SetCornerRadius(radii.front());
+    }
+    if (!std::ranges::all_of(radii, [](float radius) {
+            return std::isfinite(radius) && radius >= 0;
+        })) {
+        return false;
+    }
+    auto& decoration = EnsureDecoration();
+    if (decoration.corner_radii_ != radii) {
+        decoration.corner_radii_ = radii;
+        corner_radius_ = 0;
+        Invalidate();
+    }
+    return true;
+}
+
+/**
+ * @brief Resolve corner geometry using Skia's normalization for small rectangles.
+ * @param bounds Outer logical rectangle.
+ * @return Normalized outline.
+ */
+SkRRect Element::GetPaintOutline(const SkRect& bounds) const noexcept {
+    if (!decoration_ || !decoration_->corner_radii_) {
+        return SkRRect::MakeRectXY(bounds, corner_radius_, corner_radius_);
+    }
+    std::array<SkVector, 4> fitted;
+    std::ranges::transform(*decoration_->corner_radii_, fitted.begin(), [](float radius) {
+        return SkVector::Make(radius, radius);
+    });
+    SkRRect outline;
+    outline.setRectRadii(bounds, fitted.data());
+    return outline;
+}
+
+/**
+ * @brief Identify either form of rounded outline without constructing Skia geometry.
+ * @return True when any corner radius is nonzero.
+ */
+bool Element::HasRoundedOutline() const noexcept {
+    return corner_radius_ > 0 || (decoration_ && decoration_->corner_radii_.has_value());
 }
 
 /**
@@ -166,30 +219,107 @@ void Element::SetClipToOutline(bool clip) noexcept {
  * @return True when the requested values were accepted.
  */
 bool Element::SetShadow(SkPoint offset, float sigma, SkColor color) {
-    if (!offset.isFinite() || !std::isfinite(sigma) || sigma < 0 || sigma > 128) {
+    const BoxShadow shadow{.offset_ = offset, .blur_radius_ = sigma * 2, .color_ = color};
+    return SetBoxShadows(std::span(&shadow, 1));
+}
+
+/**
+ * @brief Replace the visible shadow stack and reuse compatible blur filters.
+ * @param shadows Borrowed shadow specifications, with the topmost shadow first.
+ * @return True if every specification was valid and installed.
+ */
+bool Element::SetBoxShadows(std::span<const BoxShadow> shadows) {
+    if (std::ranges::any_of(shadows, [](const BoxShadow& shadow) {
+            return !shadow.offset_.isFinite() || !std::isfinite(shadow.blur_radius_) ||
+                   shadow.blur_radius_ < 0 || shadow.blur_radius_ > 256 ||
+                   !std::isfinite(shadow.spread_);
+        })) {
         return false;
     }
-    if (!decoration_ && SkColorGetA(color) == 0) {
+    const auto visible = [](const BoxShadow& shadow) { return SkColorGetA(shadow.color_) != 0; };
+    if (!decoration_ && std::ranges::none_of(shadows, visible)) {
         return true;
     }
     auto& decoration = EnsureDecoration();
-    if (decoration.shadow_offset_ == offset && decoration.shadow_sigma_ == sigma &&
-        decoration.shadow_color_ == color) {
+    if (std::ranges::equal(decoration.shadows_, shadows, {}, &Detail::BoxShadowPaint::style_)) {
         return true;
     }
-    if ((SkColorGetA(decoration.shadow_color_) == 0) != (SkColorGetA(color) == 0)) {
+
+    const auto previousBounds = GetOuterShadowBounds(bounds_);
+    std::vector<Detail::BoxShadowPaint> layers;
+    layers.reserve(shadows.size());
+    bool outer = false;
+    bool inset = false;
+    for (const auto& shadow : shadows) {
+        if (!visible(shadow)) {
+            continue;
+        }
+        auto& layer = layers.emplace_back(shadow, nullptr);
+        (shadow.inset_ ? inset : outer) = true;
+        if (shadow.blur_radius_ > 0) {
+            // Reuse filters across layers and appearance changes at the same blur radius.
+            const auto match = std::ranges::find(
+                decoration.shadows_, shadow.blur_radius_,
+                [](const Detail::BoxShadowPaint& cached) { return cached.style_.blur_radius_; });
+            layer.filter_ = match != decoration.shadows_.end()
+                                ? match->filter_
+                                : SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, shadow.blur_radius_ / 2);
+        }
+    }
+    decoration.shadows_ = std::move(layers);
+    decoration.has_outer_shadows_ = outer;
+    decoration.has_inset_shadows_ = inset;
+    if (previousBounds != GetOuterShadowBounds(bounds_)) {
         InvalidateParentSpatialIndex();
     }
-    if (SkColorGetA(color) == 0 || sigma == 0) {
-        decoration.shadow_filter_.reset();
-    } else if (!decoration.shadow_filter_ || decoration.shadow_sigma_ != sigma) {
-        decoration.shadow_filter_ = SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma);
-    }
-    decoration.shadow_offset_ = offset;
-    decoration.shadow_sigma_  = sigma;
-    decoration.shadow_color_  = color;
     Invalidate();
     return true;
+}
+
+/**
+ * @brief Configure and retain the filter while invalidating any enclosing tile recordings.
+ * @param sigma Gaussian standard deviation in logical pixels from zero to 64.
+ * @return True when the radius is supported.
+ */
+bool Element::SetBackdropBlur(float sigma) {
+    if (!std::isfinite(sigma) || sigma < 0 || sigma > 64) {
+        return false;
+    }
+    if ((decoration_ ? decoration_->backdrop_sigma_ : 0) == sigma) {
+        return true;
+    }
+    auto& decoration = EnsureDecoration();
+    decoration.backdrop_filter_ =
+        sigma > 0 ? SkImageFilters::Blur(sigma, sigma, SkTileMode::kClamp, nullptr) : nullptr;
+    decoration.backdrop_sigma_ = sigma;
+    RefreshBackdropInSubtree();
+    Invalidate();
+    return true;
+}
+
+/**
+ * @brief Read the configured backdrop blur without allocating decoration.
+ * @return Logical standard deviation, or zero when disabled.
+ */
+float Element::GetBackdropBlur() const noexcept {
+    return decoration_ ? decoration_->backdrop_sigma_ : 0;
+}
+
+/**
+ * @brief Propagate whether isolated tile replay would lose pixels needed by a backdrop.
+ */
+void Element::RefreshBackdropInSubtree() noexcept {
+    for (auto* element = this; element; element = element->parent_) {
+        const bool needsBackdrop =
+            (element->decoration_ && element->decoration_->backdrop_filter_) ||
+            std::ranges::any_of(element->ReadChildren(), [](const auto& child) {
+                return child->subtree_has_backdrop_ && child->IsPresented();
+            });
+        if (element->subtree_has_backdrop_ == needsBackdrop) {
+            break;
+        }
+        element->subtree_has_backdrop_ = needsBackdrop;
+    }
 }
 
 /**
@@ -202,7 +332,22 @@ bool Element::ContainsLocalPoint(SkPoint point) const noexcept {
     if (!bounds.contains(point.x(), point.y())) {
         return false;
     }
-    if (!clip_to_outline_ || corner_radius_ <= 0) {
+    if (!clip_to_outline_ || !HasRoundedOutline()) {
+        return true;
+    }
+    if (decoration_ && decoration_->corner_radii_) {
+        const auto outline = GetPaintOutline(bounds);
+        for (std::size_t index = 0; index < 4; ++index) {
+            const auto radius = outline.radii(static_cast<SkRRect::Corner>(index));
+            const auto dx = radius.x() - (index == 0 || index == 3 ? point.x()
+                                                                    : bounds.right() - point.x());
+            const auto dy = radius.y() - (index < 2 ? point.y() : bounds.bottom() - point.y());
+            if (dx > 0 && dy > 0) {
+                const auto x = dx / radius.x();
+                const auto y = dy / radius.y();
+                return x * x + y * y <= 1;
+            }
+        }
         return true;
     }
     const auto radius = std::min({corner_radius_, bounds.centerX(), bounds.centerY()});
@@ -217,6 +362,14 @@ bool Element::ContainsLocalPoint(SkPoint point) const noexcept {
  */
 bool Element::HasBackgroundGradient() const noexcept {
     return decoration_ && decoration_->gradient_angle_.has_value();
+}
+
+/**
+ * @brief Supply the normal solid background for a state transition.
+ * @return Base color, or empty for a gradient.
+ */
+std::optional<SkColor> Element::GetBaseTransitionFill() const noexcept {
+    return HasBackgroundGradient() ? std::nullopt : std::optional(background_);
 }
 
 /**
@@ -252,9 +405,9 @@ void Element::PaintBackground(SkCanvas& canvas, const SkRect& bounds) {
         }
         paint.setColor(color);
     }
-    if (corner_radius_ > 0) {
+    if (HasRoundedOutline()) {
         paint.setAntiAlias(true);
-        canvas.drawRoundRect(bounds, corner_radius_, corner_radius_, paint);
+        canvas.drawRRect(GetPaintOutline(bounds), paint);
     } else {
         canvas.drawRect(bounds, paint);
     }
@@ -277,11 +430,11 @@ bool Element::PaintFramedBackground(
         SkColorGetA(color) != SK_AlphaOPAQUE || (!stateColor && HasBackgroundGradient())) {
         return false;
     }
-    const auto outer = SkRRect::MakeRectXY(bounds, corner_radius_, corner_radius_);
+    const auto outer = GetPaintOutline(bounds);
     auto       inner = outer;
     inner.inset(border.width_, border.width_);
     SkPaint paint;
-    paint.setAntiAlias(corner_radius_ > 0);
+    paint.setAntiAlias(!outer.isRect());
     paint.setColor(border.color_);
     canvas.drawRRect(outer, paint);
     if (!inner.isEmpty()) {
@@ -306,11 +459,11 @@ void Element::PaintBorder(
     if (width <= 0 || SkColorGetA(color) == 0) {
         return;
     }
-    auto outer = SkRRect::MakeRectXY(bounds, corner_radius_, corner_radius_);
+    const auto outer = GetPaintOutline(bounds);
     auto inner = outer;
     inner.inset(width, width);
     SkPaint paint;
-    paint.setAntiAlias(corner_radius_ > 0);
+    paint.setAntiAlias(!outer.isRect());
     paint.setColor(color);
     if (inner.isEmpty()) {
         canvas.drawRRect(outer, paint);
@@ -326,32 +479,118 @@ void Element::PaintBorder(
  * @return True when a visible shadow may intersect the parent clip.
  */
 bool Element::CanPaintShadow(SkCanvas& canvas, const SkRect& bounds) const {
-    if (SkColorGetA(decoration_->shadow_color_) == 0) {
-        return false;
-    }
-    const auto extent = std::ceil(decoration_->shadow_sigma_ * 3) + 1;
-    const auto shadow = bounds.makeOffset(decoration_->shadow_offset_).makeOutset(extent, extent);
-    return !canvas.quickReject(shadow);
+    const auto shadow = GetOuterShadowBounds(bounds);
+    return !shadow.isEmpty() && !canvas.quickReject(shadow);
 }
 
 /**
- * @brief Paint the shadow behind the fill, excluding the original shape's interior.
- * @param canvas Element-local canvas before the view's own clipping.
- * @param bounds Local shape receiving the shadow.
+ * @brief Bound the visible outer shadows conservatively for culling and opacity layers.
+ * @param bounds Border box before applying offsets and spread.
+ * @return Combined effect bounds, or an empty rectangle when nothing extends outward.
+ */
+SkRect Element::GetOuterShadowBounds(const SkRect& bounds) const noexcept {
+    auto coverage = SkRect::MakeEmpty();
+    if (decoration_ && decoration_->has_outer_shadows_) {
+        for (const auto& layer : decoration_->shadows_) {
+            const auto& shadow = layer.style_;
+            if (shadow.inset_) {
+                continue;
+            }
+            auto shape = bounds.makeOutset(shadow.spread_, shadow.spread_);
+            if (!shape.isEmpty()) {
+                const auto blur = std::ceil(shadow.blur_radius_ * 1.5f) + 1;
+                shape.offset(shadow.offset_);
+                coverage.join(shape.makeOutset(blur, blur));
+            }
+        }
+    }
+    return coverage;
+}
+
+/**
+ * @brief Paint outer shadows with their original shape's interior excluded.
+ * @param canvas Element-local canvas before the element's own clipping.
+ * @param bounds Local shape receiving the shadows.
  */
 void Element::PaintShadow(SkCanvas& canvas, const SkRect& bounds) const {
-    if (SkColorGetA(decoration_->shadow_color_) == 0) {
+    const auto outline = GetPaintOutline(bounds);
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.clipRRect(outline, SkClipOp::kDifference, true);
+    for (auto layer = decoration_->shadows_.rbegin(); layer != decoration_->shadows_.rend(); ++layer) {
+        const auto& shadow = layer->style_;
+        if (shadow.inset_) {
+            continue;
+        }
+        auto shape = outline.makeOffset(shadow.offset_.x(), shadow.offset_.y());
+        shape.outset(shadow.spread_, shadow.spread_);
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setColor(shadow.color_);
+        paint.setMaskFilter(layer->filter_);
+        canvas.drawRRect(shape, paint);
+    }
+}
+
+/**
+ * @brief Paint a blurred ring inside the outline by offsetting and shrinking its inner hole.
+ * @param canvas Element-local canvas already clipped to the border box.
+ * @param bounds Local shape receiving the inset shadows.
+ */
+void Element::PaintInsetShadows(SkCanvas& canvas, const SkRect& bounds) const {
+    const auto outline = GetPaintOutline(bounds);
+    SkAutoCanvasRestore restore(&canvas, true);
+    if (!outline.isRect()) {
+        canvas.clipRRect(outline, true);
+    }
+    for (auto layer = decoration_->shadows_.rbegin(); layer != decoration_->shadows_.rend(); ++layer) {
+        const auto& shadow = layer->style_;
+        if (!shadow.inset_) {
+            continue;
+        }
+        auto hole = outline.makeOffset(shadow.offset_.x(), shadow.offset_.y());
+        hole.inset(shadow.spread_, shadow.spread_);
+        auto surround = bounds;
+        surround.join(hole.rect());
+        const auto blur = std::ceil(shadow.blur_radius_ * 1.5f) + 1;
+        surround.outset(blur, blur);
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setColor(shadow.color_);
+        paint.setMaskFilter(layer->filter_);
+        if (hole.isEmpty()) {
+            canvas.drawRect(surround, paint);
+        } else {
+            canvas.drawDRRect(SkRRect::MakeRect(surround), hole, paint);
+        }
+    }
+}
+
+/**
+ * @brief Let Skia sample the active destination and composite the blur inside the outline.
+ * @param canvas Element-local destination holding previously drawn pixels.
+ * @param bounds Local bounds of the element.
+ * @param opacity Strength of the filtered backdrop.
+ */
+void Element::PaintBackdrop(SkCanvas& canvas, const SkRect& bounds, float opacity) const {
+    const auto stateColor = GetStateBackground();
+    if ((stateColor || !HasBackgroundGradient()) &&
+        SkColorGetA(stateColor.value_or(background_)) == SK_AlphaOPAQUE && opacity == 1) {
         return;
     }
     SkAutoCanvasRestore restore(&canvas, true);
-    const auto          outline = SkRRect::MakeRectXY(bounds, corner_radius_, corner_radius_);
-    canvas.clipRRect(outline, SkClipOp::kDifference, true);
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setColor(decoration_->shadow_color_);
-    paint.setMaskFilter(decoration_->shadow_filter_);
-    const auto offset = decoration_->shadow_offset_;
-    canvas.drawRRect(outline.makeOffset(offset.x(), offset.y()), paint);
+    if (HasRoundedOutline()) {
+        canvas.clipRRect(GetPaintOutline(bounds), true);
+    } else {
+        canvas.clipRect(bounds);
+    }
+    if (canvas.isClipEmpty()) {
+        return;
+    }
+    SkPaint composite;
+    composite.setAlphaf(opacity);
+    // Backdrop filtering keeps the source on its current Skia raster or GPU surface.
+    canvas.saveLayer(SkCanvas::SaveLayerRec(
+        &bounds, &composite, decoration_->backdrop_filter_.get(), 0));
 }
 
 }

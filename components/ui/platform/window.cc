@@ -27,14 +27,16 @@ namespace XOS::UI {
 /**
  * @brief Initialize the window's redraw pacing.
  * @param options Initial window configuration.
+ * @param transparentPopup True for popup composition with a transparent client surface.
  */
-Window::Window(const WindowOptions& options)
+Window::Window(const WindowOptions& options, bool transparentPopup)
     : render_mode_(options.render_mode_),
+      modal_(options.modal_),
       owner_(options.owner_),
       vsync_(options.vsync_),
       draggable_(options.draggable_),
       closable_(options.closable_),
-      transparent_(options.layered_) {
+      transparent_(options.layered_ || transparentPopup) {
 }
 
 /**
@@ -732,8 +734,31 @@ void Window::PaintFromNativeCallback(bool exposed) noexcept {
 void Window::SetNativeKeyboardFocus(bool focused) noexcept {
     if (keyboard_focused_ != focused) {
         keyboard_focused_ = focused;
-        if (const auto client = client_.lock(); client && client->NeedsPaintOnKeyboardFocusChange()) {
-            RequestFrame();
+        if (const auto client = client_.lock()) {
+            client->OnWindowKeyboardActivityChanged();
+            if (client->NeedsPaintOnKeyboardFocusChange()) {
+                RequestFrame();
+            }
+        }
+    }
+}
+
+/**
+ * @brief Publish a changed native appearance to the attached observer.
+ * @param appearance System preferences resolved for this window.
+ */
+void Window::SetNativeAppearance(WindowAppearance appearance) noexcept {
+    if (IsClosed() || appearance_ == appearance) {
+        return;
+    }
+    appearance_ = appearance;
+    RequestFrame();
+    if (const auto callback = appearance_callback_) {
+        try {
+            (*callback)(appearance);
+        } catch (...) {
+            render_error_ = std::current_exception();
+            ScheduleWork();
         }
     }
 }
@@ -796,6 +821,14 @@ bool Window::IsInputBlocked() const noexcept {
 }
 
 /**
+ * @brief Report the window's modality independently of its own input-block state.
+ * @return True when this window was opened as a modal dependent.
+ */
+bool Window::IsModal() const noexcept {
+    return modal_;
+}
+
+/**
  * @brief Cancel captured gestures and update native input state after a modal transition.
  */
 void Window::UpdateModalInput() {
@@ -809,6 +842,9 @@ void Window::UpdateModalInput() {
     }
     if (!IsClosed() && native_input_blocked_ == blocked) {
         UpdateNativeInputBlocked(blocked);
+        if (const auto client = client_.lock()) {
+            client->OnWindowKeyboardActivityChanged();
+        }
         UpdateTextInput();
         accessibility_update_pending_ = true;
         RequestFrame();
@@ -1186,7 +1222,7 @@ void Window::PaintFrame(bool exposed) {
 
     // Backends consume the same top-down pixels. The view tree works in logical pixels.
     auto& canvas = *surface->getCanvas();
-    canvas.clear(transparent_ ? SK_ColorTRANSPARENT : SK_ColorWHITE);
+    canvas.clear(IsPerPixelTransparent() ? SK_ColorTRANSPARENT : SK_ColorWHITE);
     {
         SkAutoCanvasRestore restore(&canvas, true);
         // An explicit logical viewport must fill the full buffer even after pixel rounding.
@@ -1290,7 +1326,7 @@ sk_sp<SkSurface> Window::CreateSurface(int width, int height) {
         width,
         height,
         kBGRA_8888_SkColorType,
-        transparent_ ? kPremul_SkAlphaType : kOpaque_SkAlphaType,
+        IsPerPixelTransparent() ? kPremul_SkAlphaType : kOpaque_SkAlphaType,
         SkColorSpace::MakeSRGB()));
 }
 
@@ -1301,6 +1337,29 @@ sk_sp<SkSurface> Window::CreateSurface(int width, int height) {
 void Window::SetFrameSubmissionCallback(FrameSubmissionCallback callback) {
     frame_submission_callback_ =
         callback ? std::make_shared<FrameSubmissionCallback>(std::move(callback)) : nullptr;
+}
+
+/**
+ * @brief Install the observer and deliver its initial appearance.
+ * @param callback Receiver for current and future system values.
+ */
+void Window::SetAppearanceCallback(AppearanceCallback callback) {
+    if (IsClosed()) {
+        return;
+    }
+    appearance_callback_ = callback ? std::make_shared<AppearanceCallback>(std::move(callback))
+                                    : nullptr;
+    if (const auto retained = appearance_callback_) {
+        (*retained)(appearance_);
+    }
+}
+
+/**
+ * @brief Read the cached native appearance.
+ * @return Current desktop preferences.
+ */
+WindowAppearance Window::GetAppearance() const noexcept {
+    return appearance_;
 }
 
 /**
@@ -1318,10 +1377,11 @@ void Window::Release() noexcept {
     }
     vsync_callbacks_.clear();
     frame_submission_callback_.reset();
+    appearance_callback_.reset();
     window_message_handler_.reset();
     close_handler_.reset();
     client_.reset();
-    dialog_completion_ = {};
+    close_completion_ = {};
     surface_.reset();
 }
 

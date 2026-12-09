@@ -142,6 +142,12 @@ public:
      */
     void SetOnTextChanged(std::function<void(TextField&)> handler);
 
+    /**
+     * @brief Check whether the native IME has uncommitted marked text.
+     * @return True while an active composition has marked content.
+     */
+    [[nodiscard]] bool HasMarkedText() const noexcept;
+
 protected:
 
     /**
@@ -220,12 +226,6 @@ protected:
      * @param focused True while receiving keyboard input.
      */
     void OnFocusChanged(bool focused) override;
-
-    /**
-     * @brief Check whether the native IME has uncommitted marked text.
-     * @return True while an active composition has marked content.
-     */
-    [[nodiscard]] bool HasMarkedText() const noexcept;
 
     /**
      * @brief Supply alternate display text outside an editing session.
@@ -415,6 +415,12 @@ protected:
      * @return True when the specialized text editor supplies per-line styles.
      */
     [[nodiscard]] virtual bool UsesHardLineLayout() const noexcept;
+
+    /**
+     * @brief Allow an oversized source line to wrap across bounded, independent shaping blocks.
+     * @return True for source controls that can add visual wrap boundaries without editing text.
+     */
+    [[nodiscard]] virtual bool ChunksLongLines() const noexcept;
 
     /**
      * @brief Customize a hard line before it is shaped.
@@ -966,7 +972,7 @@ private:
     /**
      * @brief Logical text font size.
      */
-    float font_size_ = 14;
+    float font_size_ = 13;
 
     /**
      * @brief Cap height of the configured primary typeface, reused across text edits.

@@ -6,7 +6,9 @@ add_rules("mode.debug", "mode.release")
 
 includes("xmake.config.lua")
 includes("common/build-options.lua")
+includes("components/comet/options.lua")
 includes("components/nerion/options.lua")
+includes("components/onnx/options.lua")
 
 option("mimalloc")
     set_default("auto")
@@ -111,6 +113,12 @@ option("barcode_only")
     set_default(false)
     set_showmenu(true)
     set_description("Configure only QR code scanning and its verification targets")
+option_end()
+
+option("barcode_creator_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure QR code generation and its verification targets")
 option_end()
 
 option("service_only")
@@ -576,6 +584,12 @@ option("dll_only")
     set_description("Configure only the dynamic library loader and its tests")
 option_end()
 
+option("xcom_only")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure only the XCOM runtime and its tests")
+option_end()
+
 local component_paths = {
     common = "common",
     mimalloc = "common/mimalloc",
@@ -630,12 +644,14 @@ local profiles = {
     {"sensors_only", "sensors"}, {"io_bluetooth_only", "io-bluetooth"},
     {"location_only", "location"}, {"clipboard_only", "clipboard"},
     {"hooker_only", "hooker"}, {"barcode_only", "barcode"},
-    {"service_only", "service"}, {"usb_only", "usb"}, {"ipc_only", "ipc"},
+    {"barcode_creator_only", "barcode-creator"}, {"onnx_only", "onnx"},
+    {"service_only", "service"}, {"comet_only", "comet"}, {"usb_only", "usb"}, {"ipc_only", "ipc"},
     {"link_probe_only", "link-probe"}, {"net_icmp_tracer_only", "net-icmp-tracer"},
     {"net_proxy_only", "net-proxy"}, {"lanhello_only", "lanhello"},
     {"memberlist_only", "memberlist"}, {"interpreter_only", "interpreter"},
     {"val_only", "val"}, {"ini_only", "ini"}, {"toml_only", "toml"}, {"timer_only", "timer"},
-    {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"subscriber_only", "subscriber"},
+    {"net_p2p_only", "net-p2p"}, {"dll_only", "dll"}, {"xcom_only", "xcom", "dll"},
+    {"subscriber_only", "subscriber"},
     {"crypto_only", "crypto"}, {"io_only", "io"}, {"local_store_only", "store"},
     {"store_db_only", "store-db"}, {"os_only", "os"},
     {"zlib_only", "zlib", "common"}, {"rof_only", "rof", "common", "zlib"},
@@ -656,6 +672,9 @@ for _, profile in ipairs(profiles) do
         end
         if name == "ui" and XOS_BUILD_UI_CLIPBOARD then
             include_component("clipboard", false)
+        end
+        if name == "barcode-creator" and XOS_COMPONENTS.barcode and get_config("barcode") ~= false then
+            include_component("barcode", false)
         end
         if name == "ipc" then
             set_policy("run.autobuild", true)
@@ -725,6 +744,7 @@ XOS_BUILD_INTERPRETER_INSPECTOR = enabled("interpreter-inspector")
 local components = {
     {"mimalloc", enabled("mimalloc", desktop or is_plat("bsd"))},
     {"common", common_enabled},
+    {"comet", enabled("comet", not wasi)},
     {"minios", enabled("minios")},
     {"torrent", enabled("torrent")},
     {"io-bluetooth", enabled("io-bluetooth")},
@@ -748,6 +768,7 @@ local components = {
     {"ipc", enabled("ipc"), common_enabled},
     {"subscriber", enabled("subscriber")},
     {"dll", enabled("dll")},
+    {"xcom", enabled("dll") and enabled("xcom")},
     {"net-icmp-tracer", enabled("net-icmp-tracer") and
         (enabled("link-probe") or wasi or has_config("net_icmp_tracer_stub"))},
     {"net-p2p", enabled("net-p2p")},
@@ -758,6 +779,8 @@ local components = {
     {"service", enabled("service")},
     {"usb", enabled("usb")},
     {"barcode", enabled("barcode")},
+    {"barcode-creator", enabled("barcode-creator")},
+    {"onnx", enabled("onnx")},
     {"clipboard", enabled("clipboard")},
     {"hooker", enabled("hooker")},
     {"video", enabled("video")},

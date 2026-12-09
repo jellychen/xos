@@ -102,6 +102,15 @@
 #if !defined(XOS_UI_DISABLE_VIEW_LOTTIE)
 #include "controller/advanced/lottie.h"
 #endif
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_EDITOR)
+#include "controller/advanced/markdown-editor.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
+#include "controller/advanced/markdown-view.h"
+#endif
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_WORKSPACE)
+#include "controller/advanced/markdown-workspace.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_MESSAGE_BOX)
 #include "controller/advanced/message-box.h"
 #endif
@@ -121,6 +130,8 @@
 #include "controller/advanced/web.h"
 #endif
 #include "attr/theme.h"
+#include "attr/theme-package.h"
+#include "attr/theme-session.h"
 #include "base/element-group.h"
 #include "base/event.h"
 #include "base/element-host.h"

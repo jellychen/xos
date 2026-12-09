@@ -54,6 +54,30 @@ void ReportInstanceWrite(
     }
 }
 
+/**
+ * @brief Append a pose's influences once for each consecutive group sharing its snapshot.
+ * @param draw Placement whose pose is staged for the next record.
+ * @param morph Storage large enough for every distinct pose run accepted by the planner.
+ * @param count Number of influence records already written in this batch.
+ * @param previous Last pose staged in this pass over the placements.
+ * @param first First influence shared by the current pose run.
+ */
+void AppendInstanceMorph(
+    const Draw&           draw,
+    std::span<glm::uvec4> morph,
+    std::size_t&          count,
+    const DrawPose*&      previous,
+    std::uint32_t&        first) {
+    if (draw.pose_.get() != previous) {
+        // Preserve the order of contributions to each vertex, including color and tint tags.
+        const auto values = draw.Morph();
+        first             = static_cast<std::uint32_t>(count);
+        std::ranges::copy(values, morph.begin() + count);
+        count += values.size();
+        previous = draw.pose_.get();
+    }
+}
+
 #if defined(NXR_NERION_PARALLEL)
 /**
  * @brief Check a native placement range before selecting the parallel rigid packer.
@@ -169,14 +193,7 @@ RasterInstanceUpload PackRasterInstanceBatch(
     const DrawPose*      previous = nullptr;
     for (std::size_t index = 0; index < draws.size(); ++index) {
         const auto& draw = draws[index];
-        if (draw.pose_.get() != previous) {
-            // Preserve the ordering used by the shader to address each placement's influences.
-            const auto values = draw.Morph();
-            first             = static_cast<std::uint32_t>(upload.influences_);
-            std::ranges::copy(values, morph.begin() + upload.influences_);
-            upload.influences_ += values.size();
-            previous = draw.pose_.get();
-        }
+        AppendInstanceMorph(draw, morph, upload.influences_, previous, first);
         std::size_t attributes;
         const auto  written = StoreRasterInstance(
             draw,
@@ -196,6 +213,7 @@ namespace {
  * @tparam Banded Whether each row separates its clip origins from the attribute pairs.
  * @param draws Batch using the same immutable clip, model and normal bases.
  * @param records Native destination with room for all placements and any row padding.
+ * @param morph Scratch storage for the accepted influence budget.
  * @param rowWidth Power-of-two slots per row when Banded is true.
  * @param initialized Slots that can be compared with previously published bytes.
  * @return Changed record and band intervals used by the backend's transfer policy.
@@ -204,14 +222,19 @@ template <bool Banded>
 RasterInstanceUpload PackCompactPlacements(
     std::span<const Draw>        draws,
     std::span<std::byte>         records,
+    std::span<glm::uvec4>        morph,
     [[maybe_unused]] std::size_t rowWidth,
     std::size_t                  initialized) {
     constexpr auto kVector = sizeof(glm::vec4);
     constexpr auto kRecord = sizeof(CompactRasterInstance);
     const auto     pack    = [&](std::size_t first, std::size_t end) {
         RasterInstanceUpload upload;
+        const DrawPose*      previous   = nullptr;
+        std::uint32_t        morphFirst = 0;
         for (auto index = first; index < end; ++index) {
-            const auto packed = PackCompactRasterInstance(draws[index]);
+            const auto& draw = draws[index];
+            AppendInstanceMorph(draw, morph, upload.influences_, previous, morphFirst);
+            const auto packed = PackCompactRasterInstance(draw, morphFirst);
             const auto bytes  = std::as_bytes(std::span{&packed, 1});
             std::byte* clip;
             std::byte* attributes;
@@ -249,7 +272,7 @@ RasterInstanceUpload PackCompactPlacements(
     };
 #if defined(NXR_NERION_PARALLEL)
     constexpr std::size_t kParallelThreshold = 4096;
-    if (draws.size() >= kParallelThreshold) {
+    if (draws.size() >= kParallelThreshold && IsRigidBatch(draws)) {
         try {
             // Workers write disjoint placement vectors, even if a row straddles two ranges.
             using Range = oneapi::tbb::blocked_range<std::size_t>;
@@ -277,20 +300,23 @@ RasterInstanceUpload PackCompactPlacements(
  * @brief Store consecutive compact records while retaining unchanged vectors.
  * @param draws Batch verified by HasCompactInstanceBasis().
  * @param records Byte storage for consecutive compact placements.
+ * @param morph Destination for the batch's independently addressed influences.
  * @param initialized Number of previously published records at the start of records.
- * @return Bytes written into the compact placement stream.
+ * @return Number of active influences and bytes written into the compact placement stream.
  */
-std::size_t PackCompactRasterInstanceBatch(
+RasterInstanceUpload PackCompactRasterInstanceBatch(
     std::span<const Draw> draws,
     std::span<std::byte>  records,
+    std::span<glm::uvec4> morph,
     std::size_t           initialized) {
-    return PackCompactPlacements<false>(draws, records, 0, initialized).written_bytes_;
+    return PackCompactPlacements<false>(draws, records, morph, 0, initialized);
 }
 
 /**
  * @brief Store compact placements directly in texture rows with two transferable bands.
  * @param draws Batch verified by HasCompactInstanceBasis().
  * @param rows Byte storage with room for all complete rows.
+ * @param morph Destination for the batch's independently addressed influences.
  * @param rowWidth Nonzero power-of-two number of slots per row.
  * @param initialized Number of previously published records in the prefix.
  * @return Updated vectors and their dirty intervals in authored placement order.
@@ -298,9 +324,10 @@ std::size_t PackCompactRasterInstanceBatch(
 RasterInstanceUpload PackCompactRasterInstanceRows(
     std::span<const Draw> draws,
     std::span<std::byte>  rows,
+    std::span<glm::uvec4> morph,
     std::size_t           rowWidth,
     std::size_t           initialized) {
-    return PackCompactPlacements<true>(draws, rows, rowWidth, initialized);
+    return PackCompactPlacements<true>(draws, rows, morph, rowWidth, initialized);
 }
 
 }  // namespace XOS::Nerion::Detail

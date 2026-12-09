@@ -7,6 +7,7 @@
 #define NXR_SCENE_CAMERA_PROJECTION_H
 
 #include "pose.h"
+#include "../../core/pixel-size.h"
 #include "view-offset.h"
 #include "../layers.h"
 
@@ -46,6 +47,30 @@ public:
     [[nodiscard]] Vec3 Target() const noexcept {
         return target_;
     }
+
+    /**
+     * @brief Place the visible base geometry of a subtree inside this camera.
+     * @param root Attached model, object group, or entire Scene to frame.
+     * @param viewAspect Width divided by height of the View. Use one for a square image.
+     * @param padding Factor of at least one for the projected bounds. 1.1 leaves a border.
+     * @return True when a new pose and depth range were applied. An empty subtree or a fit
+     * outside the representable projection range leaves the camera unchanged.
+     * @details Preserves the viewing direction, roll, lens shift, and active tile. A perspective
+     * camera keeps its lens and zoom. An orthographic camera adjusts its zoom. Fit the base
+     * geometry before the first render. Reserve extra padding for movement and pixel-sized marks.
+     * @throws std::invalid_argument For an invalid aspect, padding, or camera mount.
+     */
+    bool Frame(const Object3D& root, float viewAspect = 1.0f, float padding = 1.1f);
+
+    /**
+     * @brief Frame a subtree using the physical size of its destination View.
+     * @param root Attached model, object group, or entire Scene to frame.
+     * @param pixels Physical View width and height. A zero or negative extent skips the fit.
+     * @param padding Factor of at least one for the projected bounds.
+     * @return True when the camera was framed.
+     * @throws std::invalid_argument For invalid padding or a camera mount without a usable pose.
+     */
+    bool Frame(const Object3D& root, PixelSize pixels, float padding = 1.1f);
 
     /**
      * @brief Use the scene node's live world transform for the camera pose.
@@ -176,6 +201,13 @@ protected:
         const std::array<double, 4>& bounds) const noexcept;
 
 private:
+
+    /**
+     * @brief Resolve a camera input direction using the current up vector and optional mount.
+     * @param direction Forward vector in world space or the mount's local input space.
+     * @return Current eye and supplied orientation in world space.
+     */
+    [[nodiscard]] CameraPose ResolvePose(Vec3 direction) const;
 
     /**
      * @brief Look-at point stored in the same coordinate space as position_.

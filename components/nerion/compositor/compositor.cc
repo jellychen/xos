@@ -5,6 +5,7 @@
 
 #include "compositor.h"
 #include "planar-reflections.h"
+#include "prune-indirect-draws.h"
 #include "../adapter/scene-raster.h"
 #include "../postprocess/pass/scratch.h"
 #include "../postprocess/pass/supersampling.h"
@@ -369,10 +370,8 @@ const Frame& Compositor::Build(
         target = AddTarget({.size_ = size, .image_ = {}, .hdr_ = frame_.Hdr()});
     }
     const PixelRect region{0, 0, size.width_, size.height_};
-    if (!directScene) {
-        // Direct output covers every destination pixel with a replacement draw.
-        frame_.passes_.emplace_back(ClearPass{target, clearColor});
-    }
+    // Child paints use private targets. The first blend into the root can clear it in place.
+    auto initialClear = directScene ? std::nullopt : std::optional{clearColor};
     auto screen = LogicalScreen(size, pixelRatio);
     // Export in the view's own coordinates so its parent offset cannot crop the saved pixels.
     if (const auto bounds = root.Bounds(); localOrigin && bounds) {
@@ -388,10 +387,14 @@ const Frame& Compositor::Build(
         root,
         screen,
         region,
-        CompositionTarget{target, region},
+        CompositionTarget{target, region, &initialClear},
         true,
         directScene ? &directSource : nullptr,
         deferOutline ? &finalOutline : nullptr);
+    if (initialClear) {
+        // An empty, hidden or entirely clipped tree still produces the requested clear color.
+        frame_.passes_.emplace_back(ClearPass{target, *initialClear});
+    }
     if (directScene) {
         if (directSource) {
             target = *directSource;
@@ -766,18 +769,19 @@ void Compositor::EncodeSceneSamples(
     unsigned               target,
     const OutputTransform& output,
     bool                   standalone) {
-    const bool aces       = output.tone_mapping_ == ToneMapping::ACES_FILMIC;
     const bool toneMapped = output.tone_mapping_ != ToneMapping::NONE;
     // Only the linear glass backdrop may precede the final camera raster. Other consumers,
     // including planar reflections and temporal accumulation, keep the linear composition path.
-    if (frame_.passes_.empty() || frame_.passes_.size() > (aces ? 2 : 1) || pending_.size() != 1 ||
-        (!standalone && frame_.targets_[target].samples_ <= 1)) {
+    // Both supported forward curves can encode the sky and glass after that linear capture.
+    if (frame_.passes_.empty() || frame_.passes_.size() > (toneMapped ? 2 : 1) ||
+        pending_.size() != 1 || (!standalone && frame_.targets_[target].samples_ <= 1)) {
         return;
     }
     auto* draw = std::get_if<DrawPass>(&frame_.passes_.back());
     if (!draw || draw->target_ != target || draw->clear_color_.a_ != 1.0f ||
         draw->screen_lighting_ ||
-        (draw->transmission_start_ && (!aces || *draw->transmission_start_ == draw->first_))) {
+        (draw->transmission_start_ &&
+         (!toneMapped || *draw->transmission_start_ == draw->first_))) {
         return;
     }
     if (frame_.passes_.size() == 2) {
@@ -804,10 +808,9 @@ void Compositor::EncodeSceneSamples(
         // The tone-mapped private output currently uses only triangle shaders.
         const bool canvasTopology = topology == PrimitiveTopology::TRIANGLES ||
                                     (!toneMapped && (item.geometry_->IsLine() || item.Wireframe()));
-        return canvasTopology && !item.reflector_ &&
-               (aces || !toneMapped || !item.environment_background_) && !material.Transparent() &&
+        return canvasTopology && !item.reflector_ && !material.Transparent() &&
                !item.AlphaToCoverage() && !material.alpha_hash_ &&
-               (material.Lit() || opaqueBasic || (aces && item.environment_background_));
+               (material.Lit() || opaqueBasic || (toneMapped && item.environment_background_));
     });
     if (!supported) {
         return;
@@ -823,12 +826,17 @@ void Compositor::EncodeSceneSamples(
         // The display raster can read glass only after an opaque linear capture. Reuse the
         // existing rear-glass capture when present. Otherwise borrow the same opaque packets.
         if (!draw->transmission_source_) {
-            const auto& beauty   = frame_.targets_[target];
-            const auto  backdrop = AddTarget(
-                {.size_       = beauty.size_,
-                  .image_      = {},
-                  .hdr_        = true,
-                  .samples_    = std::max(4u, beauty.samples_)});
+            const auto& beauty = frame_.targets_[target];
+            // The full auxiliary resolve can supply its own refraction mip chain. A clipped
+            // capture would mix pixels outside the view rectangle when downsampling.
+            const bool wholeBackdrop =
+                draw->clip_ == PixelRect{0, 0, beauty.size_.width_, beauty.size_.height_};
+            const auto backdrop = AddTarget(
+                {.size_                  = beauty.size_,
+                 .image_                 = {},
+                 .hdr_                   = true,
+                 .samples_               = std::max(4u, beauty.samples_),
+                  .transmission_backdrop_ = wholeBackdrop});
             capture          = *draw;
             capture->target_ = backdrop;
             capture->count_  = *draw->transmission_start_ - draw->first_;
@@ -1168,12 +1176,14 @@ void Compositor::Visit(
         }
     };
     if (group) {
+        // Nested groups own an independent clear even when siblings reuse the same scratch slot.
+        std::optional<Color> groupClear;
         if (parentTarget) {
             // A group rebuilds its composite even during Compose(). Its children own the retained
             // content, so only the active chain of isolated groups needs intermediate color.
             source = AcquireScratch(frame_, region.Size(), frame_.Hdr(), {});
             frame_.occupied_scratch_.push_back(*source);
-            frame_.passes_.emplace_back(ClearPass{*source, transparent});
+            groupClear = transparent;
             pending_.emplace_back(
                 Find(view, true),
                 ViewImage{.pixel_ratio_ = pixel_ratio_, .layout_size_ = region.Size()});
@@ -1181,9 +1191,13 @@ void Compositor::Visit(
         // Render children into the group's transparent image before applying the group's effects
         // and opacity.
         const auto groupTarget = source
-            ? std::optional{CompositionTarget{*source, region}} : std::nullopt;
+            ? std::optional{CompositionTarget{*source, region, &groupClear}} : std::nullopt;
         for (const auto& child : group->Children()) {
             Visit(*child, bounds, region, groupTarget);
+        }
+        if (groupClear) {
+            // Effects and the parent blend may still sample an empty group's reused image.
+            frame_.passes_.emplace_back(ClearPass{*source, *groupClear});
         }
     } else if (transition) {
         if (parentTarget) {
@@ -1246,6 +1260,8 @@ void Compositor::Visit(
                                  .layers_       = camera.layers_.mask_,
                                  .orthographic_ = camera.IsOrthographic(),
                                  .object_outlines_enabled_ = scene->GetScene().object_outlines_enabled_,
+                                 .high_quality_rendering_ = screen_lighting_supported_ &&
+                                     scene->GetScene().IsHighQualityRenderingEnabled(),
                                  .geometry_generation_ = Geometry::EditGeneration(),
                                  .override_material_       = scene->GetScene().override_material_
             };
@@ -1360,9 +1376,10 @@ void Compositor::Visit(
             frame_.occupied_scratch_.resize(inheritedScratch);
             return;
         }
-        if (screenScene && hasBackdrop) {
+        auto* const pendingClear = parentTarget->pending_clear_;
+        if (screenScene && hasBackdrop && pendingClear) {
             // The full-screen scene already composited against the renderer's background.
-            std::get<ClearPass>(frame_.passes_.front()).color_ = transparent;
+            *pendingClear = transparent;
         }
         PostMask mask{rasterRatio};
         auto     filtered = AppendPostEffects(
@@ -1409,9 +1426,16 @@ void Compositor::Visit(
             filtered = CompositeObjectOutline(frame_, filtered, *contour);
             contour.reset();
         }
-        frame_.passes_.emplace_back(
-            CompositePass{
-                filtered, parentTarget->index_, destination, visible, 1 - saturation, opacity});
+        // Siblings share the same token. Later layers must load the first blend.
+        const auto clear = pendingClear ? std::exchange(*pendingClear, std::nullopt) : std::nullopt;
+        frame_.passes_.emplace_back(CompositePass{
+            .source_      = filtered,
+            .target_      = parentTarget->index_,
+            .destination_ = destination,
+            .clip_        = visible,
+            .grayscale_   = 1 - saturation,
+            .opacity_     = opacity,
+            .clear_       = clear});
         if (contour) {
             frame_.passes_.emplace_back(
                 CompositePass{*contour, parentTarget->index_, destination, visible, 0, 1});
@@ -1504,10 +1528,27 @@ void Compositor::AppendContent(
         // A minimum-one-pixel point expands further in clip space in the reduced raster.
         const auto cullingRaster =
             pixelated ? PixelatedRasterSize(clip.Size(), *pixelated) : clip.Size();
-        const auto& indirectOptions = scene->ScreenSpaceIndirectLight();
+        // Devices without sampleable lighting guides keep the ordinary scene and its culling.
+        const bool screenLightingEnabled = screen_lighting_supported_ && !inspectDepth;
+        auto indirect = screenLightingEnabled ? scene->ScreenSpaceIndirectLight() : std::nullopt;
+        auto reflections = screenLightingEnabled ? scene->ScreenSpaceReflections() : std::nullopt;
+        if (indirect && indirect->downsample_ == 2 && indirect->half_resolution_sample_limit_) {
+            // Match the half-resolution grid's edge rounding before choosing the cheaper gather.
+            const auto halfWidth  = (std::uint64_t(cullingRaster.width_) + 1) / 2;
+            const auto halfHeight = (std::uint64_t(cullingRaster.height_) + 1) / 2;
+            if (halfWidth * halfHeight > indirect->half_resolution_sample_limit_) {
+                indirect->downsample_ = 4;
+            }
+        }
         // World-space emitter integration also tests off-camera triangles as occluders.
-        const bool preserveOffscreen = indirectOptions && indirectOptions->strength_ > 0 &&
-                                       indirectOptions->mesh_emitters_ && !scene->VisualizesDepth();
+        // With no possible world emitter, only visible screen samples contribute. Keep normal
+        // camera culling even when the scene's high-quality preset requests mesh emission.
+        const bool diffuseEmitters =
+            indirect && indirect->strength_ > 0 && indirect->mesh_emitters_;
+        const bool specularEmitters =
+            reflections && reflections->strength_ > 0 && reflections->world_space_emitters_;
+        const bool preserveOffscreen =
+            (diffuseEmitters || specularEmitters) && MayHaveWorldEmitters(scene->GetScene());
         const auto range = AppendSceneDraws(
             scene->GetScene(),
             scene->Camera(),
@@ -1526,8 +1567,8 @@ void Compositor::AppendContent(
             next.lod_history_,
             false,
             background ? &*background : nullptr);
-        const auto count             = range.count_;
-        const auto transmissionStart = range.transmission_start_;
+        auto count             = range.count_;
+        auto transmissionStart = range.transmission_start_;
         // Resolve on the submission owner. Other renderers may have different captures
         // for the same material, and a recording cube must not sample its writable image.
         if (!cube_captures_.Empty()) {
@@ -1555,7 +1596,7 @@ void Compositor::AppendContent(
         if (shadows) {
             shadows->uniforms_.raster_.x = static_cast<float>(clip.height_);
         }
-        const auto* shadowPlan = shadows.get();
+        auto* shadowPlan = shadows.get();
         if (shadows) {
             frame_.shadow_plans_.push_back(std::move(shadows));
         }
@@ -1563,9 +1604,7 @@ void Compositor::AppendContent(
             lighting.backdrop_uv_ = {1, 1, 0, 0};
         }
         std::optional<ScreenSpaceLightingPass> screenLighting;
-        auto                                   reflections = scene->ScreenSpaceReflections();
-        auto                                   indirect    = indirectOptions;
-        auto                                   occlusion   = scene->ScreenSpaceAmbientOcclusion();
+        auto occlusion = screenLightingEnabled ? scene->ScreenSpaceAmbientOcclusion() : std::nullopt;
         // Only collect beauty depth for SSR when a candidate mirror survived draw collection.
         // Inspecting the collected packets avoids traversing the scene a second time.
         const bool ssrBeauty =
@@ -1580,7 +1619,7 @@ void Compositor::AppendContent(
         // Screen-lighting inputs come from the opaque prefix. Glass captures the resolved color
         // later, and depth inspection bypasses all lighting.
         const bool centerDepth = frame_.targets_[target.index_].sample_depth_;
-        if ((reflections || indirect || occlusion) && !inspectDepth) {
+        if (reflections || indirect || occlusion) {
             const auto draws     = std::span{frame_.draws_}.subspan(first, count);
             const auto opaqueEnd = transmissionStart.value_or(
                 first +
@@ -1618,18 +1657,40 @@ void Compositor::AppendContent(
                         reflections,
                         indirect,
                         occlusion});
-                if (indirect && indirect->mesh_emitters_) {
-                    auto emitters = std::make_shared<const EmissiveLighting>(opaque);
+                if (preserveOffscreen &&
+                    ((indirect && diffuseEmitters) || (reflections && specularEmitters))) {
+                    // Diffuse transport is built in world coordinates before camera-only pruning.
+                    auto emitters = std::make_shared<const EmissiveLighting>(
+                        opaque, world_occluder_partitions_,
+                        indirect && diffuseEmitters ? &*indirect : nullptr);
                     if (!emitters->Packed().empty()) {
-                        for (std::size_t index = first; index < opaqueEnd; ++index) {
-                            auto& draw = frame_.draws_[index];
-                            draw.world_emitter_ = emitters->Contains(index - first);
-                            // Individual projections can enter the emitter integral independently.
-                            draw.rigid_instance_run_ = 0;
+                        if (indirect && diffuseEmitters) {
+                            // Removing source radiance from the screen gather is only needed
+                            // when the diffuse pass also integrates it in world space.
+                            emitters->MarkSources(
+                                std::span{frame_.draws_}.subspan(first, opaque.size()));
+                            screenLighting->emitters_ = emitters;
                         }
-                        screenLighting->emitters_ = std::move(emitters);
+                        if (reflections && specularEmitters) {
+                            screenLighting->reflection_emitters_ = std::move(emitters);
+                        }
                     }
                 }
+            }
+        }
+        if (preserveOffscreen && screenLighting) {
+            // The world-space light list owns its triangles now. Remove only packets proven
+            // outside the centered and jittered camera while preserving each light's cast list.
+            const auto removed = PruneIndirectDraws(
+                frame_.draws_,
+                first,
+                screenLighting->opaque_end_,
+                CameraFrustum{lighting.world_to_clip_, cullingRaster},
+                shadowPlan);
+            count -= removed;
+            screenLighting->opaque_end_ -= removed;
+            if (transmissionStart) {
+                *transmissionStart -= removed;
             }
         }
         auto& attachment = frame_.targets_[target.index_];
@@ -1774,7 +1835,8 @@ void Compositor::AppendContent(
             if (!preview_effects_ && !supersampled && draw.screen_lighting_ &&
                 draw.screen_lighting_->reflections_) {
                 const auto& reflection = *draw.screen_lighting_->reflections_;
-                if (reflection.downsample_ > 1 || reflection.history_weight_ > 0) {
+                if (reflection.downsample_ > 1 || reflection.history_weight_ > 0 ||
+                    reflection.prefilter_rough_reflections_) {
                     next.reflection_ =
                         AppendReflectionHistory(frame_, draw, *scene, previous.reflection_);
                 }

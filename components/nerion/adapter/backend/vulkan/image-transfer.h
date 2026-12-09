@@ -58,6 +58,14 @@ void GenerateColorMipmaps(
     VkPipelineStageFlags sampled,
     std::uint32_t        firstLevel = 0);
 
+/**
+ * @brief Filter a scene resolve directly and publish its complete mip chain for glass.
+ * @param commands Command buffer ordering the opaque resolve before transfer and sampling.
+ * @param texture Image with mip zero in color-attachment layout after the opaque draw.
+ * @details The lower levels are replaced after all previous glass samples finish.
+ */
+void FilterResolvedColor(VkCommandBuffer commands, const VulkanImage& texture);
+
 }  // namespace XOS::Nerion::Detail
 
 #endif

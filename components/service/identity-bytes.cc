@@ -9,21 +9,62 @@
 
 namespace XOS::Service::Detail {
 
+/**
+ * @brief Select and load a single bounded credential source.
+ * @param options Identity configuration supplied when starting the listener.
+ * @param limit Maximum number of bytes allowed for the credential.
+ * @param storage Owns bytes loaded from a file.
+ * @param error Receives the source or read error on failure.
+ * @return A view of the credential in memory or an empty view on failure.
+ */
 std::string_view ReadIdentityBytes(
     const TlsOptions& options, std::size_t limit, std::string& storage, std::error_code& error) {
     if (!options.identity_bytes_.empty()) {
-        if (!options.identity_.empty() || !options.windows_thumbprint_.empty() ||
-            options.identity_bytes_.size() > limit) {
+        if (!options.identity_.empty() || !options.windows_thumbprint_.empty()) {
             error = std::make_error_code(std::errc::invalid_argument);
+            return {};
+        }
+        if (options.identity_bytes_.size() > limit) {
+            error = std::make_error_code(std::errc::file_too_large);
             return {};
         }
         return options.identity_bytes_;
     }
 
-    std::ifstream        file(options.identity_, std::ios::binary | std::ios::ate);
+    if (!options.windows_thumbprint_.empty()) {
+        error = std::make_error_code(options.identity_.empty()
+                                        ? std::errc::operation_not_supported
+                                        : std::errc::invalid_argument);
+        return {};
+    }
+    const auto& path = options.identity_;
+    const auto& native = path.native();
+    if (native.empty() || native.find(std::filesystem::path::value_type{}) != native.npos) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return {};
+    }
+    const auto status = std::filesystem::status(path, error);
+    if (error) {
+        return {};
+    }
+    if (!std::filesystem::exists(status)) {
+        error = std::make_error_code(std::errc::no_such_file_or_directory);
+        return {};
+    }
+    if (!std::filesystem::is_regular_file(status)) {
+        error = std::make_error_code(std::filesystem::is_directory(status)
+                                        ? std::errc::is_a_directory
+                                        : std::errc::invalid_argument);
+        return {};
+    }
+    std::ifstream        file(path, std::ios::binary | std::ios::ate);
     const std::streamoff size = file.tellg();
-    if (size <= 0 || static_cast<std::uintmax_t>(size) > limit) {
-        error = std::make_error_code(std::errc::io_error);
+    if (size <= 0) {
+        error = std::make_error_code(size == 0 ? std::errc::invalid_argument : std::errc::io_error);
+        return {};
+    }
+    if (static_cast<std::uintmax_t>(size) > limit) {
+        error = std::make_error_code(std::errc::file_too_large);
         return {};
     }
     storage.resize(static_cast<std::size_t>(size));

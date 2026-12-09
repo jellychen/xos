@@ -119,13 +119,15 @@ public:
      * @param width Logical paragraph wrap width.
      * @param style Skia paragraph style shared by all blocks.
      * @param hardLines True to give each hard line independent alignment and wrapping.
+     * @param chunkLongLines True to bound shaping of oversized source lines at soft boundaries.
      * @return True when the document's paragraph ranges and estimated heights were indexed.
      */
     [[nodiscard]] bool Prepare(
         std::u16string_view                     text,
         float                                   width,
         const skia::textlayout::ParagraphStyle& style,
-        bool                                    hardLines = false);
+        bool                                    hardLines = false,
+        bool                                    chunkLongLines = false);
 
     /**
      * @brief Report whether the current index gives each hard line its own block.
@@ -349,6 +351,11 @@ private:
      * @brief Whether the current index has one block per hard line.
      */
     bool hard_lines_ = false;
+
+    /**
+     * @brief Whether long source paragraphs may have extra visual wrap boundaries.
+     */
+    bool chunk_long_lines_ = false;
 };
 
 }

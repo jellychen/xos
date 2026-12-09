@@ -26,13 +26,39 @@ VulkanTransmissionTarget::VulkanTransmissionTarget(
     VkDescriptorSetLayout layout)
     : device_(context.device_),
       format_(format),
-      image_(
+      owned_(
+          std::in_place,
           context,
           size,
           format,
           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
               VK_IMAGE_USAGE_SAMPLED_BIT,
-          std::bit_width(static_cast<std::uint32_t>(std::max(size.width_, size.height_)))) {
+          std::bit_width(static_cast<std::uint32_t>(std::max(size.width_, size.height_)))),
+      image_(*owned_) {
+    BindImage(layout);
+}
+
+/**
+ * @brief Build a sampler binding for the captured scene image.
+ * @param context Device that owns the descriptor and the capture.
+ * @param source Borrowed resolved opaque color and its derived levels.
+ * @param format Native format of the resolved image.
+ * @param layout Scene input layout used by the forward glass pipeline.
+ */
+VulkanTransmissionTarget::VulkanTransmissionTarget(
+    const VulkanContext&  context,
+    const VulkanImage&    source,
+    VkFormat              format,
+    VkDescriptorSetLayout layout)
+    : device_(context.device_), format_(format), image_(source) {
+    BindImage(layout);
+}
+
+/**
+ * @brief Allocate the descriptor pointing to the active radiance image and its mip range.
+ * @param layout Per-view inputs expected by the forward pipeline.
+ */
+void VulkanTransmissionTarget::BindImage(VkDescriptorSetLayout layout) {
     constexpr std::array poolSizes{
         VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2},
         VkDescriptorPoolSize{        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}
@@ -67,6 +93,14 @@ VulkanTransmissionTarget::VulkanTransmissionTarget(
         vkDestroyDescriptorPool(device_, pool_, nullptr);
         throw;
     }
+}
+
+/**
+ * @brief Filter and publish the already-resolved image in place.
+ * @param commands Command buffer receiving barriers and filtered blits.
+ */
+void VulkanTransmissionTarget::FilterResolved(VkCommandBuffer commands) const {
+    FilterResolvedColor(commands, image_);
 }
 
 /**

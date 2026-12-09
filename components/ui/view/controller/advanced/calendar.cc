@@ -10,6 +10,9 @@
 #include "i18n/localization-manager.h"
 #include "renderer/text/text-layout.h"
 
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -427,6 +430,25 @@ bool CalendarView::OnTextInput(const TextInputEvent& event) {
 }
 
 /**
+ * @brief Enable region-aware cursor selection for this control.
+ * @return Default cursor for this control.
+ */
+CursorKind CalendarView::GetDefaultCursorKind() const noexcept {
+    return CursorKind::ARROW;
+}
+
+/**
+ * @brief Match the cursor to the active area or retained gesture.
+ * @param position Pointer in local logical pixels.
+ * @param captured True while this control owns the gesture.
+ * @return Preferred native cursor, or AUTO outside the interactive area.
+ */
+CursorKind CalendarView::GetDefaultCursorKindAt(SkPoint position, bool captured) const noexcept {
+    const bool actionable = captured ? pressed_.has_value() : FindAction(position).has_value();
+    return actionable ? CursorKind::POINTER : CursorKind::AUTO;
+}
+
+/**
  * @brief Keep pointer capture until the original eligible cell is released.
  * @param event Calendar-local pointer input.
  * @return True while a press belongs to this calendar.
@@ -480,11 +502,19 @@ std::optional<int> CalendarView::FindAction(SkPoint point) const noexcept {
     if (month < maximum_.year() / maximum_.month() && HitCalendarCell(*rows[0], *next_, point)) {
         return kNext;
     }
-    for (std::size_t index = 0; index < days_.size(); ++index) {
-        if (HitCalendarCell(*rows[2 + index / weekdays_.size()], *days_[index], point)) {
-            return CanSelect(Date(first_cell_ + days(index))) ? std::optional(int(index))
-                                                              : std::nullopt;
+    for (std::size_t week = 0; week < days_.size() / weekdays_.size(); ++week) {
+        const auto& row = *rows[2 + week];
+        if (!row.GetBounds().contains(point.x(), point.y())) {
+            continue;
         }
+        const auto first = week * weekdays_.size();
+        for (std::size_t index = first; index < first + weekdays_.size(); ++index) {
+            if (HitCalendarCell(row, *days_[index], point)) {
+                return CanSelect(Date(first_cell_ + days(index))) ? std::optional(int(index))
+                                                                  : std::nullopt;
+            }
+        }
+        break;
     }
     return {};
 }
@@ -633,36 +663,122 @@ void CalendarView::RefreshCells() {
 }
 
 /**
- * @brief Paint interaction state using the existing dates and localized labels.
+ * @brief Resolve the committed or previewed start and end of the interval.
+ * @return Ordered dates, or no value while a range is absent.
  */
-void CalendarView::RefreshDayAppearance() {
-    if (!heading_) {
-        return;
+std::optional<std::pair<CalendarView::Date, CalendarView::Date>> CalendarView::GetDisplayRange()
+    const noexcept {
+    if (!range_start_) {
+        return {};
     }
-    const auto month     = GetDisplayedMonth();
-    const auto first     = range_start_.value_or(active_);
+    const auto first     = *range_start_;
     const auto candidate = hovered_date_.value_or(active_);
     const auto second    = range_end_.value_or(CanSelect(candidate) ? candidate : first);
-    const auto startDay  = std::min(first, second);
-    const auto endDay    = std::max(first, second);
+    return std::pair(std::min(first, second), std::max(first, second));
+}
+
+/**
+ * @brief Draw the range beneath the labels, using geometry shared with calendar hit testing.
+ * @param canvas Calendar-local drawing destination.
+ * @param bounds Logical calendar bounds.
+ */
+void CalendarView::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    if (!heading_ || bounds.isEmpty()) {
+        return;
+    }
+    const auto rows  = GetChildren();
+    const auto range = GetDisplayRange();
+    const bool rtl   = GetWritingDirection() == YGDirectionRTL;
+    const auto cell  = [&](std::size_t index) {
+        const auto row = rows[2 + index / weekdays_.size()]->GetBounds();
+        return days_[index]->GetBounds().makeOffset(row.left(), row.top());
+    };
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    if (range && range->first != range->second) {
+        const auto start = sys_days(range->first);
+        const auto end   = sys_days(range->second);
+        paint.setColor(range_color_);
+        // Lay out one continuous band per week, even when it spans adjacent months.
+        for (std::size_t week = 0; week < days_.size(); week += weekdays_.size()) {
+            const auto weekStart = first_cell_ + days(week);
+            const auto weekEnd   = weekStart + days(weekdays_.size() - 1);
+            const auto first     = std::max(start, weekStart);
+            const auto last      = std::min(end, weekEnd);
+            if (first > last) {
+                continue;
+            }
+            const auto a       = cell(week + static_cast<std::size_t>((first - weekStart).count()));
+            const auto b       = cell(week + static_cast<std::size_t>((last - weekStart).count()));
+            const auto leading = first == start ? a.centerX() : rtl ? a.right() : a.left();
+            const auto trailing   = last == end ? b.centerX() : rtl ? b.left() : b.right();
+            const auto halfHeight = std::min(9.f, a.height() * .36f);
+            canvas.drawRoundRect(
+                SkRect::MakeLTRB(
+                    std::min(leading, trailing),
+                    a.centerY() - halfHeight,
+                    std::max(leading, trailing),
+                    a.centerY() + halfHeight),
+                4,
+                4,
+                paint);
+        }
+    }
+    const bool showFocus = IsEnabled() && focused_ && HasActiveWindow();
     for (std::size_t index = 0; index < days_.size(); ++index) {
         const auto date       = Date(first_cell_ + days(index));
         const bool selectable = IsEnabled() && CanSelect(date);
         const bool selected =
             selectable &&
-            (date == selected_ || (range_start_ && (date == startDay || date == endDay)));
-        const bool inside = range_start_ && startDay < date && date < endDay;
-        const bool active = IsEnabled() && focused_ && date == active_;
+            (date == selected_ || (range && (date == range->first || date == range->second)));
+        const bool active = showFocus && date == active_;
         const bool today  = selectable && date == today_;
-        auto&      label  = *days_[index];
-        label.SetBackground(selected ? accent_color_ : inside ? range_color_ : SK_ColorTRANSPARENT);
+        if (!selected && !active && !today) {
+            continue;
+        }
+        const auto rect   = cell(index);
+        const auto radius = std::min({12.f, rect.width() / 2 - 1, rect.height() / 2 - 1});
+        if (radius <= 0) {
+            continue;
+        }
+        const SkPoint center{rect.centerX(), rect.centerY()};
+        if (selected) {
+            paint.setStyle(SkPaint::kFill_Style);
+            paint.setColor(accent_color_);
+            canvas.drawCircle(center, radius, paint);
+        }
+        if ((active || today) && !selected) {
+            paint.setStyle(SkPaint::kStroke_Style);
+            paint.setStrokeWidth(1);
+            paint.setColor(accent_color_);
+            canvas.drawCircle(center, radius - .5f, paint);
+            paint.setStyle(SkPaint::kFill_Style);
+        }
+    }
+}
+
+/**
+ * @brief Update label colors from the selection without changing day hit areas.
+ */
+void CalendarView::RefreshDayAppearance() {
+    if (!heading_) {
+        return;
+    }
+    const auto month = GetDisplayedMonth();
+    const auto range = GetDisplayRange();
+    for (std::size_t index = 0; index < days_.size(); ++index) {
+        const auto date       = Date(first_cell_ + days(index));
+        const bool selectable = IsEnabled() && CanSelect(date);
+        const bool selected =
+            selectable &&
+            (date == selected_ || (range && (date == range->first || date == range->second)));
+        auto& label = *days_[index];
         label.SetTextColor(
             selected                                      ? selected_text_color_
             : selectable && date.month() == month.month() ? text_color_
                                                           : muted_color_);
-        label.SetBorder(
-            active || today ? 1.f : 0.f, selected && active ? selected_text_color_ : accent_color_);
     }
+    Invalidate();
 }
 
 }

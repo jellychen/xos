@@ -9,10 +9,12 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -275,6 +277,10 @@ void VulkanDeformationFrame::Prepare(
     // address the same immutable joint matrices using an independent palette offset.
     std::unordered_map<const DrawPose*, std::size_t> firstDraw;
     std::unordered_map<const Matrix*, std::uint32_t> paletteOffsets;
+    // Mesh shaders use per-draw pose offsets into the full slot buffer. All poses on one
+    // geometry therefore need only one set, even when their influence ranges differ.
+    std::unordered_map<const Geometry*, std::size_t> meshBindings;
+    std::size_t                                      bindingCount = 0;
     for (std::size_t index = 0; index < draws.size(); ++index) {
         const auto& draw = draws[index];
         if (!draw.pose_) {
@@ -307,10 +313,9 @@ void VulkanDeformationFrame::Prepare(
 
         // Point shaders consume a descriptor subrange of the morph records, with no extra
         // push-constant offset. Align that binding regardless of earlier palette placement.
-        const auto morph = draw.Morph();
-        const auto pad   = !morph.empty() && !draw.geometry_->PointVertices().empty()
-                               ? PosePadding(bytes, point_pose_alignment_)
-                               : 0;
+        const auto morph  = draw.Morph();
+        const bool points = !draw.geometry_->PointVertices().empty();
+        const auto pad = points && !morph.empty() ? PosePadding(bytes, point_pose_alignment_) : 0;
         if (pad > max_storage_ - bytes || morph.size_bytes() > max_storage_ - bytes - pad) {
             throw std::length_error("Vulkan frame pose data exceeds the storage buffer range");
         }
@@ -318,6 +323,18 @@ void VulkanDeformationFrame::Prepare(
         prepared.offsets_[2] = static_cast<std::uint32_t>(bytes / recordSize);
         prepared.offsets_[3] = static_cast<std::uint32_t>(morph.size());
         bytes += morph.size_bytes();
+        // Point shaders derive the influence count from the bound range and require a set per
+        // distinct pose. Mesh shaders address their independent ranges through push constants.
+        if (points) {
+            prepared.binding_index_ = bindingCount;
+            prepared.binds_streams_ = true;
+        } else {
+            const auto [binding, inserted] =
+                meshBindings.try_emplace(draw.geometry_.get(), bindingCount);
+            prepared.binding_index_ = binding->second;
+            prepared.binds_streams_ = inserted;
+        }
+        bindingCount += prepared.binds_streams_;
     }
     // Pack a contiguous instance stream after the palettes and Morph records. Keep every batch
     // that fits, including a prefix of a run at the buffer limit. The rest draw individually.
@@ -359,7 +376,7 @@ void VulkanDeformationFrame::Prepare(
     PrepareShadowBatches(frame, shadowStart);
     bytes += shadow_upload_.size();
     const bool needsInstanceBinding = !instance_runs_.empty() || !shadow_batches_.empty();
-    const auto active               = firstDraw.size() + unsigned(needsInstanceBinding);
+    const auto active               = bindingCount + unsigned(needsInstanceBinding);
     if (!active) {
         return;
     }
@@ -378,12 +395,12 @@ void VulkanDeformationFrame::Prepare(
     ReserveDescriptors(count, layout);
     binding_buffers_.reserve(std::size_t{2} * count);
     binding_writes_.reserve(std::size_t{2} * count);
-    std::size_t next = 0;
     for (const auto& [pose, index] : firstDraw) {
-        draws_[index].descriptor_ = descriptors_[next++];
+        auto& prepared       = draws_[index];
+        prepared.descriptor_ = descriptors_[prepared.binding_index_];
     }
     if (needsInstanceBinding) {
-        instances_ = descriptors_[next];
+        instances_ = descriptors_[bindingCount];
         const VkDescriptorBufferInfo info{pose_->buffer_, 0, pose_->Bytes().size()};
         // Rigid instances do not read geometry deltas. Both bindings can borrow frame storage.
         QueueBindings(instances_, {info, info});
@@ -414,8 +431,8 @@ void VulkanDeformationFrame::Prepare(
     auto        previous = retained_instance_begin_ == instanceStart && previousEnd > instanceStart
                                ? std::span{previous_instance_runs_}
                                : std::span<VulkanRasterInstanceRun>{};
-    // Compact values are complete shader vectors. Compare the cached region, or the ordinary CPU
-    // mirror on a write-optimized heap, without ever reading beyond a partial mirrored value.
+    // Compare through the ordinary CPU mirror on a write-optimized heap. A partial mirrored
+    // value is never read. Without readable storage, write the full value into this slot.
     const auto stageCompact = [&](const auto& value, bool initialized) {
         const auto  relative = position - instanceStart;
         auto* const gpu      = mapped.data() + position;
@@ -425,12 +442,35 @@ void VulkanDeformationFrame::Prepare(
         const bool  readable =
             hostCached ||
             (mirror && FitsInstanceMirror(previousMirrorSize, relative, sizeof(value)));
-        if (!initialized || !readable || std::memcmp(record, &value, sizeof(value)) != 0) {
-            std::memcpy(gpu, &value, sizeof(value));
+        const auto write = [&](const auto& field, std::size_t offset) {
+            std::memcpy(gpu + offset, &field, sizeof(field));
             if (mirror) {
-                std::memcpy(record, &value, sizeof(value));
+                std::memcpy(record + offset, &field, sizeof(field));
             }
-            uploaded += sizeof(value);
+            uploaded += sizeof(field);
+        };
+        if (!initialized || !readable) {
+            write(value, 0);
+        } else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>,
+                                            CompactRasterInstance>) {
+            // Clip origin changes with the camera. Keep the world origin and tint resident
+            // whenever their two contiguous vectors still hold the required values.
+            constexpr auto kWorld = offsetof(CompactRasterInstance, model_origin_);
+            constexpr auto kTint  = offsetof(CompactRasterInstance, tint_);
+            const auto bytes = std::as_bytes(std::span{&value, 1});
+            if (std::memcmp(record, &value.clip_origin_, kWorld) != 0) {
+                write(value.clip_origin_, 0);
+            }
+            if (std::memcmp(record + kWorld, bytes.data() + kWorld, sizeof(value) - kWorld) != 0) {
+                if (std::memcmp(record + kWorld, &value.model_origin_, sizeof(glm::vec4)) != 0) {
+                    write(value.model_origin_, kWorld);
+                }
+                if (std::memcmp(record + kTint, &value.tint_, sizeof(glm::vec4)) != 0) {
+                    write(value.tint_, kTint);
+                }
+            }
+        } else if (std::memcmp(record, &value, sizeof(value)) != 0) {
+            write(value, 0);
         }
         position += sizeof(value);
     };
@@ -448,13 +488,6 @@ void VulkanDeformationFrame::Prepare(
                               previous.front().compact_ == run.compact_;
         const auto initialized =
             matching ? std::min(count, previous.front().end_ - previous.front().first_) : 0;
-        if (run.compact_) {
-            stageCompact(MakeRasterInstanceBasis(placements.front()), matching);
-            for (std::size_t index = 0; index < count; ++index) {
-                stageCompact(PackCompactRasterInstance(placements[index]), index < initialized);
-            }
-            continue;
-        }
         // Entirely rigid frames have no pose table or Morph descriptors to scan.
         const auto morphed   = draws_.empty()
                                    ? placements.end()
@@ -466,6 +499,18 @@ void VulkanDeformationFrame::Prepare(
             // All placements in this run have the same geometry. A single descriptor exposes
             // its deltas and the full packed pose buffer, even when it starts with rigid slots.
             run.morph_source_ = first + static_cast<std::size_t>(morphed - placements.begin());
+        }
+        const auto morphOffset = [&](std::size_t index) {
+            return hasMorphs ? draws_[draws_[index].pose_source_.value_or(index)].offsets_[2] : 0u;
+        };
+        if (run.compact_) {
+            stageCompact(MakeRasterInstanceBasis(placements.front()), matching);
+            for (std::size_t index = 0; index < count; ++index) {
+                const auto placement =
+                    PackCompactRasterInstance(placements[index], morphOffset(first + index));
+                stageCompact(placement, index < initialized);
+            }
+            continue;
         }
 
 #if defined(NXR_NERION_PARALLEL)
@@ -492,11 +537,8 @@ void VulkanDeformationFrame::Prepare(
             const bool  readable =
                 hostCached || (mirror && FitsInstanceMirror(
                                              previousMirrorSize, relative, sizeof(RasterInstance)));
-            // Only runs with active Morph influences address the per-draw pose table.
-            const auto morphOffset =
-                hasMorphs ? draws_[draws_[index].pose_source_.value_or(index)].offsets_[2] : 0u;
             auto written = StoreRasterInstance(
-                draws[index], morphOffset, record, readable && index - first < initialized);
+                draws[index], morphOffset(index), record, readable && index - first < initialized);
             if (written && mirror) {
                 std::memcpy(gpu, record, sizeof(RasterInstance));
                 written = sizeof(RasterInstance);
@@ -549,7 +591,6 @@ void VulkanDeformationFrame::Set(
     const std::shared_ptr<VulkanBuffer>& streams,
     std::uint32_t                        skinOffset) {
     auto& prepared       = draws_[index];
-    prepared.streams_    = streams;
     const auto palette   = draw.Palette();
     prepared.offsets_[0] = palette.empty() ? std::numeric_limits<std::uint32_t>::max() : skinOffset;
     auto* const data     = pose_->Bytes().data();
@@ -561,6 +602,13 @@ void VulkanDeformationFrame::Set(
     if (!morph.empty()) {
         std::memcpy(data + morphOffset, morph.data(), morph.size_bytes());
     }
+
+    // Every distinct pose contributes its upload above. Retain and bind the native streams
+    // once for all mesh poses sharing this descriptor.
+    if (!prepared.binds_streams_) {
+        return;
+    }
+    prepared.streams_ = streams;
 
     // Expose exactly the influences for a point draw. GLSL obtains their count from the range.
     const bool       points = !draw.geometry_->PointVertices().empty();

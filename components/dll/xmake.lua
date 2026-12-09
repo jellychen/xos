@@ -4,6 +4,7 @@ local function targets_os(...)
 end
 
 target("dll")
+    set_languages("cxx20")
     add_files("system-support.cc")
     add_headerfiles("(system-support.h)", {prefixdir = "components/dll"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})

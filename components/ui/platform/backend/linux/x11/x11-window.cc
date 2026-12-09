@@ -458,6 +458,9 @@ void X11Window::ForwardButton(
     int             rootY,
     xcb_timestamp_t time,
     int             device) {
+    if (event.type_ == PointerEvent::Type::DOWN && IsInputBlocked()) {
+        return;
+    }
     if (button == 1) {
         if (event.type_ == PointerEvent::Type::DOWN) {
             move_resize_atom_ = XCB_ATOM_NONE;

@@ -5,8 +5,14 @@
 
 #include "layout-builder.h"
 
+#include "attr/theme-bindings.h"
+#include "attr/theme-session.h"
+
 #include "view-factory.h"
 #include "view/base/element-group.h"
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
+#include "view/controller/advanced/markdown-view.h"
+#endif
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
 #include "rich-text-xml.h"
 #include "view/controller/advanced/rich-text.h"
@@ -67,15 +73,25 @@ bool HasOnly(const XmlElement& element, std::initializer_list<std::string_view> 
 std::optional<std::string> ReadDocument(const std::filesystem::path& file, std::string& error) {
     std::ifstream input(file, std::ios::binary);
     if (!input) {
-        error = "could not open " + file.string();
+        error = "could not open file";
         return {};
     }
     std::string text(std::istreambuf_iterator<char>(input), {});
     if (input.bad()) {
-        error = "could not read " + file.string();
+        error = "could not read file";
         return {};
     }
     return text;
+}
+
+/**
+ * @brief Prefix a file error with the original path in UTF-8.
+ * @param file Local theme or layout document.
+ * @param error Existing error, including XML line and column when available.
+ */
+void AddSourcePath(const std::filesystem::path& file, std::string& error) {
+    const auto path = file.u8string();
+    error.insert(0, std::string(path.begin(), path.end()) + ": ");
 }
 
 /**
@@ -102,6 +118,7 @@ std::optional<std::string> ResolveLayoutValue(
  * @param value Literal attribute or theme reference.
  * @param options Build options.
  * @param definition Registration supplying custom file attributes.
+ * @param installed Receives the resolved value when the caller records a live binding.
  * @return True for valid properties and bindings.
  */
 bool Apply(
@@ -109,15 +126,25 @@ bool Apply(
     std::string_view      name,
     std::string_view      value,
     const LayoutOptions&  options,
-    const ViewDefinition& definition) {
+    const ViewDefinition& definition,
+    std::string* installed) {
     if (name.starts_with("on-")) {
-        if (!options.on_event_ || value.empty() || name.size() <= 3) {
+        name.remove_prefix(3);
+        auto phase = EventPhase::TARGET;
+        if (name.starts_with("capture-")) {
+            name.remove_prefix(8);
+            phase = EventPhase::CAPTURE;
+        } else if (name.starts_with("bubble-")) {
+            name.remove_prefix(7);
+            phase = EventPhase::BUBBLE;
+        }
+        if (!options.on_event_ || value.empty() || name.empty()) {
             return false;
         }
         const std::string action(value);
         return view.AddEventListener(
-                   std::string(name.substr(3)),
-                   EventPhase::TARGET,
+                   std::string(name),
+                   phase,
                    [dispatch = options.on_event_, action](ViewEvent& event) {
                        dispatch(action, event);
                    }) != 0;
@@ -131,6 +158,9 @@ bool Apply(
     const auto resolved = ResolveLayoutValue(value, options);
     if (!resolved) {
         return false;
+    }
+    if (installed) {
+        *installed = *resolved;
     }
     if (name == "cursor") {
         return view.SetCursorStyle(*resolved, options.directory_);
@@ -198,7 +228,7 @@ std::shared_ptr<Element> Build(
     // By default assets load before properties such as animation progress that depend on them.
     for (const auto name : {"src", "svg", "json"}) {
         if (const auto asset = effective.find(name); asset != effective.end() && !deferred(name)) {
-            if (!Apply(*view, asset->first, asset->second, options, *definition)) {
+            if (!Apply(*view, asset->first, asset->second, options, *definition, nullptr)) {
                 error = Error(element, "could not load attribute '" + asset->first + "'");
                 return {};
             }
@@ -206,7 +236,12 @@ std::shared_ptr<Element> Build(
         }
     }
     const auto applyProperty = [&](const std::string& name, const std::string& value) {
-        if (Apply(*view, name, value, options, *definition)) {
+        std::string installed;
+        const bool bind = options.theme_bindings_ && value.starts_with("@color/");
+        if (Apply(*view, name, value, options, *definition, bind ? &installed : nullptr)) {
+            if (bind) {
+                options.theme_bindings_->Add(view, name, value, installed);
+            }
             return true;
         }
         error = Error(element, "unknown or invalid attribute '" + name + "'");
@@ -226,7 +261,13 @@ std::shared_ptr<Element> Build(
     if (!element.children_.empty()) {
         bool inlineContent = false;
 #if !defined(XOS_UI_DISABLE_VIEW_RICH_TEXT)
-        if (auto* rich = dynamic_cast<RichText*>(view.get())) {
+        auto* rich = dynamic_cast<RichText*>(view.get());
+#if !defined(XOS_UI_DISABLE_VIEW_MARKDOWN_VIEW)
+        if (dynamic_cast<MarkdownView*>(view.get())) {
+            rich = nullptr;
+        }
+#endif
+        if (rich) {
             const auto resolve = [&](std::string_view value) {
                 return ResolveLayoutValue(value, options);
             };
@@ -351,7 +392,11 @@ std::optional<Theme> LoadThemeXml(std::string_view xml, std::string& error) {
  */
 std::optional<Theme> LoadThemeFile(const std::filesystem::path& file, std::string& error) {
     const auto text = ReadDocument(file, error);
-    return text ? LoadThemeXml(*text, error) : std::nullopt;
+    auto theme = text ? LoadThemeXml(*text, error) : std::nullopt;
+    if (!theme) {
+        AddSourcePath(file, error);
+    }
+    return theme;
 }
 
 /**
@@ -369,12 +414,19 @@ BuildLayoutXml(std::string_view xml, const LayoutOptions& options, std::string& 
     }
     static const ViewFactory           kBuiltins;
     std::set<std::string, std::less<>> ids;
-    auto                               layout =
-        Build(root, options, options.factory_ ? *options.factory_ : kBuiltins, ids, error);
+    auto effective = options;
+    if (effective.theme_session_) {
+        effective.theme_ = &effective.theme_session_->GetTheme();
+        effective.theme_bindings_ = &effective.theme_session_->GetBindings();
+    }
+    auto layout = Build(root, effective, effective.factory_ ? *effective.factory_ : kBuiltins, ids, error);
     if (layout && !root.attributes_.contains("direction")) {
         if (const auto direction = LocalizationManager::GetInstance().GetDirection()) {
             static_cast<void>(layout->SetAttribute("direction", *direction));
         }
+    }
+    if (layout && effective.theme_session_) {
+        effective.theme_session_->TrackRoot(layout);
     }
     return layout;
 }
@@ -392,13 +444,18 @@ std::shared_ptr<Element> BuildLayoutFile(
     std::string&                 error) {
     const auto text = ReadDocument(file, error);
     if (!text) {
+        AddSourcePath(file, error);
         return {};
     }
     auto local = options;
     if (local.directory_.empty()) {
         local.directory_ = file.parent_path();
     }
-    return BuildLayoutXml(*text, local, error);
+    auto root = BuildLayoutXml(*text, local, error);
+    if (!root) {
+        AddSourcePath(file, error);
+    }
+    return root;
 }
 
 }

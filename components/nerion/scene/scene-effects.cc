@@ -12,6 +12,51 @@
 
 namespace XOS::Nerion {
 
+namespace {
+
+/**
+ * @brief Accumulate diffuse light and include one world-space relay before the receiver.
+ */
+constexpr auto kHighQualityIndirect =
+    ScreenSpaceIndirectLightOptions{.history_weight_ = 0.85f,
+                                    .half_resolution_sample_limit_ = 512u * 512u,
+                                    .world_diffuse_bounces_ = 2};
+
+/**
+ * @brief Use the denser contact occlusion grid supported by the portable gather.
+ */
+constexpr auto kHighQualityOcclusion = ScreenSpaceAmbientOcclusionOptions{.downsample_ = 2};
+
+/**
+ * @brief Spend more samples per reflection ray and reconstruct full-resolution edges separately.
+ */
+constexpr auto kHighQualityReflections = ScreenSpaceReflectionOptions{
+    .max_steps_ = 48, .downsample_ = 2, .history_weight_ = 0.86f,
+    .prefilter_rough_reflections_ = true};
+
+/**
+ * @brief Borrow an explicit setting or a shared immutable preset for this effect.
+ * @param settings Scene setting; an engaged empty value requests a bypass.
+ * @param highQuality Whether to supply a preset when no explicit setting was authored.
+ * @tparam preset Screen-lighting controls stored for the enabled case.
+ * @tparam Options Type of the selected screen-lighting controls.
+ * @return Options valid until the explicit setting changes, or static preset options.
+ */
+template<const auto& preset, typename Options>
+[[nodiscard]] const std::optional<Options>& ResolveScreenLighting(
+    const std::optional<std::optional<Options>>& settings,
+    bool                                           highQuality) noexcept {
+    // Share defaults across Scenes so switching modes never allocates or copies settings.
+    static constexpr std::optional<Options> kEnabled{preset};
+    static constexpr std::optional<Options> kDisabled;
+    if (settings) {
+        return *settings;
+    }
+    return highQuality ? kEnabled : kDisabled;
+}
+
+}  // namespace
+
 /**
  * @brief Publish a copied material for future camera draws.
  * @param material Surface to copy into the Scene's override.
@@ -90,31 +135,66 @@ void Scene::SetRenderPixelated(std::optional<RenderPixelatedOptions> options) {
 }
 
 /**
- * @brief Enable diffuse screen tracing for Views of this scene. Pass std::nullopt to disable.
+ * @brief Clear authored overrides so the Scene uses its currently selected quality defaults.
+ */
+void Scene::ResetScreenSpaceLighting() noexcept {
+    indirect_.reset();
+    occlusion_.reset();
+    reflections_.reset();
+}
+
+/**
+ * @brief Set a diffuse trace override that takes precedence over the quality preset.
  * @param options Diffuse screen tracing settings, or an empty value to disable the effect.
  */
 void Scene::SetScreenSpaceIndirectLight(std::optional<ScreenSpaceIndirectLightOptions> options) {
     Detail::Validate(options);
-    indirect_ = options;
+    indirect_.emplace(options);
 }
 
 /**
- * @brief Enable contact AO for Views of this scene. Pass std::nullopt to disable.
+ * @brief Set a contact occlusion override that takes precedence over the quality preset.
  * @param options Contact occlusion settings, or an empty value to disable the effect.
  */
 void Scene::SetScreenSpaceAmbientOcclusion(
     std::optional<ScreenSpaceAmbientOcclusionOptions> options) {
     Detail::Validate(options);
-    occlusion_ = options;
+    occlusion_.emplace(options);
 }
 
 /**
- * @brief Enable specular screen tracing for Views of this scene. Pass std::nullopt to disable.
+ * @brief Set a specular trace override that takes precedence over the quality preset.
  * @param options Reflection tracing settings, or an empty value to disable the effect.
  */
 void Scene::SetScreenSpaceReflections(std::optional<ScreenSpaceReflectionOptions> options) {
     Detail::Validate(options);
-    reflections_ = options;
+    reflections_.emplace(options);
+}
+
+/**
+ * @brief Resolve the diffuse options inherited by SceneViews.
+ * @return Borrowed Scene override or preset controls, empty when disabled.
+ */
+const std::optional<ScreenSpaceIndirectLightOptions>& Scene::ScreenSpaceIndirectLight()
+    const noexcept {
+    return ResolveScreenLighting<kHighQualityIndirect>(indirect_, high_quality_rendering_);
+}
+
+/**
+ * @brief Resolve the contact occlusion options inherited by SceneViews.
+ * @return Borrowed Scene override or preset controls, empty when disabled.
+ */
+const std::optional<ScreenSpaceAmbientOcclusionOptions>& Scene::ScreenSpaceAmbientOcclusion()
+    const noexcept {
+    return ResolveScreenLighting<kHighQualityOcclusion>(occlusion_, high_quality_rendering_);
+}
+
+/**
+ * @brief Resolve the specular options inherited by SceneViews.
+ * @return Borrowed Scene override or preset controls, empty when disabled.
+ */
+const std::optional<ScreenSpaceReflectionOptions>& Scene::ScreenSpaceReflections() const noexcept {
+    return ResolveScreenLighting<kHighQualityReflections>(reflections_, high_quality_rendering_);
 }
 
 }  // namespace XOS::Nerion

@@ -30,7 +30,7 @@ void main() {
     const uint start = NxrInstanceStart(drawParameters.offsets, uint(gl_InstanceIndex));
     vec3 ignoredTangent = vec3(0.0);
     vec4 ignoredColor = vec4(1.0);
-    NxrInstanceMorph(start, uint(gl_VertexIndex), (drawParameters.offsets.w & 1u) != 0u,
+    NxrInstanceMorph(start, uint(gl_VertexIndex), drawParameters.offsets.w,
                      p, n, ignoredTangent, ignoredColor);
     const mat4 transform = NxrInstanceClip(start, drawParameters.offsets);
     const mat4 model = NxrInstanceModel(start, drawParameters.offsets.w);

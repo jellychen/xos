@@ -3,6 +3,7 @@
   <Locale id="zh-CN" direction="ltr">
     <String id="ui.color_picker.title" value="选择颜色"/>
     <String id="ui.color_picker.hue" value="色相"/>
+    <String id="ui.color_picker.hue_value" value="{value}°"/>
     <String id="ui.color_picker.opacity" value="不透明度"/>
     <String id="ui.color_picker.opacity_value" value="{value}%"/>
     <String id="ui.color_picker.presets" value="预设"/>
@@ -19,6 +20,7 @@
   <Locale id="en" direction="ltr">
     <String id="ui.color_picker.title" value="Choose color"/>
     <String id="ui.color_picker.hue" value="Hue"/>
+    <String id="ui.color_picker.hue_value" value="{value}°"/>
     <String id="ui.color_picker.opacity" value="Opacity"/>
     <String id="ui.color_picker.opacity_value" value="{value}%"/>
     <String id="ui.color_picker.presets" value="Presets"/>
@@ -35,6 +37,7 @@
   <Locale id="ar" direction="rtl">
     <String id="ui.color_picker.title" value="اختيار اللون"/>
     <String id="ui.color_picker.hue" value="درجة اللون"/>
+    <String id="ui.color_picker.hue_value" value="{value}°"/>
     <String id="ui.color_picker.opacity" value="التعتيم"/>
     <String id="ui.color_picker.opacity_value" value="{value}٪"/>
     <String id="ui.color_picker.presets" value="ألوان جاهزة"/>

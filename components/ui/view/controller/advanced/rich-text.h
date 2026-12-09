@@ -18,13 +18,14 @@ enum class TextAlign;
 namespace XOS::UI {
 namespace Detail {
 struct TextAppearance;
+struct RichTextLayoutRequest;
 }
 
 /**
  * @brief Shapes styled UTF-8 spans and inline images as one selectable document.
  * @details Use from the UI thread. The view wraps to its Yoga content width.
  */
-class RichText final : public Element {
+class RichText : public Element {
 public:
 
     /**
@@ -133,6 +134,31 @@ public:
      */
     bool CopySelection();
 
+protected:
+
+    /**
+     * @brief Snapshot the width and typography needed to shape a worker-prepared document.
+     * @return Current native paragraph inputs.
+     */
+    [[nodiscard]] virtual Detail::RichTextLayoutRequest GetLayoutRequest() const;
+
+    /**
+     * @brief Install display runs and optionally adopt their matching prepared shaping.
+     * @param runs Owned source runs.
+     * @param prepared Layout built for exactly these runs and current typography.
+     * @param preserveSelection Keep the caret and selection when the displayed text is unchanged.
+     * @return True on success.
+     */
+    [[nodiscard]] bool InstallRuns(
+        std::vector<RichTextRun> runs,
+        std::unique_ptr<Detail::RichTextLayout> prepared,
+        bool preserveSelection = false);
+
+    /**
+     * @brief Invalidate shaping and dependent layout after a typography change.
+     */
+    void ResetLayout() noexcept;
+
 private:
 
     /**
@@ -191,6 +217,15 @@ private:
     [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
 
     /**
+     * @brief Distinguish a clickable link from the selectable text around it.
+     * @param position Pointer in local logical pixels.
+     * @param captured True while a selection gesture owns the pointer.
+     * @return Hand for a subscribed link and I-beam for selection.
+     */
+    [[nodiscard]] CursorKind GetDefaultCursorKindAt(SkPoint position, bool captured)
+        const noexcept override;
+
+    /**
      * @brief Stop any selection gesture on focus loss.
      * @param focused True when focus was acquired.
      */
@@ -228,16 +263,18 @@ private:
     [[nodiscard]] SkSize EnsureLayout(float width) const;
 
     /**
-     * @brief Invalidate shaping and dependent layout after a typography change.
-     */
-    void ResetLayout() noexcept;
-
-    /**
      * @brief Resolve a mouse position to a Unicode insertion boundary.
      * @param position Local pointer position.
      * @return UTF-16 offset in the current document.
      */
     [[nodiscard]] std::size_t HitIndex(SkPoint position) const;
+
+    /**
+     * @brief Resolve a link directly under the pointer without allocating a copy.
+     * @param position Pointer in local logical pixels.
+     * @return Borrowed destination or an empty view.
+     */
+    [[nodiscard]] std::string_view HitLink(SkPoint position) const noexcept;
 
     /**
      * @brief Clamp an offset to the surrounding grapheme boundaries.
@@ -313,7 +350,7 @@ private:
     /**
      * @brief Logical size inherited by text runs without a size override.
      */
-    float font_size_ = 15;
+    float font_size_ = 13;
 
     /**
      * @brief Default glyph color for inheriting spans.

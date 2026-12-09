@@ -181,7 +181,7 @@ void WebSocketEventLoop::Close(
  */
 bool WebSocketEventLoop::IsOpen() const {
     std::lock_guard lock(mutex_);
-    return accepting_ && connected_.load() && !cancelled_.load();
+    return accepting_ && !close_queued_ && connected_.load() && !cancelled_.load();
 }
 
 /**
@@ -206,7 +206,11 @@ bool WebSocketEventLoop::Finished() const {
  * @brief Request immediate termination on the reactor.
  */
 void WebSocketEventLoop::Cancel() {
-    cancelled_.store(true);
+    {
+        // Close the admission gate in the same ordering as queued sends.
+        std::lock_guard lock(mutex_);
+        cancelled_.store(true);
+    }
     reactor_.Wake();
 }
 

@@ -331,8 +331,8 @@ void Application::DispatchWork() {
     windows_.erase(closed, windows_.end());
     // Native ownership references are created in opening order, so release dependents first.
     for (auto it = retired.rbegin(); it != retired.rend(); ++it) {
-        if ((*it)->dialog_completion_) {
-            completions.push_back(std::exchange((*it)->dialog_completion_, {}));
+        if ((*it)->close_completion_) {
+            completions.push_back(std::exchange((*it)->close_completion_, {}));
         }
         (*it)->Release();
     }

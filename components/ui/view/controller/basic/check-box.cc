@@ -17,9 +17,14 @@ namespace XOS::UI {
 namespace {
 
 /**
- * @brief Logical width reserved for the drawn indicator and caption separation.
+ * @brief Distance between the leading edge, indicator and caption.
  */
-constexpr float kIndicatorWidth = 44;
+constexpr float kLeading = 5;
+
+/**
+ * @brief Gap between indicator and caption.
+ */
+constexpr float kGap = 8;
 
 }
 
@@ -44,6 +49,22 @@ bool CheckBox::SetAttribute(std::string_view name, std::string_view value) {
             return true;
         }
         return false;
+    }
+    constexpr std::pair<std::string_view, SkColor CheckBox::*> kIndicatorColors[]{
+        {       "indicator-color",        &CheckBox::indicator_color_},
+        {"indicator-border-color", &CheckBox::indicator_border_color_},
+        {  "indicator-mark-color",   &CheckBox::indicator_mark_color_},
+    };
+    for (const auto& [property, target] : kIndicatorColors) {
+        if (name == property) {
+            const auto color = Detail::ParseColor(value);
+            if (!color) {
+                return false;
+            }
+            this->*target = *color;
+            Invalidate();
+            return true;
+        }
     }
     return Button::SetAttribute(name, value);
 }
@@ -82,7 +103,8 @@ void CheckBox::SetOnCheckedChanged(std::function<void(bool)> callback) {
  */
 SkSize CheckBox::MeasureContent() const {
     const auto text = Label::MeasureContent();
-    return SkSize::Make(kIndicatorWidth + text.width(), std::max(20.f, text.height()));
+    return SkSize::Make(
+        kLeading + GetIndicatorWidth() + kGap + text.width(), std::max(20.f, text.height()));
 }
 
 /**
@@ -91,11 +113,26 @@ SkSize CheckBox::MeasureContent() const {
  * @param bounds Local control bounds.
  */
 void CheckBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
-    DrawIndicator(canvas, SkRect::MakeXYWH(5, bounds.centerY() - 9, 34, 18));
-    DrawText(
-        canvas,
-        SkRect::MakeLTRB(kIndicatorWidth, bounds.top(), bounds.right(), bounds.bottom()),
-        false);
+    const auto width     = GetIndicatorWidth();
+    const bool rtl       = GetWritingDirection() == YGDirectionRTL;
+    const auto x         = rtl ? bounds.right() - kLeading - width : bounds.left() + kLeading;
+    const auto indicator = SkRect::MakeXYWH(x, bounds.centerY() - 8, width, 16);
+    if (HasActiveKeyboardFocus()) {
+        SkPaint ring;
+        ring.setAntiAlias(true);
+        ring.setColor(SkColorSetA(GetFocusRingColor(), 100));
+        ring.setStyle(SkPaint::kStroke_Style);
+        ring.setStrokeWidth(2);
+        canvas.drawRoundRect(indicator.makeOutset(2, 2), 6, 6, ring);
+    }
+    DrawIndicator(canvas, indicator);
+    auto caption = bounds;
+    if (rtl) {
+        caption.fRight = indicator.left() - kGap;
+    } else {
+        caption.fLeft = indicator.right() + kGap;
+    }
+    DrawText(canvas, caption, false);
 }
 
 /**
@@ -112,20 +149,68 @@ void CheckBox::Activate() {
  * @param bounds Available indicator area.
  */
 void CheckBox::DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const {
-    const auto box =
-        SkRect::MakeXYWH(bounds.left(), bounds.top(), bounds.height(), bounds.height());
-    SkPaint paint;
+    const auto box = bounds.makeInset(.5f, .5f);
+    SkPaint    paint;
     paint.setAntiAlias(true);
-    paint.setColor(IsChecked() ? GetButtonColor() : SkColorSetRGB(179, 186, 199));
-    paint.setAlphaf(IsEnabled() ? 1.f : 0.45f);
+    paint.setColor(GetIndicatorFill());
+    canvas.drawRoundRect(box, 4, 4, paint);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setColor(GetIndicatorBorder());
+    paint.setStrokeWidth(1);
     canvas.drawRoundRect(box, 4, 4, paint);
     if (IsChecked()) {
-        paint.setColor(SK_ColorWHITE);
-        paint.setStrokeWidth(2);
+        paint.setColor(GetIndicatorMark());
+        paint.setStrokeWidth(1.75f);
         paint.setStrokeCap(SkPaint::kRound_Cap);
-        canvas.drawLine(box.left() + 4, box.centerY(), box.centerX() - 1, box.bottom() - 5, paint);
-        canvas.drawLine(box.centerX() - 1, box.bottom() - 5, box.right() - 4, box.top() + 5, paint);
+        canvas.drawLine(
+            box.left() + 3.5f, box.centerY(), box.centerX() - 1, box.bottom() - 4.5f, paint);
+        canvas.drawLine(
+            box.centerX() - 1, box.bottom() - 4.5f, box.right() - 3.5f, box.top() + 4.5f, paint);
     }
+}
+
+/**
+ * @brief Reserve one compact square for the check or radio marker.
+ * @return Indicator width in logical pixels.
+ */
+float CheckBox::GetIndicatorWidth() const noexcept {
+    return 16;
+}
+
+/**
+ * @brief Resolve supported states to a fill with consistent feedback.
+ * @param unselected Optional override for the switch track.
+ * @return Current ARGB fill.
+ */
+SkColor CheckBox::GetIndicatorFill(std::optional<SkColor> unselected) const noexcept {
+    const auto color = IsChecked() ? GetButtonColor() : unselected.value_or(indicator_color_);
+    return IsEnabled() ? (IsArmed() ? SkColorSetA(color, 180) : color) : SkColorSetA(color, 115);
+}
+
+/**
+ * @brief Resolve a soft boundary for the selected or inactive state.
+ * @return Current ARGB border.
+ */
+SkColor CheckBox::GetIndicatorBorder() const noexcept {
+    return !IsEnabled()  ? SkColorSetA(indicator_border_color_, 110)
+           : IsChecked() ? SkColorSetA(indicator_border_color_, 125)
+                         : indicator_border_color_;
+}
+
+/**
+ * @brief Read the base border tint so an animated switch can blend its off rail.
+ * @return Configured ARGB outline color.
+ */
+SkColor CheckBox::GetIndicatorBorderColor() const noexcept {
+    return indicator_border_color_;
+}
+
+/**
+ * @brief Retain the contrasting mark with reduced strength for disabled controls.
+ * @return Current ARGB mark color.
+ */
+SkColor CheckBox::GetIndicatorMark() const noexcept {
+    return IsEnabled() ? indicator_mark_color_ : SkColorSetA(indicator_mark_color_, 175);
 }
 
 /**

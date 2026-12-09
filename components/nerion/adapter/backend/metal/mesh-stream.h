@@ -45,7 +45,9 @@ public:
         /** @brief Independent matrices and offsets into the bound Morph table. */
         MORPH,
         /** @brief Placement origins and tint with matrices supplied as draw constants. */
-        SHARED_BASIS
+        SHARED_BASIS,
+        /** @brief Shared bases with a separate pose range encoded in each placement. */
+        SHARED_BASIS_MORPH
     };
 
     /**

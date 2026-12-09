@@ -1,0 +1,59 @@
+set_project("xcom_starter")
+set_languages("cxx20")
+set_policy("run.autobuild", true)
+add_rules("mode.debug", "mode.release")
+
+option("xcom_sdk")
+    set_default("")
+    set_showmenu(true)
+    set_description("Location of the installed XCOM SDK")
+option_end()
+
+local sdk = get_config("xcom_sdk")
+if not sdk or sdk == "" then
+    sdk = os.getenv("XCOM_SDK")
+end
+if not sdk or sdk == "" then
+    sdk = @XCOM_SDK@
+end
+local sdk_script = path.join(path.absolute(sdk, os.projectdir()), "share/xcom/sdk-import.lua")
+if os.isfile(sdk_script) then
+    includes(sdk_script)
+else
+    -- Configuration must be able to discover --xcom_sdk even after the old directory moves.
+    target("xcom_sdk")
+        set_kind("phony")
+        on_load(function ()
+            raise("Cannot find the XCOM SDK. Run xmake f -P . --xcom_sdk=<SDK directory>.")
+        end)
+    target_end()
+    target("xcom")
+        set_kind("phony")
+        add_deps("xcom_sdk")
+    target_end()
+end
+
+target("plugin")
+    set_kind("shared")
+    set_exceptions("cxx")
+    set_symbols("hidden")
+    add_deps("xcom_sdk")
+    add_files("plugin.cc")
+    if is_plat("windows", "mingw") then
+        add_files("plugin.def")
+    end
+target_end()
+
+target("host")
+    set_kind("binary")
+    add_deps("xcom")
+    add_deps("plugin", {inherit = false})
+    add_files("host.cc")
+    if is_plat("mingw") then
+        add_ldflags("-municode", {force = true})
+    end
+    on_run(function (target)
+        local plugin = path.absolute(target:dep("plugin"):targetfile())
+        os.execv(path.absolute(target:targetfile()), {plugin})
+    end)
+target_end()

@@ -9,6 +9,7 @@
 #include "buffer.h"
 
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <optional>
 
@@ -19,7 +20,7 @@ namespace XOS::Nerion::Detail {
  */
 struct VulkanDeformedDraw {
     /**
-     * @brief GPU-owned delta and joint streams retained until recorded commands complete.
+     * @brief Native delta and joint streams retained by the descriptor's first pose.
      */
     std::shared_ptr<VulkanBuffer> streams_;
 
@@ -27,6 +28,16 @@ struct VulkanDeformedDraw {
      * @brief Geometry and pose descriptor. Empty for undeformed draws.
      */
     VkDescriptorSet descriptor_{};
+
+    /**
+     * @brief Slot-local index of the descriptor shared by compatible mesh poses.
+     */
+    std::size_t binding_index_{};
+
+    /**
+     * @brief Whether this pose retains and binds the input streams for its descriptor.
+     */
+    bool binds_streams_{};
 
     /**
      * @brief Geometry skin, pose palette and morph offsets, followed by active morph count.

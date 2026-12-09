@@ -133,6 +133,14 @@ public:
     [[nodiscard]] wl_proxy* GetDecorationManager() const noexcept;
 
     /**
+     * @brief Borrow the optional compositor dialog manager.
+     * @return Protocol proxy or null on compositors using client-side modal input policy only.
+     */
+    [[nodiscard]] wl_proxy* GetDialogManager() const noexcept {
+        return dialog_manager_;
+    }
+
+    /**
      * @brief Obtain the optional per-surface scale manager.
      * @return Borrowed manager, or null when fractional scale is unavailable.
      */
@@ -314,6 +322,16 @@ private:
      * @brief Registry identity of the active activation manager binding.
      */
     std::uint32_t activation_manager_id_ = 0;
+
+    /**
+     * @brief Optional compositor dialog manager proxy.
+     */
+    wl_proxy* dialog_manager_ = nullptr;
+
+    /**
+     * @brief Registry identity of the bound dialog manager.
+     */
+    std::uint32_t dialog_manager_id_ = 0;
 
     /**
      * @brief Surface receiving the last recorded input, cleared before destruction.

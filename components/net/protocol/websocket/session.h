@@ -174,12 +174,12 @@ private:
 
     /**
      * @brief Write available bytes and advance the remaining payload view.
-     * @param handle Borrowed libcurl easy handle.
      * @param payload Frame payload bytes; asynchronous calls copy them before returning.
      * @param flags libcurl WebSocket frame type flags.
+     * @param allowClosing Whether the frame can also be written while closing.
      * @return True when the current frame has been fully written.
      */
-    [[nodiscard]] bool SendChunk(CURL* handle, std::string_view& payload, unsigned int flags);
+    [[nodiscard]] bool SendChunk(std::string_view& payload, unsigned int flags, bool allowClosing);
 
     /**
      * @brief Write a complete frame before its deadline.
@@ -274,7 +274,7 @@ private:
     std::timed_mutex write_mutex_;
 
     /**
-     * @brief Prevents concurrent calls on the same libcurl easy handle.
+     * @brief Serializes libcurl easy I/O calls with detaching the published transport.
      */
     std::mutex curl_mutex_;
 

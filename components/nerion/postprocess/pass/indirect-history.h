@@ -12,6 +12,7 @@
 
 #include <glm/vec3.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace XOS::Nerion {
@@ -22,6 +23,7 @@ namespace Detail {
 
 struct DrawPass;
 struct Frame;
+class EmissiveLighting;
 
 /**
  * @brief Publish irradiance and geometry guidance together after a successful submission.
@@ -54,6 +56,11 @@ struct IndirectHistory {
      * @brief Full-resolution extent used to locate the centers of the reduced samples.
      */
     PixelSize extent_{};
+
+    /**
+     * @brief Immutable world-space light and visibility inputs used to produce this history.
+     */
+    std::shared_ptr<const EmissiveLighting> emitters_;
 };
 
 /**

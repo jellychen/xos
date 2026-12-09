@@ -207,6 +207,7 @@ precision highp sampler2DShadow;
 #define NXR_ALPHA_TEST true
 #define NXR_BACKDROP_SIZE(lod) vec2(textureSize(backdropMap,int(lod)))
 #define NXR_BACKDROP_SAMPLE(uv,lod) textureLod(backdropMap,uv,lod)
+#define NXR_BACKDROP_COMBINE_DIVISIONS
 #define NXR_BACKDROP_PARAMETERS
 #define NXR_BACKDROP_ARGUMENTS
 #define NXR_SHADOW_DISK(a,b,c,d,e) float2[5](a,b,c,d,e)

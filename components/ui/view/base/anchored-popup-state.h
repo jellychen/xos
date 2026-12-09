@@ -54,6 +54,11 @@ struct AnchoredPopupState {
     bool beside_ = false;
 
     /**
+     * @brief Clearance from either edge along the placement axis in logical pixels.
+     */
+    float gap_ = 0;
+
+    /**
      * @brief Current clipping and layout rectangle in window coordinates.
      */
     SkRect frame_ = SkRect::MakeEmpty();

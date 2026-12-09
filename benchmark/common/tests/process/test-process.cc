@@ -239,19 +239,25 @@ void CheckConfiguredSubprocess(const std::filesystem::path& executable) {
     CHECK(bytes && std::string(bytes.GetValue().begin(), bytes.GetValue().end()) == "replacement");
 
 #ifndef _WIN32
-    CHECK(std::filesystem::create_directory(cwd / "tools"));
-    std::filesystem::create_symlink(executable, cwd / "tools" / "fixture");
-    environment.emplace("PATH", "tools");
-    CHECK(CheckCall(
-        "fixture",
-        kOptions,
-        {
-            .launch_ = {
-                        .directory_   = cwd,
-                        .environment_ = &environment,
-                        .stdin_       = Redirect::DEVNULL,
-                        .stdout_      = Redirect::DEVNULL}
-    }));
+    // A colon may occur in the working directory even though it delimits PATH entries.
+    const auto searchCwd = sandbox.GetValue().Path() / "child:path";
+    CHECK(std::filesystem::create_directories(searchCwd / "tools"));
+    std::filesystem::create_symlink(executable, searchCwd / "tools" / "fixture");
+    std::filesystem::create_symlink(executable, searchCwd / "local-fixture");
+    const RunOptions searchOptions{
+        .launch_ = {
+                    .directory_   = searchCwd,
+                    .environment_ = &environment,
+                    .stdin_       = Redirect::DEVNULL,
+                    .stdout_      = Redirect::DEVNULL}
+    };
+    environment.emplace("PATH", "absent:tools");
+    CHECK(CheckCall("fixture", kOptions, searchOptions));
+    environment.at("PATH") = "absent:";
+    CHECK(CheckCall("local-fixture", kOptions, searchOptions));
+    environment.at("PATH").clear();
+    CHECK(CheckCall("local-fixture", kOptions, searchOptions));
+    CHECK(std::filesystem::is_regular_file(searchCwd / "child.marker"));
 #endif
     const Environment malformed{
         {"key=invalid", "value"}

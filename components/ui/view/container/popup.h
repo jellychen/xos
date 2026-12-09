@@ -32,10 +32,11 @@ public:
      * @param anchor Visible element in the main hosted tree, after its first layout.
      * @param content Detached popup root controlled by the host while open.
      * @param preferredSize Logical size. Zero width uses the anchor width. Height must be positive.
+     * @param gap Clearance from the anchor in logical pixels.
      * @return True when the host accepted the popup.
      */
     [[nodiscard]] static bool
-    Open(Element& anchor, std::shared_ptr<Element> content, SkSize preferredSize);
+    Open(Element& anchor, std::shared_ptr<Element> content, SkSize preferredSize, float gap = 0);
 
     /**
      * @brief Present pointer-operated menu content in a native nonactivating tool window.
@@ -45,6 +46,7 @@ public:
      * @param origin Optional point in the anchor's local coordinates.
      * @param beside True to place a cascading submenu beside its row.
      * @param renderMode Renderer requested by the new window.
+     * @param gap Clearance from the anchor in logical pixels, from zero to 64.
      * @return True when opened. Hosts without a native role use their in-window popup.
      */
     [[nodiscard]] static bool OpenToolWindow(
@@ -53,7 +55,14 @@ public:
         SkSize                   preferredSize,
         std::optional<SkPoint>   origin     = {},
         bool                     beside     = false,
-        RenderMode               renderMode = RenderMode::CPU);
+        RenderMode               renderMode = RenderMode::CPU,
+        float                    gap        = 0);
+
+    /**
+     * @brief Fade the contents of an open popup over its stationary panel.
+     * @param content Newly attached child at its configured resting opacity.
+     */
+    static void AnimateContent(Element& content);
 
     /**
      * @brief Reposition and resize the active popup on the next host frame.

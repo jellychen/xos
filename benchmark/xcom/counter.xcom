@@ -1,0 +1,17 @@
+{
+  "namespace": "XOS::Xcom::Test",
+  "name": "Counter",
+  "iid": "9fcc2d0e-22a6-49fb-b85d-2af78e549829",
+  "methods": [
+    {
+      "name": "Add",
+      "returns": "u32",
+      "params": [{"name": "amount", "type": "u32"}]
+    },
+    {
+      "name": "Read",
+      "returns": "u32",
+      "params": []
+    }
+  ]
+}

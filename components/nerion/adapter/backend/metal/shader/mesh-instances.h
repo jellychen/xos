@@ -19,13 +19,16 @@ inline NxrRasterInstance NxrLoadInstance(device const float4* records,
     if (controls[0].z == 0.0f) {
         return reinterpret_cast<device const NxrRasterInstance*>(records)[instance];
     }
-    // Only the two origins and tint vary by instance. The uniform basis preserves all the
-    // original matrix columns, including mirrored orientation in normal[3].w.
+    // Recover the pose range from the two otherwise constant W components. Keep the normal
+    // basis and mirrored orientation in the uniforms, while restoring affine origin and alpha.
     const uint first = instance * 3;
+    const float4 origin = records[first + 1];
+    const float4 tint = records[first + 2];
+    const float4 normalControl = float4(origin.w, tint.w, controls[10].zw);
     return {float4x4(controls[1], controls[2], controls[3], records[first]),
-            float4x4(controls[4], controls[5], controls[6], records[first + 1]),
-            float4x4(controls[7], controls[8], controls[9], controls[10]),
-            records[first + 2]};
+            float4x4(controls[4], controls[5], controls[6], float4(origin.xyz, 1.0f)),
+            float4x4(controls[7], controls[8], controls[9], normalControl),
+            float4(tint.rgb, 1.0f)};
 }
 
 float4x4 NxrInstanceClip(float4x4 transform, float2 shift) {

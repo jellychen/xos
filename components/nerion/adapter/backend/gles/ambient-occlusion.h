@@ -267,7 +267,7 @@ private:
      * @brief Cached screen-reflection module and its camera uniform locations.
      */
     std::array<GLuint, 2> reflection_programs_{};
-    std::array<std::array<GLint, 10>, 2> reflection_uniforms_{};
+    std::array<std::array<GLint, 11>, 2> reflection_uniforms_{};
 
     /**
      * @brief Color-only resolve framebuffer shared by the Views.

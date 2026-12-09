@@ -111,7 +111,7 @@ std::unique_ptr<WindowsIdentity> LoadWindowsIdentity(
     const TlsOptions& options,
     std::error_code&  error) {
     if (!options.windows_thumbprint_.empty()) {
-        if (!options.identity_bytes_.empty()) {
+        if (!options.identity_bytes_.empty() || !options.identity_.empty()) {
             error = std::make_error_code(std::errc::invalid_argument);
             return {};
         }

@@ -24,6 +24,19 @@ float4 NxrRefractionAtLevel(NXR_BACKDROP_PARAMETERS float2 uv, float mip) {
     float2 pixel = clamp(uv, float2(0.0), float2(1.0)) * extent - 0.5;
     float2 cell = floor(pixel);
     float2 t = pixel - cell;
+#ifdef NXR_BACKDROP_COMBINE_DIVISIONS
+    float2 s = 1.0 - t;
+    float2 left = (s * s * s) * (1.0 / 6.0);
+    float2 right = (t * t * t) * (1.0 / 6.0);
+    float2 farWeight = (1.0 + t * (3.0 + t * (3.0 - 2.0 * t))) * (1.0 / 6.0);
+    float2 nearWeight = 1.0 - farWeight;
+    // Each pair weight lies between 1/6 and 5/6. Use their product to share one reciprocal.
+    // Writing the near tap with the leftmost coefficient avoids evaluating its complement.
+    float2 offsetScale = 1.0 / (nearWeight * farWeight);
+    float2 texelSize = 1.0 / extent;
+    float2 nearUV = (cell + 0.5 - left * farWeight * offsetScale) * texelSize;
+    float2 farUV = (cell + 1.5 + right * nearWeight * offsetScale) * texelSize;
+#else
     float2 t2 = t * t;
     float2 t3 = t2 * t;
     float2 s = 1.0 - t;
@@ -34,6 +47,7 @@ float4 NxrRefractionAtLevel(NXR_BACKDROP_PARAMETERS float2 uv, float mip) {
     float2 farWeight = 1.0 - nearWeight;
     float2 nearUV = (cell - 0.5 + center / nearWeight) / extent;
     float2 farUV = (cell + 1.5 + right / farWeight) / extent;
+#endif
     // Pair the cubic weights into two bilinear fetches along each axis.
     float4 lower = mix(NXR_BACKDROP_SAMPLE(nearUV, mip),
                        NXR_BACKDROP_SAMPLE(float2(farUV.x, nearUV.y), mip), farWeight.x);

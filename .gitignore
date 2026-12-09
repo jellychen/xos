@@ -32,6 +32,8 @@ CMakeCache.txt
 /common/json/nlohmann/*
 !/common/json/nlohmann/LICENSE.MIT
 /components/toml/vendor/
+/components/ui/view/controller/advanced/markdown/md4c/*
+!/components/ui/view/controller/advanced/markdown/md4c/LICENSE.md
 /components/nerion/asset/*/vendor/
 /components/nerion/asset/meshopt/indexcodec.cc
 /components/nerion/asset/meshopt/vertexcodec.cc

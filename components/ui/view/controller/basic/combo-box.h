@@ -39,6 +39,13 @@ public:
     bool SetAttribute(std::string_view name, std::string_view value) override;
 
     /**
+     * @brief Update the trigger and the visible option captions.
+     * @param size Positive finite font size in logical pixels.
+     * @return True when accepted.
+     */
+    bool SetFontSize(float size) override;
+
+    /**
      * @brief Replace the item model and keep the selected index if it is still valid.
      * @param items Owned labels, with duplicate labels distinguished by index.
      * @return True when the new count fits the list model.
@@ -59,6 +66,20 @@ public:
      * @return True when the row height was accepted.
      */
     bool SetOptionRowHeight(float height);
+
+    /**
+     * @brief Set the gap between the trigger edge and the options panel.
+     * @param gap Logical pixels from zero to 64.
+     * @return True when valid. A changed gap dismisses the current panel.
+     */
+    bool SetOptionsGap(float gap);
+
+    /**
+     * @brief Enable or disable entrance and hover transitions for the option list.
+     * @param enabled True to use the platform's animation preference.
+     * @details A change dismisses any open options and applies to the next popup.
+     */
+    void SetPopupAnimationEnabled(bool enabled);
 
     /**
      * @brief Change whether the dropdown can open and dismiss it when disabled.
@@ -130,6 +151,13 @@ private:
     void UpdateCaption();
 
     /**
+     * @brief Paint the current selection and an up or down disclosure mark.
+     * @param canvas Borrowed local canvas.
+     * @param bounds Logical trigger bounds.
+     */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override;
+
+    /**
      * @brief Calculate the requested overlay size from the instance's option geometry.
      * @return Preferred size capped by the total height of the items.
      */
@@ -182,12 +210,17 @@ private:
     /**
      * @brief Logical height of a virtual option row.
      */
-    float row_height_ = 32;
+    float row_height_ = 27;
 
     /**
      * @brief Preferred logical width, with zero following the trigger.
      */
     float popup_width_ = 0;
+
+    /**
+     * @brief Logical clearance above or below the trigger.
+     */
+    float popup_gap_ = 0;
 
     /**
      * @brief Maximum logical popup height before viewport constraints.
@@ -208,6 +241,36 @@ private:
      * @brief Themeable fill for the highlighted option.
      */
     SkColor popup_highlight_ = SkColorSetRGB(219, 234, 254);
+
+    /**
+     * @brief Subtle boundary around the native popup without reserving layout space.
+     */
+    SkColor popup_border_ = 0xFFD4D7DF;
+
+    /**
+     * @brief Row hover fill while the pointer is over an option.
+     */
+    SkColor popup_hover_ = 0xFFEFEFF2;
+
+    /**
+     * @brief Checkmark tint for the committed choice.
+     */
+    SkColor popup_check_ = 0xFF244C81;
+
+    /**
+     * @brief Color of the trigger disclosure chevron.
+     */
+    SkColor indicator_ = SK_ColorWHITE;
+
+    /**
+     * @brief Whether the owner supplied an icon to replace the stock chevron.
+     */
+    bool custom_icon_ = false;
+
+    /**
+     * @brief Whether the popup entrance and row hover may animate.
+     */
+    bool popup_animation_enabled_ = true;
 };
 
 }

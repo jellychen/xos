@@ -9,10 +9,13 @@
 #include "image.h"
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <span>
 
 namespace XOS::Nerion::Detail {
+
+class VulkanTransmissionTarget;
 
 /**
  * @brief Owns the framebuffer and attachments for one reusable frame target.
@@ -22,7 +25,13 @@ public:
 
     /**
      * @brief Allocate the retained or transient color image in the graph's requested format.
+     * @param context Device that owns the attachments.
+     * @param size Target extent in pixels.
+     * @param hdr Whether to store linear HDR color.
+     * @param sampleDepth Whether a later pass needs to sample depth.
+     * @param samples Native sample count before color resolve.
      * @param webGlSamples Allocate a depth attachment compatible with the canvas pattern.
+     * @param transmissionBackdrop Whether to allocate the resolved image's lower mip levels.
      */
     VulkanSceneTarget(
         const VulkanContext&  context,
@@ -30,7 +39,8 @@ public:
         bool                  hdr,
         bool                  sampleDepth,
         VkSampleCountFlagBits samples,
-        bool                  webGlSamples = false);
+        bool                  webGlSamples = false,
+        bool                  transmissionBackdrop = false);
 
     /**
      * @brief Release the framebuffer before destroying its images.
@@ -108,6 +118,15 @@ public:
     void PrepareColor(VkRenderPass renderPass);
 
     /**
+     * @brief Bind the full resolved color chain to the forward pass on first use.
+     * @param context Borrowed device that owns color_.
+     * @param layout Scene input layout that will sample the backdrop.
+     * @return Borrowed binding kept alive by this target's frame slot.
+     */
+    [[nodiscard]] VulkanTransmissionTarget& PrepareTransmission(
+        const VulkanContext& context, VkDescriptorSetLayout layout);
+
+    /**
      * @brief Borrow the depth allocation after PrepareScene() has attached it.
      */
     [[nodiscard]] const VulkanImage& Depth() const noexcept {
@@ -131,6 +150,11 @@ public:
      * @brief Whether the depth attachment accepts the top-down WebGL coverage pattern.
      */
     const bool webgl_samples_;
+
+    /**
+     * @brief Whether the resolved color also stores its independently filtered lower levels.
+     */
+    const bool transmission_backdrop_;
 
     /**
      * @brief Loaded when drawing meshes, then available for presentation or copy.
@@ -161,6 +185,14 @@ public:
 private:
 
     /**
+     * @brief Select the view of mip zero required by Vulkan framebuffer attachments.
+     * @return Attachment image view for the lifetime of this target.
+     */
+    [[nodiscard]] VkImageView RasterColorView() const noexcept {
+        return raster_color_ ? raster_color_ : color_.view_;
+    }
+
+    /**
      * @brief Create a framebuffer from the ordered views in the requested render pass.
      */
     [[nodiscard]] VkFramebuffer CreateFramebuffer(
@@ -174,6 +206,16 @@ private:
 
     /** @brief Color samples used by the scene pass and resolved into color_. */
     std::optional<VulkanImage> multisample_;
+
+    /**
+     * @brief Mip-zero-only view used when color_'s sampling view spans the whole chain.
+     */
+    VkImageView raster_color_{VK_NULL_HANDLE};
+
+    /**
+     * @brief Cached sampling descriptor destroyed before the resolved image is released.
+     */
+    std::unique_ptr<VulkanTransmissionTarget> transmission_;
 
     /**
      * @brief Borrowed parent device.

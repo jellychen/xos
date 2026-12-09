@@ -566,14 +566,18 @@ private:
         bool                       loadColor = false);
 
     /**
-     * @brief Copy the opaque rectangle and build its mip chain for reflections or transmission.
+     * @brief Build a backdrop mip chain, copying level zero only when required.
      * @param commands Native command recording context for the current frame.
      * @param source Source resource read by the operation.
      * @param clip Clip rectangle in the destination coordinate space.
+     * @param reuseSource Whether this full-size auxiliary source has its own mip storage.
      * @return The resolved Metal texture, or nil when unavailable.
      */
-    [[nodiscard]] id<MTLTexture>
-    CaptureBackdrop(id<MTLCommandBuffer> commands, id<MTLTexture> source, PixelRect clip);
+    [[nodiscard]] id<MTLTexture> CaptureBackdrop(
+        id<MTLCommandBuffer> commands,
+        id<MTLTexture>       source,
+        PixelRect            clip,
+        bool                 reuseSource = false);
 
     /**
      * @brief Provide a single texel for an empty opaque prefix.
@@ -599,6 +603,13 @@ private:
         id<MTLTexture>       output,
         id<MTLTexture>       source,
         const DrawPass&      pass);
+
+    /**
+     * @brief Bind world emitter and visibility records without overwriting in-flight bytes.
+     * @param encoder Active fragment encoder with the shared records slot at buffer one.
+     * @param emission Optional scene triangle list, borrowed through the binding call.
+     */
+    void BindWorldEmission(id<MTLRenderCommandEncoder> encoder, const EmissiveLighting* emission);
 
     /**
      * @brief Trace and resolve a half-resolution diffuse bounce or ambient obscurance.
@@ -1585,11 +1596,14 @@ MetalDevice::ColorTexture(unsigned target, const Frame& frame, id<MTLTexture> ou
     // Cached color attachment for this intermediate slot.
     auto& color = Images(target, frame).color_;
     // Extent used to validate or replace the cached image.
-    const auto size   = frame.targets_[target].size_;
-    const auto format = frame.targets_[target].hdr_ ? MTLPixelFormatRGBA16Float : colorFormat;
+    const auto& attachment = frame.targets_[target];
+    const auto  size       = attachment.size_;
+    const auto  format     = attachment.hdr_ ? MTLPixelFormatRGBA16Float : colorFormat;
+    const bool  mipmapped  = attachment.transmission_backdrop_ && size != PixelSize{1, 1};
     if (!color || color.pixelFormat != format || color.width != unsigned(size.width_) ||
-        color.height != unsigned(size.height_)) {
-        color = GetTexture(size, format, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        color.height != unsigned(size.height_) || (color.mipmapLevelCount > 1) != mipmapped) {
+        color = GetTexture(size, format, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead,
+                           MTLStorageModePrivate, mipmapped);
     }
     return color;
 }
@@ -1970,8 +1984,9 @@ void MetalDevice::Draw(
     }
     if (pass.transmission_source_ && !screenLighting) {
         // An existing backdrop lets the complete camera draw share one render encoder.
-        const auto source = ColorTexture(*pass.transmission_source_, frame, output);
-        const auto backdrop = CaptureBackdrop(commands, source, pass.clip_);
+        const auto source   = *pass.transmission_source_;
+        const auto backdrop = CaptureBackdrop(commands, ColorTexture(source, frame, output),
+            pass.clip_, frame.SamplesResolvedTransmission(pass));
         DrawSceneRange(
             frame, commands, output, pass, samples, backdrop, shadows, end, true, nullptr, meshes);
         return;
@@ -2009,14 +2024,25 @@ void MetalDevice::Draw(
 }
 
 /**
- * @brief Copy the opaque rectangle and build its mip chain for reflections or transmission.
+ * @brief Build a backdrop mip chain, copying level zero only when required.
  * @param commands Native command recording context for the current frame.
  * @param source Source resource read by the operation.
  * @param clip Clip rectangle in the destination coordinate space.
+ * @param reuseSource Whether this full-size auxiliary source has its own mip storage.
  * @return The resolved Metal texture, or nil when unavailable.
  */
-id<MTLTexture>
-MetalDevice::CaptureBackdrop(id<MTLCommandBuffer> commands, id<MTLTexture> source, PixelRect clip) {
+id<MTLTexture> MetalDevice::CaptureBackdrop(
+    id<MTLCommandBuffer> commands, id<MTLTexture> source, PixelRect clip, bool reuseSource) {
+    if (reuseSource) {
+        // The resolve encoder has already written the whole base mip. This separate image is
+        // never bound as a color attachment during the following transmission draws.
+        if (source.mipmapLevelCount > 1) {
+            id<MTLBlitCommandEncoder> mipmaps = [commands blitCommandEncoder];
+            [mipmaps generateMipmapsForTexture:source];
+            [mipmaps endEncoding];
+        }
+        return source;
+    }
     if (!backdrop_ || backdrop_.width != unsigned(clip.width_) ||
         backdrop_.height != unsigned(clip.height_) || backdrop_.pixelFormat != source.pixelFormat) {
         backdrop_ = GetTexture(
@@ -2129,6 +2155,9 @@ void MetalDevice::ResolveScreenReflections(
         const auto encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
         [encoder setRenderPipelineState:pipeline];
         [encoder setFragmentBytes:&parameters length:sizeof(parameters) atIndex:0];
+        if (!composite) {
+            BindWorldEmission(encoder, pass.screen_lighting_->reflection_emitters_.get());
+        }
         [encoder setFragmentTexture:source atIndex:0];
         [encoder setFragmentTexture:depth atIndex:1];
         [encoder setFragmentTexture:screen_surface_ atIndex:2];
@@ -2149,6 +2178,34 @@ void MetalDevice::ResolveScreenReflections(
         // Direct reflection discards missed rays, leaving their existing IBL contribution intact.
         draw(target, source, false, MTLLoadActionLoad);
     }
+}
+
+/**
+ * @brief Bind one native record store for both the diffuse gather and the specular trace.
+ * @param encoder Active pass with its emitter input at fragment buffer one.
+ * @param emission World emitter and visibility records, or null for the screen-only shader.
+ */
+void MetalDevice::BindWorldEmission(
+    id<MTLRenderCommandEncoder> encoder, const EmissiveLighting* emission) {
+    const glm::vec4 empty{0};
+    const auto records = emission ? emission->Packed() : std::span<const glm::vec4>{&empty, 1};
+    if (records.size_bytes() <= 4096) {
+        // Metal copies inline bytes into the current command's argument storage.
+        [encoder setFragmentBytes:records.data() length:records.size_bytes() atIndex:1];
+        return;
+    }
+    // A command buffer retains its old allocation while a different View publishes fresh records.
+    if (!emissive_records_ || emissive_records_.length != records.size_bytes() ||
+        std::memcmp(emissive_records_.contents, records.data(), records.size_bytes()) != 0) {
+        const auto replacement = [device_ newBufferWithBytes:records.data()
+                                                     length:records.size_bytes()
+                                                    options:MTLResourceStorageModeShared];
+        if (!replacement) {
+            throw MetalError("Allocating Metal emitter geometry failed");
+        }
+        emissive_records_ = replacement;
+    }
+    [encoder setFragmentBuffer:emissive_records_ offset:0 atIndex:1];
 }
 
 /**
@@ -2242,25 +2299,6 @@ void MetalDevice::ResolveScreenDiffuse(
             0,
             occlusion ? MTLBlendOperationReverseSubtract : MTLBlendOperationAdd);
     }
-    // The command buffer retains large lists through GPU completion. Small lists fit inline.
-    const glm::vec4 empty{0};
-    const auto      records = emission ? emission->Packed() : std::span<const glm::vec4>{&empty, 1};
-    id<MTLBuffer>   emitterBuffer = nil;
-    if (records.size_bytes() > 4096) {
-        // Reuse unchanged geometry without writing mapped bytes while the GPU can still read them.
-        // On any change, the encoder retains the old allocation and the new view gets a fresh one.
-        if (!emissive_records_ || emissive_records_.length != records.size_bytes() ||
-            std::memcmp(emissive_records_.contents, records.data(), records.size_bytes()) != 0) {
-            const auto replacement = [device_ newBufferWithBytes:records.data()
-                                                          length:records.size_bytes()
-                                                         options:MTLResourceStorageModeShared];
-            if (!replacement) {
-                throw MetalError("Allocating indirect emitter geometry failed");
-            }
-            emissive_records_ = replacement;
-        }
-        emitterBuffer = emissive_records_;
-    }
     // Queue ordering guarantees all readers finish before the scratch images are reused.
     const auto encode = [&](id<MTLTexture>             destination,
                             id<MTLTexture>             input,
@@ -2275,11 +2313,7 @@ void MetalDevice::ResolveScreenDiffuse(
         [encoder setRenderPipelineState:pipeline];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         if (!occlusion && pipeline == gather) {
-            if (emitterBuffer) {
-                [encoder setFragmentBuffer:emitterBuffer offset:0 atIndex:1];
-            } else {
-                [encoder setFragmentBytes:records.data() length:records.size_bytes() atIndex:1];
-            }
+            BindWorldEmission(encoder, emission);
         }
         [encoder setFragmentTexture:input atIndex:0];
         [encoder setFragmentTexture:depth atIndex:1];
@@ -2775,6 +2809,12 @@ void MetalDevice::DrawSceneRange(
     const bool hdr = frame.targets_[pass.target_].hdr_;
     const auto resolved    = ColorTexture(pass.target_, frame, output);
     const bool resumeLater = firstRange && boundary < pass.first_ + pass.count_;
+    // A sky-only prefix writes color but leaves the initial depth clear untouched. Recreate
+    // that clear on resume so neither encoder needs to store multisample depth off tile.
+    const bool sampleDepth = frame.targets_[pass.target_].sample_depth_;
+    const bool resetDepth  = (resumeLater || !firstRange) && !sampleDepth &&
+                            !pass.screen_lighting_ && pass.transmission_start_ == pass.first_ + 1 &&
+                            frame.draws_[pass.first_].environment_background_;
     const auto sampleIndex = std::countr_zero(samples);
     color.loadAction       = firstRange ? MTLLoadActionClear : MTLLoadActionLoad;
     color.clearColor       = AsMetal(pass.clear_color_);
@@ -2792,25 +2832,28 @@ void MetalDevice::DrawSceneRange(
     if (samples > 1) {
         auto&      images = Images(pass.target_, frame);
         const auto size   = frame.targets_[pass.target_].size_;
-        // Unsplit passes on Apple GPUs can resolve from tile storage. Split passes must reload
-        // both attachments after copying the resolved backdrop for glass.
-        const auto storage =
-            firstRange && !resumeLater && [device_ supportsFamily:MTLGPUFamilyApple2]
-                ? MTLStorageModeMemoryless
-                : MTLStorageModePrivate;
-        const auto matches = [&](id<MTLTexture> texture, MTLPixelFormat format) {
+        // Split passes preserve color between encoders. Depth can stay on tile if an earlier
+        // range left it uniform or if the whole View renders in one encoder.
+        const bool preserveColor = resumeLater || !firstRange;
+        const bool useTileMemory = (!preserveColor || resetDepth) &&
+                                   [device_ supportsFamily:MTLGPUFamilyApple2];
+        const auto colorStorage = !preserveColor && useTileMemory ? MTLStorageModeMemoryless
+                                                                 : MTLStorageModePrivate;
+        const auto depthStorage = useTileMemory ? MTLStorageModeMemoryless : MTLStorageModePrivate;
+        const auto matches = [&](id<MTLTexture> texture, MTLPixelFormat format,
+                                 MTLStorageMode storage) {
             return texture && texture.width == unsigned(size.width_) &&
                    texture.height == unsigned(size.height_) && texture.pixelFormat == format &&
                    texture.sampleCount == samples && texture.storageMode == storage;
         };
-        if (!matches(images.multisample_color_, resolved.pixelFormat) ||
-            !matches(images.multisample_depth_, depthFormat)) {
-            const auto rasterColor = GetTexture(
-                size, resolved.pixelFormat, MTLTextureUsageRenderTarget, storage, false, samples);
-            const auto rasterDepth =
-                GetTexture(size, depthFormat, MTLTextureUsageRenderTarget, storage, false, samples);
-            images.multisample_color_ = rasterColor;
-            images.multisample_depth_ = rasterDepth;
+        if (!matches(images.multisample_color_, resolved.pixelFormat, colorStorage)) {
+            images.multisample_color_ = GetTexture(size, resolved.pixelFormat,
+                MTLTextureUsageRenderTarget, colorStorage, false, samples);
+        }
+        // A change in depth retention must not reallocate the matching color attachment.
+        if (!matches(images.multisample_depth_, depthFormat, depthStorage)) {
+            images.multisample_depth_ = GetTexture(size, depthFormat,
+                MTLTextureUsageRenderTarget, depthStorage, false, samples);
         }
         color.texture                      = images.multisample_color_;
         color.resolveTexture               = resolved;
@@ -2856,8 +2899,9 @@ void MetalDevice::DrawSceneRange(
             attach(index, ambient_response_, screenResponseFormats[2], 0);
         }
     }
-    descriptor.depthAttachment.loadAction = firstRange ? MTLLoadActionClear : MTLLoadActionLoad;
-    const bool retainDepth = frame.targets_[pass.target_].sample_depth_ || resumeLater;
+    descriptor.depthAttachment.loadAction =
+        firstRange || resetDepth ? MTLLoadActionClear : MTLLoadActionLoad;
+    const bool retainDepth = sampleDepth || (resumeLater && !resetDepth);
     descriptor.depthAttachment.storeAction =
         retainDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
     descriptor.depthAttachment.clearDepth = 1.0;
@@ -3145,7 +3189,8 @@ void MetalDevice::DrawSceneRange(
                     candidates.first(instanceCount),
                     pass.reuse_sample_instances_,
                     frame.mesh_instance_stats_);
-                const bool sharedBasis = layout == MetalMeshStream::Layout::SHARED_BASIS;
+                const bool sharedBasis = layout == MetalMeshStream::Layout::SHARED_BASIS ||
+                                         layout == MetalMeshStream::Layout::SHARED_BASIS_MORPH;
                 if (sharedBasis || !fullInstanceControlsBound) {
                     // The first vector selects the layout and supplies this sample's clip shift.
                     // A compact command appends its bases in uniform memory shared by all vertices.
@@ -3160,7 +3205,8 @@ void MetalDevice::DrawSceneRange(
                     [encoder setVertexBytes:controls.data() length:bytes atIndex:15];
                     fullInstanceControlsBound = !sharedBasis;
                 }
-                const bool morphed = layout == MetalMeshStream::Layout::MORPH;
+                const bool morphed = layout == MetalMeshStream::Layout::MORPH ||
+                                     layout == MetalMeshStream::Layout::SHARED_BASIS_MORPH;
                 [encoder setVertexBuffer:(morphed ? MorphBuffer(item.geometry_) : buffer)
                                   offset:0
                                  atIndex:10];
@@ -3367,10 +3413,8 @@ void MetalDevice::DrawSceneRange(
                 if (instanced) {
                     settings.UseInstanceTint();
                 }
-                const bool emissive =
-                    emission &&
-                    emission->Contains(
-                        static_cast<std::size_t>(&item - frame.draws_.data()) - pass.first_);
+                // A selected source was marked before the opaque range was sent to any backend.
+                const bool emissive = emission && item.world_emitter_;
                 settings.SetAuxiliarySurface(emissive, attributes);
                 SetWinding(settings.normal_matrix_[3][3] < 0);
                 [encoder setVertexBytes:glm::value_ptr(item.model_)
@@ -4076,8 +4120,11 @@ void MetalDevice::Encode(
             // Destination color attachment for the current pass.
             auto* color       = descriptor.colorAttachments[0];
             color.texture     = ColorTexture(composite.target_, frame, output);
-            color.loadAction  = MTLLoadActionLoad;
+            color.loadAction  = composite.clear_ ? MTLLoadActionClear : MTLLoadActionLoad;
             color.storeAction = MTLStoreActionStore;
+            if (composite.clear_) {
+                color.clearColor = AsMetal(*composite.clear_);
+            }
             // Encoder scoped to the current pass's attachments.
             id<MTLRenderCommandEncoder> encoder =
                 [commands renderCommandEncoderWithDescriptor:descriptor];

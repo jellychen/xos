@@ -118,17 +118,44 @@ public:
     unsigned StepPhysics(float seconds);
 
     /**
-     * @brief Enable diffuse screen tracing for Views of this scene. Pass std::nullopt to disable.
+     * @brief Apply the high-quality screen-lighting preset to this Scene's Views.
+     * @param enabled True to supply defaults for GI, ambient occlusion and reflections.
+     * @details Defaults to off. Explicit Scene and View options still take precedence. The
+     * renderer uses the preset on backends with screen-lighting support.
+     */
+    void SetHighQualityRendering(bool enabled = true) noexcept {
+        high_quality_rendering_ = enabled;
+    }
+
+    /**
+     * @brief Check whether the Scene requests high-quality rendering defaults.
+     * @return True when the preset is enabled, independent of individual effect overrides.
+     */
+    [[nodiscard]] bool IsHighQualityRenderingEnabled() const noexcept {
+        return high_quality_rendering_;
+    }
+
+    /**
+     * @brief Clear the Scene's three explicit settings so they follow the active preset again.
+     * @details Per-View overrides still apply.
+     */
+    void ResetScreenSpaceLighting() noexcept;
+
+    /**
+     * @brief Set the Scene's override for diffuse screen tracing.
+     * @param options Trace controls, or std::nullopt to disable even with the preset active.
      */
     void SetScreenSpaceIndirectLight(std::optional<ScreenSpaceIndirectLightOptions> options);
 
     /**
-     * @brief Enable contact AO for Views of this scene. Pass std::nullopt to disable.
+     * @brief Set the Scene's override for contact ambient occlusion.
+     * @param options Occlusion controls, or std::nullopt to disable even with the preset active.
      */
     void SetScreenSpaceAmbientOcclusion(std::optional<ScreenSpaceAmbientOcclusionOptions> options);
 
     /**
-     * @brief Enable specular screen tracing for Views of this scene. Pass std::nullopt to disable.
+     * @brief Set the Scene's override for specular screen tracing.
+     * @param options Reflection controls, or std::nullopt to disable even with the preset active.
      */
     void SetScreenSpaceReflections(std::optional<ScreenSpaceReflectionOptions> options);
 
@@ -208,25 +235,25 @@ public:
     }
 
     /**
-     * @brief Borrow the default diffuse trace settings used by SceneViews.
+     * @brief Borrow the effective Scene default for diffuse screen tracing.
+     * @return Options after applying preset and Scene overrides, or an empty value when disabled.
      */
-    [[nodiscard]] const auto& ScreenSpaceIndirectLight() const noexcept {
-        return indirect_;
-    }
+    [[nodiscard]] const std::optional<ScreenSpaceIndirectLightOptions>& ScreenSpaceIndirectLight()
+        const noexcept;
 
     /**
-     * @brief Borrow the default ambient occlusion settings used by SceneViews.
+     * @brief Borrow the effective Scene default for contact ambient occlusion.
+     * @return Options after applying preset and Scene overrides, or an empty value when disabled.
      */
-    [[nodiscard]] const auto& ScreenSpaceAmbientOcclusion() const noexcept {
-        return occlusion_;
-    }
+    [[nodiscard]] const std::optional<ScreenSpaceAmbientOcclusionOptions>&
+    ScreenSpaceAmbientOcclusion() const noexcept;
 
     /**
-     * @brief Borrow the default specular trace settings used by SceneViews.
+     * @brief Borrow the effective Scene default for specular screen tracing.
+     * @return Options after applying preset and Scene overrides, or an empty value when disabled.
      */
-    [[nodiscard]] const auto& ScreenSpaceReflections() const noexcept {
-        return reflections_;
-    }
+    [[nodiscard]] const std::optional<ScreenSpaceReflectionOptions>& ScreenSpaceReflections()
+        const noexcept;
 
     /**
      * @brief Borrow the effective default effects until the next stack edit.
@@ -378,11 +405,18 @@ private:
     std::optional<RenderPixelatedOptions> render_pixelated_;
 
     /**
-     * @brief Default screen lighting inherited by SceneViews without a local override.
+     * @brief Whether the high-quality preset supplies defaults for this Scene's lighting.
      */
-    std::optional<ScreenSpaceIndirectLightOptions>    indirect_;
-    std::optional<ScreenSpaceAmbientOcclusionOptions> occlusion_;
-    std::optional<ScreenSpaceReflectionOptions>       reflections_;
+    bool high_quality_rendering_{};
+
+    /**
+     * @brief Scene overrides for diffuse tracing, ambient occlusion and specular tracing.
+     * @details An absent override follows the preset. An engaged override with no options
+     * explicitly disables its effect.
+     */
+    std::optional<std::optional<ScreenSpaceIndirectLightOptions>>    indirect_;
+    std::optional<std::optional<ScreenSpaceAmbientOcclusionOptions>> occlusion_;
+    std::optional<std::optional<ScreenSpaceReflectionOptions>>       reflections_;
 
     /**
      * @brief Default image-space post-processing applied before composition.

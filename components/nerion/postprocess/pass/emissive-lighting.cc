@@ -4,11 +4,19 @@
  */
 
 #include "emissive-lighting.h"
+#include "diffuse-bounces.h"
+#include "world-occluder-partitions.h"
+#include "../../adapter/morph-deltas.h"
+#include "../../adapter/raster-instance.h"
+#include "../../scene/mesh.h"
+#include "../../scene/scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
+#include <optional>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -17,6 +25,17 @@ namespace {
  * @brief Explicit work limits for the opaque view's optional world-space gather.
  */
 constexpr std::size_t maxEmitters = 48, maxOccluderTriangles = 384, maxOccluderMeshes = 48;
+
+/**
+ * @brief Total triangle capacity and leaf width when dense blockers use spatial partitions.
+ * @details Small draw packets retain their existing budget before dense draws are admitted.
+ */
+constexpr std::size_t kMaxVisibilityTriangles = 4096, kDenseLeafTriangles = 8;
+
+/**
+ * @brief Limit radiosity inputs while holding the total GPU source budget fixed.
+ */
+constexpr std::size_t maxDiffusePatches = 24;
 
 /**
  * @brief Lower and upper corners with the first triangle and inclusive count in W.
@@ -61,28 +80,110 @@ void PackVisibilityTree(std::span<OccluderBounds> leaves, std::vector<glm::vec4>
 
 /**
  * @brief Borrow a draw's shared Phong or PBR parameters when present.
- * @param draw Recorded draw item to encode.
+ * @param material Published camera material prior to world-space light extraction.
  */
-const MeshLitParameters* Surface(const Draw& draw) noexcept {
-    const auto* standard = draw.Material().Standard();
-    return standard ? static_cast<const MeshLitParameters*>(standard) : draw.Material().Phong();
+const MeshLitParameters* EmitterSurface(const MeshMaterial& material) noexcept {
+    const auto* standard = material.Standard();
+    return standard ? static_cast<const MeshLitParameters*>(standard) : material.Phong();
 }
 
 /**
- * @brief Identify draws whose triangles match the positions and coverage sent to the GPU.
- * @param draw Recorded draw item to encode.
- * @param surface Native presentation surface supplied by the host.
- * @return True when this draw can contribute rigid opaque emissive geometry.
+ * @brief Identify constant emissive radiance that the world-space gather can represent.
+ * @param material Material whose color must be writable to emit.
+ * @param surface Borrowed Phong or PBR parameters, or null for another shading model.
+ * @return Nonnegative finite RGB when the material can emit.
  */
-bool RigidOpaque(const Draw& draw, const MeshLitParameters* surface) noexcept {
+std::optional<glm::vec3> EmitterRadiance(
+    const MeshMaterial&      material,
+    const MeshLitParameters* surface) noexcept {
+    // Textured emissive radiance is evaluated by the screen-space gather.
+    if (!material.color_write_ || !surface || surface->emissive_map_) {
+        return std::nullopt;
+    }
+    const auto& color    = surface->emissive_;
+    const auto  radiance = glm::max(
+        glm::vec3{color.r_, color.g_, color.b_} * surface->emissive_intensity_, glm::vec3{0});
+    const auto intensity = std::max({radiance.r, radiance.g, radiance.b});
+    if (!(intensity > 0) || !std::isfinite(intensity)) {
+        return std::nullopt;
+    }
+    return radiance;
+}
+
+/**
+ * @brief Find any authored emitter in a subtree before evaluating camera visibility.
+ * @param node Scene item with optional mesh materials and children.
+ * @return True if the subtree must be kept eligible for world-space light extraction.
+ */
+bool HasEmissiveMaterial(const Object3D& node) noexcept {
+    const auto emits = [](const MeshMaterial& source) {
+        const auto& material = source.Published();
+        return EmitterRadiance(material, EmitterSurface(material)).has_value();
+    };
+    if (const auto* mesh = dynamic_cast<const Mesh*>(&node)) {
+        // A material array supplies the geometry's groups instead of the scalar material.
+        if (mesh->materials_.empty() ? emits(mesh->GetMaterial())
+                                     : std::ranges::any_of(mesh->materials_, emits)) {
+            return true;
+        }
+    }
+    // LOD selection may retain a level with its local visibility disabled. Traverse the
+    // authored tree conservatively and leave layer and visibility resolution to collection.
+    return std::ranges::any_of(node.Children(), [](const auto& child) {
+        return HasEmissiveMaterial(*child);
+    });
+}
+
+/**
+ * @brief Identify triangle draws with uniform opaque coverage for the world integral.
+ * @param draw Recorded draw item to encode.
+ * @param surface Lit material parameters, or null for the unlit path.
+ * @return True when the visibility approximation can use full triangles.
+ */
+bool OpaqueTriangles(const Draw& draw, const MeshLitParameters* surface) noexcept {
     const auto& unlit = draw.Material().unlit_;
     // A wireframe has no triangle area for world-space radiance or occlusion.
     return !draw.environment_background_ && draw.Topology() == PrimitiveTopology::TRIANGLES &&
            draw.geometry_->LocalBounds() &&
-           draw.Palette().empty() && draw.Morph().empty() &&
            (surface ? !surface->displacement_map_ && surface->alpha_test_ <= 0
                     : unlit.alpha_mode_ != MeshBasicOptions::AlphaMode::MASK ||
                           unlit.alpha_cutoff_ <= 0);
+}
+
+/**
+ * @brief Identify a surface that can act as a constant world-space radiator.
+ * @param draw Recorded triangle draw.
+ * @param surface Lit material parameters, or null for the unlit path.
+ * @return True when the triangle positions and material require no pose evaluation.
+ */
+bool RigidOpaque(const Draw& draw, const MeshLitParameters* surface) noexcept {
+    return draw.Palette().empty() && draw.Morph().empty() && OpaqueTriangles(draw, surface);
+}
+
+/**
+ * @brief Check whether complete triangles represent the depth coverage of a draw.
+ * @param draw Camera draw for an opaque, unmasked blocker.
+ * @return True when the draw can write its full depth coverage.
+ */
+bool HasOpaqueVisibilityCoverage(const Draw& draw) noexcept {
+    const auto& material = draw.Material();
+    return draw.DepthWrite() && !material.Transparent() && !material.Transmissive() &&
+           !draw.AlphaToCoverage() && !material.alpha_hash_;
+}
+
+/**
+ * @brief Admit posed geometry when its full triangles can block world-space rays.
+ * @param draw Recorded draw before camera-only pruning.
+ * @param rigid Whether the packet uses base positions.
+ * @return True for existing rigid blockers or deformed opaque depth-writing triangles.
+ */
+bool WorldOccluder(const Draw& draw, bool rigid) noexcept {
+    // Ordinary draws keep the existing admission rules. Posed draws must cover every sample
+    // represented by their triangles because the trace has no per-fragment coverage data.
+    if (!rigid && !HasOpaqueVisibilityCoverage(draw)) {
+        return false;
+    }
+    return OpaqueTriangles(draw, draw.Material().Surface());
 }
 
 /**
@@ -95,58 +196,248 @@ std::size_t TriangleCount(const Draw& draw) noexcept {
 }
 
 /**
- * @brief Transform the three corners of a triangle with the visible draw's model matrix.
+ * @brief Evaluate the current world-space position of one referenced vertex.
+ * @tparam Deformed Whether the draw carries active Morph or skin inputs.
+ * @param draw Immutable geometry, model matrix and recorded pose for the current packet.
+ * @param vertex Index into the original vertex stream.
+ * @param morphs Active positional target streams in shader order.
+ * @param palette Captured mesh-space joint transforms, or empty without a skin.
+ * @return Vertex position after the same deformation sequence as camera rasterization.
+ */
+template <bool Deformed>
+glm::vec3 WorldPosition(const Draw& draw, std::size_t vertex, const PositionMorphs& morphs,
+                        std::span<const Matrix> palette) {
+    const auto& p = draw.geometry_->Vertices()[vertex].position_;
+    glm::vec3 position{p.x_, p.y_, p.z_};
+    if constexpr (Deformed) {
+        for (const auto& [deltas, weight] : morphs) {
+            const auto& delta = deltas[vertex];
+            position += glm::vec3{delta.x_, delta.y_, delta.z_} * weight;
+        }
+        const auto skin = draw.geometry_->SkinVertices();
+        if (!palette.empty() && !skin.empty()) {
+            const auto& influence = skin[vertex];
+            Matrix      matrix{0};
+            // Collection validates all matrix lookups. Match the shader's blend order.
+            for (std::size_t lane = 0; lane < influence.weights_.size(); ++lane) {
+                matrix += palette[static_cast<std::size_t>(influence.joints_[lane])] *
+                          influence.weights_[lane];
+            }
+            position = glm::vec3{matrix * glm::vec4{position, 1}};
+        }
+    }
+    return glm::vec3{draw.model_ * glm::vec4{position, 1}};
+}
+
+/**
+ * @brief Apply the recorded morphs, then skinning, then the world transform at each corner.
+ * @tparam Deformed Whether to evaluate pose streams. Rigid draws use only their model matrix.
  * @param draw Recorded draw item to encode.
  * @param index Index of the selected item or resource.
+ * @param morphs Active positional target streams, in shader order.
+ * @param palette Captured mesh-space joint transforms, empty for an unskinned packet.
  * @return The three source vertices transformed into world space.
  */
-std::array<glm::vec3, 3> WorldTriangle(const Draw& draw, std::size_t index) {
-    const auto               vertices = draw.geometry_->Vertices();
+template <bool Deformed = false>
+std::array<glm::vec3, 3> WorldTriangle(
+    const Draw& draw, std::size_t index, const PositionMorphs& morphs = {},
+    std::span<const Matrix> palette = {}) {
     const auto               indices  = draw.geometry_->Indices();
     const auto               first    = draw.NativeRange().first_;
     std::array<glm::vec3, 3> points;
     for (std::size_t corner = 0; corner < points.size(); ++corner) {
-        const auto  offset = first + index * 3 + corner;
-        const auto& p      = vertices[indices.empty() ? offset : indices[offset]].position_;
-        points[corner]     = glm::vec3(draw.model_ * glm::vec4{p.x_, p.y_, p.z_, 1});
+        const auto offset = first + index * 3 + corner;
+        const auto vertex = indices.empty() ? offset : indices[offset];
+        points[corner] = WorldPosition<Deformed>(draw, vertex, morphs, palette);
     }
     return points;
+}
+
+/**
+ * @brief Test whether all three corners can safely contribute to a packed leaf.
+ * @param points Current world-space vertices after animation and placement.
+ * @return True when every coordinate is finite.
+ */
+bool IsFiniteTriangle(const std::array<glm::vec3, 3>& points) noexcept {
+    return std::ranges::all_of(points, [](const auto& point) {
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+    });
+}
+
+/**
+ * @brief Add complete dense draw ranges as small spatial leaves, using their current poses.
+ * @param opaque Draw list before camera-only pruning.
+ * @param partitions Owner of cached triangle order and compact vertex remaps.
+ * @param bounds Leaf bounds and triangle spans for the combined scene hierarchy.
+ * @param triangles World-space triangle corners appended in leaf order.
+ */
+void AppendDenseOccluders(std::span<const Draw> opaque, WorldOccluderPartitions& partitions,
+                          std::vector<OccluderBounds>& bounds, std::vector<glm::vec4>& triangles) {
+    std::vector<glm::vec3> projected;
+    for (std::size_t index = 0; index < opaque.size();) {
+        const auto& draw = opaque[index];
+        const auto count = TriangleCount(draw);
+        if (count <= maxOccluderTriangles || count > kMaxVisibilityTriangles - triangles.size() / 3 ||
+            !HasOpaqueVisibilityCoverage(draw) || !OpaqueTriangles(draw, draw.Material().Surface())) {
+            // Rejected rigid ranges share the same topology, size and coverage state.
+            index += RigidInstanceAdvance(draw, opaque.size() - index);
+            continue;
+        }
+
+        const auto [vertices, corners] = partitions.Access(draw);
+        const auto palette = draw.Palette();
+        const auto morphs = draw.Morph().empty() ? PositionMorphs{}
+                                               : DecodePositionMorphs(*draw.geometry_, draw.Morph());
+        const bool rigid = palette.empty() && morphs.empty();
+        projected.clear();
+        projected.reserve(vertices.size());
+        for (const auto vertex : vertices) {
+            // Dense indexed meshes commonly reference a corner from six neighboring triangles.
+            projected.push_back(rigid
+                ? WorldPosition<false>(draw, vertex, morphs, palette)
+                : WorldPosition<true>(draw, vertex, morphs, palette));
+        }
+
+        // The local partition controls only traversal order. Bounds come from the actual pose,
+        // and holes or concave geometry are still decided by the exact triangle intersection.
+        constexpr auto kCornersPerLeaf = kDenseLeafTriangles * 3;
+        for (std::size_t first = 0; first < corners.size(); first += kCornersPerLeaf) {
+            glm::vec3 low{std::numeric_limits<float>::infinity()};
+            glm::vec3 high = -low;
+            const auto begin = triangles.size() / 3;
+            const auto last  = std::min(corners.size(), first + kCornersPerLeaf);
+            for (std::size_t corner = first; corner < last; corner += 3) {
+                const std::array points{projected[corners[corner]], projected[corners[corner + 1]],
+                                        projected[corners[corner + 2]]};
+                if (!IsFiniteTriangle(points)) {
+                    continue;
+                }
+                for (const auto& point : points) {
+                    low  = glm::min(low, point);
+                    high = glm::max(high, point);
+                    triangles.emplace_back(point, 0);
+                }
+            }
+            const auto packedCount = triangles.size() / 3 - begin;
+            if (packedCount) {
+                bounds.push_back({glm::vec4{low, static_cast<float>(begin)},
+                                  glm::vec4{high, static_cast<float>(packedCount)}});
+            }
+        }
+        ++index;
+    }
+}
+
+/**
+ * @brief Resolve a rigid opaque draw's spatially constant diffuse reflectance.
+ * @param draw Recorded draw already admitted to the world-space visibility list.
+ * @return Linear Lambertian RGB when the material can be represented by one value.
+ */
+std::optional<glm::vec3> DiffuseReflectance(const Draw& draw) noexcept {
+    const auto& material = draw.Material();
+    const auto* standard = material.Standard();
+    const auto* surface = material.Surface();
+    // Mapped, translucent and deformed BRDFs remain on the screen-space path.
+    if ((!standard && !material.Lambert()) || !surface || !material.color_write_ ||
+        !draw.DepthWrite() || material.Transparent() || material.alpha_hash_ || material.map_ ||
+        surface->normal_map_ || surface->bump_map_ || !draw.geometry_->Colors().empty()) {
+        return std::nullopt;
+    }
+    glm::vec3 reflectance{material.color_.r_, material.color_.g_, material.color_.b_};
+    if (!std::isfinite(reflectance.r) || !std::isfinite(reflectance.g) ||
+        !std::isfinite(reflectance.b)) {
+        return std::nullopt;
+    }
+    reflectance = glm::clamp(reflectance, glm::vec3{0}, glm::vec3{1});
+    if (standard) {
+        // Keep the passive diffuse fraction of a constant dielectric/metal blend.
+        if (standard->metallic_roughness_map_ || standard->transmission_ != 0 ||
+            standard->alpha_map_ || standard->clearcoat_ != 0 ||
+            !std::isfinite(standard->metalness_) || !std::isfinite(standard->ior_) ||
+            !std::isfinite(standard->specular_intensity_) || standard->ior_ <= 0) {
+            return std::nullopt;
+        }
+        const float amplitude = 1 - 2 / (std::max(1.0f, standard->ior_) + 1);
+        const float f0 = amplitude * amplitude * std::clamp(standard->specular_intensity_, 0.0f, 1.0f);
+        reflectance *= (1 - std::clamp(standard->metalness_, 0.0f, 1.0f)) * (1 - f0);
+    }
+    if (glm::dot(reflectance, reflectance) == 0) {
+        return std::nullopt;
+    }
+    return reflectance;
 }
 
 }  // namespace
 
 /**
- * @brief Collect complete eligible emitters, then the rigid geometry used for visibility.
- * @param opaque Opaque draws used to build the visibility inputs.
+ * @brief Verify whether frustum exclusion could discard a useful world-space emitter or blocker.
+ * @param scene Source scene whose published surface materials determine possible emitters.
+ * @return True when the collector must keep off-camera triangles for indirect lighting.
  */
-EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
-    emitter_draws_.resize(opaque.size());
+bool MayHaveWorldEmitters(const Scene& scene) noexcept {
+    // The scene override can make any compatible primitive emissive even if it was authored
+    // with an unlit material. Check it before considering the original materials.
+    if (scene.override_material_) {
+        const auto& material = scene.override_material_->Published();
+        if (EmitterRadiance(material, EmitterSurface(material))) {
+            return true;
+        }
+    }
+    return HasEmissiveMaterial(scene);
+}
+
+/**
+ * @brief Detect a change to the GPU's emitter or visibility records before reprojection.
+ * @param previous World lighting retained by the previous frame, or null.
+ * @param current World lighting captured for the current frame, or null.
+ * @return True when both visible triangle and blocker inputs are unchanged.
+ */
+bool SameWorldLighting(const EmissiveLighting* previous, const EmissiveLighting* current) noexcept {
+    if (previous == current) {
+        return true;
+    }
+    if (!previous || !current) {
+        return false;
+    }
+    const auto oldRecords = previous->Packed();
+    const auto newRecords = current->Packed();
+    return oldRecords.size() == newRecords.size() &&
+           (oldRecords.empty() || std::memcmp(
+               oldRecords.data(), newRecords.data(), oldRecords.size_bytes()) == 0);
+}
+
+/**
+ * @brief Collect emitters and visibility geometry, then optionally solve extra diffuse bounces.
+ * @param opaque Opaque draws used to build the visibility inputs.
+ * @param partitions Per-compositor cache for dense triangle ranges.
+ * @param indirect Optional settings that bound the extra light paths retained in the frame.
+ */
+EmissiveLighting::EmissiveLighting(
+    std::span<const Draw> opaque, WorldOccluderPartitions& partitions,
+    const ScreenSpaceIndirectLightOptions* indirect) {
     std::vector<glm::vec4> emission;
     // Keep all triangles of each selected emitter together. Partially registering a mesh would
     // arbitrarily remove some of its light.
-    for (std::size_t index = 0; index < opaque.size(); ++index) {
-        const auto& draw    = opaque[index];
-        const auto* surface = Surface(draw);
-        // Masked color can still block visibility but must not seed indirect radiance.
-        if (!draw.Material().color_write_ || !surface || surface->emissive_map_ ||
+    for (std::size_t index = 0; index < opaque.size() && emission.size() / 4 < maxEmitters;) {
+        const auto& draw     = opaque[index];
+        const auto& material = draw.Material();
+        const auto* surface  = EmitterSurface(material);
+        const auto  radiance = EmitterRadiance(material, surface);
+        const auto count = TriangleCount(draw);
+        if (!radiance || count == 0 || count > maxEmitters - emission.size() / 4 ||
             !RigidOpaque(draw, surface)) {
-            continue;
-        }
-        const auto& color    = surface->emissive_;
-        const auto  radiance = glm::max(
-            glm::vec3{color.r_, color.g_, color.b_} * surface->emissive_intensity_, glm::vec3{0});
-        const auto intensity = std::max({radiance.r, radiance.g, radiance.b});
-        const auto count     = TriangleCount(draw);
-        if (!(intensity > 0) || !std::isfinite(intensity) || count == 0 ||
-            count > maxEmitters - emission.size() / 4) {
+            // A certified rigid range shares material, topology and pose eligibility. If its
+            // first member cannot enter the integral, none of its continuations can either.
+            index += RigidInstanceAdvance(draw, opaque.size() - index);
             continue;
         }
         const bool mirrored = glm::determinant(glm::mat3{draw.model_}) < 0;
+        const bool reverse = mirrored != (material.Side() == MaterialSide::BACK);
         const auto first    = emission.size();
         for (std::size_t triangle = 0; triangle < count; ++triangle) {
             auto points = WorldTriangle(draw, triangle);
             // Match the front-face winding used by the color pass under negative scale.
-            if (mirrored) {
+            if (reverse) {
                 std::swap(points[1], points[2]);
             }
             const auto normal    = glm::cross(points[1] - points[0], points[2] - points[0]);
@@ -154,42 +445,114 @@ EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
             if (!(magnitude > 0) || !std::isfinite(magnitude)) {
                 continue;
             }
-            emission.emplace_back(points[0], surface->double_sided_ ? 1.0f : 0.0f);
+            emission.emplace_back(points[0], material.DoubleSided() ? 1.0f : 0.0f);
             emission.emplace_back(points[1], 0);
             emission.emplace_back(points[2], 0);
-            emission.emplace_back(radiance, 0);
+            emission.emplace_back(*radiance, 0);
         }
-        emitter_draws_[index] = emission.size() != first;
+        if (emission.size() != first) {
+            emitter_draws_.push_back(index);
+        }
+        // Eligible placements can differ in world position or contain degenerate triangles.
+        // Advance individually so every accepted source uses its own geometry and budget.
+        ++index;
     }
     if (emission.empty()) {
         return;
     }
 
+    // Skip each radiance record when bounding the actual emitter vertices.
+    glm::vec3 minEmitter{emission.front()};
+    glm::vec3 maxEmitter{minEmitter};
+    for (std::size_t first = 0; first < emission.size(); first += 4) {
+        for (std::size_t vertex = first; vertex < first + 3; ++vertex) {
+            minEmitter = glm::min(minEmitter, glm::vec3{emission[vertex]});
+            maxEmitter = glm::max(maxEmitter, glm::vec3{emission[vertex]});
+        }
+    }
+    const auto maxPatches = indirect && indirect->world_diffuse_bounces_ > 1
+        ? std::min(maxDiffusePatches, maxEmitters - emission.size() / 4) : 0;
+    const float reach = maxPatches ? indirect->max_distance_ * (indirect->world_diffuse_bounces_ - 1) : 0;
+
     std::vector<OccluderBounds> bounds;
     std::vector<glm::vec4>      triangles;
-    // Group rigid blocker triangles by mesh bounds so the GPU skips entire groups when a ray misses
-    // their volume.
-    for (const auto& draw : opaque) {
-        const auto count = TriangleCount(draw);
-        if (!RigidOpaque(draw, draw.Material().Surface()) || count == 0 ||
-            count > maxOccluderTriangles - triangles.size() / 3 ||
-            bounds.size() == maxOccluderMeshes) {
+    std::vector<DiffusePatch>   patches;
+    patches.reserve(maxPatches);
+    // Only revisit draws after the first eligible size or after the small budget is exhausted.
+    std::size_t firstDense = opaque.size();
+    std::size_t index = 0;
+    // Bound each blocker with the actual world corners used by the visibility queries.
+    while (index < opaque.size() && bounds.size() < maxOccluderMeshes &&
+           triangles.size() / 3 < maxOccluderTriangles) {
+        const auto& draw    = opaque[index];
+        const auto  count   = TriangleCount(draw);
+        const auto  morph   = draw.Morph();
+        const auto  palette = draw.Palette();
+        const bool  rigid   = morph.empty() && palette.empty();
+        if (firstDense == opaque.size() && count > maxOccluderTriangles &&
+            count <= kMaxVisibilityTriangles) {
+            firstDense = index;
+        }
+        if (count == 0 || count > maxOccluderTriangles - triangles.size() / 3 ||
+            !WorldOccluder(draw, rigid)) {
+            // These eligibility checks are unchanged across a certified rigid range.
+            index += RigidInstanceAdvance(draw, opaque.size() - index);
             continue;
         }
         auto       minimum = glm::vec3{std::numeric_limits<float>::infinity()};
         auto       maximum = -minimum;
         const auto first   = triangles.size() / 3;
+        const auto side    = draw.Material().Side();
+        const auto faces   = side == MaterialSide::DOUBLE ? 2u : 1u;
+        const auto reflectance = rigid && count * faces <= maxPatches - patches.size()
+            ? DiffuseReflectance(draw) : std::nullopt;
+        const auto morphs = morph.empty() ? PositionMorphs{}
+                                         : DecodePositionMorphs(*draw.geometry_, morph);
+        const bool reverse = reflectance && ((glm::determinant(glm::mat3{draw.model_}) < 0) !=
+                                              (side == MaterialSide::BACK));
         for (std::size_t triangle = 0; triangle < count; ++triangle) {
-            for (const auto& point : WorldTriangle(draw, triangle)) {
+            auto points = rigid ? WorldTriangle(draw, triangle)
+                                : WorldTriangle<true>(draw, triangle, morphs, palette);
+            // Extreme pose weights can overflow. Never upload NaNs into the visibility tree.
+            if (!rigid && !IsFiniteTriangle(points)) {
+                continue;
+            }
+            for (const auto& point : points) {
                 minimum = glm::min(minimum, point);
                 maximum = glm::max(maximum, point);
                 triangles.emplace_back(point, 0);
             }
+            if (!reflectance) {
+                continue;
+            }
+            const auto center = (points[0] + points[1] + points[2]) / 3.0f;
+            const auto nearest = glm::clamp(center, minEmitter, maxEmitter);
+            if (glm::dot(center - nearest, center - nearest) >= reach * reach) {
+                continue;
+            }
+            if (reverse) {
+                std::swap(points[1], points[2]);
+            }
+            const auto normal = glm::cross(points[1] - points[0], points[2] - points[0]);
+            const float squared = glm::dot(normal, normal);
+            if (squared > 0 && std::isfinite(squared)) {
+                const auto direction = normal / std::sqrt(squared);
+                patches.push_back({points, direction, *reflectance});
+                if (side == MaterialSide::DOUBLE) {
+                    // Each side has independent incoming irradiance and outgoing radiance.
+                    std::swap(points[1], points[2]);
+                    patches.push_back({points, -direction, *reflectance});
+                }
+            }
         }
-        bounds.push_back(
-            {glm::vec4(minimum, static_cast<float>(first)),
-             glm::vec4(maximum, static_cast<float>(count))});
+        const auto packedCount = triangles.size() / 3 - first;
+        if (packedCount) {
+            bounds.push_back({glm::vec4(minimum, static_cast<float>(first)),
+                              glm::vec4(maximum, static_cast<float>(packedCount))});
+        }
+        ++index;
     }
+    AppendDenseOccluders(opaque.subspan(std::min(index, firstDense)), partitions, bounds, triangles);
     // Small scenes avoid the cost of building and visiting branch nodes. The same shader
     // consumes their flat leaves and the hierarchy used for larger visibility lists.
     std::vector<glm::vec4> nodes;
@@ -202,6 +565,19 @@ EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
             nodes.insert(nodes.end(), leaf.begin(), leaf.end());
         }
     }
+    if (!patches.empty()) {
+        const auto first = emission.size();
+        AppendDiffuseBounces(emission, patches, nodes, triangles, indirect->max_distance_,
+                             indirect->world_diffuse_bounces_);
+        // The fallback bounds must include lit relays as well as the authored sources.
+        for (std::size_t base = first; base < emission.size(); base += 4) {
+            for (std::size_t i = base; i < base + 3; ++i) {
+                minEmitter = glm::min(minEmitter, glm::vec3{emission[i]});
+                maxEmitter = glm::max(maxEmitter, glm::vec3{emission[i]});
+            }
+        }
+    }
+    bounds_ = {glm::vec4{minEmitter, 1}, glm::vec4{maxEmitter, 0}};
     // Triangle spans are relative to the triangle block, independent of the order of leaves.
     packed_.reserve(1 + emission.size() + nodes.size() + triangles.size());
     packed_.emplace_back(
@@ -209,6 +585,35 @@ EmissiveLighting::EmissiveLighting(std::span<const Draw> opaque) {
     packed_.insert(packed_.end(), emission.begin(), emission.end());
     packed_.insert(packed_.end(), nodes.begin(), nodes.end());
     packed_.insert(packed_.end(), triangles.begin(), triangles.end());
+}
+
+/**
+ * @brief Keep unaffected ranges available for batching after the emitter budget is applied.
+ * @param opaque Packets in the same order and depth-writing prefix used during extraction.
+ */
+void EmissiveLighting::MarkSources(std::span<Draw> opaque) const noexcept {
+    auto source = emitter_draws_.begin();
+    for (std::size_t first = 0; first < opaque.size() && source != emitter_draws_.end();) {
+        const auto end = first + RigidInstanceAdvance(opaque[first], opaque.size() - first);
+        if (*source < end) {
+            // A shared material can straddle the triangle budget. Retain the certified
+            // subranges between its sources without allowing a batch to cross a source.
+            do {
+                const auto index = *source++;
+                if (index != first) {
+                    opaque[first].rigid_instance_run_ = static_cast<unsigned>(index - first);
+                }
+                opaque[index].world_emitter_      = true;
+                opaque[index].rigid_instance_run_ = 0;
+                first                             = index + 1;
+            } while (source != emitter_draws_.end() && *source < end);
+
+            if (first < end) {
+                opaque[first].rigid_instance_run_ = static_cast<unsigned>(end - first);
+            }
+        }
+        first = end;
+    }
 }
 
 }  // namespace XOS::Nerion::Detail

@@ -62,6 +62,15 @@ const std::shared_ptr<const CubeTexture>& Environment::Background(
 }
 
 /**
+ * @brief Select an immutable atlas that can be sampled on the CPU.
+ * @param blurred Whether the caller needs prefiltered roughness bands.
+ * @return Texture retained by this environment, or an empty handle for live captures.
+ */
+const std::shared_ptr<const Texture>& Environment::RadianceAtlas(bool blurred) const noexcept {
+    return Background(std::numeric_limits<int>::max(), blurred)->Atlas();
+}
+
+/**
  * @brief Load an HDR panorama and bake its diffuse and reflection lighting.
  * @param path Local path to a Radiance HDR or sRGB-base Ultra HDR JPEG image.
  * @param resolution Maximum face detail and texture footprint policy.

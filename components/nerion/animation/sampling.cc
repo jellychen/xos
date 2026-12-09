@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace XOS::Nerion::Detail {
 namespace {
@@ -55,6 +56,24 @@ Value Hermite(Value left, Value right, Value outgoing, Value incoming, float t) 
 }
 
 }  // namespace
+
+/**
+ * @brief Check that every timestamp can be sampled without reading past a curve's keys.
+ * @param track Source timeline and interpolation rule, possibly with repeated timestamps.
+ * @param keyCount Total number of packed elements for the property.
+ * @param components Vector width, or one for packed transform keys.
+ * @throws std::invalid_argument For a malformed timeline or partial value group.
+ */
+void ValidateTrack(const AnimationTrack& track, std::size_t keyCount, std::size_t components) {
+    const auto groups = track.interpolation_ == AnimationTrack::Interpolation::CUBIC_SPLINE ? 3 : 1;
+    const auto stride = components * groups;
+    // Repeated timestamps still encode their incoming and outgoing values.
+    if (stride == 0 || keyCount % stride || keyCount / stride != track.times_.size() ||
+        !std::ranges::is_sorted(track.times_) ||
+        std::ranges::any_of(track.times_, [](float time) { return !std::isfinite(time); })) {
+        throw std::invalid_argument("Invalid animation track timestamps or key count");
+    }
+}
 
 /**
  * @brief Evaluate a track using its declared interpolation.

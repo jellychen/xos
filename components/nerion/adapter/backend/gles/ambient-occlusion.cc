@@ -373,10 +373,11 @@ void GlesAmbientOcclusion::ResolveIndirect(
 void GlesAmbientOcclusion::SetReflectionProgram(GLuint program, bool composite) {
     reflection_programs_[composite] = program;
     constexpr std::array images{
-        "sceneImage", "depthImage", "normalImage", "responseImage", "environmentImage", "previousImage"};
+        "sceneImage", "depthImage", "normalImage", "responseImage", "environmentImage",
+        "previousImage", "emitterImage"};
     constexpr std::array controls{
         "worldToClip", "clipToWorld", "camera", "environment", "trace", "weights",
-        "environmentBox[0]", "previousProjection", "previousEyeWeight", "eye"};
+        "environmentBox[0]", "previousProjection", "previousEyeWeight", "eye", "emitterBounds[0]"};
     api_.gl_use_program_(program);
     for (unsigned index = 0; index < images.size(); ++index) {
         api_.gl_uniform1i_(api_.gl_get_uniform_location_(program, images[index]), index);
@@ -423,6 +424,15 @@ void GlesAmbientOcclusion::ResolveReflections(
         api_.gl_bind_texture_(GL_TEXTURE_2D, images[index]);
     }
     const ScreenReflectionUniforms data{pass, lighting};
+    const auto& emitters = pass.screen_lighting_->reflection_emitters_;
+    api_.gl_active_texture_(GL_TEXTURE6);
+    api_.gl_bind_sampler_(6, 0);
+    if (emitters) {
+        UploadEmitters(emitters);
+    } else {
+        // The shader disables geometry reads, but the declared sampler still needs a safe input.
+        api_.gl_bind_texture_(GL_TEXTURE_2D, opaque);
+    }
     const auto draw = [&](const GlesRenderTarget& destination, GLuint input, bool composite) {
         // Keep native depth detached from the destination to avoid a framebuffer feedback loop.
         api_.gl_bind_framebuffer_(GL_FRAMEBUFFER, resolve_framebuffer_);
@@ -444,6 +454,7 @@ void GlesAmbientOcclusion::ResolveReflections(
         api_.gl_uniform_matrix4fv_(u[7], 1, GL_FALSE, glm::value_ptr(data.previous_projection_));
         api_.gl_uniform4fv_(u[8], 1, glm::value_ptr(data.previous_eye_weight_));
         api_.gl_uniform4fv_(u[9], 1, glm::value_ptr(data.eye_));
+        api_.gl_uniform4fv_(u[10], 2, glm::value_ptr(data.emitter_bounds_.front()));
         api_.gl_draw_arrays_(GL_TRIANGLES, 0, 3);
     };
     draw(atlas ? *atlas : target, history ? history : opaque, false);

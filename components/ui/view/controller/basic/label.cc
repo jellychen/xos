@@ -9,11 +9,14 @@
 #include "renderer/text/text-layout.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkString.h"
 #include "include/core/SkTypeface.h"
 #include "modules/skparagraph/include/FontCollection.h"
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
 #include "modules/skunicode/include/SkUnicode.h"
+
+#include <cmath>
 
 namespace XOS::UI {
 namespace {
@@ -30,7 +33,7 @@ constexpr float kNaturalTextWidth = 1048576.f;
  * @param text Initial UTF-8 label.
  */
 Label::Label(std::string_view text) : text_(text) {
-    font_.setSize(14);
+    font_.setSize(13);
 }
 
 /**
@@ -68,21 +71,28 @@ bool Label::SetAttribute(std::string_view name, std::string_view value) {
         }
         return true;
     }
-    if (name == "text-color") {
+    if (name == "text-overflow") {
+        if (value != "clip" && value != "ellipsis") {
+            return false;
+        }
+        SetTextEllipsis(value == "ellipsis");
+        return true;
+    }
+    if (name == "text-color" || name == "disabled-text-color") {
         if (auto color = Detail::ParseColor(value)) {
-            SetTextColor(*color);
+            if (name == "text-color") {
+                SetTextColor(*color);
+            } else {
+                disabled_text_color_ = *color;
+                Invalidate();
+            }
             return true;
         }
         return false;
     }
     if (name == "font-size") {
-        if (auto size = Detail::ParseNumber(value); size && *size > 0) {
-            auto font = font_;
-            font.setSize(*size);
-            SetFont(font);
-            return true;
-        }
-        return false;
+        const auto size = Detail::ParseNumber(value);
+        return size && SetFontSize(*size);
     }
     if (name == "text-align") {
         if (value == "left") {
@@ -135,12 +145,49 @@ void Label::SetFont(const SkFont& font) {
 }
 
 /**
+ * @brief Update the font's size and invalidate shaped text only when it changes.
+ * @param size Positive finite size in logical pixels.
+ * @return True when the size was accepted.
+ */
+bool Label::SetFontSize(float size) {
+    if (!std::isfinite(size) || size <= 0) {
+        return false;
+    }
+    if (size != font_.getSize()) {
+        auto font = font_;
+        font.setSize(size);
+        SetFont(font);
+    }
+    return true;
+}
+
+/**
+ * @brief Read the font size used by text layout.
+ * @return Logical pixels before device scaling.
+ */
+float Label::GetFontSize() const noexcept {
+    return font_.getSize();
+}
+
+/**
  * @brief Request a repaint in the new text color.
  * @param color New glyph color.
  */
 void Label::SetTextColor(SkColor color) noexcept {
     if (text_color_ != color) {
         text_color_ = color;
+        paragraph_.reset();
+        Invalidate();
+    }
+}
+
+/**
+ * @brief Rebuild the single-line display policy on the next paint.
+ * @param enabled True to indicate truncated content with an ellipsis.
+ */
+void Label::SetTextEllipsis(bool enabled) noexcept {
+    if (text_ellipsis_ != enabled) {
+        text_ellipsis_ = enabled;
         paragraph_.reset();
         Invalidate();
     }
@@ -190,7 +237,10 @@ void Label::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
  * @param centerHorizontally True to center the text advance.
  */
 void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizontally) const {
-    EnsureParagraph(wrap_ ? std::max(1.f, bounds.width()) : kNaturalTextWidth);
+    if (bounds.isEmpty()) {
+        return;
+    }
+    EnsureParagraph(wrap_ || text_ellipsis_ ? std::max(1.f, bounds.width()) : kNaturalTextWidth);
     if (!paragraph_) {
         return;
     }
@@ -215,9 +265,11 @@ void Label::DrawText(SkCanvas& canvas, const SkRect& bounds, bool centerHorizont
  */
 void Label::EnsureParagraph(float width) const {
     const auto direction = GetWritingDirection();
-    if (paragraph_direction_ != direction) {
+    const auto color     = IsEnabled() ? text_color_ : disabled_text_color_.value_or(text_color_);
+    if (paragraph_direction_ != direction || paragraph_color_ != color) {
         paragraph_.reset();
         paragraph_direction_ = direction;
+        paragraph_color_     = color;
     }
     if (paragraph_) {
         if (paragraph_width_ != width) {
@@ -231,7 +283,7 @@ void Label::EnsureParagraph(float width) const {
     }
     skia::textlayout::TextStyle textStyle;
     textStyle.setFontSize(font_.getSize());
-    textStyle.setColor(text_color_);
+    textStyle.setColor(color);
     if (auto face = font_.refTypeface()) {
         textStyle.setTypeface(face);
     }
@@ -246,6 +298,9 @@ void Label::EnsureParagraph(float width) const {
                                                            : skia::textlayout::TextAlign::kLeft);
     if (!wrap_) {
         style.setMaxLines(1);
+        if (text_ellipsis_) {
+            style.setEllipsis(SkString("\u2026"));
+        }
     }
     auto builder = skia::textlayout::ParagraphBuilder::make(
         style, Detail::GetTextFonts(), Detail::GetTextUnicode());

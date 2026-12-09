@@ -1,0 +1,73 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#if NXR_TRACE_NATIVE
+#extension GL_EXT_ray_query : require
+#endif
+
+struct TraceRay { vec4 origin; vec4 direction; };
+struct TraceHit { float distance; float u; float v; uint primitiveIndex; };
+
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer SceneData { uint sceneWords[]; };
+layout(std430, set = 0, binding = 1) buffer TileOutput { vec4 sums[]; };
+#if NXR_TRACE_WEBGPU
+layout(std140, set = 0, binding = 4)
+#else
+layout(push_constant)
+#endif
+uniform PathDispatch {
+    uvec4 frame;
+    uvec4 tile;
+    uvec4 sampling;
+} dispatch;
+
+#if NXR_TRACE_WEBGPU
+#define kPathTransmission ((dispatch.sampling.w & 2u) != 0u)
+#define kPathEnvironment ((dispatch.sampling.w & 4u) != 0u)
+#define kPathSky ((dispatch.sampling.w & 8u) != 0u)
+#define kPathRectLight ((dispatch.sampling.w & 16u) != 0u)
+#else
+layout(constant_id = 0) const bool kPathTransmission = true;
+layout(constant_id = 1) const bool kPathEnvironment = true;
+layout(constant_id = 2) const bool kPathSky = true;
+layout(constant_id = 3) const bool kPathRectLight = true;
+#endif
+
+#if NXR_TRACE_NATIVE
+layout(set = 0, binding = 2) uniform accelerationStructureEXT scene;
+#include "trace-native.glsl"
+#define PATH_QUERY(ray) QueryHardwareClosest(ray)
+#else
+struct TracePrimitive { vec4 a; vec4 b; vec4 c; };
+struct TraceNode { vec4 low; vec4 high; };
+
+layout(std430, set = 0, binding = 2) readonly buffer NodeBuffer { TraceNode nodes[]; };
+layout(std430, set = 0, binding = 3) readonly buffer TriangleBuffer { TracePrimitive primitives[]; };
+#include "trace-bvh.glsl"
+#define PATH_QUERY(ray) QueryClosest(ray, dispatch.tile.w)
+#endif
+
+#include "path-transport.glsl"
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= dispatch.tile.z) {
+        return;
+    }
+    uint pixel = dispatch.tile.x + index % dispatch.tile.y +
+                 (index / dispatch.tile.y) * dispatch.frame.x;
+    PathView view = PathLoadView();
+    vec4 sum = (dispatch.sampling.w & 1u) != 0u ? vec4(0) : sums[index];
+    uint pixelSeed = dispatch.frame.z ^ (pixel * 0x9e3779b9u);
+    uint lightOffset = PathPermute(pixelSeed ^ 0xa511e9b3u);
+    for (uint sampleIndex = 0u; sampleIndex < dispatch.sampling.y; ++sampleIndex) {
+        uint absoluteSample = dispatch.sampling.x + sampleIndex;
+        uint rng = pixelSeed ^ (absoluteSample * 0x85ebca6bu);
+        uint light = lightOffset ^ bitfieldReverse(absoluteSample);
+        float primaryLightSample = float(light >> 8u) * 5.960464477539063e-8f;
+        TraceRay ray = PathCameraRay(view, dispatch.frame.xy, pixel, rng);
+        sum += IntegrateVulkanPath(ray, dispatch.frame.w, dispatch.sampling.z, view,
+                                   primaryLightSample, rng);
+    }
+    sums[index] = sum;
+}

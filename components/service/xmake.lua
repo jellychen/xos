@@ -48,7 +48,7 @@ target("service")
     add_includedirs("..", "../..", {public = true})
     add_headerfiles("(service.h)", "(system-support.h)", {prefixdir = "service"})
     add_headerfiles("../../common/types/(system-support.h)", {prefixdir = "common/types"})
-    add_files("system-support.cc", "protocol/dns/dns-reply.cc", "protocol/http/http-request.cc",
+    add_files("system-support.cc", "listener-batch.cc", "protocol/dns/dns-reply.cc", "protocol/http/http-request.cc",
               "protocol/http/http-response.cc")
     if not native then
         add_files("backend/portable/unsupported.cc")

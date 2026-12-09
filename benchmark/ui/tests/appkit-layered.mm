@@ -72,10 +72,22 @@ bool CheckLayeredFrames(Application& app, const WindowOptions& options, RenderMo
             break;
         }
     }
-    const auto backing = native.contentView.layer;
+    const bool hasMaterial = options.backdrop_ != WindowBackdrop::NONE;
+    auto* effect = hasMaterial && [native.contentView isKindOfClass:NSVisualEffectView.class]
+                       ? static_cast<NSVisualEffectView*>(native.contentView) : nil;
+    if (window->GetBackdrop() != options.backdrop_ || (hasMaterial &&
+        (!effect || effect.blendingMode != NSVisualEffectBlendingModeBehindWindow ||
+         effect.state != NSVisualEffectStateFollowsWindowActiveState ||
+         effect.material != (options.backdrop_ == WindowBackdrop::SIDEBAR ?
+                                 NSVisualEffectMaterialSidebar : NSVisualEffectMaterialPopover)))) {
+        return false;
+    }
+    auto* foreground = effect ? effect.subviews.firstObject : native.contentView;
+    const auto backing = foreground.layer;
     if (!backing || native.alphaValue != 0 || native.opaque ||
         native.backgroundColor.alphaComponent != 0 || backing.opaque ||
-        (native.styleMask & NSWindowStyleMaskTitled)) {
+        static_cast<bool>(native.styleMask & NSWindowStyleMaskTitled) != !options.layered_ ||
+        native.firstResponder != foreground) {
         return false;
     }
     FrameSubmission frame;
@@ -116,20 +128,34 @@ bool CheckLayeredFrames(Application& app, const WindowOptions& options, RenderMo
     const auto revealDeadline  = Window::Clock::now() + 2s;
     while (native.alphaValue == 0 && Window::Clock::now() < revealDeadline && app.Pump(15ms)) {
     }
-    const bool initial = firstSubmission && native.alphaValue == 1;
+    const bool       initial = firstSubmission && native.alphaValue == 1;
+    WindowAppearance appearance;
+    window->SetAppearanceCallback([&](WindowAppearance value) { appearance = value; });
+    native.appearance             = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    const auto appearanceDeadline = Window::Clock::now() + 1s;
+    while (!appearance.dark_ && Window::Clock::now() < appearanceDeadline && app.Pump(15ms)) {
+    }
+    const bool followsDark   = appearance.dark_;
+    native.appearance        = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    const auto lightDeadline = Window::Clock::now() + 1s;
+    while (appearance.dark_ && Window::Clock::now() < lightDeadline && app.Pump(15ms)) {
+    }
+    const bool followsLight = !appearance.dark_;
+    window->SetAppearanceCallback({});
     [native setContentSize:NSMakeSize(240, 160)];
-    const bool resized = waitForSize(240, 160) && hasAlpha();
+    const bool resized = waitForSize(240, 160) && hasAlpha() &&
+                         (!effect || NSEqualRects(effect.bounds, foreground.frame));
     window->SetFrameSubmissionCallback({});
     window->Close();
-    if (!initial || !resized || !correctMode) {
+    if (!initial || !resized || !correctMode || !followsDark || !followsLight) {
         std::cerr << options.title_ << ": initial=" << initial << ", resized=" << resized
                   << ", first submission=" << firstSubmission << ", alpha=" << native.alphaValue
+                  << ", appearance=" << followsDark << "/" << followsLight
                   << ", selected renderer=" << correctMode << ", submissions=" << submissions
                   << '\n';
     }
-    return initial && resized && correctMode;
+    return initial && resized && correctMode && followsDark && followsLight;
 }
-
 }
 
 /**
@@ -155,6 +181,25 @@ bool CheckAppKitLayeredRenderers(Application& app) {
                     .height_  = 120,
                     .layered_ = true},
                    RenderMode::GPU);
+    }
+}
+
+/**
+ * @brief Exercise platform-owned materials with both Skia renderers and normal window chrome.
+ * @param app Native desktop session driving layout, input and submission.
+ * @return True when the materials survive appearance changes and resizing.
+ */
+bool CheckAppKitVisualEffects(Application& app) {
+    @autoreleasepool {
+        return CheckLayeredFrames(app, {.title_ = "NXR AppKit popover material",
+                                        .width_ = 180,
+                                        .height_ = 120,
+                                        .render_mode_ = RenderMode::CPU,
+                                        .backdrop_ = WindowBackdrop::TRANSIENT}, RenderMode::CPU) &&
+               CheckLayeredFrames(app, {.title_ = "NXR AppKit sidebar material",
+                                        .width_ = 180,
+                                        .height_ = 120,
+                                        .backdrop_ = WindowBackdrop::SIDEBAR}, RenderMode::GPU);
     }
 }
 

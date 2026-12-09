@@ -64,11 +64,20 @@ const Detail::ChildSpatialIndex* Element::ReadChildSpatialIndex(
     index->paint_ordinals_.resize(children.size());
     std::iota(index->paint_ordinals_.begin(), index->paint_ordinals_.end(), 0);
     for (const auto& child : children) {
-        if (child->HasTransform()) {
+        const bool transformed = child->HasTransform();
+        if (transformed) {
             index->transformed_ordinals_.push_back(static_cast<int>(bounds.size()));
         }
-        const bool shadow = child->decoration_ && SkColorGetA(child->decoration_->shadow_color_);
-        const auto region = shadow ? extent : child->GetTransformedBounds();
+        auto region = child->GetTransformedBounds();
+        if (child->decoration_ && child->decoration_->has_outer_shadows_) {
+            if (transformed) {
+                const auto local = SkRect::MakeWH(child->bounds_.width(), child->bounds_.height());
+                const auto outer = child->GetOuterShadowBounds(local);
+                region.join(child->GetParentTransform({}).mapRect(outer));
+            } else {
+                region.join(child->GetOuterShadowBounds(region));
+            }
+        }
         bounds.push_back(region.isFinite() ? region : extent);
     }
 

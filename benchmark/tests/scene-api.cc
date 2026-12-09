@@ -8,13 +8,20 @@
 #include "../../components/nerion/scene/mesh.h"
 #include "../../components/nerion/scene/primitives.h"
 #include "../../components/nerion/scene/group.h"
+#include "../../components/nerion/scene/lod.h"
+#include "../../components/nerion/renderable/sprite.h"
+#include "../../components/nerion/renderable/points.h"
 #include "../../components/nerion/scene/query/raycaster.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
 #include "../../components/nerion/scene/scene.h"
+#include "../../components/nerion/scene/scene-bounds.h"
 #include "../../components/nerion/renderable/instanced-mesh.h"
 #include "../../components/nerion/renderable/reflector.h"
 
 #include <array>
+#include <chrono>
+#include <algorithm>
+#include <string_view>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -33,6 +40,146 @@ void Expect(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
+}
+
+/**
+ * @brief Check that every world box corner projects inside the fitted lens and depth range.
+ * @param camera Camera after a successful fit.
+ * @param node Subtree fitted by the camera.
+ * @param aspect Width divided by height of the target.
+ * @param padding Requested projected margin factor.
+ */
+void VerifyFramedProjection(const Camera& camera, const Object3D& node, float aspect, float padding) {
+    const auto bounds = SceneBounds::From(node).value();
+    const auto [eye, direction, upHint] = camera.Pose();
+    const auto dot = [](Vec3 left, Vec3 right) {
+        return double(left.x_) * right.x_ + double(left.y_) * right.y_ + double(left.z_) * right.z_;
+    };
+    const auto unit = [&](Vec3 vector) {
+        const auto magnitude = std::sqrt(dot(vector, vector));
+        return Vec3{float(vector.x_ / magnitude), float(vector.y_ / magnitude),
+                    float(vector.z_ / magnitude)};
+    };
+    const auto cross = [](Vec3 a, Vec3 b) {
+        return Vec3{a.y_ * b.z_ - a.z_ * b.y_, a.z_ * b.x_ - a.x_ * b.z_,
+                    a.x_ * b.y_ - a.y_ * b.x_};
+    };
+    const auto forward = unit(direction);
+    const auto right   = unit(cross(forward, upHint));
+    const auto up      = cross(right, forward);
+    const auto [left, rightPlane, bottom, top] = camera.Bounds(aspect);
+    for (float x : {bounds.minimum_.x_, bounds.maximum_.x_}) {
+        for (float y : {bounds.minimum_.y_, bounds.maximum_.y_}) {
+            for (float z : {bounds.minimum_.z_, bounds.maximum_.z_}) {
+                const Vec3 relative{x - eye.x_, y - eye.y_, z - eye.z_};
+                const auto depth = dot(relative, forward);
+                Expect(depth > camera.NearPlane() && depth < camera.FarPlane(),
+                       "Fitted bounds cross the camera depth interval");
+                const auto factor = camera.IsOrthographic() ? 1.0 : camera.NearPlane() / depth;
+                const auto nx = 2 * (dot(relative, right) * factor - left) / (rightPlane - left) - 1;
+                const auto ny = 2 * (dot(relative, up) * factor - bottom) / (top - bottom) - 1;
+                Expect(std::abs(nx) <= 1 / padding + 0.002 && std::abs(ny) <= 1 / padding + 0.002,
+                       "Fitted bounds were outside the padded View");
+            }
+        }
+    }
+}
+
+/**
+ * @brief Exercise framing through both camera classes with actual scene hierarchies.
+ */
+void VerifyCameraFraming() {
+    Scene scene;
+    const auto parent = scene.CreateChild<Group>();
+    parent->position_.Set(22, -18, 13);
+    parent->rotation_.y_ = 0.26f;
+    const auto model = parent->CreateChild<Mesh>(Geometry::Box());
+    model->scale_.Set(30, 12, 4);
+    const auto hidden = parent->CreateChild<Mesh>(Geometry::Box());
+    hidden->position_.Set(-1000, 0, 0);
+    hidden->visible_ = false;
+
+    constexpr PixelSize portrait{300, 1000};
+    constexpr float padding = 1.15f;
+    PerspectiveCamera perspective;
+    perspective.position_.Set(2, 3, 4);
+    perspective.SetZoom(1.3f);
+    Expect(perspective.Frame(*parent, portrait, padding), "Perspective framing failed");
+    VerifyFramedProjection(perspective, *parent, 0.3f, padding);
+    Expect(perspective.Zoom() == 1.3f, "Perspective framing replaced the authored zoom");
+
+    // An off-center tile needs both a different distance and a lateral center adjustment.
+    perspective.SetFilmOffset(6);
+    perspective.SetViewOffset(2000, 1000, 360, 110, 640, 480);
+    Expect(perspective.Frame(*model, 4.0f / 3, padding), "Asymmetric perspective framing failed");
+    VerifyFramedProjection(perspective, *model, 4.0f / 3, padding);
+
+    OrthographicCamera orthographic{-9, 2, 3, -4};
+    orthographic.SetViewOffset(1500, 1000, 300, 80, 800, 500);
+    Expect(orthographic.Frame(*parent), "Orthographic framing failed");
+    VerifyFramedProjection(orthographic, *parent, 1, 1.1f);
+
+    // Styled glTF cameras can have a rotated, nonuniformly scaled parent.
+    const auto mount = scene.CreateChild<Group>();
+    mount->position_.Set(7, 4, -2);
+    mount->rotation_.Set(0.32f, -0.51f, 0.18f);
+    mount->scale_.Set(2, 0.7f, 3);
+    PerspectiveCamera mounted;
+    mounted.SetMount(mount);
+    Expect(mounted.Frame(*parent), "Mounted camera framing failed");
+    VerifyFramedProjection(mounted, *parent, 1, 1.1f);
+    Expect(mounted.Mount() == mount, "Framing detached the camera's mount");
+
+    // A model far smaller than the default near plane must still be visible after framing.
+    const auto tiny = scene.CreateChild<Mesh>(Geometry::Box());
+    tiny->scale_.Set(0.0002f, 0.0001f, 0.0003f);
+    PerspectiveCamera close;
+    close.position_.Set(0, 0, 0);
+    Expect(close.Frame(*tiny), "Framing a miniature with coincident eye and target failed");
+    VerifyFramedProjection(close, *tiny, 1, 1.1f);
+
+    const float priorNear = close.NearPlane();
+    const auto priorEye = close.position_;
+    const Group empty;
+    Expect(!close.Frame(empty) && !close.Frame(*tiny, PixelSize{0, 20}) &&
+               close.NearPlane() == priorNear && close.position_.z_ == priorEye.z_,
+           "Skipping an empty fit changed the camera");
+}
+
+/**
+ * @brief Verify Scene quality defaults and explicit Scene and View override precedence.
+ */
+void VerifyHighQualityRendering() {
+    Scene                   scene;
+    const PerspectiveCamera camera;
+    SceneView                inherited{scene, camera};
+    SceneView                local{scene, camera};
+    local.SetScreenSpaceReflections(std::nullopt);
+    scene.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    Expect(!scene.IsHighQualityRenderingEnabled() && !inherited.ScreenSpaceIndirectLight(),
+           "High quality must be opt-in");
+
+    scene.SetHighQualityRendering();
+    Expect(scene.IsHighQualityRenderingEnabled() && inherited.ScreenSpaceIndirectLight() &&
+               inherited.ScreenSpaceIndirectLight()->history_weight_ > 0 &&
+               inherited.ScreenSpaceReflections() &&
+               inherited.ScreenSpaceReflections()->history_weight_ > 0 &&
+               inherited.ScreenSpaceReflections()->prefilter_rough_reflections_,
+           "Enabling high quality must update existing Views with temporal lighting defaults");
+    Expect(!inherited.ScreenSpaceAmbientOcclusion() && !local.ScreenSpaceReflections(),
+           "The preset must honor explicit Scene and View disables");
+
+    scene.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{.strength_ = 0.5f});
+    scene.SetHighQualityRendering(false);
+    Expect(!inherited.ScreenSpaceReflections() && inherited.ScreenSpaceIndirectLight() &&
+               inherited.ScreenSpaceIndirectLight()->strength_ == 0.5f,
+           "Turning off the preset must retain authored lighting");
+
+    scene.ResetScreenSpaceLighting();
+    scene.SetHighQualityRendering(true);
+    Expect(inherited.ScreenSpaceAmbientOcclusion() && inherited.ScreenSpaceIndirectLight() &&
+               inherited.ScreenSpaceIndirectLight()->strength_ == 1 && !local.ScreenSpaceReflections(),
+           "Resetting Scene overrides must restore defaults while preserving local overrides");
 }
 
 /**
@@ -203,17 +350,149 @@ void VerifyRaycaster() {
     picker.Set({1.26f, 0.15f, -4}, {0, 0, 1});
     Expect(picker.IntersectObject(instances).empty(), "Front-face picking accepted the back side");
 
-    const Ray ray{{0, 0, 4}, {0, 0, -2}};
-    const Box3 box{{-1, -1, -1}, {1, 1, 1}};
-    const Sphere sphere{{0, 0, 0}, 1};
-    const Plane surfacePlane{{0, 0, 2}, 0};
-    const auto boxHit = ray.IntersectBox(box);
+    const Ray ray{
+        {0, 0,  4},
+        {0, 0, -2}
+    };
+    const Box3 box{
+        {-1, -1, -1},
+        { 1,  1,  1}
+    };
+    const Sphere sphere{
+        {0, 0, 0},
+        1
+    };
+    const Plane surfacePlane{
+        {0, 0, 2},
+        0
+    };
+    const auto boxHit    = ray.IntersectBox(box);
     const auto sphereHit = ray.IntersectSphere(sphere);
-    const auto planeHit = ray.IntersectPlane(surfacePlane);
-    Expect(box.ContainsPoint({0, 0, 0}) && sphere.ContainsPoint({0, 0, 0}) &&
-               boxHit && boxHit->z_ == 1 && sphereHit && std::abs(sphereHit->z_ - 1) < 1e-5 &&
-               planeHit && planeHit->z_ == 0 && ray.DistanceToPoint({2, 0, 0}) == 2,
-           "Standalone ray should intersect box, sphere and plane at their visible faces");
+    const auto planeHit  = ray.IntersectPlane(surfacePlane);
+    Expect(
+        box.ContainsPoint({0, 0, 0}) && sphere.ContainsPoint({0, 0, 0}) && boxHit &&
+            boxHit->z_ == 1 && sphereHit && std::abs(sphereHit->z_ - 1) < 1e-5 && planeHit &&
+            planeHit->z_ == 0 && ray.DistanceToPoint({2, 0, 0}) == 2,
+        "Standalone ray should intersect box, sphere and plane at their visible faces");
+}
+
+/**
+ * @brief Match the camera-facing sprite and pick only the selected LOD alternative.
+ */
+void VerifyCameraDependentPicking() {
+    Scene      scene;
+    const auto marker = std::make_shared<Sprite>();
+    marker->scale_.Set(1.5f, 0.75f, 1);
+    marker->center_             = {0, 0};
+    marker->material_.rotation_ = 1.57079632679f;
+    scene.AppendChild(marker);
+    OrthographicCamera camera{-2, 2, 2, -2};
+    camera.position_.z_ = 4;
+    Raycaster ray;
+    ray.SetFromCamera({-0.09375f, 0.1875f}, camera, 1);
+    const auto sprites = ray.IntersectObject(scene);
+    Expect(
+        sprites.size() == 1 && sprites[0].object_owner_ == marker && sprites[0].uv_ &&
+            std::abs(sprites[0].uv_->x_ - 0.25f) < 1e-6f &&
+            std::abs(sprites[0].uv_->y_ - 0.75f) < 1e-6f,
+        "Picking disagreed with the sprite anchor, scale or camera rotation");
+    ray.Set({-0.1875f, 0.375f, 4}, {0, 0, -1});
+    Expect(ray.IntersectObject(scene).empty(), "A sprite should require camera placement");
+    ray.SetCamera(camera);
+    Expect(
+        ray.IntersectObject(scene).size() == 1,
+        "An explicit camera did not restore Sprite picking");
+
+    Scene      world;
+    const auto lod   = std::make_shared<LOD>();
+    const auto shape = std::make_shared<PlaneGeometry>();
+    const auto near  = std::make_shared<Mesh>(shape);
+    const auto far   = std::make_shared<Mesh>(shape);
+    lod->AddLevel(near, 0).AddLevel(far, 6);
+    world.AppendChild(lod);
+    ray.SetFromCamera({0.071f, -0.053f}, camera);
+    auto hits = ray.IntersectObject(world);
+    Expect(hits.size() == 1 && hits[0].object_owner_ == near, "Near pick selected the wrong LOD");
+    camera.position_.z_ = 8;
+    ray.SetFromCamera({0.071f, -0.053f}, camera);
+    hits = ray.IntersectObject(world);
+    Expect(hits.size() == 1 && hits[0].object_owner_ == far, "Far pick selected the wrong LOD");
+    lod->auto_update_ = false;
+    lod->SetLevel(0);
+    hits = ray.IntersectObject(world);
+    Expect(hits.size() == 1 && hits[0].object_owner_ == near, "Pick ignored the manual LOD level");
+}
+
+/**
+ * @brief Check merge order across multiple worker chunks while many point candidates miss.
+ */
+void VerifyPickingChunkOrder() {
+    Scene                    scene;
+    std::vector<PointVertex> points(
+        17000,
+        PointVertex{
+            {3, 0, 0}
+    });
+    points[1].position_     = {0.05f, 0, 0};
+    points[8195].position_  = {-0.05f, 0, 0};
+    points[16924].position_ = {0, 0, 1};
+    const auto cloud = std::make_shared<Points>(std::make_shared<Geometry>(std::move(points)));
+    scene.AppendChild(cloud);
+    Raycaster ray{
+        {0, 0,  4},
+        {0, 0, -1}
+    };
+    ray.point_threshold_ = 0.1;
+    const auto hits      = ray.IntersectObject(scene);
+    Expect(
+        hits.size() == 3 && hits[0].index_ == 16924 && hits[1].index_ == 1 &&
+            hits[2].index_ == 8195 && hits[1].object_owner_ == cloud,
+        "Dense point picking lost nearest order or authored order for equal distances");
+
+    Scene      placements;
+    const auto mesh = std::make_shared<InstancedMesh>(
+        std::make_shared<PlaneGeometry>(), MeshBasicMaterial{}, 512);
+    std::vector<Vec3> translations(512, {2, 0, 0});
+    translations[255] = {0, 0, 0};
+    translations[511] = {0, 0, 1};
+    mesh->SetTranslations(translations);
+    placements.AppendChild(mesh);
+    ray.Set({0.123f, 0.037f, 4}, {0, 0, -1});
+    const auto slots = ray.IntersectObject(placements);
+    Expect(
+        slots.size() == 2 && slots[0].instance_id_ == 511 && slots[1].instance_id_ == 255,
+        "Parallel instance picking missed an active slot or changed the sorted result");
+}
+
+/**
+ * @brief Time repeatable scene picks on a dense mesh, reporting a result checksum and median.
+ */
+void BenchmarkRaycaster() {
+    Scene              scene;
+    constexpr unsigned kCells = 512;
+    const auto mesh = std::make_shared<Mesh>(std::make_shared<PlaneGeometry>(4, 4, kCells, kCells));
+    scene.AppendChild(mesh);
+    OrthographicCamera camera{-2, 2, 2, -2};
+    camera.position_.z_ = 4;
+    Raycaster              ray;
+    std::array<double, 35> milliseconds{};
+    std::uint64_t          checksum = 0;
+    for (std::size_t i = 0; i < milliseconds.size() + 5; ++i) {
+        const auto x = -0.8f + float((i * 1237 + 11) % 1601) * 0.001f;
+        const auto y = -0.8f + float((i * 3511 + 23) % 1597) * 0.001f;
+        ray.SetFromCamera({x, y}, camera);
+        const auto start   = std::chrono::steady_clock::now();
+        const auto hits    = ray.IntersectObject(scene);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        Expect(hits.size() == 1 && hits[0].face_index_, "Benchmark ray missed its surface");
+        checksum = checksum * 1099511628211u + *hits[0].face_index_;
+        if (i >= 5) {
+            milliseconds[i - 5] = std::chrono::duration<double, std::milli>{elapsed}.count();
+        }
+    }
+    std::ranges::sort(milliseconds);
+    std::cout << 2 * kCells * kCells << " triangles, p50 " << milliseconds[milliseconds.size() / 2]
+              << " ms, checksum " << checksum << '\n';
 }
 
 /**
@@ -533,13 +812,23 @@ void VerifyBorrowedView() {
 
 /**
  * @brief Run the scene ownership checks without initializing a graphics backend.
+ * @param argc Number of arguments including executable name.
+ * @param argv Optional --raycast-bench for dense scene timing.
  * @return Zero when all checks pass, or one on the first failure.
  */
-int main() {
+int main(int argc, const char* argv[]) {
     try {
+        if (argc == 2 && std::string_view{argv[1]} == "--raycast-bench") {
+            BenchmarkRaycaster();
+            return 0;
+        }
         VerifyChildLifetime();
+        VerifyCameraFraming();
+        VerifyHighQualityRendering();
         VerifyDomTrees();
         VerifyRaycaster();
+        VerifyCameraDependentPicking();
+        VerifyPickingChunkOrder();
         VerifyVersionedData();
         VerifyMeshEditing();
         VerifyGeometryAttributes();

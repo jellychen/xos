@@ -12,6 +12,7 @@
 #import <CoreVideo/CoreVideo.h>
 
 @class NSWindow;
+@class NSView;
 @class NSCursor;
 @class NSScreen;
 @class CADisplayLink;
@@ -85,6 +86,11 @@ public:
      * @brief Make the new native client size or backing scale eligible for rendering.
      */
     void OnGeometryChanged() noexcept;
+
+    /**
+     * @brief Resolve appearance and accent from the AppKit content view.
+     */
+    void OnAppearanceChanged() noexcept;
 
     /**
      * @brief Retire the display-scoped clock when the window moves to another screen.
@@ -292,6 +298,16 @@ private:
      * @brief Strong reference to the managed AppKit window.
      */
     NSWindow* window_ = nullptr;
+
+    /**
+     * @brief Layer-backed Skia and input view, above the optional native material.
+     */
+    NSView* content_view_ = nullptr;
+
+    /**
+     * @brief Application-local input monitor installed while this window is modal-blocked.
+     */
+    id modal_input_monitor_ = nil;
 
     /**
      * @brief True while AppKit is updating the backing layer.

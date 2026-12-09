@@ -104,40 +104,55 @@ float3 NxrStableReflection(NXR_REFLECTION_ATLAS_PARAMETER float3 current, float 
     return mix(current, stable, min(gathered.a, 1.0) * previousEyeWeight.w);
 }
 
+float4 NxrReflectionResolveTap(NXR_REFLECTION_COMPOSITE_PARAMETERS int2 candidate, int2 size,
+    int2 extent, int stride, float3 normal, float3 relative, float roughness, float3 response,
+    float weight) {
+    float4 guide = NXR_REFLECTION_ATLAS(candidate + int2(size.x, 0), size);
+    weight *= NxrReflectionSimilarity(normal, relative, guide);
+    if (weight <= 0.0) {
+        return float4(0.0);
+    }
+    int2 source = NxrReflectionGuidePixel(candidate, extent, stride);
+    float roughnessGap = abs(roughness - abs(NXR_REFLECTION_SURFACE(source, extent).w));
+    float responseGap = NxrReflectionPeak(abs(response - NXR_REFLECTION_RESPONSE(source, extent)));
+    weight *= (1.0 - smoothstep(0.035, 0.14, roughnessGap)) *
+        (1.0 - smoothstep(0.025, 0.15, responseGap));
+    return float4(NXR_REFLECTION_ATLAS(candidate, size).rgb, 1.0) * weight;
+}
+
 float3 NxrReconstructReflection(NXR_REFLECTION_COMPOSITE_PARAMETERS int2 pixel, int2 extent,
-    int stride, float3 position, float3 normal, float3 eye, float roughness, float3 response) {
+    int stride, float3 position, float3 normal, float3 eye, float roughness, float3 response,
+    bool prefilterRoughReflections) {
     int2 size = NxrReflectionGrid(extent, stride);
-    if (stride == 1) {
+    // Grow a single footprint from bilinear to a 3x3 tent. Smooth receivers retain the usual
+    // two-by-two reconstruction, or a single exact sample at full resolution.
+    float spread = prefilterRoughReflections ? smoothstep(0.20, 0.42, roughness) : 0.0;
+    bool broad = spread > 0.0;
+    if (stride == 1 && !broad) {
         return NXR_REFLECTION_ATLAS(pixel, size).rgb;
     }
+    float3 relative = position - eye;
     float2 coordinate = (float2(pixel) - float(stride / 2)) / float(stride);
-    int2 first = int2(floor(coordinate));
-    float2 fraction = fract(coordinate);
+    int taps = broad ? 3 : 2;
+    int2 first = int2(floor(coordinate + (broad ? 0.5 : 0.0))) - int2(broad ? 1 : 0);
+    float inverseRadius = 1.0 / (1.0 + 0.5 * spread);
     float4 gathered = float4(0.0);
-    // Bilateral reconstruction keeps the reflected correction on the receiving surface while
-    // treating matching samples that missed the ray as zero reflection.
-    for (int y = 0; y < 2; ++y) {
-        for (int x = 0; x < 2; ++x) {
-            float weight = (x == 0 ? 1.0 - fraction.x : fraction.x) *
-                (y == 0 ? 1.0 - fraction.y : fraction.y);
-            if (weight <= 0.0) {
-                continue;
-            }
-            int2 candidate = clamp(first + int2(x, y), int2(0), size - 1);
-            float4 guide = NXR_REFLECTION_ATLAS(candidate + int2(size.x, 0), size);
-            weight *= NxrReflectionSimilarity(normal, position - eye, guide);
+    // Keep neighbors contiguous to avoid repeating a reflected silhouette. A compatible miss
+    // carries zero correction so the lobe can transition smoothly back to the environment.
+    for (int y = 0; y < taps; ++y) {
+        for (int x = 0; x < taps; ++x) {
+            int2 candidate = first + int2(x, y);
+            float2 tent = max(1.0 - abs(float2(candidate) - coordinate) * inverseRadius,
+                float2(0.0));
+            float weight = tent.x * tent.y;
             if (weight > 0.0) {
-                int2 source = NxrReflectionGuidePixel(candidate, extent, stride);
-                float roughnessGap = abs(roughness - abs(NXR_REFLECTION_SURFACE(source, extent).w));
-                float responseGap = NxrReflectionPeak(
-                    abs(response - NXR_REFLECTION_RESPONSE(source, extent)));
-                weight *= (1.0 - smoothstep(0.035, 0.14, roughnessGap)) *
-                    (1.0 - smoothstep(0.025, 0.15, responseGap));
-                gathered += float4(NXR_REFLECTION_ATLAS(candidate, size).rgb, 1.0) * weight;
+                candidate = clamp(candidate, int2(0), size - 1);
+                gathered += NxrReflectionResolveTap(NXR_REFLECTION_COMPOSITE_ARGUMENTS
+                    candidate, size, extent, stride, normal, relative, roughness, response, weight);
             }
         }
     }
-    // Fade a very weak footprint instead of magnifying one distant matching sample.
+    // Fade a weak footprint instead of magnifying a lone compatible sample at an edge.
     return gathered.rgb / max(gathered.a, 0.15);
 }
 )shader";
@@ -150,6 +165,7 @@ inline constexpr auto glslReflectionHistoryInputs = R"glsl(
 #define float4x4 mat4
 #define NXR_REFLECTION_ATLAS_PARAMETER
 #define NXR_REFLECTION_COMPOSITE_PARAMETERS
+#define NXR_REFLECTION_COMPOSITE_ARGUMENTS
 #define NXR_REFLECTION_ATLAS(p, size) texelFetch(previousImage, NativePixel(p, size), 0)
 #define NXR_REFLECTION_SURFACE(p, size) texelFetch(normalImage, NativePixel(p, size), 0)
 #define NXR_REFLECTION_RESPONSE(p, size) NxrScreenSpecular(texelFetch(responseImage, NativePixel(p, size), 0))

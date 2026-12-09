@@ -38,6 +38,36 @@
 #include <wayland-cursor.h>
 
 namespace XOS::UI::Detail {
+namespace {
+
+/**
+ * @brief Preserve cursor semantics with Xcursor themes that predate CSS cursor names.
+ * @param shape Portable cursor requested by the active control.
+ * @return Traditional theme alias, or the standard arrow.
+ */
+const char* LegacyCursorName(CursorKind shape) noexcept {
+    switch (shape) {
+    case CursorKind::TEXT:
+    case CursorKind::VERTICAL_TEXT: return "xterm";
+    case CursorKind::POINTER:       return "hand2";
+    case CursorKind::GRAB:          return "openhand";
+    case CursorKind::GRABBING:      return "closedhand";
+    case CursorKind::CELL:
+    case CursorKind::CROSSHAIR:     return "crosshair";
+    case CursorKind::E_RESIZE:
+    case CursorKind::W_RESIZE:
+    case CursorKind::EW_RESIZE:
+    case CursorKind::COL_RESIZE:    return "sb_h_double_arrow";
+    case CursorKind::N_RESIZE:
+    case CursorKind::S_RESIZE:
+    case CursorKind::NS_RESIZE:
+    case CursorKind::ROW_RESIZE:    return "sb_v_double_arrow";
+    case CursorKind::WAIT:          return "watch";
+    default:                       return "left_ptr";
+    }
+}
+
+}
 
 /**
  * @brief Tracks the first advertised pointer seat and its focused surface.
@@ -280,11 +310,10 @@ struct PointerState {
                                          : GetCursorKeyword(cursor.shape_).data();
             auto*      themeCursor = wl_cursor_theme_get_cursor(cursor_theme_, name);
             if (!themeCursor) {
-                const auto legacy = cursor.shape_ == CursorKind::TEXT      ? "xterm"
-                                    : cursor.shape_ == CursorKind::POINTER ? "hand2"
-                                    : cursor.shape_ == CursorKind::WAIT    ? "watch"
-                                                                           : "left_ptr";
-                themeCursor       = wl_cursor_theme_get_cursor(cursor_theme_, legacy);
+                themeCursor = wl_cursor_theme_get_cursor(cursor_theme_, LegacyCursorName(cursor.shape_));
+            }
+            if (!themeCursor) {
+                themeCursor = wl_cursor_theme_get_cursor(cursor_theme_, "left_ptr");
             }
             if (themeCursor && themeCursor->image_count > 0) {
                 auto* image = themeCursor->images[0];
@@ -621,6 +650,7 @@ WaylandConnection::~WaylandConnection() {
     }
     XdgShell::Destroy(decoration_manager_);
     XdgShell::Destroy(activation_manager_);
+    XdgShell::Destroy(dialog_manager_);
     WaylandScaling::Destroy(fractional_scale_manager_);
     WaylandScaling::Destroy(viewporter_);
     XdgShell::Destroy(shell_);
@@ -970,6 +1000,10 @@ void WaylandConnection::OnGlobal(
         self.activation_manager_ =
             static_cast<wl_proxy*>(wl_registry_bind(registry, id, &XdgActivation::kInterface, 1));
         self.activation_manager_id_ = id;
+    } else if (name == XdgShell::kDialogManagerInterface.name && !self.dialog_manager_) {
+        self.dialog_manager_ = static_cast<wl_proxy*>(
+            wl_registry_bind(registry, id, &XdgShell::kDialogManagerInterface, 1));
+        self.dialog_manager_id_ = id;
     } else if (name == wl_data_device_manager_interface.name) {
         self.clipboard_->Bind(registry, id, version);
     } else if (name == "zwp_text_input_manager_v3") {
@@ -1059,6 +1093,10 @@ void WaylandConnection::OnRemove(void* data, wl_registry* registry, std::uint32_
     if (self.activation_manager_id_ == id) {
         XdgShell::Destroy(std::exchange(self.activation_manager_, nullptr));
         self.activation_manager_id_ = 0;
+    }
+    if (self.dialog_manager_id_ == id) {
+        XdgShell::Destroy(std::exchange(self.dialog_manager_, nullptr));
+        self.dialog_manager_id_ = 0;
     }
     // Removing the managers leaves previously created per-surface objects active.
     if (self.fractional_scale_manager_id_ == id) {

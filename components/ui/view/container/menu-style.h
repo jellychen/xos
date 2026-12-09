@@ -7,8 +7,11 @@
 #define NXR_UI_VIEW_CONTAINER_MENU_STYLE_H
 
 #include "platform/render-mode.h"
+#include "platform/window-appearance.h"
 
 #include "include/core/SkColor.h"
+
+#include <chrono>
 
 namespace XOS::UI {
 
@@ -55,6 +58,38 @@ struct MenuStyle {
      * @brief Renderer requested by each independent menu window.
      */
     RenderMode render_mode_ = RenderMode::CPU;
+
+    /**
+     * @brief Leading checkmark and other selection indicators.
+     */
+    SkColor accent_ = 0xFF244C81;
+
+    /**
+     * @brief Whether the popup entrance and row hover use short visual transitions.
+     */
+    bool animate_ = true;
+
+    /**
+     * @brief Clearance for the first menu in logical pixels, from zero to 64.
+     */
+    float gap_ = 0;
+
+    /**
+     * @brief Hover dwell before switching submenu branches. Zero switches immediately.
+     */
+    std::chrono::milliseconds submenu_delay_{140};
+
+    /**
+     * @brief Caption size for every menu level in logical pixels.
+     */
+    float font_size_ = 13;
+
+    /**
+     * @brief Resolve a compact palette for the current native appearance.
+     * @param appearance Effective appearance of the owning window.
+     * @return Menu colors and logical dimensions.
+     */
+    [[nodiscard]] static MenuStyle FromAppearance(WindowAppearance appearance) noexcept;
 };
 
 }

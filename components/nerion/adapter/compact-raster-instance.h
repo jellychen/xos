@@ -1,6 +1,6 @@
 /**
  * @file compact-raster-instance.h
- * @brief Shared-basis vertex input for compatible rigid instance runs.
+ * @brief Shared-basis vertex input for compatible triangle instance runs.
  */
 
 #ifndef NXR_ADAPTER_COMPACT_RASTER_INSTANCE_H
@@ -30,12 +30,14 @@ struct CompactRasterInstance {
     glm::vec4 clip_origin_;
 
     /**
-     * @brief Fourth column of the local-to-world matrix.
+     * @brief World-space origin, with the first Morph record bit-packed in W.
+     * @details The shader restores the affine W of one before building the model matrix.
      */
     glm::vec4 model_origin_;
 
     /**
-     * @brief Authored linear RGB multiplied by the placement's color.
+     * @brief Linear RGB multiplied by the placement's color, with Morph count in W.
+     * @details Opacity remains in the material, so the shader restores a tint alpha of one.
      */
     glm::vec4 tint_;
 };
@@ -43,7 +45,7 @@ struct CompactRasterInstance {
 static_assert(sizeof(CompactRasterInstance) == 3 * sizeof(glm::vec4));
 
 /**
- * @brief Verify the shared basis and absence of per-placement deformation for a native batch.
+ * @brief Verify that placements share matrix bases and use affine model origins.
  * @param placements Consecutive compatible draws accepted by the raster batch planner.
  * @pre The batch contains at least one placement.
  * @return True when the first placement can supply every clip, model and normal basis.
@@ -54,8 +56,9 @@ static_assert(sizeof(CompactRasterInstance) == 3 * sizeof(glm::vec4));
         const auto& draw = placements[index];
         // Culling can split one mesh into certified ranges or leave individual packets.
         // Compare the first packet of a range before skipping its verified continuation.
-        if (draw.pose_ || (index != 0 && (!SameMatrixBasis(draw.model_, first.model_) ||
-                                          !SameMatrixBasis(draw.transform_, first.transform_)))) {
+        if (draw.model_[3].w != 1 ||
+            (index != 0 && (!SameMatrixBasis(draw.model_, first.model_) ||
+                            !SameMatrixBasis(draw.transform_, first.transform_)))) {
             return false;
         }
         index += RigidInstanceAdvance(draw, placements.size() - index);
@@ -65,7 +68,7 @@ static_assert(sizeof(CompactRasterInstance) == 3 * sizeof(glm::vec4));
 
 /**
  * @brief Extract the exact columns shared by the placements in a certified batch.
- * @param draw Any packet from that common-basis run, with no per-placement deformation.
+ * @param draw Any packet from that common-basis run.
  * @return Shader records in clip, model, normal order.
  */
 [[nodiscard]] inline RasterInstanceBasis MakeRasterInstanceBasis(const Draw& draw) noexcept {
@@ -86,12 +89,17 @@ static_assert(sizeof(CompactRasterInstance) == 3 * sizeof(glm::vec4));
 /**
  * @brief Pack one native placement without repeating its shared bases.
  * @param draw Immutable placement whose matrices agree with the batch basis.
- * @return Exact clip origin, model origin and linear per-instance tint.
+ * @param morphFirst First active record in the backend's bound influence storage.
+ * @return Exact origins and RGB with the packed offset and count for this pose.
  */
-[[nodiscard]] inline CompactRasterInstance PackCompactRasterInstance(const Draw& draw) noexcept {
-    const auto rgb = draw.MaterialColor();
+[[nodiscard]] inline CompactRasterInstance PackCompactRasterInstance(
+    const Draw& draw, std::uint32_t morphFirst = 0) noexcept {
+    const auto rgb   = draw.MaterialColor();
+    const auto count = static_cast<std::uint32_t>(draw.Morph().size());
     return {
-        draw.transform_[3], draw.model_[3], {rgb.r_, rgb.g_, rgb.b_, 1}
+        draw.transform_[3],
+        {glm::vec3{draw.model_[3]}, std::bit_cast<float>(count ? morphFirst : 0u)},
+        {rgb.r_, rgb.g_, rgb.b_, std::bit_cast<float>(count)}
     };
 }
 
@@ -99,25 +107,29 @@ static_assert(sizeof(CompactRasterInstance) == 3 * sizeof(glm::vec4));
  * @brief Write compact placement slots, preserving unchanged vectors in a resident prefix.
  * @param draws Batch verified by HasCompactInstanceBasis().
  * @param records Writable storage for exactly one compact record per draw.
+ * @param morph Destination for the batch's independently addressed influences.
  * @param initialized Number of previously uploaded slots in the destination prefix.
- * @return Bytes changed in the placement stream, excluding the separate constant basis.
+ * @return Active influences and bytes changed in the placement stream.
  */
-[[nodiscard]] std::size_t PackCompactRasterInstanceBatch(
+[[nodiscard]] RasterInstanceUpload PackCompactRasterInstanceBatch(
     std::span<const Draw> draws,
     std::span<std::byte>  records,
+    std::span<glm::uvec4> morph,
     std::size_t           initialized);
 
 /**
  * @brief Pack compact records as rows with separate clip and attribute bands.
  * @param draws Batch verified by HasCompactInstanceBasis().
  * @param rows Writable storage for complete rows, including unused padding at the end.
+ * @param morph Destination for the batch's independently addressed influences.
  * @param rowWidth Nonzero power-of-two count of placements per row.
  * @param initialized Count of occupied slots with previously uploaded contents.
- * @return Clip and attribute dirty intervals in draw order.
+ * @return Active influences and clip and attribute dirty intervals in draw order.
  */
 [[nodiscard]] RasterInstanceUpload PackCompactRasterInstanceRows(
     std::span<const Draw> draws,
     std::span<std::byte>  rows,
+    std::span<glm::uvec4> morph,
     std::size_t           rowWidth,
     std::size_t           initialized);
 

@@ -307,9 +307,12 @@ int ShowEditor(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--snapshot") {
         return WriteProof(*root, kWidth, kHeight, 2, argv[2], {}, {}, 0);
     }
-    if (argc == 3 && std::string_view(argv[1]) == "--snapshot-color") {
-        const auto picker = ColorPickerWindow::CreateContent(0xCB326F96);
-        const auto size   = ColorPickerWindow::GetContentSize();
+    if (argc == 3 && (std::string_view(argv[1]) == "--snapshot-color" ||
+                      std::string_view(argv[1]) == "--snapshot-color-dark")) {
+        const bool dark   = std::string_view(argv[1]) == "--snapshot-color-dark";
+        const auto picker = ColorPickerWindow::CreateContent(
+            0xCB326F96, {}, {}, {.dark_ = dark, .accent_ = dark ? 0xFF5FA4FF : 0xFF1768D1});
+        const auto size = ColorPickerWindow::GetContentSize();
         return picker ? WriteProof(*picker, size.width(), size.height(), 2, argv[2], {}, {}, 0) : 1;
     }
     app = Application::Create();

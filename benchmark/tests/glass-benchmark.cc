@@ -70,6 +70,7 @@ void BenchmarkUniformBackdrop(
         // identical in both plans. The reference fills a separate full-size backdrop explicitly.
         Detail::Frame full{
             .targets_          = plan.targets_,
+            .output_target_    = plan.output_target_,
             .draws_            = plan.draws_,
             .lighting_         = plan.lighting_,
             .raster_materials_ = plan.raster_materials_,
@@ -119,7 +120,16 @@ void BenchmarkUniformBackdrop(
         }
         compositor.Finish(true);
         if (images[0].pixels_ != images[1].pixels_) {
-            throw std::runtime_error("Uniform glass backdrop changed the rendered pixels");
+            if (images[0].pixels_.size() != images[1].pixels_.size()) {
+                throw std::runtime_error("Uniform glass backdrop changed the readback size");
+            }
+            const auto first = std::ranges::mismatch(images[0].pixels_, images[1].pixels_);
+            const auto byte  = static_cast<std::size_t>(first.in1 - images[0].pixels_.begin());
+            throw std::runtime_error(
+                "Uniform glass backdrop changed sample " + std::to_string(sample) +
+                ", pixel " + std::to_string(byte / 4) + ", channel " +
+                std::to_string(byte % 4) + ": full " + std::to_string(*first.in1) +
+                ", one texel " + std::to_string(*first.in2));
         }
     }
     glass.dispersion_           = dispersion;

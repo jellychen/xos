@@ -473,6 +473,11 @@ private:
     wl_proxy* decoration_ = nullptr;
 
     /**
+     * @brief Optional compositor modal hint associated with the owned xdg_toplevel.
+     */
+    wl_proxy* modal_dialog_ = nullptr;
+
+    /**
      * @brief Outstanding activation token request owned by this native surface.
      */
     wl_proxy* activation_token_ = nullptr;

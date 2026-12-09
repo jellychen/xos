@@ -150,6 +150,12 @@ int main(int argc, char** argv) {
             }
         } else if (request.target_ == "/large") {
             response.body_.assign(256 * 1024, 'x');
+        } else if (request.target_ == "/reusable") {
+            response.body_       = "ready";
+            response.keep_alive_ = true;
+        } else if (request.target_ == "/reusable-large") {
+            response.body_.assign(256 * 1024, 'z');
+            response.keep_alive_ = true;
         } else if (request.method_ == "POST") {
             response.body_ = request.body_;
         } else {
@@ -218,7 +224,11 @@ int main(int argc, char** argv) {
     if (!extra || !loop.Close(extra.id_) || loop.Close(extra.id_)) {
         return 3;
     }
-    const auto ipv6 = loop.ListenHttp({0, "::1"}, http);
+    const auto httpOnly = loop.ListenHttp({}, http);
+    if (!httpOnly) {
+        return 3;
+    }
+    const auto ipv6 = loop.ListenHttp({0, "[::1]"}, http);
 
     auto                                  inbox   = std::vector<Service::MailboxEntry>{};
     const Service::EventLoop::MailHandler deliver = [&](const Service::MailMessage& message) {
@@ -237,15 +247,20 @@ int main(int argc, char** argv) {
                    ? std::make_shared<const std::vector<Service::MailboxEntry>>(inbox)
                    : nullptr;
     };
-    const auto smtp = loop.ListenSmtp({}, deliver, recipients);
-    const auto imap = loop.ListenImap({}, mailbox);
-    const auto pop3 = loop.ListenPop3({}, mailbox);
-    const auto ntp  = loop.ListenNtp({});
-    const auto mqtt = loop.ListenMqtt({}, [&](std::string_view user, std::string_view password) {
+    const auto mqttAuth = [&](std::string_view user, std::string_view password) {
         CheckThread(owner);
         return user.empty() && password.empty();
+    };
+    const auto plain = loop.ListenAll({
+        [&] { return loop.ListenSmtp({}, deliver, recipients); },
+        [&] { return loop.ListenImap({}, mailbox); },
+        [&] { return loop.ListenPop3({}, mailbox); },
+        [&] { return loop.ListenNtp({0, "localhost"}); },
+        [&] { return loop.ListenMqtt({}, mqttAuth); },
     });
-    if (!smtp || !imap || !pop3 || !ntp || !mqtt) {
+    if (!plain) {
+        std::cerr << "Plain listener " << *plain.failed_index_ << ": "
+                  << plain.error_.message() << '\n';
         return 7;
     }
 
@@ -266,7 +281,9 @@ int main(int argc, char** argv) {
             const Service::TlsOptions memory{
                 .password_ = identity.password_, .identity_bytes_ = bytes};
             if (!loop.Supports(Service::Protocol::HTTPS) ||
-                bytes.empty() || loop.ListenHttps({}, {"missing-cert.p12", {}}, http) ||
+                bytes.empty() ||
+                loop.ListenHttps({}, {identity.identity_.parent_path() / "missing-cert.p12"}, http)
+                        .error_ != std::errc::no_such_file_or_directory ||
                 loop.ListenHttps({}, {.identity_bytes_ = "broken bundle"}, http) ||
                 loop.ListenHttps(
                     {}, {.identity_ = identity.identity_, .identity_bytes_ = bytes}, http)
@@ -322,10 +339,11 @@ int main(int argc, char** argv) {
         }
     }
     std::cout << regular.port_ << ' ' << standalone.port_ << ' ' << dns.port_ << ' ' << ipv6.port_
-              << ' ' << https.port_ << ' ' << wss.port_ << ' ' << smtp.port_ << ' ' << imap.port_
-              << ' ' << pop3.port_ << ' ' << ntp.port_ << ' ' << mqtt.port_ << ' ' << smtps.port_
+              << ' ' << https.port_ << ' ' << wss.port_ << ' ' << plain.listeners_[0].port_ << ' '
+              << plain.listeners_[1].port_ << ' ' << plain.listeners_[2].port_ << ' '
+              << plain.listeners_[3].port_ << ' ' << plain.listeners_[4].port_ << ' ' << smtps.port_
               << ' ' << imaps.port_ << ' ' << pop3s.port_ << ' ' << ssh.port_ << ' ' << sftp.port_
-              << std::endl;
+              << ' ' << httpOnly.port_ << std::endl;
     if (const auto error = loop.Run()) {
         std::cerr << error.message() << '\n';
         return 6;

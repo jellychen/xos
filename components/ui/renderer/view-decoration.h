@@ -6,7 +6,10 @@
 #ifndef NXR_UI_RENDERER_VIEW_DECORATION_H
 #define NXR_UI_RENDERER_VIEW_DECORATION_H
 
+#include "box-shadow.h"
+
 #include "include/core/SkColor.h"
+#include "include/core/SkImageFilter.h"
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkPoint.h"
 #include "include/core/SkSize.h"
@@ -14,8 +17,24 @@
 
 #include <array>
 #include <optional>
+#include <vector>
 
 namespace XOS::UI::Detail {
+
+/**
+ * @brief Retains the blur mask for a configured shadow between frames.
+ */
+struct BoxShadowPaint {
+    /**
+     * @brief Geometry and color supplied with the shadow stack.
+     */
+    BoxShadow style_;
+
+    /**
+     * @brief Cached Skia mask filter, or empty for a hard edge.
+     */
+    sk_sp<SkMaskFilter> filter_;
+};
 
 /**
  * @brief Optional border, cached linear gradient and cached shadow of a view.
@@ -30,6 +49,11 @@ struct ViewDecoration {
      * @brief Border color in sRGB.
      */
     SkColor border_color_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Nonuniform corner radii, clockwise from top left in logical pixels.
+     */
+    std::optional<std::array<float, 4>> corner_radii_;
 
     /**
      * @brief Active gradient angle in degrees, with zero pointing right.
@@ -52,24 +76,29 @@ struct ViewDecoration {
     sk_sp<SkShader> gradient_shader_;
 
     /**
-     * @brief Distance from the outline to the shadow in local logical pixels.
+     * @brief Cached shadow layers in front-to-back order.
      */
-    SkPoint shadow_offset_ = SkPoint::Make(0, 0);
+    std::vector<BoxShadowPaint> shadows_;
 
     /**
-     * @brief Standard deviation of the shadow blur in logical pixels.
+     * @brief True when at least one visible layer can extend outside the element.
      */
-    float shadow_sigma_ = 0;
+    bool has_outer_shadows_ = false;
 
     /**
-     * @brief Shadow color, with alpha zero when disabled.
+     * @brief True when at least one visible layer paints above the background.
      */
-    SkColor shadow_color_ = SK_ColorTRANSPARENT;
+    bool has_inset_shadows_ = false;
 
     /**
-     * @brief Cached Skia blur mask, null for an unblurred shadow.
+     * @brief Standard deviation of the backdrop blur in logical pixels.
      */
-    sk_sp<SkMaskFilter> shadow_filter_;
+    float backdrop_sigma_ = 0;
+
+    /**
+     * @brief Cached filter for previously painted content behind the view.
+     */
+    sk_sp<SkImageFilter> backdrop_filter_;
 };
 
 }

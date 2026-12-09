@@ -23,8 +23,9 @@ namespace {
 
 using namespace Detail;
 
+#ifdef _WIN32
 /**
- * @brief Split a path or suffix list while keeping empty entries.
+ * @brief Split a suffix list while keeping empty entries.
  * @param list Borrowed list storage.
  * @param separator Delimiter for the host.
  * @return Views valid for as long as the list remains alive.
@@ -40,6 +41,7 @@ std::vector<std::string_view> Parts(std::string_view list, char separator) {
         list.remove_prefix(end + 1);
     }
 }
+#endif
 
 /**
  * @brief Check access and reject directories.
@@ -60,14 +62,18 @@ bool Accessible(const NativePath& path, int mode) {
 }  // namespace
 
 /**
- * @brief Select the first qualifying executable in an explicit or environment search path.
+ * @brief Select the first qualifying executable, resolving relative entries individually.
  * @param command Name or qualified path.
  * @param mode Read, write and execute access mask.
  * @param searchPath Borrowed custom path list when present.
- * @return Native path preserving the selected candidate's relative or absolute form.
+ * @param directory Borrowed base for relative candidates, or null to keep them relative.
+ * @return Native path to the first qualifying candidate, or no value.
  */
-std::optional<std::filesystem::path>
-Which(Path::PathView command, int mode, std::optional<std::string_view> searchPath) {
+std::optional<NativePath> Detail::WhichAt(
+    Path::PathView                  command,
+    int                             mode,
+    std::optional<std::string_view> searchPath,
+    const NativePath*               directory) {
     const ScopedBlockingCall blocking(BlockingType::MAY_BLOCK);
     if (mode < 0 || (mode & ~7) != 0) {
         return std::nullopt;
@@ -78,8 +84,12 @@ Which(Path::PathView command, int mode, std::optional<std::string_view> searchPa
         if (!IsValidFilePath(cmd)) {
             return std::nullopt;
         }
-        const auto  spelling  = Path::Detail::EncodeNative(cmd);
-        const bool  qualified = !Path::DirName(spelling).empty();
+#ifdef _WIN32
+        const auto spelling  = Path::Detail::EncodeNative(cmd);
+        const bool qualified = !Path::DirName(spelling).empty();
+#else
+        const bool qualified = cmd.has_parent_path();
+#endif
         std::string ownedPath;
         if (!searchPath && !qualified) {
 #ifdef _WIN32
@@ -105,7 +115,11 @@ Which(Path::PathView command, int mode, std::optional<std::string_view> searchPa
 #else
         constexpr char kListSeparator = ':';
 #endif
-        auto check = [&](const NativePath& candidate) -> std::optional<NativePath> {
+        const auto check = [&](const NativePath& path) -> std::optional<NativePath> {
+            // A separator in the base directory is ordinary path data, not part of PATH.
+            NativePath  resolved;
+            const auto& candidate =
+                directory && !path.is_absolute() ? (resolved = *directory / path) : path;
 #ifdef _WIN32
             if ((recognized || (mode & 1) == 0) && Accessible(candidate, mode)) {
                 return candidate;
@@ -136,17 +150,37 @@ Which(Path::PathView command, int mode, std::optional<std::string_view> searchPa
             }
         }
 #endif
-        for (const auto part : Parts(*searchPath, kListSeparator)) {
+        // Scan lazily so a match near the front need not allocate or split the tail.
+        auto remaining = *searchPath;
+        for (;;) {
+            const auto end  = remaining.find(kListSeparator);
+            const auto part = remaining.substr(0, end);
             if (!Path::Detail::HasNul(part)) {
                 if (auto result = check(Path::Detail::MakeNative(part) / cmd)) {
                     return result;
                 }
             }
+            if (end == remaining.npos) {
+                break;
+            }
+            remaining.remove_prefix(end + 1);
         }
     } catch (const std::filesystem::filesystem_error&) {
         return std::nullopt;
     }
     return std::nullopt;
+}
+
+/**
+ * @brief Select the first qualifying executable in an explicit or environment search path.
+ * @param command Name or qualified path.
+ * @param mode Read, write and execute access mask.
+ * @param searchPath Borrowed custom path list when present.
+ * @return Native path preserving the selected candidate's relative or absolute form.
+ */
+std::optional<std::filesystem::path>
+Which(Path::PathView command, int mode, std::optional<std::string_view> searchPath) {
+    return Detail::WhichAt(command, mode, searchPath, nullptr);
 }
 
 }  // namespace XOS::Common::Shutil

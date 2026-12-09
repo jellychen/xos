@@ -1,7 +1,8 @@
 local glm_root = get_config("glm_root")
 local glfw_root = get_config("glfw_root")
 local bullet_root = get_config("bullet_root")
-local has_bullet = has_config("bullet") or (bullet_root and bullet_root ~= "")
+local has_bullet = (not NXR_FEATURES or NXR_FEATURES.bullet) and
+    (has_config("bullet") or (bullet_root and bullet_root ~= ""))
 local desktop_viewer = has_config("viewer") and is_plat("macosx")
 local desktop_assets = path.join(os.scriptdir(), "samples", "desktop", "assets"):gsub("\\", "/")
 
@@ -34,17 +35,17 @@ if is_plat("macosx", "iphoneos", "windows") then
         add_deps("nerion")
         add_files("samples/surface/surface-smoke.cc")
         if is_plat("macosx") then
-            add_files("samples/surface/appkit-main.mm")
+            add_files("samples/surface/macos/main.mm")
             add_frameworks("AppKit")
             add_mxflags("-fobjc-arc", {force = true})
         elseif is_plat("iphoneos") then
             add_rules("xcode.application")
             set_values("xcode.bundle_identifier", "org.nxr.surface-smoke")
-            add_files("samples/surface/uikit-main.mm", "samples/surface/Info.plist")
+            add_files("samples/surface/ios/main.mm", "samples/surface/ios/Info.plist")
             add_frameworks("UIKit")
             add_mxflags("-fobjc-arc", {force = true})
         else
-            add_files("samples/surface/win32-main.cc")
+            add_files("samples/surface/windows/main.cc")
             add_defines("NOMINMAX", "_WIN32_WINNT=0x0A00")
             add_syslinks("user32")
         end
@@ -52,6 +53,12 @@ if is_plat("macosx", "iphoneos", "windows") then
 end
 
 if is_plat("macosx", "windows", "linux") then
+    target("nerion_headless_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tests/headless-smoke.cc")
+    target_end()
     if has_bullet then
         target("physics_tests")
             set_kind("binary")
@@ -99,10 +106,13 @@ if is_plat("macosx", "windows", "linux") then
                   "tests/world-line-benchmark.cc", "tests/rect-area-fixture.cc",
                   "tests/asset-lifetime-fixture.cc", "tests/skin-state-fixture.cc",
                   "tests/cube-camera-fixture.cc", "tests/indirect-history-fixture.cc",
+                  "tests/dense-world-visibility.cc",
                   "tests/reflection-history-fixture.cc", "tests/glass-benchmark.cc",
                   "tests/official-cube.cc", "tests/official-rect-area.cc", "tests/official-soldier.cc",
                   "tests/official-instancing-dynamic.cc", "tests/official-instancing-morph.cc",
+                  "tests/official-instancing-performance.cc",
                   "tests/official-transmission.cc", "tests/official-gltf-lamp.cc",
+                  "tests/official-gltf-room.cc", "tests/official-room.cc",
                   "tests/object-outline-fixture.cc")
         if glm_root and glm_root ~= "" then
             add_includedirs(path.join(glm_root, "include"))
@@ -141,5 +151,20 @@ if desktop_viewer then
         else
             add_packages("glfw")
         end
+    target_end()
+end
+
+if is_plat("macosx", "windows", "linux") and (not NXR_FEATURES or NXR_FEATURES.path_tracing) then
+    target("nerion_tracer_tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("nerion")
+        add_files("tracer/tracer-tests.cc")
+        if glm_root and glm_root ~= "" then
+            add_includedirs(path.join(glm_root, "include"))
+        else
+            add_packages("glm")
+        end
+        add_tests("nerion-tracer")
     target_end()
 end

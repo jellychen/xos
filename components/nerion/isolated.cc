@@ -8,7 +8,7 @@
 #include "compositor/compositor.h"
 #include "adapter/device.h"
 
-#if defined(__APPLE__)
+#if defined(NXR_HAS_APPLE_LAYER)
 #include "platform/apple/surface.h"
 #endif
 
@@ -48,7 +48,8 @@ public:
      */
     explicit Impl(IsolatedOptions options)
         : device_(Detail::MakeDevice(options)),
-          compositor_(device_->MaxSampledTextureExtent()),
+          compositor_(device_->MaxSampledTextureExtent(),
+                      device_->SupportsScreenSpaceAmbientOcclusion()),
           transparent_background_(options.transparent_background_) {
     }
 
@@ -96,7 +97,7 @@ public:
      * @param ratio Scale or ratio applied to the current operation.
      */
     void ResizePresentation(PixelSize size, float ratio) {
-#if defined(__APPLE__)
+#if defined(NXR_HAS_APPLE_LAYER)
         if (surface_) {
             Detail::ResizeAppleLayer(*surface_, size, ratio);
         }
@@ -364,6 +365,23 @@ public:
  * @param options Options controlling the requested operation.
  */
 Isolated::Isolated(IsolatedOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {
+}
+
+/**
+ * @brief Validate the headless extent before initializing the selected backend.
+ * @param width Positive physical width of the default image.
+ * @param height Positive physical height of the default image.
+ * @param options Backend selection and runtime settings.
+ */
+Isolated::Isolated(int width, int height, IsolatedOptions options) {
+    const PixelSize extent{width, height};
+    ValidateSize(extent, 1);
+    if (width == 0 || height == 0) {
+        throw std::invalid_argument("Headless rendering requires a positive width and height");
+    }
+    impl_ = std::make_unique<Impl>(std::move(options));
+    impl_->device_->InitializeOffscreen();
+    Resize(extent);
 }
 
 /**
@@ -758,6 +776,14 @@ Image Isolated::RenderToImage(PixelSize size, float pixelRatio) {
 }
 
 /**
+ * @brief Update and capture the owned View Tree using its configured image layout.
+ * @return Owned top-down premultiplied RGBA8 image.
+ */
+Image Isolated::RenderToImage() {
+    return RenderToImage(impl_->export_size_, impl_->export_pixel_ratio_);
+}
+
+/**
  * @brief Update and compose offscreen, then wait for a top-down RGBA8 readback with
  * premultiplied alpha.
  * @param root View tree to compose.
@@ -784,6 +810,16 @@ Image Isolated::RenderToImage(
     float                      pixelRatio) {
     impl_->RequireRenderThread();
     return impl_->Readback(impl_->ConvenienceScene(scene, camera), size, pixelRatio, true, false, true);
+}
+
+/**
+ * @brief Reuse the configured layout for a standalone scene capture.
+ * @param scene Scene containing the objects to render.
+ * @param camera Camera used at the image aspect ratio.
+ * @return Owned top-down premultiplied RGBA8 image.
+ */
+Image Isolated::RenderToImage(const Scene& scene, const XOS::Nerion::Camera& camera) {
+    return RenderToImage(scene, camera, impl_->export_size_, impl_->export_pixel_ratio_);
 }
 
 /**
@@ -833,6 +869,37 @@ void Isolated::SavePng(const View& view, const std::filesystem::path& path) {
         },
         [&](const Detail::Frame& frame) { return impl_->device_->Readback(frame); });
     Detail::WritePng(image, path, impl_->output_.srgb_);
+}
+
+/**
+ * @brief Render a standalone scene and encode its final output in one export call.
+ * @param scene Scene to render in the offscreen image.
+ * @param camera Camera used at the image's aspect ratio.
+ * @param path Destination for the straight-alpha PNG.
+ * @param size Image dimensions in physical pixels.
+ * @param pixelRatio Physical pixels per logical unit.
+ */
+void Isolated::SavePng(
+    const Scene&                 scene,
+    const XOS::Nerion::Camera&   camera,
+    const std::filesystem::path& path,
+    PixelSize                    size,
+    float                        pixelRatio) {
+    const auto image = RenderToImage(scene, camera, size, pixelRatio);
+    Detail::WritePng(image, path, impl_->output_.srgb_);
+}
+
+/**
+ * @brief Render and save using the configured image layout.
+ * @param scene Scene to render.
+ * @param camera Camera used at the image aspect ratio.
+ * @param path Destination straight-alpha PNG file.
+ */
+void Isolated::SavePng(
+    const Scene&                 scene,
+    const XOS::Nerion::Camera&   camera,
+    const std::filesystem::path& path) {
+    SavePng(scene, camera, path, impl_->export_size_, impl_->export_pixel_ratio_);
 }
 
 /**

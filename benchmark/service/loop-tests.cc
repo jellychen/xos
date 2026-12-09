@@ -28,6 +28,7 @@ public:
         bool            datagram,
         std::uintptr_t& id,
         std::uint16_t&  port) override {
+        bound_addresses_.emplace_back(endpoint.address_);
         if (datagram && udp_bind_error_) {
             return std::exchange(udp_bind_error_, {});
         }
@@ -66,6 +67,7 @@ public:
 
     std::deque<IoEvent>                                 events_;
     std::unordered_set<std::uintptr_t>                  bound_;
+    std::vector<std::string>                            bound_addresses_;
     std::vector<std::uintptr_t>                         reads_;
     std::vector<std::pair<std::uintptr_t, std::string>> writes_;
     std::error_code                                     udp_bind_error_;
@@ -92,6 +94,12 @@ void TestBackendStartup() {
     Check(
         loop.ListenHttp({}, [](const HttpRequest&) { return HttpResponse{}; }).error_ == startError,
         "listen returns the startup error");
+    const auto batch = loop.ListenAll({[] {
+        Check(false, "backend startup must succeed before any starter runs");
+        return ListenResult{};
+    }});
+    Check(batch.error_ == startError && batch.failed_index_ == 0 && batch.listeners_.empty(),
+          "report a backend startup error before invoking batch callbacks");
     Check(
         loop.Poll() == startError && loop.Run() == startError,
         "startup error reaches poll and run");
@@ -101,6 +109,9 @@ void TestBackendStartup() {
     Check(
         ServeHttp({}, [](const HttpRequest&) { return HttpResponse{}; }) == startupWaitError,
         "ServeHttp returns the loop failure after a successful listen");
+    Check(
+        Serve([](EventLoop& foreground) { return foreground.ListenNtp({}); }) == startupWaitError,
+        "any protocol can use the foreground runner");
     startupWaitError.clear();
 }
 
@@ -117,6 +128,8 @@ void TestTcpRecovery() {
     const auto handler = [&](const HttpRequest&) {
         const auto busy = Error(std::errc::device_or_resource_busy);
         Check(loop.Poll() == busy && loop.Run() == busy, "prevent nested dispatch");
+        Check(loop.ListenAll({[&] { return loop.ListenNtp({}); }}).error_ == busy,
+              "reject a startup batch from a protocol handler");
         Check(loop.SetErrorHandler({}) == busy, "prevent mutation from the handler");
         Check(
             loop.ListenNtp({}).error_ == busy && !loop.Close(kClient), "prevent listener mutation");
@@ -228,6 +241,102 @@ void TestUdpRecovery() {
     Check(loop.Close(listener.id_) && transport->bound_.empty(), "close both sockets on retry");
 }
 
+/**
+ * @brief Verify group ordering, error reporting and rollback without closing prior listeners.
+ */
+void TestListenerBatch() {
+    EventLoop loop;
+    const auto prior = loop.ListenNtp({});
+    Check(prior && loop.ListenAll({}), "an empty batch leaves existing listeners alone");
+
+    const auto startNtp = [&] { return loop.ListenNtp({}); };
+    const auto startHttp = [&] {
+        return loop.ListenHttp({}, [](const HttpRequest&) { return HttpResponse::Text("ready"); });
+    };
+    const auto startupError = Error(std::errc::address_in_use);
+    bool reachedLast = false;
+    const auto failed = loop.ListenAll({
+        startNtp,
+        [&] {
+            Check(static_cast<bool>(startHttp()), "the callback bound a listener before failing");
+            return ListenResult{0, 0, startupError};
+        },
+        [&] {
+            reachedLast = true;
+            return startHttp();
+        },
+    });
+    Check(!failed && failed.failed_index_ == 1 && failed.error_ == startupError &&
+              failed.listeners_.empty() && !reachedLast && transport->bound_.size() == 1 &&
+              transport->bound_.contains(prior.id_), "failure rolls back only new listeners");
+
+    const auto emptyCallback = loop.ListenAll({startHttp, {}});
+    Check(!emptyCallback && emptyCallback.failed_index_ == 1 &&
+              emptyCallback.error_ == std::errc::invalid_argument && transport->bound_.size() == 1,
+          "empty callback reports its position");
+    try {
+        static_cast<void>(loop.ListenAll({
+            startNtp,
+            [&]() -> ListenResult {
+                Check(static_cast<bool>(startHttp()), "the throwing callback bound a listener");
+                throw std::system_error(startupError);
+            },
+        }));
+        Check(false, "expected the caller's exception to propagate after rollback");
+    } catch (const std::system_error& error) {
+        Check(error.code() == startupError && transport->bound_.size() == 1,
+              "exception rolls back the new listener");
+    }
+
+    const auto wrong = loop.ListenAll({[&] {
+        Check(static_cast<bool>(startNtp()), "opened a fresh listener");
+        return prior;
+    }});
+    Check(!wrong && wrong.error_ == std::errc::invalid_argument && transport->bound_.size() == 1,
+          "returning an older result cannot leave the fresh listener open");
+    const auto two = loop.ListenAll({[&] {
+        Check(static_cast<bool>(startNtp()), "opened the first listener");
+        return startHttp();
+    }});
+    Check(!two && two.error_ == std::errc::invalid_argument && transport->bound_.size() == 1,
+          "a starter that opens two listeners rolls back both");
+    const auto batch = loop.ListenAll({[&] {
+        const auto busy = std::errc::device_or_resource_busy;
+        Check(loop.ListenAll({startHttp}).error_ == busy && loop.Poll() == busy &&
+                  loop.Run() == busy && !loop.Close(prior), "reject reentrant loop work");
+        return loop.ListenNtp({0, "LOCALHOST"});
+    }, [&] {
+        return loop.ListenDns({0, "[::1]"}, [](const DnsQuestion&) { return DnsReply{}; });
+    }});
+    Check(batch && !batch.failed_index_ && batch.listeners_.size() == 2 &&
+              batch.listeners_[0].id_ < batch.listeners_[1].id_, "return listeners in order");
+    Check(transport->bound_addresses_.end()[-3] == "127.0.0.1" &&
+              transport->bound_addresses_.end()[-2] == "::1" &&
+              transport->bound_addresses_.back() == "::1",
+          "normalize localhost and IPv6 brackets before every native bind");
+    for (const auto& listener : batch.listeners_) {
+        Check(loop.Close(listener) && !loop.Close(listener), "close by result once");
+    }
+    Check(!loop.Close(ListenResult{}) && loop.Close(prior) && transport->bound_.empty(),
+          "the original listener is still available after batch operations");
+}
+
+/**
+ * @brief Reject a listener handle passed to the wrong loop even when native IDs match.
+ */
+void TestListenerOwnership() {
+    EventLoop first;
+    const auto port = first.ListenNtp({});
+    EventLoop second;
+    const auto other = second.ListenNtp({});
+    Check(port && other && port.id_ == other.id_, "exercise overlapping backend listener IDs");
+    Check(!second.Close(port) && !first.Close(other), "reject a handle from another loop");
+    const auto batch = second.ListenAll({[&] { return port; }});
+    Check(batch.error_ == std::errc::invalid_argument && batch.listeners_.empty(),
+          "a starter cannot use a listener result from another loop");
+    Check(first.Close(port) && second.Close(other), "both original listeners can still be closed");
+}
+
 }  // namespace
 }  // namespace XOS::Service::Tests
 
@@ -249,4 +358,6 @@ int main() {
     XOS::Service::Tests::TestBackendStartup();
     XOS::Service::Tests::TestTcpRecovery();
     XOS::Service::Tests::TestUdpRecovery();
+    XOS::Service::Tests::TestListenerBatch();
+    XOS::Service::Tests::TestListenerOwnership();
 }

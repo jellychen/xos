@@ -20,6 +20,19 @@ namespace XOS::UI::Detail::XdgShell {
 extern const wl_interface kDecorationManagerInterface;
 
 /**
+ * @brief Optional manager for compositor-side dialog hints.
+ */
+extern const wl_interface kDialogManagerInterface;
+
+/**
+ * @brief Attach a modal hint to an already parented top-level window.
+ * @param manager Borrowed dialog manager, or null on older compositors.
+ * @param toplevel Borrowed xdg_toplevel with an owner.
+ * @return Owned modal dialog proxy or null when the compositor does not offer the protocol.
+ */
+[[nodiscard]] wl_proxy* CreateModalDialog(wl_proxy* manager, wl_proxy* toplevel);
+
+/**
  * @brief Ask a compositor offering xdg-decoration to draw native window controls.
  * @param manager Borrowed decoration manager.
  * @param toplevel Existing native toplevel proxy.

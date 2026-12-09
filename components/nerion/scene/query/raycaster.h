@@ -115,7 +115,9 @@ public:
     /**
      * @brief Borrow the underlying half-line for standalone ray math.
      */
-    [[nodiscard]] const Ray& GetRay() const noexcept { return ray_; }
+    [[nodiscard]] const Ray& GetRay() const noexcept {
+        return ray_;
+    }
 
     /**
      * @brief Accept hits at distances between these world-space limits, inclusive.
@@ -145,8 +147,8 @@ private:
      * @brief Last copied camera pose and projection state, used for billboards and LOD.
      */
     std::optional<CameraPose> camera_pose_;
-    float camera_zoom_{1};
-    bool camera_orthographic_{};
+    float                     camera_zoom_{1};
+    bool                      camera_orthographic_{};
 
     /**
      * @brief Ray in world coordinates, with a unit-length direction.

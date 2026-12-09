@@ -1,0 +1,1289 @@
+/**
+ * @file trace-integrator.cc
+ * @brief Trace coherent batches of paths, with NEE, MIS and independent pixel sampling.
+ */
+
+#include "trace-integrator.h"
+
+#include "trace-adaptive-sampling.h"
+#include "trace-bsdf.h"
+#include "trace-environment.h"
+#include "trace-exception.h"
+#include "trace-texture.h"
+#include "trace-tile-plan.h"
+#include "../core/parallel-work.h"
+
+#include <glm/geometric.hpp>
+#include <glm/integer.hpp>
+#include <glm/vector_relational.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <exception>
+#include <mutex>
+#include <numbers>
+#include <numeric>
+#if !NXR_TRACER_COOPERATIVE
+#include <thread>
+#endif
+
+namespace XOS::Nerion::Detail {
+namespace {
+
+/**
+ * @brief GPU pixel tile size and a smaller independent CPU scheduling unit.
+ */
+constexpr std::size_t kGpuTile = 8192, kCpuTile = 256;
+
+/**
+ * @brief Retain the transport state for one sample while its rays are batched.
+ */
+struct TracePath {
+    /**
+     * @brief Current ray interval and pending next-event visibility ray.
+     */
+    TraceRay ray_{}, shadow_{};
+
+    /**
+     * @brief Accumulated radiance, path weight, pending direct light and active medium absorption.
+     */
+    glm::vec3 radiance_{}, throughput_{1}, direct_{}, absorption_{};
+    float     eta_scale_{1};
+
+    /**
+     * @brief First visible surface features for optional edge-preserving denoising.
+     */
+    glm::vec3 albedo_{}, normal_{};
+
+    /**
+     * @brief Camera shadow matte waiting for its visibility ray.
+     */
+    bool shadow_catcher_{};
+
+    /**
+     * @brief Primitive forming the current visibility ray's emissive endpoint, if any.
+     */
+    std::uint32_t light_triangle_{TraceHit::miss_};
+
+    /**
+     * @brief PRNG state specific to the pixel and sample.
+     */
+    std::uint32_t random_{};
+
+    /**
+     * @brief Progressively stratified choice of the first visible surface's direct light.
+     */
+    float primary_light_sample_{};
+
+    /**
+     * @brief Number of scattering events and preceding directional density for MIS.
+     */
+    unsigned bounces_{};
+    float    scattering_pdf_{};
+
+    /**
+     * @brief Light selection at the preceding scatter, retained for emitter and environment MIS.
+     */
+    unsigned previous_light_count_{};
+    bool     previous_environment_nee_{};
+
+    /**
+     * @brief Primary coverage and whether the path still has an outgoing query.
+     */
+    float coverage_{};
+    bool  active_{true};
+};
+
+/**
+ * @brief Permute a 32-bit value using the transport RNG's PCG output transform.
+ * @param value Integer state or a seeded pixel identifier.
+ * @return Scrambled 32-bit value.
+ */
+std::uint32_t Permute(std::uint32_t value) noexcept {
+    const auto mixed = ((value >> ((value >> 28u) + 4u)) ^ value) * 277803737u;
+    return (mixed >> 22u) ^ mixed;
+}
+
+/**
+ * @brief Draw a uniform float from a permuted congruential stream.
+ * @param state Path's evolving integer state.
+ * @return Uniform value in [0, 1).
+ */
+float Random(std::uint32_t& state) noexcept {
+    state = state * 747796405u + 2891336453u;
+    return static_cast<float>(Permute(state) >> 8u) * 0x1p-24f;
+}
+
+/**
+ * @brief Generate independent uniforms for a mixture selector and two angular dimensions.
+ * @param state Path PRNG state.
+ * @return Three samples in [0, 1).
+ */
+glm::vec3 RandomTriple(std::uint32_t& state) noexcept {
+    return {Random(state), Random(state), Random(state)};
+}
+
+/**
+ * @brief Generate a jittered primary ray respecting the camera depth interval.
+ * @param scene Captured camera and crop bounds.
+ * @param size Output image dimensions.
+ * @param pixel Pixel offset in top-down row-major order.
+ * @param state Path PRNG state.
+ * @return Primary world ray.
+ */
+TraceRay
+CameraRay(const TraceScene& scene, PixelSize size, unsigned pixel, std::uint32_t& state) noexcept {
+    const auto x      = (static_cast<float>(pixel % size.width_) + Random(state)) / size.width_;
+    const auto y      = (static_cast<float>(pixel / size.width_) + Random(state)) / size.height_;
+    const auto offset = scene.right_ * glm::mix(scene.bounds_[0], scene.bounds_[1], x) +
+                        scene.up_ * glm::mix(scene.bounds_[3], scene.bounds_[2], y);
+    if (scene.orthographic_) {
+        return {
+            {scene.eye_ + offset, scene.near_},
+            {     scene.forward_,  scene.far_}
+        };
+    }
+    const auto direction = glm::normalize(scene.forward_ * scene.near_ + offset);
+    const auto cosine    = glm::dot(direction, scene.forward_);
+    return {
+        {scene.eye_, scene.near_ / cosine},
+        { direction,  scene.far_ / cosine}
+    };
+}
+
+/**
+ * @brief Construct a surface ray with a scale-sensitive offset along the geometric normal.
+ * @param surface Shading hit used as the ray origin.
+ * @param direction Unit outgoing query direction.
+ * @param limit Upper query distance.
+ * @return Offset world ray with the correct normal sign for transmission.
+ */
+TraceRay SpawnRay(const TraceSurface& surface, glm::vec3 direction, float limit) noexcept {
+    const auto point   = surface.position_;
+    const auto largest = std::max({std::abs(point.x), std::abs(point.y), std::abs(point.z)});
+    const auto bias    = std::max(1e-6f, largest * 6 * std::numeric_limits<float>::epsilon());
+    const auto sign    = glm::dot(surface.geometric_, direction) < 0 ? -1.0f : 1.0f;
+    return {
+        {point + sign * bias * surface.geometric_,            0},
+        {                               direction, limit - bias}
+    };
+}
+
+/**
+ * @brief Return a normalized balance weight using the power heuristic.
+ * @param first Density of the strategy that generated the direction.
+ * @param other Density of the alternative strategy.
+ * @return Relative weight for the generating strategy.
+ */
+float MisWeight(float first, float other) noexcept {
+    if (!(other > 0)) {
+        return 1;
+    }
+    const auto ratio = other / first;
+    return 1 / (1 + ratio * ratio);
+}
+
+/**
+ * @brief Apply Beer-Lambert attenuation to a finite or unbounded segment.
+ * @param absorption RGB extinction coefficient per world unit.
+ * @param distance Segment length in world units.
+ * @return RGB fraction surviving the segment.
+ */
+glm::vec3 TraceTransmittance(glm::vec3 absorption, float distance) noexcept {
+    if (!(absorption.x > 0 || absorption.y > 0 || absorption.z > 0)) {
+        return glm::vec3{1};
+    }
+    if (std::isfinite(distance)) {
+        return glm::exp(-absorption * distance);
+    }
+    return {float(absorption.x == 0), float(absorption.y == 0), float(absorption.z == 0)};
+}
+
+/**
+ * @brief Evaluate unoccluded ambient, hemisphere and probe terms from Nerion's SH coefficients.
+ * @param lighting Packed lighting input.
+ * @param normal World-space shading normal.
+ * @return Nonnegative indirect diffuse irradiance.
+ */
+glm::vec3 AmbientIrradiance(const SceneLighting& lighting, glm::vec3 normal) noexcept {
+    auto ambient = glm::vec3{lighting.ambient_};
+    if (lighting.ambient_.w >= 1) {
+        for (unsigned i = 0; i < 3; ++i) {
+            ambient += glm::vec3{lighting.diffuse_gradient_[i]} * normal[i];
+        }
+    }
+    if (lighting.ambient_.w >= 2) {
+        const auto [x, y, z] = std::array{normal.x, normal.y, normal.z};
+        const std::array basis{x * y, y * z, z * z, x * z, x * x - y * y};
+        for (unsigned i = 0; i < basis.size(); ++i) {
+            ambient += glm::vec3{lighting.diffuse_curvature_[i]} * basis[i];
+        }
+    }
+    return glm::max(ambient, glm::vec3{0});
+}
+
+/**
+ * @brief Return the number of explicit sampling choices for a hit.
+ * @param lighting Packed analytic lights.
+ * @param sampleEnvironment Whether the current surface explicitly samples environment light.
+ * @param emitters Mesh light sampling distribution.
+ * @return Count of analytic lights and available environment and mesh sampling strategies.
+ */
+unsigned LightCount(
+    const SceneLighting& lighting,
+    bool                 sampleEnvironment,
+    const TraceEmitters& emitters) noexcept {
+    return static_cast<unsigned>(lighting.camera_.w) +
+           static_cast<unsigned>(lighting.environment_.w) + unsigned(sampleEnvironment) +
+           unsigned(emitters.Available());
+}
+
+/**
+ * @brief Sample Nerion's toon ramp from the signed alignment of a punctual light.
+ * @param surface Banded diffuse material with an optional gradient texture.
+ * @param direction Direction toward the analytic light.
+ * @return Artistic, cosine-weighted diffuse response.
+ */
+glm::vec3 EvaluateToonLight(const TraceSurface& surface, glm::vec3 direction) noexcept {
+    const auto coordinate =
+        std::clamp(0.5f + 0.5f * glm::dot(surface.normal_, direction), 0.0f, 1.0f);
+    const auto ramp = surface.toon_gradient_
+                          ? SampleTraceTexture(*surface.toon_gradient_, {coordinate, 0}).r
+                          : 0.7f + 0.3f * glm::smoothstep(0.7f - 1e-6f, 0.7f + 1e-6f, coordinate);
+    return surface.color_ * (std::max(ramp, 0.0f) / std::numbers::pi_v<float>);
+}
+
+/**
+ * @brief Sample one explicit emitter and queue a visibility ray with its weighted contribution.
+ * @param scene Prepared light data and textures.
+ * @param environment Environment importance distribution.
+ * @param emitters Emissive mesh importance distribution.
+ * @param surface Scattering point.
+ * @param view Direction toward the preceding path point.
+ * @param canBounce Whether a competing BSDF sample will be generated.
+ * @param path Current transport state.
+ */
+void SampleDirect(
+    const TraceScene&       scene,
+    const TraceEnvironment& environment,
+    const TraceEmitters&    emitters,
+    const TraceSurface&     surface,
+    glm::vec3               view,
+    bool                    canBounce,
+    TracePath&              path) noexcept {
+    path.light_triangle_ = TraceHit::miss_;
+    const auto& lights   = scene.lighting_;
+    const auto  punctual = static_cast<unsigned>(lights.camera_.w);
+    // For a constant sky, the cosine BSDF already importance-samples Lambertian irradiance.
+    const auto sampleEnvironment =
+        environment.Available() &&
+        !(canBounce && surface.diffuse_only_ && !surface.toon_ && environment.Uniform());
+    const auto count = LightCount(lights, sampleEnvironment, emitters);
+    if (canBounce) {
+        path.previous_light_count_     = count;
+        path.previous_environment_nee_ = sampleEnvironment;
+    }
+    if (!count) {
+        return;
+    }
+    const auto random = Random(path.random_);
+    const auto selector =
+        !path.bounces_ && !surface.shadow_catcher_ ? path.primary_light_sample_ : random;
+    const auto index = std::min(static_cast<unsigned>(selector * count), count - 1);
+    glm::vec3  direction{}, energy{};
+    float      distance      = std::numeric_limits<float>::infinity();
+    float      solidAnglePdf = 0;
+    const auto analyticCount = punctual + static_cast<unsigned>(lights.environment_.w);
+    if (emitters.Available() && index == count - 1) {
+        auto        hit   = emitters.Sample(RandomTriple(path.random_));
+        const auto& p     = scene.primitives_[hit.triangle_].positions_;
+        const auto  point = glm::vec3{p[0]} * (1 - hit.u_ - hit.v_) + glm::vec3{p[1]} * hit.u_ +
+                           glm::vec3{p[2]} * hit.v_;
+        const auto offset = point - surface.position_;
+        distance          = glm::length(offset);
+        if (!(distance > 1e-6f && std::isfinite(distance))) {
+            return;
+        }
+        hit.distance_ = distance;
+        direction     = offset / distance;
+        solidAnglePdf = emitters.Pdf(scene, hit, direction);
+        if (!(solidAnglePdf > 0)) {
+            return;
+        }
+        const TraceRay ray{
+            {surface.position_,        0},
+            {        direction, distance}
+        };
+        const auto coverage  = TraceCoverage(scene, ray, hit);
+        energy               = EvaluateTraceEmission(scene, hit) * (coverage / solidAnglePdf);
+        path.light_triangle_ = hit.triangle_;
+    } else if (index == analyticCount && sampleEnvironment) {
+        direction     = environment.Sample(RandomTriple(path.random_));
+        solidAnglePdf = environment.Pdf(direction);
+        if (!(solidAnglePdf > 0)) {
+            return;
+        }
+        energy =
+            SampleTraceEnvironment(*scene.environment_, direction, scene.environment_rotation_) *
+            (scene.environment_intensity_ / solidAnglePdf);
+    } else if (index < punctual && lights.lights_[index].w < 0) {
+        direction = glm::vec3{lights.lights_[index]};
+        energy    = glm::vec3{lights.energy_[index]};
+    } else {
+        const bool rectangle = index >= punctual;
+        const auto slot     = rectangle ? SceneLighting::capacity_ - 1 - (index - punctual) : index;
+        const auto location = lights.lights_[slot];
+        const auto tint     = lights.energy_[slot];
+        const auto cone     = lights.cones_[slot];
+        auto       point    = glm::vec3{location};
+        const glm::vec3 width{location.w, tint.w, cone.w};
+        const auto      height = glm::vec3{cone};
+        if (rectangle) {
+            const auto u = Random(path.random_) * 2 - 1;
+            const auto v = Random(path.random_) * 2 - 1;
+            point += u * width + v * height;
+        }
+        const auto offset = point - surface.position_;
+        distance          = glm::length(offset);
+        if (!(distance > 1e-6f && std::isfinite(distance))) {
+            return;
+        }
+        direction = offset / distance;
+        energy    = glm::vec3{tint};
+        if (rectangle) {
+            // The half-axes cross toward local +Z, opposite the emitting face's normal.
+            const auto projected = glm::dot(direction, glm::cross(width, height));
+            if (!(projected > 0)) {
+                return;
+            }
+            energy *= 4 * projected / (distance * distance);
+        } else {
+            if (location.w > 0) {
+                if (distance >= location.w) {
+                    return;
+                }
+                const auto radius = distance / location.w;
+                const auto square = radius * radius;
+                const auto edge   = 1 - square * square;
+                energy *= edge * edge;
+            }
+            if (cone.w > 0) {
+                const auto angle = glm::dot(-direction, glm::vec3{cone});
+                if (!(angle >= cone.w)) {
+                    return;
+                }
+                if (tint.w > cone.w) {
+                    energy *= glm::smoothstep(cone.w, tint.w, angle);
+                }
+            }
+            const auto decay   = std::max(0.0f, lights.light_decay_[slot / 4][slot % 4]);
+            const auto falloff = decay == 2 ? distance * distance : std::pow(distance, decay);
+            energy /= std::max(0.01f, falloff);
+        }
+    }
+    float      scatteringPdf{};
+    const auto response = surface.toon_ && index < punctual
+                              ? EvaluateToonLight(surface, direction)
+                              : EvaluateTraceScattering(surface, view, direction, scatteringPdf);
+    const auto mis =
+        solidAnglePdf > 0 && canBounce ? MisWeight(solidAnglePdf / count, scatteringPdf) : 1.0f;
+    const auto crosses = surface.transmission_ > 0 && !surface.thin_walled_ &&
+                         glm::dot(surface.geometric_, direction) < 0;
+    const auto absorption =
+        crosses ? (surface.front_ ? surface.absorption_ : glm::vec3{0}) : path.absorption_;
+    path.direct_ = path.throughput_ * response * energy * TraceTransmittance(absorption, distance) *
+                   (mis * count);
+    if (glm::any(glm::notEqual(path.direct_, glm::vec3{0}))) {
+        path.shadow_ = SpawnRay(surface, direction, distance);
+    }
+}
+
+/**
+ * @brief Advance the query interval through rejected coverage, or return an accepted crossing.
+ * @param scene Prepared scene geometry.
+ * @param path PRNG state for independent coverage sampling per candidate.
+ * @param ray Current query interval, whose minimum advances on rejection.
+ * @param hit Closest crossing from the selected backend.
+ * @param shadow Whether a visibility ray is traversing the scene.
+ * @return True when the crossing is retained.
+ */
+bool AcceptTraceHit(
+    const TraceScene& scene,
+    TracePath&        path,
+    TraceRay&         ray,
+    const TraceHit&   hit,
+    bool              shadow) noexcept {
+    const auto& mat = scene.draws_[scene.faces_[hit.triangle_].draw_].Material();
+    const auto  coverage =
+        (shadow || path.bounces_) && mat.Shadow() ? 0.0f : TraceCoverage(scene, ray, hit);
+    if (coverage == 1 || (coverage > 0 && Random(path.random_) < coverage)) {
+        return true;
+    }
+    // Increase only the minimum distance. Rejected cutouts must preserve the original endpoint.
+    ray.origin_.w = std::nextafter(
+        std::max(ray.origin_.w, hit.distance_), std::numeric_limits<float>::infinity());
+    return false;
+}
+
+/**
+ * @brief Add visible sky or indirect environment radiance after a miss.
+ * @param scene Captured sky and IBL.
+ * @param environment Environment importance distribution.
+ * @param path Transport state receiving its last contribution.
+ */
+void ResolveMiss(
+    const TraceScene&       scene,
+    const TraceEnvironment& environment,
+    TracePath&              path) noexcept {
+    const auto direction = glm::vec3{path.ray_.direction_};
+    if (!path.bounces_) {
+        if (scene.sky_) {
+            path.radiance_ += SampleTraceEnvironment(
+                                  *scene.sky_, direction, scene.sky_rotation_, scene.sky_blur_) *
+                              scene.sky_intensity_;
+            path.coverage_ = 1;
+        } else {
+            const auto c = scene.background_;
+            path.radiance_ += glm::vec3{c.r_, c.g_, c.b_} * c.a_;
+            path.coverage_ = c.a_;
+        }
+    } else if (environment.Available()) {
+        const auto mis =
+            path.scattering_pdf_ > 0 && path.previous_environment_nee_
+                ? MisWeight(
+                      path.scattering_pdf_, environment.Pdf(direction) / path.previous_light_count_)
+                : 1.0f;
+        path.radiance_ +=
+            path.throughput_ * TraceTransmittance(path.absorption_, path.ray_.direction_.w) *
+            SampleTraceEnvironment(*scene.environment_, direction, scene.environment_rotation_) *
+            (scene.environment_intensity_ * mis);
+    }
+    path.active_ = false;
+}
+
+/**
+ * @brief Evaluate a retained hit, prepare its direct visibility ray and sample its next bounce.
+ * @param scene Prepared geometry and light inputs.
+ * @param environment Importance distribution for environment lighting.
+ * @param emitters Emissive mesh importance distribution.
+ * @param hit Accepted triangle intersection.
+ * @param maxBounces Maximum number of secondary ray launches.
+ * @param path Mutable transport state.
+ */
+void AdvancePath(
+    const TraceScene&       scene,
+    const TraceEnvironment& environment,
+    const TraceEmitters&    emitters,
+    const TraceHit&         hit,
+    unsigned                maxBounces,
+    TracePath&              path) noexcept {
+    const auto surface = EvaluateTraceSurface(scene, path.ray_, hit);
+    if (surface.shadow_catcher_) {
+        // A shadow receiver is a camera matte. Let a clear ray continue behind its plane.
+        auto probe          = surface;
+        probe.color_        = glm::vec3{1};
+        probe.diffuse_only_ = true;
+        SampleDirect(
+            scene, environment, emitters, probe, -glm::vec3{path.ray_.direction_}, false, path);
+        path.ray_.origin_.w = std::nextafter(hit.distance_, std::numeric_limits<float>::infinity());
+        path.active_        = path.ray_.origin_.w < path.ray_.direction_.w;
+        path.shadow_catcher_ = glm::any(glm::notEqual(path.direct_, glm::vec3{0}));
+        if (path.shadow_catcher_) {
+            path.direct_ = surface.color_;
+            path.albedo_ = glm::clamp(surface.color_, 0.0f, 1.0f);
+            path.normal_ = surface.normal_;
+        }
+        return;
+    }
+    path.coverage_ = 1;
+    if (path.bounces_ == 0) {
+        path.albedo_ = glm::clamp(surface.color_, 0.0f, 1.0f);
+        path.normal_ = surface.normal_;
+    }
+    path.active_ = false;
+    path.throughput_ *= TraceTransmittance(path.absorption_, hit.distance_);
+    float emissionWeight = 1;
+    if (emitters.Available() && path.scattering_pdf_ > 0 && path.previous_light_count_ &&
+        glm::dot(surface.emission_, surface.emission_) > 0) {
+        const auto lightPdf =
+            emitters.Pdf(scene, hit, glm::vec3{path.ray_.direction_}) / path.previous_light_count_;
+        emissionWeight = MisWeight(path.scattering_pdf_, lightPdf);
+    }
+    path.radiance_ += path.throughput_ * surface.emission_ * emissionWeight;
+    if (surface.unlit_) {
+        return;
+    }
+    const auto view       = -glm::vec3{path.ray_.direction_};
+    const auto reflected  = 1 - surface.transmission_;
+    const auto irradiance = AmbientIrradiance(scene.lighting_, surface.normal_) *
+                            (surface.ambient_occlusion_ * reflected * (1 - surface.metalness_) /
+                             std::numbers::pi_v<float>);
+    path.radiance_ += path.throughput_ * (surface.color_ * irradiance + surface.baked_);
+    SampleDirect(scene, environment, emitters, surface, view, path.bounces_ < maxBounces, path);
+    if (path.bounces_ >= maxBounces) {
+        return;
+    }
+
+    const auto dielectric =
+        surface.transmission_ > 0 && Random(path.random_) < surface.transmission_;
+    const auto random = RandomTriple(path.random_);
+    const auto sample =
+        dielectric ? SampleTraceDielectric(surface, view, random)
+                   : TraceScatterSample{.direction_ = SampleTraceReflection(surface, view, random)};
+    const auto outgoing = sample.direction_;
+    if (!(glm::dot(outgoing, outgoing) > 0)) {
+        return;
+    }
+    path.scattering_pdf_ = 0;
+    if (sample.delta_) {
+        path.throughput_ *= sample.weight_;
+    } else {
+        float      pdf{};
+        const auto response = EvaluateTraceScattering(surface, view, outgoing, pdf);
+        if (!(pdf > 0)) {
+            return;
+        }
+        path.throughput_ *= response / pdf;
+        path.scattering_pdf_ = pdf;
+    }
+    if (dielectric && !surface.thin_walled_ && glm::dot(surface.geometric_, outgoing) < 0) {
+        path.absorption_ = surface.front_ ? surface.absorption_ : glm::vec3{0};
+        const auto ior2  = surface.ior_ * surface.ior_;
+        path.eta_scale_ *= surface.front_ ? ior2 : 1 / ior2;
+    }
+    const auto peak = std::max({path.throughput_.x, path.throughput_.y, path.throughput_.z});
+    if (!(peak > 0 && std::isfinite(peak))) {
+        return;
+    }
+    // Russian roulette bounds the expected cost of long paths while conserving their mean.
+    if (path.bounces_ >= 3) {
+        const auto survive = std::clamp(peak * path.eta_scale_, 0.05f, 0.95f);
+        if (Random(path.random_) >= survive) {
+            return;
+        }
+        path.throughput_ /= survive;
+    }
+    path.ray_ = SpawnRay(surface, glm::normalize(outgoing), std::numeric_limits<float>::infinity());
+    ++path.bounces_;
+    path.active_ = true;
+}
+
+/**
+ * @brief Batch closest-hit queries and repeat only rays whose candidates fail surface visibility.
+ * @param scene Prepared geometry.
+ * @param query Intersection backend.
+ * @param paths Path states of the current tile.
+ * @param candidates Indices of paths with pending queries, compacted in place.
+ * @param rays Reusable query buffer.
+ * @param hits Reusable result buffer.
+ * @param rejected Reusable flags for candidate compaction.
+ * @param prefetched First answers, when submitted together with another ray list.
+ * @param shadow Select direct visibility rays instead of transport rays.
+ * @param parallelShading Whether this batch can use the shared host scheduler.
+ * @param stop Cancellation token.
+ * @param resolve Callback for each accepted crossing or miss.
+ */
+template <class Resolve>
+void ResolveQueries(
+    const TraceScene&          scene,
+    const TraceQueries&        query,
+    std::span<TracePath>       paths,
+    std::vector<unsigned>&     candidates,
+    std::vector<TraceRay>&     rays,
+    std::vector<TraceHit>&     hits,
+    std::vector<std::uint8_t>& rejected,
+    std::span<const TraceHit>  prefetched,
+    bool                       shadow,
+    bool                       parallelShading,
+    TraceStopToken             stop,
+    Resolve                    resolve) {
+    while (!candidates.empty() && !stop.stop_requested()) {
+        if (prefetched.empty()) {
+            rays.clear();
+            for (const auto index : candidates) {
+                rays.push_back(shadow ? paths[index].shadow_ : paths[index].ray_);
+            }
+            hits.resize(rays.size());
+            query(rays, hits);
+            if (stop.stop_requested()) {
+                return;
+            }
+            prefetched = hits;
+        }
+        rejected.resize(candidates.size());
+        const auto shade = [&](std::size_t first, std::size_t last) {
+            for (auto offset = first; offset < last; ++offset) {
+                auto&       path = paths[candidates[offset]];
+                auto&       ray  = shadow ? path.shadow_ : path.ray_;
+                const auto& hit  = prefetched[offset];
+                rejected[offset] = 0;
+                if (hit.triangle_ == TraceHit::miss_ ||
+                    (shadow && hit.triangle_ == path.light_triangle_) ||
+                    AcceptTraceHit(scene, path, ray, hit, shadow)) {
+                    resolve(path, hit);
+                } else if (ray.origin_.w < ray.direction_.w) {
+                    rejected[offset] = 1;
+                } else {
+                    resolve(path, TraceHit{ray.direction_.w});
+                }
+            }
+        };
+        if (kParallelWorkEnabled && parallelShading && candidates.size() >= 1024) {
+            // Device batches share one queue. Shade their independent hits on the host pool.
+            ParallelForRanges(std::size_t{}, candidates.size(), 256, shade);
+        } else {
+            shade(0, candidates.size());
+        }
+        std::size_t remaining = 0;
+        for (std::size_t offset = 0; offset < candidates.size(); ++offset) {
+            if (rejected[offset]) {
+                candidates[remaining++] = candidates[offset];
+            }
+        }
+        candidates.resize(remaining);
+        prefetched = {};
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Keep wavefront buffers resident for successive tiles on the same worker.
+ */
+class TraceTileScratch final {
+public:
+
+    /**
+     * @brief Path states and compacted query index lists, reused as sample advance changes.
+     */
+    std::vector<TracePath>    paths_;
+    std::vector<unsigned>     active_, wave_, shadow_;
+    std::vector<std::uint8_t> rejected_;
+    std::vector<std::size_t>  pixels_;
+
+    /**
+     * @brief Packed query inputs and outputs passed to the selected device.
+     */
+    std::vector<TraceRay> rays_;
+    std::vector<TraceHit> hits_, combined_hits_;
+};
+
+namespace {
+
+/**
+ * @brief Integrate a contiguous tile using bounded buffers reused across all samples.
+ * @param scene Prepared scene.
+ * @param environment IBL importance sampler.
+ * @param emitters Emissive mesh importance distribution.
+ * @param options Sampling controls.
+ * @param query Batch intersector.
+ * @param first First pixel in row-major order.
+ * @param tile Actual tile width and height after edge cropping.
+ * @param pixels Accumulated frame, with writes confined to this tile.
+ * @param guides Optional entire guide images. This tile writes only its own ranges.
+ * @param batchMaximum Largest number of pending paths allowed in a single device batch.
+ * @param parallelShading True when the tile submits GPU queries from a single worker.
+ * @param firstSample First sample index in the pass.
+ * @param sampleEnd One past the last sample index.
+ * @param scratch Temporary buffers reused by the current worker.
+ * @param stop Cancellation token.
+ */
+void IntegrateTile(
+    const TraceScene&       scene,
+    const TraceEnvironment& environment,
+    const TraceEmitters&    emitters,
+    const TraceOptions&     options,
+    const TraceQueries&     query,
+    std::size_t             first,
+    PixelSize               tile,
+    std::span<Color>        pixels,
+    TraceGuides*            guides,
+    std::size_t             batchMaximum,
+    bool                    parallelShading,
+    unsigned                firstSample,
+    unsigned                sampleEnd,
+    TraceTileScratch&       scratch,
+    TraceStopToken          stop) {
+    const auto tilePixels = static_cast<std::size_t>(tile.width_) * tile.height_;
+    const auto layers     = std::min<unsigned>(
+        sampleEnd - firstSample, static_cast<unsigned>(batchMaximum / tilePixels));
+    const auto capacity  = tilePixels * layers;
+    auto&      locations = scratch.pixels_;
+    locations.resize(tilePixels);
+    for (int row = 0; row < tile.height_; ++row) {
+        const auto offset = first + static_cast<std::size_t>(row) * options.size_.width_;
+        const auto begin  = locations.begin() + static_cast<std::size_t>(row) * tile.width_;
+        std::iota(begin, begin + tile.width_, offset);
+    }
+    auto& paths    = scratch.paths_;
+    auto& active   = scratch.active_;
+    auto& wave     = scratch.wave_;
+    auto& shadow   = scratch.shadow_;
+    auto& rejected = scratch.rejected_;
+    auto& rays     = scratch.rays_;
+    auto& hits     = scratch.hits_;
+    paths.resize(capacity);
+    active.reserve(capacity);
+    wave.reserve(capacity);
+    rejected.reserve(capacity);
+    shadow.reserve(capacity);
+    rays.reserve(capacity);
+    hits.reserve(capacity);
+    for (unsigned sample = firstSample; sample < sampleEnd && !stop.stop_requested();) {
+        // Combine sample layers on small images while bounding the dispatch and cancellation
+        // latency.
+        const auto batch         = std::min(layers, sampleEnd - sample);
+        const auto count         = tilePixels * batch;
+        const auto parallelBatch = kParallelWorkEnabled && parallelShading && count >= 4096;
+        active.resize(count);
+        const auto seedPaths = [&](std::size_t begin, std::size_t end) {
+            auto layer = static_cast<unsigned>(begin / tilePixels);
+            auto local = begin % tilePixels;
+            while (begin < end) {
+                const auto sequence = glm::bitfieldReverse(sample + layer);
+                const auto seed     = (sample + layer) * 0x85ebca6bu;
+                const auto finish   = begin + std::min(end - begin, tilePixels - local);
+                for (; begin < finish; ++begin, ++local) {
+                    auto&      path      = paths[begin];
+                    const auto pixel     = static_cast<unsigned>(locations[local]);
+                    path                 = {};
+                    const auto pixelSeed = options.seed_ ^ (pixel * 0x9e3779b9u);
+                    // A per-pixel scramble keeps each sample uniform while preserving strata.
+                    const auto light           = Permute(pixelSeed ^ 0xa511e9b3u) ^ sequence;
+                    path.primary_light_sample_ = static_cast<float>(light >> 8u) * 0x1p-24f;
+                    path.random_               = seed ^ pixelSeed;
+                    path.ray_     = CameraRay(scene, options.size_, pixel, path.random_);
+                    active[begin] = static_cast<unsigned>(begin);
+                }
+                local = 0;
+                ++layer;
+            }
+        };
+        if (parallelBatch) {
+            ParallelForRanges(std::size_t{}, count, 1024, seedPaths);
+        } else {
+            seedPaths(0, count);
+        }
+        std::span<const TraceHit> nextHits;
+        while (!active.empty() && !stop.stop_requested()) {
+            wave.assign(active.begin(), active.end());
+            shadow.clear();
+            ResolveQueries(
+                scene,
+                query,
+                paths,
+                active,
+                rays,
+                hits,
+                rejected,
+                nextHits,
+                false,
+                parallelShading,
+                stop,
+                [&](TracePath& path, const TraceHit& hit) {
+                    if (hit.triangle_ == TraceHit::miss_) {
+                        ResolveMiss(scene, environment, path);
+                    } else {
+                        AdvancePath(scene, environment, emitters, hit, options.max_bounces_, path);
+                    }
+                });
+            if (stop.stop_requested()) {
+                break;
+            }
+            nextHits      = {};
+            bool hasMatte = false;
+            for (const auto index : wave) {
+                const auto& path = paths[index];
+                hasMatte |= path.shadow_catcher_;
+                if (path.shadow_catcher_ || glm::any(glm::notEqual(path.direct_, glm::vec3{0}))) {
+                    shadow.push_back(index);
+                }
+                if (path.active_) {
+                    active.push_back(index);
+                }
+            }
+            std::span<const TraceHit> shadowHits;
+            const auto                combinedSize = shadow.size() + active.size();
+            if (parallelShading && !hasMatte && !shadow.empty() && !active.empty() &&
+                combinedSize <= batchMaximum) {
+                // Nearest-hit queries are independent. Resolve shadow visibility first so
+                // transparent coverage consumes random values in the original path order.
+                rays.clear();
+                for (const auto index : shadow) {
+                    rays.push_back(paths[index].shadow_);
+                }
+                for (const auto index : active) {
+                    rays.push_back(paths[index].ray_);
+                }
+                auto& combined = scratch.combined_hits_;
+                combined.resize(combinedSize);
+                query(rays, combined);
+                const std::span<const TraceHit> results = combined;
+                shadowHits                              = results.first(shadow.size());
+                nextHits                                = results.subspan(shadow.size());
+            }
+            ResolveQueries(
+                scene,
+                query,
+                paths,
+                shadow,
+                rays,
+                hits,
+                rejected,
+                shadowHits,
+                true,
+                parallelShading,
+                stop,
+                [](TracePath& path, const TraceHit& hit) {
+                    const auto clear =
+                        hit.triangle_ == TraceHit::miss_ || hit.triangle_ == path.light_triangle_;
+                    if (path.shadow_catcher_) {
+                        if (!clear) {
+                            path.radiance_ += path.direct_;
+                            path.coverage_ = 1;
+                            path.active_   = false;
+                        }
+                        path.shadow_catcher_ = false;
+                    } else if (clear) {
+                        path.radiance_ += path.direct_;
+                    }
+                    path.direct_ = {};
+                });
+            if (hasMatte) {
+                std::erase_if(active, [&](unsigned index) { return !paths[index].active_; });
+            }
+        }
+        if (stop.stop_requested()) {
+            return;
+        }
+        const auto guideWeight = 1.0f / static_cast<float>(options.samples_per_pixel_);
+        const auto accumulate  = [&](std::size_t begin, std::size_t end) {
+            // Each range owns its pixels, retaining ascending sample order in every pixel.
+            for (unsigned layer = 0; layer < batch; ++layer) {
+                const auto* layerPaths = paths.data() + layer * tilePixels;
+                for (auto local = begin; local < end; ++local) {
+                    const auto  offset = locations[local];
+                    auto&       pixel  = pixels[offset];
+                    const auto& path   = layerPaths[local];
+                    pixel.r_ += path.radiance_.r;
+                    pixel.g_ += path.radiance_.g;
+                    pixel.b_ += path.radiance_.b;
+                    pixel.a_ += path.coverage_;
+                    if (guides) {
+                        auto& albedo = guides->albedo_[offset];
+                        auto& normal = guides->normal_[offset];
+                        albedo.r_ += path.albedo_.r * guideWeight;
+                        albedo.g_ += path.albedo_.g * guideWeight;
+                        albedo.b_ += path.albedo_.b * guideWeight;
+                        normal.r_ += path.normal_.x * guideWeight;
+                        normal.g_ += path.normal_.y * guideWeight;
+                        normal.b_ += path.normal_.z * guideWeight;
+                    }
+                }
+            }
+        };
+        if (parallelBatch && tilePixels >= 2048) {
+            ParallelForRanges(std::size_t{}, tilePixels, 512, accumulate);
+        } else {
+            accumulate(0, tilePixels);
+        }
+        sample += batch;
+    }
+}
+
+}  // namespace
+
+/**
+ * @brief Create the accumulation buffers and prepare environment importance sampling.
+ * @param scene Prepared world-space scene retained by the caller.
+ * @param options Sampling and scheduling controls.
+ * @param query Owned intersection backend.
+ * @param cpu Whether CPU workers may share the backend.
+ * @param denoise Whether OIDN guide data is required.
+ * @param stop Current render cancellation token.
+ * @param tileRenderer Optional device kernel that integrates complete paths.
+ */
+TraceIntegrator::TraceIntegrator(
+    const TraceScene&   scene,
+    const TraceOptions& options,
+    TraceQueries&&      query,
+    bool                cpu,
+    bool                denoise,
+    TraceStopToken      stop,
+    TraceTileRenderer   tileRenderer)
+    : scene_(scene),
+      options_(options),
+      query_(std::move(query)),
+      tile_renderer_(std::move(tileRenderer)),
+      gpu_work_(options),
+      environment_(tile_renderer_ ? TraceEnvironment{} : TraceEnvironment{scene, stop}),
+      emitters_(tile_renderer_ ? TraceEmitters{} : TraceEmitters{scene, stop}),
+      cpu_(cpu),
+      denoise_(denoise) {
+    if (stop.stop_requested()) {
+        return;
+    }
+    const auto count = static_cast<std::size_t>(options.size_.width_) * options.size_.height_;
+    pixels_.assign(count, Color{0, 0, 0, 0});
+    if (options.noise_threshold_ > 0) {
+        adaptive_ = std::make_unique<TraceAdaptiveSampling>(options);
+    }
+    if (denoise_) {
+        guides_.albedo_.assign(count, Color{0, 0, 0, 0});
+        guides_.normal_.assign(count, Color{0, 0, 0, 0});
+    }
+}
+
+TraceIntegrator::~TraceIntegrator() = default;
+
+/**
+ * @brief Bound a sampling pass independently of the preview cadence.
+ * @param samples Completed sample index.
+ * @return Next convergence check or the configured SPP cap.
+ */
+unsigned TraceIntegrator::NextCheck(unsigned samples) const noexcept {
+    return adaptive_ ? adaptive_->NextCheck(samples) : options_.samples_per_pixel_;
+}
+
+/**
+ * @brief Distribute a complete sampling interval across host workers or the device queue.
+ * @param first Inclusive sample index.
+ * @param end Exclusive sample index.
+ * @param stop Cancellation of the current job.
+ */
+void TraceIntegrator::RenderPass(unsigned first, unsigned end, TraceStopToken stop) {
+    if (tile_renderer_) {
+        TraceTileCursor cursor;
+        while (!stop.stop_requested() && !RenderCooperativeTile(cursor, first, end, stop)) {
+            // The next slice takes its dimensions from the latest completed submissions.
+        }
+        return;
+    }
+    const auto dimensions = options_.size_;
+    const auto configured = options_.tile_size_;
+    const auto area = static_cast<std::size_t>(std::min(configured.width_, dimensions.width_)) *
+                      std::min(configured.height_, dimensions.height_);
+    const auto batch =
+        cpu_ ? std::max(kCpuTile, area) : static_cast<std::size_t>(options_.gpu_batch_size_);
+    const auto plan =
+        adaptive_
+            ? adaptive_->Plan()
+            : TraceTilePlan{dimensions, configured, std::min(batch, cpu_ ? kCpuTile : kGpuTile)};
+    const auto tiles = plan.Count();
+    const auto merge = adaptive_ && adaptive_->CheckDue(end);
+    const auto renderTile =
+        [&](std::size_t index, TraceTileScratch& scratch, TraceStopToken token) {
+            if (adaptive_ && adaptive_->Converged(index)) {
+                return;
+            }
+            const auto [pixel, extent] = plan.At(index);
+            IntegrateTile(
+                scene_,
+                environment_,
+                emitters_,
+                options_,
+                query_,
+                pixel,
+                extent,
+                adaptive_ ? adaptive_->Batch() : std::span{pixels_},
+                denoise_ ? &guides_ : nullptr,
+                batch,
+                !cpu_,
+                first,
+                end,
+                scratch,
+                token);
+            if (merge && !token.stop_requested()) {
+                adaptive_->Merge(index, end, pixels_);
+            }
+        };
+
+#if !NXR_TRACER_COOPERATIVE
+    if (cpu_ && tiles > 1 && (!options_.cpu_threads_ || options_.cpu_threads_ > 1)) {
+        if (kParallelWorkEnabled && !options_.cpu_threads_) {
+            // Use the persistent Nerion host pool for repeated progressive passes.
+            ParallelForRanges(std::size_t{}, tiles, 4, [&](std::size_t begin, std::size_t finish) {
+                TraceTileScratch scratch;
+                for (auto index = begin; index < finish && !stop.stop_requested(); ++index) {
+                    renderTile(index, scratch, stop);
+                }
+            });
+            return;
+        }
+        const auto               requested = options_.cpu_threads_
+                                                 ? options_.cpu_threads_
+                                                 : std::max(std::thread::hardware_concurrency(), 1u);
+        const auto               workers   = std::min(tiles, static_cast<std::size_t>(requested));
+        std::atomic<std::size_t> next{};
+        std::atomic<bool>        failed{};
+        std::mutex               lock;
+        std::exception_ptr       failure;
+        const auto               render = [&] {
+            try {
+                TraceTileScratch scratch;
+                while (!stop.stop_requested() && !failed.load(std::memory_order_relaxed)) {
+                    const auto index = next.fetch_add(1, std::memory_order_relaxed);
+                    if (index >= tiles) {
+                        return;
+                    }
+                    renderTile(index, scratch, stop);
+                }
+            } catch (...) {
+                const std::scoped_lock guard{lock};
+                if (!failure) {
+                    failure = std::current_exception();
+                }
+                failed.store(true, std::memory_order_relaxed);
+            }
+        };
+        std::vector<std::thread> pool;
+        pool.reserve(workers - 1);
+        try {
+            for (std::size_t worker = 1; worker < workers; ++worker) {
+                pool.emplace_back(render);
+            }
+        } catch (const std::system_error&) {
+            // A constrained host can still finish with the workers that already started.
+        }
+        render();
+        for (auto& worker : pool) {
+            worker.join();
+        }
+        if (failure) {
+            std::rethrow_exception(failure);
+        }
+        return;
+    }
+#endif
+
+    TraceTileScratch scratch;
+    for (std::size_t index = 0; index < tiles && !stop.stop_requested(); ++index) {
+        renderTile(index, scratch, stop);
+    }
+}
+
+/**
+ * @brief Render one bounded tile slice and retain its cursor for the next scheduling step.
+ * @param cursor Current logical tile and offset within it.
+ * @param first First sample index for this tile.
+ * @param end One past the last sample index for this tile.
+ * @param stop Current render cancellation token.
+ * @return True when all tiles in the pass have finished.
+ */
+bool TraceIntegrator::RenderCooperativeTile(
+    TraceTileCursor& cursor,
+    unsigned         first,
+    unsigned         end,
+    TraceStopToken   stop) {
+    constexpr std::size_t kCooperativeTile = 32;
+    const auto            hardLimit        = static_cast<std::size_t>(options_.gpu_batch_size_);
+    const auto            logicalLimit     = tile_renderer_ ? hardLimit
+                                             : cpu_         ? kCooperativeTile
+                                                            : std::min(kGpuTile, hardLimit);
+    const auto limit = tile_renderer_ ? std::size_t{gpu_work_.Pixels(end - first)} : logicalLimit;
+    const auto plan  = adaptive_ ? adaptive_->Plan()
+                                 : TraceTilePlan{options_.size_, options_.tile_size_, logicalLimit};
+    while (adaptive_ && cursor.tile_ < plan.Count() && adaptive_->Converged(cursor.tile_)) {
+        ++cursor.tile_;
+    }
+    if (cursor.tile_ >= plan.Count()) {
+        return true;
+    }
+    if (stop.stop_requested()) {
+        return false;
+    }
+    const auto [origin, firstTile] = plan.At(cursor.tile_);
+    if (!cursor.offset_) {
+        auto tile     = firstTile;
+        auto groupEnd = cursor.tile_ + 1;
+        if (adaptive_ && tile_renderer_ && !options_.tile_size_.width_) {
+            const auto frameWidth     = static_cast<std::size_t>(options_.size_.width_);
+            const auto remainingWidth = frameWidth - origin % frameWidth;
+            while (groupEnd < plan.Count() &&
+                   static_cast<std::size_t>(tile.width_) < remainingWidth &&
+                   !adaptive_->Converged(groupEnd)) {
+                tile.width_ += plan.At(groupEnd).second.width_;
+                ++groupEnd;
+            }
+            // Full active bands share GPU dispatches vertically as well. The work controller
+            // still limits each submitted slice, even when the entire frame is active.
+            if (static_cast<std::size_t>(tile.width_) == frameWidth) {
+                const auto columns = groupEnd - cursor.tile_;
+                while (columns <= plan.Count() - groupEnd) {
+                    const auto rowEnd = groupEnd + columns;
+                    auto       next   = groupEnd;
+                    while (next < rowEnd && !adaptive_->Converged(next)) {
+                        ++next;
+                    }
+                    if (next != rowEnd) {
+                        break;
+                    }
+                    tile.height_ += plan.At(groupEnd).second.height_;
+                    groupEnd = rowEnd;
+                }
+            }
+        }
+        cursor.group_extent_ = tile;
+        cursor.group_end_    = groupEnd;
+    }
+    const auto      tile  = cursor.group_extent_;
+    const auto      width = static_cast<std::size_t>(tile.width_);
+    const auto      x     = cursor.offset_ % width;
+    const auto      y     = cursor.offset_ / width;
+    const auto      pixel = origin + y * options_.size_.width_ + x;
+    const PixelSize extent{
+        static_cast<int>(std::min(limit, width - x)),
+        x == 0 && width <= limit ? static_cast<int>(std::min(limit / width, tile.height_ - y)) : 1};
+    const auto count       = static_cast<unsigned>(extent.width_) * extent.height_;
+    const auto destination = adaptive_ ? adaptive_->Batch() : std::span{pixels_};
+    if (tile_renderer_) {
+        try {
+            tile_renderer_(pixel, extent, first, end, destination, gpu_work_, stop);
+        } catch (const TraceException& failure) {
+            if ((failure.code_ == TraceError::OUT_OF_MEMORY ||
+                 failure.code_ == TraceError::RESOURCE_LIMIT) &&
+                gpu_work_.ReducePixelLimit(count)) {
+                // Keep the tile cursor and sample interval until a smaller slice commits.
+                return false;
+            }
+            throw;
+        }
+    } else {
+        if (!cooperative_scratch_) {
+            cooperative_scratch_ = std::make_unique<TraceTileScratch>();
+        }
+        IntegrateTile(
+            scene_,
+            environment_,
+            emitters_,
+            options_,
+            query_,
+            pixel,
+            extent,
+            destination,
+            denoise_ ? &guides_ : nullptr,
+            cpu_ ? kCpuTile : options_.gpu_batch_size_,
+            !cpu_,
+            first,
+            end,
+            *cooperative_scratch_,
+            stop);
+    }
+    if (stop.stop_requested()) {
+        return false;
+    }
+    cursor.offset_ += count;
+    if (cursor.offset_ == width * tile.height_) {
+        if (adaptive_ && adaptive_->CheckDue(end)) {
+            for (auto index = cursor.tile_; index < cursor.group_end_; ++index) {
+                adaptive_->Merge(index, end, pixels_);
+            }
+        }
+        cursor.tile_   = cursor.group_end_;
+        cursor.offset_ = 0;
+    }
+    return cursor.tile_ == plan.Count();
+}
+
+/**
+ * @brief Normalize the accumulated radiance to straight alpha.
+ * @param sum Premultiplied channel sums.
+ * @param samples Number of contributions per pixel.
+ * @return Straight-alpha linear pixel and mean coverage.
+ * @throws TraceException If radiance or coverage is not finite.
+ */
+Color ResolveTracePixel(Color sum, unsigned samples) {
+    Color pixel = sum;
+    if (sum.a_ >= 1) {
+        const auto scale = 1 / sum.a_;
+        pixel.r_ *= scale;
+        pixel.g_ *= scale;
+        pixel.b_ *= scale;
+    } else if (sum.a_ > 0) {
+        // Divide directly so the reciprocal of subnormal coverage cannot overflow.
+        pixel.r_ /= sum.a_;
+        pixel.g_ /= sum.a_;
+        pixel.b_ /= sum.a_;
+    }
+    if (!std::isfinite(pixel.r_) || !std::isfinite(pixel.g_) || !std::isfinite(pixel.b_) ||
+        !std::isfinite(sum.a_)) {
+        throw TraceException{
+            TraceError::NUMERICAL_FAILURE, "Non-finite path trace radiance or coverage"};
+    }
+    if (sum.a_ <= 0) {
+        return {0, 0, 0, 0};
+    }
+    pixel.a_ = std::min(1.0f, sum.a_ / float(samples));
+    return pixel;
+}
+
+/**
+ * @brief Resolve one pixel with the sample count from its tile.
+ * @param pixel Pixel offset in row-major order.
+ * @param samples Current fixed-mode sample count.
+ * @return Straight-alpha linear color and coverage.
+ */
+Color TraceIntegrator::Resolve(std::size_t pixel, unsigned samples) const {
+    auto sum = pixels_[pixel];
+    if (adaptive_ && !adaptive_->CheckDue(samples)) {
+        const auto partial = adaptive_->Pending(pixel);
+        sum.r_ += partial.r_;
+        sum.g_ += partial.g_;
+        sum.b_ += partial.b_;
+        sum.a_ += partial.a_;
+    }
+    return ResolveTracePixel(sum, adaptive_ ? adaptive_->Samples(pixel, samples) : samples);
+}
+
+/**
+ * @brief Aggregate actual path counts after a completed pass.
+ * @param samples Current fixed-mode sample count.
+ * @return Sampling and convergence statistics.
+ */
+TraceSampling TraceIntegrator::Sampling(unsigned samples) const noexcept {
+    if (adaptive_) {
+        return adaptive_->Summary(samples);
+    }
+    return {
+        samples, samples, static_cast<double>(samples), std::uint64_t(samples) * pixels_.size()};
+}
+
+/**
+ * @brief Convert the final image without allocating a second HDR buffer.
+ * @param stop Current render cancellation token.
+ * @return Owned normalized linear frame.
+ */
+std::vector<Color> TraceIntegrator::Finish(TraceStopToken stop) {
+    const auto resolve = [&](std::size_t begin, std::size_t end) {
+        for (auto index = begin; index < end; ++index) {
+            if (((index - begin) & 1023u) == 0 && stop.stop_requested()) {
+                return;
+            }
+            pixels_[index] = Resolve(index, options_.samples_per_pixel_);
+            if (adaptive_ && denoise_) {
+                const auto norm = static_cast<float>(options_.samples_per_pixel_) /
+                                  adaptive_->Samples(index, options_.samples_per_pixel_);
+                auto& albedo = guides_.albedo_[index];
+                auto& normal = guides_.normal_[index];
+                albedo.r_ *= norm;
+                albedo.g_ *= norm;
+                albedo.b_ *= norm;
+                normal.r_ *= norm;
+                normal.g_ *= norm;
+                normal.b_ *= norm;
+            }
+        }
+    };
+    if (kParallelWorkEnabled && pixels_.size() >= 65536) {
+        ParallelForRanges(std::size_t{0}, pixels_.size(), 4096, resolve);
+    } else {
+        resolve(0, pixels_.size());
+    }
+    if (stop.stop_requested()) {
+        return {};
+    }
+    return std::move(pixels_);
+}
+
+}  // namespace XOS::Nerion::Detail

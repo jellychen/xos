@@ -75,6 +75,10 @@ public:
 
     /**
      * @brief Populate a planned pose range and retain its immutable attribute streams.
+     * @param index Draw index in the current frame.
+     * @param draw Draw providing the matrices and Morph weights for this pose.
+     * @param streams Shared allocation retained by the descriptor's first pose.
+     * @param skinOffset Joint attribute offset in the geometry's vector records.
      */
     void Set(
         std::size_t                          index,

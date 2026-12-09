@@ -12,12 +12,21 @@
 
 #include <glm/vec4.hpp>
 
+#include <span>
+#include <utility>
+
 namespace XOS::Nerion::Detail {
 
 /**
  * @brief Largest influence count, including the optional tinted base RGB record.
  */
 inline constexpr auto morphRecordCapacity = 2 * MorphWeights::capacity_ + 1;
+
+/**
+ * @brief Active CPU position streams with the weights actually submitted to the GPU.
+ * @details The geometry owns the borrowed arrays. Sparse poses typically fit inline.
+ */
+using PositionMorphs = XOS::Common::SmallVector<std::pair<std::span<const Vec3>, float>, 2>;
 
 /**
  * @brief Resolve immutable attribute offsets once for each mesh collection.
@@ -61,6 +70,15 @@ private:
 [[nodiscard]] bool HasMorphColor(std::span<const glm::uvec4> records) noexcept;
 
 /**
+ * @brief Decode the position components of an immutable native morph pose.
+ * @param geometry Owner of the canonical delta streams and their native offsets.
+ * @param records Captured pose in accumulation order, including optional RGB records.
+ * @return Borrowed position arrays and resolved weights, in shader order.
+ */
+[[nodiscard]] PositionMorphs DecodePositionMorphs(
+    const Geometry& geometry, std::span<const glm::uvec4> records);
+
+/**
  * @brief Prefix an instance's base RGB multiplier before applying vertex color deltas.
  * @param records Active mesh morphs with at least one color record.
  * @param geometry Source geometry retaining the authored absolute color mask.
@@ -87,10 +105,11 @@ void PackMorphDeltas(const Geometry& geometry, std::span<glm::vec4> destination)
  * @brief Precompute a shared mesh pose using the same offsets as the GPU vertex stage.
  * @param geometry Triangle mesh with its immutable base and canonical relative targets.
  * @param records Complete active pose, including any base color multiplier.
+ * @param preserveSkin Retain skin influences for callers that evaluate the joint palette separately.
  * @return Geometry with the same vertex order, or null when GPU arithmetic must be retained.
  */
 [[nodiscard]] std::shared_ptr<const Geometry> BakeMeshMorph(
-    const Geometry& geometry, std::span<const glm::uvec4> records);
+    const Geometry& geometry, std::span<const glm::uvec4> records, bool preserveSkin = false);
 
 /**
  * @brief Snapshot nonzero targets and their vertex attribute offsets for the backend shaders.

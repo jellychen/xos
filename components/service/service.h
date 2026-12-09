@@ -8,14 +8,18 @@
 
 #include <array>
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -31,7 +35,8 @@ struct Endpoint {
      */
     std::uint16_t port_ = 0;
     /**
-     * @brief Borrowed numeric IP, read only during binding.
+     * @brief Borrowed numeric IP or localhost, read only during binding.
+     * @details localhost binds IPv4 loopback without name resolution. IPv6 brackets are optional.
      */
     std::string_view address_ = "127.0.0.1";
 };
@@ -54,11 +59,42 @@ struct ListenResult {
     std::error_code error_;
 
     /**
+     * @brief Opaque identity of the event loop that created the listener.
+     */
+    std::uintptr_t loop_id_ = 0;
+
+    /**
      * @brief Check whether the listener started.
      * @return True on success.
      */
     explicit operator bool() const noexcept {
         return id_ != 0 && !error_;
+    }
+};
+
+/**
+ * @brief Reports the outcome of opening a group of listeners on the same event loop.
+ */
+struct ListenBatchResult {
+    /**
+     * @brief New listeners, in startup order. Empty after a rollback.
+     */
+    std::vector<ListenResult> listeners_;
+    /**
+     * @brief Zero-based index of the failed startup callback, if one failed.
+     */
+    std::optional<std::size_t> failed_index_{};
+    /**
+     * @brief Startup error from the failed callback, if any.
+     */
+    std::error_code error_{};
+
+    /**
+     * @brief Check whether the requested group was started.
+     * @return True on success.
+     */
+    explicit operator bool() const noexcept {
+        return !error_;
     }
 };
 
@@ -111,6 +147,12 @@ struct HttpResponse {
      * @brief Extra response fields.
      */
     std::vector<std::pair<std::string, std::string>> headers_;
+
+    /**
+     * @brief Allow another HTTP/1.1 request or a WebSocket upgrade on this connection.
+     * @details A client request for Connection: close still closes the stream.
+     */
+    bool keep_alive_ = false;
 
     /**
      * @brief Construct a UTF-8 plain-text response.
@@ -384,6 +426,11 @@ public:
     using ErrorHandler = std::function<void(std::uintptr_t, std::error_code)>;
 
     /**
+     * @brief Starts exactly one new listener on this loop and returns its result.
+     */
+    using ListenerStarter = std::function<ListenResult()>;
+
+    /**
      * @brief Create the service loop without launching a thread.
      * @param maxConnections Maximum concurrent TCP sessions across all listeners.
      * @param idleTimeout Maximum idle duration of a TCP session. Zero disables expiration.
@@ -397,6 +444,15 @@ public:
      * @brief Release listeners and sessions without invoking handlers.
      */
     ~EventLoop();
+
+    /**
+     * @brief Open several listeners or roll back the listeners opened by this call.
+     * @param starters Callbacks invoked in order. Each calls one Listen method on this loop.
+     * @return Opened listeners, or the first startup error and its index.
+     * @details A starter must return its own successful Listen result. Close, Run, Poll and nested
+     * ListenAll calls are rejected during setup. Exceptions propagate after rollback.
+     */
+    [[nodiscard]] ListenBatchResult ListenAll(std::initializer_list<ListenerStarter> starters);
 
     /**
      * @brief Start HTTP on the supplied address.
@@ -577,6 +633,13 @@ public:
     bool Close(std::uintptr_t listener) noexcept;
 
     /**
+     * @brief Close a listener using the result returned by its Listen call.
+     * @param listener Result from starting a listener on this loop.
+     * @return True if this loop owns the listener and removed it.
+     */
+    bool Close(const ListenResult& listener) noexcept;
+
+    /**
      * @brief Queue an unfragmented text or binary WebSocket message.
      * @param connection Connection ID supplied to the WebSocket handler.
      * @param payload Borrowed bytes, copied into the send queue. Maximum 1 MiB.
@@ -636,6 +699,21 @@ private:
 };
 
 /**
+ * @brief Start any one protocol and run it on the calling thread until the loop stops.
+ * @tparam Starter Callable that invokes one Listen method.
+ * @param start Receives the foreground event loop and returns its new listener.
+ * @return The startup error or the final event-loop result.
+ */
+template <class Starter>
+    requires std::invocable<Starter&, EventLoop&> &&
+             std::same_as<std::invoke_result_t<Starter&, EventLoop&>, ListenResult>
+[[nodiscard]] std::error_code Serve(Starter&& start) {
+    EventLoop loop;
+    const auto batch = loop.ListenAll({[&] { return std::invoke(start, loop); }});
+    return batch ? loop.Run() : batch.error_;
+}
+
+/**
  * @brief Start one HTTP listener and run it in the caller's foreground thread.
  * @param endpoint Requested local address and port.
  * @param handler HTTP request callback.
@@ -644,9 +722,7 @@ private:
 [[nodiscard]] inline std::error_code ServeHttp(
     const Endpoint&               endpoint,
     const EventLoop::HttpHandler& handler) {
-    EventLoop  loop;
-    const auto server = loop.ListenHttp(endpoint, handler);
-    return server ? loop.Run() : server.error_;
+    return Serve([&](EventLoop& loop) { return loop.ListenHttp(endpoint, handler); });
 }
 
 }  // namespace XOS::Service

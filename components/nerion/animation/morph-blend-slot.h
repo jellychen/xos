@@ -28,6 +28,10 @@ struct MorphBlendSlot {
      */
     double weight_{};
     /**
+     * @brief Weighted offsets applied after the absolute influence has been evaluated.
+     */
+    double additive_{};
+    /**
      * @brief Number of tracks that still own this target.
      */
     std::size_t users_{};

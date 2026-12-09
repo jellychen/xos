@@ -1128,9 +1128,34 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
     cgltf_data*         parsed{};
     Checked(cgltf_parse(&options, bytes.data(), bytes.size(), &parsed), "glTF parsing");
     const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> file(parsed, &cgltf_free);
+#if defined(NXR_DISABLE_GLTF)
+    if (file->file_type == cgltf_file_type_gltf) {
+        throw std::runtime_error("JSON glTF loading is disabled in this Nerion build");
+    }
+#endif
+#if defined(NXR_DISABLE_GLB)
+    if (file->file_type == cgltf_file_type_glb) {
+        throw std::runtime_error("GLB loading is disabled in this Nerion build");
+    }
+#endif
     const auto                                               utf8 = path.u8string();
     const auto materialVariants = LoadMaterialVariantSet(*file);
+#if defined(NXR_DISABLE_MESHOPT)
+    // A disabled decoder cannot supply compressed buffer views.
+    if (std::ranges::any_of(std::span{file->buffer_views, file->buffer_views_count},
+                            [](const auto& view) { return view.has_meshopt_compression; }) ||
+        std::ranges::any_of(std::span{file->extensions_required, file->extensions_required_count},
+                            [](const char* name) {
+                                return std::string_view{name} == "KHR_meshopt_compression" ||
+                                       std::string_view{name} == "EXT_meshopt_compression";
+                            })) {
+        throw std::runtime_error("Meshopt compression is disabled in this Nerion build");
+    }
+    Checked(cgltf_load_buffers(&options, file.get(), reinterpret_cast<const char*>(utf8.c_str())),
+            "glTF buffer loading");
+#else
     Detail::LoadMeshoptBuffers(*file, options, reinterpret_cast<const char*>(utf8.c_str()));
+#endif
 
     std::map<std::pair<std::size_t, TextureColorSpace>, std::shared_ptr<const Texture>> textures;
     const auto texture = [&](const cgltf_texture_view& view,
@@ -1140,15 +1165,23 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
         }
         // Match Three.js r187's extension priority before using the ordinary image source.
         const auto* image = view.texture->image;
-        if (view.texture->has_basisu) {
-            image = view.texture->basisu_image;
-        } else if (view.texture->has_webp) {
-            image = view.texture->webp_image;
-        } else if (view.texture->has_avif) {
+#if !defined(NXR_DISABLE_AVIF)
+        if (view.texture->has_avif) {
             image = view.texture->avif_image;
         }
+#endif
+#if !defined(NXR_DISABLE_WEBP)
+        if (view.texture->has_webp) {
+            image = view.texture->webp_image;
+        }
+#endif
+#if !defined(NXR_DISABLE_KTX2)
+        if (view.texture->has_basisu) {
+            image = view.texture->basisu_image;
+        }
+#endif
         if (!image) {
-            throw std::runtime_error("glTF texture is missing its image source");
+            throw std::runtime_error("glTF texture has no image source supported by this build");
         }
         TextureCoordinates coordinates;
         const int          channel = view.has_transform && view.transform.has_texcoord
@@ -1421,8 +1454,12 @@ GltfAsset GLTFLoader::Load(const std::filesystem::path& path, TextureTransformCo
                 // Decode a compressed primitive once, before sharing its immutable geometry
                 // with every node that references the source mesh.
                 if (primitive.has_draco_mesh_compression) {
+#if defined(NXR_DISABLE_DRACO)
+                    throw std::runtime_error("Draco compression is disabled in this Nerion build");
+#else
                     const Detail::DracoPrimitive decoded{primitive};
                     geometry->second = LoadGeometry(decoded.GetPrimitive(), *source.mesh, {});
+#endif
                 } else {
                     geometry->second = isPoints
                                            ? LoadPoints(primitive, *source.mesh)

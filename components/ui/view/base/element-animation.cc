@@ -56,6 +56,17 @@ void Element::ChangeFrameSources(std::size_t count, bool added) noexcept {
 }
 
 /**
+ * @brief Change this element's own frame participation and propagate the count to ancestors.
+ * @param enabled True when the component needs its frame hook.
+ */
+void Element::SetFrameUpdatesEnabled(bool enabled) noexcept {
+    if (automatic_frame_ != enabled) {
+        automatic_frame_ = enabled;
+        ChangeFrameSources(1, enabled);
+    }
+}
+
+/**
  * @brief Change subtree opacity while keeping its unmodified tiles reusable.
  * @param opacity Finite value between zero and one.
  * @return True when applied.

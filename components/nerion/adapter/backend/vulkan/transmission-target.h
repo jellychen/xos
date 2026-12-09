@@ -9,6 +9,8 @@
 #include "image.h"
 #include "../../pixel-rect.h"
 
+#include <optional>
+
 namespace XOS::Nerion::Detail {
 
 /**
@@ -19,10 +21,27 @@ public:
 
     /**
      * @brief Allocate a mipmapped capture and bind it through the scene's immutable sampler.
+     * @param context Device that owns the image and descriptor.
+     * @param size Extent of the copy in pixels.
+     * @param format Native format of the opaque View color.
+     * @param layout Forward pipeline layout binding the backdrop.
      */
     VulkanTransmissionTarget(
         const VulkanContext&  context,
         PixelSize             size,
+        VkFormat              format,
+        VkDescriptorSetLayout layout);
+
+    /**
+     * @brief Bind the complete auxiliary opaque image without allocating a copy.
+     * @param context Device that owns the descriptor.
+     * @param source Mip-capable render target whose lifetime covers this binding.
+     * @param format Native format of the borrowed color.
+     * @param layout Forward pipeline layout binding the backdrop.
+     */
+    VulkanTransmissionTarget(
+        const VulkanContext&  context,
+        const VulkanImage&    source,
         VkFormat              format,
         VkDescriptorSetLayout layout);
 
@@ -64,6 +83,13 @@ public:
     void Fill(VkCommandBuffer commands, const VkClearColorValue& color) const;
 
     /**
+     * @brief Rebuild the derived levels and publish the borrowed opaque image.
+     * @param commands Recording command buffer for the transfer and publication.
+     * @pre Level zero is in color-attachment layout.
+     */
+    void FilterResolved(VkCommandBuffer commands) const;
+
+    /**
      * @brief Compare the View's capture footprint and color format against the cached image.
      */
     [[nodiscard]] bool Matches(PixelSize size, VkFormat format) const noexcept {
@@ -87,17 +113,32 @@ public:
 private:
 
     /**
+     * @brief Allocate the binding once while the frame slot owns its entire backdrop.
+     * @param layout Scene input layout used by the forward glass pipeline.
+     */
+    void BindImage(VkDescriptorSetLayout layout);
+
+    /**
      * @brief Discard a previous capture after earlier shaders finish using it.
      * @param commands Command buffer for the backdrop transfer.
      */
     void BeginCapture(VkCommandBuffer commands) const;
 
     /**
-     * @brief Borrow the owning device while retaining the captured scene-linear color.
+     * @brief Device used for descriptor operations and format used for copy compatibility.
      */
-    VkDevice    device_;
-    VkFormat    format_;
-    VulkanImage image_;
+    VkDevice device_;
+    VkFormat format_;
+
+    /**
+     * @brief Writable capture for cropped or feedback-sensitive paths. Empty for a direct source.
+     */
+    std::optional<VulkanImage> owned_;
+
+    /**
+     * @brief Sampled image owned here or by the auxiliary scene target retaining this binding.
+     */
+    const VulkanImage& image_;
 
     /**
      * @brief Preallocated per-capture descriptor protected by the frame-slot fence.

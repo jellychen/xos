@@ -28,7 +28,13 @@ public:
      * @brief Start or stop the indeterminate animation.
      * @param running True to continue receiving native frames.
      */
-    void SetRunning(bool running) noexcept;
+    void SetRunning(bool running);
+
+    /**
+     * @brief Read the activity state independently of the system's motion preference.
+     * @return True while the activity indicator is active.
+     */
+    [[nodiscard]] bool IsRunning() const noexcept;
 
 private:
 

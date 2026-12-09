@@ -1,65 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Flex width="100%" height="100%" background="@color/shell" padding="19" gap="15">
-  <Flex flex-direction="row" align-items="center" gap="14" padding-vertical="4">
-    <Label text="Component Workbench" text-color="@color/ink" font-size="23"
-           font-weight="720" flex-grow="1" />
-    <Label id="renderer" text="Skia" text-color="@color/muted" font-size="13" />
+<Flex width="100%" height="100%" background="@color/window-shell">
+  <Flex flex-direction="row" align-items="center" height="38" padding-horizontal="14" gap="9">
+    <Label text="Component Workbench" font-size="13" font-weight="650" flex-grow="1" />
+    <Label text="Appearance" style="Caption" />
+    <ComboBox id="theme" items="System|Light|Dark" selected-index="0" width="92" height="24"
+              accessibility-label="Appearance" on-selection-changed="theme" />
   </Flex>
-  <Flex flex-direction="row" flex-grow="1" min-height="0" gap="12">
-    <Flex style="Inset" width="196" flex-shrink="0" padding="12" gap="10">
-      <Label text="Components" style="Heading" />
-      <TextField id="search" placeholder="Filter components" style="Input" height="34"
-                 max-length="64" on-text-changed="filter" />
-      <Label id="matches" text-color="@color/muted" font-size="12" />
-      <ListView id="catalog" flex-grow="1" min-height="0" row-height="32"
-                scrollbar-thumb-color="@color/muted" />
+  <Divider />
+  <Flex flex-direction="row" flex-grow="1" min-height="0">
+    <Flex width="162" flex-shrink="0" padding="9" gap="8">
+      <TextField id="search" placeholder="Search components" height="24" max-length="64"
+                 accessibility-label="Search components" on-text-changed="filter" />
+      <ListView id="catalog" flex-grow="1" min-height="0" row-height="24" />
+      <Label id="matches" style="Caption" padding-horizontal="4" />
     </Flex>
-    <Flex style="Inset" flex-grow="1" min-width="0" min-height="0">
-      <Flex padding-horizontal="22" padding-vertical="17" gap="5">
-        <Label id="title" font-size="20" font-weight="650" text-color="@color/ink" />
-        <Label id="geometry" font-size="12" text-color="@color/muted" />
+    <Divider orientation="vertical" />
+    <Flex flex-grow="1" min-width="0" min-height="0" background="@color/stage">
+      <Flex flex-direction="row" align-items="center" gap="8" padding-horizontal="18"
+            height="36" background="@color/shell">
+        <Label id="title" font-size="13" font-weight="650" flex-grow="1" />
+        <Label id="geometry" style="Caption" />
       </Flex>
-      <ScrollView id="stage-scroll" flex-grow="1" min-height="0" background="@color/stage"
-                  scrollbar-thumb-color="@color/muted">
-        <Flex id="stage" width="100%" padding="22" />
+      <Divider />
+      <ScrollView id="stage-scroll" flex-grow="1" min-height="0">
+        <Flex id="stage" width="100%" padding-horizontal="18" padding-vertical="19" />
       </ScrollView>
     </Flex>
-    <ScrollView width="238" flex-shrink="0" min-height="0" style="Inset"
-                scrollbar-thumb-color="@color/muted">
-      <Flex gap="12" padding="14">
+    <Divider orientation="vertical" />
+    <ScrollView width="212" flex-shrink="0" min-height="0">
+      <Flex gap="8" padding-horizontal="12" padding-vertical="12">
         <Label style="Heading" text="Inspector" />
-        <Label style="Body" text="Preview theme" />
-        <ComboBox id="theme" items="Light|Dark" selected-index="0" style="Secondary"
-                  popup-background="@color/panel" popup-text-color="@color/ink"
-                  svg-icon-src="../design/assets/chevron.svg"
-                  on-selection-changed="theme" />
-        <Divider />
-        <Label style="Body" text="Requested size" />
         <Flex flex-direction="row" gap="8">
           <Flex flex-grow="1" flex-basis="0" min-width="0" gap="4">
-            <Label text="Width" text-color="@color/muted" font-size="12" />
-            <TextField id="width" placeholder="Default" style="Input" width="100%" height="32"
+            <Label text="Width" style="Caption" />
+            <TextField id="width" placeholder="Default" width="100%" height="24"
                        max-length="12" on-submit="resize" />
           </Flex>
           <Flex flex-grow="1" flex-basis="0" min-width="0" gap="4">
-            <Label text="Height" text-color="@color/muted" font-size="12" />
-            <TextField id="height" placeholder="Default" style="Input" width="100%" height="32"
+            <Label text="Height" style="Caption" />
+            <TextField id="height" placeholder="Default" width="100%" height="24"
                        max-length="12" on-submit="resize" />
           </Flex>
         </Flex>
-        <Flex flex-direction="row" gap="8">
-          <Button id="apply" style="Action" text="Apply" flex-grow="1" on-click="resize" />
-          <Button style="Secondary" text="Reset" flex-grow="1" on-click="reset" />
+        <Flex flex-direction="row" gap="6">
+          <Button id="apply" text="Apply size" flex-grow="1" on-click="resize" />
+          <Button style="DesktopQuiet" text="Reset" on-click="reset" />
         </Flex>
-        <Label id="size-status" style="Body" text="Use pixels, %, or auto." wrap="true"
-               font-size="12" />
+        <Label id="size-status" text="Use pixels, %, or auto." wrap="true" style="Caption" />
         <Divider />
-        <Flex flex-direction="row" align-items="center" gap="8">
+        <Flex flex-direction="row" align-items="center" gap="6">
           <Label style="Heading" text="Events" flex-grow="1" />
-          <Button style="Secondary" text="Clear" on-click="clear-events" />
+          <Button style="DesktopQuiet" text="Clear" on-click="clear-events" />
         </Flex>
-        <Label id="events" text="Interact with the preview to see events here."
-               text-color="@color/muted" font-size="12" wrap="true" />
+        <Label id="events" text="No events yet." style="Caption" wrap="true" />
+        <Label id="renderer" text="Skia" style="Caption" />
       </Flex>
     </ScrollView>
   </Flex>

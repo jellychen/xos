@@ -75,6 +75,7 @@ void Click(NSWindow* window, CGFloat x, CGFloat y) {
  * @return True when placement and interaction succeed across opening, movement and teardown.
  */
 bool CheckAppKitToolPopup(Application& app, std::string_view& failure) {
+    constexpr float kGap   = 3;
     NSString* const kTitle = @"NXR AppKit popup check";
     auto            window = app.OpenWindow(
         {.title_       = "NXR AppKit popup check",
@@ -107,9 +108,10 @@ bool CheckAppKitToolPopup(Application& app, std::string_view& failure) {
     auto combo  = std::make_shared<ComboBox>();
     auto behind = std::make_shared<Button>("Outside");
     if (!combo->SetItems({"One", "Two", "Three", "Four"}) || !combo->SetSelectedIndex(0) ||
-        !combo->SetAttribute("position", "absolute") || !combo->SetAttribute("left", "24") ||
-        !combo->SetAttribute("top", "128") || !combo->SetSize("50%", "32") ||
-        !behind->SetSize("100", "32") || !root->AddChild(behind) || !root->AddChild(combo)) {
+        !combo->SetOptionsGap(kGap) || !combo->SetAttribute("position", "absolute") ||
+        !combo->SetAttribute("left", "24") || !combo->SetAttribute("top", "128") ||
+        !combo->SetSize("50%", "32") || !behind->SetSize("100", "32") || !root->AddChild(behind) ||
+        !root->AddChild(combo)) {
         failure = "configure the dropdown and its sibling";
         return false;
     }
@@ -130,10 +132,12 @@ bool CheckAppKitToolPopup(Application& app, std::string_view& failure) {
         return false;
     }
     NSWindow*  menu  = native.childWindows.firstObject;
-    const auto below = [&] { return std::abs(NSMaxY(menu.frame) - NSMinY(anchor())) < 1; };
-    const auto above = [&] { return std::abs(NSMinY(menu.frame) - NSMaxY(anchor())) < 1; };
-    if (![menu isKindOfClass:[NSPanel class]] || menu.keyWindow || !native.keyWindow || !below()) {
-        failure = "show a non-key AppKit panel below its anchor";
+    const auto below = [&] { return std::abs(NSMinY(anchor()) - NSMaxY(menu.frame) - kGap) < 1; };
+    const auto above = [&] { return std::abs(NSMinY(menu.frame) - NSMaxY(anchor()) - kGap) < 1; };
+    if (![menu isKindOfClass:[NSPanel class]] || menu.keyWindow || !native.keyWindow ||
+        menu.opaque || !menu.hasShadow || !below()) {
+        failure =
+            "show a non-key AppKit panel with a transparent shape and shadow below its anchor";
         return false;
     }
 

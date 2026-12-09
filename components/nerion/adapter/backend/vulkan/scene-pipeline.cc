@@ -2038,7 +2038,7 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
     const VulkanBuffer* full             = nullptr;
     const VulkanBuffer* endpoints        = nullptr;
     const VulkanBuffer* edges            = nullptr;
-    for (std::size_t index = 0; index < frame.draws_.size(); ++index) {
+    for (std::size_t index = 0; index < frame.draws_.size();) {
         const auto& draw = frame.draws_[index];
         if (draw.geometry_.get() != previousGeometry) {
             previousGeometry = draw.geometry_.get();
@@ -2053,9 +2053,20 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
         if (!primary) {
             primary = Retain(GeometryBuffer(draw.geometry_, endpointsOnly));
         }
+        const auto edge      = draw.LoopClosure();
+        const bool wireframe = draw.Wireframe();
+        if (draw.rigid_instance_run_ > 1 && !edge && !wireframe && !(quad && hasGuides)) {
+            // The certified run shares its geometry and raster settings. Fill its lookup range
+            // in one operation when there are no per-packet auxiliary index or vertex bindings.
+            const auto count = RigidInstanceAdvance(draw, frame.draws_.size() - index);
+            slot.geometry_.insert(slot.geometry_.end(), count, primary);
+            index += count;
+            continue;
+        }
+
         // Each packet still has direct lookup, while repeated native buffers need no refcount work.
         slot.geometry_.push_back(primary);
-        if (const auto edge = draw.LoopClosure()) {
+        if (edge) {
             if (slot.loop_offsets_.empty()) {
                 slot.loop_offsets_.resize(frame.draws_.size());
             }
@@ -2072,7 +2083,7 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
             }
             slot.line_endpoints_[index] = endpoints;
         }
-        if (draw.Wireframe()) {
+        if (wireframe) {
             // Do not create per-draw edge entries in a frame containing only ordinary topology.
             if (slot.wireframes_.empty()) {
                 slot.wireframes_.resize(frame.draws_.size());
@@ -2082,6 +2093,7 @@ void VulkanScenePipeline::Prepare(const Frame& frame, VulkanFrameSlot& slot) {
             }
             slot.wireframes_[index] = edges;
         }
+        ++index;
     }
     if (!closures.empty()) {
         const auto bytes = std::as_bytes(std::span{closures});

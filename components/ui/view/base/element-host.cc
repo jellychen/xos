@@ -13,6 +13,8 @@
 
 #include "anchored-popup-state.h"
 #include "element-children.h"
+#include "element-group.h"
+#include "platform/application.h"
 #if !defined(XOS_UI_DISABLE_VIEW_WEB_VIEW)
 #include "view/controller/advanced/web.h"
 #endif
@@ -69,6 +71,89 @@ std::shared_ptr<ElementHost> ElementHost::Attach(
     host->root_->host_ = host.get();
     host->window_->SetClient(host);
     return host;
+}
+
+/**
+ * @brief Open a native window and retain its view tree through native teardown.
+ * @param app Application which owns the new window.
+ * @param options Initial native window settings.
+ * @param root Detached view tree to display.
+ * @param onClosed Optional notification after native teardown and owner input restoration.
+ * @return Shared scene, or null when the root or window is unavailable.
+ */
+std::shared_ptr<ElementHost> ElementHost::OpenWindow(
+    Application&             app,
+    const WindowOptions&     options,
+    std::shared_ptr<Element> root,
+    std::function<void()>    onClosed) {
+    if (!IsDetachedRoot(root.get())) {
+        return {};
+    }
+    const auto window = app.OpenWindow(options);
+    if (!window) {
+        return {};
+    }
+    XOS::Common::ScopeExit closeOnFailure([&]() noexcept { window->Close(); });
+    auto host = Attach(window, std::move(root));
+    if (!host) {
+        return {};
+    }
+    window->close_completion_ = [scene = host, notify = std::move(onClosed)]() mutable {
+        scene.reset();
+        if (notify) {
+            notify();
+        }
+    };
+    closeOnFailure.Release();
+    return host;
+}
+
+/**
+ * @brief Get the native window attached to this scene.
+ * @return Shared window, which may already be closed.
+ */
+std::shared_ptr<Window> ElementHost::GetWindow() const noexcept {
+    return window_;
+}
+
+/**
+ * @brief Get the scene's current root element.
+ * @return Shared root element.
+ */
+std::shared_ptr<Element> ElementHost::GetRoot() const noexcept {
+    return root_;
+}
+
+/**
+ * @brief Retain the live theme session alongside the built scene.
+ * @param theme Shared session already used by the layout builder.
+ */
+void ElementHost::SetThemeSession(std::shared_ptr<ThemeSession> theme) noexcept {
+    theme_session_ = std::move(theme);
+}
+
+/**
+ * @brief Access the scene's runtime palette and package selection.
+ * @return Shared theme session, or null.
+ */
+std::shared_ptr<ThemeSession> ElementHost::GetThemeSession() const noexcept {
+    return theme_session_;
+}
+
+/**
+ * @brief Look up an ID against the current root and its descendants.
+ * @param id Case-sensitive element ID without the XML prefix.
+ * @return Shared element, or null if the ID is missing.
+ */
+std::shared_ptr<Element> ElementHost::Find(std::string_view id) const {
+    if (id.empty()) {
+        return {};
+    }
+    if (root_->GetId() == id) {
+        return root_;
+    }
+    const auto* group = dynamic_cast<const ElementGroup*>(root_.get());
+    return group ? group->FindViewById(id) : nullptr;
 }
 
 /**
@@ -195,8 +280,24 @@ void ElementHost::InvalidateAt(Window::Clock::time_point due) noexcept {
  * @return True if the candidate can receive keyboard input.
  */
 bool ElementHost::HasActiveKeyboardFocus(const Element& view) const noexcept {
-    return focused_.lock().get() == &view && window_->HasNativeKeyboardFocus() &&
-           !window_->IsClosed() && !window_->IsInputBlocked();
+    return focused_.lock().get() == &view && HasActiveWindow();
+}
+
+/**
+ * @brief Check the window's keyboard activation and modal policy.
+ * @return True when scene focus is also active at the desktop level.
+ */
+bool ElementHost::HasActiveWindow() const noexcept {
+    return window_->HasNativeKeyboardFocus() && !window_->IsClosed() && !window_->IsInputBlocked();
+}
+
+/**
+ * @brief Invalidate the focused branch's paint, including any enclosing tile recordings.
+ */
+void ElementHost::OnWindowKeyboardActivityChanged() noexcept {
+    if (const auto focused = focused_.lock()) {
+        focused->MarkPaintDirty();
+    }
 }
 
 /**
@@ -381,19 +482,22 @@ void ElementHost::OnPointer(PointerEvent event) {
     if (event.type_ != PointerEvent::Type::CANCEL && !momentum) {
         pointer_position_ = SkPoint::Make(event.x_, event.y_);
     }
-    if (event.type_ == PointerEvent::Type::UP && std::exchange(popup_dismiss_press_, false)) {
+    if (event.type_ == PointerEvent::Type::UP && std::exchange(discard_pointer_release_, false)) {
         return;
     }
-    if (event.type_ == PointerEvent::Type::DOWN || event.type_ == PointerEvent::Type::CANCEL) {
-        popup_dismiss_press_ = false;
-    }
-    if (event.type_ == PointerEvent::Type::CANCEL) {
+    if (event.type_ == PointerEvent::Type::DOWN) {
+        RetirePointerInput();
+        discard_pointer_release_ = false;
+    } else if (event.type_ == PointerEvent::Type::CANCEL) {
+        for (auto* dispatch = active_input_; dispatch; dispatch = dispatch->previous_) {
+            dispatch->retired_ = true;
+        }
+        discard_pointer_release_ = true;
         ClosePopup();
     }
     auto capture = captured_.lock();
     if (capture && (!capture->IsEnabled() || !GetTransformToWindow(*capture))) {
-        captured_.reset();
-        capture->DispatchPointer({PointerEvent::Type::CANCEL});
+        RetirePointerInput(capture.get());
         capture.reset();
     }
     const bool useCapture = capture && event.type_ != PointerEvent::Type::DOWN &&
@@ -430,7 +534,7 @@ void ElementHost::OnPointer(PointerEvent event) {
         auto* target = HitWindow(SkPoint::Make(event.x_, event.y_), &path);
         if (popup_ && event.type_ == PointerEvent::Type::DOWN &&
             (path.empty() || path.front() != popup_->content_)) {
-            popup_dismiss_press_ = true;
+            discard_pointer_release_ = true;
             ClosePopup();
             UpdatePointerCursor();
             return;
@@ -452,18 +556,30 @@ void ElementHost::OnPointer(PointerEvent event) {
         }
     }
 
-    const auto          inputPopup = popup_;
-    const InputDispatch dispatch{path, active_input_};
+    const auto    inputPopup = popup_;
+    const auto    focusSession = focus_session_;
+    InputDispatch dispatch{path, active_input_};
     active_input_ = &dispatch;
-    XOS::Common::ScopeExit restore([&]() noexcept { active_input_ = dispatch.previous_; });
+    XOS::Common::ScopeExit restore([&]() noexcept {
+        active_input_ = dispatch.previous_;
+        if (dispatch.retired_ && event.type_ == PointerEvent::Type::DOWN && captured_.expired()) {
+            discard_pointer_release_ = true;
+        }
+    });
+    const auto canAct = [&] {
+        return !dispatch.retired_ && !window_->IsInputBlocked() && !window_->IsClosed() &&
+               path.back()->IsEnabled();
+    };
     ViewEvent         routed(GetPointerType(event.type_), *path.back(), event);
     DispatchEvent(
         routed, this, useCapture ? std::span<const std::shared_ptr<Element>>{} : std::span(path));
+    if (dispatch.retired_) {
+        return;
+    }
     if (event.type_ == PointerEvent::Type::UP || event.type_ == PointerEvent::Type::CANCEL) {
         captured_.reset();
     }
-    if (event.type_ != PointerEvent::Type::CANCEL &&
-        (window_->IsInputBlocked() || window_->IsClosed() || !path.back()->IsEnabled())) {
+    if (event.type_ != PointerEvent::Type::CANCEL && !canAct()) {
         return;
     }
     if (scroll && scrollRevision != scroll_revision_) {
@@ -476,7 +592,7 @@ void ElementHost::OnPointer(PointerEvent event) {
         return;
     }
 
-    if (event.type_ == PointerEvent::Type::DOWN) {
+    if (event.type_ == PointerEvent::Type::DOWN && focusSession == focus_session_) {
         std::shared_ptr<Element> focus;
         for (auto it = path.rbegin(); it != path.rend(); ++it) {
             if (GetTransformToWindow(**it)) {
@@ -491,7 +607,7 @@ void ElementHost::OnPointer(PointerEvent event) {
         if (focus || !inputPopup || path.front() != inputPopup->content_) {
             SetFocus(std::move(focus));
         }
-        if (window_->IsInputBlocked() || window_->IsClosed()) {
+        if (!canAct()) {
             return;
         }
     }
@@ -512,7 +628,8 @@ void ElementHost::OnPointer(PointerEvent event) {
             auto local = event;
             local.x_   = point.x();
             local.y_   = point.y();
-            if (view->DispatchPointer(local)) {
+            const bool handled = view->DispatchPointer(local);
+            if (handled) {
                 if (scroll && !momentum) {
                     if (scrollRevision == scroll_revision_ && view->IsEnabled() &&
                         GetTransformToWindow(*view)) {
@@ -524,10 +641,17 @@ void ElementHost::OnPointer(PointerEvent event) {
                         view->OnScrollCancelled();
                     }
                 }
-                if (event.type_ == PointerEvent::Type::DOWN && view->IsEnabled() &&
-                    GetTransformToWindow(*view)) {
-                    captured_ = view;
+                if (event.type_ == PointerEvent::Type::DOWN) {
+                    if (canAct() && GetTransformToWindow(*view)) {
+                        captured_ = view;
+                        UpdatePointerCursor();
+                    } else if (captured_.lock() != view) {
+                        view->DispatchPointer({PointerEvent::Type::CANCEL});
+                    }
                 }
+                break;
+            }
+            if (event.type_ != PointerEvent::Type::CANCEL && !canAct()) {
                 break;
             }
             if (event.type_ == PointerEvent::Type::DOWN && view->window_drag_ &&
@@ -548,12 +672,18 @@ void ElementHost::DispatchContextMenu(PointerEvent event) {
     if (!point.isFinite() || !HitWindow(point, &path) || !path.back()->IsEnabled()) {
         return;
     }
+    InputDispatch dispatch{path, active_input_};
+    active_input_ = &dispatch;
+    XOS::Common::ScopeExit restore([&]() noexcept { active_input_ = dispatch.previous_; });
     ViewEvent routed(GetPointerType(event.type_), *path.back(), event);
     DispatchEvent(routed, this, path);
     if (routed.IsDefaultPrevented() || window_->IsClosed() || window_->IsInputBlocked()) {
         return;
     }
     for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        if (dispatch.retired_ || window_->IsClosed() || window_->IsInputBlocked()) {
+            return;
+        }
         const auto& element = *it;
         const auto transform = GetTransformToWindow(*element);
         if (!element->IsEnabled() || !transform) {
@@ -699,15 +829,55 @@ void ElementHost::CancelScroll(const Element* subtree) noexcept {
 }
 
 /**
+ * @brief Invalidate in-flight defaults before notifying a retired capture.
+ * @param subtree Branch that lost input eligibility, or null for a whole-window change.
+ */
+void ElementHost::RetirePointerInput(const Element* subtree) {
+    const auto affected = [subtree](const Element* view) {
+        for (; view; view = view->parent_) {
+            if (!subtree || view == subtree) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (auto* dispatch = active_input_; dispatch; dispatch = dispatch->previous_) {
+        if (affected(dispatch->path_.back().get()) ||
+            (subtree && std::ranges::find(dispatch->path_, subtree, &std::shared_ptr<Element>::get) !=
+                            dispatch->path_.end())) {
+            dispatch->retired_ = true;
+        }
+    }
+    if (auto capture = captured_.lock(); affected(capture.get())) {
+        captured_.reset();
+        discard_pointer_release_ = true;
+        capture->DispatchPointer({PointerEvent::Type::CANCEL});
+    }
+}
+
+/**
+ * @brief Retire gestures that still refer to an input branch being removed.
+ * @param subtree Former input branch, with its descendants still linked.
+ */
+void ElementHost::RetireSubtreeInput(const Element& subtree) {
+    CancelScroll(&subtree);
+    RetirePointerInput(&subtree);
+}
+
+/**
  * @brief Cancel input from a disabled branch while allowing callbacks to replace the tree.
  */
 void ElementHost::RetireDisabledInput() {
+    for (auto* dispatch = active_input_; dispatch; dispatch = dispatch->previous_) {
+        if (!dispatch->path_.back()->IsEnabled()) {
+            dispatch->retired_ = true;
+        }
+    }
     if (const auto scroll = scroll_target_.lock(); scroll && !scroll->IsEnabled()) {
         CancelScroll();
     }
     if (const auto capture = captured_.lock(); capture && !capture->IsEnabled()) {
-        captured_.reset();
-        capture->DispatchPointer({PointerEvent::Type::CANCEL});
+        RetirePointerInput(capture.get());
     }
     if (const auto focus = focused_.lock(); focus && !focus->IsEnabled()) {
         SetFocus({});
@@ -774,10 +944,7 @@ bool ElementHost::SetRoot(std::shared_ptr<Element> root) {
     // Retire keyboard actions from the detached root, even when no editor had focus.
     const auto session = ++focus_session_;
     ClosePopup(false);
-    if (auto capture = captured_.lock()) {
-        captured_.reset();
-        capture->DispatchPointer({PointerEvent::Type::CANCEL});
-    }
+    RetirePointerInput();
     // Cancellation can focus a view in the new tree or install another root.
     if (focus_session_ == session) {
         SetFocus({});
@@ -1238,7 +1405,7 @@ Element* ElementHost::Hit(
         }
         point.offset(-view->bounds_.left(), -view->bounds_.top());
     }
-    if (view->clip_to_outline_ && view->corner_radius_ > 0 && !view->ContainsLocalPoint(point)) {
+    if (view->clip_to_outline_ && view->HasRoundedOutline() && !view->ContainsLocalPoint(point)) {
         return nullptr;
     }
     if (path) {

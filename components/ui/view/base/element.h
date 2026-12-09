@@ -15,6 +15,7 @@
 #include "platform/text-input-event.h"
 #include "platform/text-input-state.h"
 #include "platform/window.h"
+#include "renderer/box-shadow.h"
 
 #include "include/core/SkColor.h"
 #include "include/core/SkMatrix.h"
@@ -34,12 +35,14 @@
 #include <vector>
 
 class SkCanvas;
+class SkRRect;
 
 namespace XOS::UI {
 
 class ElementGroup;
 class ElementHost;
 class Popup;
+class ThemeSession;
 class Timeline;
 class AnimationHandle;
 struct AnimationValues;
@@ -122,6 +125,16 @@ public:
     virtual bool SetAttribute(std::string_view name, std::string_view value);
 
     /**
+     * @brief Reapply an inherited theme binding to an existing element.
+     * @param name Declarative appearance property.
+     * @param value Resolved theme value.
+     * @return True when accepted, including an inherited role shadowed by local styling.
+     */
+    virtual bool ApplyThemeBinding(std::string_view name, std::string_view value) {
+        return SetAttribute(name, value);
+    }
+
+    /**
      * @brief Set both requested layout dimensions and invalidate the owning view tree.
      * @param size Finite nonnegative width and height in logical pixels.
      * @return True when both dimensions were accepted. Yoga applies the parent constraints.
@@ -183,6 +196,12 @@ public:
     [[nodiscard]] std::string_view GetId() const noexcept;
 
     /**
+     * @brief Get the live scene that contains this element.
+     * @return Shared host, or null when the element is detached or the window is closed.
+     */
+    [[nodiscard]] std::shared_ptr<ElementHost> GetElementHost() const noexcept;
+
+    /**
      * @brief Set an opaque or translucent background color.
      * @param color Skia premultiplication-independent sRGB color.
      */
@@ -216,6 +235,13 @@ public:
      * @return True when the radius is valid.
      */
     bool SetCornerRadius(float radius) noexcept;
+
+    /**
+     * @brief Set independent radii in clockwise order from the top-left corner.
+     * @param radii Four nonnegative logical radii.
+     * @return True when all four radii are valid.
+     */
+    bool SetCornerRadii(const std::array<float, 4>& radii);
 
     /**
      * @brief Apply the rounded outline to content, descendants and pointer hit tests.
@@ -460,6 +486,26 @@ public:
     bool SetShadow(SkPoint offset, float sigma, SkColor color);
 
     /**
+     * @brief Replace the shadow stack, with the first entry painted closest to the viewer.
+     * @param shadows Borrowed specifications. An empty span clears the stack.
+     * @return True if every shadow has finite geometry and a supported blur radius.
+     */
+    bool SetBoxShadows(std::span<const BoxShadow> shadows);
+
+    /**
+     * @brief Blur previously drawn Skia content inside this element's outline.
+     * @param sigma Gaussian standard deviation in logical pixels from zero to 64. Zero disables it.
+     * @return True for a finite supported blur value.
+     */
+    bool SetBackdropBlur(float sigma);
+
+    /**
+     * @brief Read the configured standard deviation of the backdrop filter.
+     * @return Logical pixel value, or zero when disabled.
+     */
+    [[nodiscard]] float GetBackdropBlur() const noexcept;
+
+    /**
      * @brief Change whether this view participates in layout, painting and hit testing.
      * @param visible True when visible.
      */
@@ -588,6 +634,24 @@ protected:
     [[nodiscard]] bool HasActiveKeyboardFocus() const noexcept;
 
     /**
+     * @brief Check activation of the native window containing this element.
+     * @return True when the window can receive keyboard input, or when drawing detached content.
+     */
+    [[nodiscard]] bool HasActiveWindow() const noexcept;
+
+    /**
+     * @brief Read system styling preferences from the host window.
+     * @return Current system appearance, or the default for a detached tree.
+     */
+    [[nodiscard]] WindowAppearance GetWindowAppearance() const noexcept;
+
+    /**
+     * @brief Borrow the application during a hosted interaction.
+     * @return Live UI-thread scheduler, or null for a detached or in-memory tree.
+     */
+    [[nodiscard]] Application* GetApplication() const noexcept;
+
+    /**
      * @brief Check whether the hosting window can advance motion on native display ticks.
      * @return True when a display clock is available for this view.
      */
@@ -612,10 +676,17 @@ protected:
     [[nodiscard]] bool ContainsInputTarget(const Element& subtree) const noexcept;
 
     /**
-     * @brief Read the configured radius for a component drawing its own surface.
-     * @return Logical corner radius before scaling to fit the drawable.
+     * @brief Read the uniform radius configured for the surface.
+     * @return Logical radius, or zero when the corners have independent radii.
      */
     [[nodiscard]] float GetCornerRadius() const noexcept;
+
+    /**
+     * @brief Resolve the same fitted outline used for drawing, clipping and hit testing.
+     * @param bounds Local rectangle to round.
+     * @return Skia outline with radii fitted to the available size.
+     */
+    [[nodiscard]] SkRRect GetPaintOutline(const SkRect& bounds) const noexcept;
 
     /**
      * @brief Query a view-local pointer position against its current clip.
@@ -641,6 +712,12 @@ protected:
      * @return Configured border or the control's own state-dependent style.
      */
     [[nodiscard]] virtual Detail::PaintBorderStyle GetPaintBorder() const noexcept;
+
+    /**
+     * @brief Describe the underlying solid fill used as an implicit transition endpoint.
+     * @return Base solid color, or empty when the fill cannot be interpolated as a solid.
+     */
+    [[nodiscard]] virtual std::optional<SkColor> GetBaseTransitionFill() const noexcept;
 
     /**
      * @brief Return the natural dimensions of a measured component.
@@ -908,6 +985,12 @@ protected:
     virtual bool OnFrame(Window::Clock::time_point timestamp);
 
     /**
+     * @brief Include this component in frame preparation only while it has work to do.
+     * @param enabled True to call OnFrame on the next native paint.
+     */
+    void SetFrameUpdatesEnabled(bool enabled) noexcept;
+
+    /**
      * @brief Apply a content translation shared by paint and hit testing.
      * @param child Direct child whose content transform is requested.
      * @return Additional logical translation for the child.
@@ -920,6 +1003,7 @@ private:
     friend class ElementHost;
     friend class WebView;
     friend class Popup;
+    friend class ThemeSession;
     friend class Timeline;
     friend class AnimationHandle;
     friend AnimationHandle Animate(
@@ -927,11 +1011,6 @@ private:
         const AnimationValues&,
         const AnimationOptions&,
         std::function<void(Element&)>);
-
-    /**
-     * @brief Cancel scrolling owned by this branch before hiding or detaching it.
-     */
-    void CancelScrollInSubtree() noexcept;
 
     /**
      * @brief Register a track with an optional empty span at the start of its logical time.
@@ -1012,6 +1091,14 @@ private:
      * @return Borrowed sample, or null when the state is settled.
      */
     [[nodiscard]] const ElementStateStyle* GetStateTransitionSample() const noexcept;
+
+    /**
+     * @brief Resolve an animated color while limiting the focus palette to an active window.
+     * @param field The background or border field to resolve.
+     * @return Current paint override or empty to use the control's normal drawing.
+     */
+    [[nodiscard]] std::optional<SkColor> GetPaintStateColor(
+        std::optional<SkColor> ElementStateStyle::* field) const noexcept;
 
     /**
      * @brief Reconcile style changes when an input state flag changes.
@@ -1360,11 +1447,44 @@ private:
     [[nodiscard]] bool CanPaintShadow(SkCanvas& canvas, const SkRect& bounds) const;
 
     /**
+     * @brief Compute conservative coverage of outer shadows in the supplied coordinate space.
+     * @param bounds Outline bounds before expanding or offsetting the shadow.
+     * @return Combined shadow bounds, or an empty rectangle for inset-only or unset shadows.
+     */
+    [[nodiscard]] SkRect GetOuterShadowBounds(const SkRect& bounds) const noexcept;
+
+    /**
+     * @brief Check whether corner rounding changes the rectangular outline.
+     * @return True for uniform or independent rounded corners.
+     */
+    [[nodiscard]] bool HasRoundedOutline() const noexcept;
+
+    /**
      * @brief Draw a configured shadow behind the view and outside its rounded outline.
      * @param canvas Element-local canvas before applying the view's own clip.
      * @param bounds Local view rectangle.
      */
     void PaintShadow(SkCanvas& canvas, const SkRect& bounds) const;
+
+    /**
+     * @brief Paint inset shadows over the background and underneath view content.
+     * @param canvas Element-local canvas.
+     * @param bounds Local view rectangle.
+     */
+    void PaintInsetShadows(SkCanvas& canvas, const SkRect& bounds) const;
+
+    /**
+     * @brief Apply the rounded backdrop filter before painting the foreground.
+     * @param canvas Element-local destination still containing the scene behind the element.
+     * @param bounds Local element rectangle.
+     * @param opacity Strength used when the element is translucent.
+     */
+    void PaintBackdrop(SkCanvas& canvas, const SkRect& bounds, float opacity) const;
+
+    /**
+     * @brief Keep ancestors with active backdrop filters out of isolated tile recordings.
+     */
+    void RefreshBackdropInSubtree() noexcept;
 
     /**
      * @brief Collect Yoga bounds and notify the tree from children to parent.
@@ -1496,6 +1616,11 @@ private:
      * @brief Whether the previous frame advanced an animation in this view.
      */
     bool frame_animated_ = false;
+
+    /**
+     * @brief True if this subtree samples its current canvas backdrop.
+     */
+    bool subtree_has_backdrop_ = false;
 
     /**
      * @brief Whether to call the component's frame hook even without a property animation.

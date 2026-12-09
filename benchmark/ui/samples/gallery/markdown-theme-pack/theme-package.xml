@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ThemePackage version="1" id="desktop.markdown" name="Markdown Paper and Ink" default="paper">
+  <Variant name="paper" file="paper.xml" />
+  <Variant name="ink" file="ink.xml" />
+</ThemePackage>

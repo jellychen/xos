@@ -414,15 +414,20 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(frame(8, b"\x03\xe8"))
             time.sleep(2)
             return
-        if path == "/ws-fault-write":
+        if path in ("/ws-fault-write", "/ws-disconnect-write"):
             self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             self.connection.settimeout(5)
             try:
                 first, second = self.rfile.read(2)
                 assert first & 15 == 2 and second & 127 == 127
-                self.wfile.write(frame(1, b"before write drop"))
-                if self.server.write_fault_release.wait(5):
-                    self.reset_connection()
+                if path == "/ws-disconnect-write":
+                    self.wfile.write(frame(1, b"write blocked"))
+                    # Keep the receive window closed until the client disconnects its writer.
+                    time.sleep(5)
+                else:
+                    self.wfile.write(frame(1, b"before write drop"))
+                    if self.server.write_fault_release.wait(5):
+                        self.reset_connection()
             except (ValueError, ConnectionError, TimeoutError):
                 pass
             return

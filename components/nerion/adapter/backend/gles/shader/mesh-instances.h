@@ -85,14 +85,18 @@ NxrRasterInstance NxrLoadInstance(int id, bool lit) {
     if (instanceBasis[0].x != 0.0) {
         // Same texture unit and program as the full layout. The clip band can be updated alone.
         ivec2 attributes = ivec2(NXR_INSTANCE_ROW + slot * 2, row);
+        vec4 origin = NxrInstanceColumn(attributes, 0);
+        vec4 tint = NxrInstanceColumn(attributes, 1);
+        // The W components carry the influence range. Normal[3] holds unchanged facing data.
+        vec4 parameters = vec4(origin.w, tint.w, instanceBasis[10].zw);
         return NxrRasterInstance(
             mat4(instanceBasis[1], instanceBasis[2], instanceBasis[3],
                  NxrInstanceColumn(ivec2(slot, row), 0)),
-            lit ? mat4(instanceBasis[4], instanceBasis[5], instanceBasis[6],
-                       NxrInstanceColumn(attributes, 0)) : mat4(1.0),
-            lit ? mat4(instanceBasis[7], instanceBasis[8], instanceBasis[9], instanceBasis[10])
+            lit ? mat4(instanceBasis[4], instanceBasis[5], instanceBasis[6], vec4(origin.xyz, 1.0))
                 : mat4(1.0),
-            NxrInstanceColumn(attributes, 1));
+            lit ? mat4(instanceBasis[7], instanceBasis[8], instanceBasis[9], parameters)
+                : mat4(vec4(0.0), vec4(0.0), vec4(0.0), parameters),
+            vec4(tint.rgb, 1.0));
     }
     ivec2 clip = ivec2(slot * NXR_INSTANCE_CLIP_TEXELS, row);
     // The remaining fields share another contiguous band, which can stay resident on a pan.

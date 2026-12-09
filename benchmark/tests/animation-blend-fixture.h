@@ -19,9 +19,10 @@ namespace test {
 /**
  * @brief Verify and capture four poses of one skinned, morphed glTF mesh.
  * @param renderer Backend used to render the same scene before, during and after blending.
- * @return Single, weighted, crossfade midpoint, and crossfade end images in that order.
+ * @param additive Capture the weighted additive layer and its removal when true.
+ * @return Four reference poses in capture order for the selected fixture.
  */
-[[nodiscard]] std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer);
+[[nodiscard]] std::array<Image, 4> CaptureAnimationBlend(Isolated& renderer, bool additive = false);
 
 }  // namespace test
 }  // namespace XOS::Nerion

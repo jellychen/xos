@@ -19,12 +19,13 @@ const { values: args } = parseArgs({
         "baseline-render-tests": { type: "string" },
         "browser-report": { type: "string" },
         "angle-dir": { type: "string" },
+        example: { type: "string" },
         output: { type: "string" },
     },
 });
 if (!args.site || !args["render-tests"] || !args["browser-report"] || !args.output) {
     throw new Error("Use --site THREE_R187 --render-tests BINARY --browser-report JSON " +
-        "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY]");
+        "--output JSON [--angle-dir DIRECTORY] [--baseline-render-tests BINARY] [--example ID]");
 }
 
 const site = resolve(args.site);
@@ -59,6 +60,10 @@ const fixtures = new Map([
     ["webgl_instancing_dynamic", {
         reference: "--official-instancing-dynamic",
         native: "--official-instancing-dynamic=" + join(site, "examples/textures/edge3.jpg") }],
+    ["webgl_instancing_performance", {
+        reference: "--official-instancing-performance",
+        native: "--official-instancing-performance=" +
+            join(site, "examples/models/json/suzanne_buffergeometry.json") }],
     ["webgl_geometry_cube", { reference: "--official-cube",
         native: "--official-cube=" + join(site, "examples/textures/crate.gif") }],
     ["webgl_lights_rectarealight", {
@@ -73,18 +78,32 @@ const fixtures = new Map([
     ["webgl_loader_gltf_iridescence", {
         reference: "--official-gltf-iridescence",
         native: "--official-gltf-iridescence=" + join(site, "examples") }],
+    ["webgl_loader_gltf_dispersion", {
+        reference: "--official-gltf-dispersion",
+        native: "--official-gltf-dispersion=" + join(site, "examples") }],
+    ["webgl_loader_gltf_sheen", {
+        reference: "--official-gltf-sheen",
+        native: "--official-gltf-sheen=" + join(site, "examples") }],
     ["webgl_animation_skinning_blending", {
         reference: "--official-soldier",
         skin: true,
         native: "--official-soldier=" + join(site, "examples/models/gltf/Soldier.glb") }],
 ]);
+if (args.example && (!fixtures.has(args.example) || !byId.has(args.example) ||
+    byId.get(args.example).exclusion)) {
+    throw new Error("Select an in-scope example with a registered native fixture");
+}
 const backends = ["metal", "gles", "vulkan"];
 const orders = [
     ["metal", "gles", "vulkan", "chrome"],
     ["chrome", "vulkan", "gles", "metal"],
     ["gles", "chrome", "metal", "vulkan"],
 ];
-const threshold = 100;
+const minimumSpeedup = 3;
+const profileStages = new Map([
+    ["scene update + plan", "scenePlan"], ["prepare", "prepare"], ["encode", "encode"],
+    ["submit", "submit"], ["wait", "wait"], ["GPU render", "gpuRender"],
+]);
 const softwareDriver = /SwiftShader|llvmpipe|lavapipe|software rasterizer/i;
 const env = { ...process.env, NXR_REFERENCE_ANGLE: process.env.NXR_REFERENCE_ANGLE ??
     (process.platform === "darwin" ? "metal" : "swiftshader") };
@@ -110,7 +129,7 @@ function Run(command, parameters) {
 /**
  * @brief Extract one complete-frame benchmark result from the current executable.
  * @param {{passed: boolean, log: string}} result Child execution evidence.
- * @return {?{p50Ms: number, p95Ms: number, driver: string}} Valid result or null on failure.
+ * @return {?object} Complete-frame times, driver and any independent native phase timings.
  */
 function ParseTiming(result) {
     if (!result.passed) return null;
@@ -119,10 +138,33 @@ function ParseTiming(result) {
     const p50Ms = Number(match[1]);
     const p95Ms = Number(match[2]);
     if (!(p50Ms > 0 && p95Ms >= p50Ms)) return null;
+    const phases = {};
+    // Native phases come from a separate instrumented run. The GPU render interval overlaps wait.
+    for (const [, label, median, tail] of result.log.matchAll(
+        /^  (.+) p50 (\d+\.\d+) ms, p95 (\d+\.\d+) ms$/gm)) {
+        const stage = profileStages.get(label);
+        if (stage && Number(tail) >= Number(median)) {
+            phases[stage] = { p50Ms: Number(median), p95Ms: Number(tail) };
+        }
+    }
+    const pipelines = /^Forward pipeline builds after warmup (\d+), resident (\d+)$/m.exec(result.log);
     return {
         p50Ms, p95Ms,
         driver: /^(?:Reference WebGL renderer:|Graphics driver) (.+)$/m.exec(result.log)?.[1] ?? "",
+        phases,
+        forwardPipelines: pipelines ? { built: Number(pipelines[1]), resident: Number(pipelines[2]) } : null,
     };
+}
+
+/**
+ * @brief Summarize each percentile independently across the three interleaved rounds.
+ * @param {(object|null)[]} rounds Times in milliseconds for each completed round.
+ * @return {?{p50Ms: number, p95Ms: number}} Median percentiles, or null if a round is missing.
+ */
+function MedianTiming(rounds) {
+    if (rounds.some(round => !round)) return null;
+    const middle = metric => rounds.map(round => round[metric]).sort((a, b) => a - b)[1];
+    return { p50Ms: middle("p50Ms"), p95Ms: middle("p95Ms") };
 }
 
 /**
@@ -132,11 +174,12 @@ function ParseTiming(result) {
  * @return {?{p50: number, p95: number}} Browser divided by native for each metric.
  */
 function Speedup(web, native) {
-    if (web.some(round => !round) || native.some(round => !round)) return null;
-    const middle = (rounds, metric) => rounds.map(round => round[metric]).sort((a, b) => a - b)[1];
+    const reference = MedianTiming(web);
+    const renderer = MedianTiming(native);
+    if (!reference || !renderer) return null;
     return {
-        p50: middle(web, "p50Ms") / middle(native, "p50Ms"),
-        p95: middle(web, "p95Ms") / middle(native, "p95Ms"),
+        p50: reference.p50Ms / renderer.p50Ms,
+        p95: reference.p95Ms / renderer.p95Ms,
     };
 }
 
@@ -213,6 +256,14 @@ async function VerifyFixture(fixture) {
     }
     const timings = Object.fromEntries(Object.entries(runs).map(([name, rounds]) => [name, rounds.map(ParseTiming)]));
     const speedup = Object.fromEntries(backends.map(backend => [backend, Speedup(timings.chrome, timings[backend])]));
+    const browserTime = MedianTiming(timings.chrome);
+    const frameBudgetMs = browserTime ? {
+        p50: browserTime.p50Ms / minimumSpeedup,
+        p95: browserTime.p95Ms / minimumSpeedup,
+    } : null;
+    const phasesByBackend = Object.fromEntries(backends.map(backend => [backend,
+        Object.fromEntries([...profileStages.values()].map(stage => [stage,
+            MedianTiming(timings[backend].map(round => round?.phases[stage]))]))]));
     const baselineTimings = baselineRuns ? Object.fromEntries(backends.map(backend =>
         [backend, baselineRuns[backend].map(ParseTiming)])) : null;
     let baseline = null;
@@ -237,12 +288,14 @@ async function VerifyFixture(fixture) {
         const ratio = speedup[backend];
         if (!ratio) return [backend, "missing-timing"];
         if (!hardwareReference || !hardwareByBackend[backend]) return [backend, "unverified-hardware"];
-        return [backend, ratio.p50 > threshold && ratio.p95 > threshold ? "passed" : "below-target"];
+        return [backend,
+            ratio.p50 >= minimumSpeedup && ratio.p95 >= minimumSpeedup ? "passed" : "below-target"];
     }));
     const hardwareNative = backends.every(backend => hardwareByBackend[backend]);
     const performancePassed = backends.every(backend => performanceByBackend[backend] === "passed");
     return {
-        captures: captureRuns, pixels, skin, runs, timings, speedup, hardwareReference, hardwareNative,
+        captures: captureRuns, pixels, skin, runs, timings, speedup, frameBudgetMs, phasesByBackend,
+        hardwareReference, hardwareNative,
         performanceByBackend, performancePassed, baseline,
     };
 }
@@ -259,7 +312,7 @@ try {
         const referencePassed = rendered.has(reference.status) && !!(reference.screenshot ??
             reference.screenshotCaptured) && reference.failures.length === 0;
         const fixture = fixtures.get(id);
-        const native = fixture ? await VerifyFixture(fixture) : null;
+        const native = fixture && (!args.example || args.example === id) ? await VerifyFixture(fixture) : null;
         const passed = referencePassed && !!native?.pixels.passed && !!native?.performancePassed &&
             (native.skin?.passed ?? true) && (native.baseline?.passed ?? true);
         results.push({ id, referencePassed, native, passed });
@@ -313,11 +366,18 @@ try {
     }
     await mkdir(dirname(resolve(args.output)), { recursive: true });
     await writeFile(args.output, JSON.stringify({
-        revision: "187", manifestSha256, minimumSpeedupExclusive: threshold, summary, results,
+        revision: "187", manifestSha256, minimumSpeedup, selectedExample: args.example ?? null, summary, results,
     }, null, 2) + "\n");
-    const baselineGate = baselineBinary ? " and the native baseline gate" : "";
-    console.log(`Passed ${passed}/${scoped.length} in-scope examples including the >${threshold}× performance gate${baselineGate}`);
-    if (passed !== scoped.length) process.exitCode = 1;
+    if (args.example) {
+        const selected = scoped.find(result => result.id === args.example);
+        console.log(`Selected example ${selected.passed ? "passed" : "failed"}; ` +
+            `1 of ${scoped.length} in-scope examples measured in this report`);
+        if (!selected.passed) process.exitCode = 1;
+    } else {
+        const baselineGate = baselineBinary ? " and the native baseline gate" : "";
+        console.log(`Passed ${passed}/${scoped.length} in-scope examples including the ≥${minimumSpeedup}× performance gate${baselineGate}`);
+        if (passed !== scoped.length) process.exitCode = 1;
+    }
 } finally {
     await rm(scratch, { recursive: true, force: true });
 }

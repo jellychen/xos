@@ -12,12 +12,14 @@
 
 #include <glm/vec3.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace XOS::Nerion {
 class SceneView;
 
 namespace Detail {
+class EmissiveLighting;
 struct DrawPass;
 struct Frame;
 
@@ -47,6 +49,11 @@ struct ReflectionHistory {
      */
     PixelSize                    extent_{};
     ScreenSpaceReflectionOptions options_{};
+
+    /**
+     * @brief World emitters and blockers seen by the last accepted specular trace.
+     */
+    std::shared_ptr<const EmissiveLighting> emitters_;
 };
 
 /**

@@ -168,6 +168,37 @@ bool HasMorphColor(std::span<const glm::uvec4> records) noexcept {
 }
 
 /**
+ * @brief Borrow just the active positional data from the native morph layout.
+ * @param geometry Source of relative position deltas and immutable attribute offsets.
+ * @param records Trivially captured influence records using that geometry.
+ * @return Positional inputs without copying any vertex stream or reading live weights.
+ */
+PositionMorphs DecodePositionMorphs(
+    const Geometry& geometry, std::span<const glm::uvec4> records) {
+    PositionMorphs result;
+    if (records.empty()) {
+        return result;
+    }
+    VisitMorphOffsets(geometry, [&](std::size_t target, const glm::uvec4& offsets) {
+        if (offsets.x == absent) {
+            return;
+        }
+        // Position offsets are monotonic. Skip the base tint, RGBA and vector-only records.
+        while (!records.empty() &&
+               (records.front().z == tintRecord || records.front().x == absent ||
+                records.front().x < offsets.x)) {
+            records = records.subspan(1);
+        }
+        if (!records.empty() && records.front().x == offsets.x) {
+            result.emplace_back(std::span{geometry.MorphTargets()[target].positions_},
+                                std::bit_cast<float>(records.front().w));
+            records = records.subspan(1);
+        }
+    });
+    return result;
+}
+
+/**
  * @brief Encode the additional RGB multiplier on the base vertex in the leading record.
  * @param records Active influence records to prefix.
  * @param geometry Geometry describing which authored colors use absolute weighting.
@@ -234,12 +265,13 @@ void PackMorphDeltas(const Geometry& geometry, std::span<glm::vec4> destination)
  * @brief Compute only active channels while preserving the submitted vertex and index order.
  * @param geometry Base mesh whose targets back the original raster packet.
  * @param records Active vectors and tagged color records in shader order.
+ * @param preserveSkin Retain joint weights for later CPU skinning.
  * @return Immutable raster substitute, or null for incompatible arithmetic or input.
  */
 std::shared_ptr<const Geometry> BakeMeshMorph(
-    const Geometry& geometry, std::span<const glm::uvec4> records) {
+    const Geometry& geometry, std::span<const glm::uvec4> records, bool preserveSkin) {
     if (records.empty() || geometry.Topology() != PrimitiveTopology::TRIANGLES ||
-        !geometry.SkinVertices().empty()) {
+        (!preserveSkin && !geometry.SkinVertices().empty())) {
         return {};
     }
     const auto base = geometry.Vertices();
@@ -315,9 +347,10 @@ std::shared_ptr<const Geometry> BakeMeshMorph(
     }
     const auto indices = geometry.Indices();
     const auto uvs     = geometry.SecondaryUvs();
+    const auto skin    = geometry.SkinVertices();
     return std::make_shared<const Geometry>(
         std::move(vertices), std::vector<std::uint32_t>{indices.begin(), indices.end()},
-        std::vector<SkinVertex>{}, std::vector<MorphTarget>{},
+        std::vector<SkinVertex>{skin.begin(), skin.end()}, std::vector<MorphTarget>{},
         std::vector<Geometry::SecondaryUv>{uvs.begin(), uvs.end()}, std::move(colors));
 }
 

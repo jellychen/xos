@@ -19,7 +19,9 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
+#include <latch>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -37,6 +39,172 @@ using TestSupport::Expect;
 using TestSupport::ExpectError;
 using TestSupport::Take;
 using TestSupport::TestHttpDownloads;
+
+/**
+ * @brief Round-trip complete, ordered frames from competing senders on one client.
+ * @param origin Loopback WS or WSS origin.
+ * @param caFile Optional trust bundle for WSS.
+ */
+void TestWebSocketConcurrentSends(
+    std::string_view             origin,
+    const std::filesystem::path& caFile = {}) {
+    constexpr std::size_t producers           = 6;
+    constexpr std::size_t messagesPerProducer = 12;
+    const auto            payload             = [](std::size_t producer, std::size_t index) {
+        std::string bytes(1, static_cast<char>('0' + producer));
+        bytes += ":" + std::to_string(index) + ":";
+        bytes.append(128 * 1024, index % 2 ? '\0' : static_cast<char>('a' + producer));
+        return bytes;
+    };
+
+    const auto endpoint = std::string(origin) + "/ws";
+    for (const bool asynchronous : {false, true}) {
+        WebSocketClient socket({
+            .headers_                  = {{"X-Test", "websocket"}},
+            .ca_file_                  = caFile,
+            .max_pending_operations_   = producers * messagesPerProducer,
+            .buffer_received_messages_ = asynchronous,
+        });
+        if (asynchronous) {
+            auto opened = socket.ConnectAsync(endpoint);
+            Take(opened, "Concurrent-sends WebSocket did not connect");
+        } else {
+            socket.Connect(endpoint);
+        }
+
+        std::latch                     start(1);
+        std::vector<std::future<void>> senders;
+        senders.reserve(producers);
+        {
+            const XOS::Common::ScopeExit release([&]() noexcept { start.count_down(); });
+            for (std::size_t producer = 0; producer < producers; ++producer) {
+                senders.push_back(std::async(std::launch::async, [&, producer] {
+                    start.wait();
+                    for (std::size_t index = 0; index < messagesPerProducer; ++index) {
+                        const bool binary = index % 2 != 0;
+                        if (!asynchronous) {
+                            if (binary) {
+                                socket.SendBinary(payload(producer, index));
+                            } else {
+                                socket.SendText(payload(producer, index));
+                            }
+                        } else if (index % 4 < 2) {
+                            auto sent = binary ? socket.SendBinaryAsync(payload(producer, index))
+                                               : socket.SendTextAsync(payload(producer, index));
+                            Take(sent, "Concurrent WebSocket send future stalled");
+                        } else {
+                            TestSupport::CallbackResult<void>([&](auto callback) {
+                                const auto bytes = payload(producer, index);
+                                return binary ? socket.SendBinaryWithCallback(
+                                                    bytes, std::move(callback))
+                                              : socket.SendTextWithCallback(
+                                                    bytes, std::move(callback));
+                            });
+                        }
+                    }
+                }));
+            }
+        }
+        std::array<std::size_t, producers> received{};
+        for (std::size_t count = 0; count < producers * messagesPerProducer; ++count) {
+            const auto message = socket.Receive(5s);
+            Expect(
+                !message.data_.empty() && message.data_.front() >= '0' &&
+                    message.data_.front() < static_cast<char>('0' + producers),
+                "Concurrent WebSocket echo lost its producer");
+            const auto producer = static_cast<std::size_t>(message.data_.front() - '0');
+            const auto index    = received[producer]++;
+            const auto type = index % 2 ? WebSocketMessageType::BINARY : WebSocketMessageType::TEXT;
+            Expect(
+                index < messagesPerProducer && message.type_ == type &&
+                    message.data_ == payload(producer, index),
+                "Concurrent WebSocket sends interleaved, duplicated or reordered frame data");
+        }
+        for (auto& sender : senders) {
+            Take(sender, "Concurrent WebSocket sender stalled");
+        }
+        if (asynchronous) {
+            auto closed = socket.CloseAsync();
+            Take(closed, "Concurrent-sends WebSocket did not close");
+        } else {
+            socket.Close();
+        }
+    }
+}
+
+/**
+ * @brief Disconnect during a blocked write, then prove its work stays on the old connection.
+ * @param origin Loopback WS or WSS origin.
+ * @param caFile Optional trust bundle for WSS.
+ */
+void TestWebSocketConcurrentDisconnect(
+    std::string_view             origin,
+    const std::filesystem::path& caFile = {}) {
+    const auto endpoint = std::string(origin);
+    for (const bool asynchronous : {false, true}) {
+        WebSocketClient socket({
+            .headers_                  = {{"X-Test", "websocket"}},
+            .send_timeout_             = 8s,
+            .ca_file_                  = caFile,
+            .buffer_received_messages_ = asynchronous,
+        });
+        const auto      connect = [&](std::string_view path) {
+            if (asynchronous) {
+                auto opened = socket.ConnectAsync(endpoint + std::string(path));
+                Take(opened, "Disconnect-race WebSocket did not connect");
+            } else {
+                socket.Connect(endpoint + std::string(path));
+            }
+        };
+        connect("/ws-disconnect-write");
+        const std::string body(8 * 1024 * 1024, 'x');
+        auto              writing = std::async(std::launch::async, [&] {
+            if (asynchronous) {
+                socket.SendBinaryAsync(body).get();
+            } else {
+                socket.SendBinary(body);
+            }
+        });
+        Expect(
+            socket.Receive(4s).data_ == "write blocked" &&
+                writing.wait_for(0ms) == std::future_status::timeout,
+            "The peer did not stall a concurrent WebSocket write");
+        std::future<void> queued;
+        std::future<void> closing;
+        if (asynchronous) {
+            queued = socket.SendTextWithCallback("old connection", [](std::exception_ptr error) {
+                Expect(static_cast<bool>(error), "A queued send succeeded after disconnect");
+            });
+            closing = socket.CloseAsync();
+            Expect(!socket.IsOpen(), "WebSocket reported open after queuing close");
+            auto rejected = socket.SendTextAsync("after close");
+            ExpectError(
+                [&] { Take(rejected, "Send after a queued close did not settle"); },
+                ErrorKind::TRANSPORT);
+        }
+
+        socket.Disconnect();
+        Expect(!socket.IsOpen(), "Disconnected WebSocket still accepted traffic");
+        connect("/ws");
+        ExpectError(
+            [&] { Take(writing, "Disconnect did not wake the blocked writer"); },
+            ErrorKind::TRANSPORT);
+        if (asynchronous) {
+            ExpectError(
+                [&] { Take(queued, "Disconnect did not settle the queued send"); },
+                ErrorKind::TRANSPORT);
+            ExpectError(
+                [&] { Take(closing, "Disconnect did not settle the queued close"); },
+                ErrorKind::TRANSPORT);
+            socket.SendTextAsync("new connection").get();
+        } else {
+            socket.SendText("new connection");
+        }
+        Expect(socket.Receive(2s).data_ == "new connection",
+               "A concurrent send leaked into the replacement WebSocket");
+        socket.Disconnect();
+    }
+}
 
 /**
  * @brief Check peer failure, read deadlines and isolation between clients on one reactor.
@@ -2059,6 +2227,8 @@ void TestTls(
     TestWebSocketReceiveBudget(wssOrigin, caFile);
     TestWebSocketMessageTimeout(wssOrigin, caFile);
     TestWebSocketInvalidFrames(wssOrigin, caFile);
+    TestWebSocketConcurrentSends(wssOrigin, caFile);
+    TestWebSocketConcurrentDisconnect(wssOrigin, caFile);
     TestWebSocketSplitPing(wssOrigin, caFile);
     TestWebSocketFault(wssOrigin, "/ws-fault-reset", caFile);
     TestWebSocketWriteFault(wssOrigin, caFile);
@@ -2108,6 +2278,8 @@ int main(int argc, char** argv) {
         Net::TestHttpCancellation(options);
         Net::TestHttpCallbacks(options);
         const auto ws = "ws" + std::string(std::string_view(argv[1]).substr(4));
+        Net::TestWebSocketConcurrentSends(ws);
+        Net::TestWebSocketConcurrentDisconnect(ws);
         Net::TestWebSocketOperationCallbacks(ws);
         Net::TestWebSocketHandshakeFailure(ws);
         Net::TestWebSocketFutureReceive(ws);

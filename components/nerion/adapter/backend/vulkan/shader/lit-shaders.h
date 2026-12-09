@@ -124,7 +124,7 @@ void main() {
 #endif
 #ifdef NXR_MESH_INSTANCES
     const uint start = NxrInstanceStart(drawParameters.offsets, uint(gl_InstanceIndex));
-    NxrInstanceMorph(start, uint(gl_VertexIndex), (drawParameters.offsets.w & 1u) != 0u,
+    NxrInstanceMorph(start, uint(gl_VertexIndex), drawParameters.offsets.w,
                      p, n, t, color);
 #endif
     bool secondary = material[12].w > 0.0;

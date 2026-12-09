@@ -5,9 +5,7 @@
 
 #include "dialog.h"
 
-#include "platform/application.h"
 #include "view/base/element-host.h"
-#include "common/functional/scope-exit.h"
 
 #include <utility>
 
@@ -26,27 +24,12 @@ std::shared_ptr<Window> Dialog::Open(
     WindowOptions options,
     std::shared_ptr<Element> content,
     std::function<void()> onClosed) {
-    if (!options.owner_ || !ElementHost::IsDetachedRoot(content.get())) {
+    if (!options.owner_) {
         return {};
     }
     options.modal_ = true;
-    auto window = app.OpenWindow(options);
-    if (!window) {
-        return {};
-    }
-    XOS::Common::ScopeExit closeOnFailure([&]() noexcept { window->Close(); });
-    auto host = ElementHost::Attach(window, std::move(content));
-    if (!host) {
-        return {};
-    }
-    window->dialog_completion_ = [host = std::move(host), receiver = std::move(onClosed)]() mutable {
-        host.reset();
-        if (receiver) {
-            receiver();
-        }
-    };
-    closeOnFailure.Release();
-    return window;
+    const auto host = ElementHost::OpenWindow(app, options, std::move(content), std::move(onClosed));
+    return host ? host->GetWindow() : nullptr;
 }
 
 }

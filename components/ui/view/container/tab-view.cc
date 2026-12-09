@@ -7,6 +7,7 @@
 
 #include "tab-page.h"
 #include "view/controller/basic/button.h"
+#include "attr/attributes.h"
 
 #include <algorithm>
 #include <charconv>
@@ -20,8 +21,11 @@ namespace XOS::UI {
 TabView::TabView() : bar_(std::make_shared<ElementGroup>()) {
     bar_->EditLayout([](YGNodeRef node) {
         YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
-        YGNodeStyleSetGap(node, YGGutterAll, 4);
+        YGNodeStyleSetGap(node, YGGutterAll, 3);
+        YGNodeStyleSetPadding(node, YGEdgeAll, 3);
+        YGNodeStyleSetAlignSelf(node, YGAlignFlexStart);
     });
+    bar_->SetCornerRadius(8);
     ElementGroup::InsertChild(0, bar_);
     EditLayout([](YGNodeRef node) { YGNodeStyleSetGap(node, YGGutterAll, 6); });
     AddEventListener(
@@ -46,6 +50,42 @@ TabView::~TabView() {
  * @return True for a recognized valid property.
  */
 bool TabView::SetAttribute(std::string_view name, std::string_view value) {
+    if (name == "tab-font-size") {
+        const auto size = Detail::ParseNumber(value);
+        if (!size || *size <= 0) {
+            return false;
+        }
+        if (*size != tab_font_size_) {
+            tab_font_size_ = *size;
+            RefreshSelection();
+        }
+        return true;
+    }
+    constexpr std::pair<std::string_view, SkColor TabView::*> kColors[]{
+        {        "tab-track-color",         &TabView::tab_track_color_},
+        {         "tab-text-color",          &TabView::tab_text_color_},
+        {"selected-tab-text-color", &TabView::selected_tab_text_color_},
+        {       "tab-border-color",        &TabView::tab_border_color_},
+    };
+    for (const auto& [property, target] : kColors) {
+        if (name == property) {
+            if (const auto color = Detail::ParseColor(value)) {
+                this->*target = *color;
+                bar_->SetBackground(tab_track_color_);
+                RefreshSelection();
+                return true;
+            }
+            return false;
+        }
+    }
+    if (name == "tab-color" || name == "tab-focus-color") {
+        if (!Detail::ParseColor(value)) {
+            return false;
+        }
+        (name == "tab-color" ? tab_color_ : tab_focus_color_) = value;
+        RefreshSelection();
+        return true;
+    }
     if (name != "selected-index") {
         return ElementGroup::SetAttribute(name, value);
     }
@@ -76,11 +116,18 @@ bool TabView::InsertChild(std::size_t index, std::shared_ptr<Element> child) {
     if (!page) {
         return false;
     }
+    const auto previous = GetSelectedIndex();
     const auto position = std::min(index, GetChildren().size() - 1);
     if (!ElementGroup::InsertChild(position + 1, std::move(page))) {
         return false;
     }
+    if (previous && position <= *previous) {
+        ++selected_;
+    }
     RefreshSelection();
+    if (previous != GetSelectedIndex()) {
+        NotifySelectionChanged();
+    }
     return true;
 }
 
@@ -95,7 +142,8 @@ bool TabView::MoveChild(std::size_t from, std::size_t to) {
     if (from >= pages.size() || to >= pages.size()) {
         return false;
     }
-    if (const auto selected = GetSelectedIndex()) {
+    const auto selected = GetSelectedIndex();
+    if (selected) {
         if (*selected == from) {
             selected_ = to;
         } else if (from < *selected && to >= *selected) {
@@ -108,6 +156,9 @@ bool TabView::MoveChild(std::size_t from, std::size_t to) {
         return false;
     }
     RefreshSelection();
+    if (selected != GetSelectedIndex()) {
+        NotifySelectionChanged();
+    }
     return true;
 }
 
@@ -127,6 +178,7 @@ std::shared_ptr<Element> TabView::RemoveChild(const Element& child) {
     if (found == children.end()) {
         return {};
     }
+    const auto previous = GetSelectedIndex();
     const auto removed = static_cast<std::size_t>(found - children.begin() - 1);
     auto       result  = ElementGroup::RemoveChild(child);
     if (removed < selected_) {
@@ -135,6 +187,9 @@ std::shared_ptr<Element> TabView::RemoveChild(const Element& child) {
     const auto count = GetChildren().size() - 1;
     selected_        = count ? std::min(selected_, count - 1) : 0;
     RefreshSelection();
+    if (previous == removed || previous != GetSelectedIndex()) {
+        NotifySelectionChanged();
+    }
     return result;
 }
 
@@ -148,10 +203,24 @@ bool TabView::Select(std::size_t index) {
         return false;
     }
     if (index != selected_) {
+        const auto previous = GetSelectedIndex();
         selected_ = index;
         RefreshSelection();
+        if (previous != GetSelectedIndex()) {
+            NotifySelectionChanged();
+        }
     }
     return true;
+}
+
+/**
+ * @brief Emit the same selection event regardless of input or assignment origin.
+ */
+void TabView::NotifySelectionChanged() {
+    if (HasEventSubscriber("selection-changed")) {
+        const auto selected = GetSelectedIndex();
+        static_cast<void>(EmitEvent("selection-changed", selected ? std::to_string(*selected) : "-1"));
+    }
 }
 
 /**
@@ -189,16 +258,14 @@ void TabView::RefreshSelection() {
             button = std::make_shared<Button>();
             bar_->InsertChild(index, button);
         }
-        button->SetOnClick([this, index] {
-            const auto previous = GetSelectedIndex();
-            if (Select(index) && previous != index) {
-                static_cast<void>(EmitEvent("selection-changed", std::to_string(index)));
-            }
-        });
+        button->SetOnClick([this, index] { static_cast<void>(Select(index)); });
         button->SetText(page.GetTitle());
-        static_cast<void>(
-            button->SetAttribute("button-color", index == selected ? "#285BC2" : "#E7EDF8"));
-        button->SetTextColor(index == selected ? SK_ColorWHITE : SkColorSetRGB(31, 54, 98));
+        button->SetFontSize(tab_font_size_);
+        const bool active = index == selected;
+        button->SetAttribute("button-color", active ? std::string_view(tab_color_) : "transparent");
+        button->SetAttribute("focus-ring-color", tab_focus_color_);
+        button->SetTextColor(active ? selected_tab_text_color_ : tab_text_color_);
+        button->SetBorder(1, active ? tab_border_color_ : SK_ColorTRANSPARENT);
     }
 }
 

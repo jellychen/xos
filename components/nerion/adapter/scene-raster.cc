@@ -42,11 +42,16 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
     const bool     guides       = pass.screen_lighting_.has_value();
     const unsigned samples      = guides ? 1u : std::max(4u, beautyTarget.samples_);
     const bool     webGlSamples = samples == 4 && beautyTarget.webgl_msaa_;
+    // Screen lighting samples the base image before refraction generates its mips, and a clipped
+    // View cannot let its mips filter outside the rectangle. Keep either path on a separate copy.
+    const bool wholeBackdrop = !guides &&
+        pass.clip_ == PixelRect{0, 0, extent.width_, extent.height_};
     // A scratch attachment can also be reused by another View with a matching depth layout.
     const auto reusable = std::ranges::find_if(frame.transmission_scratch_, [&](unsigned slot) {
         const auto& target = frame.targets_[slot];
         return target.size_ == extent && target.hdr_ == hdr && target.samples_ == samples &&
-               target.sample_depth_ == guides && target.webgl_msaa_ == webGlSamples;
+               target.sample_depth_ == guides && target.webgl_msaa_ == webGlSamples &&
+               target.transmission_backdrop_ == wholeBackdrop;
     });
     unsigned   target;
     if (reusable != frame.transmission_scratch_.end()) {
@@ -59,7 +64,8 @@ void AppendSceneRaster(Frame& frame, const DrawPass& pass) {
              .hdr_          = hdr,
              .sample_depth_ = guides,
              .samples_      = samples,
-             .webgl_msaa_   = webGlSamples});
+             .webgl_msaa_   = webGlSamples,
+             .transmission_backdrop_ = wholeBackdrop});
         frame.transmission_scratch_.push_back(target);
     }
 

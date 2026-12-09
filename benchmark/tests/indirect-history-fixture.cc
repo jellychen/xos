@@ -5,18 +5,194 @@
 
 #include "indirect-history-fixture.h"
 
+#include "../../components/nerion/adapter/device.h"
+#include "../../components/nerion/adapter/readback-profile.h"
+#include "../../components/nerion/compositor/compositor.h"
 #include "../../components/nerion/isolated.h"
+#include "../../components/nerion/postprocess/pass/emissive-lighting.h"
+#include "../../components/nerion/renderable/instanced-mesh.h"
 #include "../../components/nerion/scene/camera/orthographic.h"
+#include "../../components/nerion/scene/group.h"
+#include "../../components/nerion/scene/light/directional.h"
 #include "../../components/nerion/scene/mesh.h"
 #include "../../components/nerion/scene/scene.h"
+#include "../../components/nerion/scene/skin.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace XOS::Nerion::test {
+
+/**
+ * @brief Verify light in the View from purely off-camera emission and diffuse reflection.
+ * @param renderer Active native renderer used to capture color and publish history.
+ * @param timing Optional configuration for the separate complete-frame benchmark.
+ * @return Left-to-right strip of the four shutter poses and the two shelf bounce settings.
+ */
+Image CaptureWorldDiffuseBounces(Isolated& renderer, const IsolatedOptions* timing) {
+    constexpr PixelSize kExtent{161, 103};
+    constexpr float kRightAngle = std::numbers::pi_v<float> * 0.5f;
+    Scene scene;
+    scene.background_ = Color{0, 0, 0, 1};
+    scene.Add(std::make_shared<Mesh>(Geometry::Plane(1.8f, 1.25f), MeshLambertMaterial{}));
+
+    // The source's only emitting side faces away from the receiver and toward the green wall.
+    MeshStandardMaterial luminous;
+    luminous.color_ = {0, 0, 0, 1};
+    luminous.emissive_ = {1, 1, 1, 1};
+    luminous.emissive_intensity_ = 36;
+    const auto source = scene.CreateChild<Mesh>(Geometry::Plane(0.62f, 1.3f), luminous);
+    source->position_.Set(1.29f, 0, 1.86f);
+    source->rotation_.y_ = kRightAngle;
+
+    // The initial frame sees only the neutral wall. Both light and colored relay stay offscreen.
+    MeshLambertMaterial tint;
+    tint.color_ = {0.06f, 0.8f, 0.12f, 1};
+    const auto relay = scene.CreateChild<Mesh>(Geometry::Plane(0.96f, 1.35f), tint);
+    relay->position_.Set(2.07f, 0, 1.04f);
+    relay->rotation_.y_ = -kRightAngle;
+
+    // An unlit black shutter changes visibility between the two hidden surfaces.
+    const auto shutter = scene.CreateChild<Mesh>(
+        Geometry::Plane(1.1f, 1.7f), MeshBasicMaterial{Color{0, 0, 0, 1}});
+    shutter->position_.Set(1.68f, 3, 1.47f);
+    shutter->rotation_.y_ = kRightAngle;
+
+    OrthographicCamera camera{-0.8f, 0.8f, 0.54f, -0.54f, 0.1f, 8};
+    camera.position_.z_ = 5;
+    SceneView spatial{scene, camera};
+    SceneView temporal{scene, camera};
+    const auto capture = [&](const SceneView& view) { return renderer.RenderToImage(view, kExtent); };
+    spatial.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{});
+    const auto direct = capture(spatial);
+
+    // The extra order colors the visible wall, without using off-camera color-buffer samples.
+    spatial.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{.world_diffuse_bounces_ = 2});
+    const auto bounced = capture(spatial);
+    const auto center = 4 * ((kExtent.height_ / 2) * kExtent.width_ + kExtent.width_ / 2);
+    if (direct.pixels_[center + 1] > 1 || bounced.pixels_[center + 1] < 6 ||
+        bounced.pixels_[center + 1] <= 2 * bounced.pixels_[center]) {
+        throw std::runtime_error("Invalid hidden wall response, first-order green " +
+            std::to_string(direct.pixels_[center + 1]) + ", second-order red/green " +
+            std::to_string(bounced.pixels_[center]) + "/" +
+            std::to_string(bounced.pixels_[center + 1]));
+    }
+
+    // The temporal view must discard the old radiance when the hidden light path changes.
+    temporal.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{
+        .history_weight_ = 0.95f, .world_diffuse_bounces_ = 2});
+    static_cast<void>(capture(temporal));
+    static_cast<void>(capture(temporal));
+    shutter->position_.y_ = 0;
+    const auto closed = capture(temporal);
+    const auto closedSpatial = capture(spatial);
+    if (closed.pixels_ != closedSpatial.pixels_ ||
+        closed.pixels_[center + 1] >= bounced.pixels_[center + 1] / 2) {
+        throw std::runtime_error("The hidden shutter did not remove previously accumulated light");
+    }
+    shutter->position_.y_ = 3;
+    const auto reopened = capture(temporal);
+    if (reopened.pixels_ != bounced.pixels_) {
+        throw std::runtime_error("The reopened world path was blended with stale indirect history");
+    }
+
+    // Changing reflectance alone must also invalidate irradiance history, even with static depth.
+    relay->GetMaterial().color_ = {0.8f, 0.06f, 0.12f, 1};
+    relay->GetMaterial().MarkNeedsUpdate();
+    const auto redWall = capture(temporal);
+    if (redWall.pixels_ != capture(spatial).pixels_ ||
+        redWall.pixels_[center] <= 2 * redWall.pixels_[center + 1]) {
+        throw std::runtime_error("The previous relay color survived an authored material update");
+    }
+    relay->GetMaterial().color_ = tint.color_;
+    relay->GetMaterial().MarkNeedsUpdate();
+
+    // Block the green wall's direct path to the receiver while allowing it to reach a low shelf.
+    // The shelf sits on the non-emitting side of the lamp and outside the bottom of the View.
+    const auto baffle = scene.CreateChild<Mesh>(
+        Geometry::Plane(0.68f, 0.86f), MeshBasicMaterial{Color{0, 0, 0, 1}});
+    baffle->position_.Set(1.1f, 0, 0.55f);
+    baffle->rotation_.y_ = kRightAngle;
+    MeshLambertMaterial shelfMaterial;
+    shelfMaterial.color_ = {0.65f, 0.9f, 0.65f, 1};
+    const auto shelf = scene.CreateChild<Mesh>(Geometry::Plane(1.3f, 1.25f), shelfMaterial);
+    shelf->position_.Set(0.15f, -1.15f, 1.2f);
+    shelf->rotation_.x_ = -kRightAngle;
+    // Preserve several linear eight-bit levels after the third reflection attenuates the light.
+    source->GetMaterial().Standard()->emissive_intensity_ = 112;
+    source->GetMaterial().MarkNeedsUpdate();
+    const auto twice = capture(spatial);
+    spatial.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{.world_diffuse_bounces_ = 3});
+    const auto thrice = capture(spatial);
+    if (twice.pixels_[center + 1] > 1 || thrice.pixels_[center + 1] < 2) {
+        throw std::runtime_error("Invalid shelf response, second-order and third-order green " +
+            std::to_string(twice.pixels_[center + 1]) + "/" +
+            std::to_string(thrice.pixels_[center + 1]));
+    }
+
+    // Compose the fixed-position evidence in the original linear output encoding.
+    const std::array<const Image*, 6> frames{&direct, &bounced, &closed, &reopened, &twice, &thrice};
+    Image strip{{kExtent.width_ * static_cast<int>(frames.size()), kExtent.height_}, {}};
+    strip.pixels_.reserve(static_cast<std::size_t>(strip.size_.width_) * strip.size_.height_ * 4);
+    for (int row = 0; row < kExtent.height_; ++row) {
+        const auto offset = row * kExtent.width_ * 4;
+        for (const auto* frame : frames) {
+            const auto first = frame->pixels_.begin() + offset;
+            strip.pixels_.insert(strip.pixels_.end(), first, first + kExtent.width_ * 4);
+        }
+    }
+    std::cout << "Off-camera diffuse green at center " << int(direct.pixels_[center + 1]) << " -> "
+              << int(bounced.pixels_[center + 1]) << " -> " << int(closed.pixels_[center + 1])
+              << " -> " << int(reopened.pixels_[center + 1]) << '\n';
+    std::cout << "Off-camera shelf green at center " << int(twice.pixels_[center + 1]) << " -> "
+              << int(thrice.pixels_[center + 1]) << '\n';
+
+    if (timing) {
+        constexpr std::size_t kWarmup = 7, kSamples = 100;
+        std::array<SceneView, 3> views{SceneView{scene, camera}, SceneView{scene, camera},
+                                      SceneView{scene, camera}};
+        const auto device = Detail::MakeDevice(*timing);
+        Detail::Compositor compositor{device->MaxSampledTextureExtent()};
+        std::array<std::array<double, kSamples>, 3> planTimes{};
+        std::array<std::array<double, kSamples>, 3> completeTimes{};
+        for (std::size_t mode = 0; mode < views.size(); ++mode) {
+            views[mode].SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{
+                .world_diffuse_bounces_ = static_cast<unsigned>(mode + 1)});
+        }
+        for (std::size_t index = 0; index < kWarmup + kSamples; ++index) {
+            // All bounce counts see the same moving camera and off-camera shutter sequence.
+            for (std::size_t offset = 0; offset < views.size(); ++offset) {
+                const auto mode = index % 2 ? offset : views.size() - 1 - offset;
+                const auto start = Detail::ReadbackProfile::Clock::now();
+                camera.position_.x_ = static_cast<float>(int(index % 11) - 5) * 0.006f;
+                shutter->position_.y_ = (index / 10) % 2 ? 0.0f : 3.0f;
+                const auto& frame = compositor.Build(views[mode], kExtent, 1, {0, 0, 0, 1});
+                const double plan = Detail::ReadbackProfile::Elapsed(start);
+                device->RenderOffscreenAndWait(frame);
+                compositor.Finish(true);
+                if (index >= kWarmup) {
+                    planTimes[mode][index - kWarmup] = plan;
+                    completeTimes[mode][index - kWarmup] = Detail::ReadbackProfile::Elapsed(start);
+                }
+            }
+        }
+        for (std::size_t mode = 0; mode < views.size(); ++mode) {
+            auto& plan = planTimes[mode];
+            auto& complete = completeTimes[mode];
+            std::ranges::sort(plan);
+            std::ranges::sort(complete);
+            std::cout << mode + 1 << " diffuse bounces, plan p50 " << plan[49]
+                      << " ms, plan p95 " << plan[94] << " ms, complete p50 " << complete[49]
+                      << " ms, complete p95 " << complete[94] << " ms (100 frames)\n";
+        }
+    }
+    return strip;
+}
+
 namespace {
 
 /**
@@ -28,6 +204,21 @@ constexpr PixelSize kExtent{257, 161};
  * @brief Pan by whole pixels in each direction without changing the camera orientation.
  */
 constexpr std::array kShifts{0, 1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2, 1};
+
+/**
+ * @brief Find the opaque range that feeds this fixture's indirect pass.
+ * @param frame Recorded submission with one scene and no reflected cameras.
+ * @return Camera pass with the packed emitter data, or null if the effect did not run.
+ */
+const Detail::DrawPass* WorldLightingPass(const Detail::Frame& frame) noexcept {
+    for (const auto& operation : frame.passes_) {
+        const auto* draw = std::get_if<Detail::DrawPass>(&operation);
+        if (draw && draw->screen_lighting_ && draw->screen_lighting_->emitters_) {
+            return draw;
+        }
+    }
+    return nullptr;
+}
 
 /**
  * @brief Sample the linear red channel at a fixed screen position.
@@ -62,7 +253,210 @@ double WallVariation(const std::array<Image, kShifts.size()>& frames) {
     return sum / double(count);
 }
 
+/**
+ * @brief Compare the first deformed frame in each pose with its rigid reference.
+ * @param render Captures a frame using the same camera with temporal GI enabled.
+ * @param door Blocker that remains outside the view for every pose.
+ * @param open Reference rendered with the blocker translated out of the light path.
+ * @param closed Reference rendered with the blocker in the light path.
+ * @return The reference poses and the actual closing and reopening frames.
+ */
+Image CapturePosedBlocker(const auto& render, Mesh& door, const Image& open, const Image& closed) {
+    const auto base = door.GetGeometry();
+    const auto vertices = base->Vertices();
+    const auto indices  = base->Indices();
+    MorphTarget normals;
+    normals.normals_.assign(vertices.size(), {0.0f, 0.25f, 0.0f});
+    MorphTarget position;
+    position.positions_.assign(vertices.size(), {0, 3, 0});
+    door.position_.y_ = 0;
+    door.SetGeometry(std::make_shared<Geometry>(
+        std::vector<Vertex>(vertices.begin(), vertices.end()),
+        std::vector<std::uint32_t>(indices.begin(), indices.end()),
+        std::vector<SkinVertex>{}, std::vector{normals, position}));
+    door.SetMorphWeight(0, 0.5f);
+    door.SetMorphWeight(1, 1.0f);
+
+    // The packed normal-only influence precedes the active position record.
+    const auto morphOpened = render();
+    static_cast<void>(render());
+    door.SetMorphWeight(1, 0.0f);
+    const auto morphClosed = render();
+
+    // A joint rotation turns a local X delta into the world's Y translation. The two
+    // different joint translations average to the rigid reference's three world units.
+    std::vector<Vertex> rotated(vertices.begin(), vertices.end());
+    for (auto& vertex : rotated) {
+        const auto rotate = [](Vec3 v) { return Vec3{v.y_, -v.x_, v.z_}; };
+        vertex.position_ = rotate(vertex.position_);
+        vertex.normal_   = rotate(vertex.normal_);
+        vertex.tangent_  = rotate(vertex.tangent_);
+    }
+    position.positions_.assign(vertices.size(), {3, 0, 0});
+    const SkinVertex weights{{0, 1, 0, 0}, {0.25f, 0.75f, 0, 0}};
+    door.SetGeometry(std::make_shared<Geometry>(std::move(rotated),
+        std::vector<std::uint32_t>(indices.begin(), indices.end()),
+        std::vector<SkinVertex>(vertices.size(), weights), std::vector{position}));
+    constexpr float kRightAngle = std::numbers::pi_v<float> * 0.5f;
+    const auto first  = door.CreateChild<Group>();
+    const auto second = door.CreateChild<Group>();
+    first->rotation_.z_  = kRightAngle;
+    second->rotation_.z_ = kRightAngle;
+    const auto skin = std::make_shared<Skin>();
+    skin->joints_ = {first, second};
+    constexpr std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    skin->inverse_bind_ = {kIdentity, kIdentity};
+    door.skin_ = skin;
+    door.SetMorphWeight(0, 0);
+
+    first->position_.y_  = 1.5f;
+    second->position_.y_ = 3.5f;
+    const auto skinOpened = render();
+    static_cast<void>(render());
+    first->position_.y_  = 0;
+    second->position_.y_ = 0;
+    const auto skinClosed = render();
+
+    first->position_.y_  = 1.5f;
+    second->position_.y_ = 3.5f;
+    static_cast<void>(render());
+    static_cast<void>(render());
+    door.SetMorphWeight(0, -1);
+    const auto combinedClosed = render();
+    static_cast<void>(render());
+    door.SetMorphWeight(0, 0);
+    const auto combinedOpened = render();
+
+    const std::array<const Image*, 6> actual{
+        &morphOpened, &morphClosed, &skinOpened, &skinClosed, &combinedOpened, &combinedClosed};
+    const std::array labels{"morph open", "morph closed", "skin open", "skin closed",
+                            "combined open", "combined closed"};
+    unsigned maximum = 0;
+    for (std::size_t pose = 0; pose < actual.size(); ++pose) {
+        const auto& expected = pose % 2 == 0 ? open : closed;
+        unsigned largest = 0;
+        std::size_t changed = 0;
+        for (std::size_t byte = 0; byte < expected.pixels_.size(); ++byte) {
+            const auto error = unsigned(std::abs(int(actual[pose]->pixels_[byte]) -
+                                                 expected.pixels_[byte]));
+            largest = std::max(largest, error);
+            changed += error != 0;
+        }
+        std::cout << "Deformed diffuse blocker " << labels[pose] << ": largest " << largest
+                  << "/255, changed channels " << changed << '\n';
+        maximum = std::max(maximum, largest);
+    }
+    // Equivalent world transforms may round differently near a ray's triangle edge.
+    if (maximum > 2) {
+        throw std::runtime_error("Animated blocker diverged from its rigid reference");
+    }
+
+    const std::array<const Image*, 6> frames{
+        &open, &closed, &morphClosed, &skinClosed, &combinedClosed, &combinedOpened};
+    const int stride = open.size_.width_ * 4;
+    Image strip{{open.size_.width_ * static_cast<int>(frames.size()), open.size_.height_}, {}};
+    strip.pixels_.reserve(open.pixels_.size() * frames.size());
+    for (int row = 0; row < open.size_.height_; ++row) {
+        for (const auto* frame : frames) {
+            const auto start = frame->pixels_.begin() + row * stride;
+            strip.pixels_.insert(strip.pixels_.end(), start, start + stride);
+        }
+    }
+    return strip;
+}
+
+/**
+ * @brief Compare the first frame after opening or closing an off-camera blocker with fresh GI.
+ * @param renderer Native device used to paint both the fresh and temporal image.
+ * @param posed Optional destination for the deforming-blocker regression atlas.
+ */
+void VerifyMovingWorldBlocker(Isolated& renderer, Image* posed = nullptr) {
+    constexpr PixelSize kExtent{161, 103};
+    Scene scene;
+    scene.background_ = Color{0, 0, 0, 1};
+    scene.Add(std::make_shared<Mesh>(Geometry::Plane(3, 2), MeshStandardMaterial{}));
+
+    MeshStandardMaterial light;
+    light.emissive_ = {1, 0.15f, 0.03f, 1};
+    light.emissive_intensity_ = 5.0f;
+    const auto emitter = std::make_shared<Mesh>(Geometry::Box(0.6f, 1.2f, 0.4f), light);
+    emitter->position_.Set(2.1f, 0, 0.85f);
+    scene.Add(emitter);
+    const auto door = std::make_shared<Mesh>(Geometry::Box(0.12f, 0.8f, 1.3f));
+    scene.Add(door);
+
+    OrthographicCamera camera{-1.5f, 1.5f, 1, -1, 0.1f, 8};
+    camera.position_.z_ = 4;
+    const SceneView spatial{scene, camera};
+    SceneView temporal{scene, camera};
+    temporal.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{.history_weight_ = 0.95f});
+    scene.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{});
+
+    // Both blocker poses stay outside the camera. Visible depth and normals remain valid, even
+    // though a large part of the wall receives different light.
+    const auto render = [&](const SceneView& view) { return renderer.RenderToImage(view, kExtent); };
+    door->position_.Set(1.58f, 3, 0.48f);
+    const auto open = render(spatial);
+    static_cast<void>(render(temporal));
+    static_cast<void>(render(temporal));
+    door->position_.y_ = 0;
+    const auto firstClosed = render(temporal);
+    const auto closed = render(spatial);
+    door->position_.y_ = 3;
+    const auto firstOpen = render(temporal);
+    if (open.pixels_ == closed.pixels_) {
+        throw std::runtime_error("The off-camera blocker did not change the receiving wall");
+    }
+
+    // Quantify the largest one-frame ghost and its coverage in either direction of the test.
+    unsigned largest = 0;
+    std::size_t affected = 0;
+    for (std::size_t index = 0; index < open.pixels_.size(); index += 4) {
+        unsigned pixelError = 0;
+        for (std::size_t channel = index; channel < index + 3; ++channel) {
+            pixelError = std::max({pixelError,
+                unsigned(std::abs(int(firstClosed.pixels_[channel]) - closed.pixels_[channel])),
+                unsigned(std::abs(int(firstOpen.pixels_[channel]) - open.pixels_[channel]))});
+        }
+        largest   = std::max(largest, pixelError);
+        affected += pixelError != 0;
+    }
+    std::cout << "Off-camera blocker history error " << largest << "/255 over " << affected
+              << " pixels\n";
+    if (largest != 0) {
+        throw std::runtime_error("An off-camera lighting change retained stale diffuse history");
+    }
+    if (posed) {
+        *posed = CapturePosedBlocker([&] { return render(temporal); }, *door, open, closed);
+        return;
+    }
+
+    // Editing a published emitter must also flush its former radiance, including transitions
+    // between the world gather and its screen-only fallback.
+    emitter->GetMaterial().MarkNeedsUpdate();
+    emitter->GetMaterial().Standard()->emissive_intensity_ = 0;
+    if (render(spatial).pixels_ != open.pixels_) {
+        throw std::runtime_error("Unpublished emitter edits changed the world-space inputs");
+    }
+    emitter->GetMaterial().MarkNeedsUpdate();
+    const auto extinguished = render(temporal);
+    if (extinguished.pixels_ == open.pixels_ || extinguished.pixels_ != render(spatial).pixels_) {
+        throw std::runtime_error("A published emitter edit retained its old indirect lighting");
+    }
+}
+
 }  // namespace
+
+/**
+ * @brief Export the fixed-camera animated blocker and its rigid pose references.
+ * @param renderer Active offscreen device.
+ * @return Pose comparison atlas in linear output encoding.
+ */
+Image CaptureDeformedWorldVisibility(Isolated& renderer) {
+    Image comparison;
+    VerifyMovingWorldBlocker(renderer, &comparison);
+    return comparison;
+}
 
 /**
  * @brief Compare diffuse motion noise, a revealed surface and an explicitly reset camera shot.
@@ -208,7 +602,238 @@ Image CaptureIndirectHistory(Isolated& renderer) {
         std::copy_n(spatial[kPose].pixels_.begin() + start, rowBytes, output);
         std::copy_n(temporal[kPose].pixels_.begin() + start, rowBytes, output + rowBytes);
     }
+    VerifyMovingWorldBlocker(renderer);
     return comparison;
+}
+
+/**
+ * @brief Measure how much ordinary out-of-view geometry reaches a GI-enabled device.
+ * @param options Backend configuration for the measured device.
+ * @param withEmitters Whether to retain off-camera geometry for world-space emitters.
+ * @return Centered image for byte-exact comparison between runs.
+ */
+Image BenchmarkIndirectCulling(const IsolatedOptions& options, bool withEmitters) {
+    constexpr PixelSize   kExtent{384, 256};
+    constexpr std::size_t kPlacements      = 12000;
+    constexpr std::size_t kPanels          = 12;
+    constexpr std::size_t kCertifiedPanels = 320;
+    constexpr int         kWarmup          = 7;
+    constexpr int         kSamples         = 30;
+    Scene scene;
+    scene.background_ = Color{0.025f, 0.04f, 0.05f, 1};
+    scene.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{});
+    auto key = scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 2.5f);
+    key->position_.Set(0, 1, 2);
+    scene.Add(std::make_shared<Mesh>(Geometry::Box(), MeshStandardMaterial{}));
+    const auto outside = std::make_shared<InstancedMesh>(
+        Geometry::Sphere(0.2f, 16, 8), MeshStandardMaterial{}, kPlacements);
+    for (std::size_t index = 0; index < kPlacements; ++index) {
+        auto transform = outside->GetMatrixAt(index);
+        transform[12] = 12.0f + float(index % 120) * 0.5f;
+        transform[13] = float(index / 120) * 0.5f;
+        outside->SetMatrixAt(index, transform);
+    }
+    scene.Add(outside);
+    std::shared_ptr<InstancedMesh> panels;
+    if (withEmitters) {
+        // Allocate a larger range for the certificate check outside the timed portion.
+        MeshStandardMaterial light;
+        light.emissive_           = Color{1, 0.18f, 0.08f, 1};
+        light.emissive_intensity_ = 3;
+        panels = std::make_shared<InstancedMesh>(
+            Geometry::Box(0.24f, 0.36f, 0.18f), light, kCertifiedPanels);
+        for (std::size_t index = 0; index < kCertifiedPanels; ++index) {
+            auto transform = panels->GetMatrixAt(index);
+            transform[12]  = 1.75f + float(index) * 0.28f;
+            transform[14]  = 0.9f;
+            panels->SetMatrixAt(index, transform);
+        }
+        panels->SetCount(kPanels);
+        scene.Add(panels);
+    }
+    OrthographicCamera camera{-1.5f, 1.5f, 1, -1, 0.1f, 8};
+    camera.position_.z_ = 4;
+    const SceneView view{scene, camera};
+    const auto device = Detail::MakeDevice(options);
+    Detail::Compositor compositor{device->MaxSampledTextureExtent(),
+                                 device->SupportsScreenSpaceAmbientOcclusion()};
+    std::array<double, kSamples> planning{};
+    std::array<double, kSamples> complete{};
+    std::size_t submitted = 0;
+    std::size_t commands  = 0;
+    std::size_t triangles = 0;
+    for (int index = -kWarmup; index < kSamples; ++index) {
+        const auto  start  = Detail::ReadbackProfile::Clock::now();
+        const auto& plan   = compositor.Build(view, kExtent, 1, {0, 0, 0, 1}, {});
+        const auto planMs = Detail::ReadbackProfile::Elapsed(start);
+        device->RenderOffscreenAndWait(plan);
+        compositor.Finish(true);
+        if (index >= 0) {
+            planning[index] = planMs;
+            complete[index] = Detail::ReadbackProfile::Elapsed(start);
+            submitted       = plan.mesh_instance_stats_.placements_;
+            commands        = plan.mesh_instance_stats_.draw_calls_;
+            if (const auto* pass = WorldLightingPass(plan)) {
+                triangles = static_cast<std::size_t>(
+                    pass->screen_lighting_->emitters_->Packed().front().x);
+            }
+        }
+    }
+    std::ranges::sort(planning);
+    std::ranges::sort(complete);
+    std::cout << "GI culling, off-camera " << kPlacements << ", emitter triangles " << triangles
+              << ", submitted " << submitted << " in " << commands << " native commands"
+              << ", plan p50 " << planning[kSamples / 2 - 1]
+              << " ms, GPU completion p50 " << complete[kSamples / 2 - 1] << " ms, p95 "
+              << complete[kSamples * 95 / 100 - 1] << " ms\n";
+    if ((withEmitters && triangles == 0) || submitted != 0) {
+        throw std::runtime_error("Off-camera packets were submitted or lost their world emission");
+    }
+
+    // Read back a separate frame after the measured sequence has completed.
+    const auto& plan = compositor.Build(view, kExtent, 1, {0, 0, 0, 1}, {});
+    auto image       = device->Readback(plan);
+    compositor.Finish(true);
+    if (panels) {
+        // The small measured panel group has no certificate. Grow it past the batching
+        // threshold with camera culling disabled. The remaining suffix must stay certified.
+        outside->frustum_culled_ = false;
+        panels->frustum_culled_  = false;
+        panels->SetCount(kCertifiedPanels);
+        const auto& batched = compositor.Build(view, kExtent, 1, {0, 0, 0, 1}, {});
+        const auto sources = static_cast<std::size_t>(
+            std::ranges::count_if(batched.draws_, &Detail::Draw::world_emitter_));
+        const auto validRun = [&](std::size_t count) {
+            return std::ranges::any_of(batched.draws_, [&](const Detail::Draw& draw) {
+                return !draw.world_emitter_ && draw.rigid_instance_run_ == count;
+            });
+        };
+        const bool retained =
+            sources > 0 && validRun(kPlacements) && validRun(kCertifiedPanels - sources);
+        compositor.Finish(false);
+        if (!retained) {
+            throw std::runtime_error("Selecting world-space sources discarded a rigid instance run");
+        }
+    }
+    return image;
+}
+
+/**
+ * @brief Compare guarded camera culling with an uncullable reference containing shadow and glass.
+ * @param options Native renderer configuration.
+ * @return Culled image, after verifying that the offscreen light and caster are still effective.
+ */
+Image CaptureIndirectCameraCulling(const IsolatedOptions& options) {
+    constexpr PixelSize   kRaster{192, 128};
+    constexpr std::size_t kInstanceCount = 300;
+    Scene scene;
+    scene.shadows_enabled_ = true;
+    scene.shadow_map_size_ = 256;
+    scene.SetScreenSpaceIndirectLight(ScreenSpaceIndirectLightOptions{.history_weight_ = 0});
+
+    auto receiver = scene.CreateChild<Mesh>(Geometry::Plane(2.8f, 1.8f), MeshStandardMaterial{});
+    receiver->receive_shadow_ = true;
+    auto sun = scene.CreateChild<DirectionalLight>(Color{1, 1, 1, 1}, 2.5f);
+    sun->position_.Set(4, 0, 4);
+    sun->cast_shadow_ = true;
+
+    // The sun's rays drop the right-hand caster onto the receiver near the camera center.
+    auto caster = scene.CreateChild<Mesh>(Geometry::Box(0.5f, 0.52f, 0.3f), MeshStandardMaterial{});
+    caster->position_.Set(2, 0, 2);
+    caster->cast_shadow_ = true;
+    auto visibleCaster =
+        scene.CreateChild<Mesh>(Geometry::Box(0.2f, 0.28f, 0.16f), MeshStandardMaterial{});
+    visibleCaster->position_.Set(-0.85f, 0.4f, 0.4f);
+    visibleCaster->cast_shadow_ = true;
+
+    MeshStandardMaterial emissive;
+    emissive.emissive_           = {1, 0.15f, 0.08f, 1};
+    emissive.emissive_intensity_ = 5;
+    emissive.double_sided_       = true;
+    auto emitter = scene.CreateChild<Mesh>(Geometry::Plane(0.3f, 0.66f), emissive);
+    emitter->position_.Set(-2.0f, -0.3f, 0.68f);
+
+    MeshStandardMaterial transmission;
+    transmission.transmission_ = 1;
+    transmission.roughness_    = 0.12f;
+    auto glass = scene.CreateChild<Mesh>(Geometry::Box(0.4f, 0.52f, 0.13f), transmission);
+    glass->position_.Set(0.82f, -0.24f, 0.38f);
+
+    // Keep one shared-basis run with frequent visibility gaps. Visible placements remain in
+    // source order while their original continuation lengths can no longer be used verbatim.
+    auto mixed = scene.CreateChild<InstancedMesh>(
+        Geometry::Plane(0.075f, 0.075f), MeshBasicMaterial{}, kInstanceCount);
+    for (std::size_t index = 0; index < kInstanceCount; ++index) {
+        auto matrix = mixed->GetMatrixAt(index);
+        matrix[12]  = index % 5 == 2 ? 3.0f : -1.25f + float(index % 31) * 0.08f;
+        matrix[13]  = 0.61f + float(index % 4) * 0.065f;
+        matrix[14]  = 0.28f;
+        mixed->SetMatrixAt(index, matrix);
+    }
+
+    OrthographicCamera camera{-1.5f, 1.5f, 1, -1, 0.1f, 8};
+    camera.position_.z_ = 4;
+    const SceneView view{scene, camera};
+    const auto device = Detail::MakeDevice(options);
+    Detail::Compositor compositor{device->MaxSampledTextureExtent(),
+                                 device->SupportsScreenSpaceAmbientOcclusion()};
+    const auto render = [&](bool prune, bool cast) {
+        caster->frustum_culled_  = prune;
+        emitter->frustum_culled_ = prune;
+        mixed->frustum_culled_   = prune;
+        caster->cast_shadow_     = cast;
+        const auto& frame = compositor.Build(view, kRaster, 1, {0, 0, 0, 1}, {});
+        const auto* pass  = WorldLightingPass(frame);
+        if (!pass || !pass->shadows_ || !pass->transmission_start_) {
+            throw std::runtime_error("The fixture needs a world emitter, shadow atlas and glass");
+        }
+        const auto cameraDraws = std::span{frame.draws_}.subspan(pass->first_, pass->count_);
+        const auto hasPacket = [&](const Object3D* object) {
+            return std::ranges::any_of(cameraDraws, [&](const Detail::Draw& draw) {
+                return draw.object_ == object;
+            });
+        };
+        if (hasPacket(caster.get()) == prune || hasPacket(emitter.get()) == prune ||
+            frame.draws_[*pass->transmission_start_].object_ != glass.get()) {
+            throw std::runtime_error("Pruning modified the wrong camera or refraction packet");
+        }
+        const auto visibleInstances = std::ranges::count_if(
+            cameraDraws, [&](const Detail::Draw& draw) { return draw.object_ == mixed.get(); });
+        const auto expected = prune ? kInstanceCount - kInstanceCount / 5 : kInstanceCount;
+        if (static_cast<std::size_t>(visibleInstances) != expected) {
+            throw std::runtime_error("Pruning lost a visible placement in a mixed instance run");
+        }
+        const auto& shadow = *pass->shadows_;
+        const auto containsCaster = [&](const Object3D* object) {
+            return std::ranges::any_of(shadow.casters_, [&](std::size_t index) {
+                return frame.draws_[index].object_ == object;
+            });
+        };
+        if (containsCaster(caster.get()) != cast || !containsCaster(visibleCaster.get())) {
+            throw std::runtime_error("Pruning modified the light-space caster list");
+        }
+        auto image = device->Readback(frame);
+        compositor.Finish(true);
+        return image;
+    };
+
+    const auto reference = render(false, true);
+    const auto pruned    = render(true, true);
+    const auto unshadowed = render(true, false);
+    if (pruned.pixels_ != reference.pixels_ || pruned.pixels_ == unshadowed.pixels_) {
+        throw std::runtime_error("Camera pruning changed the image or removed an off-camera shadow");
+    }
+    // The emitter never enters the camera pass. Its updated material must still change GI.
+    auto& lightMaterial = emitter->GetMaterial();
+    lightMaterial.Standard()->emissive_ = {0.08f, 0.15f, 1, 1};
+    lightMaterial.MarkNeedsUpdate();
+    const auto changedLight = render(true, true);
+    if (changedLight.pixels_ == pruned.pixels_) {
+        throw std::runtime_error("A published off-camera emission change did not update GI");
+    }
+    std::cout << "GI camera culling preserved exact RGBA, changing world emitters, mixed "
+                 "instances, shadows and transmission\n";
+    return pruned;
 }
 
 }  // namespace XOS::Nerion::test

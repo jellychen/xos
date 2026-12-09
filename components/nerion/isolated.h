@@ -40,6 +40,17 @@ public:
     explicit Isolated(IsolatedOptions options = {});
 
     /**
+     * @brief Open a headless renderer with a default image size in physical pixels.
+     * @param width Positive image width.
+     * @param height Positive image height.
+     * @param options Optional backend override and graphics device settings.
+     * @details RenderToImage() and SavePng(scene, camera, path) use these dimensions.
+     * @throws std::invalid_argument If a dimension is outside the supported framebuffer range.
+     * @throws std::runtime_error If the selected graphics device cannot be initialized.
+     */
+    Isolated(int width, int height, IsolatedOptions options = {});
+
+    /**
      * @brief Create a device and attach a host-owned surface.
      * @param surface Host surface supplied by the platform adapter.
      * @param options Backend selection and runtime overrides.
@@ -322,6 +333,13 @@ public:
     [[nodiscard]] Image RenderToImage(PixelSize size, float pixelRatio = 1.0f);
 
     /**
+     * @brief Render the owned View Tree at the last configured framebuffer size.
+     * @return Top-down premultiplied RGBA8 pixels.
+     * @throws std::invalid_argument If no usable framebuffer size has been configured.
+     */
+    [[nodiscard]] Image RenderToImage();
+
+    /**
      * @brief Update and compose offscreen, then wait for a top-down RGBA8 readback with
      * premultiplied alpha.
      * @param root View tree to compose.
@@ -346,6 +364,14 @@ public:
         float                      pixelRatio = 1.0f);
 
     /**
+     * @brief Capture a standalone scene at the last configured framebuffer size.
+     * @param scene Scene containing the objects to render.
+     * @param camera Camera used at the image aspect ratio.
+     * @return Top-down premultiplied RGBA8 pixels.
+     */
+    [[nodiscard]] Image RenderToImage(const Scene& scene, const XOS::Nerion::Camera& camera);
+
+    /**
      * @brief Read back the latest completed layers of the owned View Tree.
      */
     [[nodiscard]] Image ComposeToImage(PixelSize size, float pixelRatio = 1.0f);
@@ -366,6 +392,34 @@ public:
      * transform. Paint the View before saving it. Uncovered pixels remain transparent.
      */
     void SavePng(const View& view, const std::filesystem::path& path);
+
+    /**
+     * @brief Render a scene and save it as a straight-alpha PNG without creating a View.
+     * @param scene Scene to render with the current output settings.
+     * @param camera Camera used at the image's aspect ratio.
+     * @param path Destination PNG file.
+     * @param size Physical pixel extent of the image.
+     * @param pixelRatio Physical pixels per logical unit.
+     * @details Call on the render thread. The export waits for pixel transfer once and can run
+     * without a window or a previously rendered frame.
+     */
+    void SavePng(
+        const Scene&                 scene,
+        const XOS::Nerion::Camera&   camera,
+        const std::filesystem::path& path,
+        PixelSize                    size,
+        float                        pixelRatio = 1.0f);
+
+    /**
+     * @brief Render a scene and save it at the last configured framebuffer size.
+     * @param scene Scene to render with the current output settings.
+     * @param camera Camera used at the image aspect ratio.
+     * @param path Destination straight-alpha PNG file.
+     */
+    void SavePng(
+        const Scene&                 scene,
+        const XOS::Nerion::Camera&   camera,
+        const std::filesystem::path& path);
 
     /**
      * @brief Check whether this renderer has published the capture at least once.

@@ -98,7 +98,7 @@ namespace {
  * @param title Unique window name assigned by the test.
  * @return The matching client XID, or None.
  */
-::Window FindWindow(Display* display, ::Window window, std::string_view title) {
+::Window FindWindowInTree(Display* display, ::Window window, std::string_view title) {
     char* rawName = nullptr;
     if (XFetchName(display, window, &rawName) && rawName) {
         const std::unique_ptr<char, decltype(&XFree)> name(rawName, XFree);
@@ -115,11 +115,27 @@ namespace {
     }
     const std::unique_ptr<::Window, decltype(&XFree)> owned(children, XFree);
     for (unsigned int index = 0; index < count; ++index) {
-        if (const auto found = FindWindow(display, children[index], title); found != None) {
+        if (const auto found = FindWindowInTree(display, children[index], title); found != None) {
             return found;
         }
     }
     return None;
+}
+
+/**
+ * @brief Search a stable X11 tree while a window manager may reparent its client frames.
+ * @param display Dedicated test connection.
+ * @param root Root of the test display.
+ * @param title Unique window name assigned by the fixture.
+ * @return The matching client XID, or None.
+ */
+::Window FindWindow(Display* display, ::Window root, std::string_view title) {
+    XGrabServer(display);
+    const XOS::Common::ScopeExit ungrab([display]() noexcept {
+        XUngrabServer(display);
+        XFlush(display);
+    });
+    return FindWindowInTree(display, root, title);
 }
 
 /**

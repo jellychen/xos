@@ -333,6 +333,14 @@ public:
         return context_.DriverName();
     }
 
+    /**
+     * @brief Select and open a graphics queue for a headless renderer.
+     * @details Command buffers and render targets are acquired when the first frame is recorded.
+     */
+    void InitializeOffscreen() override {
+        context_.OpenDevice();
+    }
+
 #if defined(NXR_HAS_SKIA)
     /**
      * @brief Report native Skia support through this build's Vulkan bridge.
@@ -1208,10 +1216,17 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
         const bool reusable = target && target->color_.size_ == size &&
                               target->hdr_ == attachment.hdr_ && target->samples_ == samples &&
                               target->webgl_samples_ == webGlSamples &&
+                              target->transmission_backdrop_ == attachment.transmission_backdrop_ &&
                               (!attachment.sample_depth_ || target->sample_depth_);
         if (!reusable) {
             target = std::make_shared<VulkanSceneTarget>(
-                context_, size, attachment.hdr_, attachment.sample_depth_, samples, webGlSamples);
+                context_,
+                size,
+                attachment.hdr_,
+                attachment.sample_depth_,
+                samples,
+                webGlSamples,
+                attachment.transmission_backdrop_);
         }
         slot.targets_[index] = target;
         // Only previously published retained images are known to start in shader-read layout.
@@ -1310,7 +1325,7 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                     fullResponse);
             }
             if (draw->shadows_ && draw->shadows_ != preparedShadow) {
-                shadowPass     = scene_pipeline_->PrepareShadowRaster(
+                shadowPass = scene_pipeline_->PrepareShadowRaster(
                     frame, *draw->shadows_, slot.deformation_.get());
                 preparedShadow = draw->shadows_;
             }
@@ -1330,6 +1345,13 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
                             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
                         "Vulkan color format cannot filter an opaque backdrop");
                     transmission_validated_[hdr] = true;
+                }
+                if (draw->transmission_start_ && frame.SamplesResolvedTransmission(*draw)) {
+                    // The separate scene target owns the filterable image and its descriptor.
+                    // This path has no screen reflection pass that also needs a snapshot.
+                    slot.transmissions_.push_back(&slot.targets_[source]->PrepareTransmission(
+                        context_, scene_pipeline_->SceneInputsLayout()));
+                    continue;
                 }
                 auto&      cache = slot.transmission_cache_;
                 const auto found = std::ranges::find_if(
@@ -1475,6 +1497,11 @@ void VulkanDevice::PrepareScene(const Frame& frame, VulkanFrameSlot& slot, bool 
             if (const auto* pass = select(operation)) {
                 auto& destination = *slot.targets_[pass->target_];
                 destination.PrepareColor(pipeline->PrepareRaster(destination.hdr_));
+                if constexpr (std::is_same_v<Pass, CompositePass>) {
+                    if (pass->clear_) {
+                        pipeline->PrepareClear(destination.hdr_);
+                    }
+                }
                 // A depth preview samples the scene's own depth image. Other fullscreen stages read
                 // a separate color source.
                 if constexpr (std::is_same_v<Pass, DepthPreviewPass>) {
@@ -1849,9 +1876,13 @@ unsigned VulkanDevice::EncodeScene(
                 if (draw->transmission_start_) {
                     if (measureCapture) {
                         // Keep preceding work outside the backdrop copy and mip-chain interval.
-                        vkCmdResetQueryPool(slot.commands_, timing_pool_, slot.timing_query_ + 2, 4);
-                        vkCmdWriteTimestamp(slot.commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            timing_pool_, slot.timing_query_ + 2);
+                        vkCmdResetQueryPool(
+                            slot.commands_, timing_pool_, slot.timing_query_ + 2, 4);
+                        vkCmdWriteTimestamp(
+                            slot.commands_,
+                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                            timing_pool_,
+                            slot.timing_query_ + 2);
                     }
                     const auto& capture = *slot.transmissions_[transmissionIndex++];
                     if (draw->HasUniformTransmissionBackdrop()) {
@@ -1864,6 +1895,20 @@ unsigned VulkanDevice::EncodeScene(
                                 timing_pool_,
                                 slot.timing_query_ + 3);
                         }
+                    } else if (frame.SamplesResolvedTransmission(*draw)) {
+                        if (measureCapture) {
+                            // There is no color copy. Mark the start of in-place filtering.
+                            vkCmdWriteTimestamp(
+                                slot.commands_,
+                                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                timing_pool_,
+                                slot.timing_query_ + 3);
+                        }
+                        const auto source = *draw->transmission_source_;
+                        transition(source, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        capture.FilterResolved(slot.commands_);
+                        // In-place filtering publishes all levels, including the raster base.
+                        slot.layouts_[source] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     } else {
                         const auto source = draw->transmission_source_.value_or(draw->target_);
                         transition(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);

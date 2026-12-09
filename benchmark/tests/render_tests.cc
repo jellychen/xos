@@ -28,6 +28,7 @@
 #include "nerion/asset/gltf/gltf-loader.h"
 #include "nerion/asset/fbx/fbx-loader.h"
 #include "nerion/asset/model/loader.h"
+#include "../../components/nerion/adapter/compact-raster-instance.h"
 #include "../../components/nerion/adapter/device.h"
 #include "../../components/nerion/adapter/shadow-indices.h"
 #include "../../components/nerion/asset/gaussian/gaussian-splat-loader.h"
@@ -52,13 +53,16 @@
 #include "official-cube.h"
 #include "official-instancing-dynamic.h"
 #include "official-instancing-morph.h"
+#include "official-instancing-performance.h"
 #include "official-rect-area.h"
 #include "official-transmission.h"
 #include "official-gltf-lamp.h"
+#include "official-gltf-room.h"
 #include "object-outline-fixture.h"
 #include "official-soldier.h"
 #include "rect-area-fixture.h"
 #include "cube-camera-fixture.h"
+#include "dense-world-visibility.h"
 #include "indirect-history-fixture.h"
 #include "reflection-history-fixture.h"
 #include "skin-state-fixture.h"
@@ -1352,6 +1356,41 @@ void TestOrthographicCamera(XOS::Nerion::Isolated& renderer) {
     const auto depth = renderer.RenderToImage(view, size);
     ExpectPixel(depth, 25, 50, {89, 89, 89, 255});
     ExpectPixel(depth, 75, 50, {153, 153, 153, 255});
+}
+
+/**
+ * @brief Render a translated model through both cameras after framing a narrow View.
+ * @param renderer Device used to verify the complete scene-to-image path.
+ * @param output Optional path to exercise PNG export through the same standalone entry point.
+ */
+void TestCameraFraming(
+    XOS::Nerion::Isolated& renderer, const std::filesystem::path& output = {}) {
+    using namespace XOS::Nerion;
+    constexpr PixelSize size{120, 200};
+    Scene               scene;
+    scene.background_ = Color{0, 0, 0, 1};
+    const auto group = scene.CreateChild<Group>();
+    group->position_.Set(1000, -300, 2048);
+    group->CreateChild<Mesh>(Geometry::Box(18, 10, 2), MeshBasicMaterial{.color_ = {1, 0, 0, 1}});
+
+    PerspectiveCamera              perspective;
+    OrthographicCamera             orthographic;
+    const std::array<Camera*, 2>    cameras{&perspective, &orthographic};
+    for (auto* camera : cameras) {
+        Expect(camera->Frame(*group, size, 1.2f), "Could not fit the translated model");
+        if (camera == &perspective && !output.empty()) {
+            // Export the first frame directly so the API cannot depend on a painted View.
+            renderer.SavePng(scene, *camera, output, size);
+            Expect(std::filesystem::file_size(output) > 32, "Standalone camera PNG was empty");
+        }
+        const auto image = renderer.RenderToImage(scene, *camera, size);
+        ExpectPixel(image, 60, 100, {255, 0, 0, 255});
+        ExpectPixel(image, 22, 100, {255, 0, 0, 255});
+        ExpectPixel(image, 97, 100, {255, 0, 0, 255});
+        ExpectPixel(image, 3, 100, {0, 0, 0, 255});
+        ExpectPixel(image, 116, 100, {0, 0, 0, 255});
+    }
+    std::cout << "Perspective and orthographic framing preserved visible coverage and padding\n";
 }
 
 /**
@@ -5839,6 +5878,73 @@ void TestScreenLighting(XOS::Nerion::Isolated& renderer) {
 }
 
 /**
+ * @brief Verify the quality preset's raster output, per-View bypass and restart.
+ * @param renderer Renderer instance used by the test and its history updates.
+ */
+void TestHighQualityRendering(XOS::Nerion::Isolated& renderer) {
+    using namespace XOS::Nerion;
+    Scene               scene;
+    const auto          camera = sample::ConfigureIndirectLight(scene);
+    constexpr PixelSize size{481, 321};
+    scene.background_.reset();
+    renderer.SetTransparentBackground(true);
+    renderer.SetOutputTransform({ToneMapping::ACES_FILMIC, 1, true});
+    const SceneView view{scene, camera};
+    const auto      ordinary = renderer.RenderToImage(view, size);
+    scene.SetHighQualityRendering();
+
+    // Exercise both sides of the trace budget without allocating a large GPU attachment.
+    Detail::Compositor planner;
+    for (const auto& [extent, downsample] :
+         {std::pair{size, 2u}, std::pair{PixelSize{1920, 1280}, 4u}}) {
+        const auto& frame = planner.Build(view, extent, 1, {});
+        Expect(std::ranges::any_of(frame.passes_, [&](const auto& operation) {
+                   const auto* draw = std::get_if<Detail::DrawPass>(&operation);
+                   return draw && draw->screen_lighting_ && draw->screen_lighting_->indirect_ &&
+                          draw->screen_lighting_->indirect_->downsample_ == downsample;
+               }),
+               "High quality must select the GI grid from the View's raster extent");
+        planner.Finish(false);
+    }
+
+    const auto first = renderer.RenderToImage(view, size);
+    const auto next  = renderer.RenderToImage(view, size);
+    const bool supported = renderer.SupportsScreenSpaceAmbientOcclusion();
+    Expect((first.pixels_ != ordinary.pixels_) == supported,
+           "High quality must be visible when supported and fall back otherwise");
+    for (std::size_t i = 3; i < ordinary.pixels_.size(); i += 4) {
+        Expect(first.pixels_[i] == ordinary.pixels_[i] && next.pixels_[i] == ordinary.pixels_[i],
+               "Temporal screen lighting changed scene coverage");
+    }
+    if (supported) {
+        // Use a new View so each comparison starts without an accepted history atlas.
+        auto narrow = *scene.ScreenSpaceReflections();
+        narrow.prefilter_rough_reflections_ = false;
+        SceneView unfiltered{scene, camera};
+        unfiltered.SetScreenSpaceReflections(narrow);
+        Expect(renderer.RenderToImage(unfiltered, size).pixels_ != first.pixels_,
+               "Rough reflection prefilter must alter the reflective floor");
+    }
+
+    SceneView bypass{scene, camera};
+    bypass.SetScreenSpaceIndirectLight(std::nullopt);
+    bypass.SetScreenSpaceAmbientOcclusion(std::nullopt);
+    bypass.SetScreenSpaceReflections(std::nullopt);
+    Expect(renderer.RenderToImage(bypass, size).pixels_ == ordinary.pixels_,
+           "Explicit View bypass must take precedence over the Scene quality preset");
+    scene.SetHighQualityRendering(false);
+    Expect(renderer.RenderToImage(view, size).pixels_ == ordinary.pixels_,
+           "Turning off high quality did not restore the baseline image");
+    scene.SetHighQualityRendering();
+    Expect(renderer.RenderToImage(view, size).pixels_ == first.pixels_,
+           "Re-enabling high quality must not reuse old lighting history");
+
+    renderer.SetTransparentBackground(false);
+    renderer.SetOutputTransform({});
+    std::cout << "High-quality rendering toggle, coverage, View bypass and restart passed\n";
+}
+
+/**
  * @brief Verifies that offscreen, occluded emission responds to world-space geometry.
  * @param renderer Renderer instance used by the test or capture.
  */
@@ -5887,6 +5993,15 @@ void TestOffscreenEmission(XOS::Nerion::Isolated& renderer) {
     Expect(
         lit[0] > 20 && shadow[0] + 12 < lit[0],
         "Offscreen emission failed to light the receiver or respond to a blocker");
+
+    // Slide the offscreen blocker out of the light path and back without changing visibility.
+    // This exercises the rebuilt world-space visibility data across consecutive frames.
+    blocker->position_.y_ = 3.0f;
+    const auto opened = ReadPixel(renderer.RenderToImage(view, size), 140, 50);
+    blocker->position_.y_ = 0.0f;
+    const auto closed = ReadPixel(renderer.RenderToImage(view, size), 140, 50);
+    Expect(opened == lit && closed == shadow,
+           "Moving the offscreen blocker left stale indirect irradiance");
 
     // The world gather must honor the same color-write policy as rasterized emission.
     blocker->visible_ = false;
@@ -9469,6 +9584,13 @@ XOS::Nerion::Image CaptureInstanceMorphs(XOS::Nerion::Isolated& renderer, bool a
         const auto stats = renderer.LastMeshInstanceStats();
         Expect(stats.placements_ == instances->Count() * 2 && stats.draw_calls_ == 2,
                "Mixed per-slot morphs did not retain one native batch per material group");
+        // Pixel equivalence alone would also pass with the larger native placement records.
+        const auto bases = renderer.GetBackend() == Backend::VULKAN
+                               ? stats.draw_calls_ * sizeof(Detail::RasterInstanceBasis)
+                               : 0;
+        Expect(stats.uploaded_bytes_ + stats.reused_bytes_ ==
+                   stats.placements_ * sizeof(Detail::CompactRasterInstance) + bases,
+               "A shared-basis Morph batch uploaded redundant placement matrices");
         const auto separated = renderer.RenderToImage(individual, kSize);
         const auto standalone = renderer.LastMeshInstanceStats();
         Expect(standalone.draw_calls_ == standalone.placements_ &&
@@ -10961,18 +11083,43 @@ XOS::Nerion::Image TestTransmissionBackfaces(XOS::Nerion::Isolated& renderer) {
     ExpectPixel(jittered, 42, 24, kBlocker);
 
     // The rear capture is consumed immediately, so two Views and all their jittered draws
-    // can borrow the same auxiliary attachment at a matching extent and sample count.
+    // can borrow the same auxiliary attachment at a matching extent and sample count. A second
+    // background makes stale mips visible if a reused capture publishes the first View's color.
+    // Give the first child the standalone clear explicitly because child Views are isolated.
+    scene.background_ = Color{1, 1, 1, 1};
+    Scene alternate;
+    alternate.SetSsaa({.samples_ = 4});
+    alternate.webgl_msaa_ = true;
+    alternate.background_ = Color{0.25f, 0.5f, 0.75f, 1.0f};
+    // Fractional LOD forces the second View to sample the regenerated lower levels.
+    MeshStandardMaterial frosted = glass;
+    frosted.ior_                 = 1.2f;
+    frosted.roughness_           = 0.65f;
+    alternate.Add(std::make_shared<Mesh>(shell->GetGeometry(), frosted));
+    const SceneView alternateView{alternate, camera};
     ViewGroup group;
     group.Add(SceneView{scene, camera}).SetBounds({0, 0, kCell.width_, kCell.height_});
-    group.Add(SceneView{scene, camera}).SetBounds({kCell.width_, 0, kCell.width_, kCell.height_});
+    group.Add(SceneView{alternate, camera}).SetBounds(
+        {kCell.width_, 0, kCell.width_, kCell.height_});
+    constexpr PixelSize kPair{2 * kCell.width_, kCell.height_};
     Detail::Compositor compositor;
-    const auto& plan = compositor.Build(group, {2 * kCell.width_, kCell.height_}, 1, {});
+    const auto& plan = compositor.Build(group, kPair, 1, {});
     Expect(plan.transmission_scratch_.size() == 1 &&
+               plan.targets_[plan.transmission_scratch_.front()].transmission_backdrop_ &&
                std::ranges::count_if(plan.passes_, [&](const auto& operation) {
                    const auto* draw = std::get_if<Detail::DrawPass>(&operation);
                    return draw && draw->transmission_source_ == plan.transmission_scratch_.front();
                }) == 8,
            "Sequential Views and SSAA samples did not reuse the rear capture attachment");
+    const auto alternateImage = renderer.RenderToImage(alternateView, kCell);
+    const auto pair           = renderer.RenderToImage(group, kPair);
+    const auto alternateTint  = ReadPixel(alternateImage, 28, 24);
+    Expect(alternateTint != kRearTint, "Alternate glass backdrop must change the sampled tint");
+    Expect(ReadPixel(pair, 28, 24) == ReadPixel(jittered, 28, 24),
+           "Grouped capture changed the first View's glass pixel");
+    Expect(ReadPixel(pair, kCell.width_ + 28, 24) == alternateTint,
+           "Grouped capture did not publish the second View's glass mip chain");
+    scene.background_.reset();
 
     if (renderer.SupportsScreenSpaceAmbientOcclusion()) {
         // Luminous surfaces are unaffected by AO, but still exercise the guide and resume paths.
@@ -13539,8 +13686,18 @@ int main(int argc, char** argv) {
         bool environmentBox = false;
         // Measure diffuse history while moving the camera over a fixed world surface.
         bool indirectHistory = false;
+        // Compare off-camera morph and skin blockers against rigid equivalents.
+        bool deformedWorldVisibility = false;
+        // Compare a dense occluder's aperture and motion with equivalent sparse geometry.
+        bool denseWorldVisibility = false;
+        bool denseWorldTiming = false;
+        // Verify and capture diffuse transport through off-camera surfaces.
+        bool worldDiffuseBounces = false;
+        // Time the same transport without readback after validating the captures.
+        bool worldDiffuseTiming = false;
         // Compare specular reflection stability during a fixed camera pan.
         bool reflectionHistory = false;
+        bool worldReflections = false;
         bool assetLifetimes = false;
         // Select the glTF clearcoat reference and its independent lighting modes.
         std::optional<bool> clearcoatReference;
@@ -13565,6 +13722,7 @@ int main(int argc, char** argv) {
         bool khronosUv = false;
         // Exercise Vulkan enumeration, command completion, and color readback independently.
         bool                  vulkanSmoke = false;
+        bool                  highQualityCheck = false;
         bool                  fxaaCapture = false;
         bool                  fxaaViewCapture = false;
         bool                  smaaCapture = false;
@@ -13575,10 +13733,13 @@ int main(int argc, char** argv) {
         bool                  outlineCapture = false;
         bool                  frustumBench = false;
         bool                  indirectBench = false;
+        bool                  indirectShadowCulling = false;
+        std::optional<bool>   indirectCullingEmitters;
         std::optional<bool>   halftoneCapture;
         bool                  lodCapture = false;
         // Capture the stitched perspective and orthographic camera grids.
         bool                  cameraViewOffset = false;
+        bool                  cameraFraming = false;
         // Capture global half-space clipping for both camera projections.
         bool                  clippingPlanes = false;
         // Capture the camera and shadow tests for material clipping.
@@ -13632,6 +13793,7 @@ int main(int argc, char** argv) {
         std::optional<unsigned> instancingCapture;
         std::optional<unsigned> materialVariantCapture;
         std::optional<unsigned> animationBlendCapture;
+        bool                    animationAdditiveCapture = false;
         bool instancingGlb = false;
         bool meshInstanceBench = false;
         bool pbrPipelineReuse = false;
@@ -13726,6 +13888,8 @@ int main(int argc, char** argv) {
         std::filesystem::path obj;
         std::filesystem::path officialCubeTexture;
         std::filesystem::path officialDynamicTexture;
+        // Compare the stock 1,000 static Suzanne instances through a moving camera.
+        std::filesystem::path officialInstancingAsset;
         bool officialDynamicStandalone = true;
         bool officialDynamicFullMatrices = false;
         // Control the stock Horse fixture and optional independent shadow and mixer diagnostics.
@@ -13742,6 +13906,9 @@ int main(int argc, char** argv) {
         bool objectOutlineCapture = false;
         // Compare the original multi-material glTF lamps from a pinned examples directory.
         std::optional<XOS::Nerion::test::OfficialGltfLamp> officialGltfLamp;
+        // Select one of the original glTF examples illuminated by the room capture.
+        std::optional<XOS::Nerion::test::OfficialGltfRoom> officialGltfRoom;
+        bool officialGltfDispersionProfile = false;
         std::filesystem::path                              officialGltfExamples;
         // Capture or time the matching stock Soldier animation sequence.
         std::filesystem::path officialSoldierAsset;
@@ -13757,6 +13924,8 @@ int main(int argc, char** argv) {
             } else if (argument == "--vulkan-smoke") {
                 options.backend_ = XOS::Nerion::Backend::VULKAN;
                 vulkanSmoke      = true;
+            } else if (argument == "--high-quality-check") {
+                highQualityCheck = true;
             } else if (argument.starts_with("--angle-dir=")) {
                 options.angle_library_directory_ = argument.substr(12);
             } else if (argument == "--gles-linked") {
@@ -13786,6 +13955,16 @@ int main(int argc, char** argv) {
                 Expect(
                     !officialGltfExamples.empty(),
                     "Official GLB lamp requires the examples directory");
+            } else if (argument == "--official-gltf-dispersion-profile") {
+                officialGltfDispersionProfile = true;
+            } else if (argument.starts_with("--official-gltf-dispersion=") ||
+                       argument.starts_with("--official-gltf-sheen=")) {
+                using Room           = XOS::Nerion::test::OfficialGltfRoom;
+                officialGltfRoom     = argument.starts_with("--official-gltf-dispersion=")
+                                           ? Room::DISPERSION
+                                           : Room::SHEEN;
+                officialGltfExamples = argument.substr(argument.find('=') + 1);
+                Expect(!officialGltfExamples.empty(), "Official GLB requires the examples directory");
             } else if (argument.starts_with("--official-transmission=")) {
                 officialTransmissionPanorama =
                     argument.substr(std::string_view{"--official-transmission="}.size());
@@ -13800,6 +13979,9 @@ int main(int argc, char** argv) {
                 officialDynamicStandalone = false;
             } else if (argument == "--official-instancing-matrices") {
                 officialDynamicFullMatrices = true;
+            } else if (argument.starts_with("--official-instancing-performance=")) {
+                officialInstancingAsset = argument.substr(
+                    std::string_view{"--official-instancing-performance="}.size());
             } else if (argument.starts_with("--official-instancing-morph=")) {
                 officialMorphAsset = argument.substr(
                     std::string_view{"--official-instancing-morph="}.size());
@@ -13859,8 +14041,20 @@ int main(int argc, char** argv) {
                 environmentBox = true;
             } else if (argument == "--temporal-gi") {
                 indirectHistory = true;
+            } else if (argument == "--deformed-world-visibility") {
+                deformedWorldVisibility = true;
+            } else if (argument == "--dense-world-visibility" ||
+                       argument == "--dense-world-visibility-bench") {
+                denseWorldVisibility = true;
+                denseWorldTiming = argument == "--dense-world-visibility-bench";
+            } else if (argument == "--world-diffuse-bounces" ||
+                       argument == "--world-diffuse-bounces-bench") {
+                worldDiffuseBounces = true;
+                worldDiffuseTiming = argument == "--world-diffuse-bounces-bench";
             } else if (argument == "--temporal-ssr") {
                 reflectionHistory = true;
+            } else if (argument == "--world-reflections") {
+                worldReflections = true;
             } else if (argument == "--asset-lifetimes") {
                 assetLifetimes = true;
             } else if (argument == "--clearcoat" || argument == "--clearcoat-ibl") {
@@ -13948,9 +14142,13 @@ int main(int argc, char** argv) {
                 const auto selected = std::ranges::find(choices, choice);
                 Expect(selected != choices.end(), "Unknown glTF variant capture label");
                 materialVariantCapture = static_cast<unsigned>(selected - choices.begin());
-            } else if (argument.starts_with("--animation-blend=")) {
-                constexpr std::array<std::string_view, 4> choices{"single", "weighted", "fade", "end"};
-                const auto choice = argument.substr(std::string_view{"--animation-blend="}.size());
+            } else if (argument.starts_with("--animation-blend=") ||
+                       argument.starts_with("--animation-additive=")) {
+                constexpr std::array<std::string_view, 4> normal{"single", "weighted", "fade", "end"};
+                constexpr std::array<std::string_view, 4> additive{"weighted", "extrapolated", "solo", "rest"};
+                animationAdditiveCapture = argument.starts_with("--animation-additive=");
+                const auto& choices = animationAdditiveCapture ? additive : normal;
+                const auto choice = argument.substr(argument.find('=') + 1);
                 const auto selected = std::ranges::find(choices, choice);
                 Expect(selected != choices.end(), "Unknown animation blend capture label");
                 animationBlendCapture = static_cast<unsigned>(selected - choices.begin());
@@ -14072,12 +14270,19 @@ int main(int argc, char** argv) {
                 frustumBench = true;
             } else if (argument == "--gi-bench") {
                 indirectBench = true;
+            } else if (argument == "--gi-shadow-culling") {
+                indirectShadowCulling = true;
+            } else if (argument == "--gi-culling-bench" ||
+                       argument == "--gi-culling-bench=emitters") {
+                indirectCullingEmitters = argument.ends_with("=emitters");
             } else if (argument == "--halftone" || argument == "--halftone-flat") {
                 halftoneCapture = argument == "--halftone-flat";
             } else if (argument == "--lod-layers") {
                 lodCapture = true;
             } else if (argument == "--camera-view-offset") {
                 cameraViewOffset = true;
+            } else if (argument == "--camera-framing-check") {
+                cameraFraming = true;
             } else if (argument == "--clipping-planes") {
                 clippingPlanes = true;
             } else if (argument == "--material-clipping") {
@@ -14304,6 +14509,35 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (officialGltfDispersionProfile) {
+            Expect(officialGltfRoom == XOS::Nerion::test::OfficialGltfRoom::DISPERSION &&
+                   output.empty(), "Dispersion profiling requires a stock examples directory");
+            XOS::Nerion::test::ProfileOfficialGltfDispersion(options, officialGltfExamples);
+            return 0;
+        }
+        if (officialGltfRoom) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialGltfRoom(
+                    options, *officialGltfRoom, officialGltfExamples);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(
+                    XOS::Nerion::test::CaptureOfficialGltfRoom(
+                        renderer, *officialGltfRoom, officialGltfExamples),
+                    output);
+            }
+            return 0;
+        }
+        if (!officialInstancingAsset.empty()) {
+            if (output.empty()) {
+                XOS::Nerion::test::BenchmarkOfficialInstancingPerformance(options, officialInstancingAsset);
+            } else {
+                XOS::Nerion::Isolated renderer(options);
+                WritePpm(XOS::Nerion::test::CaptureOfficialInstancingPerformance(
+                             renderer, officialInstancingAsset), output);
+            }
+            return 0;
+        }
         if (officialTransmissionProfile) {
             Expect(
                 output.empty() && !officialTransmissionPanorama.empty(),
@@ -14337,6 +14571,15 @@ int main(int argc, char** argv) {
             return 0;
         }
         XOS::Nerion::Isolated renderer(options);
+        if (highQualityCheck) {
+            TestHighQualityRendering(renderer);
+            TestOffscreenEmission(renderer);
+            return 0;
+        }
+        if (cameraFraming) {
+            TestCameraFraming(renderer, output);
+            return 0;
+        }
         if (assetLifetimes) {
             XOS::Nerion::test::TestAssetLifetimes(renderer, NXR_TEXTURE_FIXTURES);
             return 0;
@@ -14447,8 +14690,17 @@ int main(int argc, char** argv) {
             BenchmarkFrustum(renderer);
             return 0;
         }
-        if (indirectBench) {
-            const auto benchmark = BenchmarkIndirect(renderer);
+        if (indirectShadowCulling) {
+            const auto capture = XOS::Nerion::test::CaptureIndirectCameraCulling(options);
+            if (!output.empty()) {
+                WritePpm(capture, output);
+            }
+            return 0;
+        }
+        if (indirectBench || indirectCullingEmitters) {
+            const auto benchmark = indirectCullingEmitters
+                ? XOS::Nerion::test::BenchmarkIndirectCulling(options, *indirectCullingEmitters)
+                : BenchmarkIndirect(renderer);
             if (!output.empty()) {
                 WritePpm(benchmark, output);
             }
@@ -14656,7 +14908,7 @@ int main(int argc, char** argv) {
         }
         if (animationBlendCapture) {
             Expect(!output.empty(), "Animation blend capture requires --output=FILE.ppm");
-            WritePpm(XOS::Nerion::test::CaptureAnimationBlend(renderer)[*animationBlendCapture],
+            WritePpm(XOS::Nerion::test::CaptureAnimationBlend(renderer, animationAdditiveCapture)[*animationBlendCapture],
                      output);
             return 0;
         }
@@ -14936,6 +15188,7 @@ int main(int argc, char** argv) {
             TestScreenReflections(renderer);
             TestAmbientOcclusion(renderer);
             TestScreenLighting(renderer);
+            TestHighQualityRendering(renderer);
             TestOffscreenEmission(renderer);
             const XOS::Nerion::ViewGroup empty;
             renderer.SetClearColor({0.2f, 0.4f, 0.8f, 0.5f});
@@ -14946,6 +15199,7 @@ int main(int argc, char** argv) {
             ExpectPixel(renderer.RenderToImage(empty, {15, 7}), 14, 6, {26, 51, 102, 128});
             TestCameraTransforms(renderer);
             TestOrthographicCamera(renderer);
+            TestCameraFraming(renderer);
             // Add a farther indexed quad after a nearer box to exercise Vulkan depth writes.
             XOS::Nerion::Scene scene;
             auto       near = std::make_shared<XOS::Nerion::Mesh>(
@@ -15043,6 +15297,7 @@ int main(int argc, char** argv) {
             static_cast<void>(CaptureGltfInstancing(renderer, true));
             XOS::Nerion::test::VerifyGltfMaterialVariants(renderer);
             static_cast<void>(XOS::Nerion::test::CaptureAnimationBlend(renderer));
+            static_cast<void>(XOS::Nerion::test::CaptureAnimationBlend(renderer, true));
             XOS::Nerion::test::VerifyMeshBatches(renderer, false);
             TestLineShadow(renderer);
             static_cast<void>(TestRenderOrder(renderer));
@@ -15230,9 +15485,39 @@ int main(int argc, char** argv) {
             WritePpm(XOS::Nerion::test::CaptureIndirectHistory(renderer), output);
             return 0;
         }
+        if (deformedWorldVisibility) {
+            const auto comparison = XOS::Nerion::test::CaptureDeformedWorldVisibility(renderer);
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
+            return 0;
+        }
+        if (denseWorldVisibility) {
+            const auto comparison = XOS::Nerion::test::CaptureDenseWorldVisibility(
+                options, denseWorldTiming);
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
+            return 0;
+        }
+        if (worldDiffuseBounces) {
+            const auto comparison = XOS::Nerion::test::CaptureWorldDiffuseBounces(
+                renderer, worldDiffuseTiming ? &options : nullptr);
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
+            return 0;
+        }
         if (reflectionHistory) {
             Expect(!output.empty(), "The temporal reflection fixture requires --output=FILE");
             WritePpm(XOS::Nerion::test::CaptureReflectionHistory(renderer), output);
+            return 0;
+        }
+        if (worldReflections) {
+            const auto comparison = XOS::Nerion::test::CaptureWorldReflections(options);
+            if (!output.empty()) {
+                WritePpm(comparison, output);
+            }
             return 0;
         }
         if (referenceColorSpace || litReference) {
@@ -15264,11 +15549,12 @@ int main(int argc, char** argv) {
                 screenLighting == "all" || screenLighting == "off" || screenLighting == "gi" ||
                     screenLighting == "ao" || screenLighting == "ssr" ||
                     screenLighting == "gi-ao" || screenLighting == "gi-screen" ||
-                    screenLighting == "screen-only",
+                    screenLighting == "screen-only" || screenLighting == "quality",
                 "Unknown screen lighting mode");
             XOS::Nerion::Scene scene;
             const auto camera      = XOS::Nerion::sample::ConfigureIndirectLight(scene);
             scene.shadows_enabled_ = screenShadows;
+            scene.SetHighQualityRendering(screenLighting == "quality");
             const bool all         = screenLighting == "all" || screenLighting == "screen-only";
             if (all || screenLighting == "gi" || screenLighting == "gi-ao" ||
                 screenLighting == "gi-screen") {
@@ -15289,12 +15575,21 @@ int main(int argc, char** argv) {
             if (screenFxaa) {
                 renderer.SetPostEffects({XOS::Nerion::PostEffect::FXAA});
             }
-            WritePpm(renderer.RenderToImage(XOS::Nerion::SceneView{scene, camera}, {960, 640}), output);
+            const XOS::Nerion::SceneView view{scene, camera};
+            constexpr XOS::Nerion::PixelSize size{960, 640};
+            if (scene.IsHighQualityRenderingEnabled()) {
+                // Settle the preset's history with the same View used for export.
+                for (unsigned frame = 0; frame < 12; ++frame) {
+                    renderer.UpdateView(view, size);
+                }
+            }
+            WritePpm(renderer.RenderToImage(view, size), output);
             return 0;
         }
         TestCompositing(renderer);
         TestCameraTransforms(renderer);
         TestOrthographicCamera(renderer);
+        TestCameraFraming(renderer);
         TestTextureColorSpace(renderer);
         TestTextureSampling(renderer);
         TestSampleableDepth(renderer);
@@ -15308,6 +15603,7 @@ int main(int argc, char** argv) {
         static_cast<void>(CaptureShaderPass(renderer));
         TestAmbientOcclusion(renderer);
         TestScreenLighting(renderer);
+        TestHighQualityRendering(renderer);
         TestOffscreenEmission(renderer);
         TestPostEffects(renderer);
         TestAfterimage(renderer);
@@ -15345,6 +15641,7 @@ int main(int argc, char** argv) {
         static_cast<void>(CaptureGltfInstancing(renderer, false));
         XOS::Nerion::test::VerifyGltfMaterialVariants(renderer);
         static_cast<void>(XOS::Nerion::test::CaptureAnimationBlend(renderer));
+        static_cast<void>(XOS::Nerion::test::CaptureAnimationBlend(renderer, true));
         XOS::Nerion::test::VerifyMeshBatches(renderer, false);
         TestLineShadow(renderer);
         static_cast<void>(TestRenderOrder(renderer));

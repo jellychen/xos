@@ -278,24 +278,17 @@ void Element::SetPresented(bool presented) noexcept {
  * @brief Apply effective visibility to the Yoga node and schedule a frame.
  */
 void Element::UpdateVisibility() noexcept {
-    if (!IsPresented()) {
-        CancelScrollInSubtree();
+    if (subtree_has_backdrop_ && parent_) {
+        parent_->RefreshBackdropInSubtree();
     }
     YGNodeStyleSetDisplay(node_, IsPresented() ? YGDisplayFlex : YGDisplayNone);
     InvalidateAccessibilityTree();
     Invalidate();
-}
-
-/**
- * @brief Notify the host while this subtree still has its original parent chain.
- */
-void Element::CancelScrollInSubtree() noexcept {
-    auto* root = this;
-    while (root->parent_) {
-        root = root->parent_;
-    }
-    if (auto* host = root->host_) {
-        host->CancelScroll(this);
+    if (!IsPresented()) {
+        if (const auto host = GetElementHost()) {
+            const auto keepAlive = weak_from_this().lock();
+            host->RetireSubtreeInput(*this);
+        }
     }
 }
 
@@ -494,6 +487,55 @@ bool Element::HasActiveKeyboardFocus() const noexcept {
         root = root->parent_;
     }
     return root->host_ && root->host_->HasActiveKeyboardFocus(*this);
+}
+
+/**
+ * @brief Resolve activity through the attached tree, including in-window popups.
+ * @return True when the hosting window accepts keyboard input or the tree is detached.
+ */
+bool Element::HasActiveWindow() const noexcept {
+    auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return !root->host_ || root->host_->HasActiveWindow();
+}
+
+/**
+ * @brief Read the system palette from the host of the current tree.
+ * @return Native appearance or portable default for a detached element.
+ */
+WindowAppearance Element::GetWindowAppearance() const noexcept {
+    const auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ ? root->host_->window_->GetAppearance() : WindowAppearance{};
+}
+
+/**
+ * @brief Find the UI scheduler that can deliver work after the current interaction.
+ * @return Borrowed application or null without a live native window.
+ */
+Application* Element::GetApplication() const noexcept {
+    const auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ ? root->host_->GetApplication() : nullptr;
+}
+
+/**
+ * @brief Get the live scene that contains this element.
+ * @return Shared host, or null when the element is detached or the window is closed.
+ */
+std::shared_ptr<ElementHost> Element::GetElementHost() const noexcept {
+    const auto* root = this;
+    while (root->parent_) {
+        root = root->parent_;
+    }
+    return root->host_ && !root->host_->window_->IsClosed()
+               ? root->host_->weak_from_this().lock() : nullptr;
 }
 
 /**

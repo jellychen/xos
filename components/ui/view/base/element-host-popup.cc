@@ -16,6 +16,15 @@
 #include <utility>
 
 namespace XOS::UI {
+
+/**
+ * @brief Borrow the application while a popup owner can still receive native events.
+ * @return UI scheduler, or null after close or for a standalone host.
+ */
+Application* ElementHost::GetApplication() const noexcept {
+    return window_->IsClosed() ? nullptr : window_->application_;
+}
+
 namespace {
 
 /**
@@ -39,6 +48,7 @@ bool IsValidPopupSize(SkSize size) noexcept {
  * @param origin Optional popup origin relative to the anchor.
  * @param beside True to open alongside the anchor instead of below it.
  * @param renderMode Renderer requested by the independent popup window.
+ * @param gap Logical clearance applied along the placement axis in either direction.
  * @return True when the new root is attached.
  */
 bool ElementHost::OpenPopup(
@@ -48,9 +58,11 @@ bool ElementHost::OpenPopup(
     bool                     useToolWindow,
     std::optional<SkPoint>   origin,
     bool                     beside,
-    RenderMode               renderMode) {
+    RenderMode               renderMode,
+    float                    gap) {
     if (!IsDetachedRoot(content.get()) || window_->IsClosed() || window_->IsInputBlocked() ||
-        !IsValidPopupSize(preferredSize) || (origin && !origin->isFinite())) {
+        !IsValidPopupSize(preferredSize) || (origin && !origin->isFinite()) ||
+        !std::isfinite(gap) || gap < 0 || gap > 64) {
         return false;
     }
     auto next                 = std::make_shared<Detail::AnchoredPopupState>();
@@ -59,6 +71,7 @@ bool ElementHost::OpenPopup(
     next->preferred_size_     = preferredSize;
     next->origin_             = origin;
     next->beside_             = beside;
+    next->gap_                = gap;
     next->had_keyboard_focus_ = window_->HasNativeKeyboardFocus();
     const bool nativePopup =
         useToolWindow && window_->application_ && window_->SupportsNativeToolPopup();
@@ -108,10 +121,7 @@ bool ElementHost::OpenPopup(
     }
     popup_ = next;
     CancelScroll();
-    if (auto capture = captured_.lock()) {
-        captured_.reset();
-        capture->DispatchPointer({PointerEvent::Type::CANCEL});
-    }
+    RetirePointerInput();
     Invalidate();
     return popup_ == next;
 }
@@ -143,6 +153,11 @@ void ElementHost::ClosePopup(bool restoreFocus) {
         return;
     }
     auto previous = std::exchange(popup_, {});
+    const auto anchor = previous->anchor_.lock();
+    if (anchor) {
+        // Mark cached indicators stale before the next paint, including host-driven dismissal.
+        anchor->MarkPaintDirty();
+    }
     if (previous->native_host_) {
         // xdg-shell popup roles must be dismissed in reverse stack order.
         previous->native_host_->ClosePopup(false);
@@ -150,10 +165,9 @@ void ElementHost::ClosePopup(bool restoreFocus) {
         Invalidate();
         return;
     }
-    CancelScroll(previous->content_.get());
     previous->content_->host_ = nullptr;
     InvalidateAccessibilityTree();
-    const auto isInside       = [&](const Element* leaf) {
+    const auto isInside = [&](const Element* leaf) {
         for (auto* view = leaf; view; view = view->parent_) {
             if (view == previous->content_.get()) {
                 return true;
@@ -164,12 +178,8 @@ void ElementHost::ClosePopup(bool restoreFocus) {
     const auto session       = focus_session_;
     const bool focusedInside = isInside(focused_.lock().get());
     Invalidate();
-    if (auto capture = captured_.lock(); isInside(capture.get())) {
-        captured_.reset();
-        capture->DispatchPointer({PointerEvent::Type::CANCEL});
-    }
+    RetireSubtreeInput(*previous->content_);
     if (focusedInside && focus_session_ == session) {
-        const auto anchor = previous->anchor_.lock();
         auto*      target =
             restoreFocus && !popup_ && anchor ? anchor->GetProgrammaticFocusTarget() : nullptr;
         if (!target || !SetFocus(target->weak_from_this().lock())) {
@@ -198,7 +208,8 @@ std::optional<SkRect> ElementHost::GetVisibleAnchor(const Element& anchor) const
     if (!transform) {
         return {};
     }
-    auto visible = transform->mapRect(SkRect::MakeWH(anchor.bounds_.width(), anchor.bounds_.height()));
+    auto visible =
+        transform->mapRect(SkRect::MakeWH(anchor.bounds_.width(), anchor.bounds_.height()));
     if (!visible.isFinite() || !visible.intersect(SkRect::MakeSize(viewport_))) {
         return {};
     }
@@ -223,7 +234,7 @@ std::optional<SkRect> ElementHost::GetVisibleAnchor(const Element& anchor) const
 std::optional<ToolPopupPlacement> ElementHost::GetToolPopupPlacement(
     const Detail::AnchoredPopupState& popup) const noexcept {
     const auto anchor = popup.anchor_.lock();
-    auto bounds = anchor ? GetVisibleAnchor(*anchor) : std::nullopt;
+    auto       bounds = anchor ? GetVisibleAnchor(*anchor) : std::nullopt;
     if (!bounds) {
         return {};
     }
@@ -233,7 +244,7 @@ std::optional<ToolPopupPlacement> ElementHost::GetToolPopupPlacement(
             return {};
         }
         const auto point = transform->mapPoint(*popup.origin_);
-        auto requested = SkRect::MakeXYWH(point.x(), std::max(0.f, point.y() - 1.f), 1.f, 1.f);
+        auto requested   = SkRect::MakeXYWH(point.x(), std::max(0.f, point.y() - 1.f), 1.f, 1.f);
         if (!point.isFinite() || !requested.intersect(SkRect::MakeSize(viewport_))) {
             return {};
         }
@@ -241,6 +252,8 @@ std::optional<ToolPopupPlacement> ElementHost::GetToolPopupPlacement(
     }
     const auto width = popup.preferred_size_.width() == 0 ? anchor->bounds_.width()
                                                           : popup.preferred_size_.width();
+    // Expanding both anchor edges keeps the same clearance if the backend flips placement.
+    bounds->outset(popup.beside_ ? popup.gap_ : 0, popup.beside_ ? 0 : popup.gap_);
     return ToolPopupPlacement{
         *bounds,
         SkSize::Make(width, popup.preferred_size_.height()),
@@ -259,8 +272,11 @@ bool ElementHost::PlacePopup(Detail::AnchoredPopupState& popup) const noexcept {
         return false;
     }
     const auto frame = Detail::PlaceToolPopup(
-        placement->anchor_, placement->size_, SkRect::MakeSize(viewport_),
-        placement->align_right_, placement->beside_);
+        placement->anchor_,
+        placement->size_,
+        SkRect::MakeSize(viewport_),
+        placement->align_right_,
+        placement->beside_);
     if (!frame) {
         return false;
     }
@@ -352,7 +368,9 @@ bool ElementHost::ContainsClientPoint(SkPoint point) const noexcept {
  * @return Deepest target of the topmost intersected tree.
  */
 Element* ElementHost::HitWindow(
-    SkPoint point, std::vector<std::shared_ptr<Element>>* path, HitTestMode mode) const {
+    SkPoint                                point,
+    std::vector<std::shared_ptr<Element>>* path,
+    HitTestMode                            mode) const {
     if (popup_ && !popup_->native_host_ && popup_->frame_.contains(point.x(), point.y())) {
         if (auto* hit = Hit(popup_->content_, point - popup_->offset_, path, mode)) {
             return hit;

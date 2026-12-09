@@ -269,19 +269,18 @@ void WebSocketClient::Close(std::uint16_t code, std::string_view reason) {
  * @brief Drop the connection or cancel a pending handshake, waking any operations.
  */
 void WebSocketClient::Disconnect() {
-    std::shared_ptr<Detail::WebSocketSession>   session;
-    std::shared_ptr<Detail::WebSocketEventLoop> loop;
-    Net::StopSource                           opening(Net::NoStopState);
+    std::shared_ptr<Detail::WebSocketSession> session;
+    Net::StopSource                          opening(Net::NoStopState);
     {
         std::lock_guard lock(mutex_);
         session = std::exchange(session_, nullptr);
-        loop    = event_loop_;
         opening = std::exchange(connect_stop_, Net::StopSource(Net::NoStopState));
+        if (event_loop_) {
+            // Publish cancellation before another caller can look up or replace the connection.
+            event_loop_->Cancel();
+        }
     }
     opening.request_stop();
-    if (loop) {
-        loop->Cancel();
-    }
     if (session) {
         session->Disconnect();
     }

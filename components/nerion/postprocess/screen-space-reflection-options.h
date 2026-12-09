@@ -43,6 +43,19 @@ struct ScreenSpaceReflectionOptions {
      * @details Zero disables history. A current ray must still hit before history can contribute.
      */
     float history_weight_{};
+
+    /**
+     * @brief Reconstruct broad reflections across nearby receivers with matching material and depth.
+     * @details Smooth surfaces keep the narrow resolve. Enabled by the high-quality Scene preset.
+     */
+    bool prefilter_rough_reflections_{};
+
+    /**
+     * @brief Trace bounded world-space emissive geometry where a screen hit lacks confidence.
+     * @details Rigid opaque triangles with constant emission can appear outside the View.
+     * Other misses retain the scene's environment lighting.
+     */
+    bool world_space_emitters_{};
 };
 
 }  // namespace XOS::Nerion

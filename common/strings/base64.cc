@@ -5,8 +5,6 @@
 
 #include "base64.h"
 
-#include <absl/strings/escaping.h>
-
 #include <array>
 #include <stdexcept>
 #include <utility>
@@ -29,16 +27,15 @@ consteval std::array<unsigned char, 256> MakeDecodeTable(std::string_view symbol
 }
 
 /**
- * @brief Decode only symbols from the standard alphabet.
+ * @brief Standard and URL-safe Base64 symbol order and matching decoding tables.
  */
-constexpr auto kStandardDecode =
-    MakeDecodeTable("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+constexpr std::string_view kStandard =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+constexpr std::string_view kUrl =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/**
- * @brief Decode only symbols from the URL-safe alphabet.
- */
-constexpr auto kUrlDecode =
-    MakeDecodeTable("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+constexpr auto kStandardDecode = MakeDecodeTable(kStandard);
+constexpr auto kUrlDecode      = MakeDecodeTable(kUrl);
 
 }  // namespace
 
@@ -60,9 +57,29 @@ std::string EncodeBase64(std::span<const std::uint8_t> bytes, Base64Alphabet alp
     if (tailSize > maxSize || bytes.size() / 3 > (maxSize - tailSize) / 4) {
         throw std::length_error("Base64 text exceeds string capacity");
     }
-    const std::string_view input(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    return alphabet == Base64Alphabet::STANDARD ? absl::Base64Escape(input)
-                                                : absl::WebSafeBase64Escape(input);
+    const auto  symbols  = alphabet == Base64Alphabet::STANDARD ? kStandard : kUrl;
+    const auto  complete = bytes.size() - tail;
+    std::string output(complete / 3 * 4 + tailSize, '=');
+    std::size_t written = 0;
+    for (std::size_t index = 0; index < complete; index += 3) {
+        const unsigned a  = bytes[index];
+        const unsigned b  = bytes[index + 1];
+        const unsigned c  = bytes[index + 2];
+        output[written++] = symbols[a >> 2];
+        output[written++] = symbols[((a & 3U) << 4) | (b >> 4)];
+        output[written++] = symbols[((b & 15U) << 2) | (c >> 6)];
+        output[written++] = symbols[c & 63U];
+    }
+    if (tail != 0) {
+        const unsigned a  = bytes[complete];
+        const unsigned b  = tail == 2 ? bytes[complete + 1] : 0;
+        output[written++] = symbols[a >> 2];
+        output[written++] = symbols[((a & 3U) << 4) | (b >> 4)];
+        if (tail == 2) {
+            output[written] = symbols[(b & 15U) << 2];
+        }
+    }
+    return output;
 }
 
 /**

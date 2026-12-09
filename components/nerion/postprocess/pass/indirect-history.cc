@@ -4,6 +4,7 @@
  */
 
 #include "indirect-history.h"
+#include "emissive-lighting.h"
 #include "../../adapter/frame.h"
 #include "../../scene/camera/projection.h"
 #include "../../scene/scene.h"
@@ -25,6 +26,7 @@ IndirectHistory AppendIndirectHistory(
     const SceneView&                      view,
     const std::optional<IndirectHistory>& previous) {
     const auto&     options  = *draw.screen_lighting_->indirect_;
+    const auto&     emitters = draw.screen_lighting_->emitters_;
     const auto&     lighting = frame.lighting_[draw.lighting_];
     const auto      extent   = frame.targets_[draw.target_].size_;
     const int       stride   = static_cast<int>(options.downsample_);
@@ -33,13 +35,16 @@ IndirectHistory AppendIndirectHistory(
     const auto layers  = view.Camera().layers_.mask_;
     const auto sceneId = view.GetScene().Id();
 
-    // A changed raster lattice, scene or ray configuration cannot reuse the old samples.
+    // A world-space blocker or light can change irradiance while the receiving depth and normal
+    // stay valid. Reject that history, but keep the two atlas attachments for the next samples.
     const bool compatible = previous && previous->extent_ == extent &&
                             previous->scene_id_ == sceneId && previous->layers_ == layers &&
                             previous->options_.downsample_ == options.downsample_ &&
                             previous->options_.max_distance_ == options.max_distance_ &&
                             previous->options_.thickness_ == options.thickness_ &&
-                            previous->options_.mesh_emitters_ == options.mesh_emitters_;
+                            previous->options_.mesh_emitters_ == options.mesh_emitters_ &&
+                            previous->options_.world_diffuse_bounces_ == options.world_diffuse_bounces_ &&
+                            SameWorldLighting(previous->emitters_.get(), emitters.get());
     const bool      reuse = previous && previous->spare_.image_ && previous->spare_.size_ == atlas;
     IndirectHistory next{
         .atlas_ =
@@ -53,7 +58,8 @@ IndirectHistory AppendIndirectHistory(
         .scene_id_   = sceneId,
         .layers_     = layers,
         .options_    = options,
-        .extent_     = extent
+        .extent_     = extent,
+        .emitters_   = emitters
     };
 
     IndirectHistoryPass stage{.target_ = static_cast<unsigned>(frame.targets_.size())};

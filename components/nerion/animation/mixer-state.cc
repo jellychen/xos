@@ -20,24 +20,6 @@ using Property = AnimationTrack::Property;
  */
 constexpr std::array kTransforms{Property::POSITION, Property::ROTATION, Property::SCALE};
 
-/**
- * @brief Check that one track has a complete sequence of samples and optional tangents.
- * @param track Source track before registration.
- * @param keyCount Total number of packed values in its selected storage.
- * @param components Number of entries stored per keyframe value group.
- * @throws std::invalid_argument For malformed keyframe times or a partial value group.
- */
-void ValidateTrack(const AnimationTrack& track, std::size_t keyCount, std::size_t components) {
-    const auto groups = track.interpolation_ == AnimationTrack::Interpolation::CUBIC_SPLINE ? 3 : 1;
-    const auto stride = components * groups;
-    // Repeated timestamps still encode their incoming and outgoing values.
-    if (stride == 0 || keyCount % stride || keyCount / stride != track.times_.size() ||
-        !std::ranges::is_sorted(track.times_) ||
-        std::ranges::any_of(track.times_, [](float time) { return !std::isfinite(time); })) {
-        throw std::invalid_argument("Invalid animation track timestamps or key count");
-    }
-}
-
 }  // namespace
 
 /**
@@ -262,11 +244,13 @@ void MixerState::Sample(const AnimationStep* step) {
     for (auto& entry : transforms_) {
         for (auto& slot : entry.second) {
             slot.weight_ = 0;
+            slot.has_additive_ = false;
         }
     }
     for (auto& entry : morphs_) {
         for (auto& slot : entry.second.slots_) {
             slot.weight_ = 0;
+            slot.additive_ = 0;
         }
     }
     for (const auto& action : active_) {
@@ -295,19 +279,20 @@ void MixerState::Sample(const AnimationStep* step) {
             // Release this action's contribution while preserving the bindings for a later seek.
             continue;
         }
-        const auto time = static_cast<float>(*sample);
+        const auto time     = static_cast<float>(*sample);
+        const bool additive = action->clip_->blend_mode_ == AnimationBlendMode::ADDITIVE;
         for (std::size_t i = 0; i < action->bindings_.size(); ++i) {
             const auto& binding = action->bindings_[i];
             const auto& track   = action->clip_->tracks_[i];
             if (const auto* transform = std::get_if<TransformBlend*>(&binding)) {
-                (*transform)->Add(track.property_, SampleTransform(track, time), weight);
+                (*transform)->Add(track.property_, SampleTransform(track, time), weight, additive);
             } else if (const auto* morph = std::get_if<MorphBlend*>(&binding)) {
                 const auto width = track.morph_indices_.empty() ? (*morph)->slots_.size()
                                                                 : track.morph_indices_.size();
                 std::array<float, MorphWeights::capacity_> values;
                 const auto                                 sample = std::span{values}.first(width);
                 SampleMorph(track, time, sample);
-                (*morph)->Add(sample, track.morph_indices_, weight);
+                (*morph)->Add(sample, track.morph_indices_, weight, additive);
             }
         }
     }

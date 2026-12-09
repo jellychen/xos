@@ -55,6 +55,11 @@ struct ScreenSpaceLightingPass {
     std::shared_ptr<const EmissiveLighting> emitters_{};
 
     /**
+     * @brief Optional world geometry read by specular rays, shared with diffuse when enabled.
+     */
+    std::shared_ptr<const EmissiveLighting> reflection_emitters_{};
+
+    /**
      * @brief Optional reduced-resolution history resolve for indirect irradiance.
      */
     std::optional<IndirectHistoryPass> history_{};

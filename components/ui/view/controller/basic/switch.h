@@ -22,7 +22,32 @@ public:
      */
     explicit Switch(std::string_view text = {});
 
+    /**
+     * @brief Apply a rail color, toggle animation, or an inherited checkbox attribute.
+     * @param name Property name.
+     * @param value Declarative attribute value.
+     * @return True for a recognized valid attribute.
+     */
+    bool SetAttribute(std::string_view name, std::string_view value) override;
+
+    /**
+     * @brief Enable motion on activation subject to the current system preference.
+     * @param enabled True to allow short transitions with a native display clock.
+     */
+    void SetToggleAnimationEnabled(bool enabled) noexcept;
+
 private:
+
+    /**
+     * @brief Commit activation immediately and retarget the thumb from its current position.
+     */
+    void Activate() override;
+
+    /**
+     * @brief Read the displayed fraction in logical start-to-end order.
+     * @return Fraction between the unchecked and checked stops.
+     */
+    [[nodiscard]] float GetThumbPosition() const noexcept;
 
     /**
      * @brief Draw the switch track and position its circular thumb.
@@ -30,6 +55,37 @@ private:
      * @param bounds Logical indicator area.
      */
     void DrawIndicator(SkCanvas& canvas, const SkRect& bounds) const override;
+
+    /**
+     * @brief Reserve space for both positions of the switch thumb.
+     * @return Track width in logical pixels.
+     */
+    [[nodiscard]] float GetIndicatorWidth() const noexcept override;
+
+    /**
+     * @brief Active view-animation identity, or zero at rest.
+     */
+    AnimationId toggle_animation_ = 0;
+
+    /**
+     * @brief Last displayed fraction while the thumb is moving.
+     */
+    float thumb_position_ = 0;
+
+    /**
+     * @brief Committed value toward which the animation is running.
+     */
+    bool animation_target_ = false;
+
+    /**
+     * @brief Whether activation may animate.
+     */
+    bool animate_ = true;
+
+    /**
+     * @brief Optional off-rail tint independent of the shared checkbox outline.
+     */
+    std::optional<SkColor> off_track_color_;
 };
 
 }

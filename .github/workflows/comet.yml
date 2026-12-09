@@ -1,0 +1,67 @@
+name: Comet connection checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/comet.yml
+      - benchmark/comet/**
+      - benchmark/run-clean.py
+      - common/timer/**
+      - common/types/system-support.h
+      - components/comet/**
+      - xmake.lua
+      - xmake.config.lua
+  workflow_dispatch:
+    inputs:
+      soak:
+        description: Run the 10,000-connection, 30-minute holds
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Test loopback and connection recovery
+        run: python benchmark/run-clean.py --comet_only=y -m release -y -- xmake test -y "comet_*/*"
+
+  soak:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.soak }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        transport: [tcp, kcp]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.0"
+      - name: Configure Comet
+        run: xmake f --comet_only=y -m release -y
+      - name: Build capacity benchmark
+        run: xmake build -y comet_capacity
+      - name: Hold 10,000 loopback sessions and verify recovery
+        run: xmake run comet_capacity ${{ matrix.transport }} 10000 1800000 4

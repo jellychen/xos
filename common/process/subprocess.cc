@@ -6,14 +6,14 @@
 #include "subprocess.h"
 #include "process-pipe.h"
 #include "process-state.h"
-#include "../files/shutil/shutil.h"
+#include "../files/shutil/detail.h"
 #include "../files/util.h"
 #include "../functional/scope-exit.h"
+#include "../path/detail.h"
 #include "../strings/utf8.h"
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <utility>
 
 namespace XOS::Common::Subprocess {
@@ -100,21 +100,6 @@ void NormalizeNewlines(std::string& text) noexcept {
 }
 
 /**
- * @brief Search for an executable and report a missing program as a typed error.
- * @param executable Bare executable name.
- * @param path Optional search path override.
- * @return Resolved executable or a not-found error.
- */
-Path::PathResult<std::filesystem::path> SearchProgram(
-    const std::filesystem::path&    executable,
-    std::optional<std::string_view> path = {}) {
-    using Found   = Path::PathResult<std::filesystem::path>;
-    auto searched = Shutil::Which(executable, 1, path);
-    return searched ? Found::Success(std::move(*searched))
-                    : Found::Failure(std::make_error_code(std::errc::no_such_file_or_directory));
-}
-
-/**
  * @brief Resolve a path or a bare program name for launch.
  * @param executable Borrowed program name or path.
  * @param options Options supplying a child directory and environment.
@@ -138,42 +123,27 @@ Path::PathResult<std::filesystem::path> FindProgram(
                 : options.directory_ / executable);
 #endif
     }
-    if (options.directory_.empty() && !options.environment_) {
-        return SearchProgram(executable);
-    }
-
-    std::optional<std::string_view> search;
-#ifndef _WIN32
+#ifdef _WIN32
+    auto searched = Shutil::Which(executable);
+#else
+    // Keep the original PATH intact and resolve each relative item against the child directory.
+    std::optional<std::string> inherited;
+    std::string_view           search = "/bin:/usr/bin";
     if (options.environment_) {
-        const auto path = options.environment_->find("PATH");
-        search =
-            path == options.environment_->end() ? "/bin:/usr/bin" : std::string_view(path->second);
-    }
-    // Relative PATH entries are interpreted from the child's working directory.
-    if (!options.directory_.empty()) {
-        if (!search) {
-            const auto* inherited = std::getenv("PATH");
-            search                = inherited ? inherited : "/bin:/usr/bin";
+        if (const auto path = options.environment_->find("PATH");
+            path != options.environment_->end()) {
+            search = path->second;
         }
-        std::string path;
-        auto        entries = *search;
-        for (;;) {
-            const auto                  separator = entries.find(':');
-            const auto                  entry     = entries.substr(0, separator);
-            const std::filesystem::path base(entry);
-            if (!path.empty()) {
-                path.push_back(':');
-            }
-            path.append((base.is_absolute() ? base : options.directory_ / base).native());
-            if (separator == entries.npos) {
-                break;
-            }
-            entries.remove_prefix(separator + 1);
-        }
-        return SearchProgram(executable, path);
+    } else if ((inherited = Path::Detail::ReadEnvironment("PATH"))) {
+        search = *inherited;
     }
+    // POSIX launch interprets an empty PATH as one entry for the current directory.
+    const auto* directory = options.directory_.empty() ? nullptr : &options.directory_;
+    auto        searched =
+        Shutil::Detail::WhichAt(executable, 1, search.empty() ? "." : search, directory);
 #endif
-    return SearchProgram(executable, search);
+    return searched ? Found::Success(std::move(*searched))
+                    : Found::Failure(std::make_error_code(std::errc::no_such_file_or_directory));
 }
 
 /**

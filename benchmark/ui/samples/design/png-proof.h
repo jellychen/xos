@@ -11,6 +11,7 @@
 namespace XOS::UI {
 
 class Element;
+class ElementHost;
 
 namespace Sample {
 
@@ -24,6 +25,7 @@ namespace Sample {
  * @param reference Optional reference PNG path.
  * @param difference PNG destination for the heat map when comparing.
  * @param tolerance Maximum allowed difference per 8-bit premultiplied sRGB or alpha channel.
+ * @param host Optional in-memory host for drawing open overlays.
  * @return Zero on success, one on I/O or raster error, or two for a valid difference.
  */
 [[nodiscard]] int WriteProof(
@@ -34,7 +36,8 @@ namespace Sample {
     const std::filesystem::path& output,
     const std::filesystem::path& reference,
     const std::filesystem::path& difference,
-    int                          tolerance);
+    int                          tolerance,
+    ElementHost*                 host = nullptr);
 
 }
 }

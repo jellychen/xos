@@ -80,6 +80,12 @@ protected:
     [[nodiscard]] CursorKind GetDefaultCursorKind() const noexcept override;
 
     /**
+     * @brief Supply the normal button fill as a state animation endpoint.
+     * @return Solid button fill, or empty for layered fills that need separate paints.
+     */
+    [[nodiscard]] std::optional<SkColor> GetBaseTransitionFill() const noexcept override;
+
+    /**
      * @brief Measure the optional icon and the text caption as one content row.
      * @return Logical content size including the icon gap.
      */
@@ -141,6 +147,18 @@ protected:
      */
     [[nodiscard]] SkColor GetButtonColor() const noexcept;
 
+    /**
+     * @brief Return the theme's keyboard focus indicator color.
+     * @return ARGB ring color shared by button subclasses.
+     */
+    [[nodiscard]] SkColor GetFocusRingColor() const noexcept;
+
+    /**
+     * @brief Check whether a press is currently eligible to activate this control.
+     * @return True while the captured pointer is armed.
+     */
+    [[nodiscard]] bool IsArmed() const noexcept;
+
 private:
 
     /**
@@ -163,6 +181,11 @@ private:
      * @brief Spacing between icon and nonempty caption.
      */
     float icon_gap_ = 8;
+
+    /**
+     * @brief Whether the icon is anchored to the trailing edge of the content area.
+     */
+    bool trailing_icon_ = false;
 
     /**
      * @brief Retains the current semantic click callback across reentrant replacement.

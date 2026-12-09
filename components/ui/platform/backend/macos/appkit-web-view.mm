@@ -412,10 +412,10 @@ private:
  */
 std::shared_ptr<NativeWebView> AppKitWindow::CreateNativeWebView(
     NativeWebView::ReadyCallback ready) {
-    if (!window_.contentView || IsClosed()) {
+    if (!content_view_ || IsClosed()) {
         return {};
     }
-    auto browser = std::make_shared<AppKitWebView>(window_.contentView);
+    auto browser = std::make_shared<AppKitWebView>(content_view_);
     browser->Start(std::move(ready));
     return browser;
 }

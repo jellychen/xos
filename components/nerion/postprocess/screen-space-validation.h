@@ -34,7 +34,7 @@ inline void Validate(const std::optional<ScreenSpaceReflectionOptions>& options)
 }
 
 /**
- * @brief Reject invalid diffuse trace ranges and linear radiance strengths.
+ * @brief Reject invalid diffuse trace ranges, strengths, and bounce budgets.
  */
 inline void Validate(const std::optional<ScreenSpaceIndirectLightOptions>& options) {
     if (options && (!std::isfinite(options->max_distance_) || options->max_distance_ <= 0 ||
@@ -42,9 +42,10 @@ inline void Validate(const std::optional<ScreenSpaceIndirectLightOptions>& optio
                     !std::isfinite(options->strength_) || options->strength_ < 0 ||
                     !std::isfinite(options->history_weight_) || options->history_weight_ < 0 ||
                     options->history_weight_ > 0.95f ||
+                    options->world_diffuse_bounces_ < 1 || options->world_diffuse_bounces_ > 3 ||
                     (options->downsample_ != 2 && options->downsample_ != 4))) {
         throw std::invalid_argument(
-            "Invalid screen-space indirect light distance, thickness, strength, history, or downsampling");
+            "Invalid diffuse light distance, thickness, strength, history, downsampling or bounce count");
     }
 }
 

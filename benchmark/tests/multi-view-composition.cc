@@ -3,6 +3,8 @@
  * @brief Verify scratch reuse and isolation across interleaved 3D and Skia layers.
  */
 
+#include "../../components/nerion/adapter/device.h"
+#include "../../components/nerion/adapter/readback-profile.h"
 #include "../../components/nerion/compositor/compositor.h"
 #include "../../components/nerion/isolated.h"
 #include "../../components/nerion/scene/camera/perspective.h"
@@ -19,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <numeric>
@@ -286,11 +289,144 @@ void VerifyDomComposition(Isolated& renderer) {
 }
 
 /**
+ * @brief Expand the initial colors of a Canvas-only frame into separate clear commands.
+ * @param fused Frame with clear-on-first-blend operations to use as the control.
+ * @param clearCount Receives the count of added explicit clears.
+ * @return Equivalent frame that loads its destination for every composite.
+ */
+Detail::Frame ExpandCompositeClears(const Detail::Frame& fused, unsigned& clearCount) {
+    Expect(fused.draws_.empty() && fused.skia_.empty(), "Expected a Canvas-only control frame");
+    Detail::Frame expanded{
+        .targets_       = fused.targets_,
+        .output_target_ = fused.output_target_,
+        .canvas_        = fused.canvas_,
+        .hdr_           = fused.hdr_};
+    clearCount = 0;
+    for (const auto& operation : fused.passes_) {
+        const auto* composite = std::get_if<Detail::CompositePass>(&operation);
+        if (composite && composite->clear_) {
+            expanded.passes_.emplace_back(
+                Detail::ClearPass{composite->target_, *composite->clear_});
+            auto blend = *composite;
+            blend.clear_.reset();
+            expanded.passes_.emplace_back(blend);
+            ++clearCount;
+        } else {
+            expanded.passes_.push_back(operation);
+        }
+    }
+    return expanded;
+}
+
+/**
+ * @brief Compare attachment clears with the equivalent separate commands at clipped View edges.
+ * @param options Native device and driver configuration for the readbacks.
+ */
+void VerifyInitialClear(const IsolatedOptions& options) {
+    constexpr PixelSize kSize{41, 31};
+    constexpr Color kBackdrop{0.2f, 0.4f, 0.8f, 0.5f};
+    auto device = Detail::MakeDevice(options);
+    Detail::Compositor compositor{device->MaxSampledTextureExtent()};
+
+    ViewGroup root;
+    auto& nested = root.Add(ViewGroup{});
+    nested.SetBounds({10, 6, 22, 19});
+    const auto addLayer = [&](Rect region, Color color) {
+        auto canvas = std::make_shared<Canvas2D>();
+        canvas->FillRect({0, 0, region.width_, region.height_}, color);
+        nested.Add(CanvasView{canvas}).SetBounds(region);
+    };
+    // The first child straddles the group's clip. The second must preserve the first and
+    // blend over it, while uncovered parent pixels keep the premultiplied backdrop.
+    addLayer({-4, 2, 15, 12}, {1, 0, 0, 0.5f});
+    addLayer({3, 5, 14, 12}, {0, 1, 0, 0.5f});
+
+    for (const auto output : {OutputTransform{}, OutputTransform{.linear_hdr_ = true}}) {
+        const auto& fused = compositor.Build(root, kSize, 1, kBackdrop, output);
+        unsigned clearCount = 0;
+        const auto expanded = ExpandCompositeClears(fused, clearCount);
+        Expect(clearCount == 2, "Each composite destination must clear on its first blend only");
+        const auto expected = device->Readback(expanded);
+        const auto actual   = device->Readback(fused);
+        Expect(expected.pixels_ == actual.pixels_, "Load clear changed the clipped blend");
+        if (!output.linear_hdr_) {
+            constexpr std::array kExpectedBackdrop{26, 51, 102, 128};
+            for (std::size_t i = 0; i < kExpectedBackdrop.size(); ++i) {
+                Expect(std::abs(int(actual.pixels_[i]) - kExpectedBackdrop[i]) <= 1,
+                       "A clipped first blend left pixels outside the scissor uncleared");
+            }
+        }
+        compositor.Finish(true);
+    }
+
+    root.Clear();
+    const auto& empty = compositor.Build(root, kSize, 1, kBackdrop);
+    Expect(empty.passes_.size() == 1 &&
+               std::holds_alternative<Detail::ClearPass>(empty.passes_.front()),
+           "An empty root must still publish a cleared image");
+    compositor.Finish(false);
+}
+
+/**
+ * @brief Time alternate submissions of a clipped dashboard with and without load clears.
+ * @param options Native GPU backend and driver selection.
+ */
+void BenchmarkInitialClear(const IsolatedOptions& options) {
+    constexpr PixelSize kSize{1280, 720};
+    constexpr int kRows = 6, kColumns = 8;
+    constexpr unsigned kWarmup = 12, kSamples = 100;
+    auto device = Detail::MakeDevice(options);
+    Detail::Compositor compositor{device->MaxSampledTextureExtent()};
+    ViewGroup root;
+    auto content = std::make_shared<Canvas2D>();
+    content->FillRect({0, 0, 147, 104}, {0.9f, 0.25f, 0.05f, 0.55f});
+    content->FillRect({13, 12, 135, 88}, {0.1f, 0.65f, 0.9f, 0.75f});
+    for (int row = 0; row < kRows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            // Same-size groups reuse attachment slots, and each starts with a clipped child.
+            auto& tile = root.Add(ViewGroup{});
+            tile.SetBounds({float(5 + 160 * column), float(3 + 120 * row), 149, 111});
+            tile.Add(CanvasView{content}).SetBounds({-5, 0, 147, 104});
+            tile.Add(CanvasView{content}).SetBounds({19, 16, 147, 104});
+        }
+    }
+
+    const auto& fused = compositor.Build(root, kSize, 1, {0.06f, 0.09f, 0.12f, 1});
+    unsigned clearCount = 0;
+    const auto expanded = ExpandCompositeClears(fused, clearCount);
+    Expect(clearCount == 1 + kRows * kColumns, "The paired plans differ in clear count");
+    Expect(device->Readback(expanded).pixels_ == device->Readback(fused).pixels_,
+           "The dashboard pair did not produce the same frame");
+
+    using Detail::ReadbackProfile;
+    std::array<std::array<double, kSamples>, 2> times{};
+    for (unsigned index = 0; index < kWarmup + kSamples; ++index) {
+        // Alternate order within each pair. Readback and frame construction are outside timing.
+        const bool firstFused = index % 2 != 0;
+        for (bool fuse : {firstFused, !firstFused}) {
+            const auto start = ReadbackProfile::Clock::now();
+            device->RenderOffscreenAndWait(fuse ? fused : expanded);
+            if (index >= kWarmup) {
+                times[fuse][index - kWarmup] = ReadbackProfile::Elapsed(start);
+            }
+        }
+    }
+    compositor.Finish(true);
+    std::cout << "Dashboard " << device->GetDriverName() << ", " << clearCount << " clears\n";
+    for (bool fuse : {false, true}) {
+        std::ranges::sort(times[fuse]);
+        std::cout << (fuse ? "load clears" : "separate clears") << " p50 " << times[fuse][49]
+                  << " ms, p95 " << times[fuse][94] << " ms (100 frames)\n";
+    }
+}
+
+/**
  * @brief Verify legal GPU contents through painting, composing, removal, and recreation.
  * @param options Native backend and optional path to the ANGLE runtime.
  * @param domOnly Skip separate Skia coverage when running the DOM or material checks.
  */
 void VerifyDevice(const IsolatedOptions& options, bool domOnly) {
+    VerifyInitialClear(options);
     Isolated renderer(options);
     VerifyDomComposition(renderer);
     std::cout << "View DOM retention and data publication passed on " << renderer.GetDriverName()
@@ -357,14 +493,22 @@ int main(int argc, char** argv) {
                 throw std::invalid_argument("Expected metal, gles or vulkan");
             }
             bool domOnly = false;
+            bool clearBenchmark = false;
             for (int i = 2; i < argc; ++i) {
                 if (std::string_view{argv[i]} == "--dom-only") {
                     domOnly = true;
+                } else if (std::string_view{argv[i]} == "--clear-bench") {
+                    clearBenchmark = true;
                 } else {
                     options.angle_library_directory_ = argv[i];
                 }
             }
-            VerifyDevice(options, domOnly);
+            if (clearBenchmark) {
+                VerifyInitialClear(options);
+                BenchmarkInitialClear(options);
+            } else {
+                VerifyDevice(options, domOnly);
+            }
         }
         return 0;
     } catch (const std::exception& error) {

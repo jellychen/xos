@@ -745,13 +745,23 @@ void VerifyRetainedInstanceRecords(Isolated& renderer, std::size_t count, std::s
         return;
     }
 
-    // A shader that needs bind-pose positions keeps the Morph records in the full native stream.
-    // This prevents the larger fixture's shared geometry bake from masking the layout transition.
+    // Alpha hashing needs the original vertex positions, so the shared geometry bake cannot
+    // remove the live pose from this test.
     mesh->material_.alpha_hash_ = true;
     mesh->material_.fog_        = false;
     const auto posed            = draw();
 
-    // Disabling Morph switches the same placements to a shorter layout in the reused frame slot.
+    // Vary a basis component that does not affect a flat panel or its X-only Morph. This gives
+    // an exact full-record reference and primes the slot for a different record stride.
+    auto fullBasis = original;
+    fullBasis[10]  = 0.75f;
+    mesh->SetMatrixAt(0, fullBasis);
+    if (draw().pixels_ != posed.pixels_) {
+        throw std::runtime_error("The compact pose does not match full placement records");
+    }
+
+    // Restore a shared basis with no active Morph in the same reusable frame slot.
+    mesh->SetMatrixAt(0, original);
     mesh->SetMorphWeight(0, 0);
     const auto rigid      = draw();
     const auto rigidStats = renderer.LastMeshInstanceStats();
@@ -770,24 +780,23 @@ void VerifyRetainedInstanceRecords(Isolated& renderer, std::size_t count, std::s
         throw std::runtime_error("An unchanged shared-basis stream was rewritten");
     }
 
-    // A single tint edit touches only its slot. Metal retains the two unchanged origin vectors.
+    // Metal and Vulkan retain both origin vectors. GLES updates the affected attribute row.
     mesh->SetColorAt(count - 1, {0.25f, 1, 1});
     const auto rigidTint = draw();
     const auto tintStats = renderer.LastMeshInstanceStats();
     const auto tail      = 1 + (count - 1) % Detail::kGlesInstanceRow;
     const auto tintBytes = gles ? (tintStats.reused_bytes_ ? tail * 2 * sizeof(glm::vec4) : bytes)
-                           : vulkan ? sizeof(Detail::CompactRasterInstance)
-                                    : sizeof(glm::vec4);
+                                : sizeof(glm::vec4);
     if (rigidTint.pixels_ == rigid.pixels_ || tintStats.uploaded_bytes_ != tintBytes) {
         throw std::runtime_error("A compact placement edit changed unrelated bytes or was lost");
     }
     mesh->SetColorAt(count - 1, {1, 1, 1});
     mesh->SetMorphWeight(0, 0.5f);
     if (draw().pixels_ != posed.pixels_) {
-        throw std::runtime_error("Switching back to full Morph records changed the frame");
+        throw std::runtime_error("Restoring Morph records changed the shared-basis frame");
     }
     if (gles) {
-        // A complete Morph batch and a compact textured batch share the unlit program.
+        // Full and compact textured batches share the unlit program.
         // The next SSAA sample must bind both published layouts with their own clip offset.
         const auto sibling =
             std::make_shared<InstancedMesh>(mesh->GetGeometry(), mesh->material_, count);
@@ -797,14 +806,12 @@ void VerifyRetainedInstanceRecords(Isolated& renderer, std::size_t count, std::s
         }
         scene.Add(sibling);
         scene.SetSsaa({.samples_ = 4});
+        sibling->SetMatrixAt(0, fullBasis);
         const auto mixed      = draw();
         const auto mixedStats = renderer.LastMeshInstanceStats();
 
-        // A change in Z scale keeps this flat panel's authored vertices identical and forces
-        // its batch to use full records, which gives an exact uncompressed reference.
-        auto basis = sibling->GetMatrixAt(0);
-        basis[10]  = 0.75f;
-        sibling->SetMatrixAt(0, basis);
+        // Restore the common basis for an exact control that now compacts both batches.
+        sibling->SetMatrixAt(0, original);
         if (draw().pixels_ != mixed.pixels_ || mixedStats.placements_ != 8 * count ||
             mixedStats.uploaded_bytes_ + mixedStats.reused_bytes_ !=
                 4 * count *
@@ -1316,9 +1323,9 @@ Image ProfileDenseMorphs(const IsolatedOptions& options) {
     const auto medianUpload = instanceUploads[kFrameSamples / 2 - 1];
     std::cout << "Camera motion instance upload p50 " << medianUpload << " bytes\n";
     // Every frame in this benchmark completes before refreshing the same visible slots.
-    if (device->GetBackend() == Backend::GLES && medianUpload != kDenseCount * sizeof(glm::vec4)) {
+    if (medianUpload != kDenseCount * sizeof(glm::vec4)) {
         throw std::runtime_error(
-            "A completed GLES camera pan reuploaded resident instance attributes");
+            "A completed camera pan did not update exactly one clip origin per instance");
     }
 
     // Collect matched host and GPU stages separately so the comparison above pays no query cost.

@@ -7,6 +7,7 @@
 #define NXR_BENCHMARK_UI_GALLERY_GALLERY_H
 
 #include "ui/view/views.h"
+#include "ui/platform/window-appearance.h"
 
 #include <deque>
 #include <filesystem>
@@ -56,6 +57,21 @@ public:
     bool SelectByName(std::string_view name, std::string& error);
 
     /**
+     * @brief Select the gallery appearance without recreating any view.
+     * @param dark Light or dark override, or empty to follow the window.
+     * @return True when the palette could be applied.
+     */
+    bool SetAppearance(std::optional<bool> dark);
+
+    /**
+     * @brief Apply a variant from the Markdown specimen's local theme package.
+     * @param variant Variant identifier from the sample manifest.
+     * @param error Receives the load or validation failure.
+     * @return True when the variant was selected.
+     */
+    bool SelectMarkdownThemeVariant(std::string_view variant, std::string& error);
+
+    /**
      * @brief Build, resize and lay out every sample with both palettes.
      * @param error Receives the failed specimen and reason.
      * @return True when all specimens are usable under the shared layout contract.
@@ -68,6 +84,13 @@ public:
      * @return True when the preview click and dropdown opening both ran.
      */
     bool BeginInteractionCheck(ElementHost& host);
+
+    /**
+     * @brief Open the selected dropdown or menu fixture for visual inspection.
+     * @param host Attached view host after initial layout.
+     * @return True when the popup opened.
+     */
+    bool OpenCurrentPopup(ElementHost& host);
 
     /**
      * @brief Select an option and resize the preview through its native command path.
@@ -140,6 +163,13 @@ private:
     [[nodiscard]] LayoutOptions MakeOptions();
 
     /**
+     * @brief Resolve a gallery palette resource for programmatically realized views.
+     * @param resource Full color resource identifier.
+     * @return Color for the current appearance.
+     */
+    [[nodiscard]] SkColor Color(std::string_view resource) const;
+
+    /**
      * @brief Populate fixtures that need application data or custom Skia drawing.
      * @param target The sample's primary resizable element.
      * @return True when the sample model was installed.
@@ -162,8 +192,9 @@ private:
      * @brief Open the overlay fixture with the live host and log its result.
      * @param action Popup, dialog or message-box fixture.
      * @param anchor Trigger within the preview tree.
+     * @return True when the overlay opened.
      */
-    void OpenOverlay(std::string_view action, Element& anchor);
+    bool OpenOverlay(std::string_view action, Element& anchor);
 
     /**
      * @brief Append an event while keeping inspector memory and text layout bounded.
@@ -182,14 +213,14 @@ private:
     std::filesystem::path directory_;
 
     /**
-     * @brief Default XML theme used for the shell and light specimens.
+     * @brief Live palette shared by the workbench and its XML specimens.
      */
-    Theme light_;
+    std::shared_ptr<ThemeSession> theme_session_;
 
     /**
-     * @brief Alternate specimen palette.
+     * @brief Current inherited window appearance.
      */
-    Theme dark_;
+    WindowAppearance system_appearance_;
 
     /**
      * @brief Root of the native gallery tree.
@@ -272,9 +303,9 @@ private:
     RenderMode render_mode_ = RenderMode::GPU;
 
     /**
-     * @brief Whether the replacement preview should use the dark palette.
+     * @brief User override for the palette, or empty to follow the desktop.
      */
-    bool dark_preview_ = false;
+    std::optional<bool> appearance_override_;
 
     /**
      * @brief Running state of the controllable activity-indicator fixture.

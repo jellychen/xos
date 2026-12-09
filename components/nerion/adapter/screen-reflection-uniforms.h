@@ -8,6 +8,7 @@
 
 #include "pass/draw-pass.h"
 #include "scene-lighting.h"
+#include "../postprocess/pass/emissive-lighting.h"
 
 namespace XOS::Nerion::Detail {
 
@@ -61,9 +62,14 @@ struct ScreenReflectionUniforms {
     glm::vec4 previous_eye_weight_{};
 
     /**
-     * @brief World-space eye used to express receiver plane depth without large offsets.
+     * @brief World-space eye in XYZ and rough-reflection prefilter enable flag in W.
      */
     glm::vec4 eye_{};
+
+    /**
+     * @brief World emitter bounds, with an enable flag on the minimum's W lane.
+     */
+    std::array<glm::vec4, 2> emitter_bounds_{};
 
     /**
      * @brief Pack the camera and explicit SSR controls for the current opaque draw.
@@ -92,11 +98,15 @@ struct ScreenReflectionUniforms {
             previous_projection_ = history->previous_projection_;
             previous_eye_weight_ = history->previous_eye_weight_;
             eye_ = lighting.camera_;
+            eye_.w = reflection.prefilter_rough_reflections_ ? 1.0f : 0.0f;
+        }
+        if (effects.reflection_emitters_) {
+            emitter_bounds_ = effects.reflection_emitters_->Bounds();
         }
     }
 };
 
-static_assert(sizeof(ScreenReflectionUniforms) == 336);
+static_assert(sizeof(ScreenReflectionUniforms) == 368);
 
 }  // namespace XOS::Nerion::Detail
 #endif

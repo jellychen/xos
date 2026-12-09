@@ -8,6 +8,7 @@
 
 #include "common/types/value.h"
 #include "platform/system-fonts.h"
+#include "renderer/control-glyph.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkFont.h"
@@ -134,13 +135,18 @@ void PaintRichLineMarker(
     SkPoint              origin,
     std::size_t          ordinal,
     bool                 rtl) {
-    if (!line.quote_ && line.list_ == RichListMarker::NONE) {
+    if (!line.quote_ && line.list_ == RichListMarker::NONE && !line.rule_color_) {
         return;
     }
     const auto edge = origin.x() + (rtl ? paragraph.getMaxWidth() : 0.f);
     SkPaint    paint;
     paint.setAntiAlias(true);
-    paint.setColor(SkColorSetRGB(107, 135, 149));
+    if (line.rule_color_) {
+        paint.setColor(*line.rule_color_);
+        const auto y = origin.y() + paragraph.getHeight() / 2;
+        canvas.drawLine(origin.x(), y, origin.x() + paragraph.getMaxWidth(), y, paint);
+    }
+    paint.setColor(line.marker_color_.value_or(SkColorSetRGB(107, 135, 149)));
     if (line.quote_) {
         const auto rule = edge + (rtl ? 8.f : -10.f);
         canvas.drawRect(SkRect::MakeXYWH(rule, origin.y(), 2.f, paragraph.getHeight()), paint);
@@ -157,6 +163,12 @@ void PaintRichLineMarker(
                                                     : SkPaint::kFill_Style);
         canvas.drawRoundRect(
             SkRect::MakeXYWH(marker - 5.f, baseline - 12.f, 10.f, 10.f), 2.f, 2.f, paint);
+        if (line.list_ == RichListMarker::CHECKED) {
+            const auto ink = paint.getColor();
+            const auto luminance = 3 * SkColorGetR(ink) + 6 * SkColorGetG(ink) + SkColorGetB(ink);
+            DrawControlCheck(canvas, {marker, baseline - 7.f},
+                             luminance >= 1350 ? SK_ColorBLACK : SK_ColorWHITE);
+        }
         break;
     }
     case RichListMarker::ORDERED: {

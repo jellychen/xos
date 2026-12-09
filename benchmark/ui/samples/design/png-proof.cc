@@ -6,6 +6,7 @@
 #include "png-proof.h"
 
 #include "ui/view/base/element.h"
+#include "ui/view/base/element-host.h"
 
 #include "include/codec/SkPngDecoder.h"
 #include "include/core/SkBitmap.h"
@@ -128,6 +129,7 @@ bool ComparePixels(
  * @param reference Optional path to the reference PNG.
  * @param difference PNG destination for the heat map when comparing.
  * @param tolerance Allowed per-channel delta from 0 through 255.
+ * @param host Optional in-memory host for drawing open overlays.
  * @return Zero on match or export, one for invalid images or failed output, two for differences.
  */
 int WriteProof(
@@ -138,7 +140,8 @@ int WriteProof(
     const std::filesystem::path& output,
     const std::filesystem::path& reference,
     const std::filesystem::path& difference,
-    int                          tolerance) {
+    int                          tolerance,
+    ElementHost*                 host) {
     const int  pixelWidth  = static_cast<int>(std::lround(width * scale));
     const int  pixelHeight = static_cast<int>(std::lround(height * scale));
     const auto info        = SkImageInfo::Make(
@@ -152,11 +155,15 @@ int WriteProof(
         std::cerr << "Could not allocate screenshot raster.\n";
         return 1;
     }
-    root.Layout(SkSize::Make(width, height));
     auto& canvas = *surface->getCanvas();
     canvas.clear(SK_ColorTRANSPARENT);
     canvas.scale(scale, scale);
-    root.Paint(canvas);
+    if (host) {
+        host->Draw(canvas, {pixelWidth, pixelHeight, scale, 0});
+    } else {
+        root.Layout(SkSize::Make(width, height));
+        root.Paint(canvas);
+    }
     SkPixmap actual;
     if (!surface->peekPixels(&actual)) {
         return 1;

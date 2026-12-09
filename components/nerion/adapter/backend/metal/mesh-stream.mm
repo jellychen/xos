@@ -155,7 +155,7 @@ MetalMeshStream::Layout MetalMeshStream::Bind(
     RasterInstanceUpload                    upload;
     const auto pack = [&](std::span<std::byte> destination, std::size_t initialized) {
         if (sharedBasis) {
-            upload.written_bytes_ = PackCompactRasterInstanceBatch(draws, destination, initialized);
+            upload = PackCompactRasterInstanceBatch(draws, destination, morph, initialized);
         } else {
             upload = PackRasterInstanceBatch(draws, destination, morph, initialized);
         }
@@ -197,7 +197,7 @@ MetalMeshStream::Layout MetalMeshStream::Bind(
     [encoder setVertexBytes:morph.data()
                      length:std::max<std::size_t>(1, upload.influences_) * sizeof(glm::uvec4)
                     atIndex:9];
-    return sharedBasis ? Layout::SHARED_BASIS
+    return sharedBasis ? (upload.influences_ ? Layout::SHARED_BASIS_MORPH : Layout::SHARED_BASIS)
                        : (upload.influences_ ? Layout::MORPH : Layout::RIGID);
 }
 

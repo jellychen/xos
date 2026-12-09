@@ -1,6 +1,6 @@
 /**
  * @file screen-space-indirect-light-options.h
- * @brief Controls one visible diffuse light bounce in a SceneView.
+ * @brief Controls visible and world-space diffuse light transport in a SceneView.
  */
 
 #ifndef NXR_POSTPROCESS_SCREEN_SPACE_INDIRECT_LIGHT_OPTIONS_H
@@ -44,6 +44,21 @@ struct ScreenSpaceIndirectLightOptions {
      * bounces in a moving camera. Call ResetPostProcessingHistory after an abrupt cut.
      */
     float history_weight_{};
+
+    /**
+     * @brief Prefer quarter resolution when half resolution would exceed this sample count.
+     * @details Zero uses the authored downsample_ at every size. Quarter resolution is the
+     * minimum supported grid, so this threshold can still be exceeded on very large targets.
+     */
+    unsigned half_resolution_sample_limit_{};
+
+    /**
+     * @brief Maximum number of diffuse reflections along a world-space light path, from 1 to 3.
+     * @details Requires mesh_emitters_. One integrates the authored emitter at the receiver.
+     * Higher values also carry light through eligible rigid, constant-color surfaces, including
+     * surfaces outside the View. This work shares the existing world-space triangle budget.
+     */
+    unsigned world_diffuse_bounces_{1};
 };
 
 }  // namespace XOS::Nerion

@@ -828,6 +828,11 @@ void AppendSharedInstances(
                 item.model_[3] =
                     TransformMatrixColumn(world, glm::make_vec4(instance.matrix_.data() + 12));
                 item.transform_[3] = TransformMatrixColumn(projection, item.model_[3]);
+                // The compact native record can omit the homogeneous model origin only
+                // when it is one throughout the certified range.
+                if (item.model_[3].w != projectedPrototype.model_[3].w) {
+                    mixedBasis.store(true, std::memory_order_relaxed);
+                }
             } else {
                 // Each worker owns its output record. Report a mismatch only when this range
                 // needs the ordinary per-placement winding checks at native submission.
@@ -1623,6 +1628,7 @@ void Collect(
  * @param nextLods New selections staged with the current image.
  * @param coverageOnly Collect all visible silhouettes with no lights, shadows or blend sort.
  * @param background Optional sky packet prepared by the renderer owning its environment.
+ * @param traceCapture Capture world-space packets without raster passes or camera culling.
  * @return Camera count and transmission start, without any shadow-only packets.
  */
 SceneDrawRange AppendSceneDraws(
@@ -1642,7 +1648,8 @@ SceneDrawRange AppendSceneDraws(
     const LodHistory&            previousLods,
     LodHistory&                  nextLods,
     bool                         coverageOnly,
-    const Draw*                  background) {
+    const Draw*                  background,
+    bool                         traceCapture) {
     if (!coverageOnly && scene.environment_) {
         lighting.environment_ = {
             std::max(0.0f, scene.environment_intensity_),
@@ -1658,8 +1665,9 @@ SceneDrawRange AppendSceneDraws(
             lighting.environment_box_maximum_ = {high.x_, high.y_, high.z_, 0};
         }
     }
-    auto shadowPlan =
-        !coverageOnly && scene.shadows_enabled_ ? std::make_unique<ShadowPlan>() : nullptr;
+    auto shadowPlan = !traceCapture && !coverageOnly && scene.shadows_enabled_
+                          ? std::make_unique<ShadowPlan>()
+                          : nullptr;
     const bool validShadowSize = std::has_single_bit(scene.shadow_map_size_) &&
         scene.shadow_map_size_ >= 64 && scene.shadow_map_size_ <= 2048;
     if (shadowPlan && validShadowSize) {
@@ -1742,7 +1750,7 @@ SceneDrawRange AppendSceneDraws(
         projected,
         lighting,
         shadowPlan.get(),
-        preserveOffscreen ? nullptr : &frustum,
+        preserveOffscreen || traceCapture ? nullptr : &frustum,
         lineCulling,
         pointCulling,
         cameraMaterial,
@@ -1754,6 +1762,15 @@ SceneDrawRange AppendSceneDraws(
         coverageOnly,
         reflected != nullptr);
     const auto count = draws.size() - first;
+    if (traceCapture) {
+        // The integrator traces secondary rays in world space and applies clipping at each hit.
+        for (auto& draw : std::span{draws}.subspan(first)) {
+            if (draw.override_material_) {
+                cameraMaterial.Apply(draw);
+            }
+        }
+        return {count, std::nullopt};
+    }
     if (count == 0) {
         return {std::size_t(background != nullptr), std::nullopt};
     }

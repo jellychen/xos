@@ -6,8 +6,11 @@
 #ifndef NXR_UI_VIEW_CONTROLLER_ADVANCED_RICH_LINE_STYLE_H
 #define NXR_UI_VIEW_CONTROLLER_ADVANCED_RICH_LINE_STYLE_H
 
+#include "include/core/SkColor.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 class SkCanvas;
 struct SkPoint;
@@ -118,6 +121,26 @@ struct RichLineStyle {
      * @brief Code paragraph using a monospace font.
      */
     bool code_ = false;
+
+    /**
+     * @brief Explicit ordered-list value. Empty continues the inferred sequence.
+     */
+    std::optional<std::uint32_t> ordinal_;
+
+    /**
+     * @brief Additional logical space after the paragraph.
+     */
+    float spacing_after_ = 0;
+
+    /**
+     * @brief Optional replacement for the default quote and list ink.
+     */
+    std::optional<SkColor> marker_color_;
+
+    /**
+     * @brief Optional horizontal rule drawn across this paragraph's content width.
+     */
+    std::optional<SkColor> rule_color_;
 };
 
 namespace Detail {

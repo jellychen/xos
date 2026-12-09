@@ -6,8 +6,13 @@
 #include "combo-box.h"
 
 #include "attr/attributes.h"
+#include "renderer/control-glyph.h"
+#include "view/base/element-group.h"
 #include "view/container/list-view.h"
 #include "view/container/popup.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
 
 #include <algorithm>
 #include <charconv>
@@ -19,34 +24,113 @@ namespace XOS::UI {
 namespace {
 
 /**
+ * @brief Padding around the option list inside the rounded popup.
+ */
+constexpr float kPopupInset = 4;
+
+/**
+ * @brief Space reserved for the committed selection check.
+ */
+constexpr float kCheckSlot = 15;
+
+/**
  * @brief Option row that uses the button's native pointer capture without stealing key focus.
  */
 class ComboBoxRow final : public Button {
 public:
 
     /**
-     * @brief Allow the virtual list to define the complete row height.
+     * @brief Allow the virtual list to size the row and configure hover timing.
+     * @param animate True to ease hover on a native display clock.
      */
-    ComboBoxRow() {
+    explicit ComboBoxRow(bool animate) {
+        SetTextEllipsis(true);
         EditLayout([](YGNodeRef node) {
             YGNodeStyleSetMinHeight(node, 0);
             YGNodeStyleSetPadding(node, YGEdgeVertical, 0);
         });
+        SetCornerRadius(6);
+        if (animate) {
+            SetStateTransition(std::chrono::milliseconds(75), Easing::EaseOut());
+        }
     }
 
     /**
-     * @brief Apply option label and current palette to a realized row.
-     * @param text Model caption.
-     * @param ink Theme option text color.
-     * @param fill Current row fill.
+     * @brief Apply caption, current selection and keyboard highlight to a recycled row.
+     * @param text Option caption.
+     * @param ink Option text color.
+     * @param hover Mouse hover fill.
+     * @param highlight Keyboard highlight fill.
+     * @param check Selected option's mark color.
+     * @param selected Whether this option is committed.
+     * @param active Whether this option is highlighted from the keyboard.
      */
-    void Bind(std::string_view text, SkColor ink, SkColor fill) {
+    void Bind(
+        std::string_view text,
+        SkColor          ink,
+        SkColor          hover,
+        SkColor          highlight,
+        SkColor          check,
+        bool             selected,
+        bool             active) {
         SetText(text);
         SetTextColor(ink);
-        SetButtonColor(fill);
+        const auto normal  = active ? highlight : SK_ColorTRANSPARENT;
+        const auto hovered = active ? highlight : hover;
+        if (normal_ != normal || hover_ != hovered) {
+            normal_ = normal;
+            hover_  = hovered;
+            SetStateStyle(ElementState::NORMAL, {.background_ = normal_});
+            SetStateStyle(ElementState::HOVER, {.background_ = hover_});
+        }
+        highlight_color_ = highlight;
+        check_color_     = check;
+        selected_        = selected;
+        active_          = active;
+        Invalidate();
     }
 
 protected:
+
+    /**
+     * @brief Paint distinct selection, keyboard and mouse feedback inside the row.
+     * @param canvas Local drawing destination.
+     * @param bounds Row bounds including its click area.
+     */
+    void OnDraw(SkCanvas& canvas, const SkRect& bounds) override {
+        const auto fill = bounds.makeInset(1, 1);
+        if (fill.isEmpty()) {
+            return;
+        }
+        const bool rtl = GetWritingDirection() == YGDirectionRTL;
+        SkPaint    paint;
+        paint.setAntiAlias(true);
+        if (IsArmed()) {
+            paint.setColor(highlight_color_);
+            canvas.drawRoundRect(fill, 6, 6, paint);
+        }
+        if (active_ && GetState() == ElementState::HOVER) {
+            paint.setColor(SkColorSetA(check_color_, 95));
+            paint.setStyle(SkPaint::kStroke_Style);
+            paint.setStrokeWidth(1);
+            canvas.drawRoundRect(fill.makeInset(.5f, .5f), 6, 6, paint);
+        }
+        if (selected_) {
+            const float x = rtl ? bounds.right() - 10 : bounds.left() + 10;
+            Detail::DrawControlCheck(canvas, {x, bounds.centerY()}, check_color_);
+        }
+        auto caption = bounds.makeInset(6, 0);
+        if (rtl) {
+            caption.fRight -= kCheckSlot;
+        } else {
+            caption.fLeft += kCheckSlot;
+        }
+        if (!caption.isEmpty()) {
+            SkAutoCanvasRestore restore(&canvas, true);
+            canvas.clipRect(caption);
+            DrawText(canvas, caption, false);
+        }
+    }
 
     /**
      * @brief Keep keyboard navigation on the trigger while a row is pressed.
@@ -55,6 +139,38 @@ protected:
     [[nodiscard]] bool AcceptsFocus() const noexcept override {
         return false;
     }
+
+private:
+
+    /**
+     * @brief Last installed normal fill including the keyboard highlight.
+     */
+    SkColor normal_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Last installed hover fill.
+     */
+    SkColor hover_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Color of the option reached from the keyboard.
+     */
+    SkColor highlight_color_ = SK_ColorTRANSPARENT;
+
+    /**
+     * @brief Color of the committed selection checkmark.
+     */
+    SkColor check_color_ = SK_ColorBLACK;
+
+    /**
+     * @brief The currently committed option.
+     */
+    bool selected_ = false;
+
+    /**
+     * @brief The pending keyboard option.
+     */
+    bool active_ = false;
 };
 
 }
@@ -63,12 +179,12 @@ protected:
  * @brief Initialize the standard popup indicator and trigger minimum size.
  */
 ComboBox::ComboBox() {
-    static_cast<void>(SetSvgIcon(R"svg(
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
-            <path d="M4 6l4 4 4-4" fill="none" stroke="white" stroke-width="1.5"
-                stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>)svg"));
-    EditLayout([](YGNodeRef node) { YGNodeStyleSetMinWidth(node, 96); });
+    SetTextEllipsis(true);
+    Button::SetAttribute("icon-position", "trailing");
+    EditLayout([](YGNodeRef node) {
+        YGNodeStyleSetMinWidth(node, 96);
+        YGNodeStyleSetPadding(node, YGEdgeEnd, 23);
+    });
 }
 
 /**
@@ -113,23 +229,58 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         const auto number = Detail::ParseNumber(value);
         return number && SetOptionRowHeight(*number);
     }
+    if (name == "popup-gap") {
+        const auto gap = Detail::ParseNumber(value);
+        return gap && SetOptionsGap(*gap);
+    }
+    if (name == "popup-animation") {
+        if (const auto enabled = Detail::ParseBoolean(value)) {
+            SetPopupAnimationEnabled(*enabled);
+            return true;
+        }
+        return false;
+    }
     if (name == "popup-width" || name == "popup-max-height") {
         const auto number = Detail::ParseNumber(value);
         return number && SetOptionsSize(
                              name == "popup-width" ? SkSize::Make(*number, popup_height_)
                                                    : SkSize::Make(popup_width_, *number));
     }
-    if (name == "popup-background" || name == "popup-text-color" || name == "popup-highlight") {
-        const auto color = Detail::ParseColor(value);
-        if (!color) {
+    if (name == "indicator-color") {
+        if (const auto color = Detail::ParseColor(value)) {
+            indicator_ = *color;
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
+    if (name == "svg-icon" || name == "svg-icon-src" || name == "icon-src") {
+        if (!Button::SetAttribute(name, value)) {
             return false;
         }
-        CloseOptions();
-        auto& target = name == "popup-background"   ? popup_background_
-                       : name == "popup-text-color" ? popup_text_
-                                                    : popup_highlight_;
-        target       = *color;
+        custom_icon_ = true;
         return true;
+    }
+    constexpr std::pair<std::string_view, SkColor ComboBox::*> kPopupColors[]{
+        {  "popup-background", &ComboBox::popup_background_},
+        {  "popup-text-color",       &ComboBox::popup_text_},
+        {   "popup-highlight",  &ComboBox::popup_highlight_},
+        {"popup-border-color",     &ComboBox::popup_border_},
+        { "popup-hover-color",      &ComboBox::popup_hover_},
+        { "popup-check-color",      &ComboBox::popup_check_},
+    };
+    for (const auto& [key, target] : kPopupColors) {
+        if (name == key) {
+            const auto color = Detail::ParseColor(value);
+            if (!color) {
+                return false;
+            }
+            if (this->*target != *color) {
+                CloseOptions();
+                this->*target = *color;
+            }
+            return true;
+        }
     }
     if (name == "enabled") {
         if (const auto enabled = Detail::ParseBoolean(value)) {
@@ -139,6 +290,22 @@ bool ComboBox::SetAttribute(std::string_view name, std::string_view value) {
         return false;
     }
     return Button::SetAttribute(name, value);
+}
+
+/**
+ * @brief Repaint only realized options when the trigger's logical font size changes.
+ * @param size Positive finite logical size.
+ * @return True when accepted by the trigger.
+ */
+bool ComboBox::SetFontSize(float size) {
+    const auto previous = GetFontSize();
+    if (!Button::SetFontSize(size)) {
+        return false;
+    }
+    if (const auto list = list_.lock(); list && previous != size && IsOpen()) {
+        static_cast<void>(list->RefreshItems(0, items_.size()));
+    }
+    return true;
 }
 
 /**
@@ -189,10 +356,20 @@ bool ComboBox::SetSelectedIndex(std::optional<std::size_t> index) {
         return false;
     }
     if (selected_ != index) {
-        selected_ = index;
+        const auto previous = std::exchange(selected_, index);
         UpdateCaption();
-        if (auto list = list_.lock(); index && list && IsOpen()) {
-            Highlight(*list, *index);
+        if (auto list = list_.lock(); list && IsOpen()) {
+            const auto active = highlighted_;
+            if (index) {
+                Highlight(*list, *index);
+                if (*index == active) {
+                    list->RefreshItem(*index);
+                }
+            }
+            // Highlight already rebound the old active row when it moved to a new selection.
+            if (previous && (!index || *previous != active)) {
+                list->RefreshItem(*previous);
+            }
         }
         if (auto callback = selection_changed_;
             EmitEvent("selection-changed", index ? std::to_string(*index) : "-1") && callback) {
@@ -254,7 +431,8 @@ bool ComboBox::SetOptionRowHeight(float height) {
  */
 SkSize ComboBox::GetOptionsExtent() const noexcept {
     return SkSize::Make(
-        popup_width_, std::min(popup_height_, row_height_ * static_cast<float>(items_.size())));
+        popup_width_,
+        std::min(popup_height_, row_height_ * static_cast<float>(items_.size()) + 2 * kPopupInset));
 }
 
 /**
@@ -268,26 +446,39 @@ bool ComboBox::OpenOptions() {
     if (!IsEnabled() || items_.empty()) {
         return false;
     }
+    auto panel = std::make_shared<ElementGroup>();
+    panel->SetBackground(popup_background_);
+    panel->SetCornerRadius(9);
+    panel->SetBorder(1, popup_border_);
+    panel->SetClipToOutline(true);
+    panel->EditLayout([](YGNodeRef node) { YGNodeStyleSetPadding(node, YGEdgeAll, kPopupInset); });
     auto list = std::make_shared<ListView>();
-    list->SetBackground(popup_background_);
+    list->SetAttribute("min-height", "0");
+    list->SetAttribute("flex-grow", "1");
+    list->SetAttribute("scrollbar-track-color", "transparent");
     static_cast<void>(list->SetRowHeight(row_height_));
-    highlighted_      = selected_.value_or(0);
-    const auto owner  = weak_from_this();
-    const auto source = std::weak_ptr(list);
+    highlighted_       = selected_.value_or(0);
+    const auto owner   = weak_from_this();
+    const auto source  = std::weak_ptr(list);
+    const bool animate = popup_animation_enabled_ && !GetWindowAppearance().reduced_motion_;
     if (!list->SetItems(
             items_.size(),
-            [] { return std::make_shared<ComboBoxRow>(); },
+            [animate] { return std::make_shared<ComboBoxRow>(animate); },
             [owner, source](Element& view, std::size_t index) {
                 const auto combo = std::static_pointer_cast<ComboBox>(owner.lock());
                 if (!combo || index >= combo->items_.size()) {
                     return;
                 }
                 auto& row = static_cast<ComboBoxRow&>(view);
+                static_cast<void>(row.SetFontSize(combo->GetFontSize()));
                 row.Bind(
                     combo->items_[index],
                     combo->popup_text_,
-                    index == combo->highlighted_ ? combo->popup_highlight_
-                                                 : combo->popup_background_);
+                    combo->popup_hover_,
+                    combo->popup_highlight_,
+                    combo->popup_check_,
+                    combo->selected_ == index,
+                    index == combo->highlighted_);
                 row.SetOnClick([owner, source, index] {
                     const auto popup = source.lock();
                     if (auto control = owner.lock(); control && popup) {
@@ -297,19 +488,55 @@ bool ComboBox::OpenOptions() {
             })) {
         return false;
     }
-    if (!Popup::OpenToolWindow(*this, list, GetOptionsExtent())) {
+    if (!panel->AddChild(list) ||
+        !Popup::OpenToolWindow(
+            *this, panel, GetOptionsExtent(), {}, false, RenderMode::CPU, popup_gap_)) {
         return false;
     }
     list_ = list;
+    if (animate) {
+        Popup::AnimateContent(*list);
+    }
+    Invalidate();
     list->ScrollToIndex(highlighted_);
     static_cast<void>(RequestFocus());
     return IsOpen();
 }
 
 /**
+ * @brief Reconfigure the options panel's placement gap.
+ * @param gap Logical clearance between the control and options.
+ * @return True for finite values from zero to 64.
+ */
+bool ComboBox::SetOptionsGap(float gap) {
+    if (!std::isfinite(gap) || gap < 0 || gap > 64) {
+        return false;
+    }
+    if (popup_gap_ != gap) {
+        CloseOptions();
+        popup_gap_ = gap;
+    }
+    return true;
+}
+
+/**
+ * @brief Change animation policy before opening the next options popup.
+ * @param enabled True to allow motion when the platform supports it.
+ */
+void ComboBox::SetPopupAnimationEnabled(bool enabled) {
+    if (popup_animation_enabled_ != enabled) {
+        CloseOptions();
+        popup_animation_enabled_ = enabled;
+    }
+}
+
+/**
  * @brief Dismiss this control's popup and invalidate its weak row source.
  */
 void ComboBox::CloseOptions() {
+    if (!list_.expired()) {
+        Invalidate();
+    }
     list_.reset();
     Popup::Close(*this);
 }
@@ -380,6 +607,21 @@ void ComboBox::OnFocusChanged(bool focused) {
  */
 void ComboBox::UpdateCaption() {
     SetText(selected_ ? items_[*selected_] : placeholder_);
+}
+
+/**
+ * @brief Paint the consistent stock disclosure mark without loading an SVG per palette.
+ * @param canvas Local drawing destination.
+ * @param bounds Logical control bounds.
+ */
+void ComboBox::OnDraw(SkCanvas& canvas, const SkRect& bounds) {
+    Button::OnDraw(canvas, bounds);
+    if (!custom_icon_ && bounds.width() >= 20) {
+        const auto x =
+            GetWritingDirection() == YGDirectionRTL ? bounds.left() + 12 : bounds.right() - 12;
+        const auto color = IsEnabled() ? indicator_ : SkColorSetA(indicator_, 130);
+        Detail::DrawControlChevron(canvas, {x, bounds.centerY()}, color, IsOpen() ? 180 : 0);
+    }
 }
 
 /**

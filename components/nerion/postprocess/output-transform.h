@@ -38,7 +38,7 @@ struct OutputTransform {
      * @brief Resolve an opaque, directly presented multisampled scene in display sRGB.
      * @details Use with srgb_ to match a WebGL canvas. Render(scene, camera) and
      * RenderToImage(scene, camera, size) support Neutral and ACES filmic with opaque coverage,
-     * triangle draws and fog disabled. ACES filmic can use a linear backdrop for glass over
+     * triangle draws and fog disabled. Both curves can use a linear backdrop for glass over
      * opaque geometry or an HDR sky. Composited layers and post effects use the linear path.
      */
     bool srgb_before_resolve_{};

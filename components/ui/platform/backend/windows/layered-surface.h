@@ -43,6 +43,13 @@ public:
      */
     [[nodiscard]] bool Present(HWND window) const noexcept;
 
+    /**
+     * @brief Copy premultiplied client pixels to a DWM-extended native window.
+     * @param destination Window paint DC clipped to its current invalid region.
+     * @return True when GDI copied the buffer.
+     */
+    [[nodiscard]] bool Blit(HDC destination) const noexcept;
+
 private:
 
     /**
